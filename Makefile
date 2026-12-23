@@ -231,6 +231,13 @@ ci-report:
 shard-weights:
 	$(UV_RUN) python -m devtools.refresh_shard_weights $(SHARD_WEIGHTS_FLAGS)
 
+# Pre-release readiness check for the Python package or native macOS app:
+#   make release-check
+#   make release-check RELEASE_CHECK_FLAGS="--product macos --commit HEAD"
+.PHONY: release-check
+release-check:
+	$(UV_RUN) python -m devtools.release_check $(RELEASE_CHECK_FLAGS)
+
 # The baseline scale benchmark that docs/benchmark-scale.md records: one run of
 # devtools/bench_serving.py per size on its synthetic corpus under .bench/, then one
 # Markdown table. Both sizes stay under the serving cap (INVENTORY_MAX_FILES in

@@ -262,22 +262,22 @@ formats change.
 
 ### Phase 4: Release Engineering Overhaul, Rehearsal Workflows, and Live Safe Test
 
-- [ ] Build `devtools/release_plan.py` and `devtools/release_check.py` (tested Python
+- [x] Build `devtools/release_plan.py` and `devtools/release_check.py` (tested Python
   programs for immutable identity checks, `[tool.uv.sources]` / changelog / doc-pin
   checks, immutable `artifact-manifest.json` generation and digest verification,
   idempotent PyPI state classification, separate `release-evidence.json` emission, and
   pre-release readiness verification).
-- [ ] Create `.github/workflows/_release-gate.yml` (`contents: read`,
+- [x] Create `.github/workflows/_release-gate.yml` (`contents: read`,
   `cache-mode: none`, parallel full Tier 3 matrix + build-once artifact manifest) and
   credential-free `.github/workflows/release-rehearsal.yml` (`workflow_dispatch` on
   explicit commit SHA).
-- [ ] Refactor `.github/workflows/publish.yml` per D4 Option A2 (`push: tags: ["v*"]`,
+- [x] Refactor `.github/workflows/publish.yml` per D4 Option A2 (`push: tags: ["v*"]`,
   per-tag `concurrency`, `plan` → `_release-gate` → isolated `publish-pypi` with
   `id-token: write` and zero `contents: write` → `verify-pypi`).
-- [ ] Harden `.github/workflows/macos-release.yml` (add `make macos-test` +
+- [x] Harden `.github/workflows/macos-release.yml` (add `make macos-test` +
   `test_present.py` job on `macos-26` before `sign`, explicit `cache-mode: none` and
   measured timeouts) and add `.github/workflows/macos-release-rehearsal.yml`.
-- [ ] Update `devtools/check_ci.py`, `devtools/check_supply_chain.py`,
+- [x] Update `devtools/check_ci.py`, `devtools/check_supply_chain.py`,
   `SUPPLY-CHAIN-SECURITY.md`, and `docs/dev-publishing.md` (clear end-to-end release
   procedure, pre-release checklist, rehearsal steps, and recovery paths).
 - [ ] Execute a safe live rehearsal of both `release-rehearsal.yml` and

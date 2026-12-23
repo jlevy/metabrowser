@@ -64,6 +64,7 @@ WORKFLOWS: Final = Path(".github") / "workflows"
 ACTIONS: Final = Path(".github") / "actions"
 CI: Final = WORKFLOWS / "ci.yml"
 NIGHTLY: Final = WORKFLOWS / "nightly.yml"
+RELEASE_GATE: Final = WORKFLOWS / "_release-gate.yml"
 
 TIER_TARGETS: Final = ("test-parallel", "test-serial", "test-chrome", "test-goldens")
 CHROME_TARGET: Final = "test-chrome"
@@ -140,7 +141,7 @@ JOB_PERMISSIONS: Final = {
 }
 WRITE_GRANTS: Final = {
     ("nightly.yml", "alert"): frozenset({"issues"}),
-    ("publish.yml", "build-and-publish"): frozenset({"id-token"}),
+    ("publish.yml", "publish-pypi"): frozenset({"id-token"}),
     ("macos-release.yml", "draft"): frozenset({"contents", "id-token", "attestations"}),
 }
 CANCEL_IN_PROGRESS: Final = "${{ github.event_name == 'pull_request' }}"
@@ -695,6 +696,26 @@ def check_workflow(name: str, workflow: Json) -> list[str]:
     return errors
 
 
+def check_release_gate(release_gate: Json) -> list[str]:
+    """Validate ``_release-gate.yml``: limits, fail-fast, and cache-free execution."""
+
+    errors = _check_owned("_release-gate.yml", release_gate)
+    if release_gate.get("permissions") != WORKFLOW_PERMISSIONS:
+        errors.append(f"_release-gate.yml permissions must be {WORKFLOW_PERMISSIONS}")
+    for job_name, job in sorted(jobs(release_gate).items()):
+        where = f"_release-gate.yml job {job_name}"
+        for step in steps(job):
+            uses = str(step.get("uses", ""))
+            given = _mapping(step.get("with"))
+            if uses == SETUP_ENV_ACTION and given.get("cache-mode") != "none":
+                errors.append(f"{where} must call {SETUP_ENV_ACTION} with cache-mode: none")
+            if uses.lower().startswith(SETUP_UV) and given.get("enable-cache") is not False:
+                errors.append(f"{where} must call setup-uv with enable-cache: false")
+            if uses.lower().startswith(SETUP_NODE) and given.get("cache"):
+                errors.append(f"{where} must not enable npm cache in release gate")
+    return errors
+
+
 def verify(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     actions_dir = root / ACTIONS
@@ -708,6 +729,8 @@ def verify(root: Path = ROOT) -> list[str]:
     errors += check_ci(ci, expected)
     if (root / NIGHTLY).is_file():
         errors += check_nightly(load(root / NIGHTLY), ci, expected)
+    if (root / RELEASE_GATE).is_file():
+        errors += check_release_gate(load(root / RELEASE_GATE))
     return errors
 
 

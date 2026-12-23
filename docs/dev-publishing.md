@@ -14,25 +14,51 @@ See [Release Notes](#release-notes).
 
 ## Agent-Operated Releases
 
-For a Python package release, the coding agent runs the checklist, lands the
-release-preparation pull request, creates the approved GitHub release, watches the
-publish workflow, and runs post-release verification.
+For a Python package release, the coding agent runs the readiness and rehearsal checks,
+lands the release-preparation pull request, pushes the immutable `vX.Y.Z` tag on GitHub,
+watches `publish.yml` publish and verify the package on PyPI, creates the public GitHub
+release with `--verify-tag`, and runs post-release verification.
 The maintainer reviews the release and controls the platform entitlements.
 
 Record the reviewed, gated full commit SHA as `RELEASE_COMMIT` before requesting
 approval. Obtain approval for that exact commit and the complete release notes.
-A branch name can advance after approval, so use the recorded SHA when creating the
-release.
+A branch name can advance after approval, so always use the recorded SHA when rehearsing
+or creating the tag.
 
 Before publication, confirm the version tag is absent or resolves to that approved
-commit. Stop if an existing tag resolves elsewhere; `--target` chooses the commit only
-when GitHub creates a new tag.
+commit. Stop if an existing tag resolves elsewhere.
 If any preflight check cannot be completed, do not publish.
 
-The agent creates the approved release with the GitHub CLI:
+The Python release pipeline triggers on `push: tags: ["v*"]` (matching
+`macos-release.yml`):
+
+1. `plan` (`devtools/release_plan.py validate-tag`) validates strict semver `vX.Y.Z`,
+   exact match with `metabrowser.__version__`, ancestry on `origin/main`, empty
+   `changelog.d/`, empty `[tool.uv.sources]`, and clean documentation pins.
+2. `gate` calls `.github/workflows/_release-gate.yml` (`contents: read`,
+   `cache-mode: none`): parallel full Tier 4 verification (lint + audit, demo, 4-Python
+   `unit`/`goldens`/`serial`/`chrome`, all three pinned `admitted-git` releases,
+   `macos-26` `make test-macos`) plus build-once wheel/sdist packaging that writes and
+   verifies `dist/artifact-manifest.json` and `dist/SHA256SUMS`.
+3. `publish-pypi` is the only job holding `environment: pypi` and `id-token: write`
+   (zero `contents: write`); it re-verifies every artifact SHA-256 against the manifest,
+   checks PyPI for idempotent retries (`absent` publishes; `matches` skips upload;
+   `conflict` fails closed), and runs `uv publish --trusted-publishing always`.
+4. `verify-pypi` runs clean PyPI smoke tests (`--refresh-package metabrowser`) and
+   uploads a separate `release-evidence.json` record.
+
+Create the tag through the GitHub API (never `git push --tags`):
 
 ```shell
-gh release create vX.Y.Z --target "$RELEASE_COMMIT" --title vX.Y.Z --notes-file <notes>
+gh api repos/jlevy/metabrowser/git/refs \
+  -f ref=refs/tags/vX.Y.Z -f sha="$RELEASE_COMMIT"
+```
+
+Once `Publish to PyPI` (`publish.yml`) completes green on PyPI, create the public GitHub
+release on that verified tag:
+
+```shell
+gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <notes>
 ```
 
 `.claude/scripts/ensure-gh-cli.sh` installs a checksum-pinned `gh` and authenticates
@@ -41,11 +67,46 @@ sessions, route GitHub hosts directly with `NO_PROXY` before running the script 
 session’s HTTPS relay can intercept GitHub with its own 403 even when the environment’s
 egress policy allows it; `gh` honors `NO_PROXY` natively.
 Run `tbd shortcut setup-github-cli` for the verified recipe and the diagnostic decision
-tree. Session git credentials are branch-scoped, so tags and releases go through `gh`,
-never `git push --tags`. A release created this way fires `release: published` normally,
-which is what triggers `publish.yml`; do not add `workflow_dispatch` to `publish.yml`
-(the supply-chain check rejects it) and do not create releases from workflow
-`GITHUB_TOKEN` credentials, whose events do not trigger workflows.
+tree. Never add `workflow_dispatch` to `publish.yml` (the supply-chain check rejects it)
+and never create tags from workflow `GITHUB_TOKEN` credentials, whose events do not
+trigger workflows.
+
+## Testing and Rehearsing the Release Process Safely
+
+Both build products have credential-free rehearsal workflows that run the exact same
+test, packaging, and digest-verification pipelines as a real release without holding
+publish credentials or touching PyPI or GitHub Releases:
+
+```shell
+# 1. Check automated readiness prerequisites for an immutable commit SHA on main:
+make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT"
+make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT"
+
+# 2. Run a safe, credential-free Python release rehearsal (runs _release-gate.yml + wheel smoke test):
+gh workflow run release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"
+
+# 3. Run a safe, credential-free macOS app release rehearsal (runs make macos-test + ad-hoc DMG build):
+gh workflow run macos-release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"
+```
+
+Use rehearsals whenever release workflows, packaging, build scripts, or dependencies
+change, and before cutting a minor or major release.
+Because rehearsals require an explicit 40-character commit SHA on `main`, they prove the
+exact commit’s cache-free build, wheel/sdist manifest integrity, and native test suite
+without side effects.
+
+## What Must Be Checked Before Every Release
+
+Routine pull-request CI intentionally runs fast (~2–3 minutes on Python 3.13) by moving
+deep compatibility matrices to Nightly and `_release-gate.yml`. Before tagging any
+release, verify all four buckets below:
+
+| Check | Where it runs | How to verify |
+| --- | --- | --- |
+| **Automated release invariants** (ancestry on `main`, empty `changelog.d/`, empty `[tool.uv.sources]`, clean doc pins, green CI on `RELEASE_COMMIT`, recent Nightly status) | Local + GitHub API | `make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT"` |
+| **Cache-free Tier 4 full matrix & build-once artifacts** (4-Python `unit`/`goldens`/`serial`/`chrome`, all 3 `admitted-git` releases, `macos-26` `test-macos`, wheel/sdist SHA-256 manifest, isolated wheel smoke test) | GitHub Actions (`_release-gate.yml`) | Rehearse via `release-rehearsal.yml` before tagging; re-executed automatically on `v*` tag in `publish.yml` |
+| **Live GitHub read-only smoke tests** (`make test-live-github`) | Nightly (`nightly.yml`) or local | Confirm latest `nightly.yml` `live-github` job is green, or run `make test-live-github` locally |
+| **Performance loop & manual QA** (candidate vs. previous release, visual browser & macOS hand checks, fresh Agent Skill install) | Local / Mac | Complete steps 3, 9, and 10 of the [Release Checklist](#release-checklist) |
 
 ## First-Time PyPI Setup
 
@@ -107,24 +168,42 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    The changelog check in `make lint-check` lets this pull request through, because the
    entries it adds come from the fragments it deletes.
 
-5. Once that lands, confirm CI is green for the exact commit to be tagged and record its
-   full SHA as `RELEASE_COMMIT`. Confirm that the commit holds no fragment, which this
-   command shows by listing only `changelog.d/README.md`:
+5. Once that lands, confirm readiness on `RELEASE_COMMIT` (CI green, Nightly status,
+   empty `changelog.d/`, empty `[tool.uv.sources]`):
 
    ```shell
-   git ls-tree --name-only "$RELEASE_COMMIT" changelog.d/
+   make release-check RELEASE_CHECK_FLAGS="--product python --commit $RELEASE_COMMIT"
    ```
 
-6. After approval of the exact commit and notes, check the version tag as described
-   above and create a GitHub release with a `vX.Y.Z` tag targeting `RELEASE_COMMIT`.
-   Verify that the resulting tag resolves to the approved commit.
-   The workflow checks out that exact tag, rejects non-semantic tags, and verifies that
-   the derived package version matches before publishing.
-   Its job runs only for a tag that starts with `v`, so a release of the macOS app,
-   tagged `macos-v<version>` ([macOS App Releases](#macos-app-releases)), never reaches
-   PyPI.
+   Optionally run a credential-free rehearsal before tagging:
 
-7. Watch the `Publish to PyPI` workflow through completion.
+   ```shell
+   gh workflow run release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"
+   ```
+
+6. After approval of the exact commit and notes, verify the tag is absent (or already
+   resolves to `RELEASE_COMMIT`) and create tag `vX.Y.Z` at `RELEASE_COMMIT` via
+   `gh api`:
+
+   ```shell
+   gh api repos/jlevy/metabrowser/git/refs \
+     -f ref=refs/tags/vX.Y.Z -f sha="$RELEASE_COMMIT"
+   ```
+
+   Creating the `vX.Y.Z` tag triggers `publish.yml` (`plan` → cache-free parallel
+   `_release-gate.yml` → isolated `publish-pypi` → `verify-pypi`).
+
+7. Watch the `Publish to PyPI` workflow through completion, then create the public
+   GitHub Release on that verified tag:
+
+   ```shell
+   gh release create vX.Y.Z --verify-tag --title vX.Y.Z --notes-file <notes>
+   ```
+
+   If `publish.yml` fails after PyPI upload (for example during CDN propagation in
+   `verify-pypi`), rerunning the workflow is safe: `devtools/release_plan.py pypi-state`
+   detects identical SHA-256 digests on PyPI, skips re-uploading, and runs
+   `verify-pypi`, while failing closed if PyPI holds differing digests.
 
 8. Verify the published metadata and files on PyPI, including the AGPL license, Python
    classifiers, source and issue links, and release notes.
@@ -282,8 +361,11 @@ The app’s releases follow
 [the release runbook](../apps/macos/README.md#building-a-release), whose steps this
 checklist names in order; the runbook has the commands.
 Creating a `macos-v*` tag on GitHub automatically triggers
-`.github/workflows/macos-release.yml` (`check` → `sign` → `draft`), which builds the
-DMG, attests build provenance, and creates the draft release.
+`.github/workflows/macos-release.yml` (`check` → `test` → `sign` → `draft`), which
+validates release invariants, runs `make macos-test` and `tests/test_present.py` on
+`macos-26`, builds the DMG, attests build provenance, and creates the draft release.
+Before tagging, rehearse safely without signing credentials via
+`gh workflow run macos-release-rehearsal.yml --repo jlevy/metabrowser -f commit_sha="$RELEASE_COMMIT"`.
 For the initial `0.1.0` alpha pipeline test, `MACOS_RELEASE_SIGNING_MODE` is set to
 `unsigned-alpha` (`NOTARIZE=0`); once O4/O5 are configured, flip
 `MACOS_RELEASE_SIGNING_MODE` to `notarized` for `0.2.0`+ so every CI release signs,

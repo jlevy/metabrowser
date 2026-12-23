@@ -326,7 +326,8 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 | --- | --- | --- | --- |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
 | `nightly.yml` | `alert` | `issues: write` | Opens or comments on the single tracked `[Nightly] CI failure` issue when a Nightly job fails (`devtools/nightly_alert.py`) |
-| `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
+| `publish.yml` | `publish-pypi` | `id-token: write`, `contents: read` | Isolated ~15 s OIDC publish job in `environment: pypi` that verifies SHA-256 digests from `_release-gate.yml` (`cache-mode: none`) before `uv publish --trusted-publishing always`; holds zero `contents: write` |
+| `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets, gated by `test` running `make macos-test`), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
 
 ### macOS Release Workflow Actions (December 8, 2026)
 
