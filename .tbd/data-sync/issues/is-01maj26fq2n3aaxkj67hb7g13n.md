@@ -5,8 +5,12 @@ title: Audit metab CLI and publish approved redesign plan spec
 kind: task
 status: in_progress
 priority: 1
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1153
+    at: 2026-12-23T20:17:56.618Z
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies: []
@@ -14,6 +18,6 @@ parent_id: is-01maj265fr11jf8f7c1qjezkaw
 hold: null
 hold_until: null
 created_at: 2026-12-23T18:21:43.009Z
-updated_at: 2026-12-23T18:21:54.542Z
+updated_at: 2026-12-23T20:17:56.623Z
 started_at: 2026-12-23T18:21:54.542Z
 ---

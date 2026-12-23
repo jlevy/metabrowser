@@ -5,8 +5,12 @@ title: "CI overhaul Phase 1: pre-collection file sharding, shared warm Chrome pe
 kind: task
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1157
+    at: 2026-12-23T20:57:52.594Z
 delegate: antigravity-4554c475@spud10.local
 labels: []
 dependencies:
@@ -16,6 +20,6 @@ parent_id: is-01m7wysgm9rg3fdch55nst1wrn
 hold: null
 hold_until: null
 created_at: 2026-12-23T18:11:43.168Z
-updated_at: 2026-12-23T19:34:43.511Z
+updated_at: 2026-12-23T20:57:52.596Z
 started_at: 2026-12-23T19:34:43.498Z
 ---

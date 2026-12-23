@@ -5,8 +5,12 @@ title: Holistic redesign of the metab CLI
 kind: epic
 status: in_progress
 priority: 1
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1153
+    at: 2026-12-23T20:17:54.867Z
 labels:
   - linear
   - Improvement
@@ -21,7 +25,7 @@ child_order_hints:
   - is-01maj27akjmqekvek45qef2836
   - is-01maj27b5w021pkej6wrncthvz
 created_at: 2026-12-23T18:21:32.534Z
-updated_at: 2026-12-23T18:22:40.228Z
+updated_at: 2026-12-23T20:17:54.869Z
 extensions:
   linear:
     id: 835eb138-5b43-493e-8921-58ed1a3ecd6d
