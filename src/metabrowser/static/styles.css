@@ -3549,6 +3549,12 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 .source-freshness-error {
   color: var(--status-error-text);
 }
+.source-freshness-details {
+  flex: 1 0 100%;
+}
+.source-freshness-details[hidden] {
+  display: none;
+}
 
 /* ── Resize handle ───────────────────────────────────────────── */
 

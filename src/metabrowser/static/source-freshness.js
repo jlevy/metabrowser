@@ -185,6 +185,7 @@
       offer: null,
       error,
       follow: null,
+      details: null,
     };
     if (status === null || (status.subject !== "git_revision" && !folder)) {
       return hidden;
@@ -208,6 +209,7 @@
           offer: null,
           error,
           follow: null,
+          details: error !== null ? { at: null } : null,
         };
       }
       if (error === null) {
@@ -222,6 +224,7 @@
         offer: null,
         error,
         follow: null,
+        details: { at: status.last_outcome?.at ?? null },
       };
     }
     const age = relativeAge(status.last_fetch_at, page.nowMs);
@@ -325,7 +328,11 @@
     if (label === "" && offer === null && error === null) {
       return hidden;
     }
-    return { visible: true, tone, label, detail, offer, error, follow: null };
+    const details =
+      tone === "warning" || error !== null
+        ? { at: tone === "warning" ? (outcome?.at ?? null) : null }
+        : null;
+    return { visible: true, tone, label, detail, offer, error, follow: null, details };
   }
 
   /**
@@ -379,6 +386,7 @@
       offer: null,
       error: null,
       follow,
+      details: null,
     };
   }
 
@@ -1219,18 +1227,22 @@
     return parts.join(". ");
   }
 
+  let detailsSeq = 0;
+
   /**
    * Paint one model into the row. Browser only.
    *
    * The row itself is not a live region; one visually hidden span announces
-   * {@link announcement} when it changes. Focus on the offer's button survives a repaint.
+   * {@link announcement} when it changes. Focus on the offer's button, the Details
+   * toggle, or inside an open Details panel survives a repaint.
    *
    * @param {HTMLElement} element
    * @param {MetabrowserSourceFreshnessModel} model
    * @param {{accept(): void}} actions
    * @param {HTMLElement} live
+   * @param {{toggle: HTMLButtonElement, panel: HTMLElement, show: boolean, close(): void}} [details]
    */
-  function paint(element, model, actions, live) {
+  function paint(element, model, actions, live, details) {
     const announced = announcement(model);
     if (live.textContent !== announced) {
       live.textContent = announced;
@@ -1238,12 +1250,17 @@
     element.hidden = !model.visible;
     element.dataset.tone = model.tone;
     if (!model.visible) {
+      details?.close();
       element.replaceChildren(live);
       return;
     }
     const focused = document.activeElement;
+    const refocusPanel =
+      details !== undefined && focused instanceof HTMLElement && details.panel.contains(focused)
+        ? focused
+        : null;
     const refocus =
-      focused instanceof HTMLElement && element.contains(focused)
+      refocusPanel === null && focused instanceof HTMLElement && element.contains(focused)
         ? focused.className.split(" ").find((name) => name.startsWith("source-freshness-"))
         : undefined;
     /** @type {HTMLElement[]} */
@@ -1282,13 +1299,35 @@
       failure.textContent = model.error;
       children.push(failure);
     }
+    if (details?.show) {
+      details.toggle.hidden = false;
+      children.push(details.toggle, details.panel);
+    } else if (details !== undefined) {
+      details.toggle.hidden = true;
+      details.close();
+    }
     element.replaceChildren(...children, live);
-    if (refocus) {
+    if (
+      refocusPanel !== null &&
+      details !== undefined &&
+      !details.panel.hidden &&
+      refocusPanel.isConnected
+    ) {
+      refocusPanel.focus();
+    } else if (refocus) {
       const target = element.querySelector(`.${refocus}`);
-      if (target instanceof HTMLElement) {
+      if (target instanceof HTMLElement && !target.hidden) {
         target.focus();
       }
     }
+  }
+
+  /** @param {string} text */
+  function detailsNote(text) {
+    const note = document.createElement("p");
+    note.className = "event-log-details-note";
+    note.textContent = text;
+    return note;
   }
 
   /**
@@ -1305,6 +1344,109 @@
     const live = document.createElement("span");
     live.className = "sr-only";
     live.setAttribute("aria-live", "polite");
+    const detailsId = `source-freshness-details-${++detailsSeq}`;
+    const detailsToggle = document.createElement("button");
+    detailsToggle.type = "button";
+    detailsToggle.className = "btn source-freshness-details-toggle";
+    detailsToggle.textContent = "Details";
+    detailsToggle.setAttribute("aria-expanded", "false");
+    detailsToggle.setAttribute("aria-controls", detailsId);
+    detailsToggle.dataset.details = "source-freshness";
+    detailsToggle.hidden = true;
+    const detailsPanel = document.createElement("div");
+    detailsPanel.className = "event-log-details source-freshness-details";
+    detailsPanel.id = detailsId;
+    detailsPanel.hidden = true;
+    let disposed = false;
+    /** @type {MetabrowserSourceFreshnessModel | null} */
+    let lastModel = null;
+    /** @type {number | null} */
+    let refreshLate = null;
+    /** @type {AbortController | null} */
+    let detailsReading = null;
+    /** @type {{at: string | null} | null} */
+    let detailsTarget = null;
+    function closeDetails() {
+      if (detailsReading !== null) {
+        detailsReading.abort();
+        detailsReading = null;
+      }
+      detailsToggle.setAttribute("aria-expanded", "false");
+      detailsPanel.hidden = true;
+      detailsPanel.replaceChildren();
+    }
+    function openDetails() {
+      const target = detailsTarget;
+      if (disposed || target === null) {
+        return;
+      }
+      const reading = new AbortController();
+      detailsReading = reading;
+      detailsToggle.setAttribute("aria-expanded", "true");
+      detailsPanel.hidden = false;
+      const loading = window.metabrowser?.createLoadingProgress?.(
+        "missing",
+        "Reading the event log",
+      );
+      detailsPanel.replaceChildren(loading ?? detailsNote("Reading the event log…"));
+      const assets = window.MetabrowserAssets;
+      /** @type {Array<Promise<unknown>>} */
+      const loads = [];
+      if (typeof assets?.ensureAsset === "function") {
+        loads.push(assets.ensureAsset("event-reports"));
+        if (typeof window.metabrowser?.failureDetailsQuery !== "function") {
+          loads.push(assets.ensureAsset("sdk-views"));
+        }
+      }
+      Promise.all(loads)
+        .then(() => {
+          if (reading.signal.aborted || disposed) {
+            return;
+          }
+          const mb = window.metabrowser;
+          const reports = mb?.eventReports;
+          if (reports === undefined) {
+            detailsPanel.replaceChildren(detailsNote("The event log is not available here."));
+            return;
+          }
+          const query =
+            typeof mb?.failureDetailsQuery === "function"
+              ? mb.failureDetailsQuery(target.at)
+              : { client: reports.page ?? null, since: null, until: null };
+          return reports.showDetails(detailsPanel, query, { signal: reading.signal });
+        })
+        .catch(() => {
+          if (!reading.signal.aborted && !disposed) {
+            detailsPanel.replaceChildren(detailsNote("The event log could not be read."));
+          }
+        });
+    }
+    detailsToggle.addEventListener("click", () => {
+      if (disposed || detailsTarget === null) {
+        return;
+      }
+      const opening = detailsReading === null;
+      closeDetails();
+      if (opening) {
+        openDetails();
+      }
+    });
+    const detailsUi = {
+      toggle: detailsToggle,
+      panel: detailsPanel,
+      show: false,
+      close: closeDetails,
+    };
+    function paintCurrent() {
+      if (disposed || lastModel === null) {
+        return;
+      }
+      detailsTarget =
+        lastModel.details ??
+        (lastModel.tone === "refreshing" && refreshLate !== null ? { at: null } : null);
+      detailsUi.show = detailsTarget !== null;
+      paint(element, lastModel, actions, live, detailsUi);
+    }
     // A refresh the row shows running is a wait the event log hears of if it runs late, and
     // how it ended (static/event-reports.js, mb-9zp5). The reporter is an on-demand bundle,
     // so it is told when the wait began.
@@ -1317,11 +1459,26 @@
         /** @type {{handle: MetabrowserEventWait | null, ended: boolean}} */
         const wait = { handle: null, ended: false };
         refreshWait = wait;
-        window.MetabrowserAssets?.ensureAsset("event-reports").then(
+        const ready =
+          typeof window.MetabrowserAssets?.ensureAsset === "function"
+            ? window.MetabrowserAssets.ensureAsset("event-reports")
+            : Promise.resolve();
+        ready.then(
           () => {
-            if (!wait.ended) {
+            if (!wait.ended && !disposed) {
               wait.handle =
-                window.metabrowser?.eventReports?.wait("source:refresh", { startedAt }) ?? null;
+                window.metabrowser?.eventReports?.wait("source:refresh", {
+                  startedAt,
+                  onLate: (ms) => {
+                    if (wait.ended || disposed || refreshWait !== wait) {
+                      return;
+                    }
+                    refreshLate = ms;
+                    if (lastModel !== null && lastModel.tone === "refreshing") {
+                      paintCurrent();
+                    }
+                  },
+                }) ?? null;
             }
           },
           () => {},
@@ -1330,6 +1487,9 @@
         refreshWait.ended = true;
         refreshWait.handle?.end(model.tone === "warning" ? "failed" : "ok");
         refreshWait = null;
+        refreshLate = null;
+      } else if (model.tone !== "refreshing") {
+        refreshLate = null;
       }
     };
     controller = createController(
@@ -1374,8 +1534,9 @@
           }
         },
         render: (model) => {
+          lastModel = model;
           noteRefresh(model);
-          paint(element, model, actions, live);
+          paintCurrent();
         },
         reload: () => window.location.reload(),
         navigate: (href) => window.location.assign(href),
@@ -1402,7 +1563,15 @@
     return Object.freeze({
       ...mounted,
       dispose() {
+        disposed = true;
         listening.abort();
+        if (refreshWait !== null) {
+          refreshWait.ended = true;
+          refreshWait.handle?.end("cancelled");
+          refreshWait = null;
+        }
+        refreshLate = null;
+        closeDetails();
         mounted.dispose();
       },
     });
