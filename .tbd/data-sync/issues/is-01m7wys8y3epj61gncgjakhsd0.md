@@ -5,7 +5,7 @@ title: Pulls tab, pull request page, and commit page
 kind: epic
 status: in_progress
 priority: 2
-version: 77
+version: 78
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/506
@@ -88,6 +88,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/970
     at: 2026-11-29T23:21:46.435Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1155
+    at: 2026-12-23T21:07:13.948Z
 delegate: codex@spud10.local
 labels:
   - linear
@@ -158,7 +161,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-20T17:06:37.632Z
-updated_at: 2026-12-23T16:49:27.810Z
+updated_at: 2026-12-23T21:07:13.949Z
 started_at: 2026-11-29T21:54:38.222Z
 extensions:
   linear:
