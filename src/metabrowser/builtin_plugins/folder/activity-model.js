@@ -1505,15 +1505,15 @@ export function describeActivityView(
     rawCadence.bucket_step >= 1
       ? Math.trunc(rawCadence.bucket_step)
       : null;
-  // Ensure `24h` hourly cadence keeps every UTC hour in chronological order (filling any
+  // Infer per-bucket step BEFORE hourly normalization so multi-hour buckets (`bucketStep > 1`)
+  // stay intact instead of being expanded into 1-hour slots.
+  const cadenceBucketStep = inferBucketStep(cadenceUnit, inputBuckets, explicitBucketStep);
+  // Ensure `24h` 1-hour cadence keeps every UTC hour in chronological order (filling any
   // missing zero-commit hours rather than collapsing the 24-hour axis).
   const rawBuckets =
-    uiState.window === "24h" &&
-    cadenceUnit === "hour" &&
-    (explicitBucketStep === null || explicitBucketStep === 1)
+    uiState.window === "24h" && cadenceUnit === "hour" && cadenceBucketStep === 1
       ? normalizeHourlyBuckets(inputBuckets)
       : inputBuckets;
-  const cadenceBucketStep = inferBucketStep(cadenceUnit, rawBuckets, explicitBucketStep);
   let maxCadenceCommits = 0;
   let totalCadenceCommits = 0;
   for (const raw of rawBuckets) {

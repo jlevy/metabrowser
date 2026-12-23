@@ -625,6 +625,16 @@ try {
     narrow.pulseRail && narrow.pulseRail.top >= narrow.pulseMainBottom - 1.5,
     `narrow pulse rail did not stack below main (${narrow.pulseRail?.top} < ${narrow.pulseMainBottom})`,
   );
+  assert.ok(
+    narrow.visibleAxisTicks.length >= 1,
+    `expected visible narrow Overview timeline axis ticks, got: ${JSON.stringify(narrow.visibleAxisTicks)}`,
+  );
+  for (let i = 1; i < narrow.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      narrow.visibleAxisTicks[i].left >= narrow.visibleAxisTicks[i - 1].right - 0.5,
+      `narrow Overview axis ticks overlapped: ${JSON.stringify(narrow.visibleAxisTicks)}`,
+    );
+  }
   await resize(1920, 900);
   await d.frames(2);
 

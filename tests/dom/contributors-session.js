@@ -2002,6 +2002,123 @@ async function main() {
       { isGithub: false },
     );
 
+    // Review A (A2): live wire shape WITHOUT `axis.bucket_step` infers 2-month and 3-month
+    // steps cleanly from `[start, end)` timeline timestamps.
+    const envTwoMonthNoStep = {
+      ...envTwoMonth,
+      axis: {
+        start: "2020-01-01T00:00:00Z",
+        end: "2020-07-01T00:00:00Z",
+        unit: "month",
+        bucket_count: 3,
+      },
+    };
+    const descTwoMonthInferred = model.describeContributorsView(
+      envTwoMonthNoStep,
+      null,
+      { window: "all", scope: "default" },
+      { isGithub: false },
+    );
+    assert.equal(
+      descTwoMonthInferred.axis.bucketStep,
+      2,
+      "Contributors must infer 2-month step without axis.bucket_step",
+    );
+    assert.equal(descTwoMonthInferred.axis.caption, "Commits per 2 months · All time");
+    assert.equal(
+      descTwoMonthInferred.timeline[0]?.tooltip,
+      "Jan – Feb 2020 · 4 commits (2 authors)",
+    );
+
+    const quarterTimeline20 = Array.from({ length: 20 }, (_, i) => {
+      const y1 = 2020 + Math.floor((i * 3) / 12);
+      const m1 = (i * 3) % 12;
+      const y2 = 2020 + Math.floor(((i + 1) * 3) / 12);
+      const m2 = ((i + 1) * 3) % 12;
+      return {
+        start: mkIso(Date.UTC(y1, m1, 1) / 1000),
+        end: mkIso(Date.UTC(y2, m2, 1) / 1000),
+        commits: i + 1,
+        authors: 1,
+      };
+    });
+    const envQuarterNoStep = {
+      ...SAMPLE_GIT_ENV,
+      window: "all",
+      axis: {
+        start: quarterTimeline20[0].start,
+        end: quarterTimeline20[19].end,
+        unit: "month",
+        bucket_count: 20,
+      },
+      timeline: quarterTimeline20,
+      rows: SAMPLE_GIT_ROWS.slice(0, 1).map((row) => ({
+        ...row,
+        sparkline: Array.from({ length: 20 }, () => 1),
+      })),
+    };
+    const descQuarterInferred = model.describeContributorsView(
+      envQuarterNoStep,
+      null,
+      { window: "all", scope: "default" },
+      { isGithub: false },
+    );
+    assert.equal(
+      descQuarterInferred.axis.bucketStep,
+      3,
+      "Contributors must infer 3-month quarter step without axis.bucket_step",
+    );
+    assert.equal(descQuarterInferred.axis.caption, "Commits per quarter · All time");
+
+    // Review A (A1): verify wide-density minimum fractional tick gap >= 0.14 for count=10, 11, 20.
+    for (const [count, stepMonths] of [
+      [10, 1],
+      [11, 1],
+      [20, 3],
+    ]) {
+      const timeline = Array.from({ length: count }, (_, i) => {
+        const y1 = 2020 + Math.floor((i * stepMonths) / 12);
+        const m1 = (i * stepMonths) % 12;
+        const y2 = 2020 + Math.floor(((i + 1) * stepMonths) / 12);
+        const m2 = ((i + 1) * stepMonths) % 12;
+        return {
+          start: mkIso(Date.UTC(y1, m1, 1) / 1000),
+          end: mkIso(Date.UTC(y2, m2, 1) / 1000),
+          commits: 1,
+          authors: 1,
+        };
+      });
+      const d = model.describeContributorsView(
+        {
+          ...SAMPLE_GIT_ENV,
+          window: "all",
+          axis: {
+            start: timeline[0].start,
+            end: timeline[count - 1].end,
+            unit: "month",
+            bucket_count: count,
+          },
+          timeline,
+          rows: SAMPLE_GIT_ROWS.slice(0, 1).map((row) => ({
+            ...row,
+            sparkline: Array.from({ length: count }, () => 1),
+          })),
+        },
+        null,
+        { window: "all", scope: "default" },
+        { isGithub: false },
+      );
+      const wide = d.axis.ticks.wide;
+      assert.ok(wide.length >= 3, `expected >= 3 wide ticks for count=${count}`);
+      for (let i = 1; i < wide.length; i += 1) {
+        const gap = (wide[i].positionPct - wide[i - 1].positionPct) / 100;
+        assert.ok(
+          gap >= 0.14 - 1e-4,
+          `Contributors count=${count} wide tick gap ${gap.toFixed(4)} < 0.14 (${wide[i - 1].label} -> ${wide[i].label})`,
+        );
+      }
+    }
+
     const doc = createMiniDocument();
     const sandbox = createSdkSandbox({ document: doc });
     const prevWindow = globalThis.window;

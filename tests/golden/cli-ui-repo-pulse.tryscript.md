@@ -526,10 +526,10 @@ $ node tests/dom/repo-pulse-session.js
         "wideLabels": [
           "Jan 2020",
           "Oct 2020",
-          "Oct 2021",
+          "Jul 2021",
           "Jul 2022",
           "Apr 2023",
-          "Apr 2024",
+          "Jan 2024",
           "Oct 2024"
         ],
         "allUnique": true

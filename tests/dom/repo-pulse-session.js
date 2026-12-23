@@ -2301,6 +2301,59 @@ async function main() {
       };
     };
 
+    // Review A (A2): verify `describeRepoPulse` infers 2-month and 3-month quarter steps on
+    // the live wire shape WITHOUT `cadence.bucket_step` alongside explicit `bucket_step`.
+    const baseAllPulse = {
+      is_repo: true,
+      generation: "tl-wire-1",
+      scope: "default",
+      window: "all",
+      default_branch: "main",
+      progress: { state: "ready", commits_scanned: 210, truncated: false },
+      totals: {
+        commits_default: 210,
+        commits_all: 210,
+        branches: 1,
+        tags: 0,
+        contributors_total: 1,
+      },
+      active_branches: [],
+      top_contributors: [],
+    };
+    const inferredQuarterDesc = pulseMod.describeRepoPulse(
+      { ...baseAllPulse, cadence: { unit: "month", buckets: quarterBuckets20 } },
+      null,
+      null,
+      { isGithub: false },
+    );
+    assert.equal(
+      inferredQuarterDesc.cadence.bucketStep,
+      3,
+      "Overview pulse must infer quarter step without cadence.bucket_step",
+    );
+    assert.equal(inferredQuarterDesc.cadence.caption, "Commits per quarter · All time");
+    const inferredTwoMonthDesc = pulseMod.describeRepoPulse(
+      { ...baseAllPulse, cadence: { unit: "month", buckets: twoMonthBuckets } },
+      null,
+      null,
+      { isGithub: false },
+    );
+    assert.equal(
+      inferredTwoMonthDesc.cadence.bucketStep,
+      2,
+      "Overview pulse must infer 2-month step without cadence.bucket_step",
+    );
+    assert.equal(inferredTwoMonthDesc.cadence.caption, "Commits per 2 months · All time");
+    // Review A (A1): verify 20-quarter wide ticks keep >= 14% fractional clearance everywhere.
+    const wideQuarters = inferredQuarterDesc.cadence.ticks.wide;
+    for (let i = 1; i < wideQuarters.length; i += 1) {
+      const gap = (wideQuarters[i].positionPct - wideQuarters[i - 1].positionPct) / 100;
+      assert.ok(
+        gap >= 0.14 - 1e-4,
+        `Overview 20-quarter wide tick gap ${gap.toFixed(4)} < 0.14 (${wideQuarters[i - 1].label} -> ${wideQuarters[i].label})`,
+      );
+    }
+
     // Mount Overview panel on a multi-year quarterly cadence fixture and inspect rendered DOM.
     const tlDoc = createMiniDocument("git");
     const tlStore = storeApi.createObjectStore({

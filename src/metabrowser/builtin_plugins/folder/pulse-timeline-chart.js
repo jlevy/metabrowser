@@ -26,6 +26,24 @@ const UTC_MONTHS = Object.freeze([
 export const TIMELINE_DENSITIES = Object.freeze(["narrow", "medium", "wide"]);
 
 /**
+ * Maximum hourly span (7 days = 168 hours) that `normalizeHourlyBuckets` will expand
+ * into contiguous 1-hour slots. Skewed or malformed inputs spanning more than 168 hours
+ * pass through unchanged so a bad timestamp can never allocate thousands of bar nodes.
+ */
+export const MAX_HOURLY_SPAN = 168;
+
+/**
+ * Minimum fractional horizontal spacing (`0..1` of axis width) enforced between adjacent
+ * ticks — including edge-to-interior clearances — for each `@container pulse-timeline`
+ * breakpoint (`28rem = 448px` medium -> >= 89.6px; `44rem = 704px` wide -> >= 98.5px).
+ */
+const MIN_TICK_GAP = Object.freeze({
+  narrow: 0.3,
+  medium: 0.2,
+  wide: 0.14,
+});
+
+/**
  * @typedef {"hour" | "day" | "week" | "month"} TimelineBucketUnit
  * @typedef {"narrow" | "medium" | "wide"} TimelineDensity
  * @typedef {Readonly<{
@@ -396,7 +414,9 @@ export function formatBucketTooltip(startEpoch, endEpoch, options) {
 /**
  * Normalize a `24h` hourly cadence bucket array so every hour in the 24-hour window is
  * present in chronological order with explicit zero-commit placeholders when an input
- * omits quiet hours. Already-contiguous 24-hour arrays pass through untouched.
+ * omits quiet hours. Already-contiguous 24-hour arrays pass through untouched, and
+ * malformed, non-monotonic, multi-hour, or wide-span (`> MAX_HOURLY_SPAN` hours) inputs
+ * return `rawBuckets` unchanged so skewed timestamps stay bounded and intact.
  *
  * @param {readonly unknown[]} rawBuckets
  * @returns {readonly Record<string, unknown>[]}
@@ -405,19 +425,27 @@ export function normalizeHourlyBuckets(rawBuckets) {
   if (!Array.isArray(rawBuckets) || rawBuckets.length === 0) {
     return Object.freeze([]);
   }
+  const passthrough = /** @type {readonly Record<string, unknown>[]} */ (rawBuckets);
+  const stepSec = 3600;
   /** @type {Array<{startEpoch: number, endEpoch: number, commits: number, authors: number, raw: Record<string, unknown>}>} */
   const parsed = [];
   for (const raw of rawBuckets) {
     if (!raw || typeof raw !== "object") {
-      continue;
+      return passthrough;
     }
     const rec = /** @type {Record<string, unknown>} */ (raw);
     const startEpoch = parseUtcEpochSeconds(rec.start);
     const rawEnd = parseUtcEpochSeconds(rec.end);
     if (startEpoch === null) {
-      continue;
+      return passthrough;
     }
-    const endEpoch = rawEnd !== null && rawEnd > startEpoch ? rawEnd : startEpoch + 3600;
+    if (rawEnd !== null && (rawEnd <= startEpoch || rawEnd - startEpoch !== stepSec)) {
+      return passthrough;
+    }
+    if (parsed.length > 0 && startEpoch < parsed[parsed.length - 1].startEpoch) {
+      return passthrough;
+    }
+    const endEpoch = rawEnd !== null ? rawEnd : startEpoch + stepSec;
     parsed.push({
       startEpoch,
       endEpoch,
@@ -434,7 +462,7 @@ export function normalizeHourlyBuckets(rawBuckets) {
   let contiguous24 = parsed.length === 24;
   if (contiguous24) {
     for (let i = 0; i < parsed.length; i += 1) {
-      if (parsed[i].endEpoch - parsed[i].startEpoch !== 3600) {
+      if (parsed[i].endEpoch - parsed[i].startEpoch !== stepSec) {
         contiguous24 = false;
         break;
       }
@@ -448,11 +476,13 @@ export function normalizeHourlyBuckets(rawBuckets) {
     return Object.freeze(parsed.map((item) => item.raw));
   }
 
-  parsed.sort((a, b) => a.startEpoch - b.startEpoch);
-  const stepSec = 3600;
   const maxEnd = parsed.reduce((acc, item) => Math.max(acc, item.endEpoch), parsed[0].endEpoch);
   const minStart = parsed[0].startEpoch;
-  const spanHours = Math.max(24, Math.ceil((maxEnd - minStart) / stepSec));
+  const rawSpanHours = Math.ceil((maxEnd - minStart) / stepSec);
+  if (!Number.isFinite(rawSpanHours) || rawSpanHours <= 0 || rawSpanHours > MAX_HOURLY_SPAN) {
+    return passthrough;
+  }
+  const spanHours = Math.max(24, rawSpanHours);
   const windowStart = maxEnd - spanHours * stepSec;
 
   /** @type {Array<{startEpoch: number, endEpoch: number, commits: number, authors: number}>} */
@@ -488,9 +518,80 @@ export function normalizeHourlyBuckets(rawBuckets) {
 }
 
 /**
+ * Horizontal fractional position (`0..1`) of a tick on a `count`-bucket grid:
+ * index `0` clamps to `0`, index `count - 1` clamps to `1`, and interior ticks center
+ * over their bucket column `(index + 0.5) / count`.
+ *
+ * @param {number} index
+ * @param {number} count
+ * @returns {number}
+ */
+function tickPositionFraction(index, count) {
+  if (count <= 1 || index === 0) {
+    return 0;
+  }
+  if (index === count - 1) {
+    return 1;
+  }
+  return (index + 0.5) / count;
+}
+
+/**
+ * Smallest fractional horizontal gap between adjacent ticks in *indices*.
+ *
+ * @param {readonly number[]} indices
+ * @param {number} count
+ * @returns {number}
+ */
+function minTickPositionGap(indices, count) {
+  let minGap = Number.POSITIVE_INFINITY;
+  for (let i = 1; i < indices.length; i += 1) {
+    const gap =
+      tickPositionFraction(indices[i], count) - tickPositionFraction(indices[i - 1], count);
+    if (gap < minGap) {
+      minGap = gap;
+    }
+  }
+  return minGap;
+}
+
+/**
+ * Sample *target* monotonically increasing indices across `0..count-1` using *dividend*.
+ *
+ * @param {number} count
+ * @param {number} target
+ * @param {number} dividend
+ * @returns {number[]}
+ */
+function sampleTickIndices(count, target, dividend) {
+  if (target >= count) {
+    return Array.from({ length: count }, (_, idx) => idx);
+  }
+  /** @type {number[]} */
+  const picked = [];
+  for (let k = 0; k < target; k += 1) {
+    const idx =
+      k === 0
+        ? 0
+        : k === target - 1
+          ? count - 1
+          : Math.min(count - 1, Math.round((k * dividend) / (target - 1)));
+    if (picked.length === 0 || idx > picked[picked.length - 1]) {
+      picked.push(idx);
+    }
+  }
+  if (picked[picked.length - 1] !== count - 1) {
+    picked.push(count - 1);
+  }
+  return picked;
+}
+
+/**
  * Choose monotonically increasing bucket indices for a density tier (`narrow` = 3,
- * `medium` = 4–5, `wide` = 6–8), always anchoring index `0` and index `count - 1` while
- * avoiding crowded penultimate ticks on medium bucket counts.
+ * `medium` = 4–5, `wide` = up to 7), always anchoring index `0` and index `count - 1`
+ * while guaranteeing at least `MIN_TICK_GAP[density]` fractional spacing between every
+ * adjacent pair (and between the last interior tick and the right edge) so medium bucket
+ * counts (`count = 10, 11, 20`, etc.) never crowd at container breakpoints.
  *
  * @param {number} count
  * @param {TimelineDensity} density
@@ -508,50 +609,29 @@ function selectTickIndices(count, density) {
   }
 
   /** @type {number} */
-  let target;
+  let maxTarget;
   if (density === "narrow") {
-    target = Math.min(count, 3);
+    maxTarget = Math.min(count, 3);
   } else if (density === "medium") {
-    target = count === 7 ? 4 : Math.min(count, 5);
+    maxTarget = count === 7 ? 4 : Math.min(count, 5);
   } else {
-    target = count <= 8 ? count : 7;
+    maxTarget = count <= 7 ? count : 7;
   }
 
-  if (target >= count) {
-    return Array.from({ length: count }, (_, idx) => idx);
-  }
-
-  // Use `count` as the dividend for >= 12 buckets so common calendar counts (24h, 30d, 52w,
-  // 90d) land on clean human steps (4h/6h/12h, 5d/15d, 13w/26w, 15d/45d); use `count - 1`
-  // for small counts so `7d` lands symmetrically on [0, 3, 6] and [0, 2, 4, 6].
-  const dividend = count >= 12 ? count : count - 1;
-  /** @type {number[]} */
-  const picked = [];
-  for (let k = 0; k < target; k += 1) {
-    const idx =
-      k === 0
-        ? 0
-        : k === target - 1
-          ? count - 1
-          : Math.min(count - 1, Math.round((k * dividend) / (target - 1)));
-    if (picked.length === 0 || idx > picked[picked.length - 1]) {
-      picked.push(idx);
+  const minGap = MIN_TICK_GAP[density];
+  // Prefer `count` as the dividend for >= 12 buckets so standard calendar grids (24h, 30d,
+  // 52w, 90d) land on clean human steps (4h/6h/12h, 5d/15d, 13w/26w), falling back to
+  // `count - 1` (and reducing tick count cleanly) whenever any gap would fall under `minGap`.
+  const dividends = count >= 12 ? [count, count - 1] : [count - 1];
+  for (let target = maxTarget; target >= 3; target -= 1) {
+    for (const dividend of dividends) {
+      const candidate = sampleTickIndices(count, target, dividend);
+      if (candidate.length === target && minTickPositionGap(candidate, count) >= minGap - 1e-9) {
+        return candidate;
+      }
     }
   }
-  if (picked[picked.length - 1] !== count - 1) {
-    picked.push(count - 1);
-  }
-
-  // Prevent a penultimate tick from sitting too close to the right edge on medium-N grids
-  // (e.g. `count = 12` wide would otherwise place ticks at indices 10 and 11).
-  if (count >= 10 && picked.length >= 4) {
-    const lastIdx = picked[picked.length - 1];
-    const prevIdx = picked[picked.length - 2];
-    if ((lastIdx - prevIdx) / count < 0.1) {
-      picked.splice(picked.length - 2, 1);
-    }
-  }
-  return picked;
+  return [0, count - 1];
 }
 
 /**
@@ -645,12 +725,7 @@ function buildTicksFromIndices(startEpochs, indices, formatter) {
   for (const index of indices) {
     const epoch = startEpochs[index];
     const align = count === 1 || index === 0 ? "start" : index === count - 1 ? "end" : "center";
-    const positionPct =
-      align === "start"
-        ? 0
-        : align === "end"
-          ? 100
-          : Math.round(((index + 0.5) / count) * 10000) / 100;
+    const positionPct = Math.round(tickPositionFraction(index, count) * 10000) / 100;
     ticks.push(
       Object.freeze({
         index,

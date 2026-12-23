@@ -189,9 +189,9 @@
 }
 
 /* Responsive tick density by `pulse-timeline` container width:
-   - Narrow (< 28rem / 448px): 3 ticks so `--body-font-size` labels keep >= 55px clearance.
-   - Medium (28rem..44rem): 4–5 ticks for intermediate cadence orientation.
-   - Wide (>= 44rem / 704px): 6–8 ticks so individual periods read without hovering. */
+   - Narrow (< 28rem / 448px): 3 ticks (>= 30% min spacing).
+   - Medium (28rem..44rem): 4–5 ticks (>= 20% min spacing, >= 89px clearance at 28rem).
+   - Wide (>= 44rem / 704px): up to 7 ticks (>= 14% min spacing, >= 98px clearance at 44rem). */
 .pulse-timeline-tick:not([data-tick-densities~="narrow"]) {
   display: none;
 }
