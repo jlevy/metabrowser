@@ -4107,7 +4107,7 @@ primitive. Overview’s panels and a pull request’s sections carry it, and
 A heading that counts its section sets the count beside its name
 ([Heading Tallies](#heading-tallies)), as Review comments does.
 
-### Overview Summarizes Peer Tabs and Spreads on Wide Panes
+### Overview Summarizes Peer Tabs
 
 Every summary section on `Overview` (`O`) is a briefer, collapsible projection of a peer
 detail tab (`Activity`, `Contributors`, `Commits`, `Pulls`, `Issues`, and `Treemap` /
@@ -4115,20 +4115,6 @@ detail tab (`Activity`, `Contributors`, `Commits`, `Pulls`, `Issues`, and `Treem
 separate simplified component.
 That keeps key facts concise above the fold while the `README` starts immediately below,
 and ensures drilling into any peer tab feels like expanding the same surface.
-
-Mirroring `File Overview`’s wide-pane horizontal placement of the file-type legend
-beside its file-type bars and treemap, use `@container` breakpoints judiciously so
-complementary panels spread horizontally on wide panes and stack cleanly on narrow
-panes:
-
-- **Wide panes:** dock secondary About metadata in the aligned 15 rem right rail beside
-  `Repository Pulse` (aligning with `File Overview`’s legend rail and KPress’s `README`
-  TOC), place paired summaries side by side (`Top Contributors` beside
-  `Recent Activity`, commit-cadence timeline beside weekday distribution, `Branches`
-  beside `Tags`, and `Contributors` directory beside its hairline-separated profile
-  pane), and expand X-axis tick density to use available horizontal space.
-- **Narrow panes:** stack those same pairs vertically without horizontal clipping or
-  nested scrollboxes.
 
 Separate unrelated concepts into distinct titled sections rather than grouping them
 inside one box. For example, `Releases` sits in its own collapsible `.section-heading`
@@ -4138,6 +4124,26 @@ Everywhere branches and tags appear outside the navigation chooser, reuse `mb.re
 (`.git-ref`, `.git-ref-local`, `.git-ref-remote`, `.git-ref-tag`, `--git-ref-font-size`)
 and its uniform inline ref menu rather than ad-hoc `"View branch"` or `"View tag"`
 buttons.
+
+### Spread Complementary Information Across Wide Panes
+
+This layout rule applies across **every tab and view**, not only `Overview`. Mirroring
+`File Overview`’s wide-pane horizontal placement of the file-type legend beside its
+file-type bars and treemap, any tab or surface that shows complementary panels, legends,
+tallies, charts, lists, or detail panes should use `@container` breakpoints judiciously
+so relevant information spreads horizontally on wide panes rather than leaving empty
+margins or forcing unnecessary vertical scrolling, while stacking cleanly on narrow
+panes:
+
+- **Wide panes:** float legends, metadata rails, companion charts, paired lists, and
+  master-detail panes side by side whenever horizontal room improves scanning—for
+  example, aligned 15 rem right rails on `Overview` (`Repository Pulse` About,
+  `File Overview` legend, `README` TOC), side-by-side `Top Contributors` and
+  `Recent Activity`, single-row KPI strips, side-by-side commit-cadence and weekday
+  charts, two-column `Branches` and `Tags`, side-by-side `Contributors` directory and
+  hairline-separated profile panel, and wider X-axis tick density on timelines.
+- **Narrow panes:** stack those same pairs vertically with zero horizontal clipping and
+  no nested scrollboxes.
 
 ## Overlays, Menus, and Dialogs
 
