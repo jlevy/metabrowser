@@ -529,3 +529,129 @@ def test_a_refused_home_is_probed_again_next_time(
         with pytest.raises(PrivateStorageError):
             probe.probe_application_cache(home, force=True)
     assert probe.probe_application_cache(home).no_replace_rename in {True, False}
+
+
+def test_lock_open_retries_when_entry_is_replaced_during_verification(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent sweep unlinking a freshly created lock file during verification is retried."""
+    from metabrowser.home import PrivateStorageLocation, open_private_file
+
+    real_open = open_private_file
+    attempts = 0
+
+    def racing_open(target_home: Path, relative_path: str, flags: int, **kwargs: Any) -> int:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PrivateStorageError(
+                PrivateStorageViolation.UNVERIFIABLE,
+                PrivateStorageLocation.ENTRY,
+                target_home / relative_path,
+                detail="it was replaced while it was being checked",
+                replaced=True,
+            )
+        return real_open(target_home, relative_path, flags, **kwargs)
+
+    monkeypatch.setattr(locks, "open_private_file", racing_open)
+    lock = staging_entry_lock(home, "acquire-raced")
+    try:
+        assert attempts == 2
+        assert os.fstat(_descriptor(lock)).st_ino == os.lstat(lock.path).st_ino
+    finally:
+        lock.remove_lock_file()
+
+
+def test_open_lock_file_exhausts_identity_attempts_on_persistent_replacement(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persistent replacement during lock verification fails closed at _IDENTITY_ATTEMPTS."""
+    from metabrowser.home import PrivateStorageLocation
+
+    attempts = 0
+
+    def always_replaced(target_home: Path, relative_path: str, flags: int, **kwargs: Any) -> int:
+        nonlocal attempts
+        attempts += 1
+        raise PrivateStorageError(
+            PrivateStorageViolation.UNVERIFIABLE,
+            PrivateStorageLocation.ENTRY,
+            target_home / relative_path,
+            detail="it was replaced while it was being checked",
+            replaced=True,
+        )
+
+    monkeypatch.setattr(locks, "open_private_file", always_replaced)
+    with pytest.raises(PrivateStorageError, match="kept being replaced") as exc_info:
+        staging_entry_lock(home, "acquire-exhausted")
+    assert exc_info.value.violation is PrivateStorageViolation.UNVERIFIABLE
+    assert attempts == locks._IDENTITY_ATTEMPTS  # pyright: ignore[reportPrivateUsage]
+
+
+def test_replace_shared_lock_file_tolerates_vanish_and_replacement_but_refuses_other_errors(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_replace_shared_lock_file returns cleanly on vanish/replacement and re-raises hard errors."""
+    from metabrowser.home import PrivateStorageLocation
+
+    def vanish(*_args: Any, **_kwargs: Any) -> int:
+        raise FileNotFoundError("gone")
+
+    monkeypatch.setattr(locks, "open_private_file", vanish)
+    locks._replace_shared_lock_file(  # pyright: ignore[reportPrivateUsage]
+        home, "locks/staging/vanished.lock"
+    )
+
+    def replaced(target_home: Path, relative_path: str, *_args: Any, **_kwargs: Any) -> int:
+        raise PrivateStorageError(
+            PrivateStorageViolation.UNVERIFIABLE,
+            PrivateStorageLocation.ENTRY,
+            target_home / relative_path,
+            detail="replaced",
+            replaced=True,
+        )
+
+    monkeypatch.setattr(locks, "open_private_file", replaced)
+    locks._replace_shared_lock_file(  # pyright: ignore[reportPrivateUsage]
+        home, "locks/staging/replaced.lock"
+    )
+
+    def symlink_error(target_home: Path, relative_path: str, *_args: Any, **_kwargs: Any) -> int:
+        raise PrivateStorageError(
+            PrivateStorageViolation.SYMLINK,
+            PrivateStorageLocation.ENTRY,
+            target_home / relative_path,
+            detail="symbolic link",
+            replaced=False,
+        )
+
+    monkeypatch.setattr(locks, "open_private_file", symlink_error)
+    with pytest.raises(PrivateStorageError) as exc_info:
+        locks._replace_shared_lock_file(  # pyright: ignore[reportPrivateUsage]
+            home, "locks/staging/symlink.lock"
+        )
+    assert exc_info.value.violation is PrivateStorageViolation.SYMLINK
+
+
+def test_concurrent_cold_publish_unattached_source_succeeds(tmp_path: Path) -> None:
+    """Concurrent cold cache opens and unattached source claims never fail on sweep/tag races."""
+    import concurrent.futures
+    import functools
+
+    from metabrowser.cache.acquire import publish_unattached_source
+    from metabrowser.cache.urls import GitSource
+    from metabrowser.storage_lease import bound_cache_worker, cache_use_scope
+
+    source = GitSource("https", "url", "https://github.com/octo/demo")
+    for trial in range(5):
+        cold_home = tmp_path / f"cold-home-{trial}"
+        with cache_use_scope():
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                worker = functools.partial(publish_unattached_source, source, cold_home)
+                futures = [pool.submit(bound_cache_worker(worker)) for _ in range(4)]
+                results = [future.result() for future in futures]
+            assert len(set(results)) == 1
+            first = results[0]
+            assert first is not None
+            published_home, slug = first
+            assert (published_home / f"sources/{slug}/source.yml").is_file()

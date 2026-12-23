@@ -948,17 +948,27 @@ def ensure_home(home: Path) -> Path:
 
     for directory in F01_DIRECTORIES:
         ensure_private_directory(home, directory)
-    try:
-        fd = open_private_file(home, CACHEDIR_TAG_PATH, os.O_RDONLY)
-    except FileNotFoundError:
-        existing = b""
-    else:
+    for attempt in range(MAX_READ_OPENS):
         try:
-            existing = os.read(fd, len(CACHEDIR_TAG_SIGNATURE))
-        finally:
-            os.close(fd)
-    if existing != CACHEDIR_TAG_SIGNATURE:
-        write_private_file_atomic(home, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+            fd = _open_for_bounded_read(home, CACHEDIR_TAG_PATH, "repair")
+        except FileNotFoundError:
+            try:
+                write_private_file_atomic(
+                    home, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT, replace=False
+                )
+            except FileExistsError:
+                if attempt + 1 == MAX_READ_OPENS:
+                    raise
+                continue
+            break
+        else:
+            try:
+                existing = os.read(fd, len(CACHEDIR_TAG_SIGNATURE))
+            finally:
+                os.close(fd)
+            if existing != CACHEDIR_TAG_SIGNATURE:
+                write_private_file_atomic(home, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+            break
     return home / CACHE_DIRECTORY
 
 

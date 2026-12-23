@@ -8,6 +8,7 @@ validated, or created.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -1140,3 +1141,132 @@ def test_future_configuration_names_its_own_override(tmp_path: Path) -> None:
     assert "METABROWSER_CACHE_DIR" not in message
     assert str(directory) not in message
     assert _snapshot(directory) == before
+
+
+@posix_only
+def test_preflight_layout_rereads_concurrent_layout_and_still_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """preflight_layout tolerates a concurrent opener publishing layout.yml yet still fails closed."""
+    from metabrowser.cache.layout import preflight_layout
+
+    def make_durable_home(name: str) -> Path:
+        h = tmp_path / name
+        h.mkdir(mode=0o700)
+        (h / "sources").mkdir(mode=0o700)
+        (h / "sources" / "demo").mkdir(mode=0o700)
+        return h
+
+    # 1. Valid layout.yml appears between retain_cache_for_read() and durable entry scan -> succeeds.
+    valid_home = make_durable_home("valid")
+    valid_layout = CacheLayout(format=LAYOUT_FORMAT, created_by="0.18.0")
+    calls = 0
+
+    def read_valid(*_args: Any, **_kwargs: Any) -> CacheLayout | None:
+        nonlocal calls
+        calls += 1
+        return None if calls <= 2 else valid_layout
+
+    monkeypatch.setattr(layout_module, "read_layout", read_valid)
+    assert preflight_layout(valid_home) == valid_layout
+    assert calls == 3
+
+    # 2. Future layout format on re-read still raises FutureLayoutFormatError.
+    future_home = make_durable_home("future")
+    calls = 0
+
+    def read_future(*_args: Any, **_kwargs: Any) -> CacheLayout | None:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            return None
+        raise FutureLayoutFormatError("f99", LAYOUT_FORMAT)
+
+    monkeypatch.setattr(layout_module, "read_layout", read_future)
+    with pytest.raises(FutureLayoutFormatError):
+        preflight_layout(future_home)
+    assert calls == 3
+
+    # 3. Unknown format on re-read (f00 not in history) still fails closed with LayoutError.
+    unknown_home = make_durable_home("unknown")
+    unknown_layout = CacheLayout(format="f00", created_by="0.1.0")
+    calls = 0
+
+    def read_unknown(*_args: Any, **_kwargs: Any) -> CacheLayout | None:
+        nonlocal calls
+        calls += 1
+        return None if calls <= 2 else unknown_layout
+
+    monkeypatch.setattr(layout_module, "read_layout", read_unknown)
+    with pytest.raises(LayoutError, match="f00"):
+        preflight_layout(unknown_home)
+    assert calls == 3
+
+    # 4. Still-absent layout.yml with durable entries still fails closed with LayoutError.
+    absent_home = make_durable_home("absent")
+    monkeypatch.setattr(layout_module, "read_layout", lambda *_a, **_kw: None)
+    with pytest.raises(LayoutError):
+        preflight_layout(absent_home)
+
+
+@posix_only
+def test_ensure_home_retries_cachedir_tag_file_exists_and_refuses_symlink_in_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ensure_home retries create-only CACHEDIR.TAG races, refuses symlinks, and bounds retries."""
+    real_write = home_module.write_private_file_atomic
+
+    # 1. Another opener creates a valid CACHEDIR.TAG in the race window -> retry reads and succeeds.
+    race_home = tmp_path / "race-valid"
+    write_calls = 0
+
+    def race_valid_write(
+        target_home: Path, relative_path: str, data: bytes, *, replace: bool = True
+    ) -> None:
+        nonlocal write_calls
+        write_calls += 1
+        if relative_path == home_module.CACHEDIR_TAG_PATH and not replace and write_calls == 1:
+            real_write(target_home, relative_path, CACHEDIR_TAG_CONTENT, replace=False)
+            raise FileExistsError("created concurrently")
+        real_write(target_home, relative_path, data, replace=replace)
+
+    monkeypatch.setattr(home_module, "write_private_file_atomic", race_valid_write)
+    assert ensure_home(race_home) == race_home / home_module.CACHE_DIRECTORY
+    assert write_calls == 1
+    assert (race_home / home_module.CACHEDIR_TAG_PATH).read_bytes() == CACHEDIR_TAG_CONTENT
+
+    # 2. A symlink appears in the race window -> refused with SYMLINK rather than overwritten.
+    symlink_home = tmp_path / "race-symlink"
+    decoy = tmp_path / "decoy.txt"
+    decoy.write_text("do not overwrite")
+    sym_calls = 0
+
+    def race_symlink_write(
+        target_home: Path, relative_path: str, data: bytes, *, replace: bool = True
+    ) -> None:
+        nonlocal sym_calls
+        sym_calls += 1
+        if relative_path == home_module.CACHEDIR_TAG_PATH and not replace and sym_calls == 1:
+            os.symlink(decoy, target_home / relative_path)
+            raise FileExistsError("symlink planted concurrently")
+        real_write(target_home, relative_path, data, replace=replace)
+
+    monkeypatch.setattr(home_module, "write_private_file_atomic", race_symlink_write)
+    with pytest.raises(PrivateStorageError) as exc_info:
+        ensure_home(symlink_home)
+    assert exc_info.value.violation is PrivateStorageViolation.SYMLINK
+    assert decoy.read_text() == "do not overwrite"
+
+    # 3. Repeated FileExistsError exhausts MAX_READ_OPENS and propagates FileExistsError.
+    exhaust_home = tmp_path / "race-exhaust"
+    exhaust_calls = 0
+
+    def always_exists(*_args: Any, **_kwargs: Any) -> None:
+        nonlocal exhaust_calls
+        exhaust_calls += 1
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST))
+
+    monkeypatch.setattr(home_module, "write_private_file_atomic", always_exists)
+    with pytest.raises(FileExistsError):
+        ensure_home(exhaust_home)
+    assert exhaust_calls == home_module.MAX_READ_OPENS
