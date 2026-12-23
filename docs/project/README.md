@@ -101,6 +101,14 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
+  approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
+  release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
+  (`devtools/ci_gate.py`), pre-collection file sharding, shared warm headless Chrome per
+  shard, and split outlier tests; ~3 minute non-queueing `main` pushes; a Nightly deep
+  matrix including `make test-macos` on `macos-26`; and isolated, cache-free,
+  rehearsable Python (`v*` tag-triggered, zero `contents: write`) and macOS release
+  pipelines
 - [Status messages, error surfacing, and compatibility rigor](specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
   roll-up stability and cleanup pass (`mb-wsly`, `mb-i070`, `mb-i2i1`, `mb-3u8i`)
   covering complete reader-safe GitHub refresh copy, `Details` in

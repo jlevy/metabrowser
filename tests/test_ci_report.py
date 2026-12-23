@@ -325,3 +325,64 @@ def test_a_head_contains_its_ancestors_and_not_its_descendants() -> None:
     # A head that reads as an option, or is no commit name at all, shows nothing.
     assert not ci_report.contains("--output=/dev/null", head[1])
     assert not ci_report.contains(None, head[1])
+
+
+def test_gh_api_retries_transient_502_and_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[list[str]] = []
+    sleeps: list[float] = []
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        if len(calls) < 3:
+            return subprocess.CompletedProcess(
+                command, 1, stdout="", stderr="gh: Server Error (HTTP 502)\n"
+            )
+        return subprocess.CompletedProcess(command, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr(ci_report.subprocess, "run", fake_run)
+    assert ci_report.gh_api("repos/o/r/actions/runs", backoff_s=0.5, sleep=sleeps.append) == {
+        "ok": True
+    }
+    assert len(calls) == 3
+    assert sleeps == [0.5, 1.0]
+
+
+def test_fetch_skips_permanently_502_attempt_and_warns_while_keeping_other_runs(
+    tmp_path: Path,
+    workflow: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_gh_api(path: str, **_kwargs: object) -> Json:
+        if "/workflows/" in path:
+            return {"workflow_runs": RUNS[:2]}
+        if "/runs/5/attempts/2/jobs" in path:
+            raise ci_report.ReportError(f"gh api {path} failed: gh: Server Error (HTTP 502)")
+        if "/runs/5/attempts/1/jobs" in path:
+            return {"total_count": 2, "jobs": JOBS[(5, 1)]}
+        if "/runs/6/attempts/1/jobs" in path:
+            return {"total_count": 2, "jobs": JOBS[(6, 1)]}
+        raise AssertionError(f"unexpected path {path}")
+
+    monkeypatch.setattr(ci_report, "gh_api", fake_gh_api)
+    assert ci_report.main(["--runs", "2", "--workflow", str(workflow)]) == 0
+    captured = capsys.readouterr()
+    assert "2 runs, 2 attempts" in captured.out
+    assert "ci-report: warning: skipped unreadable run 5 attempt 2" in captured.err
+
+
+def test_fetch_fails_closed_when_every_attempt_returns_502(
+    workflow: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fake_gh_api(path: str, **_kwargs: object) -> Json:
+        if "/workflows/" in path:
+            return {"workflow_runs": RUNS[:1]}
+        raise ci_report.ReportError(f"gh api {path} failed: gh: Server Error (HTTP 502)")
+
+    monkeypatch.setattr(ci_report, "gh_api", fake_gh_api)
+    assert ci_report.main(["--runs", "1", "--workflow", str(workflow)]) == 1
+    assert "HTTP 502" in capsys.readouterr().err
