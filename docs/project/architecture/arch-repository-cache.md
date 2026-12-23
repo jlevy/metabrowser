@@ -107,7 +107,7 @@ It refuses acquisitions that need to write.
     state.yml
     store-alias.yml
     pulls/                      provider SQLite WAL catalog and blobs/
-      catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta
+      catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta, repo_metadata, commit_attributions, contributor_profiles
       blobs/<h[0:2]>/<h>.json   Model 3 content-addressed Tier 2 JSON blobs
   repos/<store key>/            one per Git database
     repository.git/

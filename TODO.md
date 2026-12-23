@@ -7,8 +7,8 @@ Beads track the work.
 ## Release State
 
 The published CLI is
-[0.16.0](https://github.com/jlevy/metabrowser/releases/tag/v0.16.0). The native alpha
-was qualified against that CLI in #1036. Signed macOS distribution has its own
+[0.18.0](https://github.com/jlevy/metabrowser/releases/tag/v0.18.0). The native alpha
+(`macos-v0.1.0`) was qualified against CLI 0.17.0. Signed macOS distribution has its own
 [publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md).
 See [CHANGELOG.md](CHANGELOG.md) and [the release queue](changelog.d/README.md) for
 merged changes that have yet to ship.
@@ -25,7 +25,7 @@ merged changes that have yet to ship.
 | Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, and readiness verdicts ship. Workload tuning and checking a guide before publication remain open. |
 | Quick Search | [File search](docs/project/specs/active/plan-2026-07-17-scalable-file-search.md) (`mb-qlsx`). File and pull-request completions ship. Server-side filename and full-text providers remain open. |
 | Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-aumr`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), and [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`). Tables and structured views ship. Isolation, model changes, and large-collection work remain active. |
-| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, and event reports ship. Later views and telemetry remain tracked. |
+| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`), [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`), and [status messages, error surfacing, and compatibility rigor](docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md) (`mb-wsly`, `mb-i070`). Catalogs, session views, event reports, and Pulls operational status ship. Complete refresh copy, `Details` in operational status, writer health, in-UI `cache-clear` reset, and cache-wide Doctor compatibility checks remain open. |
 | Verification and CI | [Functional UI parity](docs/project/specs/active/plan-2026-09-10-functional-ui-cli-parity.md) (`mb-n9xg`) and [Fast CI](docs/project/specs/active/plan-2026-11-16-fast-ci.md) (`mb-3mqe`). The parity gates and measured CI sharding ship. Remaining coverage, runtime costs, and branch protection stay open. |
 | Demos | [Shared demo toolkit](docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md) (`mb-jg41`). The demo adapter runs against the vidtk preview. |
 
