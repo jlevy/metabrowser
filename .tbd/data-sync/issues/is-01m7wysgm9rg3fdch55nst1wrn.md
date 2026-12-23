@@ -5,7 +5,7 @@ title: "CI speed: finish the Fast CI plan and verify its phases"
 kind: epic
 status: in_progress
 priority: 2
-version: 38
+version: 39
 spec_path: docs/project/specs/active/plan-2026-11-16-fast-ci.md
 refs:
   - kind: pr
@@ -53,6 +53,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1166
     at: 2026-12-23T23:09:34.813Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1167
+    at: 2026-12-23T23:29:15.170Z
 labels:
   - linear
   - Improvement
@@ -81,7 +84,7 @@ child_order_hints:
   - is-01maj1m76gtqthq6thsmnn7qrr
   - is-01maj1m80w0q2festd3h120q80
 created_at: 2026-11-20T17:06:45.512Z
-updated_at: 2026-12-23T23:09:34.814Z
+updated_at: 2026-12-23T23:29:15.171Z
 extensions:
   linear:
     id: 1ece55fe-0ac1-49d4-bf60-5ea298d7306c
