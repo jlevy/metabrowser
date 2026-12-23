@@ -344,14 +344,23 @@ def test_make_test_runs_each_tier_by_its_expression_and_the_parallel_ones_on_wor
     names = ("PARALLEL_TIER", "SERIAL_TIER", "CHROME_TIER")
     assert tuple(_makefile_value(makefile, name) for name in names) == TIERS
     workers = "-n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0"
-    assert recipe(makefile, "test-parallel") == (
-        f'\t$(PYTEST) -m "$(PARALLEL_TIER)" {workers} --shard-by=file'
+    parallel_recipe = " ".join(recipe(makefile, "test-parallel").replace("\\\n", " ").split())
+    assert parallel_recipe == (
+        "$(SHARD_FILES) --tier parallel $(if $(SHARD),--shard $(SHARD)) -- "
+        f'$(PYTEST_BASE) -m "$(PARALLEL_TIER)" {workers}'
     )
-    assert recipe(makefile, "test-serial") == '\t$(PYTEST) $(EVERY_TEST) -m "$(SERIAL_TIER)"'
-    assert recipe(makefile, "test-chrome") == '\t$(PYTEST) $(EVERY_TEST) -m "$(CHROME_TIER)"'
-    assert workers in recipe(makefile, "test-admitted-git")
-    assert "$(if $(SHARD),--shard=$(SHARD) --shard-by=file)" in recipe(
-        makefile, "test-admitted-git"
+    assert recipe(makefile, "test-serial") == (
+        "\t$(SHARD_FILES) --tier serial -- "
+        '$(PYTEST_BASE) $(EVERY_TEST) -m "$(SERIAL_TIER)" $(if $(SHARD),--shard=$(SHARD))'
+    )
+    assert recipe(makefile, "test-chrome") == (
+        "\t$(SHARD_FILES) --tier chrome -- "
+        '$(PYTEST_BASE) $(EVERY_TEST) -m "$(CHROME_TIER)" $(if $(SHARD),--shard=$(SHARD))'
+    )
+    admitted_recipe = " ".join(recipe(makefile, "test-admitted-git").replace("\\\n", " ").split())
+    assert workers in admitted_recipe
+    assert (
+        "$(SHARD_FILES) --tier admitted-git $(if $(SHARD),--shard $(SHARD)) --" in admitted_recipe
     )
     assert "$(if $(SHARD),--shard=$(SHARD))" in " ".join(makefile_list(makefile, "PYTEST"))
     # A CI job calls each target directly, so each installs first (via the lockfile stamp) and is phony.

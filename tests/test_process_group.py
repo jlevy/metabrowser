@@ -170,7 +170,11 @@ CHROME_TESTS = (
     "tests.test_type_scale_chrome",
     "tests.test_view_header_chrome",
 )
-CHROME_TESTS_EXEMPT = ("tests.test_process_group", "tests.test_suite_tiers")
+CHROME_TESTS_EXEMPT = (
+    "tests.test_process_group",
+    "tests.test_shard_files",
+    "tests.test_suite_tiers",
+)
 # Creating the profile and the test's own setup, before its bounds start.
 SETUP_ALLOWANCE_S = 3.0
 
@@ -658,7 +662,12 @@ def test_chrome_keeps_its_processes_in_the_launched_group(chrome_profile: Path) 
     run = run_in_own_group(
         [require_node(), str(PROBE)],
         timeout_s=PROBE_BUDGET_S,
-        env={**os.environ, "CHROME_BIN": require_chrome(), "CHROME_PROFILES": str(chrome_profile)},
+        env={
+            **os.environ,
+            "CHROME_BIN": require_chrome(),
+            "CHROME_PROFILES": str(chrome_profile),
+            "METABROWSER_ISOLATED_CHROME": "1",
+        },
     )
     assert not run.timed_out, f"the probe ran past its {PROBE_BUDGET_S} s:\n{run.stderr}"
     assert run.returncode == 0, run.stderr or run.stdout

@@ -162,8 +162,9 @@ SHARD ?=
 # Chrome tiers, which are dealt by test, list every test (EVERY_TEST): a part of either
 # holds few tests, but more than 25 once the heavy tests fill another part. A missing
 # Node or Git stops the run; see tests/required_tools.py.
-PYTEST := $(STRICT_SKIPS) $(UV_RUN) pytest -rs --durations=25 --file-durations=0 \
-	$(if $(SHARD),--shard=$(SHARD))
+PYTEST_BASE := $(UV_RUN) pytest -rs --durations=25 --file-durations=0
+PYTEST := $(STRICT_SKIPS) $(PYTEST_BASE) $(if $(SHARD),--shard=$(SHARD))
+SHARD_FILES := $(STRICT_SKIPS) $(UV_RUN) python -m devtools.shard_files
 EVERY_TEST := --durations=0
 # The tiers' -m expressions, which tests/suite_tiers.py defines as TIERS: together they
 # hold every test once, whatever is marked.
@@ -186,15 +187,17 @@ test: test-parallel test-serial test-chrome test-goldens
 
 # --max-worker-restart=0 fails fast with StackDumps when a worker crashes or times out
 # instead of hitting pytest-xdist 3.8.0's loadscope remove_node infinite empty-work-unit
-# deadlock.
+# deadlock. devtools.shard_files selects each tier's modules (and deals file-sharded
+# tiers) before pytest collects so workers never import 600+ unrelated modules.
 test-parallel:
-	$(PYTEST) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 --shard-by=file
+	$(SHARD_FILES) --tier parallel $(if $(SHARD),--shard $(SHARD)) -- \
+		$(PYTEST_BASE) -m "$(PARALLEL_TIER)" -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
 
 test-serial:
-	$(PYTEST) $(EVERY_TEST) -m "$(SERIAL_TIER)"
+	$(SHARD_FILES) --tier serial -- $(PYTEST_BASE) $(EVERY_TEST) -m "$(SERIAL_TIER)" $(if $(SHARD),--shard=$(SHARD))
 
 test-chrome:
-	$(PYTEST) $(EVERY_TEST) -m "$(CHROME_TIER)"
+	$(SHARD_FILES) --tier chrome -- $(PYTEST_BASE) $(EVERY_TEST) -m "$(CHROME_TIER)" $(if $(SHARD),--shard=$(SHARD))
 
 test-goldens:
 	$(RUN_GOLDENS) $(if $(SHARD),--shard $(SHARD)) $(QUOTED_GOLDENS) -- $(TRYSCRIPT) run
@@ -280,16 +283,24 @@ ADMITTED_GIT_TESTS := \
 	tests/test_acquire_stall_and_hangup.py \
 	tests/test_acquire_phases.py \
 	tests/test_github_pulls.py \
+	tests/test_github_pulls_mirror.py \
+	tests/test_github_pulls_jobs.py \
+	tests/test_github_pulls_cores.py \
+	tests/test_github_pulls_recovery.py \
+	tests/test_github_pulls_priority.py \
 	tests/test_guided_review_route.py \
 	tests/test_github_pull_list.py \
 	tests/test_pulls_nav.py \
 	tests/test_checkout_overlay.py \
+	tests/test_checkout_overlay_storage.py \
+	tests/test_checkout_overlay_lender.py \
 	tests/test_checkout_revisions.py \
 	tests/test_checkout_store.py \
 	tests/test_source_ref_selector_origin_session.py \
 	tests/test_cli_source_checkout_golden.py \
 	tests/test_cli_checkout_store_golden.py \
 	tests/test_github_checkout.py \
+	tests/test_github_checkout_comparison.py \
 	tests/test_cli_github_checkout_golden.py \
 	tests/test_cli_checkout_golden.py \
 	tests/test_cli_github_pull_golden.py \
@@ -342,8 +353,8 @@ ADMITTED_GIT_TESTS := \
 	tests/test_admitted_git_gate.py
 
 test-admitted-git:
-	$(STRICT_SKIPS) $(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
-		$(if $(SHARD),--shard=$(SHARD) --shard-by=file) $(ADMITTED_GIT_TESTS)
+	$(SHARD_FILES) --tier admitted-git $(if $(SHARD),--shard $(SHARD)) -- \
+		$(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
 
 # The outer tiers nothing in CI runs. docs/dev-e2e-testing.md ("Test Tiers") says what each
 # covers and when to run it.

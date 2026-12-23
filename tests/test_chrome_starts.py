@@ -218,6 +218,7 @@ def test_a_session_leaves_no_file_in_chrome_s_temporary_directory(chrome_profile
                 **os.environ,
                 "CHROME_BIN": require_chrome(),
                 "CHROME_PROFILES": str(chrome_profile),
+                chrome_starts.ISOLATED_ENV: "1",
                 "TMPDIR": temporary,
                 MAC_TEMPORARY: temporary,
             },

@@ -291,70 +291,35 @@ async function startChrome(bin, profiles, width, height, boundMs, args, minimumF
     await abandon(chrome, exited, profile, spawnError === null);
     return { ok: false, failure: failure ?? "opened no socket", retryable, ms, tail };
   }
-  return { ok: true, chrome, exited, profile, socket, ms };
+  return { ok: true, chrome, exited, profile, socket, port: /** @type {string} */ (port), ms };
 }
 
 /**
- * A headless Chrome with one page, started in at most `attempts` tries: a start whose
- * Chrome exited is abandoned, written to stderr with the end of Chrome's, and made again,
- * and the last failure, or a start cut off at its bound, throws with every start's reason
- * and the last one's stderr. The suite's warm-up (tests/dom/chrome-warm-up.mjs) makes one
- * long start, and the test of the starts (tests/dom/chrome-start-retry.mjs) short ones;
- * other sessions use the default retry timing.
- * @param {string} bin
- * @param {{profiles: string, width?: number, height?: number, startBoundMs?: number,
- *   attempts?: number, args?: string[], minimumFontSize?: number}} options
+ * Open a WebSocket to *url* within *deadline* (epoch ms), or throw.
+ * @param {string} url @param {number} deadline @returns {Promise<WebSocket>}
  */
-export async function launchChrome(
-  bin,
-  {
-    profiles,
-    width = 1280,
-    height = 900,
-    startBoundMs = START_BOUND_MS,
-    attempts = START_ATTEMPTS,
-    args = [],
-    minimumFontSize,
-  },
-) {
-  /** @type {string[]} */
-  const failures = [];
-  for (let attempt = 1; ; attempt += 1) {
-    const start = await startChrome(
-      bin,
-      profiles,
-      width,
-      height,
-      startBoundMs,
-      args,
-      minimumFontSize,
-    );
-    if (start.ok) {
-      noteStart({ attempt, ok: true, ms: start.ms });
-      return session(start);
-    }
-    noteStart({ attempt, ok: false, ms: start.ms, failure: start.failure, tail: start.tail });
-    failures.push(`start ${attempt} ${start.failure}`);
-    const stderr = start.tail.trimEnd() || "(nothing)";
-    if (!start.retryable || attempt >= attempts) {
-      throw new Error(
-        `Chrome did not start in ${attempt} ${attempt === 1 ? "try" : "tries"}: ` +
-          `${failures.join("; ")}\n` +
-          `Chrome's stderr, the end, from start ${attempt}:\n${stderr}`,
-      );
-    }
-    console.error(
-      `launchChrome: start ${attempt} of ${attempts} ${start.failure}; starting Chrome ` +
-        `again. Its stderr, the end:\n${stderr}`,
-    );
+async function openWebSocket(url, deadline) {
+  const opening = new WebSocket(url);
+  /** @type {NodeJS.Timeout | undefined} */
+  let bound;
+  const opened = await new Promise((resolve) => {
+    opening.onopen = () => resolve(true);
+    opening.onerror = () => resolve(false);
+    bound = setTimeout(() => resolve(false), Math.max(deadline - Date.now(), POLL_MS));
+  });
+  clearTimeout(bound);
+  if (!opened) {
+    opening.close();
+    throw new Error(`opened no WebSocket to ${url}`);
   }
+  return opening;
 }
 
 /**
- * The protocol over a started Chrome's page socket, and the session's close.
- * @param {{chrome: import("node:child_process").ChildProcess, exited: Promise<unknown>, profile: string, socket: WebSocket}} start
+ * Wire CDP `send`, `on`, `evaluate`, and `waitFor` over an open WebSocket.
+ * @param {WebSocket} socket
  */
-function session({ chrome, exited, profile, socket }) {
+function cdpSession(socket) {
   let next = 0;
   /** @type {Map<number, (message: any) => void>} */
   const pending = new Map();
@@ -370,6 +335,12 @@ function session({ chrome, exited, profile, socket }) {
     }
     pending.get(message.id)?.(message);
     pending.delete(message.id);
+  };
+  socket.onclose = () => {
+    for (const resolve of pending.values()) {
+      resolve({ error: { message: "WebSocket closed" } });
+    }
+    pending.clear();
   };
   /**
    * A protocol event: call *listener* with the params of each *method* event.
@@ -412,10 +383,201 @@ function session({ chrome, exited, profile, socket }) {
     }
     throw new Error(`timed out waiting for ${expression}`);
   };
+  return { evaluate, on, send, waitFor };
+}
+
+/**
+ * Start one warm headless Chrome browser to share across a shard's standard tests via
+ * isolated CDP browser contexts (`Target.createBrowserContext`). Notes the start in
+ * `METABROWSER_CHROME_STARTS` identically to `launchChrome`.
+ * @param {string} bin @param {{profiles: string, startBoundMs?: number}} options
+ */
+export async function startSharedBrowser(bin, { profiles, startBoundMs = START_BOUND_MS }) {
+  const start = await startChrome(bin, profiles, 1280, 900, startBoundMs, [], undefined);
+  if (!start.ok) {
+    noteStart({
+      attempt: 1,
+      ok: false,
+      ms: start.ms,
+      failure: start.failure,
+      tail: start.tail,
+    });
+    const stderr = start.tail.trimEnd() || "(nothing)";
+    throw new Error(
+      `Chrome did not start in 1 try: start 1 ${start.failure}\n` +
+        `Chrome's stderr, the end, from start 1:\n${stderr}`,
+    );
+  }
+  const { chrome, exited, profile, socket, port, ms } = start;
+  socket.close();
+  /** @type {string} */
+  let browserWsUrl;
+  try {
+    const signal = AbortSignal.timeout(5000);
+    /** @type {{webSocketDebuggerUrl?: string}} */
+    const version = await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal })).json();
+    if (!version.webSocketDebuggerUrl) {
+      throw new Error("Chrome /json/version returned no webSocketDebuggerUrl");
+    }
+    browserWsUrl = version.webSocketDebuggerUrl;
+  } catch (error) {
+    await stopChrome(chrome, exited);
+    fs.rmSync(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 });
+    const failure = `gave no browser WebSocket URL (${error})`;
+    noteStart({ attempt: 1, ok: false, ms, failure, tail: "" });
+    throw new Error(`Chrome did not start in 1 try: start 1 ${failure}`);
+  }
+  noteStart({ attempt: 1, ok: true, ms });
+  const close = async () => {
+    await stopChrome(chrome, exited);
+    fs.rmSync(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 });
+  };
+  return { browserWsUrl, close };
+}
+
+/**
+ * Attach to an already-running shared Chrome browser, creating a fresh incognito
+ * BrowserContext and page target with the requested viewport and scale factor 1.
+ * @param {string} browserWsUrl @param {{width: number, height: number, startBoundMs: number}} options
+ */
+async function attachSharedChrome(browserWsUrl, { width, height, startBoundMs }) {
+  const deadline = Date.now() + startBoundMs;
+  const parsed = new URL(browserWsUrl);
+  const browserSocket = await openWebSocket(browserWsUrl, deadline);
+  const browser = cdpSession(browserSocket);
+  /** @type {string | null} */
+  let browserContextId = null;
+  /** @type {string | null} */
+  let targetId = null;
+  try {
+    const created = await browser.send("Target.createBrowserContext", { disposeOnDetach: true });
+    browserContextId = created.browserContextId;
+    const target = await browser.send("Target.createTarget", {
+      url: "about:blank",
+      width,
+      height,
+      browserContextId,
+    });
+    targetId = target.targetId;
+    const pageUrl = `ws://${parsed.host}/devtools/page/${targetId}`;
+    const pageSocket = await openWebSocket(pageUrl, deadline);
+    const page = cdpSession(pageSocket);
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    const close = async () => {
+      pageSocket.close();
+      if (targetId !== null) {
+        await browser.send("Target.closeTarget", { targetId }).catch(() => {});
+      }
+      if (browserContextId !== null) {
+        await browser.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+      }
+      browserSocket.close();
+    };
+    return { ...page, close };
+  } catch (error) {
+    if (targetId !== null) {
+      await browser.send("Target.closeTarget", { targetId }).catch(() => {});
+    }
+    if (browserContextId !== null) {
+      await browser.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    }
+    browserSocket.close();
+    throw error;
+  }
+}
+
+/**
+ * A headless Chrome with one page, started in at most `attempts` tries: a start whose
+ * Chrome exited is abandoned, written to stderr with the end of Chrome's, and made again,
+ * and the last failure, or a start cut off at its bound, throws with every start's reason
+ * and the last one's stderr. When a pytest shard has a warm shared Chrome daemon running
+ * (`METABROWSER_SHARED_CHROME_URL`) and the caller needs no custom CLI flags, profile
+ * preferences, or custom retry bounds, this attaches to that daemon in a fresh incognito
+ * `BrowserContext` instead of spawning a new browser process, falling back to an isolated
+ * start if attachment fails.
+ * @param {string} bin
+ * @param {{profiles: string, width?: number, height?: number, startBoundMs?: number,
+ *   attempts?: number, args?: string[], minimumFontSize?: number}} options
+ */
+export async function launchChrome(
+  bin,
+  {
+    profiles,
+    width = 1280,
+    height = 900,
+    startBoundMs = START_BOUND_MS,
+    attempts = START_ATTEMPTS,
+    args = [],
+    minimumFontSize,
+  },
+) {
+  const sharedUrl = process.env.METABROWSER_SHARED_CHROME_URL;
+  const sharedBin = process.env.METABROWSER_SHARED_CHROME_BIN;
+  const canShare =
+    Boolean(sharedUrl) &&
+    sharedBin === bin &&
+    process.env.METABROWSER_ISOLATED_CHROME !== "1" &&
+    args.length === 0 &&
+    minimumFontSize === undefined &&
+    startBoundMs === START_BOUND_MS &&
+    attempts === START_ATTEMPTS;
+  if (canShare && sharedUrl) {
+    try {
+      return await attachSharedChrome(sharedUrl, { width, height, startBoundMs });
+    } catch (error) {
+      console.error(
+        `launchChrome: could not attach to shared Chrome (${error}); starting isolated Chrome`,
+      );
+    }
+  }
+  /** @type {string[]} */
+  const failures = [];
+  for (let attempt = 1; ; attempt += 1) {
+    const start = await startChrome(
+      bin,
+      profiles,
+      width,
+      height,
+      startBoundMs,
+      args,
+      minimumFontSize,
+    );
+    if (start.ok) {
+      noteStart({ attempt, ok: true, ms: start.ms });
+      return session(start);
+    }
+    noteStart({ attempt, ok: false, ms: start.ms, failure: start.failure, tail: start.tail });
+    failures.push(`start ${attempt} ${start.failure}`);
+    const stderr = start.tail.trimEnd() || "(nothing)";
+    if (!start.retryable || attempt >= attempts) {
+      throw new Error(
+        `Chrome did not start in ${attempt} ${attempt === 1 ? "try" : "tries"}: ` +
+          `${failures.join("; ")}\n` +
+          `Chrome's stderr, the end, from start ${attempt}:\n${stderr}`,
+      );
+    }
+    console.error(
+      `launchChrome: start ${attempt} of ${attempts} ${start.failure}; starting Chrome ` +
+        `again. Its stderr, the end:\n${stderr}`,
+    );
+  }
+}
+
+/**
+ * The protocol over a started Chrome's page socket, and the session's close.
+ * @param {{chrome: import("node:child_process").ChildProcess, exited: Promise<unknown>, profile: string, socket: WebSocket}} start
+ */
+function session({ chrome, exited, profile, socket }) {
+  const cdp = cdpSession(socket);
   const close = async () => {
     socket.close();
     await stopChrome(chrome, exited);
     fs.rmSync(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 });
   };
-  return { close, evaluate, on, send, waitFor };
+  return { ...cdp, close };
 }

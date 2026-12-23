@@ -319,12 +319,13 @@ def pytest_runtestloop(session: pytest.Session) -> Generator[None, object, objec
         and any(item.get_closest_marker(suite_tiers.CHROME_MARKER) for item in session.items)
     ):
         basetemp = session.config._tmp_path_factory.getbasetemp()  # pyright: ignore[reportAttributeAccessIssue]
-        told = chrome_starts.warm_up(basetemp)
-        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
-        if isinstance(reporter, pytest.TerminalReporter):
-            for line in told:
-                reporter.write_line(line)
-            reporter.flush()
+        with chrome_starts.shared_session(basetemp) as told:
+            reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+            if isinstance(reporter, pytest.TerminalReporter):
+                for line in told:
+                    reporter.write_line(line)
+                reporter.flush()
+            return (yield)
     return (yield)
 
 

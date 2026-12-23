@@ -370,23 +370,48 @@ async function main() {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1279, y: 899 });
       await settle();
     };
-    const pixel = async ({ x, y }) => {
+    // Read two pixels on the same horizontal row in one compositor screenshot, halving
+    // CDP screenshot round-trips per chip while reading the exact same pixels.
+    const pixelPair = async (first, second) => {
+      const minX = Math.min(first.x, second.x);
+      const maxX = Math.max(first.x, second.x);
+      const width = maxX - minX + 1;
       const { data } = await send("Page.captureScreenshot", {
         format: "png",
-        clip: { x, y, width: 1, height: 1, scale: 1 },
+        clip: { x: minX, y: first.y, width, height: 1, scale: 1 },
       });
       const png = Buffer.from(data, "base64");
+      let colorType = 2;
       const idat = [];
       for (let at = 8; at < png.length; ) {
         const length = png.readUInt32BE(at);
         const type = png.toString("latin1", at + 4, at + 8);
-        if (type === "IDAT") {
+        if (type === "IHDR") {
+          colorType = png[at + 8 + 9];
+        } else if (type === "IDAT") {
           idat.push(png.subarray(at + 8, at + 8 + length));
         }
         at += 12 + length;
       }
+      const bpp = colorType === 6 ? 4 : 3;
       const raw = zlib.inflateSync(Buffer.concat(idat));
-      return [raw[1], raw[2], raw[3]];
+      const filter = raw[0];
+      const row = Buffer.from(raw.subarray(1, 1 + width * bpp));
+      // Unfilter a single-row scanline (above row is all zeros).
+      if (filter === 1 || filter === 4) {
+        for (let i = bpp; i < row.length; i += 1) {
+          row[i] = (row[i] + row[i - bpp]) & 0xff;
+        }
+      } else if (filter === 3) {
+        for (let i = bpp; i < row.length; i += 1) {
+          row[i] = (row[i] + (row[i - bpp] >> 1)) & 0xff;
+        }
+      }
+      const rgb = (x) => {
+        const offset = (x - minX) * bpp;
+        return [row[offset], row[offset + 1], row[offset + 2]];
+      };
+      return [rgb(first.x), rgb(second.x)];
     };
     const click = async (selector) => {
       await waitFor(`document.querySelector(${JSON.stringify(selector)}) !== null`, STEP_MS);
@@ -417,16 +442,13 @@ async function main() {
           }
           continue;
         }
-        await away();
-        const restGround = await pixel(place.ground);
-        const restBeside = await pixel(place.beside);
+        const [restGround, restBeside] = await pixelPair(place.ground, place.beside);
         const rest = await evaluate(
           `(${READ})(${chip.index}, ${JSON.stringify(chip.path)}, ${JSON.stringify(place.middle)})`,
         );
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...place.middle });
         await settle();
-        const hoverGround = await pixel(place.ground);
-        const hoverBeside = await pixel(place.beside);
+        const [hoverGround, hoverBeside] = await pixelPair(place.ground, place.beside);
         const hover = await evaluate(
           `(${READ})(${chip.index}, ${JSON.stringify(chip.path)}, ${JSON.stringify(place.middle)})`,
         );

@@ -360,10 +360,12 @@ def test_the_tiers_print_the_times_a_refresh_reads() -> None:
 
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
 
-    assert "--file-durations=0" in makefile_list(makefile, "PYTEST")
+    assert "--file-durations=0" in makefile_list(makefile, "PYTEST_BASE")
     assert makefile_list(makefile, "EVERY_TEST") == ["--durations=0"]
+    for target in ("test-parallel", "test-serial", "test-chrome"):
+        assert "$(PYTEST_BASE)" in recipe(makefile, target)
     for target in ("test-serial", "test-chrome"):
-        assert "$(PYTEST) $(EVERY_TEST) " in recipe(makefile, target)
+        assert "$(PYTEST_BASE) $(EVERY_TEST) " in recipe(makefile, target)
     assert recipe(makefile, "shard-weights") == (
         "\t$(UV_RUN) python -m devtools.refresh_shard_weights $(SHARD_WEIGHTS_FLAGS)"
     )
