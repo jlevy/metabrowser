@@ -1629,8 +1629,11 @@ at a target large enough to hit in a popup.
 
 Build a chip group with `metabrowser.filterControls.groupHtml` and `bind`, including
 outside a filter bar: an exclusive choice is the same control whatever it chooses.
-A consumer may repaint the group from its state on every change, and `bind` puts focus
-back on the chosen chip, so the arrow keys keep working.
+Use `metabrowser.filterControls.menuGroupHtml` (a `.chip-menu` over a `.menu` of
+`menuitemradio` items) for sort and filter dropdowns rather than raw native `<select>`
+elements, whose chevron geometry and control height diverge from the shell’s chrome
+across platforms. A consumer may repaint the group from its state on every change, and
+`bind` puts focus back on the chosen chip, so the arrow keys keep working.
 The [diff toolbar](project/architecture/arch-plugin-diff-interface.md#diff-toolbar) uses
 joined choices for the whole comparison.
 An eligible file uses **Rendered** | **Source** in its own header.
@@ -4094,11 +4097,47 @@ The title of a section in a stack is `.section-heading`: the tab bar’s upperca
 tracked sans grammar at `--body-font-size`, over a neutral rule.
 `--section-heading-divider-gap` sets the space between its content and the rule, so the
 rule is equally close to a heading with or without a disclosure control.
+A section heading sits directly on the page ground (`--bg`) over its bottom rule—never
+inside a shaded card background or an extra surrounding border—and a collapsible heading
+uses a transparent, borderless `button.section-disclosure-trigger` inside the heading so
+no operating-system button box appears around the title.
 A use site owns the space around the heading, and the type and the rule stay with the
 primitive. Overview’s panels and a pull request’s sections carry it, and
 `test_section_headings_and_fold_expanders_are_primitives` holds it.
 A heading that counts its section sets the count beside its name
 ([Heading Tallies](#heading-tallies)), as Review comments does.
+
+### Overview Summarizes Peer Tabs and Spreads on Wide Panes
+
+Every summary section on `Overview` (`O`) is a briefer, collapsible projection of a peer
+detail tab (`Activity`, `Contributors`, `Commits`, `Pulls`, `Issues`, and `Treemap` /
+`Files`), built from the same visual primitives, tokens, and tallies rather than a
+separate simplified component.
+That keeps key facts concise above the fold while the `README` starts immediately below,
+and ensures drilling into any peer tab feels like expanding the same surface.
+
+Mirroring `File Overview`’s wide-pane horizontal placement of the file-type legend
+beside its file-type bars and treemap, use `@container` breakpoints judiciously so
+complementary panels spread horizontally on wide panes and stack cleanly on narrow
+panes:
+
+- **Wide panes:** dock secondary About metadata in the aligned 15 rem right rail beside
+  `Repository Pulse` (aligning with `File Overview`’s legend rail and KPress’s `README`
+  TOC), place paired summaries side by side (`Top Contributors` beside
+  `Recent Activity`, commit-cadence timeline beside weekday distribution, `Branches`
+  beside `Tags`, and `Contributors` directory beside its hairline-separated profile
+  pane), and expand X-axis tick density to use available horizontal space.
+- **Narrow panes:** stack those same pairs vertically without horizontal clipping or
+  nested scrollboxes.
+
+Separate unrelated concepts into distinct titled sections rather than grouping them
+inside one box. For example, `Releases` sits in its own collapsible `.section-heading`
+section with a `.heading-tally` and full list, separate from the two-column `Branches`
+and `Tags` ref section.
+Everywhere branches and tags appear outside the navigation chooser, reuse `mb.refChip`
+(`.git-ref`, `.git-ref-local`, `.git-ref-remote`, `.git-ref-tag`, `--git-ref-font-size`)
+and its uniform inline ref menu rather than ad-hoc `"View branch"` or `"View tag"`
+buttons.
 
 ## Overlays, Menus, and Dialogs
 
@@ -5270,6 +5309,23 @@ Charts must include text labels and usable summaries.
 Color alone cannot distinguish series, thresholds, or success and failure.
 Destroy SDK-created Chart.js instances when their view is disposed so their theme
 subscription is also released.
+
+### Timelines Name Their Unit and Increments
+
+Every timeline or cadence bar chart states its timeframe and per-bar bucket unit
+explicitly (`per hour`, `per day`, `per week`, `per month`, or multi-month span) and
+renders responsive X-axis increment ticks scaled to container width so each bar’s period
+is legible without hovering.
+Vertical bars encode their value in height, so hover must never apply `scaleY` or change
+bar height; lift the hovered mark’s color with `--viz-data-mark-hover-filter` instead
+([Hover Styles the Thing Under the Pointer](#hover-styles-the-thing-under-the-pointer)).
+
+Where a bounded commit timeline shows per-commit stacked bars rather than flat count
+bars, encode additions, deletions, and merge commits with one semantic token per meaning
+(`--status-success` green for additions, `--status-error` red for deletions, and merged
+purple matching `--github-pull-merged` for merge commits), and group commits under quiet
+pull-request and pull-request-stack brackets when cached pull-request metadata is
+present.
 
 ### Hover Styles the Thing Under the Pointer
 

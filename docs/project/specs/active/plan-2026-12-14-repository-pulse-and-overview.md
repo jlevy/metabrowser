@@ -1,26 +1,25 @@
 # Feature: Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews
 
-**Date:** 2026-12-14 (revised 2026-12-19)
+**Date:** 2026-12-14 (revised 2026-12-23)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved for implementation (2026-12-19; epic `mb-6xlj`). Verified against
-`main` at `c02c532b8` (CLI `0.18.0`, macOS app `0.1.0`). All platform decisions
-(`OD-1`–`OD-8`) are settled in
+**Status:** In progress (epic `mb-6xlj`). Object Model Phase 1 (`mb-ihv9`), Repository
+Pulse Phase 1 (`mb-8e71`, pull requests
+[#1134](https://github.com/jlevy/metabrowser/pull/1134)–[#1136](https://github.com/jlevy/metabrowser/pull/1136),
+[#1138](https://github.com/jlevy/metabrowser/pull/1138)), and Repository Pulse Phase 2
+(`mb-is25`, pull requests
+[#1139](https://github.com/jlevy/metabrowser/pull/1139)–[#1141](https://github.com/jlevy/metabrowser/pull/1141))
+are merged on `main` (`59c153841`, `CATALOG_SCHEMA = 8`). Repository Pulse Phase 3
+(`mb-e54t`, advancing to `CATALOG_SCHEMA = 9`) is in progress, followed by Phase 3.5
+(`mb-8rd0`: design-system polish, Overview and tab widget consolidation, ref and release
+redesign, systematic identity normalization, and measured stacked commit timelines) and
+Phases 4–5 (`mb-07ky`, `mb-vwkd`: read-only GitHub Issues).
+All platform decisions (`OD-1`–`OD-8`) are settled in
 [Object Data Model, Views, and View State](plan-2026-11-14-object-data-model-and-views.md)
 (epic `mb-g5d8`, pull request [#1125](https://github.com/jlevy/metabrowser/pull/1125)),
-all Pulse feature decisions (`RP-1`–`RP-5`) are settled under
-[Settled Decisions (2026-12-19)](#settled-decisions-2026-12-19), and the prerequisite
-storage foundation
-([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md),
-epic `mb-vzw0` closed, `CATALOG_SCHEMA = 6`) is already live on `main` (pull requests
-[#1126](https://github.com/jlevy/metabrowser/pull/1126),
-[#1127](https://github.com/jlevy/metabrowser/pull/1127), and
-[#1129](https://github.com/jlevy/metabrowser/pull/1129)). Under confirmed **Track Order
-A**
-([OD-7](plan-2026-11-14-object-data-model-and-views.md#od-7-first-implementation-slice-and-alignment-with-repository-pulse)),
-Object Model Phase 1 lands first so Phases 1–5 here build natively on `mb.objects`,
-`mb.objects.projection`, and `mb.objects.mountList` with zero transitional adapter.
+and all Pulse feature decisions (`RP-1`–`RP-5`) are settled under
+[Settled Decisions (2026-12-19)](#settled-decisions-2026-12-19).
 
 ## Overview
 
@@ -97,6 +96,11 @@ immediately visible:
   commits, history span, commit tempo, contributors with profiles, and recent activity
   across commits, pull requests, branches, tags, and releases—presented at least as
   clearly as on github.com.
+- Treat `Overview` (`O`) as a concise, collapsible projection of the peer detail tabs:
+  every section above the `README` (`Repository Pulse` and `File Overview`) is a briefer
+  selection of items from `Activity`, `Contributors`, `Commits`, `Pulls`, `Issues`, and
+  `Treemap` using the exact same shared visual components, design tokens, and tallies so
+  key facts sit cleanly above the fold and the `README` begins immediately below.
 - Present both `Repository Pulse` and `File Overview` cleanly above `README` (both
   expanded by default and collapsible by the reader, uniform with subfolders under
   [RP-1](#rp-1-overview-layout-and-readme-visibility)) without burying codebase
@@ -140,10 +144,12 @@ immediately visible:
   `Activity`, and `Contributors` apply to the served repository root (`/view/`), not to
   arbitrary subfolders (`/view/src/`), which keep `File Overview` and their own
   `README`.
-- **Unbounded full-history line-churn charts (GitHub Code Frequency).** Per-commit tree
-  diffs across thousands of commits exceed request-path budgets; Pulse reports net
-  window churn from a single tree diff on bounded windows, and lifetime line-churn
-  charts wait for a dedicated measurement gate.
+- **Unbounded full-history line-churn charts (GitHub Code Frequency).** Running
+  per-commit tree diffs across thousands of lifetime commits exceeds request-path
+  budgets; unbounded lifetime line-churn stays out of scope.
+  Bounded, measurement-gated per-commit stacked add/delete/merge bars with PR and
+  PR-stack grouping (`mb-62nb`) are in scope in Phase 3.5 once benchmarked across small,
+  medium, and large repositories.
 - **Replacing the `Files`, `Pulls`, or `Commits` main navigation tabs.** Phase 4 adds
   `Issues` (`I`, per
   [OD-8](plan-2026-11-14-object-data-model-and-views.md#od-8-shortcut-keys-for-issues-and-the-folder-files-view))
@@ -349,19 +355,21 @@ To answer all five cleanly without multiplying tabs, the design uses three clean
 │       · License · Latest release · Default-branch CI · Size/Files · [View on GitHub]
 │
 ├── Tab Bar (root only: 4 peer views; subfolders keep Overview + Treemap)
-│   ├── Overview (O)  [default]
-│   │   ├── Repository Pulse (compact summary, ~210–250 px, expanded & collapsible)
-│   │   │   ├── About line (description, homepage, topics; docked in 15 rem rail on wide panes)
-│   │   │   ├── History & Tempo band: commits (branch + all), time frame, branches/tags/PRs/issues + sparkline
+│   ├── Overview (O)  [default — concise collapsible projections of peer tabs]
+│   │   ├── Repository Pulse (collapsible, reusing Activity and Contributors widgets)
+│   │   │   ├── About rail (description, homepage, topics, community links in 15 rem rail)
+│   │   │   ├── Shared KPI tally strip (commits, contributors, PRs, issues, branches, tags, releases)
+│   │   │   ├── Shared labeled commit timeline (explicit timeframe, bucket unit, and X-axis ticks)
 │   │   │   └── 2-column digest: Top 5 Contributors (→ C)  |  5 Recent Changes (→ Y)
-│   │   ├── File Overview (existing full summary & compact treemap, expanded & collapsible; → M)
-│   │   └── README (KPress rendered document with TOC and Print)
+│   │   ├── File Overview (collapsible projection of Files/Treemap; → M)
+│   │   └── README (KPress rendered document immediately below, with TOC and Print)
 │   │
 │   ├── Activity (Y)  [offered at Git/GitHub repo root, before Treemap]
-│   │   ├── Window & Scope toolbar (24h | 7d | 30d | 90d | 1y | All · Default | All branches)
-│   │   ├── Pulse Summary Band (KPIs, PR/Issue velocity bars, full commit-cadence & weekday charts)
-│   │   ├── Recent Releases & Active Branches strip (collapsible)
-│   │   └── Full News Feed (filter by kind & contributor, day headings, clumped updates + standalone events)
+│   │   ├── Window and Scope toolbar (24h | 7d | 30d | 90d | 1y | All · Default | All branches)
+│   │   ├── Pulse Summary Band (KPI strip, PR/Issue velocity bars, labeled cadence/stacked commit and weekday charts)
+│   │   ├── Releases (standalone collapsible section with tally and full cached release list)
+│   │   ├── Branches and Tags (collapsible 2-column ref-chooser layout: Branches | Tags with inline ref menus)
+│   │   └── Full News Feed (filter by kind and contributor, day headings, clumped updates and standalone events)
 │   │
 │   ├── Contributors (C)  [offered at Git/GitHub repo root, before Treemap]
 │   │   ├── Controls toolbar (All | 1y | 90d | 30d · Default | All branches · Sort · Search · Bots/Co-authors)
@@ -379,6 +387,30 @@ To answer all five cleanly without multiplying tabs, the design uses three clean
 
 Why this organization works from first principles:
 
+- **Overview is a concise, collapsible selection of peer tabs.** Just as `File Overview`
+  condenses `Files` and `Treemap` using the same treemap and file-type primitives,
+  `Repository Pulse` condenses `Activity`, `Contributors`, `Commits`, and `Pulls` using
+  the exact same shared KPI tally strip, labeled timeline chart, and contributor/feed
+  row components (`mb-76qa`). Nothing on `Overview` invents a separate visual grammar or
+  strips away timeframe clarity, and every summary panel above the `README` collapses
+  uniformly via borderless `.section-heading` controls.
+- **Container-responsive horizontal spread across every tab on wide panes, clean
+  stacking on narrow panes.** Mirroring `File Overview`’s wide-pane horizontal placement
+  of the file-type legend beside its bars and treemap, **every** tab (`Overview`,
+  `Activity`, `Contributors`, `Pulls`, `Issues`, and future views) uses `@container`
+  breakpoints judiciously so complementary panels, legends, charts, lists, and detail
+  panes spread horizontally when the pane is wide and stack cleanly when narrow:
+  - On `Overview`, secondary About metadata docks in the aligned 15 rem right rail
+    beside `Repository Pulse` (aligning vertically with `File Overview`’s legend rail
+    and KPress’s `README` TOC), and Top Contributors sits beside Recent Activity in two
+    columns.
+  - On `Activity`, the KPI strip spreads across one row, the commit-cadence timeline and
+    weekday chart sit side by side on wide panes, and `Branches` sits beside `Tags` in
+    two columns (`width >= 52rem`), each stacking cleanly on narrow panes.
+  - On `Contributors`, the ranked directory and Contributor Profile panel sit side by
+    side across a calm vertical hairline on wide panes and stack cleanly when narrow,
+    while timeline X-axis tick density scales with container width (`3` narrow, `4–5`
+    medium, `6–8` wide).
 - **Zero redundant tabs.** There is no duplicate “Commits” or “Pull Requests” folder
   tab: commit counts and the sparkline drill into `Commits` (`H`), and PR counts/events
   drill into `Pulls` (`P`). Only the two perspectives that have no home today—repo-wide
@@ -457,37 +489,38 @@ row):
    secondary About items (homepage, topics, community links, latest release detail) dock
    into the aligned 15 rem right rail beside `Repository Pulse`, keeping the main column
    even tighter.
-2. **History and Tempo band:**
-   - **Commit summary:** **`N` commits** on `<default/served branch>` (plus `M` across
-     all branches when they differ), **time frame**
-     (`<First Month Year> – <Latest Month Year>` · `<duration>`), latest commit subject
-     and age; clicking the commit count switches to `Commits` (`H`). Shallow clones
-     append an explicit muted badge (`Shallow since YYYY-MM-DD`).
-   - **Repository counts:** branches count (`→` opens ref chooser `W` or `Activity`),
-     tags and releases count (`→` opens `Activity`), open pull requests with
-     ready/failing breakdown from `pull_status` (`→` opens `Pulls` `P`), and exact open
-     issues count (`→` opens GitHub Issues).
-   - **Compact commit-cadence sparkline:** lightweight semantic HTML/CSS bar chart (52
-     weekly buckets or adaptive lifetime buckets, ~36 px tall, colored with
-     `--chart-series-info`, non-data-axis hover lift/shimmer per
-     [Charts](../../../design-system.md#charts), custom `mb.tooltip` showing exact date
-     span and commit count).
-     Zero Chart.js bundle on Overview.
-     Clicking opens `Activity` (`Y`).
-3. **Two-column Digest** (50/50 CSS grid at `--doc-measure`, stacking cleanly below
-   narrow breakpoint):
-   - **Top Contributors** (header with `.heading-tally` total contributor count +
-     `All contributors` text-action button opening `Contributors` `C`): top
-     `OVERVIEW_TOP_CONTRIBUTORS` rows (default target: 5, finalized by layout check),
-     each one compact row with 20 px avatar (`mb.actorIdentity`), name / `@login`,
-     commit count, thin share bar, and last-active age.
+2. **Shared KPI Tally Strip and Labeled Cadence Timeline (`pulse-kpi-strip.js`,
+   `pulse-timeline-chart.js`):**
+   - **Shared KPI tallies:** reuses the same calm, borderless/hairline KPI tally boxes
+     used in `Activity` Band 1 (Commits on default branch and all branches with full
+     time frame → `Commits` `H`, normalized Contributors → `Contributors` `C`, Open pull
+     requests with readiness tally → `Pulls` `P`, Open issues → `Issues` `I` or GitHub,
+     and Branches, Tags, and Releases counts → `Activity` `Y`), eliminating ad-hoc mixed
+     buttons and chips. Shallow clones append an explicit semantic badge
+     (`Shallow since YYYY-MM-DD`).
+   - **Shared commit timeline with explicit timeframe and X-axis increments:** reuses
+     `pulse-timeline-chart.js` in compact height (~48 px, zero Chart.js) with an
+     explicit timeframe and unit caption (for example, `Commits per week · Last 1y` or
+     `Commits per month · All time`), legible responsive X-axis tick labels, and
+     compliant hover (`--viz-data-mark-hover-filter`, never scaling the vertical value
+     axis). Clicking opens `Activity` (`Y`). Once `mb-62nb` lands, bounded windows
+     upgrade automatically to stacked per-commit add/delete/merge bars in one shared
+     component.
+3. **Two-column Digest (`pulse-digest-rows.js`)** (50/50 CSS grid at `--doc-measure`,
+   stacking cleanly below narrow breakpoint, using borderless `.section-heading`
+   titles):
+   - **Top Contributors** (header with `.heading-tally` normalized contributor count and
+     `All contributors` text-action link opening `Contributors` `C`): top
+     `OVERVIEW_TOP_CONTRIBUTORS` rows (5), reusing `Contributors`’ row grammar with 20
+     px preserved avatars (`mb.actorIdentity`), normalized display name / `@login`,
+     commit count, share bar, and right-aligned age with exact-timestamp tooltip.
      Clicking a row opens `Contributors` (`C`) focused on that person’s profile.
-   - **Recent Activity** (header with `Full activity` text-action button opening
-     `Activity` `Y`): top `OVERVIEW_RECENT_ITEMS` rows (default target: 5) from the
-     unified Activity feed, showing semantic kind icon, concise title/update summary,
-     actor, and right-aligned age (`mb.ageLabelHtml`). Each row is a real `<a href>`
-     link opening in place via `mb.navigation.openRoute` (`/commit/<sha>`, `/pull/<n>`,
-     `/stack/<n>`, or `Activity` / GitHub for releases and issues).
+   - **Recent Activity** (header with `Full activity` text-action link opening
+     `Activity` `Y`): top `OVERVIEW_RECENT_ITEMS` rows (5) from `GET /api/updates`,
+     reusing `Activity`’s feed row grammar with semantic kind icons, `.git-ref` and
+     `.git-commit-sha` pills, normalized actors (`mb.actorIdentity`), and right-aligned
+     age (`mb.ageLabel`). Each row is a real `<a href>` link opening in place via
+     `mb.navigation.openRoute`.
 
 #### 3. `Activity` (`Y`) Tab — Pulse Dashboard and Full News Feed
 
@@ -517,21 +550,52 @@ Git repository or mirror.
   - **PR and Issue Velocity bars:** GitHub-Pulse-style proportional horizontal bars
     (merged vs opened PRs; closed vs opened issues) using Metabrowser’s existing
     PR/status color tokens with bold counts beside them.
-  - **Commit Cadence Histogram and Day-of-Week Breakdown:** full-width semantic HTML/CSS
-    bar chart over the selected window (hourly for `24h`, daily for `7d`/`30d`/`90d`,
-    weekly for `1y`, adaptive weekly/monthly for `All`), hoverable via `mb.tooltip` with
-    bucket range, commit count, and active author count, plus click-a-bar to narrow the
-    News Feed below to that period.
-    Beside or below it, a 7-bar day-of-week distribution (Mon–Sun).
-- **Band 2 — Releases and Active Branches (collapsible):**
-  - **Recent Releases:** latest releases with tag chip, title, `Latest` / `Pre-release`
-    badge, author (`actorIdentity`), age, collapsible KPress-sanitized release-notes
-    excerpt, pin-to-tag button (`POST /api/source/pin`), and GitHub release link.
-    Falls back cleanly to recent Git tags (`refs/tags/*`) when offline or non-GitHub.
-  - **Active Branches:** most recently updated branches (excluding default if listed
-    separately), showing branch chip, last commit age, linked open/merged PR chip from
-    `ref_pulls.py`, and pin-to-branch action.
-- **Band 3 — Full News Feed:**
+  - **Commit Cadence Histogram, Stacked Commit Bars, and Day-of-Week Breakdown:**
+    full-width semantic HTML/CSS chart (`pulse-timeline-chart.js`, zero Chart.js) over
+    the selected window with an explicit timeframe and bucket-unit caption
+    (`Commits per hour · Last 24h (UTC)`, `per day`, `per week`, `per month`, or
+    `per 2 months` / `per quarter` via `bucket_step`), responsive intermediate X-axis
+    increment ticks (3 narrow, 4–5 medium, 6–8 wide), compliant hover
+    (`--viz-data-mark-hover-filter`, never `scaleY` on value bars), and click-a-bar to
+    narrow the News Feed below to that period.
+    In Phase 3.5 (`mb-62nb`), bounded commit windows upgrade from flat bars to **stacked
+    per-commit bars** displaying green line additions (`--status-success`), red line
+    deletions (`--status-error`), and distinct design-system purple merge bars
+    (`--chart-series-merge`, matching `--github-pull-merged` hue `296`), grouped
+    hierarchically under quiet **pull request (`#N`)** and **pull-request stack
+    (`Stack #S`)** brackets when cached in `catalog.sqlite3` and `repo_stacks`,
+    degrading smoothly to bucketed totals over cap or on large/shallow histories.
+    Beside or below it, a 7-bar day-of-week distribution (Mon–Sun, UTC).
+- **Band 2 — Releases (Standalone Collapsible Section, `mb-5dwb`):**
+  - Own borderless collapsible `<section data-section="activity-releases">` using
+    standard small-caps `<h2 class="section-heading">` + reset
+    `.section-disclosure-trigger` (with `aria-controls`) + `.heading-tally` (never
+    bundled inside one box with Branches, and never impersonated by plain Git tags).
+  - Backed by cached paginated GitHub releases
+    (`GET/POST /api/plugin/github/releases{-refresh}` extending past `RepoPulseMeta`’s
+    top-10 preview) with inline `"Show all / Load more"` so the full release history is
+    browsable in-app.
+  - Each row renders a notched `mb.refChip(tag, { kind: "tag", menu: "inline" })`,
+    release title, semantic `Latest` / `Pre-release` / `Draft` `--badge-*` chip,
+    normalized `mb.actorIdentity`, right-aligned `mb.ageLabel` (with exact-timestamp
+    tooltip), collapsible KPress-sanitized release notes
+    (`GET /api/plugin/github/release-markdown`), and a quiet GitHub link.
+    Clicking Latest Release in `.view-header` or Overview opens `Activity` (`Y`) in
+    place and expands `Releases`.
+- **Band 3 — Branches and Tags (Dedicated Two-Column Ref Section, `mb-eas5`):**
+  - Own borderless collapsible `<section data-section="activity-branches">` using
+    standard `<h2 class="section-heading">` + `.heading-tally`, laid out cleanly in
+    **two columns** (`Branches` | `Tags`, 50/50 at `width >= 52rem`, stacked narrow)
+    populated for both local Git and GitHub repositories.
+  - Reuses Metabrowser’s existing ref-chooser visual grammar (`mb.refChip` +
+    `mb.mountRefMenus`, `.git-ref-local`, `.git-ref-remote`, `.git-ref-tag`,
+    `--git-ref-font-size`, `--compact-chip-height`, `.source-ref-selector-badge`,
+    right-aligned `.git-commit-sha` and `mb.ageLabel`, and `source-ref-selector.js`’s
+    second-line linked-PR anatomy).
+    All branch and tag actions (`Copy`, `View This Branch` / `View This Tag`,
+    `Open on GitHub`) live uniformly in the ref dropdown menu—no ad-hoc `"View branch"`
+    or `"View tag"` buttons.
+- **Band 4 — Full News Feed:**
   - **Kind filter chips** (with exact counts): `All`, `Commits`, `Pull Requests`,
     `Branches and Tags`, `Releases`, `Issues` (GitHub only), and `Working tree` (once
     Git Status and `working-tree-changes` land).
@@ -569,26 +633,31 @@ Offered only at a Git or GitHub repository root.
   - Time window chip group: `All time` (default) · `1y` · `90d` · `30d`.
   - Branch scope chip group: `Default branch` (default, matching GitHub’s Contributors
     graph) · `All branches`.
-  - Sort dropdown: `Commits` (default) · `Recent activity` · `Pull requests` (GitHub) ·
-    `Name`.
-  - Search input: filters by name, `@login`, or email.
+  - Sort control: **`FilterControls` single-select chip menu**
+    (`mb.filterControls.menuGroupHtml` with `select: "one"`, `menuitemradio`, and
+    standard chevron; never a raw native `<select>`): `Commits` (default) ·
+    `Recent activity` · `Pull requests` (GitHub) · `Name`.
+  - Search input: sized to `--ui-small-font-size` and `--chip-height` matching the
+    filter bar; filters by name, `@login`, or email.
   - `Include bots` checkbox (classifies `[bot]` logins and known automation accounts
-    with a subtle `Bot` badge) and `Include co-authors` toggle (attributes
+    with a semantic `--badge-*` `Bot` chip) and `Include co-authors` toggle (attributes
     `Co-authored-by:` commit trailers distinctly as co-authored counts rather than
     silently dropping or conflating them).
   - Quiet freshness age cue; explicit refreshes flow through the shell’s single
     navigation **Refresh** (`static/refresh-plan.js`, key `1`), with inline `Fetch` or
     `Retry` only beside an absence or failure notice.
-- **Band 1 — Aggregate Activity Timeline:**
-  - Full-width commit-activity histogram across the chosen time window, establishing the
-    **shared horizontal time axis** (`axis.start` to `axis.end`) used by every
-    contributor sparkline below.
-  - Concise summary strip: total contributors, active contributors in the past 30 days,
-    total commits in scope, full history time frame, and a `Shallow history` notice when
-    `git/shallow.py` reports a shallow boundary.
+- **Band 1 — Aggregate Activity Timeline (`pulse-timeline-chart.js`):**
+  - Full-width commit-activity histogram across the chosen time window with explicit
+    timeframe and bucket-unit caption plus responsive X-axis increment ticks,
+    establishing the **shared horizontal time axis** (`axis.start` to `axis.end`) and
+    subtle vertical alignment guides used by every contributor sparkline below.
+  - Concise summary strip: normalized total contributors, active contributors in the
+    past 30 days, total commits in scope, full history time frame, and a
+    `Shallow history` notice when `git/shallow.py` reports a shallow boundary.
 - **Band 2 — Ranked Contributor Directory and Contributor Profile Detail Panel:**
-  - **Directory list** (left/main area; responsive split pane at wide widths, or
-    master-detail with inline/docked panel on narrower panes, single pane scroll owner):
+  - **Directory list** (left/main area; responsive split pane separated by a calm
+    hairline `border-inline-start: 1px solid var(--border)` on `--bg` rather than a
+    shaded card box, single pane scroll owner):
     - Rank (`#1`, `#2`, …), avatar (`actorIdentity` with normalized GitHub avatar or
       placeholder glyph), bold display name, muted `@login` (or `Bot` / `Unlinked`
       badge), **commits** and percentage share, **PRs** (`opened` / `merged` from
@@ -757,12 +826,26 @@ The merge pipeline is deterministic and transparent:
    lowercased `author_name` when email is empty), picking the most recent non-empty
    `author_name` as display name and recording one origin-reachable `sample_commit_oid`.
    (Store reads keep `GIT_DISABLE_MAILMAP_ARGS` per `git/process.py`.)
-2. **Verified GitHub identity resolution (when GitHub snapshot is present):** Each
-   `sample_commit_oid` resolved via GraphQL `Commit.author.user` maps its email to a
-   canonical GitHub `login`. All local emails mapping to the same `login` merge into one
-   `contributor` object (`id = "gh:<login>"`), summing commits, taking
-   `min(first_commit_at)` and `max(last_commit_at)`, summing bucketed sparklines
-   element-wise, and attaching the contributor’s `catalog.sqlite3` PR statistics.
+2. **Verified GitHub identity resolution and user/repo alias overrides (`mb-1flp`):**
+   - Each `sample_commit_oid` resolved via GraphQL `Commit.author.user` maps its
+     `email_hash` to a canonical GitHub `login`.
+   - For historic or unverified commit emails where GitHub returns `null` (and for
+     co-author emails), `ApplicationConfig` (`config.yml`, bounded within
+     `CONFIG_MAX_BYTES`) accepts an optional validated `contributor_aliases` block with
+     `global` (`email -> login`) and per-repository `repos["owner/repo"]` overrides
+     (precedence:
+     `repo alias > global alias > verified commit_attributions > local Git`).
+   - All configured emails are hashed immediately in memory via `git:<sha256[:12]>` so
+     raw personal emails never appear in HTTP responses, SQLite tables, or logs.
+   - All local emails mapping to the same `login` merge into one `contributor` object
+     (`id = "gh:<login>"`), summing commits, taking `min(first_commit_at)` and
+     `max(last_commit_at)`, summing bucketed sparklines element-wise, attaching PR
+     statistics, and propagating normalized display names, `@login`, and avatars
+     systematically across `Overview` (Top Contributors, latest commit, fallback recent
+     activity), `Activity` (KPI contributor totals, feed rows, and expanded clumped
+     commit rows), `Contributors`, `/api/updates`, and `Commits` (`git-panel.js`,
+     joining opaque `contributor_id` on `git/history.py` and `git/detail.py` against
+     cached GitHub attributions while keeping core `git/` provider-agnostic).
 3. **Unresolved local authors:** Emails that do not resolve to a GitHub user (or when
    offline / non-GitHub) stay distinct contributors keyed by a stable deterministic
    digest of their normalized email (`id = "git:<short-hash>"`), labelled with their
@@ -963,114 +1046,147 @@ build directly on the live flock-free SQLite WAL and hybrid blob foundation (ext
   `(epoch, revision)` warm RAM overlay, and added one-shot post-backfill `VACUUM` above
   5,000 rows (with optional orthogonal Phase 4 tracked as `mb-9jfz`).
 
-### Phase 1: Repository Header, Git Pulse, and Overview Summary
+### Phase 1 (Completed): Repository Header, Git Pulse, and Overview Summary (`mb-8e71`)
 
-Delivers immediate repository standing (stars, forks, watchers, license, latest release,
-CI status) and the concise `Repository Pulse` summary above the `README`.
+Merged on `main` in pull requests
+[#1134](https://github.com/jlevy/metabrowser/pull/1134)–[#1136](https://github.com/jlevy/metabrowser/pull/1136)
+and hotfix [#1138](https://github.com/jlevy/metabrowser/pull/1138) (`mb-5w6l`,
+`CATALOG_SCHEMA = 7`).
 
-- [ ] **Measurement gate:** benchmark single-pass `git log` header walks and net
-  `git diff --shortstat` across small, medium (`jlevy/metabrowser`), and large (50k+
-  commit) fixtures; commit the protocol and record bounds beside constants.
-- [ ] **Core Git pulse backend:** implement `src/metabrowser/git/pulse.py`
-  (`PulseIndexService` single-flight background indexer with fast-forward
-  `old_tip..new_tip` incremental updates and force-push fallback, `ref_state`
-  memoization via `git/route_memo.py` and `http_caching.build_scoped_etag`, in-memory
-  storage on local folders with optional `repos/<store key>/pulse-cache/` on bare
-  stores, shallow detection, default vs all-branch tallies, cadence buckets, top-N
-  contributor preview) and mount `GET /api/git/pulse` in `git/routes.py` with `sync=1`
-  support and `--api` goldens.
-- [ ] **GitHub repository metadata snapshot:** implement `repo_metadata.py` persisting
-  to the `repo_metadata` table in unified WAL `sources/<slug>/pulls/catalog.sqlite3`
-  (plus `ProviderBlobStore` for oversized release notes) via `cache/local_sqlite.py`
-  (with content-derived `revision`, idempotent `BEGIN IMMEDIATE` refresh, and
-  last-known-good failure preservation) and `gh_budget.py` using the 1-point
-  `RepoPulseMeta` GraphQL query; mount `GET /api/plugin/github/repo-metadata` and
-  `POST /api/plugin/github/repo-metadata-refresh`; wire `cache/paths.py`, `cache-clear`
-  (`clear_pulls`), `tests/test_github_route_table.py`, and
-  `tests/test_github_drawn_from_disk.py`.
-- [ ] **Root View Header, `mb.objects.projection`, and single Refresh wiring:** add the
-  repository standing line (badges, stars, forks, watchers, license, latest release, CI
-  state) with reserved line-unit height in `static/view-header.js`, wire directly onto
-  `mb.objects` and `mb.objects.projection` (delivered by Object Model Phase 1 under
-  Track Order A, with zero transitional `pulse-store.js`), wire into
-  `static/refresh-plan.js`, and update `counterpart.py`.
-- [ ] **`Repository Pulse` Overview panel above expanded `File Overview`:** register
-  `repo.pulse` in `mb.folderOverview` (About strip and wide-band right rail, commit
-  count, time frame, and CSS cadence sparkline, counts linking to `Commits`/`Pulls`,
-  initial Top 5 Contributors and Recent Commits/PRs previews using `density: "compact"`
-  `wide-row` slices, zero Overview control row), keeping full `File Overview` expanded
-  below it (settled [RP-1](#rp-1-overview-layout-and-readme-visibility) Option B).
-- [ ] **Parity, tests, and docs:** browserless DOM session for `repo.pulse` and root
-  header `describe` functions, headless Chrome
-  layout/height/no-shift/wide-rail/avatar-preservation tests in both themes, and updates
-  to `arch-views-models-routes.md`, `arch-parity-registry.md`, `arch-git.md`,
-  `arch-plugin-github.md`, and `changelog.d/`.
-
-### Phase 2: Contributors Tab and In-App Contributor Profiles
-
-Delivers full contributor analytics, verified GitHub identity merging, and in-app
-contributor profiles without leaving the repository.
-
-- [ ] **Core Git contributors backend:** add `GET /api/git/contributors` (windowed,
-  sortable, searchable, bot/co-author aware, shared-axis sparklines, unified collection
-  envelope) and `GET /api/git/contributor` (recent commits and bounded top touched
-  directories) in `src/metabrowser/git/pulse.py` and `git/routes.py`, with `--api`
+- [x] **Measurement gate:** benchmarked single-pass `git log` header walks and net
+  `git diff --shortstat` across small, medium (`jlevy/metabrowser`), and large fixtures;
+  recorded bounds beside constants in `settings.py`.
+- [x] **Core Git pulse backend:** shipped `src/metabrowser/git/pulse.py`
+  (`PulseIndexService`, fast-forward incremental splicing, `ref_state` memoization,
+  `build_scoped_etag`, shallow detection, default vs all-branch tallies, cadence
+  buckets, top-N preview) and mounted `GET /api/git/pulse` with `sync=1` and `--api`
   goldens.
-- [ ] **GitHub contributor enrichment and profiles:** implement
-  `builtin_plugins/github/contributors.py` (`GET /api/plugin/github/contributors` and
-  `POST /api/plugin/github/contributors-refresh`, persisted in the append-only
-  `commit_attributions(oid PK, login, email_hash)` and
-  `contributor_profiles(login PK, …)` tables of unified WAL
-  `sources/<slug>/pulls/catalog.sqlite3`) with batched 1-point GraphQL commit→user and
-  profile queries, direct SQL join against `pulls` for PR stats, on-demand
-  single-profile fetch, `avatars.py` support for `40` and `80` sizes,
-  `test_github_drawn_from_disk.py` coverage, and `cache-clear` cleanup.
-- [ ] **`Contributors` (`C`) folder tab:** declare `[[view]]` `contributors`
-  (`key = "c"`, `before = "treemap"`, root-repo `offer`), lazy-loaded
-  `contributors-view.js` and pure `contributors-model.js`: aggregate timeline, ranked
-  contributor directory with aligned CSS sparklines, and the Contributor Profile detail
-  panel (bio, company, location, website, merged identities, PR/commit metrics, top
-  areas, clickable recent commits and PRs).
-- [ ] **Overview drill-down integration:** upgrade `Overview`’s Top Contributors digest
-  to consume the merged contributor projection so clicking any contributor opens
-  `Contributors` (`C`) at that person’s profile.
-- [ ] **Parity, tests, and docs:** keymap tests (`C` on `folder`), browserless DOM
-  sessions, headless Chrome tests (alignment of sparkline axis, profile panel, offline
-  local-Git degradation), and registry/doc updates.
+- [x] **GitHub repository metadata snapshot:** shipped `repo_metadata.py`
+  (`repo_metadata` table in WAL `catalog.sqlite3` + `ProviderBlobStore` release notes,
+  1-point `RepoPulseMeta` GraphQL refresh, `GET`/`POST repo-metadata{-refresh}`,
+  `clear_pulls`, `test_github_drawn_from_disk.py`).
+- [x] **Root View Header, `mb.objects.projection`, and Overview `repo.pulse`:** shipped
+  standing line in `static/view-header.js`, shared projections on `mb.objects`, single
+  navigation Refresh wiring, and `repo.pulse` above expanded `File Overview` (`RP-1`).
+- [x] **Parity, tests, and docs:** browserless sessions, headless Chrome tests in both
+  themes, architecture map, parity registry, and changelog fragment.
 
-### Phase 3: Activity Tab (Pulse and Full News Feed) and Object-Model Convergence
+### Phase 2 (Completed): Contributors Tab and In-App Contributor Profiles (`mb-is25`)
 
-Delivers the complete repository Pulse dashboard, Releases and Active Branches strips,
-full filterable News Feed, and shared server-side activity composition on
-`GET /api/updates`.
+Merged on `main` (`59c153841`) in pull requests
+[#1139](https://github.com/jlevy/metabrowser/pull/1139)–[#1141](https://github.com/jlevy/metabrowser/pull/1141)
+(`CATALOG_SCHEMA = 8`).
 
-- [ ] **GitHub activity snapshot:** implement `builtin_plugins/github/activity.py`
-  (`GET /api/plugin/github/activity` and `POST /api/plugin/github/activity-refresh`,
-  persisted in the `repo_activity` table of unified WAL
-  `sources/<slug>/pulls/catalog.sqlite3`) reading conditional-ETag
-  `repos/{o}/{r}/activity` and bounded `repos/{o}/{r}/events`, combined with
-  `catalog.sqlite3` PR lifecycle events (`pulls`) and `repo_metadata` releases, with
-  `test_github_drawn_from_disk.py` coverage.
-- [ ] **Unified Activity composer and `GET /api/updates`:** implement
-  `src/metabrowser/updates/` (`clump.py` pure UTC-span clumping, squash-merge pairing,
-  core `commits` and `refs` sources, plugin source seam, `sources` coverage reporting,
-  kind and contributor filtering, cursor paging, `GET /api/updates` and
-  `GET /api/updates/item`) with property tests and `--api` goldens across plain-Git and
-  GitHub fixtures.
-- [ ] **`Activity` (`Y`) folder tab:** declare `[[view]]` `activity` (`key = "y"`,
-  `before = "treemap"`, root-repo `offer`), lazy-loaded `activity-view.js` and pure
-  `activity-model.js`: window/scope toolbar (integrated with `static/refresh-plan.js`),
-  Pulse KPI strip, PR/issue velocity bars, full commit-cadence and weekday charts,
-  collapsible Releases (with inert KPress release notes) and Active Branches strips, and
-  the filterable, day-grouped News Feed with inline expandable clumped updates.
-- [ ] **Overview feed upgrade and GitHub URL counterparts:** upgrade `Overview`’s Recent
-  Activity digest to read the top items from `GET /api/updates`; wire `Contributors` →
-  `Activity` contributor filtering; update `counterpart.py` and optionally
-  `github/urls.py` so `github.com/<o>/<r>/pulse`, `/activity`, and
-  `/graphs/contributors` open directly on the matching tab.
-- [ ] **Parity, tests, and docs:** browserless DOM sessions, headless Chrome
-  verification, and updates to `arch-views-models-routes.md`, `arch-parity-registry.md`,
-  `arch-plugin-github.md`, and `docs/reference-keyboard-shortcuts.md`.
+- [x] **Core Git contributors backend (`mb-hcve`, `mb-rioo`):** shipped packed SHA-1 and
+  SHA-256 `first_parent_oids` + `first_parent_timestamps`, single-pass `Co-authored-by:`
+  extraction, `GET /api/git/contributors`, and `GET /api/git/contributor` with bounded
+  streaming `spawn_git_at`, `asyncio.TaskGroup` cancellation, `LC_ALL=C` non-ASCII
+  safety, opt-in `include_identities=1`, and `--api` goldens.
+- [x] **GitHub contributor enrichment and profiles (`mb-dkn0`):** shipped
+  `builtin_plugins/github/contributors.py` (`commit_attributions`,
+  `contributor_profiles` with TTL negative-cache tombstones, `CATALOG_SCHEMA = 8`,
+  `avatars.py` 40/80 sizing, bounded reverse-PK `pulls` join, cross-key active
+  `rate_hold`, `SafeHttpUrl`, `GET`/`POST contributors{-refresh}`).
+- [x] **`Contributors` (`C`) folder tab and Overview drill-down (`mb-dih0`):** shipped
+  `offers_git_repo_root` `directory_offer`, lazy `contributors-view.js` and
+  `contributors-model.js`, Contributor Profile panel, Overview Top Contributors
+  drill-down, `/graphs/contributors` counterpart routing, browserless + Chrome suites,
+  and 0 eager startup bytes added.
+
+### Phase 3 (In Progress): Activity Tab (Pulse and Full News Feed) and Object-Model Convergence (`mb-e54t`)
+
+Delivers the baseline repository Pulse dashboard, unified `GET /api/updates` composer
+(`OD-3`), `CATALOG_SCHEMA = 9` `repo_activity` WAL table, `Activity` (`Y`) root tab,
+Overview Recent Activity feed upgrade, and `/pulse` + `/activity` +
+`/graphs/contributors` GitHub URL routing.
+
+- [ ] **Unified Activity composer and `GET /api/updates` (`mb-zrtx`):**
+  `src/metabrowser/updates/` (`clump.py` pure UTC-span clumping, two-tier squash-merge
+  pairing, core `commits` and `refs` sources, lazy `cache.providers.update_sources_for`
+  plugin seam, `sources` coverage reporting, kind and contributor filtering, keyset
+  cursor paging, `GET /api/updates` and `GET /api/updates/item`) with property tests and
+  `--api` goldens.
+- [ ] **GitHub activity snapshot and offline release Markdown (`mb-mlx3`):**
+  `CATALOG_SCHEMA = 9` (`repo_activity`), `builtin_plugins/github/activity.py`
+  (`GET`/`POST activity{-refresh}` conditional-ETag `/activity` and bounded `/events`,
+  indexed `pulls` velocity, `?branches=` PR chips via `ref_pulls`, offline
+  `release-markdown` via shared `render_inert_markdown`, and lazy `pull-requests` +
+  `github-activity` `/api/updates` sources).
+- [ ] **`Activity` (`Y`) folder tab, Overview feed upgrade, and URL counterparts
+  (`mb-qmvs`):** lazy `activity-view.js` and `activity-model.js`, shared `"updates"` and
+  `"github-activity"` projections, Overview Recent Activity upgrade, `Contributors` →
+  `Activity` filter handoff, incoming `/pulse`, `/activity`, and `/graphs/contributors`
+  URL reduction, browserless and Chrome tests, and zero eager startup bytes.
+
+### Phase 3.5: Design-System Alignment, Overview/Tab Consolidation, Identity Normalization, and Rich Commit Timelines (`mb-8rd0`)
+
+Follow-up polish and architecture consolidation track driven by live desktop browser
+review of Phases 1–3, executed in strict dependency order ahead of Phases 4–5:
+
+- [ ] **Design-system foundation audit and correct-by-construction gating (`mb-wwi8`):**
+  add `<button>` UA reset to `button.section-disclosure-trigger` (`static/styles.css`);
+  replace bordered `--viz-surface-raised` heading/section cards and bespoke subheadings
+  across `Pulse`, `Activity`, and `Contributors` with borderless small-caps
+  `<h2 class="section-heading">` and calm hairline grounds on `--bg`; replace the raw
+  native `<select>` (`Commits` sort dropdown in `contributors-view.js`) with
+  `FilterControls` `menuGroupHtml` (`select: "one"`) and align search field sizing;
+  remove forbidden `scaleY(1.08)` vertical-bar hover and standardize on
+  `--viz-data-mark-hover-filter` and `--viz-hover-grow-*`; fix light-mode
+  `.file-header-badge` contrast (`--badge-*`), merged-PR purple (`--github-pull-merged`
+  and `pullStateIcon`), `.git-commit-sha` ink (`--muted`), unstyled `.chip.active`,
+  right-aligned ages with exact-timestamp tooltips, `aria-controls`, duplicate DOM
+  `id="activity-releases"`, and `.view-header` latest-release click handling; extend
+  `tests/test_design_vocabulary.py` to enforce these rules across all
+  `builtin_plugins/folder/*.{js,css}`.
+- [ ] **Clear X-axis increment labels and bucket-unit cues on all timelines
+  (`mb-ezjn`):** extract shared `pulse-timeline-chart.js` with responsive
+  `pickAxisTicks` (narrow/medium/wide tick counts), explicit timeframe and unit captions
+  (`Commits per hour`, `per day`, `per week`, `per month`, `per 2 months` /
+  `per quarter`), backend `bucket_step` reporting in `git/pulse.py`, fixes for `24h`
+  missing hours and `30d` duplicate month labels, and aligned vertical guide ticks on
+  `Contributors` per-row sparklines.
+- [ ] **Standalone `Releases` section with tally and full cached list (`mb-5dwb`):**
+  separate `Releases` from Branches and Tags into its own borderless collapsible section
+  in `Activity` (`data-section="activity-releases"`, `.section-heading` +
+  `.heading-tally`), add cached paginated
+  `GET/POST /api/plugin/github/releases{-refresh}` extending past `releases(first: 10)`
+  with inline `"Show all / Load more"`, stop plain Git tags from impersonating releases,
+  and route all Releases links (`.view-header`, Overview KPI, Overview rail) cleanly to
+  `Activity`’s `Releases` section.
+- [ ] **Two-column `Branches and Tags` redesign with ref-chooser grammar and inline ref
+  menus (`mb-eas5`):** replace the oversized custom tag/branch markup and ad-hoc
+  `"View branch"` / `"View tag"` buttons with a dedicated collapsible two-column
+  `Branches | Tags` section using `mb.refChip(..., { menu: "inline" })`,
+  `mb.mountRefMenus`, `.git-ref-local` / `.git-ref-remote` / `.git-ref-tag`,
+  `--git-ref-font-size`, `.source-ref-selector-badge`, and `source-ref-selector.js`’s
+  second-line linked-PR anatomy; apply `.git-ref` and `.git-commit-sha` consistently in
+  Activity News Feed and Overview rows.
+- [ ] **Systematic GitHub user normalization and `config.yml` alias overrides
+  (`mb-1flp`, `mb-x9h9`):** add validated `contributor_aliases` (`global` and per-repo
+  `repos`) to `ApplicationConfig` (`config.yml`), hashed immediately in memory to
+  `git:<sha256[:12]>` with zero raw email wire/SQLite/log leakage; propagate normalized
+  identities and avatars uniformly across `Overview` (including latest commit and
+  fallback activity), `Activity` (merged KPI contributor totals and expanded clumped
+  commit rows), `Contributors`, `/api/updates`, and `Commits` (`git-panel.js` joining
+  opaque `contributor_id` on `git/history.py` and `git/detail.py`); fold `mb-x9h9`
+  task-identity guard in `contributors.py` `_on_done`.
+- [ ] **Overview visual-system consolidation onto shared peer-tab widgets (`mb-76qa`):**
+  extract `pulse-kpi-strip.js` and `pulse-digest-rows.js` beside
+  `pulse-timeline-chart.js` and refactor `repo-pulse-panel.js` so `Overview`’s
+  `Repository Pulse` reuses the exact same clean KPI tally boxes, labeled cadence
+  timeline, and normalized Top Contributors / Recent Activity row components in compact
+  above-the-fold form immediately above `File Overview` and `README`.
+- [ ] **Measurement-gated rich per-commit stacked bars with PR and PR-stack grouping
+  (`mb-62nb`):** benchmark `git log --no-renames --numstat` across small, medium
+  (`jlevy/metabrowser`), and 50k-commit fixtures to record
+  `PULSE_COMMIT_BARS_MAX_COMMITS` in `settings.py`; persist `merge_commit_sha` on
+  `PullListRow` (`pull_catalog.py` / `pull_list.py` at zero extra API calls) and reuse
+  cached `ProviderBlobStore` `repo_stacks`; upgrade `pulse-timeline-chart.js` with
+  per-commit stacked green additions (`--status-success`), red deletions
+  (`--status-error`), purple merge bars (`--chart-series-merge` matching
+  `--github-pull-merged` hue `296`), hierarchical PR (`#N`) and PR-stack (`Stack #S`)
+  grouping brackets, and graceful degradation to bucketed totals over cap, on shallow
+  histories, or on local-only repositories.
 
 ### Phase 4: Issues Catalog, `Issues` Main Tab, and `/issues` List Page (`mb-9rrc`)
 
