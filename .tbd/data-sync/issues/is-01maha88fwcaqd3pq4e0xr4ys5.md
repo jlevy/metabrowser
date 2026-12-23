@@ -5,12 +5,16 @@ title: Document Phase 3.5 visual-system principles in docs/design-system.md, pla
 kind: task
 status: open
 priority: 1
-version: 1
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1143
+    at: 2026-12-23T12:27:00.822Z
 labels: []
 dependencies: []
 parent_id: is-01mah9d3t8r92ayak3g76vmp4z
 created_at: 2026-12-23T11:23:15.323Z
-updated_at: 2026-12-23T11:23:15.323Z
+updated_at: 2026-12-23T12:27:00.823Z
 ---
-Record the enduring visual-system principles in docs/design-system.md (borderless .section-heading and button.section-disclosure-trigger reset, FilterControls menus instead of native <select>, Overview as concise collapsible projections of peer tabs, container-responsive wide-pane horizontal spread vs narrow vertical stacking, standalone Releases vs two-column Branches|Tags using mb.refChip menus, explicit timeline X-axis increment ticks and bucket-unit captions, no scaleY on vertical value bars, semantic stacked commit add/del/merge tokens), update plan-2026-12-14-repository-pulse-and-overview.md with Phase 3.5, and add enduring CSS comments beside each primitive in static/styles.css and builtin_plugins/folder/*.css as each Phase 3.5 bead ships.
+Record enduring visual-system principles across ALL tabs in docs/design-system.md (borderless .section-heading and button.section-disclosure-trigger reset, FilterControls menus instead of native <select>, Overview as concise collapsible projections of peer tabs, container-responsive wide-pane horizontal spread across EVERY tab vs narrow vertical stacking, standalone Releases vs two-column Branches|Tags using mb.refChip menus, explicit timeline X-axis increment ticks and bucket-unit captions, no scaleY on vertical value bars, semantic stacked commit add/del/merge tokens), update plan-2026-12-14-repository-pulse-and-overview.md with Phase 3.5, and add enduring CSS comments beside each primitive in static/styles.css and builtin_plugins/folder/*.css as each Phase 3.5 bead ships.
