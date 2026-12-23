@@ -131,6 +131,20 @@ const MEASURE_CONTRIBUTORS = `(() => {
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
     counterpartHref,
     bucketCount: timelineSlots.length,
+    timelineCaption:
+      view.querySelector(".folder-contributors-timeline-caption")?.textContent?.trim() ?? null,
+    visibleAxisTicks: [
+      ...view.querySelectorAll(".folder-contributors-axis-labels .pulse-timeline-tick"),
+    ]
+      .filter((el) => getComputedStyle(el).display !== "none")
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: el.textContent?.trim() ?? "", left: r.left, right: r.right };
+      }),
+    sparklineGuideCount:
+      view.querySelectorAll(
+        ".folder-contributors-row-sparkline .folder-contributors-bucket-slot[data-guide-densities]",
+      ).length,
     rowCount: rows.length,
     rows: rows.map((r) => ({ id: r.id, text: r.text, imgComplete: r.imgComplete })),
     maxLeftDelta,
@@ -380,6 +394,24 @@ try {
 
   // Verify shared X-axis alignment (<= 0.5px), profile metadata, areas, commits, PRs, zero overflow.
   assert.ok(light.bucketCount >= 2, `expected >= 2 timeline buckets, got ${light.bucketCount}`);
+  assert.ok(
+    light.timelineCaption?.startsWith("Commits per "),
+    `expected explicit Contributors timeline caption, got: ${light.timelineCaption}`,
+  );
+  assert.ok(
+    light.visibleAxisTicks.length >= 2,
+    `expected >= 2 visible Contributors axis ticks, got: ${JSON.stringify(light.visibleAxisTicks)}`,
+  );
+  for (let i = 1; i < light.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      light.visibleAxisTicks[i].left >= light.visibleAxisTicks[i - 1].right - 0.5,
+      `Contributors axis ticks overlapped: ${JSON.stringify(light.visibleAxisTicks)}`,
+    );
+  }
+  assert.ok(
+    light.sparklineGuideCount >= light.rowCount * 2,
+    `expected aligned vertical guides on every contributor sparkline, got ${light.sparklineGuideCount}`,
+  );
   assert.ok(
     light.maxLeftDelta <= TOLERANCE_PX,
     `sparkline bucket left drifted from aggregate timeline by ${light.maxLeftDelta}px`,

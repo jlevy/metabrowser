@@ -2445,6 +2445,176 @@ async function main() {
     });
   }
 
+  // ── Step 5: 24h hourly continuity, multi-month bucket_step, and Activity timeline captions/ticks DOM ──
+  {
+    const sparse24hPulse = samplePulse({
+      window: "24h",
+      cadence: {
+        unit: "hour",
+        buckets: [
+          {
+            start: "2026-12-20T02:00:00Z",
+            end: "2026-12-20T03:00:00Z",
+            commits: 2,
+            authors: 1,
+          },
+          {
+            start: "2026-12-20T14:00:00Z",
+            end: "2026-12-20T15:00:00Z",
+            commits: 5,
+            authors: 2,
+          },
+          {
+            start: "2026-12-20T22:00:00Z",
+            end: "2026-12-20T23:00:00Z",
+            commits: 1,
+            authors: 1,
+          },
+        ],
+      },
+    });
+    const desc24h = activityModel.describeActivityView(
+      sparse24hPulse,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "24h",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+    const nonZero24h = desc24h.summary.cadence.buckets
+      .filter((b) => b.commits > 0)
+      .map((b) => ({ start: b.start, commits: b.commits, label: b.label, tooltip: b.tooltip }));
+
+    const allQuarterPulse = samplePulse({
+      window: "all",
+      cadence: {
+        unit: "month",
+        bucket_step: 3,
+        buckets: [
+          { start: "2024-01-01T00:00:00Z", end: "2024-04-01T00:00:00Z", commits: 4, authors: 2 },
+          { start: "2024-04-01T00:00:00Z", end: "2024-07-01T00:00:00Z", commits: 6, authors: 2 },
+          { start: "2024-07-01T00:00:00Z", end: "2024-10-01T00:00:00Z", commits: 2, authors: 1 },
+          { start: "2024-10-01T00:00:00Z", end: "2025-01-01T00:00:00Z", commits: 8, authors: 3 },
+        ],
+      },
+    });
+    const descQuarter = activityModel.describeActivityView(
+      allQuarterPulse,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "all",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+
+    // Mount Activity view and verify captions + responsive ticks render cleanly in DOM.
+    const fetch24 = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, sparse24hPulse);
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      return makeResponse(404, {});
+    };
+    const tlStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-act-tl", repository: "" }),
+      }),
+    );
+    storeApi.registerPulseProjections(tlStore, {
+      fetch: fetch24,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    let triggerWindowChange = null;
+    const baseFc = fc ?? mb.filterControls;
+    const tlMb = {
+      ...mb,
+      objects: tlStore,
+      filterControls: {
+        ...baseFc,
+        bind(rootEl, handlers) {
+          if (rootEl.classList?.contains?.("folder-activity-toolbar")) {
+            triggerWindowChange = handlers.onChange ?? null;
+          }
+          return baseFc ? baseFc.bind(rootEl, handlers) : () => {};
+        },
+      },
+      navigation: {
+        ...mb.navigation,
+        current: () => ({ path: "", fragment: "activity" }),
+        open: async () => {},
+        openRoute: () => true,
+      },
+    };
+    const el = doc.createElement("div");
+    doc.body.append(el);
+    const handle = await activityView.renderActivityView(el, { path: "" }, tlMb, {
+      isGithub: false,
+      fetch: fetch24,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await handle.ready;
+    assert.ok(triggerWindowChange, "expected Activity toolbar filterControls handler");
+    triggerWindowChange("activity-window", "24h", "one");
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const actDom = {
+      cadenceCaption:
+        el.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null,
+      weekdayCaption:
+        el.querySelector(".folder-activity-weekday-caption")?.textContent?.trim() ?? null,
+      slotCount: el.querySelectorAll(".folder-activity-cadence-slot").length,
+      tickCount: el.querySelectorAll(".folder-activity-axis-labels .pulse-timeline-tick").length,
+      firstTickLabel:
+        el.querySelector(".folder-activity-axis-labels .pulse-timeline-tick")?.textContent ?? null,
+    };
+    handle.dispose();
+    el.remove();
+
+    steps.push({
+      step: "timeline axes: 24h hourly continuity & UTC ticks, multi-month bucket_step, and Activity DOM captions",
+      h24: {
+        bucketCount: desc24h.summary.cadence.buckets.length,
+        caption: desc24h.summary.cadence.caption,
+        weekdayCaption: desc24h.summary.weekdays.caption,
+        tickCounts: {
+          narrow: desc24h.summary.cadence.ticks.narrow.length,
+          medium: desc24h.summary.cadence.ticks.medium.length,
+          wide: desc24h.summary.cadence.ticks.wide.length,
+        },
+        mediumLabels: desc24h.summary.cadence.ticks.medium.map((t) => t.label),
+        nonZero24h,
+      },
+      quarter: {
+        bucketStep: descQuarter.summary.cadence.bucketStep,
+        caption: descQuarter.summary.cadence.caption,
+        firstTooltip: descQuarter.summary.cadence.buckets[0]?.tooltip ?? null,
+      },
+      actDom,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

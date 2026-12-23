@@ -362,6 +362,58 @@ $ node tests/dom/activity-session.js
           }
         }
       ]
+    },
+    {
+      "step": "timeline axes: 24h hourly continuity & UTC ticks, multi-month bucket_step, and Activity DOM captions",
+      "h24": {
+        "bucketCount": 24,
+        "caption": "Commits per hour · Last 24h (UTC)",
+        "weekdayCaption": "Commits by weekday · Last 24h (UTC)",
+        "tickCounts": {
+          "narrow": 3,
+          "medium": 5,
+          "wide": 7
+        },
+        "mediumLabels": [
+          "23:00",
+          "05:00",
+          "11:00",
+          "17:00",
+          "22:00"
+        ],
+        "nonZero24h": [
+          {
+            "start": "2026-12-20T02:00:00Z",
+            "commits": 2,
+            "label": "Dec 20, 02:00–03:00 UTC",
+            "tooltip": "Dec 20, 02:00–03:00 UTC · 2 commits (1 author)"
+          },
+          {
+            "start": "2026-12-20T14:00:00Z",
+            "commits": 5,
+            "label": "Dec 20, 14:00–15:00 UTC",
+            "tooltip": "Dec 20, 14:00–15:00 UTC · 5 commits (2 authors)"
+          },
+          {
+            "start": "2026-12-20T22:00:00Z",
+            "commits": 1,
+            "label": "Dec 20, 22:00–23:00 UTC",
+            "tooltip": "Dec 20, 22:00–23:00 UTC · 1 commit (1 author)"
+          }
+        ]
+      },
+      "quarter": {
+        "bucketStep": 3,
+        "caption": "Commits per quarter · All time",
+        "firstTooltip": "Jan – Mar 2024 · 4 commits (2 authors)"
+      },
+      "actDom": {
+        "cadenceCaption": "Commits per hour · Last 24h (UTC)",
+        "weekdayCaption": "Commits by weekday · Last 24h (UTC)",
+        "slotCount": 24,
+        "tickCount": 9,
+        "firstTickLabel": "23:00"
+      }
     }
   ]
 }

@@ -1947,6 +1947,171 @@ async function main() {
     }
   }
 
+  // ── Step 5: 30d same-month non-duplicate ticks, multi-month bucket_step, aligned sparkline guides ──
+  {
+    const mkIso = (epoch) => new Date(epoch * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const dec1 = Date.UTC(2026, 11, 1, 0, 0, 0) / 1000;
+    const dec30Timeline = Array.from({ length: 30 }, (_, i) => ({
+      start: mkIso(dec1 + i * 86400),
+      end: mkIso(dec1 + (i + 1) * 86400),
+      commits: i % 3 === 0 ? 2 : 0,
+      authors: i % 3 === 0 ? 1 : 0,
+    }));
+    const env30d = {
+      ...SAMPLE_GIT_ENV,
+      window: "30d",
+      axis: {
+        start: dec30Timeline[0].start,
+        end: dec30Timeline[29].end,
+        unit: "day",
+        bucket_count: 30,
+      },
+      timeline: dec30Timeline,
+      rows: SAMPLE_GIT_ROWS.slice(0, 2).map((row) => ({
+        ...row,
+        sparkline: Array.from({ length: 30 }, (_, i) => (i % 5 === 0 ? 1 : 0)),
+      })),
+    };
+    const desc30d = model.describeContributorsView(
+      env30d,
+      null,
+      { window: "30d", scope: "default" },
+      { isGithub: false },
+    );
+
+    const envTwoMonth = {
+      ...SAMPLE_GIT_ENV,
+      window: "all",
+      axis: {
+        start: "2020-01-01T00:00:00Z",
+        end: "2020-07-01T00:00:00Z",
+        unit: "month",
+        bucket_step: 2,
+        bucket_count: 3,
+      },
+      timeline: [
+        { start: "2020-01-01T00:00:00Z", end: "2020-03-01T00:00:00Z", commits: 4, authors: 2 },
+        { start: "2020-03-01T00:00:00Z", end: "2020-05-01T00:00:00Z", commits: 3, authors: 1 },
+        { start: "2020-05-01T00:00:00Z", end: "2020-07-01T00:00:00Z", commits: 5, authors: 2 },
+      ],
+    };
+    const descTwoMonth = model.describeContributorsView(
+      envTwoMonth,
+      null,
+      { window: "all", scope: "default" },
+      { isGithub: false },
+    );
+
+    const doc = createMiniDocument();
+    const sandbox = createSdkSandbox({ document: doc });
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    globalThis.window = sandbox;
+    globalThis.document = doc;
+    let domCheck;
+    try {
+      const storeApi30d = sandbox.MetabrowserObjectStore;
+      const store30d = storeApi30d.createObjectStore({
+        getScope: () => ({ revision: "rev-contrib-30d", repository: "" }),
+      });
+      storeApi30d.registerPulseProjections(store30d, {
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.startsWith("/api/git/contributors")) {
+            return makeResponse(200, env30d);
+          }
+          if (u.startsWith("/api/git/contributor?")) {
+            return makeResponse(200, SAMPLE_GIT_DETAIL);
+          }
+          return makeResponse(404, {});
+        },
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+      });
+      let triggerToolbarChange = null;
+      const mb30d = Object.assign(Object.create(sandbox.metabrowser), {
+        objects: store30d,
+        filterControls: Object.assign(Object.create(sandbox.metabrowser.filterControls), {
+          bind(_root, handlers) {
+            triggerToolbarChange = handlers.onChange ?? null;
+            return () => {};
+          },
+        }),
+        navigation: {
+          current: () => ({ path: "", fragment: "" }),
+          open: async () => {},
+          openRoute: () => true,
+        },
+      });
+      const container = doc.createElement("div");
+      doc.body.append(container);
+      const handle = await viewMod.renderContributorsView(container, { path: "" }, mb30d, {
+        isGithub: false,
+        pagePath: "/view/",
+        debounceMs: 0,
+      });
+      await handle.ready;
+      triggerToolbarChange?.("contributors-window", "30d", "one");
+      await new Promise((r) => setTimeout(r, 30));
+      await turn();
+      const aggGuides = container
+        .querySelectorAll(".folder-contributors-timeline-chart [data-guide-densities]")
+        .map(
+          (el) =>
+            `${el.getAttribute("data-bucket-index")}:${el.getAttribute("data-guide-densities")}`,
+        );
+      const firstRowGuides = (
+        container
+          .querySelector(".folder-contributors-row-sparkline")
+          ?.querySelectorAll("[data-guide-densities]") ?? []
+      ).map(
+        (el) =>
+          `${el.getAttribute("data-bucket-index")}:${el.getAttribute("data-guide-densities")}`,
+      );
+      domCheck = {
+        caption:
+          container.querySelector(".folder-contributors-timeline-caption")?.textContent?.trim() ??
+          null,
+        tickLabels: container
+          .querySelectorAll(".folder-contributors-axis-labels .pulse-timeline-tick")
+          .map((el) => el.textContent),
+        aggGuideCount: aggGuides.length,
+        guidesMatchRowSparkline: JSON.stringify(aggGuides) === JSON.stringify(firstRowGuides),
+      };
+      handle.dispose();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+    }
+
+    steps.push({
+      step: "timeline axes: 30d non-duplicate day ticks, multi-month bucket_step, and aligned per-row sparkline guides",
+      window30d: {
+        caption: desc30d.axis.caption,
+        startLabel: desc30d.axis.startLabel,
+        endLabel: desc30d.axis.endLabel,
+        startDiffersFromEnd: desc30d.axis.startLabel !== desc30d.axis.endLabel,
+        tickCounts: {
+          narrow: desc30d.axis.ticks.narrow.length,
+          medium: desc30d.axis.ticks.medium.length,
+          wide: desc30d.axis.ticks.wide.length,
+        },
+        mediumLabels: desc30d.axis.ticks.medium.map((t) => t.label),
+        allDensitiesUnique: [
+          desc30d.axis.ticks.narrow,
+          desc30d.axis.ticks.medium,
+          desc30d.axis.ticks.wide,
+        ].every((list) => new Set(list.map((t) => t.label)).size === list.length),
+      },
+      twoMonthAll: {
+        bucketStep: descTwoMonth.axis.bucketStep,
+        caption: descTwoMonth.axis.caption,
+        firstTooltip: descTwoMonth.timeline[0]?.tooltip ?? null,
+      },
+      domCheck,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

@@ -270,3 +270,41 @@ def test_unsettled_refresh_failure_and_max_polls_exhaustion(
         "hasMetaNotice": True,
         "metaRetryText": "Retry",
     }
+
+
+def test_shared_timeline_captions_responsive_ticks_and_overview_dom(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "shared pulse-timeline-chart: describeBucketUnit, responsive pickAxisTicks, and Overview timeline DOM"
+    ]
+    assert step["captions"] == {
+        "h24": "Commits per hour · Last 24h (UTC)",
+        "d7": "Commits per day · Last 7d",
+        "d30": "Commits per day · Last 30d",
+        "w90d": "Commits per week · Last 90d",
+        "w1y": "Commits per week · Last 1y",
+        "m1All": "Commits per month · All time",
+        "m2All": "Commits per 2 months · All time",
+        "m3All": "Commits per quarter · All time",
+        "m6All": "Commits per 6 months · All time",
+        "inferredQuarter": "Commits per quarter · All time",
+        "inferredTwoMonth": "Commits per 2 months · All time",
+    }
+    assert step["ticks24h"]["counts"] == {"narrow": 3, "medium": 5, "wide": 7}
+    assert step["ticks24h"]["mediumLabels"] == ["00:00", "06:00", "12:00", "18:00", "23:00"]
+    assert step["ticks24h"]["allUnique"] is True
+    assert step["ticks7d"]["counts"] == {"narrow": 3, "medium": 4, "wide": 7}
+    assert step["ticks7d"]["allUnique"] is True
+    assert step["ticks30dSameMonth"]["counts"] == {"narrow": 3, "medium": 5, "wide": 7}
+    assert step["ticks30dSameMonth"]["allUnique"] is True
+    assert step["ticks1y"]["counts"] == {"narrow": 3, "medium": 5, "wide": 7}
+    assert step["ticks1y"]["allUnique"] is True
+    assert step["ticksQuarters"]["counts"] == {"narrow": 3, "medium": 5, "wide": 7}
+    assert step["ticksQuarters"]["allUnique"] is True
+    dom = step["overviewDom"]
+    assert dom["caption"] == "Commits per quarter · All time"
+    assert dom["sparkBucketsVar"] == "20"
+    assert dom["tickCount"] >= 7
+    assert dom["firstTick"]["align"] == "start"
+    assert dom["lastTick"]["align"] == "end"

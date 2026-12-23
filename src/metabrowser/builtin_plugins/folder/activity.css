@@ -343,12 +343,10 @@ button.folder-activity-kpi:focus-visible {
   }
 }
 
+/* Responsive increment ticks inherit `.pulse-timeline-axis` from `pulse.css` so Activity's
+   cadence X-axis scales identically to Overview and Contributors across container widths. */
 .folder-activity-axis-labels {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
+  min-width: 0;
 }
 
 .folder-activity-weekday-chart {

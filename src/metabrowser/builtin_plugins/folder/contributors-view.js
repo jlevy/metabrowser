@@ -19,6 +19,12 @@ import {
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
+import {
+  buildGuideDensityMap,
+  describeBucketUnitPlural,
+  paintTimelineAxis,
+  paintTimelineBars,
+} from "./pulse-timeline-chart.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
 const SEARCH_DEBOUNCE_MS = 180;
@@ -481,17 +487,15 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   const timelineBody = doc.createElement("div");
   timelineBody.className = "folder-contributors-timeline-body";
+  const timelineCaptionEl = doc.createElement("div");
+  timelineCaptionEl.className = "pulse-timeline-caption folder-contributors-timeline-caption";
   const timelineChart = doc.createElement("div");
   timelineChart.className = "folder-contributors-timeline-chart";
   timelineChart.setAttribute("role", "img");
   const axisLabels = doc.createElement("div");
-  axisLabels.className = "folder-contributors-axis-labels";
-  const axisStartEl = doc.createElement("span");
-  axisStartEl.className = "folder-contributors-axis-start";
-  const axisEndEl = doc.createElement("span");
-  axisEndEl.className = "folder-contributors-axis-end";
-  axisLabels.append(axisStartEl, axisEndEl);
-  timelineBody.append(timelineChart, axisLabels);
+  axisLabels.className = "pulse-timeline-axis folder-contributors-axis-labels";
+  axisLabels.setAttribute("aria-hidden", "true");
+  timelineBody.append(timelineCaptionEl, timelineChart, axisLabels);
 
   timelineBand.append(summaryStrip, timelineBody);
 
@@ -945,34 +949,33 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     root.style.setProperty("--axis-buckets", String(bucketCount));
     root.classList.toggle("folder-contributors-axis-dense", bucketCount > 60);
 
+    const unitPlural = describeBucketUnitPlural(
+      desc.axis.unit,
+      desc.timeline.length,
+      desc.axis.bucketStep,
+      desc.timeline,
+    );
+    timelineCaptionEl.textContent = desc.axis.caption;
     timelineChart.setAttribute(
       "aria-label",
-      `Aggregate commit activity across ${mb.formatInteger(desc.timeline.length)} ${desc.axis.unit}s`,
+      `${desc.axis.caption} across ${mb.formatInteger(desc.timeline.length)} ${unitPlural}`,
     );
-    const frag = doc.createDocumentFragment();
-    for (let i = 0; i < desc.timeline.length; i++) {
-      const bucket = desc.timeline[i];
-      const slot = doc.createElement("span");
-      slot.className = "folder-contributors-bucket-slot";
-      slot.setAttribute("data-bucket-index", String(i));
-      slot.setAttribute("data-tip-text", bucket.tooltip);
-      const bar = doc.createElement("span");
-      bar.className =
-        bucket.commits > 0
-          ? "folder-contributors-bar folder-contributors-bar-active"
-          : "folder-contributors-bar folder-contributors-bar-zero";
-      bar.style.setProperty("--bar-height", `${bucket.heightPct}%`);
-      slot.append(bar);
-      frag.append(slot);
-    }
-    timelineChart.replaceChildren(frag);
+    const guideDensities = buildGuideDensityMap(desc.axis.ticks);
+    paintTimelineBars(doc, timelineChart, desc.timeline, {
+      slotClass: "folder-contributors-bucket-slot",
+      barClass: "folder-contributors-bar",
+      activeBarClass: "folder-contributors-bar-active",
+      zeroBarClass: "folder-contributors-bar-zero",
+      guideDensities,
+    });
+    paintTimelineAxis(doc, axisLabels, desc.axis.ticks);
     timelineBody.hidden = desc.timeline.length === 0;
-    axisStartEl.textContent = desc.axis.startLabel ?? "";
-    axisEndEl.textContent = desc.axis.endLabel ?? "";
   }
 
   /** @param {import("./contributors-model.js").ContributorsViewDescription} desc */
   function paintDirectory(desc) {
+    const guideDensities = buildGuideDensityMap(desc.axis.ticks);
+    const guideSig = JSON.stringify(desc.axis.ticks.merged);
     /** @type {Set<string>} */
     const activeIds = new Set();
     /** @type {HTMLLIElement[]} */
@@ -1148,26 +1151,16 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         cached.metaEl.replaceChildren(...metaNodes);
       }
 
-      const sparkSig = JSON.stringify(row.sparkline);
+      const sparkSig = JSON.stringify([row.sparkline, guideSig]);
       if (sparkSig !== cached.sparkSig) {
         cached.sparkSig = sparkSig;
-        const frag = doc.createDocumentFragment();
-        for (let i = 0; i < row.sparkline.length; i++) {
-          const bucket = row.sparkline[i];
-          const slot = doc.createElement("span");
-          slot.className = "folder-contributors-bucket-slot";
-          slot.setAttribute("data-bucket-index", String(i));
-          slot.setAttribute("data-tip-text", bucket.tooltip);
-          const bar = doc.createElement("span");
-          bar.className =
-            bucket.commits > 0
-              ? "folder-contributors-bar folder-contributors-bar-active"
-              : "folder-contributors-bar folder-contributors-bar-zero";
-          bar.style.setProperty("--bar-height", `${bucket.heightPct}%`);
-          slot.append(bar);
-          frag.append(slot);
-        }
-        cached.sparklineEl.replaceChildren(frag);
+        paintTimelineBars(doc, cached.sparklineEl, row.sparkline, {
+          slotClass: "folder-contributors-bucket-slot",
+          barClass: "folder-contributors-bar",
+          activeBarClass: "folder-contributors-bar-active",
+          zeroBarClass: "folder-contributors-bar-zero",
+          guideDensities,
+        });
         cached.sparklineEl.hidden = row.sparkline.length === 0;
       }
 

@@ -114,17 +114,121 @@
   color: var(--text);
 }
 
+/* Shared responsive timeline caption and X-axis increment ticks across Overview Pulse,
+   Activity commit cadence, and Contributors aggregate timeline. Lives in `pulse.css`
+   (already loaded by `manifest.toml` `extra_styles`) so all three views share one
+   container-driven axis with zero extra requests and zero startup script bytes
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
+.pulse-timeline {
+  container-type: inline-size;
+  container-name: pulse-timeline;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Explicit timeframe + bucket-unit caption inherits its container's `--body-font-size` and
+   steps back via muted ink alone (`docs/design-system.md`, "Type Scale"). */
+.pulse-timeline-caption {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Positioned X-axis track directly beneath a chart baseline; `1lh + 5px` scales with the
+   active body type while reserving 4px for the vertical tick stem plus 1px breathing room. */
+.pulse-timeline-axis {
+  position: relative;
+  height: calc(1lh + 5px);
+  color: var(--muted);
+  min-width: 0;
+}
+
+.pulse-timeline-tick {
+  position: absolute;
+  top: 0;
+  left: var(--tick-pos, 0%);
+  padding-block-start: 5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+/* Vertical 4px tick stem anchors each increment label to the baseline directly above it. */
+.pulse-timeline-tick::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1px;
+  height: 4px;
+  background: var(--border);
+}
+
+/* Clamp edge labels flush to the chart bounds (`0%` and `100%`) so narrow or dense grids
+   never push ticks past the pane and cause horizontal overflow. */
+.pulse-timeline-tick-start {
+  left: 0;
+  transform: none;
+}
+
+.pulse-timeline-tick-start::before {
+  left: 0;
+}
+
+.pulse-timeline-tick-end {
+  left: 100%;
+  transform: translateX(-100%);
+}
+
+.pulse-timeline-tick-end::before {
+  left: auto;
+  right: 0;
+}
+
+/* Responsive tick density by `pulse-timeline` container width:
+   - Narrow (< 28rem / 448px): 3 ticks so `--body-font-size` labels keep >= 55px clearance.
+   - Medium (28rem..44rem): 4–5 ticks for intermediate cadence orientation.
+   - Wide (>= 44rem / 704px): 6–8 ticks so individual periods read without hovering. */
+.pulse-timeline-tick:not([data-tick-densities~="narrow"]) {
+  display: none;
+}
+
+@container pulse-timeline (width >= 28rem) and (width < 44rem) {
+  .pulse-timeline-tick[data-tick-densities~="medium"] {
+    display: inline-block;
+  }
+
+  .pulse-timeline-tick:not([data-tick-densities~="medium"]) {
+    display: none;
+  }
+}
+
+@container pulse-timeline (width >= 44rem) {
+  .pulse-timeline-tick[data-tick-densities~="wide"] {
+    display: inline-block;
+  }
+
+  .pulse-timeline-tick:not([data-tick-densities~="wide"]) {
+    display: none;
+  }
+}
+
 /* Compact CSS commit-cadence sparkline (~36px tall, zero Chart.js).
-   Clickable link opening Activity (`Y`).
+   Clickable link opening Activity (`Y`). Equal CSS Grid columns match Activity and
+   Contributors so bar centers align directly with `.pulse-timeline-tick` positions.
    Hover highlights the target bar without dimming neighbors (docs/design-system.md, "Charts"). */
 .repo-pulse-sparkline {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(var(--pulse-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
   width: 100%;
   height: 36px;
   margin: 0;
-  padding: 2px 0;
+  padding: 2px 0 0;
   border: 0;
   border-bottom: 1px solid var(--border);
   background: transparent;
@@ -132,6 +236,7 @@
   text-decoration: none;
   cursor: pointer;
   text-align: start;
+  min-width: 0;
 }
 
 .repo-pulse-sparkline:focus-visible {
@@ -140,8 +245,7 @@
 }
 
 .repo-pulse-spark-slot {
-  flex: 1 1 0;
-  min-width: 2px;
+  min-width: 0;
   height: 100%;
   display: flex;
   align-items: flex-end;

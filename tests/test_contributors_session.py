@@ -245,3 +245,28 @@ def test_review_regressions_pagination_cold_load_deep_link_errors_filter_and_id_
         "finalRequestedIdCount": 16,
         "requestedTopId": "git:000000000020",
     }
+
+
+def test_contributors_timeline_30d_non_duplicate_ticks_and_aligned_sparkline_guides(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "timeline axes: 30d non-duplicate day ticks, multi-month bucket_step, and aligned per-row sparkline guides"
+    ]
+    w30 = step["window30d"]
+    assert w30["caption"] == "Commits per day · Last 30d"
+    assert w30["startLabel"] == "Dec 1"
+    assert w30["endLabel"] == "Dec 30"
+    assert w30["startDiffersFromEnd"] is True
+    assert w30["tickCounts"] == {"narrow": 3, "medium": 5, "wide": 7}
+    assert w30["allDensitiesUnique"] is True
+
+    two_m = step["twoMonthAll"]
+    assert two_m["bucketStep"] == 2
+    assert two_m["caption"] == "Commits per 2 months · All time"
+    assert two_m["firstTooltip"] == "Jan – Feb 2020 · 4 commits (2 authors)"
+
+    dom = step["domCheck"]
+    assert dom["caption"] == "Commits per day · Last 30d"
+    assert dom["aggGuideCount"] >= 7
+    assert dom["guidesMatchRowSparkline"] is True

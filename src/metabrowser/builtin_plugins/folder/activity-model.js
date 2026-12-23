@@ -5,6 +5,17 @@
 // listings into one frozen view description covering Band 1 (Pulse Summary), Band 2
 // (Collapsible Releases & Active Branches), and Band 3 (Unified News Feed).
 
+import {
+  buildResponsiveAxisTicks,
+  describeBucketUnit,
+  describeWeekdayCaption,
+  formatBucketTooltip,
+  formatBucketSpan as formatTimelineBucketSpan,
+  inferBucketStep,
+  normalizeBucketUnit,
+  normalizeHourlyBuckets,
+} from "./pulse-timeline-chart.js";
+
 export const ACTIVITY_WINDOWS = Object.freeze([
   Object.freeze({ id: "24h", label: "24h" }),
   Object.freeze({ id: "7d", label: "7d" }),
@@ -301,16 +312,20 @@ function refreshOutcomeSdk() {
  *       note: string | null,
  *     }>,
  *     cadence: Readonly<{
- *       unit: string,
+ *       unit: import("./pulse-timeline-chart.js").TimelineBucketUnit,
+ *       bucketStep: number,
+ *       caption: string,
  *       maxCommits: number,
  *       totalCommits: number,
  *       startLabel: string | null,
  *       endLabel: string | null,
  *       buckets: readonly ActivityCadenceBucket[],
+ *       ticks: import("./pulse-timeline-chart.js").ResponsiveTimelineTickSet,
  *     }>,
  *     weekdays: Readonly<{
  *       ready: boolean,
  *       pending: boolean,
+ *       caption: string,
  *       maxCommits: number,
  *       totalCommits: number,
  *       days: readonly ActivityWeekdayBar[],
@@ -428,18 +443,15 @@ export function formatUtcDay(epochSeconds) {
   return `${UTC_MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
 }
 
-/** @param {number} startEpoch @param {number} endEpoch @returns {string} */
-export function formatBucketSpan(startEpoch, endEpoch) {
-  const s = new Date(startEpoch * 1000);
-  const inclusiveEnd = endEpoch > startEpoch ? endEpoch - 1 : endEpoch;
-  const e = new Date(inclusiveEnd * 1000);
-  if (s.getUTCFullYear() === e.getUTCFullYear()) {
-    if (s.getUTCMonth() === e.getUTCMonth() && s.getUTCDate() === e.getUTCDate()) {
-      return formatUtcDay(startEpoch);
-    }
-    return `${UTC_MONTHS[s.getUTCMonth()]} ${s.getUTCDate()} – ${UTC_MONTHS[e.getUTCMonth()]} ${e.getUTCDate()}, ${e.getUTCFullYear()}`;
-  }
-  return `${formatUtcDay(startEpoch)} – ${formatUtcDay(inclusiveEnd)}`;
+/**
+ * @param {number} startEpoch
+ * @param {number} endEpoch
+ * @param {import("./pulse-timeline-chart.js").TimelineBucketUnit} [unit]
+ * @param {number} [bucketStep]
+ * @returns {string}
+ */
+export function formatBucketSpan(startEpoch, endEpoch, unit = "day", bucketStep = 1) {
+  return formatTimelineBucketSpan(startEpoch, endEpoch, unit, bucketStep);
 }
 
 /**
@@ -1154,16 +1166,34 @@ export function describeActivityView(
       note: null,
     }),
     cadence: Object.freeze({
-      unit: "day",
+      unit: /** @type {import("./pulse-timeline-chart.js").TimelineBucketUnit} */ (
+        uiState.window === "24h"
+          ? "hour"
+          : uiState.window === "1y" || uiState.window === "all"
+            ? "week"
+            : "day"
+      ),
+      bucketStep: 1,
+      caption: describeBucketUnit(
+        uiState.window === "24h"
+          ? "hour"
+          : uiState.window === "1y" || uiState.window === "all"
+            ? "week"
+            : "day",
+        1,
+        uiState.window,
+      ),
       maxCommits: 0,
       totalCommits: 0,
       startLabel: null,
       endLabel: null,
       buckets: Object.freeze([]),
+      ticks: buildResponsiveAxisTicks([]),
     }),
     weekdays: Object.freeze({
       ready: false,
       pending: true,
+      caption: describeWeekdayCaption(uiState.window),
       maxCommits: 0,
       totalCommits: 0,
       days: Object.freeze([]),
@@ -1461,7 +1491,29 @@ export function describeActivityView(
     pulse.cadence && typeof pulse.cadence === "object"
       ? /** @type {Record<string, unknown>} */ (pulse.cadence)
       : null;
-  const rawBuckets = Array.isArray(rawCadence?.buckets) ? rawCadence.buckets : [];
+  const fallbackUnit =
+    uiState.window === "24h"
+      ? "hour"
+      : uiState.window === "1y" || uiState.window === "all"
+        ? "week"
+        : "day";
+  const cadenceUnit = normalizeBucketUnit(rawCadence?.unit, fallbackUnit);
+  const inputBuckets = Array.isArray(rawCadence?.buckets) ? rawCadence.buckets : [];
+  const explicitBucketStep =
+    typeof rawCadence?.bucket_step === "number" &&
+    Number.isFinite(rawCadence.bucket_step) &&
+    rawCadence.bucket_step >= 1
+      ? Math.trunc(rawCadence.bucket_step)
+      : null;
+  // Ensure `24h` hourly cadence keeps every UTC hour in chronological order (filling any
+  // missing zero-commit hours rather than collapsing the 24-hour axis).
+  const rawBuckets =
+    uiState.window === "24h" &&
+    cadenceUnit === "hour" &&
+    (explicitBucketStep === null || explicitBucketStep === 1)
+      ? normalizeHourlyBuckets(inputBuckets)
+      : inputBuckets;
+  const cadenceBucketStep = inferBucketStep(cadenceUnit, rawBuckets, explicitBucketStep);
   let maxCadenceCommits = 0;
   let totalCadenceCommits = 0;
   for (const raw of rawBuckets) {
@@ -1493,16 +1545,14 @@ export function describeActivityView(
         : Math.max(10, Math.round((commits / maxCadenceCommits) * 100));
     const startEpoch = parseUtcEpochSeconds(start);
     const endEpoch = parseUtcEpochSeconds(end);
-    const label =
-      startEpoch !== null && endEpoch !== null
-        ? formatBucketSpan(startEpoch, endEpoch)
-        : start || "Bucket";
-    const commitWord = commits === 1 ? "commit" : "commits";
-    const authorWord = authors === 1 ? "author" : "authors";
-    const tooltip =
-      commits > 0
-        ? `${label}: ${fmt(commits)} ${commitWord} (${fmt(authors)} ${authorWord})`
-        : `${label}: 0 commits`;
+    const { span: label, tooltip } = formatBucketTooltip(startEpoch, endEpoch, {
+      unit: cadenceUnit,
+      bucketStep: cadenceBucketStep,
+      commits,
+      authors,
+      fallbackSpan: start || "Bucket",
+      formatInteger: fmt,
+    });
     const selected = Boolean(
       uiState.activeBucket &&
         uiState.activeBucket.start === start &&
@@ -1512,22 +1562,27 @@ export function describeActivityView(
       Object.freeze({ start, end, commits, authors, heightPct, selected, label, tooltip }),
     );
   }
-  const firstBucketStart =
-    cadenceBuckets.length > 0 ? parseUtcEpochSeconds(cadenceBuckets[0].start) : null;
-  const lastBucketEnd =
-    cadenceBuckets.length > 0
-      ? parseUtcEpochSeconds(cadenceBuckets[cadenceBuckets.length - 1].end)
-      : null;
+  const frozenCadenceBuckets = Object.freeze(cadenceBuckets);
+  const cadenceTicks = buildResponsiveAxisTicks(frozenCadenceBuckets, {
+    bucket: cadenceUnit,
+    bucketStep: cadenceBucketStep,
+  });
   const cadence = Object.freeze({
-    unit: typeof rawCadence?.unit === "string" ? rawCadence.unit : "day",
+    unit: cadenceUnit,
+    bucketStep: cadenceBucketStep,
+    caption: describeBucketUnit(
+      cadenceUnit,
+      cadenceBucketStep,
+      uiState.window,
+      frozenCadenceBuckets,
+    ),
     maxCommits: maxCadenceCommits,
     totalCommits: totalCadenceCommits,
-    startLabel: firstBucketStart !== null ? formatUtcDay(firstBucketStart) : null,
+    startLabel: cadenceTicks.wide[0]?.label ?? null,
     endLabel:
-      lastBucketEnd !== null
-        ? formatUtcDay(lastBucketEnd > 0 ? lastBucketEnd - 1 : lastBucketEnd)
-        : null,
-    buckets: Object.freeze(cadenceBuckets),
+      cadenceTicks.wide.length > 0 ? cadenceTicks.wide[cadenceTicks.wide.length - 1].label : null,
+    buckets: frozenCadenceBuckets,
+    ticks: cadenceTicks,
   });
 
   // 7-bar Mon–Sun weekday chart (explicit pending while indexing or null).
@@ -1557,7 +1612,7 @@ export function describeActivityView(
           label: WEEKDAY_LABELS[i],
           commits: c,
           heightPct,
-          tooltip: `${WEEKDAY_LABELS[i]}: ${fmt(c)} ${word}`,
+          tooltip: `${WEEKDAY_LABELS[i]} · ${fmt(c)} ${word}`,
         }),
       );
     }
@@ -1565,6 +1620,7 @@ export function describeActivityView(
   const weekdays = Object.freeze({
     ready: weekdaysReady,
     pending: !weekdaysReady,
+    caption: describeWeekdayCaption(uiState.window),
     maxCommits: maxWeekday,
     totalCommits: totalWeekday,
     days: Object.freeze(weekdayBars),

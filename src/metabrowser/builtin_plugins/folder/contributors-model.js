@@ -6,6 +6,15 @@
 // (`GET /api/plugin/github/contributors`), never leaking raw personal emails outside the
 // explicit merged-identities disclosure (`include_identities=1`).
 
+import {
+  buildResponsiveAxisTicks,
+  describeBucketUnit,
+  formatBucketTooltip,
+  formatBucketSpan as formatTimelineBucketSpan,
+  inferBucketStep,
+  normalizeBucketUnit,
+} from "./pulse-timeline-chart.js";
+
 export const CONTRIBUTOR_WINDOWS = Object.freeze([
   Object.freeze({ id: "all", label: "All time" }),
   Object.freeze({ id: "1y", label: "1y" }),
@@ -184,8 +193,11 @@ function refreshOutcomeSdk() {
  *     end: string | null,
  *     startLabel: string | null,
  *     endLabel: string | null,
- *     unit: string,
+ *     unit: import("./pulse-timeline-chart.js").TimelineBucketUnit,
+ *     bucketStep: number,
+ *     caption: string,
  *     bucketCount: number,
+ *     ticks: import("./pulse-timeline-chart.js").ResponsiveTimelineTickSet,
  *   }>,
  *   timeline: readonly TimelineBucketView[],
  *   rows: readonly MergedContributorRow[],
@@ -356,17 +368,15 @@ export function formatUtcDay(epochSeconds) {
   return `${UTC_MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
 }
 
-/** @param {number} startEpoch @param {number} endEpoch @returns {string} */
-export function formatBucketSpan(startEpoch, endEpoch) {
-  const s = new Date(startEpoch * 1000);
-  const e = new Date(endEpoch * 1000);
-  if (s.getUTCFullYear() === e.getUTCFullYear()) {
-    if (s.getUTCMonth() === e.getUTCMonth() && s.getUTCDate() === e.getUTCDate()) {
-      return formatUtcDay(startEpoch);
-    }
-    return `${UTC_MONTHS[s.getUTCMonth()]} ${s.getUTCDate()} – ${UTC_MONTHS[e.getUTCMonth()]} ${e.getUTCDate()}, ${e.getUTCFullYear()}`;
-  }
-  return `${formatUtcDay(startEpoch)} – ${formatUtcDay(endEpoch)}`;
+/**
+ * @param {number} startEpoch
+ * @param {number} endEpoch
+ * @param {import("./pulse-timeline-chart.js").TimelineBucketUnit} [unit]
+ * @param {number} [bucketStep]
+ * @returns {string}
+ */
+export function formatBucketSpan(startEpoch, endEpoch, unit = "day", bucketStep = 1) {
+  return formatTimelineBucketSpan(startEpoch, endEpoch, unit, bucketStep);
 }
 
 /**
@@ -811,6 +821,8 @@ function maxIso(a, b) {
  *   clientFilterQuery?: boolean,
  *   bucketCount?: number,
  *   timelineBuckets?: readonly {start: string, end: string}[],
+ *   axisUnit?: import("./pulse-timeline-chart.js").TimelineBucketUnit,
+ *   bucketStep?: number,
  *   formatInteger?: (n: number) => string,
  * }} [options]
  * @returns {readonly MergedContributorRow[]}
@@ -824,6 +836,8 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
   const includeBots = options.includeBots !== false;
   const timelineBuckets = Array.isArray(options.timelineBuckets) ? options.timelineBuckets : [];
   const bucketCount = Math.max(0, options.bucketCount ?? timelineBuckets.length);
+  const axisUnit = normalizeBucketUnit(options.axisUnit, "week");
+  const bucketStep = inferBucketStep(axisUnit, timelineBuckets, options.bucketStep);
   const { attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower } =
     parseGitHubSnapshot(ghSnapshot);
 
@@ -1022,20 +1036,19 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
       const heightPct =
         commits === 0 || rowMax === 0 ? 0 : Math.max(12, Math.round((commits / rowMax) * 100));
       const tb = timelineBuckets[i];
-      let spanLabel = `Bucket ${i + 1}`;
-      if (tb) {
-        const sEpoch = parseUtcEpochSeconds(tb.start);
-        const eEpoch = parseUtcEpochSeconds(tb.end);
-        spanLabel =
-          sEpoch !== null && eEpoch !== null
-            ? formatBucketSpan(sEpoch, eEpoch)
-            : tb.start || spanLabel;
-      }
-      const word = commits === 1 ? "commit" : "commits";
+      const sEpoch = tb ? parseUtcEpochSeconds(tb.start) : null;
+      const eEpoch = tb ? parseUtcEpochSeconds(tb.end) : null;
+      const { tooltip } = formatBucketTooltip(sEpoch, eEpoch, {
+        unit: axisUnit,
+        bucketStep,
+        commits,
+        fallbackSpan: tb?.start || `Bucket ${i + 1}`,
+        formatInteger: fmt,
+      });
       return Object.freeze({
         commits,
         heightPct,
-        tooltip: `${spanLabel}: ${fmt(commits)} ${word}`,
+        tooltip,
       });
     });
 
@@ -1369,13 +1382,20 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     commitsAll: 0,
     timeframeLabel: null,
   });
+  const defaultAxisUnit =
+    windowVal === "30d" || windowVal === "90d"
+      ? /** @type {const} */ ("day")
+      : /** @type {const} */ ("week");
   const emptyAxis = Object.freeze({
     start: null,
     end: null,
     startLabel: null,
     endLabel: null,
-    unit: "week",
+    unit: /** @type {import("./pulse-timeline-chart.js").TimelineBucketUnit} */ (defaultAxisUnit),
+    bucketStep: 1,
+    caption: describeBucketUnit(defaultAxisUnit, 1, windowVal),
     bucketCount: 0,
+    ticks: buildResponsiveAxisTicks([]),
   });
   const emptyPagination = Object.freeze({
     hasMore: false,
@@ -1483,8 +1503,9 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       : {};
   const axisStart = typeof rawAxis.start === "string" && rawAxis.start ? rawAxis.start : null;
   const axisEnd = typeof rawAxis.end === "string" && rawAxis.end ? rawAxis.end : null;
-  const axisUnit = typeof rawAxis.unit === "string" && rawAxis.unit ? rawAxis.unit : "week";
+  const axisUnit = normalizeBucketUnit(rawAxis.unit, defaultAxisUnit);
   const rawTimeline = Array.isArray(git.timeline) ? git.timeline : [];
+  const axisBucketStep = inferBucketStep(axisUnit, rawTimeline, rawAxis.bucket_step);
   const bucketCount = Math.max(0, Math.trunc(Number(rawAxis.bucket_count) || rawTimeline.length));
 
   let maxTimelineCommits = 0;
@@ -1517,14 +1538,14 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         : Math.max(8, Math.round((commits / maxTimelineCommits) * 100));
     const sEpoch = parseUtcEpochSeconds(start);
     const eEpoch = parseUtcEpochSeconds(end);
-    const span =
-      sEpoch !== null && eEpoch !== null ? formatBucketSpan(sEpoch, eEpoch) : start || "Bucket";
-    const commitWord = commits === 1 ? "commit" : "commits";
-    const authorWord = authors === 1 ? "author" : "authors";
-    const tooltip =
-      commits > 0
-        ? `${span}: ${fmt(commits)} ${commitWord} (${fmt(authors)} ${authorWord})`
-        : `${span}: 0 commits`;
+    const { tooltip } = formatBucketTooltip(sEpoch, eEpoch, {
+      unit: axisUnit,
+      bucketStep: axisBucketStep,
+      commits,
+      authors,
+      fallbackSpan: start || "Bucket",
+      formatInteger: fmt,
+    });
     timeline.push(Object.freeze({ start, end, commits, authors, heightPct, tooltip }));
   }
 
@@ -1541,6 +1562,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     sort: requestedSort,
     bucketCount: timeline.length || bucketCount,
     timelineBuckets: timeline,
+    axisUnit,
+    bucketStep: axisBucketStep,
     formatInteger: fmt,
   });
   const mergedRows = isClientFiltered
@@ -1567,13 +1590,35 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
 
   const startEpoch = parseUtcEpochSeconds(axisStart);
   const endEpoch = parseUtcEpochSeconds(axisEnd);
+  const axisTicks = buildResponsiveAxisTicks(timeline, {
+    bucket: axisUnit,
+    bucketStep: axisBucketStep,
+  });
+  const fallbackStartLabel =
+    startEpoch !== null
+      ? axisUnit === "day"
+        ? formatUtcDay(startEpoch)
+        : formatUtcMonthYear(startEpoch)
+      : null;
+  const fallbackEndLabel =
+    endEpoch !== null
+      ? axisUnit === "day"
+        ? formatUtcDay(endEpoch > 0 ? endEpoch - 1 : endEpoch)
+        : formatUtcMonthYear(endEpoch > 0 ? endEpoch - 1 : endEpoch)
+      : null;
   const axis = Object.freeze({
     start: axisStart,
     end: axisEnd,
-    startLabel: startEpoch !== null ? formatUtcMonthYear(startEpoch) : null,
-    endLabel: endEpoch !== null ? formatUtcMonthYear(endEpoch) : null,
+    startLabel: axisTicks.wide[0]?.label ?? fallbackStartLabel,
+    endLabel:
+      axisTicks.wide.length > 0
+        ? axisTicks.wide[axisTicks.wide.length - 1].label
+        : fallbackEndLabel,
     unit: axisUnit,
+    bucketStep: axisBucketStep,
+    caption: describeBucketUnit(axisUnit, axisBucketStep, windowVal, timeline),
     bucketCount: timeline.length || bucketCount,
+    ticks: axisTicks,
   });
 
   const summary = Object.freeze({

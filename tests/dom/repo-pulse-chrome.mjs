@@ -154,6 +154,13 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
         }
       : null,
     sparklineBars: view.querySelectorAll(".repo-pulse-spark-bar").length,
+    cadenceCaption: view.querySelector(".repo-pulse-cadence-caption")?.textContent?.trim() ?? null,
+    visibleAxisTicks: [...view.querySelectorAll(".repo-pulse-axis-labels .pulse-timeline-tick")]
+      .filter((el) => getComputedStyle(el).display !== "none")
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: el.textContent?.trim() ?? "", left: r.left, right: r.right };
+      }),
     contributorRows: view.querySelectorAll(".repo-pulse-contributor-row").length,
     recentRows: view.querySelectorAll(".repo-pulse-activity-row").length,
     topicChips: view.querySelectorAll(".repo-pulse-rail .repo-pulse-topic").length,
@@ -427,6 +434,21 @@ try {
   assert.equal(afterLight.topicChips, 7, "expected 6 visible topics plus +4 more chip");
   assert.equal(afterLight.topicMoreText, "+4 more");
   assert.ok(afterLight.sparklineBars > 0, "expected cadence sparkline bars");
+  assert.ok(
+    afterLight.cadenceCaption?.startsWith("Commits per ") &&
+      afterLight.cadenceCaption.includes("All time"),
+    `expected explicit Overview cadence caption, got: ${afterLight.cadenceCaption}`,
+  );
+  assert.ok(
+    afterLight.visibleAxisTicks.length >= 1,
+    `expected visible Overview timeline axis ticks, got: ${JSON.stringify(afterLight.visibleAxisTicks)}`,
+  );
+  for (let i = 1; i < afterLight.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      afterLight.visibleAxisTicks[i].left >= afterLight.visibleAxisTicks[i - 1].right - 0.5,
+      `Overview axis ticks overlapped: ${JSON.stringify(afterLight.visibleAxisTicks)}`,
+    );
+  }
   assert.equal(afterLight.contributorRows, 5, "expected 5 top contributors");
 
   // Invariant (E1): `[hidden]` on `.repo-pulse-rail` and `.repo-pulse-digest` must compute
