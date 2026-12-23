@@ -3414,6 +3414,60 @@ async function main() {
     };
     busyHandle.dispose();
 
+    // A2 + A5: dense `n = 200` single-commit PR brackets render at `micro` tier with
+    // `data-commit-density="dense"` and no empty `.pulse-commit-bracket-label` nodes, while
+    // `CommitStackBracket.linkable` honors `allowPrLinks` symmetrically with `CommitPrBracket`.
+    const denseCommits = Array.from({ length: 200 }, (_, i) => ({
+      oid: `${(i + 1).toString(16).padStart(40, "0")}`,
+      authored_at: 1796000000 + i * 3600,
+      committed_at: 1796000000 + i * 3600,
+      subject: `feat: dense commit (#${i + 1})`,
+      pr_number: i + 1,
+      author_name: "Alice Work",
+      contributor_id: "git:aaaaaaaaaaaa",
+      is_bot: false,
+      additions: 10 + (i % 50),
+      deletions: 2 + (i % 10),
+      files_changed: 1,
+      is_merge: false,
+      parent_count: 1,
+      merge_parent_oid: null,
+    }));
+    const denseModel = timelineMod.describeCommitBarsChart(
+      { available: true, cap: 200, total_commits: 200, commits: denseCommits },
+      null,
+      { windowKey: "30d", allowPrLinks: true },
+    );
+    const denseDoc = createMiniDocument("git");
+    const denseEl = timelineMod.renderStackedCommitChart(denseDoc, denseModel, { compact: false });
+    const densePrTrack = denseEl.querySelector(".pulse-commit-brackets-pr");
+    const denseBracketNodes = denseEl.querySelectorAll(".pulse-commit-bracket--pr");
+    assert.equal(denseModel.prBrackets.length, 200);
+    assert.equal(densePrTrack?.getAttribute("data-commit-density"), "dense");
+    assert.equal(
+      denseBracketNodes.every((el) => el.getAttribute("data-bracket-tier") === "micro"),
+      true,
+    );
+    assert.equal(denseEl.querySelectorAll(".pulse-commit-bracket-label").length, 0);
+
+    // Non-linkable (`allowPrLinks: false`) keeps BOTH PR and Stack brackets as non-link `<span>`.
+    const nonLinkableModel = timelineMod.describeCommitBarsChart(
+      { available: true, cap: 200, total_commits: sampleBars.length, commits: sampleBars },
+      sampleGroups,
+      { windowKey: "30d", allowPrLinks: false },
+    );
+    const nonLinkableEl = timelineMod.renderStackedCommitChart(
+      createMiniDocument("git"),
+      nonLinkableModel,
+      { compact: false },
+    );
+    assert.equal(nonLinkableModel.stackBrackets[0]?.linkable, false);
+    assert.equal(nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.tagName, "SPAN");
+    assert.equal(
+      nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.getAttribute("href") ?? null,
+      null,
+    );
+
     steps.push({
       step: "stacked per-commit bars: assignCommitGroups, PR/stack hierarchy, scaling, and Overview compact chart + graceful fallback",
       eligibility,
@@ -3446,6 +3500,7 @@ async function main() {
           label: b.label,
           startIndex: b.startIndex,
           endIndex: b.endIndex,
+          linkable: b.linkable,
           pullNumbers: b.pullNumbers,
         })),
         tickCounts: {
@@ -3478,6 +3533,17 @@ async function main() {
       },
       overviewCompactDom,
       busyOverviewFallback,
+      dense200AndLinkable: {
+        prBracketCount: denseBracketNodes.length,
+        prTrackDensity: densePrTrack?.getAttribute("data-commit-density") ?? null,
+        allMicroTier: denseBracketNodes.every(
+          (el) => el.getAttribute("data-bracket-tier") === "micro",
+        ),
+        microLabelCount: denseEl.querySelectorAll(".pulse-commit-bracket-label").length,
+        nonLinkableStackLinkable: nonLinkableModel.stackBrackets[0]?.linkable ?? null,
+        nonLinkableStackTag:
+          nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.tagName ?? null,
+      },
     });
   }
 

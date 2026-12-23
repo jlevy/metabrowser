@@ -473,6 +473,90 @@ try {
   );
   assert.ok(light.visibleDisclosures >= 1, "expected at least one expandable clumped update row");
   assert.equal(light.loadMoreVisible, true, "expected Load more pagination button on >50 rows");
+
+  // A2: Real Chromium layout verification for dense `n = 200` single-commit PR brackets across
+  // both wide (800px) and narrow (500px) hosts: zero horizontal overflow and every micro bracket
+  // keeps height >= 8px (never collapsing to 2px or overflowing 2.5–3.6px grid columns).
+  const dense200Layout = await d.evaluate(`(async () => {
+    const pulseCssHref =
+      document.querySelector('link[href*="pulse.css"]')?.href ??
+      document.querySelector('link[href*="activity.css"]')?.href;
+    const mod = await import(new URL("./pulse-timeline-chart.js", pulseCssHref).href);
+    const pane = document.getElementById("preview-pane");
+    const commits = Array.from({ length: 200 }, (_, i) => ({
+      oid: (i + 1).toString(16).padStart(40, "0"),
+      authored_at: 1796000000 + i * 3600,
+      committed_at: 1796000000 + i * 3600,
+      subject: \`feat: dense commit (#\${i + 1})\`,
+      pr_number: i + 1,
+      author_name: "Alice Work",
+      contributor_id: "git:aaaaaaaaaaaa",
+      is_bot: false,
+      additions: 12 + (i % 40),
+      deletions: 4 + (i % 15),
+      files_changed: 1,
+      is_merge: false,
+      parent_count: 1,
+      merge_parent_oid: null,
+    }));
+    const model = mod.describeCommitBarsChart(
+      { available: true, cap: 200, total_commits: 200, commits },
+      null,
+      { windowKey: "30d", allowPrLinks: true },
+    );
+    const measureAt = (widthPx) => {
+      const host = document.createElement("div");
+      host.style.width = \`\${widthPx}px\`;
+      host.style.boxSizing = "border-box";
+      const chart = mod.renderStackedCommitChart(document, model, { compact: false });
+      host.append(chart);
+      pane.append(host);
+      const track = chart.querySelector(".pulse-commit-brackets-pr");
+      const trackRect = track.getBoundingClientRect();
+      const brackets = [...track.querySelectorAll(".pulse-commit-bracket--pr")];
+      let minHeight = Infinity;
+      let maxRightOverflow = 0;
+      for (const b of brackets) {
+        const r = b.getBoundingClientRect();
+        if (r.height < minHeight) minHeight = r.height;
+        const rightDiff = r.right - trackRect.right;
+        if (rightDiff > maxRightOverflow) maxRightOverflow = rightDiff;
+      }
+      const res = {
+        widthPx,
+        bracketCount: brackets.length,
+        trackOverflowPx: track.scrollWidth - track.clientWidth,
+        hostOverflowPx: host.scrollWidth - host.clientWidth,
+        paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+        minHeight: Number(minHeight.toFixed(2)),
+        maxRightOverflow: Number(maxRightOverflow.toFixed(2)),
+      };
+      host.remove();
+      return res;
+    };
+    return { wide800: measureAt(800), narrow500: measureAt(500) };
+  })()`);
+  for (const probe of [dense200Layout.wide800, dense200Layout.narrow500]) {
+    assert.equal(probe.bracketCount, 200, `expected 200 PR brackets at ${probe.widthPx}px`);
+    assert.ok(
+      probe.trackOverflowPx <= 0,
+      `n=200 brackets overflowed track at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+    assert.ok(
+      probe.hostOverflowPx <= 0 && probe.paneOverflowPx <= 1,
+      `n=200 brackets overflowed host/pane at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+    assert.ok(
+      probe.maxRightOverflow <= 0.5,
+      `n=200 bracket escaped track right edge at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+    assert.ok(
+      probe.minHeight >= 8,
+      `n=200 micro bracket height collapsed below 8px at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+  }
+  report.dense200Layout = dense200Layout;
+
   report.githubLight = {
     counterpartHref: light.counterpartHref,
     kpiCount: light.kpiCount,

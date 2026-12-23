@@ -456,6 +456,7 @@ def test_stacked_commit_bars_grouping_scaling_and_overview_compact_chart(
             "label": "Stack #3",
             "startIndex": 0,
             "endIndex": 2,
+            "linkable": True,
             "pullNumbers": [11, 12],
         }
     ]
@@ -480,4 +481,12 @@ def test_stacked_commit_bars_grouping_scaling_and_overview_compact_chart(
         "bucketedBarCount": 2,
         "stackedBarCount": 0,
         "caption": "Commits per week · All time",
+    }
+    assert step["dense200AndLinkable"] == {
+        "prBracketCount": 200,
+        "prTrackDensity": "dense",
+        "allMicroTier": True,
+        "microLabelCount": 0,
+        "nonLinkableStackLinkable": False,
+        "nonLinkableStackTag": "SPAN",
     }

@@ -828,6 +828,7 @@ $ node tests/dom/repo-pulse-session.js
             "label": "Stack #3",
             "startIndex": 0,
             "endIndex": 2,
+            "linkable": true,
             "pullNumbers": [
               11,
               12
@@ -836,8 +837,8 @@ $ node tests/dom/repo-pulse-session.js
         ],
         "tickCounts": {
           "narrow": 3,
-          "medium": 5,
-          "wide": 8
+          "medium": 4,
+          "wide": 4
         }
       },
       "degraded": {
@@ -890,6 +891,14 @@ $ node tests/dom/repo-pulse-session.js
         "bucketedBarCount": 2,
         "stackedBarCount": 0,
         "caption": "Commits per week · All time"
+      },
+      "dense200AndLinkable": {
+        "prBracketCount": 200,
+        "prTrackDensity": "dense",
+        "allMicroTier": true,
+        "microLabelCount": 0,
+        "nonLinkableStackLinkable": false,
+        "nonLinkableStackTag": "SPAN"
       }
     }
   ]

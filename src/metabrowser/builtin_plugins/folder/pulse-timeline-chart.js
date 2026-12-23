@@ -1066,6 +1066,7 @@ export function paintTimelineBars(doc, chartEl, buckets, options) {
  *   compactLabel: string,
  *   title: string,
  *   href: string,
+ *   linkable: boolean,
  *   open: boolean,
  *   baseRef: string | null,
  *   pullNumbers: readonly number[],
@@ -1360,7 +1361,11 @@ export function buildCommitAxisTicks(commits, windowKey = null) {
  */
 export function assignCommitGroups(rawCommits, commitGroups = null, options = {}) {
   const fmt = options.formatInteger ?? fallbackFormatInteger;
-  const fmtShort = options.shortCommit ?? ((/** @type {string} */ oid) => oid.slice(0, 7));
+  const fmtShort =
+    options.shortCommit ??
+    (typeof window !== "undefined" && typeof window.metabrowser?.shortCommit === "function"
+      ? window.metabrowser.shortCommit
+      : (/** @type {string} */ value) => value);
   const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
 
   // Parse optional cached GitHub `commit_groups` overlay (`pulls` + `stacks`).
@@ -1865,6 +1870,7 @@ export function assignCommitGroups(rawCommits, commitGroups = null, options = {}
         compactLabel: `S#${first.stackNumber}`,
         title: stackInfo?.title ?? `Stack #${first.stackNumber}`,
         href: stackInfo?.href ?? first.stackHref ?? `/stack/${first.stackNumber}`,
+        linkable: allowPrLinks,
         open: stackInfo?.open === true,
         baseRef: stackInfo?.baseRef ?? null,
         pullNumbers: Object.freeze(runPullNums),
@@ -2101,7 +2107,7 @@ function renderBracketTrack(doc, kind, brackets, commitCount, mb) {
   );
 
   for (const bracket of brackets) {
-    const isLink = kind === "stack" || /** @type {CommitPrBracket} */ (bracket).linkable;
+    const isLink = bracket.linkable;
     const el = doc.createElement(isLink ? "a" : "span");
     el.className = `pulse-commit-bracket pulse-commit-bracket--${kind}`;
     el.style.setProperty("grid-column", `${bracket.startIndex + 1} / ${bracket.endIndex + 2}`);
@@ -2118,15 +2124,12 @@ function renderBracketTrack(doc, kind, brackets, commitCount, mb) {
       bindInternalRouteClick(/** @type {HTMLAnchorElement} */ (el), bracket.href, mb);
     }
 
-    const label = doc.createElement("span");
-    label.className = "pulse-commit-bracket-label";
-    label.textContent =
-      bracket.labelTier === "full"
-        ? bracket.label
-        : bracket.labelTier === "compact"
-          ? bracket.compactLabel
-          : "";
-    el.append(label);
+    if (bracket.labelTier !== "micro") {
+      const label = doc.createElement("span");
+      label.className = "pulse-commit-bracket-label";
+      label.textContent = bracket.labelTier === "full" ? bracket.label : bracket.compactLabel;
+      el.append(label);
+    }
     track.append(el);
   }
   return track;

@@ -531,13 +531,16 @@ button.pulse-kpi:focus-visible {
   align-items: stretch;
   min-width: 0;
   padding-block-start: 2px;
+  overflow-x: clip;
 }
 
 .pulse-commit-bracket {
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   min-width: 0;
+  min-height: 8px;
   padding: 0 3px 1px;
   border-left: 1px solid var(--viz-border);
   border-right: 1px solid var(--viz-border);
@@ -547,6 +550,19 @@ button.pulse-kpi:focus-visible {
   text-decoration: none;
   line-height: 1.25;
   overflow: hidden;
+}
+
+/* Dense (`n = 46..200`) and micro single-commit brackets occupy 2.5–3.6 px grid columns:
+   drop horizontal padding and side borders so brackets never overflow narrow grid tracks
+   while `min-height: 8px` keeps every hoverable bottom hairline legible instead of
+   collapsing to 2 px. */
+.pulse-commit-bracket[data-bracket-tier="micro"],
+.pulse-commit-brackets[data-commit-density="dense"]
+  > .pulse-commit-bracket[data-bracket-compact="true"] {
+  padding-inline: 0;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
 }
 
 a.pulse-commit-bracket {
@@ -581,6 +597,10 @@ a.pulse-commit-bracket--stack:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pulse-commit-bracket[data-bracket-tier="micro"] > .pulse-commit-bracket-label {
+  display: none;
 }
 
 /* Narrow containers compact dense bracket text into pure hoverable hairlines so tight panes

@@ -1972,9 +1972,14 @@ def _activity_merge_oids(
     merge_oids = dict(existing)
     if payload is None:
         return merge_oids
+    claimed_oids = set(merge_oids.values())
     activity_merges: list[tuple[int, str, str]] = []
     for item in payload.activity_items:
-        if item.activity_type in ("pr_merge", "merge_queue_merge") and item.after is not None:
+        if (
+            item.activity_type in ("pr_merge", "merge_queue_merge")
+            and item.after is not None
+            and item.after not in claimed_oids
+        ):
             try:
                 act_epoch = _epoch_of(item.timestamp)
             except ValueError:
@@ -2033,9 +2038,13 @@ def _build_commit_groups(
 
     window_rows.sort(key=lambda r: (r.merged_at or r.updated_at, r.number), reverse=True)
     truncated = snapshot.pulls_limited or len(window_rows) > REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS
+    # Check 1-to-1 `/activity` merge collisions across ALL cached pull rows BEFORE slicing
+    # to `selected[:REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS]` so burst merges (`gh stack merge`)
+    # straddling the slice boundary never produce false 1-to-1 pairings.
+    merge_oids = _activity_merge_oids(
+        snapshot.pull_rows, payload, existing=_event_merge_oids(payload)
+    )
     selected = window_rows[:REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS]
-
-    merge_oids = _activity_merge_oids(selected, payload, existing=_event_merge_oids(payload))
 
     pr_to_stack: dict[int, NativeStack] = {}
     if snapshot.stacks_available:

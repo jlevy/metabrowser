@@ -2533,3 +2533,194 @@ def test_activity_commit_groups_not_github_and_absent_states(
         "stacks_available": False,
         "truncated": False,
     }
+
+
+def test_activity_commit_groups_excludes_claimed_merge_oids_and_checks_pre_slice_burst_collisions(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """Burst merges (`gh stack merge`) must never steal claimed OIDs or miss collisions past 250."""
+    _ = fixed_clock
+    reader = f"gh:{READER}"
+    oid_pr1 = "1" * 40
+    oid_pr2 = "2" * 40
+    oid_burst_a = "a" * 40
+    oid_burst_b = "b" * 40
+
+    # 1. Claimed-OID exclusion: pulls 501 and 502 merged 5s apart (`gh stack merge`).
+    #    Pull 501 already has its exact PullRequestEvent merge OID `oid_pr1`.
+    #    Pull 502 has no PullRequestEvent, and `/activity` holds BOTH `oid_pr1` and `oid_pr2`.
+    #    Excluding `oid_pr1` (already claimed by 501) lets 502 pair unambiguously with `oid_pr2`,
+    #    and when a sibling's own activity item is absent (503 below), 503 MUST NOT steal 501's OID.
+    pull_501 = head_item(501, "stack/layer-1", "Stack layer 1", state="closed", merged=True)
+    pull_501["head"]["sha"] = "10" * 20
+    pull_501["base"] = {"ref": "main"}
+    pull_501["created_at"] = "2026-09-16T10:00:00Z"
+    pull_501["updated_at"] = "2026-09-16T16:00:00Z"
+    pull_501["closed_at"] = "2026-09-16T16:00:00Z"
+    pull_501["merged_at"] = "2026-09-16T16:00:00Z"
+
+    pull_502 = head_item(502, "stack/layer-2", "Stack layer 2", state="closed", merged=True)
+    pull_502["head"]["sha"] = "20" * 20
+    pull_502["base"] = {"ref": "main"}
+    pull_502["created_at"] = "2026-09-16T10:01:00Z"
+    pull_502["updated_at"] = "2026-09-16T16:00:05Z"
+    pull_502["closed_at"] = "2026-09-16T16:00:05Z"
+    pull_502["merged_at"] = "2026-09-16T16:00:05Z"
+
+    # 2. Claimed-only burst: pull 503 merged 4s after pull 504 (which has PullRequestEvent
+    #    `oid_burst_a`), and `/activity` only carries `oid_burst_a` -> 503 must NEVER steal it!
+    pull_504 = head_item(504, "stack/claimed", "Claimed layer", state="closed", merged=True)
+    pull_504["head"]["sha"] = "40" * 20
+    pull_504["base"] = {"ref": "main"}
+    pull_504["created_at"] = "2026-09-16T11:00:00Z"
+    pull_504["updated_at"] = "2026-09-16T15:00:00Z"
+    pull_504["closed_at"] = "2026-09-16T15:00:00Z"
+    pull_504["merged_at"] = "2026-09-16T15:00:00Z"
+
+    pull_503 = head_item(503, "stack/unclaimed", "Unclaimed sibling", state="closed", merged=True)
+    pull_503["head"]["sha"] = "30" * 20
+    pull_503["base"] = {"ref": "main"}
+    pull_503["created_at"] = "2026-09-16T11:01:00Z"
+    pull_503["updated_at"] = "2026-09-16T15:00:04Z"
+    pull_503["closed_at"] = "2026-09-16T15:00:04Z"
+    pull_503["merged_at"] = "2026-09-16T15:00:04Z"
+
+    # 3. Pre-slice burst collision across REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS (250):
+    #    Seed 249 newer PRs (#601..#849) PLUS burst pair #10 (inside selected[:250]) and #9
+    #    (at index 250, sliced out of selected[:250]) merged 2s apart on main, with one
+    #    `/activity` pr_merge `oid_burst_b` matching both timestamps. Checking collisions across
+    #    ALL `snapshot.pull_rows` BEFORE slicing ensures #10 does NOT falsely claim `oid_burst_b`!
+    all_items: list[dict[str, Any]] = [pull_501, pull_502, pull_503, pull_504]
+    for offset in range(245):
+        pr_num = 601 + offset
+        day = 15 - (offset // 24)
+        hour = offset % 24
+        stamp = f"2026-09-{day:02d}T{hour:02d}:00:00Z"
+        item = head_item(pr_num, f"feat/pad-{pr_num}", f"Pad PR {pr_num}", state="open")
+        item["head"]["sha"] = f"{pr_num:040x}"
+        item["base"] = {"ref": "main"}
+        item["created_at"] = stamp
+        item["updated_at"] = stamp
+        all_items.append(item)
+
+    # Place #10 right at index 249 (inside selected[:250]) and #9 right at index 250 (past slice!).
+    burst_ts_10 = "2026-09-01T12:00:02Z"
+    burst_ts_9 = "2026-09-01T12:00:00Z"
+    pull_10 = head_item(10, "stack/boundary-top", "Boundary burst A", state="closed", merged=True)
+    pull_10["head"]["sha"] = "0a" * 20
+    pull_10["base"] = {"ref": "main"}
+    pull_10["created_at"] = "2026-09-01T10:00:00Z"
+    pull_10["updated_at"] = burst_ts_10
+    pull_10["closed_at"] = burst_ts_10
+    pull_10["merged_at"] = burst_ts_10
+
+    pull_9 = head_item(9, "stack/boundary-bot", "Boundary burst B", state="closed", merged=True)
+    pull_9["head"]["sha"] = "09" * 20
+    pull_9["base"] = {"ref": "main"}
+    pull_9["created_at"] = "2026-09-01T10:00:00Z"
+    pull_9["updated_at"] = burst_ts_9
+    pull_9["closed_at"] = burst_ts_9
+    pull_9["merged_at"] = burst_ts_9
+    all_items.extend([pull_10, pull_9])
+
+    seed_catalog(repository, all_items, reader=READER)
+
+    act_payload = activity.RepoActivityPayload(
+        fetched_at=STAMP,
+        activity_checked_at=STAMP,
+        events_checked_at=STAMP,
+        activity_covers_since="2026-09-01T12:00:01Z",
+        events_covers_since="2026-09-16T15:00:00Z",
+        events_poll_interval_s=60,
+        activity_items=(
+            ActivityItem(
+                id=1001,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_pr1,
+                timestamp="2026-09-16T16:00:01Z",
+                actor=None,
+            ),
+            ActivityItem(
+                id=1002,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_pr2,
+                timestamp="2026-09-16T16:00:06Z",
+                actor=None,
+            ),
+            ActivityItem(
+                id=1003,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_burst_a,
+                timestamp="2026-09-16T15:00:01Z",
+                actor=None,
+            ),
+            ActivityItem(
+                id=1004,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_burst_b,
+                timestamp="2026-09-01T12:00:01Z",
+                actor=None,
+            ),
+        ),
+        event_items=(
+            EventItem(
+                id="ev-501",
+                event_type="PullRequestEvent",
+                action="merged",
+                number=501,
+                title="Stack layer 1",
+                merge_commit_sha=oid_pr1,
+                is_pull_request=True,
+                timestamp="2026-09-16T16:00:00Z",
+                actor=None,
+            ),
+            EventItem(
+                id="ev-504",
+                event_type="PullRequestEvent",
+                action="merged",
+                number=504,
+                title="Claimed layer",
+                merge_commit_sha=oid_burst_a,
+                is_pull_request=True,
+                timestamp="2026-09-16T15:00:00Z",
+                actor=None,
+            ),
+        ),
+    )
+    assert publish_repo_activity(
+        repository,
+        reader=reader,
+        payload=act_payload,
+        revision=compute_activity_revision(act_payload.activity_items, act_payload.event_items),
+        activity_etag='W/"act-burst"',
+        events_etag='W/"ev-burst"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    env = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    cg = env["commit_groups"]
+    assert cg["available"] is True
+    assert cg["truncated"] is True
+    assert len(cg["pulls"]) == activity.REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS
+    by_num = {p["number"]: p for p in cg["pulls"]}
+    # #10 is inside the 250-row slice while its burst sibling #9 was sliced out.
+    assert 10 in by_num
+    assert 9 not in by_num
+    # #501 kept its PullRequestEvent OID; excluding `oid_pr1` let #502 pair cleanly with `oid_pr2`.
+    assert by_num[501]["merge_commit_oid"] == oid_pr1
+    assert by_num[502]["merge_commit_oid"] == oid_pr2
+    # #504 kept `oid_burst_a`; excluding `oid_burst_a` stopped #503 from stealing #504's merge OID.
+    assert by_num[504]["merge_commit_oid"] == oid_burst_a
+    assert by_num[503]["merge_commit_oid"] is None
+    # Pre-slice collision check saw #9 alongside #10, so #10 refused the ambiguous `oid_burst_b`!
+    assert by_num[10]["merge_commit_oid"] is None
