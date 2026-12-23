@@ -2554,8 +2554,7 @@
 .github-pulls-page-status {
   padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
   border-bottom: 1px solid var(--border);
-  font-size: var(--nav-metadata-font-size);
-  color: var(--text-muted);
+  color: var(--muted);
 }
 .github-pulls-page-body {
   display: flex;

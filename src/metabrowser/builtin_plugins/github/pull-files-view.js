@@ -536,7 +536,7 @@ export function mountFileTree(host) {
         }
         notice.replaceChildren(box);
       }
-      // Error notices announce via `role="alert"`; exclude them from the polite live span.
+      // Error notices announce assertively; exclude them from the polite live span.
       const politeLive = next.notice?.severity === "error" ? "" : next.live;
       if (live.textContent !== politeLive) {
         live.textContent = politeLive;
