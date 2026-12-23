@@ -5,12 +5,13 @@ title: Offer an in-UI reset action calling /api/plugin/github/cache-clear on new
 kind: feature
 status: open
 priority: 2
-version: 1
+version: 3
+spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 created_at: 2026-12-23T14:07:31.619Z
-updated_at: 2026-12-23T14:07:31.619Z
+updated_at: 2026-12-23T14:18:07.751Z
 ---
 Gap 4 from the 2026-12-23 Pulls newer_cache investigation.
 

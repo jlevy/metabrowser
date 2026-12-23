@@ -5,12 +5,13 @@ title: Pause Pulls tab background refresh polling on newer_cache, unknown_cache,
 kind: bug
 status: open
 priority: 1
-version: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m7wys8y3epj61gncgjakhsd0
 created_at: 2026-12-23T14:07:30.902Z
-updated_at: 2026-12-23T14:07:30.902Z
+updated_at: 2026-12-23T14:18:05.587Z
 ---
 Gap 3 from the 2026-12-23 Pulls newer_cache investigation.
 

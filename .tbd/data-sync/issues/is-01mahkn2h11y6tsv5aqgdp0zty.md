@@ -5,13 +5,13 @@ title: Detect out-of-date metab CLI against all cached repo catalogs and state f
 kind: feature
 status: open
 priority: 1
-version: 1
-spec_path: docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m7x1jaewjm2pnxm8dnmnqdtq
 created_at: 2026-12-23T14:07:32.384Z
-updated_at: 2026-12-23T14:07:32.384Z
+updated_at: 2026-12-23T14:18:08.152Z
 ---
 Follow-up from the 2026-12-23 Pulls newer_cache investigation.
 

@@ -5,12 +5,13 @@ title: Wire event-log Details disclosure into shared mountOperationalStatus and 
 kind: feature
 status: open
 priority: 1
-version: 1
+version: 3
+spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 created_at: 2026-12-23T14:07:30.273Z
-updated_at: 2026-12-23T14:07:30.273Z
+updated_at: 2026-12-23T14:18:05.112Z
 ---
 Gap 2 from the 2026-12-23 Pulls newer_cache investigation.
 

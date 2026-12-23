@@ -5,12 +5,13 @@ title: Map newer_cache, unknown_cache, and account_changed in shared GitHub refr
 kind: bug
 status: open
 priority: 1
-version: 1
+version: 3
+spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 created_at: 2026-12-23T14:07:29.507Z
-updated_at: 2026-12-23T14:07:29.507Z
+updated_at: 2026-12-23T14:18:04.698Z
 ---
 Gap 1 from the 2026-12-23 Pulls newer_cache investigation.
 

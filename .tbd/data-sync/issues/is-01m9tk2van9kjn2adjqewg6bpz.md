@@ -5,8 +5,8 @@ title: "Spec: Automatic live updates by construction"
 kind: epic
 status: closed
 priority: 1
-version: 9
-spec_path: docs/project/specs/active/plan-2026-12-14-automatic-live-updates.md
+version: 10
+spec_path: docs/project/specs/done/plan-2026-12-14-automatic-live-updates.md
 delegate: antigravity-c4503dfe@macbookpro
 labels: []
 dependencies: []
@@ -21,7 +21,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-14T15:35:03.252Z
-updated_at: 2026-12-14T18:11:25.665Z
+updated_at: 2026-12-23T14:18:10.278Z
 started_at: 2026-12-14T15:35:29.125Z
 closed_at: 2026-12-14T18:11:25.665Z
 close_reason: Implemented automatic live updates by construction across all four surfaces with SDK primitives, structural gate, docs, guided review, and green CI in https://github.com/jlevy/metabrowser/pull/1117
