@@ -93,7 +93,10 @@
 }
 
 /* ── Split layout: Directory + Timeline (left) | Profile panel (right) ── */
-
+/* Container-responsive wide-pane horizontal spread: stacks Directory above Contributor Profile
+   below `56rem`, and opens a `minmax(0, 1fr) | 22rem` two-column split at `width >= 56rem` so
+   both the aligned sparkline directory and the profile panel fit side by side on `--bg`
+   (`docs/design-system.md`, "Container-Responsive Horizontal Spread"). */
 .folder-contributors-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -382,8 +385,11 @@
   right: 0;
 }
 
+/* Lockstep responsive guide visibility across `pulse-timeline` container breakpoints:
+   mirrors `.pulse-timeline-tick` in `pulse.css` (< 28rem narrow, 28rem..44rem medium,
+   >= 44rem wide) so per-row sparkline vertical guides never drift from the aggregate axis. */
 .folder-contributors-row-sparkline
-  .folder-contributors-bucket-slot[data-guide-densities~="narrow"]::before {
+.folder-contributors-bucket-slot[data-guide-densities~="narrow"]::before {
   display: block;
 }
 
@@ -594,11 +600,19 @@
   overflow-wrap: anywhere;
 }
 
+/* Two-column contribution metrics grid inside the 22rem right rail or stacked profile;
+   drops to one column on ultra-narrow panes (< 24rem) so multi-part PR counts never wrap tightly. */
 .folder-contributors-metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
   min-width: 0;
+}
+
+@container contributors-pane (width < 24rem) {
+  .folder-contributors-metrics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .folder-contributors-metric {
@@ -686,6 +700,9 @@
   min-width: 0;
 }
 
+/* Shared digest link rows (`renderDigestLinkRow` in `pulse-digest-rows.js`) for Recent Commits
+   and Recent Pull Requests, keeping `.git-commit-sha` / PR state flush left, ellipsized title
+   in the middle, and right-aligned `mb.ageLabel` at the row end ("Ages End the Row"). */
 .folder-contributors-commit-row,
 .folder-contributors-pr-row {
   display: flex;

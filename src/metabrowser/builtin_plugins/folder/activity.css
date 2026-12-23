@@ -88,72 +88,19 @@
 
 /* ── Band 1: Pulse Summary ───────────────────────────────────────────── */
 
+/* Band 1 reuses the shared `.pulse-kpi-strip` and `.pulse-kpi*` tally-box grammar from
+   `pulse.css` (loaded via `manifest.toml` `extra_styles`) so Activity and Overview paint
+   identical calm hairline KPI boxes on `--bg`. Container-responsive spread switches from a
+   2-up narrow grid (< 36rem) to an auto-fitting full-width row on regular/wide panes so
+   KPI boxes fill the pane horizontally without cramping or horizontal overflow. */
 .folder-activity-kpi-grid {
-  display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 10px;
-  min-width: 0;
 }
 
-/* Calm hairline KPI tally boxes sit directly on `--bg` rather than shaded card boxes
-   so numbers stay scannable without visual noise (`docs/design-system.md`, "Section Headings"). */
-.folder-activity-kpi {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--viz-border-subtle);
-  border-radius: var(--radius-chrome);
-  background: var(--bg);
-  color: var(--text);
-  text-decoration: none;
-  text-align: start;
-  font: inherit;
-  min-width: 0;
-}
-
-a.folder-activity-kpi,
-button.folder-activity-kpi {
-  cursor: pointer;
-}
-
-a.folder-activity-kpi:hover,
-button.folder-activity-kpi:hover {
-  background: var(--hover-bg);
-}
-
-a.folder-activity-kpi:focus-visible,
-button.folder-activity-kpi:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.folder-activity-kpi-label {
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
-}
-
-.folder-activity-kpi-value {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px;
-  color: var(--text);
-  min-width: 0;
-}
-
-.folder-activity-kpi-sub {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px;
-  color: var(--muted);
-  min-width: 0;
+@container activity-pane (width < 36rem) {
+  .folder-activity-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* Proportional horizontal velocity bars (zero Chart.js), separated from KPIs by a calm hairline. */
@@ -166,6 +113,9 @@ button.folder-activity-kpi:focus-visible {
   min-width: 0;
 }
 
+/* Velocity rows spread label | track | legend across one horizontal line on regular/wide
+   panes (`>= 42rem`) and stack into a single vertical column below `42rem` so the track and
+   counts never clip or force horizontal overflow. */
 .folder-activity-velocity-row {
   display: grid;
   grid-template-columns: 7rem minmax(0, 1fr) auto;
@@ -228,7 +178,9 @@ button.folder-activity-kpi:focus-visible {
   white-space: nowrap;
 }
 
-/* Charts row: Commit Cadence Histogram + 7-bar Mon–Sun Weekday Chart */
+/* Charts row: Commit Cadence Histogram + 7-bar Mon–Sun Weekday Chart.
+   Stacks vertically below `52rem` and spreads `2.2fr | 1fr` side by side at `width >= 52rem`
+   so multi-bucket commit cadence keeps generous horizontal room next to the 7-day breakdown. */
 .folder-activity-charts-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -462,6 +414,7 @@ button.folder-activity-kpi:focus-visible {
 .folder-activity-release-actor {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   color: var(--muted);
   min-width: 0;
 }
@@ -822,6 +775,7 @@ button.folder-activity-kpi:focus-visible {
 .folder-activity-feed-actor-slot {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -833,6 +787,9 @@ button.folder-activity-kpi:focus-visible {
   white-space: nowrap;
 }
 
+/* Expanded clumped activity member rows (`buildActivityMemberList` in `pulse-digest-rows.js`)
+   show `.git-commit-sha`, ellipsized title, normalized `mb.actorIdentity` (with avatar and
+   muted `@login`), and right-aligned `mb.ageLabel`. */
 .folder-activity-children-list {
   list-style: none;
   margin: 0;
@@ -871,7 +828,14 @@ a.folder-activity-child-row:focus-visible {
   white-space: nowrap;
 }
 
-.folder-activity-child-actor,
+.folder-activity-child-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+}
+
 .folder-activity-child-empty,
 .folder-activity-child-note {
   color: var(--muted);

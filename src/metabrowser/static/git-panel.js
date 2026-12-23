@@ -158,7 +158,7 @@
   // so its refs can be brought up to date in place without touching the diff under it.
   // Released when that view is relinquished or disposed. `token` names the mount without
   // holding its DOM, which is all a confirmation still on its way keeps.
-  /** @typedef {{token: number, revision: string, refs: string, generation: number, identity: Element}} MountedSummary */
+  /** @typedef {{token: number, revision: string, commit: MetabrowserGitCommit, refs: string, generation: number, identity: Element, byline: HTMLElement | null}} MountedSummary */
   /**
    * What the repository gate answered: a repository, an answer that the root is not
    * one, or no answer at all.
@@ -168,6 +168,36 @@
   /** @type {MountedSummary | null} */
   let mountedSummary = null;
   let summaryMounts = 0;
+
+  /**
+   * Strictly offline cached GitHub contributor attribution lookup populated lazily via one
+   * read-only `GET /api/plugin/github/contributors` on GitHub repositories. Never triggers a
+   * `POST` refresh and never reads or exposes raw author email addresses; when unattributed or
+   * non-GitHub, every commit author falls back cleanly to its local Git author name.
+   *
+   * @typedef {{
+   *   loaded: boolean,
+   *   inFlight: Promise<void> | null,
+   *   sig: string,
+   *   byGitId: Map<string, string>,
+   *   byOid: Map<string, string>,
+   *   profiles: Map<string, {login: string, name: string | null, avatarUrl: string | null}>,
+   * }} ContributorIdentityStore
+   */
+  /** @returns {ContributorIdentityStore} */
+  function emptyContributorIdentities() {
+    return {
+      loaded: false,
+      inFlight: null,
+      sig: "",
+      byGitId: new Map(),
+      byOid: new Map(),
+      profiles: new Map(),
+    };
+  }
+  /** @type {ContributorIdentityStore} */
+  let contributorIdentities = emptyContributorIdentities();
+  let contributorIdentitiesGeneration = 0;
   // Commits the server answered `commit_not_found` for: the repository does not have
   // them, which is not a failed request. Bounded like the detail cache.
   /** @type {Set<string>} */
@@ -309,6 +339,279 @@
    */
   function measureAsync(label, work, meta) {
     return perf()?.measureAsync?.(label, work, meta) ?? work();
+  }
+
+  /** @param {unknown} raw @returns {string | null} */
+  function safeHttpsAvatarUrl(raw) {
+    if (typeof raw !== "string") {
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || /\p{Cc}/u.test(trimmed)) {
+      return null;
+    }
+    if (typeof URL === "function") {
+      try {
+        const parsed = new URL(trimmed);
+        return parsed.protocol === "https:" ? parsed.href : null;
+      } catch {
+        return null;
+      }
+    }
+    return /^https:\/\/[^/\s?#][^\s]*$/i.test(trimmed) ? trimmed : null;
+  }
+
+  /** @returns {boolean} */
+  function isGithubRepository() {
+    const ctx = typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : null;
+    return Boolean(
+      ctx &&
+        typeof ctx === "object" &&
+        (!ctx.host || ctx.host === "github.com") &&
+        typeof ctx.owner === "string" &&
+        ctx.owner.length > 0 &&
+        typeof ctx.name === "string" &&
+        ctx.name.length > 0,
+    );
+  }
+
+  function resetContributorIdentities() {
+    contributorIdentitiesGeneration += 1;
+    contributorIdentities = emptyContributorIdentities();
+  }
+
+  /**
+   * Ingest a cached `GET /api/plugin/github/contributors` payload into `contributorIdentities`.
+   * Returns `true` when the normalized identity maps changed from the previous signature.
+   *
+   * @param {unknown} payload
+   * @returns {boolean}
+   */
+  function ingestContributorIdentities(payload) {
+    if (!payload || typeof payload !== "object") {
+      return false;
+    }
+    const env = /** @type {Record<string, unknown>} */ (payload);
+    /** @type {Map<string, string>} */
+    const byGitId = new Map();
+    /** @type {Map<string, string>} */
+    const byOid = new Map();
+    /** @type {Map<string, {login: string, name: string | null, avatarUrl: string | null}>} */
+    const profiles = new Map();
+
+    if (env.attributions_by_git_id && typeof env.attributions_by_git_id === "object") {
+      for (const [gitId, login] of Object.entries(
+        /** @type {Record<string, unknown>} */ (env.attributions_by_git_id),
+      )) {
+        const cleanId = gitId.trim();
+        if (cleanId && typeof login === "string" && login.trim()) {
+          byGitId.set(cleanId, login.trim());
+        }
+      }
+    }
+    if (env.attributions_by_oid && typeof env.attributions_by_oid === "object") {
+      for (const [oid, login] of Object.entries(
+        /** @type {Record<string, unknown>} */ (env.attributions_by_oid),
+      )) {
+        const cleanOid = oid.trim().toLowerCase();
+        if (cleanOid && typeof login === "string" && login.trim()) {
+          byOid.set(cleanOid, login.trim());
+        }
+      }
+    }
+    if (env.profiles && typeof env.profiles === "object") {
+      for (const [key, raw] of Object.entries(
+        /** @type {Record<string, unknown>} */ (env.profiles),
+      )) {
+        if (!raw || typeof raw !== "object") {
+          continue;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (raw);
+        const login =
+          typeof rec.login === "string" && rec.login.trim() ? rec.login.trim() : key.trim();
+        if (!login) {
+          continue;
+        }
+        profiles.set(login.toLowerCase(), {
+          login,
+          name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : null,
+          avatarUrl: safeHttpsAvatarUrl(rec.avatar_url),
+        });
+      }
+    }
+
+    const nextSig = JSON.stringify([
+      [...byGitId.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      [...byOid.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      [...profiles.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+    ]);
+    if (nextSig === contributorIdentities.sig) {
+      return false;
+    }
+    contributorIdentities.byGitId = byGitId;
+    contributorIdentities.byOid = byOid;
+    contributorIdentities.profiles = profiles;
+    contributorIdentities.sig = nextSig;
+    return true;
+  }
+
+  /**
+   * Read cached GitHub contributor attributions and profiles strictly offline via one
+   * read-only `GET /api/plugin/github/contributors` call (never calling `POST`). Repaints
+   * visible Commits rows and patches the mounted commit detail byline in place when mappings
+   * change, without touching the mounted diff.
+   *
+   * @param {boolean} [force]
+   * @returns {Promise<void>}
+   */
+  function loadContributorIdentities(force = false) {
+    if (!isGithubRepository()) {
+      return Promise.resolve();
+    }
+    if (!force && contributorIdentities.loaded) {
+      return Promise.resolve();
+    }
+    if (contributorIdentities.inFlight) {
+      return contributorIdentities.inFlight;
+    }
+    const generation = contributorIdentitiesGeneration;
+    /** @type {Promise<void> | null} */
+    let request = null;
+    request = (async () => {
+      try {
+        const response = await apiFetch("/api/plugin/github/contributors", undefined, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        if (!response.ok || generation !== contributorIdentitiesGeneration) {
+          return;
+        }
+        const payload = await response.json();
+        if (generation !== contributorIdentitiesGeneration) {
+          return;
+        }
+        const changed = ingestContributorIdentities(payload);
+        if (changed) {
+          if (mountedSummary?.byline && mountedSummary.byline.isConnected !== false) {
+            applyCommitByline(mountedSummary.byline, mountedSummary.commit);
+          }
+          if (state.rowCount > 0 && !paintHeld) {
+            renderVirtualRows(true);
+          }
+        }
+      } catch {
+        // Strictly offline best-effort enrichment: stay on local Git author names on any error.
+      } finally {
+        if (generation === contributorIdentitiesGeneration) {
+          contributorIdentities.loaded = true;
+          if (contributorIdentities.inFlight === request) {
+            contributorIdentities.inFlight = null;
+          }
+        }
+      }
+    })();
+    contributorIdentities.inFlight = request;
+    return request;
+  }
+
+  /**
+   * Resolve a commit's canonical display identity from `commit.author.contributor_id`
+   * (`git:<12-hex>`) and `commit.id` against the offline cached GitHub attribution lookup,
+   * falling back cleanly to `commit.author.name` when absent or non-GitHub.
+   *
+   * @param {MetabrowserGitCommit | null | undefined} commit
+   * @returns {{name: string, login: string | null, avatarUrl: string | null}}
+   */
+  function resolveCommitAuthor(commit) {
+    const fallbackName = commit?.author?.name || "";
+    const contributorId =
+      typeof commit?.author?.contributor_id === "string" ? commit.author.contributor_id.trim() : "";
+    const oid = typeof commit?.id === "string" ? commit.id.trim().toLowerCase() : "";
+    const attributedLogin =
+      (contributorId ? contributorIdentities.byGitId.get(contributorId) : undefined) ??
+      (oid ? contributorIdentities.byOid.get(oid) : undefined) ??
+      null;
+    const profile = attributedLogin
+      ? (contributorIdentities.profiles.get(attributedLogin.toLowerCase()) ?? null)
+      : null;
+    const canonicalLogin = profile?.login ?? attributedLogin;
+    const canonicalName = profile?.name || fallbackName || canonicalLogin || "";
+    return {
+      name: canonicalName,
+      login: canonicalLogin,
+      avatarUrl: profile?.avatarUrl ?? null,
+    };
+  }
+
+  /**
+   * Upgrade or patch a mounted `.git-commit-byline` in place with a resolved GitHub avatar
+   * and muted `@login` handle via `window.metabrowser.actorIdentity`, preserving the exact
+   * avatar `<img>` DOM node whenever `avatarUrl` is unchanged.
+   *
+   * @param {Element | null} bylineEl
+   * @param {MetabrowserGitCommit} commit
+   */
+  function applyCommitByline(bylineEl, commit) {
+    if (!bylineEl) {
+      return;
+    }
+    const resolved = resolveCommitAuthor(commit);
+    if (!resolved.avatarUrl && !resolved.login) {
+      const nameNode = bylineEl.querySelector(".git-commit-author");
+      if (nameNode && nameNode.textContent !== resolved.name) {
+        nameNode.textContent = resolved.name;
+      }
+      bylineEl.querySelector(".git-commit-author-login")?.remove();
+      return;
+    }
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.actorIdentity !== "function") {
+      const nameNode = bylineEl.querySelector(".git-commit-author");
+      if (nameNode && nameNode.textContent !== resolved.name) {
+        nameNode.textContent = resolved.name;
+      }
+      return;
+    }
+    const avatarKey = resolved.avatarUrl ?? "";
+    const existingIdentity = bylineEl.querySelector(".actor-identity");
+    if (existingIdentity && existingIdentity.getAttribute("data-mb-avatar-url") === avatarKey) {
+      const nameNode = existingIdentity.querySelector(".git-commit-author");
+      if (nameNode && nameNode.textContent !== resolved.name) {
+        nameNode.textContent = resolved.name;
+      }
+    } else {
+      const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
+        avatar: resolved.avatarUrl,
+        nameClass: "git-commit-author",
+        loading: "eager",
+      });
+      nextIdentity.setAttribute("data-mb-avatar-url", avatarKey);
+      if (existingIdentity) {
+        existingIdentity.replaceWith(nextIdentity);
+      } else {
+        bylineEl.prepend(nextIdentity);
+      }
+    }
+    const existingLogin = bylineEl.querySelector(".git-commit-author-login");
+    const showLogin = Boolean(
+      resolved.login && resolved.login.toLowerCase() !== resolved.name.toLowerCase(),
+    );
+    if (showLogin && resolved.login) {
+      const handleText = `@${resolved.login}`;
+      if (existingLogin) {
+        if (existingLogin.textContent !== handleText) {
+          existingLogin.textContent = handleText;
+        }
+      } else {
+        const loginSpan = document.createElement("span");
+        loginSpan.className = "git-commit-author-login";
+        loginSpan.textContent = handleText;
+        bylineEl.append(loginSpan);
+      }
+    } else if (existingLogin) {
+      existingLogin.remove();
+    }
   }
 
   /**
@@ -519,7 +822,8 @@
       revisionGroup += `<span class="git-commit-refs">${renderRefBadges(commit.refs, compact ? false : "inline")}</span>`;
     }
     revisionGroup += "</span>";
-    const author = commit.author?.name || "";
+    const resolvedAuthor = resolveCommitAuthor(commit);
+    const author = resolvedAuthor.name;
     const age = ageHtml(commit.committed_at, {
       style: "relative",
       className: "git-commit-age",
@@ -1342,10 +1646,10 @@
    * @returns {MetabrowserGitCommitSummary}
    */
   function summaryOf(detail) {
-    const { subject, author, committed_at: committedAt } = detail.commit;
+    const { subject, committed_at: committedAt } = detail.commit;
     return {
       subject,
-      author: author?.name || null,
+      author: resolveCommitAuthor(detail.commit).name || null,
       committedAt: Number.isFinite(committedAt) && committedAt > 0 ? committedAt : null,
       missing: false,
     };
@@ -2800,10 +3104,11 @@
     // everything should drop chip text, then ellipsize the subject, and
     // never push the age off the row.
     const refs = renderRefBadges(commit.refs || []);
+    const resolvedAuthor = resolveCommitAuthor(commit);
     body.innerHTML =
       (refs ? `<span class="git-graph-refs">${refs}</span>` : "") +
       `<span class="git-graph-subject">${subjectHtml(commit.subject)}</span>` +
-      `<span class="git-graph-meta"><span class="actor-name">${escapeHtml(commit.author?.name || "")}</span>` +
+      `<span class="git-graph-meta"><span class="actor-name">${escapeHtml(resolvedAuthor.name)}</span>` +
       `${ageHtml(commit.committed_at, { className: "git-graph-age" })}</span>`;
     element.appendChild(body);
 
@@ -3377,6 +3682,9 @@
       },
       { revision: commit.id },
     );
+    const stageByline = stage.querySelector(".git-commit-byline");
+    applyCommitByline(stageByline, commit);
+    void loadContributorIdentities();
     // Before the stage is shown: a kept render is in place at once, and one on its way
     // lands in the stage or the page, whichever holds the body when it comes.
     void placeCommitBody(stage, detail);
@@ -3416,17 +3724,24 @@
       unlinkCommitBodies(stage);
       mountCommitCounterpart(stage, commit.id);
       const identity = stage.querySelector(".git-commit-identity");
+      const mountedByline = stage.querySelector(".git-commit-byline");
       // A detail the cache did not hand out is the caller's, which vouches for it.
       const generation = refsReadIn.get(detail) ?? historyGeneration;
       mountedSummary = identity
         ? {
             token: ++summaryMounts,
             revision: commit.id,
+            commit,
             refs: refsKey(commit.refs),
             generation,
             identity,
+            byline: mountedByline instanceof HTMLElement ? mountedByline : null,
           }
         : null;
+      // Re-apply resolved identity in case offline contributor lookup settled while diff mounted.
+      if (mountedSummary?.byline) {
+        applyCommitByline(mountedSummary.byline, commit);
+      }
       // Staged in an older session, as when the history was rebuilt while the diff's
       // assets loaded: confirm its refs now.
       void revalidateMountedSummary();
@@ -3920,9 +4235,11 @@
         staleRecoveryPlace = place;
       }
       // Fired, not awaited: the tally walks the whole graph server-side
-      // and must never hold up the first page of history.
+      // and must never hold up the first page of history. Offline GitHub
+      // contributor lookup runs beside it when cached on a GitHub repo.
       if (!retryStale) {
         void loadHistorySummary();
+        void loadContributorIdentities(options.inPlace === true && !options._stale);
       }
     } finally {
       if (place !== null && !retryStale) {
@@ -4036,6 +4353,7 @@
     }
     // A summary whose refs a read could not confirm tries again each time the panel shows.
     void revalidateMountedSummary();
+    void loadContributorIdentities();
 
     if (state.failed) {
       if (state.failedPage !== null) {
@@ -4085,6 +4403,7 @@
     newestLanding = null;
     waitingReveal = null;
     refColors = new Map();
+    resetContributorIdentities();
     started = false;
     viewHelpersReady = false;
     viewHelpersFailed = false;
@@ -4488,6 +4807,9 @@
       invalidateHistoryOrigin,
       rowsForRange,
       loadNextPage,
+      loadContributorIdentities,
+      resolveCommitAuthor,
+      resetContributorIdentities,
       retryFailedPage,
       selectCommit,
       fetchCommitDetail,

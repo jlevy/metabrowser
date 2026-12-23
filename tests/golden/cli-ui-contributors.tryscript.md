@@ -396,6 +396,23 @@ $ node tests/dom/contributors-session.js
         "aggGuideCount": 9,
         "guidesMatchRowSparkline": true
       }
+    },
+    {
+      "step": "contributor_aliases override precedence and deduplicated summary tallies",
+      "mergedIds": [
+        "gh:OctoAlice",
+        "gh:dependabot[bot]"
+      ],
+      "aliceMergedCommits": 10,
+      "aliceMergedGitIds": [
+        "git:aaaaaaaaaaaa",
+        "git:bbbbbbbbbbbb",
+        "git:cccccccccccc"
+      ],
+      "dedupedSummary": {
+        "contributorsTotal": 2,
+        "contributorsActive30d": 2
+      }
     }
   ]
 }

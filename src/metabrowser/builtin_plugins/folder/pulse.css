@@ -1,7 +1,10 @@
-/* Repository Pulse Overview panel (RP-1 = B).
-   Shares the Overview reading column (`--folder-overview-card-width` / `--folder-overview-text-inset`)
-   and docks its About rail into the same 15 rem wide-band track as File Overview's legend
-   and KPress's README table of contents (`overview.css`). */
+/* Repository Pulse Overview panel (RP-1 = B) and shared Pulse/Activity/Contributors widgets.
+   Loaded via `manifest.toml` `extra_styles` so Overview, Activity, and Contributors share one
+   KPI tally strip (`.pulse-kpi-strip`), one responsive timeline axis (`.pulse-timeline`), and
+   one digest row grammar (`.pulse-digest-*`) with zero extra requests and zero startup script
+   bytes. Overview shares the reading column (`--folder-overview-card-width` /
+   `--folder-overview-text-inset`) and docks its About rail into the same 15 rem wide-band track
+   as File Overview's legend and KPress's README table of contents (`overview.css`). */
 
 .repo-pulse-body {
   display: flex;
@@ -14,7 +17,7 @@
 .repo-pulse-main {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -63,18 +66,14 @@
   color: var(--muted);
 }
 
-.repo-pulse-summary-row {
+/* Quiet single-line metadata strip under the Overview KPI strip for history timeframe and
+   shallow/capped history badges so KPI box heights remain uniform across all tallies. */
+.repo-pulse-meta-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 6px 10px;
   color: var(--muted);
-}
-
-.repo-pulse-commits-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .repo-pulse-meta-item {
@@ -87,38 +86,129 @@
   color: var(--badge-running-text);
 }
 
-.repo-pulse-counts-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  color: var(--muted);
+/* ── Shared KPI tally strip (`pulse-kpi-strip.js`) ─────────────────────
+   Reused identically by Overview `Repository Pulse` (`.pulse-kpi-strip--compact`) and
+   Activity (`Y`) Band 1. Calm hairline tally boxes sit directly on `--bg` rather than
+   shaded cards (`docs/design-system.md`, "Section Headings"), keeping unrelated dimensions
+   (Commits, Contributors, Pulls, Issues, Branches, Releases, Net Churn) cleanly separated. */
+.pulse-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: 10px;
+  min-width: 0;
 }
 
-.repo-pulse-count-link {
+/* Compact Overview density: spreads every available tally cleanly across one horizontal row
+   at wide reading widths (`>= 48rem`) so arriving GitHub tallies (Pulls, Issues, Releases)
+   never wrap onto a second row or shift the README below, while stepping down gracefully to
+   3-up (medium) and 2-up (narrow) grids on smaller panes without horizontal overflow. */
+.pulse-kpi-strip--compact {
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 8px;
+}
+
+@container kpress-doc (width < 34rem) {
+  .pulse-kpi-strip--compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container kpress-doc (width >= 34rem) and (width < 48rem) {
+  .pulse-kpi-strip--compact {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container kpress-doc (width >= 48rem) {
+  .pulse-kpi-strip--compact {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+}
+
+.pulse-kpi {
+  box-sizing: border-box;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--viz-border-subtle);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
   color: var(--text);
   text-decoration: none;
+  text-align: start;
+  font: inherit;
+  min-width: 0;
 }
 
-.repo-pulse-count-link:hover {
-  color: var(--link);
-  text-decoration: underline;
+.pulse-kpi-strip--compact .pulse-kpi {
+  padding: 7px 10px;
+  gap: 2px;
 }
 
-.repo-pulse-count-link:focus-visible {
+a.pulse-kpi,
+button.pulse-kpi {
+  cursor: pointer;
+}
+
+a.pulse-kpi:hover,
+button.pulse-kpi:hover {
+  background: var(--hover-bg);
+}
+
+a.pulse-kpi:focus-visible,
+button.pulse-kpi:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
 
-.repo-pulse-count-chip {
-  color: var(--text);
+.pulse-kpi-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+  white-space: nowrap;
 }
 
-/* Shared responsive timeline caption and X-axis increment ticks across Overview Pulse,
-   Activity commit cadence, and Contributors aggregate timeline. Lives in `pulse.css`
-   (already loaded by `manifest.toml` `extra_styles`) so all three views share one
-   container-driven axis with zero extra requests and zero startup script bytes
-   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
+.pulse-kpi-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pulse-kpi-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Compact Overview cards keep primary and secondary tallies to one clipped line each so
+   every tally in the single wide row holds uniform height and never causes README CLS. */
+.pulse-kpi-strip--compact .pulse-kpi-value,
+.pulse-kpi-strip--compact .pulse-kpi-sub {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Shared responsive timeline axis (`pulse-timeline-chart.js`) ───────
+   Reused across Overview cadence sparkline, Activity commit cadence, and Contributors
+   aggregate timeline (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
 .pulse-timeline {
   container-type: inline-size;
   container-name: pulse-timeline;
@@ -278,7 +368,10 @@
   }
 }
 
-/* Two-column digest: Top Contributors | Recent Activity (50/50 at wide/regular, stacked narrow). */
+/* ── Shared digest rows (`pulse-digest-rows.js`) & Overview two-column split ──
+   Two-column `Top Contributors | Recent Activity` spreads 50/50 at wide/regular reading
+   widths (`>= 48rem`) and stacks cleanly into one vertical column below `48rem` so row
+   titles, ref chips, normalized actors, and right-aligned ages keep full legibility. */
 .repo-pulse-digest {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -337,7 +430,8 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-.repo-pulse-list {
+.repo-pulse-list,
+.pulse-digest-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -347,10 +441,13 @@
   min-width: 0;
 }
 
-.repo-pulse-contributor-item {
+.pulse-digest-item,
+.repo-pulse-contributor-item,
+.repo-pulse-activity-item {
   min-width: 0;
 }
 
+.pulse-digest-contributor-row,
 .repo-pulse-contributor-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px auto auto;
@@ -363,15 +460,18 @@
   border-radius: var(--radius-chrome);
 }
 
+.pulse-digest-contributor-row:hover,
 .repo-pulse-contributor-row:hover {
   background: var(--hover-bg);
 }
 
+.pulse-digest-contributor-row:focus-visible,
 .repo-pulse-contributor-row:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
 
+.pulse-digest-contributor-actor,
 .repo-pulse-contributor-actor {
   display: inline-flex;
   align-items: baseline;
@@ -382,6 +482,7 @@
   white-space: nowrap;
 }
 
+.pulse-digest-actor-login,
 .repo-pulse-contributor-login {
   color: var(--muted);
   overflow: hidden;
@@ -389,6 +490,7 @@
   white-space: nowrap;
 }
 
+.pulse-digest-share-track,
 .repo-pulse-share-track {
   display: block;
   height: 4px;
@@ -398,6 +500,7 @@
   overflow: hidden;
 }
 
+.pulse-digest-share-fill,
 .repo-pulse-share-fill {
   display: block;
   height: 100%;
@@ -405,21 +508,24 @@
   background: var(--chart-series-info);
 }
 
+.pulse-digest-contributor-commits,
 .repo-pulse-contributor-commits {
   color: var(--text);
   text-align: end;
   white-space: nowrap;
 }
 
-.repo-pulse-contributor-age {
+/* Positioning only — age color, weight, and tabular numerals belong solely to `.age-*`
+   (`docs/design-system.md`, "Age" and "Ages End the Row"). */
+.pulse-digest-age,
+.repo-pulse-contributor-age,
+.repo-pulse-activity-age {
+  flex: none;
   text-align: end;
   white-space: nowrap;
 }
 
-.repo-pulse-activity-item {
-  min-width: 0;
-}
-
+.pulse-digest-activity-row,
 .repo-pulse-activity-row {
   display: flex;
   align-items: center;
@@ -431,10 +537,12 @@
   border-radius: var(--radius-chrome);
 }
 
+.pulse-digest-activity-row:hover,
 .repo-pulse-activity-row:hover {
   background: var(--hover-bg);
 }
 
+.pulse-digest-activity-row:focus-visible,
 .repo-pulse-activity-row:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
@@ -464,23 +572,64 @@
   white-space: nowrap;
 }
 
+.pulse-digest-ref-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
 /* Short commit IDs keep `.git-commit-sha`'s muted gray ink and never wrap or shrink beside titles. */
 .repo-pulse-activity-sha {
   flex: none;
   white-space: nowrap;
 }
 
+/* Normalized `mb.actorIdentity` inside compact Overview Recent Activity rows keeps avatars
+   at `--actor-avatar-size` and ellipsizes long names cleanly before the trailing age column. */
+.pulse-digest-activity-actor,
 .repo-pulse-activity-actor {
+  display: inline-flex;
   flex: 0 1 auto;
-  max-width: 10ch;
+  align-items: center;
+  gap: 4px;
+  max-width: 11rem;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
 }
 
-.repo-pulse-activity-age {
-  flex: none;
+.pulse-digest-activity-actor .actor-identity {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pulse-digest-activity-actor .actor-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Normalized actor wrapper for expanded clumped commit member rows inside Activity Band 4. */
+.pulse-digest-member-actor {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  max-width: 16rem;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.pulse-digest-member-actor .actor-identity {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pulse-digest-member-actor .actor-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -563,6 +712,9 @@
 }
 
 @media screen {
+  /* Wide-pane horizontal spread (`>= 70rem`): dock secondary About metadata in the aligned
+     15 rem right rail (`cardRight + 3rem`, matching File Overview's legend rail and KPress's
+     README TOC in `overview.css`) so the main Overview column stays compact above the fold. */
   @container kpress-doc (width >= 70rem) {
     .repo-pulse-body {
       position: relative;

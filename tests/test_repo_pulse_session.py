@@ -310,3 +310,43 @@ def test_shared_timeline_captions_responsive_ticks_and_overview_dom(
     assert dom["tickCount"] >= 7
     assert dom["firstTick"]["align"] == "start"
     assert dom["lastTick"]["align"] == "end"
+
+
+def test_shared_kpi_strip_and_digest_rows_overview_navigation_and_identity(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "shared pulse-kpi-strip and pulse-digest-rows: Overview KPI navigation and alias identity normalization"
+    ]
+    assert step["aliasNormalized"] == {
+        "id": "gh:OctoAlice",
+        "name": "Alice Octocat",
+        "login": "OctoAlice",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=40",
+        "isBot": False,
+    }
+    assert step["deduped"] == {
+        "active": 2,
+        "total": 4,
+        "mergedWindowDuplicates": 1,
+        "mergedTotalDuplicates": 1,
+    }
+    assert step["hasCompactStripClass"] is True
+    assert step["standaloneHasClasses"] is True
+    keys = [c["key"] for c in step["kpiCards"]]
+    assert keys == ["commits", "contributors", "pulls", "issues", "branches", "releases"]
+    # Branches and Releases are separate KPI boxes, never bundled together.
+    by_key = {c["key"]: c for c in step["kpiCards"]}
+    assert by_key["branches"]["href"] == "/view/#activity-refs"
+    assert by_key["releases"]["href"] == "/view/#activity-releases"
+    assert by_key["contributors"]["href"] == "/view/#contributors"
+    assert by_key["contributors"]["value"] == "4"
+    assert step["openedNav"] == [
+        {"route": "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {"target": {"path": ""}, "opts": {"viewId": "contributors"}},
+        {"route": "/pulls"},
+        {"target": {"path": "", "fragment": "activity-refs"}, "opts": {"viewId": "activity"}},
+        {"target": {"path": "", "fragment": "activity-releases"}, "opts": {"viewId": "activity"}},
+    ]
+    assert step["fallbackRecentActor"] == "Alice Octocat"
+    assert step["fallbackRecentAvatar"] == "https://avatars.githubusercontent.com/u/1?s=40"

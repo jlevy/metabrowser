@@ -7,6 +7,11 @@
 // and Band 4 (Unified News Feed).
 
 import {
+  deduplicateContributorTotals,
+  normalizeActorWithLookup,
+  parseGitHubIdentityLookup,
+} from "./pulse-digest-rows.js";
+import {
   buildResponsiveAxisTicks,
   describeBucketUnit,
   describeWeekdayCaption,
@@ -774,7 +779,11 @@ function buildRefPill(raw, defaultKind = "local") {
  * Pure row description for `mb.objects.mountList` views of `"event"` and `"update"` objects.
  *
  * @param {MetabrowserObjectRecord} object
- * @param {{formatInteger?: (n: number) => string, shortCommit?: (oid: string) => string}} [options]
+ * @param {{
+ *   formatInteger?: (n: number) => string,
+ *   shortCommit?: (oid: string) => string,
+ *   githubContributorsSnapshot?: unknown,
+ * }} [options]
  * @returns {ActivityFeedRowDescription}
  */
 export function describeFeedRow(object, options = {}) {
@@ -815,15 +824,21 @@ export function describeFeedRow(object, options = {}) {
   }
   const kindMeta = describeActivityKind(kind);
 
-  const actor =
-    rec.actor && typeof rec.actor === "object"
-      ? /** @type {Record<string, unknown>} */ (rec.actor)
-      : null;
-  const actorLogin =
-    typeof actor?.login === "string" && actor.login.trim() ? actor.login.trim() : null;
-  const actorName =
-    typeof actor?.name === "string" && actor.name.trim() ? actor.name.trim() : actorLogin;
-  const avatarUrl = safeHttpsUrl(actor?.avatar_url);
+  const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
+  const rawCommitOid =
+    subject?.type === "commit" && typeof subject.id === "string"
+      ? subject.id
+      : typeof detail.sha === "string"
+        ? detail.sha
+        : typeof detail.commit === "string"
+          ? detail.commit
+          : null;
+  const normalizedActor = normalizeActorWithLookup(rec.actor, ghLookup, {
+    commitOid: rawCommitOid,
+  });
+  const actorLogin = normalizedActor.login;
+  const actorName = normalizedActor.name;
+  const avatarUrl = normalizedActor.avatarUrl;
 
   const rawHref = typeof rec.href === "string" ? rec.href : "";
   const relHref = safeRelativeHref(rawHref);
@@ -1030,6 +1045,7 @@ function parseBranchPullChips(raw) {
  *   isGithub?: boolean,
  *   isMirror?: boolean,
  *   releasesSnapshot?: unknown,
+ *   githubContributorsSnapshot?: unknown,
  *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
  *   formatInteger?: (n: number) => string,
  *   shortCommit?: (oid: string) => string,
@@ -1078,6 +1094,7 @@ export function describeActivityView(
     options.releasesSnapshot && typeof options.releasesSnapshot === "object"
       ? /** @type {Record<string, unknown>} */ (options.releasesSnapshot)
       : null;
+  const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
 
   /** @type {Record<string, unknown> | null} */
   let standing = null;
@@ -1212,9 +1229,25 @@ export function describeActivityView(
   const progressState = typeof progress?.state === "string" ? progress.state : "";
   const truncated = progress?.truncated === true || updates?.truncated === true;
 
-  // Resolve actor display name from hint or matching feed row.
+  // Resolve actor display name from hint, cached GitHub contributor profile, or matching feed row.
   let resolvedActorName = options.actorNameHint ?? null;
   const rawFeedRows = Array.isArray(updates?.rows) ? updates.rows : [];
+  if (uiState.actorFilter && !resolvedActorName) {
+    if (uiState.actorFilter.startsWith("git:")) {
+      const mappedLogin = ghLookup.attributionsByGitId.get(uiState.actorFilter);
+      if (mappedLogin) {
+        const prof = ghLookup.profilesByLower.get(mappedLogin.toLowerCase()) ?? null;
+        const login = prof?.login ?? mappedLogin;
+        resolvedActorName = prof?.name ? `${prof.name} (@${login})` : `@${login}`;
+      }
+    } else if (uiState.actorFilter.toLowerCase().startsWith("gh:")) {
+      const loginKey = uiState.actorFilter.slice(3).trim().toLowerCase();
+      const prof = loginKey ? (ghLookup.profilesByLower.get(loginKey) ?? null) : null;
+      if (prof) {
+        resolvedActorName = prof.name ? `${prof.name} (@${prof.login})` : `@${prof.login}`;
+      }
+    }
+  }
   if (uiState.actorFilter && !resolvedActorName) {
     /** @type {string | null} */
     let fallbackActorLabel = null;
@@ -1222,20 +1255,30 @@ export function describeActivityView(
       if (!raw || typeof raw !== "object") {
         continue;
       }
-      const actor = /** @type {Record<string, unknown>} */ (raw).actor;
+      const rowRec = /** @type {Record<string, unknown>} */ (raw);
+      const actor = rowRec.actor;
       if (!actor || typeof actor !== "object") {
         continue;
       }
       const actorRec = /** @type {Record<string, unknown>} */ (actor);
       const cid = typeof actorRec.contributor_id === "string" ? actorRec.contributor_id : "";
-      const login = typeof actorRec.login === "string" ? actorRec.login.trim() : "";
-      const name = typeof actorRec.name === "string" ? actorRec.name.trim() : "";
-      const formatted = name ? (login ? `${name} (@${login})` : name) : login ? `@${login}` : null;
+      const norm = normalizeActorWithLookup(actorRec, ghLookup);
+      const login = norm.login ?? "";
+      const name = norm.name ?? "";
+      const formatted =
+        name && (!login || login.toLowerCase() !== name.toLowerCase())
+          ? login
+            ? `${name} (@${login})`
+            : name
+          : login
+            ? `@${login}`
+            : null;
       if (!fallbackActorLabel && formatted) {
         fallbackActorLabel = formatted;
       }
       if (
         cid.toLowerCase() === uiState.actorFilter.toLowerCase() ||
+        (norm.id && norm.id.toLowerCase() === uiState.actorFilter.toLowerCase()) ||
         (login && login.toLowerCase() === uiState.actorFilter.replace(/^gh:/i, "").toLowerCase())
       ) {
         if (formatted) {
@@ -1503,14 +1546,23 @@ export function describeActivityView(
     typeof totals.commits_all === "number" && Number.isFinite(totals.commits_all)
       ? Math.max(0, Math.trunc(totals.commits_all))
       : commitsDefault;
-  const contributorsWindow =
+  const contributorsWindowRaw =
     typeof totals.contributors_window === "number" && Number.isFinite(totals.contributors_window)
       ? Math.max(0, Math.trunc(totals.contributors_window))
       : 0;
-  const contributorsTotal =
+  const contributorsTotalRaw =
     typeof totals.contributors_total === "number" && Number.isFinite(totals.contributors_total)
       ? Math.max(0, Math.trunc(totals.contributors_total))
       : 0;
+  // Deduplicate local Git contributor tallies against canonical GitHub attributions & aliases
+  // so one contributor committing under multiple local emails is counted once, never twice.
+  const dedupedContributors = deduplicateContributorTotals(
+    { active: contributorsWindowRaw, total: contributorsTotalRaw },
+    Array.isArray(pulse.top_contributors) ? pulse.top_contributors : null,
+    options.githubContributorsSnapshot,
+  );
+  const contributorsWindow = dedupedContributors.active;
+  const contributorsTotal = dedupedContributors.total;
   const branchesCount =
     typeof totals.branches === "number" && Number.isFinite(totals.branches)
       ? Math.max(0, Math.trunc(totals.branches))
@@ -1969,17 +2021,12 @@ export function describeActivityView(
         rec.actor && typeof rec.actor === "object"
           ? /** @type {Record<string, unknown>} */ (rec.actor)
           : null;
-      const actorLogin =
-        typeof actorRaw?.login === "string" && actorRaw.login.trim() ? actorRaw.login.trim() : null;
-      const actorName =
-        typeof actorRaw?.name === "string" && actorRaw.name.trim()
-          ? actorRaw.name.trim()
-          : actorLogin;
-      const actor = actorName
+      const normReleaseActor = actorRaw ? normalizeActorWithLookup(actorRaw, ghLookup) : null;
+      const actor = normReleaseActor?.name
         ? Object.freeze({
-            name: actorName,
-            login: actorLogin,
-            avatarUrl: safeHttpsUrl(actorRaw?.avatar_url),
+            name: normReleaseActor.name,
+            login: normReleaseActor.login,
+            avatarUrl: normReleaseActor.avatarUrl,
           })
         : null;
       const tagInfo = tagRefMap.get(tagName) ?? null;

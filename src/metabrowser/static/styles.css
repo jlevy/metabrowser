@@ -8978,6 +8978,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   align-items: center;
   min-width: 0;
 }
+.git-commit-author-login {
+  margin-inline-start: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
 /* Wrapped revision groups keep the same row envelope as the compact metadata. A ref's
    chip stays its own size, centered by equal margins inside each flex line. Scope this
    to page headers so the compact hover summary keeps its own layout. */

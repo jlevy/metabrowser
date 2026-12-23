@@ -4468,6 +4468,10 @@ declare global {
   type MetabrowserGitAuthor = {
     name?: string;
     email?: string;
+    /** Stable local normalized-email contributor identifier (`git:<12-hex>`) emitted by
+     * `/api/git/log` and `/api/git/commit/{rev}` so the Commits panel can resolve cached
+     * GitHub identities offline without exposing or hashing raw emails in the browser. */
+    contributor_id?: string;
   };
 
   type MetabrowserGitCommit = {

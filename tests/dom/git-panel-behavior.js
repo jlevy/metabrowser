@@ -189,6 +189,21 @@ class FakeElement {
       diffHost.className = "git-commit-diff";
       this.appendChild(diffHost);
     }
+    if (this._html.includes('<div class="git-commit-byline ')) {
+      const byline = new FakeElement("div", this.ownerDocument);
+      byline.className = "git-commit-byline page-header-line";
+      const identitySpan = new FakeElement("span", this.ownerDocument);
+      identitySpan.className = "actor-identity";
+      const authorEl = new FakeElement("strong", this.ownerDocument);
+      authorEl.className = "actor-name git-commit-author";
+      const authorMatch = this._html.match(
+        /<strong class="actor-name git-commit-author">([^<]*)<\/strong>/,
+      );
+      authorEl.textContent = authorMatch ? authorMatch[1] : "";
+      identitySpan.appendChild(authorEl);
+      byline.appendChild(identitySpan);
+      this.appendChild(byline);
+    }
     // The full summary's identity group and its refs, so a test can watch the refs of a
     // summary on screen replaced in place.
     if (this._html.includes('<span class="git-commit-identity">')) {
@@ -279,6 +294,34 @@ class FakeElement {
         this.appendChild(node);
       }
     }
+  }
+  prepend(...nodes) {
+    const first = this.children[0] ?? null;
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        const text = new FakeElement("#text", this.ownerDocument);
+        text.textContent = node;
+        this.insertBefore(text, first);
+      } else {
+        this.insertBefore(node, first);
+      }
+    }
+  }
+  replaceWith(...nodes) {
+    const parent = this.parentNode;
+    if (!parent) {
+      return;
+    }
+    for (const node of nodes) {
+      if (typeof node === "string") {
+        const text = new FakeElement("#text", this.ownerDocument);
+        text.textContent = node;
+        parent.insertBefore(text, this);
+      } else {
+        parent.insertBefore(node, this);
+      }
+    }
+    this.remove();
   }
   replaceChildren(...nodes) {
     for (const child of this.children) {
@@ -6661,6 +6704,250 @@ async function run() {
     await panel.commitSummary(LATE);
     assertEqual("commit summary: and so is a kept one", reads(LATE), 2);
     internals.teardown();
+  }
+
+  // Offline GitHub contributor identity enrichment via `commit.author.contributor_id`
+  // (`mb-1flp`): strictly offline read-only `GET /api/plugin/github/contributors` (zero
+  // `POST` refresh calls, zero requests on non-GitHub repos, zero raw email leakage, and
+  // graceful local-Git fallback when unattributed or offline).
+  {
+    const SHA_ALICE = "a1".repeat(20);
+    const SHA_UNLINKED = "b2".repeat(20);
+    const ghRequests = [];
+    const origFetch = sandbox.fetch;
+    const origRepoCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
+    const origActorIdentity = sandbox.metabrowser.actorIdentity;
+    sandbox.metabrowser.actorIdentity = (name, opts = {}) => {
+      const span = document.createElement("span");
+      span.className = "actor-identity";
+      const av = document.createElement("span");
+      av.className = "actor-avatar";
+      if (opts.avatar) {
+        const img = document.createElement("img");
+        img.setAttribute("src", opts.avatar);
+        img.setAttribute("alt", "");
+        av.append(img);
+      }
+      const strong = document.createElement("strong");
+      strong.className = opts.nameClass ? `actor-name ${opts.nameClass}` : "actor-name";
+      strong.textContent = name;
+      span.append(av, strong);
+      return span;
+    };
+    const aliceCommit = {
+      id: SHA_ALICE,
+      short_id: SHA_ALICE.slice(0, 7),
+      parent_ids: [],
+      author: {
+        name: "alice-laptop",
+        email: "secret-alice@private.example",
+        contributor_id: "git:aaaaaaaaaaaa",
+      },
+      authored_at: 1700000000,
+      committed_at: 1700000000,
+      subject: "feat: normalize commit author",
+      refs: [],
+    };
+    const unlinkedCommit = {
+      id: SHA_UNLINKED,
+      short_id: SHA_UNLINKED.slice(0, 7),
+      parent_ids: [SHA_ALICE],
+      author: {
+        name: "Local Maintainer",
+        contributor_id: "git:999999999999",
+      },
+      authored_at: 1700000100,
+      committed_at: 1700000100,
+      subject: "chore: local commit",
+      refs: [],
+    };
+
+    try {
+      // 1. Non-GitHub repository makes ZERO `/api/plugin/github/contributors` requests.
+      sandbox.METABROWSER_REPOSITORY_CONTEXT = null;
+      internals.resetContributorIdentities();
+      sandbox.fetch = async (url, init = {}) => {
+        const u = String(url);
+        if (u.includes("/api/plugin/github/")) {
+          ghRequests.push(`${init.method ?? "GET"} ${u}`);
+        }
+        return origFetch(url, init);
+      };
+      await internals.loadContributorIdentities();
+      assertEqual(
+        "contributor identity: non-GitHub repo makes zero GitHub requests",
+        ghRequests.length,
+        0,
+      );
+      assertEqual(
+        "contributor identity: non-GitHub falls back to local Git author name",
+        internals.resolveCommitAuthor(aliceCommit).name,
+        "alice-laptop",
+      );
+
+      // 2. GitHub repository issues ONE strictly offline GET (0 POSTs) and honors `attributions_by_git_id`
+      //    precedence over `attributions_by_oid`.
+      sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+        host: "github.com",
+        owner: "octo",
+        name: "demo",
+        served_prefix: "",
+        branch: "main",
+        revision: SHA_UNLINKED,
+      };
+      sandbox.fetch = async (url, init = {}) => {
+        const u = String(url);
+        const method = init.method ?? "GET";
+        if (u.includes("/api/plugin/github/")) {
+          ghRequests.push(`${method} ${u}`);
+          if (u === "/api/plugin/github/contributors" && method === "GET") {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                state: "current",
+                attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+                attributions_by_oid: { [SHA_ALICE]: "StaleOidUser" },
+                profiles: {
+                  OctoAlice: {
+                    login: "OctoAlice",
+                    name: "Alice Octocat",
+                    avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+                  },
+                  StaleOidUser: {
+                    login: "StaleOidUser",
+                    name: "Stale Name",
+                    avatar_url: "https://avatars.githubusercontent.com/u/99?s=40",
+                  },
+                },
+              }),
+            };
+          }
+          throw new Error(`Unexpected GitHub call: ${method} ${u}`);
+        }
+        return origFetch(url, init);
+      };
+
+      await internals.loadContributorIdentities();
+      await internals.loadContributorIdentities();
+      assertEqual(
+        "contributor identity: GitHub repo issues exactly one offline GET and zero POSTs",
+        ghRequests,
+        ["GET /api/plugin/github/contributors"],
+      );
+      assertEqual(
+        "contributor identity: contributor_id alias beats oid attribution",
+        internals.resolveCommitAuthor(aliceCommit),
+        {
+          name: "Alice Octocat",
+          login: "OctoAlice",
+          avatarUrl: "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+      );
+      assertEqual(
+        "contributor identity: unattributed commit falls back gracefully to local Git author",
+        internals.resolveCommitAuthor(unlinkedCommit),
+        { name: "Local Maintainer", login: null, avatarUrl: null },
+      );
+
+      // 3. Commits list row, compact hover tooltip, commitSummary, and commit detail byline all
+      //    display canonical GitHub identity with zero raw email leakage.
+      const st = internals.emptyState();
+      st.headRevision = SHA_UNLINKED;
+      internals.setStateForTests(st);
+      internals.appendPage([unlinkedCommit, aliceCommit], null, {
+        is_repo: true,
+        page: 0,
+        scope_fingerprint: "gh-identity-fp",
+        graph_checkpoint: {
+          version: 1,
+          prior_swimlanes: [],
+          color_index: 0,
+          head_revision: SHA_UNLINKED,
+          scope_fingerprint: "gh-identity-fp",
+        },
+      });
+      internals.renderPanel();
+      const aliceRowEl = document
+        .getElementById("tab-git")
+        ?.querySelector(`.git-graph-row[data-revision="${SHA_ALICE}"]`);
+      assertContains(
+        "contributor identity: Commits list row shows canonical GitHub display name",
+        aliceRowEl?.innerHTML ?? "",
+        "Alice Octocat",
+      );
+      assertNotContains(
+        "contributor identity: Commits list row never leaks raw email",
+        aliceRowEl?.innerHTML ?? "",
+        "secret-alice@private.example",
+      );
+
+      const aliceDetail = {
+        is_repo: true,
+        commit: aliceCommit,
+        body: "",
+        stats: { files_changed: 1, additions: 2, deletions: 0 },
+        files: [],
+        files_truncated: false,
+      };
+      const tooltipHtml = internals.renderCommitTooltip(aliceDetail);
+      assertContains(
+        "contributor identity: hover tooltip shows canonical GitHub display name",
+        tooltipHtml,
+        "Alice Octocat",
+      );
+      assertNotContains(
+        "contributor identity: hover tooltip never leaks raw email",
+        tooltipHtml,
+        "secret-alice@private.example",
+      );
+
+      responses.set(`/api/git/commit/${SHA_ALICE}`, aliceDetail);
+      const linkSummary = await panel.commitSummary(SHA_ALICE);
+      assertEqual(
+        "contributor identity: commitSummary returns canonical GitHub display name",
+        linkSummary?.author,
+        "Alice Octocat",
+      );
+
+      await internals.selectCommit(SHA_ALICE);
+      const detailByline = document
+        .getElementById("preview-pane")
+        ?.querySelector(".git-commit-byline");
+      assertEqual(
+        "contributor identity: commit detail byline renders canonical display name",
+        detailByline?.querySelector(".git-commit-author")?.textContent ?? null,
+        "Alice Octocat",
+      );
+      assertEqual(
+        "contributor identity: commit detail byline renders avatar img from cached profile",
+        detailByline?.querySelector("img")?.getAttribute("src") ?? null,
+        "https://avatars.githubusercontent.com/u/1?s=40",
+      );
+      assertEqual(
+        "contributor identity: commit detail byline renders muted @login handle",
+        detailByline?.querySelector(".git-commit-author-login")?.textContent ?? null,
+        "@OctoAlice",
+      );
+      assertNotContains(
+        "contributor identity: commit detail page never leaks raw email",
+        previewHtml,
+        "secret-alice@private.example",
+      );
+
+      // 4. `teardown()` clears cached GitHub contributor identities cleanly.
+      internals.teardown();
+      assertEqual(
+        "contributor identity: teardown clears cached attributions",
+        internals.resolveCommitAuthor(aliceCommit).name,
+        "alice-laptop",
+      );
+    } finally {
+      sandbox.fetch = origFetch;
+      sandbox.METABROWSER_REPOSITORY_CONTEXT = origRepoCtx;
+      sandbox.metabrowser.actorIdentity = origActorIdentity;
+      internals.teardown();
+    }
   }
 
   if (failures.length > 0) {

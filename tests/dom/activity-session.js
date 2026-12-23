@@ -2749,6 +2749,32 @@ async function main() {
       if (u.startsWith("/api/plugin/github/repo-metadata")) {
         return makeResponse(200, sampleRepoMetadata());
       }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: { outcome: "succeeded" },
+          attributions_by_git_id: {
+            "git:aaaaaaaaaaaa": "OctoAlice",
+            "git:bbbbbbbbbbbb": "OctoAlice",
+          },
+          attributions_by_oid: {},
+          profiles: {
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              is_bot: false,
+              stale: false,
+            },
+          },
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
       if (u.startsWith("/api/plugin/github/release-markdown")) {
         if (u.includes("id=RE_v2_rc1")) {
           return makeResponse(422, { code: "render_failed", error: "Could not render." });
@@ -3139,6 +3165,16 @@ async function main() {
     const revealedMembers = viewContainer
       .querySelectorAll(".folder-activity-child-title")
       .map((el) => el.textContent.trim());
+    const revealedMemberActors = viewContainer
+      .querySelectorAll(".folder-activity-child-actor")
+      .map((el) => ({
+        name: el.querySelector(".actor-name")?.textContent ?? null,
+        login: el.querySelector(".pulse-digest-actor-login")?.textContent ?? null,
+        avatar: el.querySelector("img")?.getAttribute("src") ?? null,
+      }));
+    const kpiStripUsesSharedPrimitive =
+      Boolean(viewContainer.querySelector(".folder-activity-kpi-grid.pulse-kpi-strip")) &&
+      viewContainer.querySelectorAll(".pulse-kpi.folder-activity-kpi").length >= 5;
 
     // Click `Load more` -> appends page 2 row (`Dec 9, 2026`).
     const rowsBeforeLoadMore = viewContainer.querySelectorAll(".mb-object-item").length;
@@ -3464,7 +3500,9 @@ async function main() {
       feedPillSummary,
       clumpedDisclosure: {
         revealedMembers,
+        revealedMemberActors,
       },
+      kpiStripUsesSharedPrimitive,
       pagination: {
         rowsBeforeLoadMore,
         rowsAfterLoadMore,
@@ -4118,6 +4156,92 @@ async function main() {
         firstTooltip: descQuarter.summary.cadence.buckets[0]?.tooltip ?? null,
       },
       actDom,
+    });
+  }
+
+  // ── Step 6: Activity identity normalization & deduplicated KPI contributor totals ──
+  {
+    const aliasGhSnap = {
+      state: "current",
+      attributions_by_git_id: {
+        "git:aaaaaaaaaaaa": "OctoAlice",
+        "git:bbbbbbbbbbbb": "OctoAlice",
+      },
+      attributions_by_oid: {},
+      profiles: {
+        OctoAlice: {
+          login: "OctoAlice",
+          name: "Alice Octocat",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+          is_bot: false,
+        },
+      },
+    };
+    const pulseWithAliases = samplePulse({
+      totals: {
+        ...samplePulse().totals,
+        contributors_window: 3,
+        contributors_total: 8,
+      },
+      top_contributors: [
+        {
+          id: "git:aaaaaaaaaaaa",
+          actor: { name: "Alice Work" },
+          commits: 6,
+          last_commit_at: "2026-12-20T16:30:00Z",
+        },
+        {
+          id: "git:bbbbbbbbbbbb",
+          actor: { name: "Alice Home" },
+          commits: 4,
+          last_commit_at: "2026-12-19T12:00:00Z",
+        },
+        {
+          id: "git:cccccccccccc",
+          actor: { name: "Bob Local" },
+          commits: 2,
+          last_commit_at: "2026-12-18T12:00:00Z",
+        },
+      ],
+    });
+    const dedupedActDesc = activityModel.describeActivityView(
+      pulseWithAliases,
+      sampleUpdatesPage1(),
+      sampleGhActivity(),
+      sampleRepoMetadata(),
+      null,
+      {
+        window: "30d",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: "git:bbbbbbbbbbbb",
+        activeBucket: null,
+      },
+      { isGithub: true, githubContributorsSnapshot: aliasGhSnap },
+    );
+    const normalizedFeedRow = activityModel.describeFeedRow(
+      {
+        type: "event",
+        id: "ev-local-commit",
+        href: `/commit/${COMMIT_1}`,
+        title: "fix: normalize author",
+        updated_at: "2026-12-20T16:30:00Z",
+        kind: "commit",
+        subject: { type: "commit", id: COMMIT_1 },
+        actor: { name: "alice-laptop", contributor_id: "git:bbbbbbbbbbbb" },
+      },
+      { githubContributorsSnapshot: aliasGhSnap },
+    );
+
+    steps.push({
+      step: "activity identity normalization: deduplicated KPI contributor totals and normalized feed/filter actors",
+      dedupedContributors: dedupedActDesc.summary.contributors,
+      resolvedAliasActorFilterLabel: dedupedActDesc.actorLabel,
+      normalizedFeedRowActor: {
+        name: normalizedFeedRow.actorName,
+        login: normalizedFeedRow.actorLogin,
+        avatarUrl: normalizedFeedRow.avatarUrl,
+      },
     });
   }
 

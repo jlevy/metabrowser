@@ -2229,6 +2229,57 @@ async function main() {
     });
   }
 
+  // ── Step 6: `contributor_aliases` precedence (`attributions_by_git_id` > `attributions_by_oid`) ──
+  {
+    const aliasOverrideGh = {
+      ...SAMPLE_GH_SNAPSHOT,
+      attributions_by_git_id: {
+        ...SAMPLE_GH_SNAPSHOT.attributions_by_git_id,
+        "git:aaaaaaaaaaaa": "OctoAlice",
+        "git:cccccccccccc": "OctoAlice",
+        "git:bbbbbbbbbbbb": "OctoAlice",
+      },
+      attributions_by_oid: {
+        ...SAMPLE_GH_SNAPSHOT.attributions_by_oid,
+        [OID_A1]: "StaleOidLogin",
+        [OID_BOB]: "StaleOidLogin",
+      },
+      profiles: {
+        ...SAMPLE_GH_SNAPSHOT.profiles,
+        StaleOidLogin: {
+          login: "StaleOidLogin",
+          name: "Stale OID Name",
+          avatar_url: "https://avatars.githubusercontent.com/u/99?s=40",
+          stale: false,
+        },
+      },
+    };
+    const aliasDesc = model.describeContributorsView(
+      {
+        ...SAMPLE_GIT_ENV,
+        totals: {
+          ...SAMPLE_GIT_ENV.totals,
+          contributors_total: 4,
+          contributors_matching: 4,
+          contributors_active_30d: 4,
+        },
+      },
+      aliasOverrideGh,
+      { window: "all", scope: "default", sort: "commits", includeBots: true },
+      { isGithub: true },
+    );
+    steps.push({
+      step: "contributor_aliases override precedence and deduplicated summary tallies",
+      mergedIds: aliasDesc.rows.map((r) => r.id),
+      aliceMergedCommits: aliasDesc.rows[0]?.commits ?? 0,
+      aliceMergedGitIds: aliasDesc.rows[0]?.gitIds ?? [],
+      dedupedSummary: {
+        contributorsTotal: aliasDesc.summary.contributorsTotal,
+        contributorsActive30d: aliasDesc.summary.contributorsActive30d,
+      },
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

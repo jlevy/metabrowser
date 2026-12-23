@@ -188,8 +188,8 @@ $ node tests/dom/repo-pulse-session.js
         ],
         "hasRail": true,
         "counts": [
-          "branches:3:none",
-          "tags:2:none",
+          "branches:3:/view/#activity-refs",
+          "tags:2:/view/#activity-refs",
           "releases:3:/view/#activity-releases",
           "pulls:2:/pulls",
           "issues:5:https://github.com/octo/demo/issues"
@@ -551,6 +551,98 @@ $ node tests/dom/repo-pulse-session.js
           "densities": "narrow medium wide"
         }
       }
+    },
+    {
+      "step": "shared pulse-kpi-strip and pulse-digest-rows: Overview KPI navigation and alias identity normalization",
+      "aliasNormalized": {
+        "id": "gh:OctoAlice",
+        "name": "Alice Octocat",
+        "login": "OctoAlice",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=40",
+        "isBot": false
+      },
+      "deduped": {
+        "active": 2,
+        "total": 4,
+        "mergedWindowDuplicates": 1,
+        "mergedTotalDuplicates": 1
+      },
+      "hasCompactStripClass": true,
+      "standaloneHasClasses": true,
+      "kpiCards": [
+        {
+          "key": "commits",
+          "label": "Commits",
+          "value": "42",
+          "href": "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "key": "contributors",
+          "label": "Contributors",
+          "value": "4",
+          "href": "/view/#contributors"
+        },
+        {
+          "key": "pulls",
+          "label": "Pulls",
+          "value": "3 open",
+          "href": "/pulls"
+        },
+        {
+          "key": "issues",
+          "label": "Issues",
+          "value": "7 open",
+          "href": "https://github.com/octo/demo/issues"
+        },
+        {
+          "key": "branches",
+          "label": "Branches",
+          "value": "4",
+          "href": "/view/#activity-refs"
+        },
+        {
+          "key": "releases",
+          "label": "Releases",
+          "value": "2",
+          "href": "/view/#activity-releases"
+        }
+      ],
+      "openedNav": [
+        {
+          "route": "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "target": {
+            "path": ""
+          },
+          "opts": {
+            "viewId": "contributors"
+          }
+        },
+        {
+          "route": "/pulls"
+        },
+        {
+          "target": {
+            "path": "",
+            "fragment": "activity-refs"
+          },
+          "opts": {
+            "viewId": "activity"
+          }
+        },
+        {
+          "target": {
+            "path": "",
+            "fragment": "activity-releases"
+          },
+          "opts": {
+            "viewId": "activity"
+          }
+        }
+      ],
+      "fallbackRecentActor": "Alice Octocat",
+      "fallbackRecentAvatar": "https://avatars.githubusercontent.com/u/1?s=40"
     }
   ]
 }

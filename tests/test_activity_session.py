@@ -264,6 +264,19 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
         "feat(activity): add feed pagination",
         "feat(activity): add cadence click filter",
     ]
+    assert step["clumpedDisclosure"]["revealedMemberActors"] == [
+        {
+            "name": "Alice Octocat",
+            "login": "@OctoAlice",
+            "avatar": "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+        {
+            "name": "Alice Octocat",
+            "login": "@OctoAlice",
+            "avatar": "https://avatars.githubusercontent.com/u/1?s=40",
+        },
+    ]
+    assert step["kpiStripUsesSharedPrimitive"] is True
     assert step["pagination"] == {"rowsBeforeLoadMore": 3, "rowsAfterLoadMore": 4}
     assert step["cadenceFilter"]["narrowedRowCount"] == 1
     assert step["cadenceFilter"]["requestedBucketStart"] is True
@@ -367,3 +380,22 @@ def test_activity_timeline_24h_continuity_bucket_step_and_dom_captions(
     assert dom["slotCount"] == 24
     assert dom["tickCount"] >= 7
     assert ":" in (dom["firstTickLabel"] or "")
+
+
+def test_activity_identity_normalization_and_deduplicated_kpi_contributors(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "activity identity normalization: deduplicated KPI contributor totals and normalized feed/filter actors"
+    ]
+    assert step["dedupedContributors"] == {
+        "active": 2,
+        "total": 7,
+        "href": "/view/#contributors",
+    }
+    assert step["resolvedAliasActorFilterLabel"] == "Alice Octocat (@OctoAlice)"
+    assert step["normalizedFeedRowActor"] == {
+        "name": "Alice Octocat",
+        "login": "OctoAlice",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=40",
+    }
