@@ -533,6 +533,7 @@ def _clear_process_caches(home: Path, slug: str) -> None:
         ("metabrowser.builtin_plugins.github.repo_metadata", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.contributors", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.activity", "_clear_caches_for_source"),
+        ("metabrowser.builtin_plugins.github.releases", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.pull_route", "_clear_parsed_for_source"),
         ("metabrowser.builtin_plugins.github.pull_files_route", "_clear_parsed_for_source"),
         ("metabrowser.builtin_plugins.github.pull_files_summary", "_clear_kept_for_source"),

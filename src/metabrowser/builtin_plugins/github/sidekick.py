@@ -1644,8 +1644,8 @@ async def activity_refresh_handler(request: Request) -> Response:
 async def release_markdown_handler(request: Request) -> Response:
     """``GET /api/plugin/github/release-markdown?id=<release_id>`` — inert cached release notes.
 
-    Reads strictly from ``repo_metadata`` and Tier 2 ``ProviderBlobStore`` with zero
-    filesystem side effects and never invokes ``gh``. Answers ``200`` with ``html``,
+    Reads strictly from ``repo_releases``, ``repo_metadata``, and Tier 2 ``ProviderBlobStore``
+    with zero filesystem side effects and never invokes ``gh``. Answers ``200`` with ``html``,
     ``assets``, and ``truncated`` plus a scoped ETag (``304`` on match), ``404`` when
     the release is not cached, ``409`` on a non-GitHub root, or ``422`` on render refusal.
     """
@@ -1674,6 +1674,111 @@ async def release_markdown_handler(request: Request) -> Response:
     if status_code == 200 and etag is not None and matches_if_none_match(request, etag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(body, status_code=status_code, headers=headers)
+
+
+async def releases_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/releases`` — cached paginated GitHub releases.
+
+    Reads strictly from ``ProviderBlobStore`` and ``catalog.sqlite3`` (falling back cleanly
+    to ``repo_metadata``'s cached 10-release preview when the full paginated snapshot is
+    absent, and never impersonating plain Git tags) with zero filesystem side effects and
+    never invokes ``gh``. Accepts optional ``after`` (generation-pinned cursor) and
+    ``limit`` (strict ASCII integer ``1..REPO_RELEASES_MAX_LIMIT``); returns ``400`` on
+    invalid parameters, ``409 releases_stale`` on a superseded cursor, or ``304`` on ETag
+    match.
+    """
+
+    from metabrowser.builtin_plugins.github.releases import (
+        ReleasesRequestError,
+        StaleReleasesCursorError,
+        envelope_etag,
+        parse_releases_query,
+        releases_envelope,
+        releases_view,
+    )
+
+    try:
+        query = parse_releases_query(request.query_params)
+    except ReleasesRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = releases_view(request.app)
+    try:
+        envelope = await asyncio.to_thread(releases_envelope, view, query=query)
+    except StaleReleasesCursorError as exc:
+        return JSONResponse(
+            {"error": str(exc), "code": "releases_stale"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    except ReleasesRequestError as exc:
+        return _invalid_request(str(exc))
+    etag = envelope_etag(envelope)
+    headers = {**_NO_STORE, "etag": etag}
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(dict(envelope), headers=headers)
+
+
+async def releases_refresh_handler(request: Request) -> Response:
+    """``POST /api/plugin/github/releases-refresh`` — start or join paginated releases refresh.
+
+    Accepts a closed JSON object with optional booleans ``retry`` and ``speculative``.
+    Reads one SQLite snapshot before starting so a ``200 not_due`` answer performs strictly
+    one read-only snapshot; ``202`` started or joined the background refresh job and names
+    ``status_route``; ``409`` with ``not_github`` on a non-GitHub root.
+    """
+
+    from metabrowser.builtin_plugins.github import gh_lanes
+    from metabrowser.builtin_plugins.github.releases import (
+        RELEASES_ROUTE,
+        ReleasesRequestError,
+        build_releases_envelope,
+        read_releases_snapshot,
+        refresh_wanted_from_snapshot,
+        releases_refresh_request,
+        releases_view,
+        start_refresh,
+    )
+
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = releases_refresh_request(body)
+    except ReleasesRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = releases_view(request.app)
+    if view.repository is None or view.coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    found = await asyncio.to_thread(read_releases_snapshot, view.repository)
+    wanted = refresh_wanted_from_snapshot(
+        view.repository, found, retry=ask.retry, speculative=ask.speculative
+    )
+    lane: gh_lanes.Lane = "background" if (ask.speculative and not ask.retry) else "visible"
+    with (
+        gh_lanes.serving(lane),
+        _whose(ask.retry, speculative=ask.speculative and not ask.retry),
+    ):
+        started = start_refresh(view, ask, wanted=wanted)
+    after = releases_view(request.app)
+    if started != "not_due" and not after.refreshing:
+        found = await asyncio.to_thread(read_releases_snapshot, after.repository)
+    envelope = build_releases_envelope(after, found)
+    return JSONResponse(
+        {
+            "refresh": started,
+            "releases": dict(envelope),
+            "status_route": RELEASES_ROUTE,
+        },
+        status_code=_REFRESH_STATUS[started],
+        headers=_NO_STORE,
+    )
 
 
 async def cache_clear_handler(request: Request) -> JSONResponse:
@@ -1980,5 +2085,7 @@ __all__ = [
     "activity_handler",
     "activity_refresh_handler",
     "release_markdown_handler",
+    "releases_handler",
+    "releases_refresh_handler",
     "pulls_refresh_handler",
 ]

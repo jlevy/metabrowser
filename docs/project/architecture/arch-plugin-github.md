@@ -263,10 +263,10 @@ and layout migration alone.
 | --- | --- | --- |
 | `catalog.sqlite3` (`checkpoint`, `pulls`, `pulls_fts`, `pull_status`) | The repository catalog with indexed scalar columns, external-content FTS5 search index, and each pull request’s newest operational status | `pull_catalog.py` |
 | `catalog.sqlite3` (`pull_ops`) | Per-PR operational rows: `record_refresh`, `record_timing`, `files_refresh`, `status_refresh`, `check_probes`, `pull_snapshots`, and `stack_snapshots` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py` |
-| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, `contributors_refresh*`, and `repo_activity:<reader>` (per-reader normalized `/activity` and bounded `/events` snapshots, ETags, and refresh stamps) | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py`, `contributors.py`, `activity.py` |
+| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, `contributors_refresh*`, `repo_activity:<reader>` (per-reader normalized `/activity` and bounded `/events` snapshots, ETags, and refresh stamps), and `repo_releases:<reader>` (per-reader paginated releases metadata, completion flags, and refresh stamps) | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py`, `contributors.py`, `activity.py`, `releases.py` |
 | `catalog.sqlite3` (`repo_metadata`) | Per-reader repository standing (stars, forks, watchers, visibility, license, topics, open issue and pull-request counts, default-branch CI state) and recent releases | `repo_metadata.py` |
 | `catalog.sqlite3` (`commit_attributions`, `contributor_profiles`) | Per-reader commit-OID-to-GitHub-login attributions (storing SHA-256 `email_hash` matching local `git:<12-hex>` IDs, never raw personal email) and bounded GitHub user profiles | `contributors.py` |
-| `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, and `release-notes` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repo_metadata.py`, `repository_snapshot.py` |
+| `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, `repo_releases`, and `release-notes` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repo_metadata.py`, `releases.py`, `repository_snapshot.py` |
 | `repos/<store key>/github-pull-manifests/pull-<n>.json`, `github-pull-manifest-<slot>.epoch` | Each pull request’s prepared comparison manifest, and the epochs, direct-mapped by comparison | `pull_manifest.py` |
 
 `cache/paths.py` spells the source-side catalog and blob directory names.
@@ -1261,11 +1261,33 @@ in `repo_ops` (`catalog.sqlite3`, under `repo_activity:<reader>`), decoupled fro
   `ref_pulls.ref_pulls_of`. Its scoped ETag (`envelope_etag`) omits the `fresh_for_s`
   countdown.
 - **Offline inert release notes.** `GET release-markdown?id=<release_id>` reads cached
-  release notes from `repo_metadata` (inline `notes_excerpt` or Tier 2
-  `ProviderBlobStore` spillover via `read_release_notes`) with zero disk writes, renders
-  inert HTML through `render_inert_markdown` in `pull_text_render.py`, and answers
-  `{release_id, tag_name, revision, truncated, html, assets}` with a scoped ETag (`304`
-  on match), `404` when absent, `409` on a non-GitHub root, or `422` on render refusal.
+  release notes across `repo_releases` and `repo_metadata` (inline `notes_excerpt` or
+  Tier 2 `ProviderBlobStore` spillover via `read_release_notes`) with zero disk writes,
+  renders inert HTML through `render_inert_markdown` in `pull_text_render.py`, and
+  answers `{release_id, tag_name, revision, truncated, html, assets}` with a scoped ETag
+  (`304` on match), `404` when absent, `409` on a non-GitHub root, or `422` on render
+  refusal.
+- **Paginated GitHub releases (`releases.py`).** `POST releases-refresh` accepts a
+  closed JSON body (`retry`, `speculative`), reads one read-only snapshot before
+  starting so a `200` `not_due` answer performs a single SQLite read, and runs
+  single-flight per repository under `releases_job_key`. It paginates
+  `repos/{owner}/{repo}/releases?per_page=100&page=<p>` through `gh.py` up to
+  `REPO_RELEASES_MAX_PAGES` (`REPO_RELEASES_MAX_ITEMS`) under `gh_budget` and
+  `gh_lanes`, sending per-page conditional `If-None-Match` validators (`304` costs zero
+  rate-limit points and preserves the content-derived `revision`), stepping down
+  `per_page` on `PageTooLargeError`, spilling bodies at or above
+  `REPO_METADATA_INLINE_RELEASE_NOTES_BYTES` into the shared `RELEASE_NOTES_BLOB_KIND`
+  store with coordinated owner tags in `blob_meta.meta_json`, and committing the Tier 2
+  `REPO_RELEASES_BLOB_KIND` (`repo_releases`) blob alongside a lightweight `repo_ops`
+  metadata row (`repo_releases:<reader>`) without bumping `CATALOG_SCHEMA`.
+  `GET releases` accepts optional `after` (`v1:<16-hex-generation>:<offset>`) and
+  `limit` (strict ASCII decimal integer in `1..REPO_RELEASES_MAX_LIMIT`), reads strictly
+  from disk with zero filesystem side effects across un-upgraded v5–v8 catalogs, falls
+  back cleanly to `repo_metadata`’s cached 10-release preview when the full snapshot is
+  absent (marking `complete: false` whenever `total_count` exceeds the preview or is
+  unknown), never lets plain Git tags impersonate releases, sanitizes URLs and actor
+  avatars on read, returns `409` `releases_stale` on superseded cursors, and serves a
+  scoped ETag (`envelope_etag`).
 - **Unified `/api/updates` sources.** `GithubProvider.update_sources` (`provider.py`)
   lazily imports `activity:github_update_sources` only when `/api/updates` serves a Git
   repository, keeping plain-folder startup free of GitHub modules.
@@ -1498,6 +1520,8 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `activity` | `GET` | Cached GitHub repository activity, bounded events, pull-request and issue velocity KPIs, releases, and branch pull-request chips |
 | `activity-refresh` | `POST` | Conditional-ETag repository activity and events refresh job |
 | `release-markdown` | `GET` | Cached GitHub release notes rendered offline as inert HTML |
+| `releases` | `GET` | Cached paginated GitHub releases (falling back to `repo_metadata`’s preview when absent) |
+| `releases-refresh` | `POST` | Conditional-ETag paginated repository releases refresh job |
 | `pulls-prefetch` | `GET`, `POST` | The background lane’s report, or a new queue for it |
 | `cache-clear` | `POST` | Removal of the plugin’s records for the repository |
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |

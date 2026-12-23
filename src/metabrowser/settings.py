@@ -780,6 +780,32 @@ REPO_ACTIVITY_PULLS_LIMIT: Final[int] = 2_000
 # ``GET /api/git/pulse``.
 REPO_ACTIVITY_BRANCHES_MAX: Final[int] = 20
 
+# ── GitHub Releases (builtin_plugins/github/releases.py) ─────
+
+# Automatic freshness TTL (seconds) for cached paginated GitHub Releases snapshots
+# (``repo_ops`` ``repo_releases:<reader>`` + Tier 2 ``ProviderBlobStore`` ``repo_releases``).
+# Matches other slow-changing repository-wide snapshots (``REPO_METADATA_FRESH_FOR_S``,
+# ``LABEL_FRESHNESS_S``, ``STACK_FRESHNESS_S``): revisits use per-page conditional
+# ``If-None-Match`` ETags (``304 Not Modified`` = 0 rate-limit points) and explicit user
+# retry refreshes immediately unless a rate-limit hold applies.
+REPO_RELEASES_TTL_S: Final[float] = 300.0
+
+# Default and maximum page size for ``GET /api/plugin/github/releases``. Default 20
+# doubles ``RepoPulseMeta``'s 10-release preview (~15–25 KiB wire JSON) while keeping
+# initial Activity Releases rendering crisp; max 100 matches GitHub's REST ``per_page``
+# ceiling (~80–150 KiB JSON with inline excerpts).
+REPO_RELEASES_DEFAULT_LIMIT: Final[int] = 20
+REPO_RELEASES_MAX_LIMIT: Final[int] = 100
+
+# GitHub REST ``GET repos/{owner}/{repo}/releases`` page size and pagination ceiling per
+# background refresh. Ten full pages fetch up to 1,000 releases (covering 100% of release
+# history for typical repositories at <= 10 REST core points on a cold miss and 0 points
+# on ``304`` revisits, while keeping the Tier 2 blob well under its 4 MiB byte cap with
+# oversized notes >= 4 KiB spilled to ``release-notes`` blobs).
+REPO_RELEASES_PAGE_SIZE: Final[int] = 100
+REPO_RELEASES_MAX_PAGES: Final[int] = 10
+REPO_RELEASES_MAX_ITEMS: Final[int] = REPO_RELEASES_PAGE_SIZE * REPO_RELEASES_MAX_PAGES
+
 
 # ── Remote images ────────────────────────────────────────────
 

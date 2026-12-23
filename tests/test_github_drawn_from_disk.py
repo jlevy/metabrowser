@@ -373,6 +373,7 @@ def _build(root: Path, origin: Origin) -> Built:
             {"sample_oids": [origin["topic"]], "logins": ["maintainer"]},
         )
         _post(root, f"{ROUTES}/activity-refresh", {})
+        _post(root, f"{ROUTES}/releases-refresh", {})
         envelope = run_metab(["api", f"{ROUTES}/pull?number=7", "-C", CANONICAL]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
@@ -617,6 +618,13 @@ def _release_markdown(_built: Built, result: Invocation) -> None:
     assert rendered["truncated"] is False
 
 
+def _releases(_built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] in {"current", "stale"} and env["backing"] == "releases"
+    assert env["complete"] is True and env["total_count"] == 2 and env["generation"]
+    assert [row["tag_name"] for row in env["rows"]] == ["v1.2.0", "v1.1.0"]
+
+
 def _markdown(built: Built, result: Invocation) -> None:
     rendered = answer(result)
     assert (rendered["record_revision"], rendered["part"]) == (built.revision, "body")
@@ -755,6 +763,13 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
         _release_markdown,
     ),
     Drawn(
+        "Paginated repository releases",
+        "Activity tab",
+        "releases",
+        _fixed(""),
+        _releases,
+    ),
+    Drawn(
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
     Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
@@ -844,6 +859,7 @@ JOBS: Final[dict[str, str]] = {
     "repo-metadata-refresh": "starts the repository metadata snapshot's read",
     "contributors-refresh": "starts the batched contributor identity and profile refresh job",
     "activity-refresh": "starts the conditional-ETag repository activity and events refresh job",
+    "releases-refresh": "starts the conditional-ETag paginated repository releases refresh job",
     "pulls-prefetch": "reports or replaces the background lane's queue, from memory",
     "cache-clear": "removes the plugin's files for the repository",
     "status": "runs gh auth status, the GitHub status check, which reads no repository",

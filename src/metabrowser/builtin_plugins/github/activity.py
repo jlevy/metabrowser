@@ -101,12 +101,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     REPO_METADATA_MAX_PAYLOAD_BYTES,
     ReleaseSummary,
     RepoMetadataPayload,
-    read_release_notes,
-    read_repo_metadata,
     safe_http_url,
-)
-from metabrowser.builtin_plugins.github.repo_metadata import (
-    last_refresh as repo_metadata_last_refresh,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
@@ -2175,24 +2170,15 @@ def start_refresh(
 # ── Offline Release Notes Inert Markdown ──────────────────────────────────────
 
 
-def _find_release(payload: RepoMetadataPayload, release_id: str) -> ReleaseSummary | None:
-    for rel in payload.releases:
-        if rel.id == release_id:
-            return rel
-    latest = payload.repository.standing.latest_release
-    if latest is not None and latest.id == release_id:
-        return latest
-    return None
-
-
 async def render_release_markdown(
     repository: ListedRepository | None,
     release_id: str,
 ) -> tuple[int, dict[str, Any], str | None]:
     """Render one cached release's Markdown notes offline as inert HTML.
 
-    Reads strictly from ``repo_metadata`` and Tier 2 ``ProviderBlobStore`` with zero disk
-    writes and never invokes ``gh``. Returns ``(status_code, payload, scoped_etag)``.
+    Reads strictly from ``repo_releases``, ``repo_metadata``, and Tier 2
+    ``ProviderBlobStore`` with zero disk writes and never invokes ``gh``.
+    Returns ``(status_code, payload, scoped_etag)``.
     """
     if repository is None:
         return (
@@ -2201,33 +2187,9 @@ async def render_release_markdown(
             None,
         )
 
-    def _load() -> tuple[ReleaseSummary, str, str, bool] | None:
-        record = read_repo_metadata(repository.home, repository.slug, repository.source)
-        stamp = repo_metadata_last_refresh(repository.home, repository.source, record)
-        reader_mismatch = (
-            record is not None
-            and stamp is not None
-            and stamp.reader is not None
-            and stamp.reader != record.reader
-        )
-        if record is None or record.payload is None or reader_mismatch:
-            return None
-        release = _find_release(record.payload, release_id)
-        if release is None:
-            return None
-        if release.notes_blob_key is not None:
-            blob = read_release_notes(
-                repository.home,
-                repository.slug,
-                release.notes_blob_key,
-                reader=record.reader,
-            )
-            if blob is not None:
-                return release, record.revision, blob.description, bool(blob.truncated)
-            return release, record.revision, release.notes_excerpt or "", True
-        return release, record.revision, release.notes_excerpt or "", False
+    from metabrowser.builtin_plugins.github.releases import find_cached_release
 
-    loaded = await asyncio.to_thread(_load)
+    loaded = await asyncio.to_thread(find_cached_release, repository, release_id)
     if loaded is None:
         return (
             404,

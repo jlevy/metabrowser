@@ -120,7 +120,8 @@ REPO_METADATA_MAX_RELEASE_NOTES_BYTES: Final = 256 * 1024
 # Shared write/read byte cap on one serialized ``ReleaseNotesBlob`` JSON file (description
 # budget plus 4 KiB JSON wrapper headroom for ``schema_version``, ``release_id``, ``tag_name``,
 # and ``truncated``).
-_RELEASE_NOTES_BLOB_MAX_BYTES: Final = REPO_METADATA_MAX_RELEASE_NOTES_BYTES + 4096
+RELEASE_NOTES_BLOB_MAX_BYTES: Final = REPO_METADATA_MAX_RELEASE_NOTES_BYTES + 4096
+_RELEASE_NOTES_BLOB_MAX_BYTES: Final = RELEASE_NOTES_BLOB_MAX_BYTES
 # Hard cap on the serialized ``repo_metadata.payload_json`` column (leaves headroom under
 # ``pull_catalog._CATALOG_VALUE_MAX_BYTES = 160 * 1024``).
 REPO_METADATA_MAX_PAYLOAD_BYTES: Final = 128 * 1024
@@ -133,6 +134,8 @@ _MAX_LICENSE_SPDX_BYTES: Final = 128
 _COMMIT_MAX_ATTEMPTS: Final = 4
 
 RELEASE_NOTES_BLOB_KIND: Final = "release-notes"
+RELEASE_NOTES_OWNER_METADATA: Final = "repo_metadata"
+RELEASE_NOTES_OWNER_RELEASES: Final = "repo_releases"
 REPO_METADATA_SCHEMA_VERSION: Final = 1
 
 _COMMIT_SHA_RE: Final = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
@@ -439,6 +442,24 @@ def release_notes_entity_key(reader: str, blob_key: str) -> str:
     if not reader or not _SAFE_BLOB_KEY_RE.fullmatch(blob_key):
         raise ValueError("invalid reader or release-notes blob key")
     return f"{reader}:{blob_key}"
+
+
+def release_notes_owners(meta_json: str) -> set[str]:
+    """Decode owner tags from ``blob_meta.meta_json`` (legacy ``{}`` defaults to ``repo_metadata``)."""
+    try:
+        raw = json.loads(meta_json)
+    except ValueError:
+        return {RELEASE_NOTES_OWNER_METADATA}
+    if isinstance(raw, dict):
+        owners = raw.get("owners")
+        if isinstance(owners, list) and all(isinstance(item, str) and item for item in owners):
+            return set(owners)
+    return {RELEASE_NOTES_OWNER_METADATA}
+
+
+def encode_release_notes_owners(owners: set[str]) -> str:
+    """Encode sorted owner tags into ``blob_meta.meta_json``."""
+    return json.dumps({"owners": sorted(owners)}, separators=(",", ":"))
 
 
 def _parse_actor(raw: object) -> Actor | None:
@@ -1006,6 +1027,11 @@ def publish_repo_metadata(
                         if prior_meta is not None and prior_meta.blob_sha256 != staged.blob_sha256
                         else None
                     )
+                    owners = (
+                        release_notes_owners(prior_meta.meta_json) | {RELEASE_NOTES_OWNER_METADATA}
+                        if prior_meta is not None
+                        else {RELEASE_NOTES_OWNER_METADATA}
+                    )
                     new_meta = BlobMeta(
                         kind=RELEASE_NOTES_BLOB_KIND,
                         entity_key=scoped_key,
@@ -1014,16 +1040,33 @@ def publish_repo_metadata(
                         byte_size=staged.byte_size,
                         reader=reader,
                         observed_at=stamp.at,
+                        meta_json=encode_release_notes_owners(owners),
                     )
                     replaced_sha = upsert_blob_meta(db, new_meta)
                     if replaced_sha is not None:
                         replaced.append((replaced_sha, old_mtime))
                 stale_rows = db.execute(
-                    "SELECT entity_key, blob_sha256 FROM blob_meta WHERE kind = ? AND reader = ?",
+                    "SELECT entity_key, blob_sha256, meta_json "
+                    "FROM blob_meta WHERE kind = ? AND reader = ?",
                     (RELEASE_NOTES_BLOB_KIND, reader),
                 ).fetchall()
-                for stale_key, stale_sha in stale_rows:
+                for stale_key, stale_sha, stale_meta_json in stale_rows:
                     if not isinstance(stale_key, str) or stale_key in active_keys:
+                        continue
+                    remaining_owners = (
+                        release_notes_owners(stale_meta_json)
+                        if isinstance(stale_meta_json, str)
+                        else {RELEASE_NOTES_OWNER_METADATA}
+                    ) - {RELEASE_NOTES_OWNER_METADATA}
+                    if remaining_owners:
+                        db.execute(
+                            "UPDATE blob_meta SET meta_json = ? WHERE kind = ? AND entity_key = ?",
+                            (
+                                encode_release_notes_owners(remaining_owners),
+                                RELEASE_NOTES_BLOB_KIND,
+                                stale_key,
+                            ),
+                        )
                         continue
                     db.execute(
                         "DELETE FROM blob_meta WHERE kind = ? AND entity_key = ?",
@@ -1289,6 +1332,9 @@ def start_refresh(
 
 __all__ = [
     "RELEASE_NOTES_BLOB_KIND",
+    "RELEASE_NOTES_BLOB_MAX_BYTES",
+    "RELEASE_NOTES_OWNER_METADATA",
+    "RELEASE_NOTES_OWNER_RELEASES",
     "REPO_METADATA_EXCERPT_BYTES",
     "REPO_METADATA_FRESH_FOR_S",
     "REPO_METADATA_INLINE_RELEASE_NOTES_BYTES",
@@ -1310,6 +1356,7 @@ __all__ = [
     "RepositoryParent",
     "RepositoryStanding",
     "compute_content_revision",
+    "encode_release_notes_owners",
     "envelope_etag",
     "forget",
     "last_refresh",
@@ -1321,6 +1368,7 @@ __all__ = [
     "refresh_repo_metadata",
     "refresh_wanted",
     "release_notes_entity_key",
+    "release_notes_owners",
     "remaining_freshness",
     "repo_metadata_envelope",
     "repo_metadata_job_key",
