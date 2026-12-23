@@ -37,7 +37,7 @@ flowchart LR
 
     subgraph StateRoot["2. State Root (Diagnostic Logs)"]
         ST["~/.local/state/metabrowser/\n(METABROWSER_STATE_DIR)"]
-        EVL["logs/*.jsonl\n(structured span event logs)"]
+        EVL["events/*.jsonl\n(structured span event logs)"]
         ST --> EVL
     end
 
@@ -66,7 +66,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- |
 | Operator configuration | `~/.config/metabrowser/config.yml` | Yes | No | User edits or `metab --settings` | Read-only through bounded `config_file.py`; never creates or repairs |
 | Recent targets | `~/.config/metabrowser/recent-targets.yml` | Yes (history) | No (clearing resets menu) | Recorded on interactive opens | One atomic write on interactive opens (`serve_records`) |
-| Structured event log | `~/.local/state/metabrowser/logs/` | No | Disposable | Runtime spans | When event logging is enabled |
+| Structured event log | `~/.local/state/metabrowser/events/` | No | Disposable | Runtime spans | When event logging is enabled |
 | Repository cache records and mirrors | `~/.cache/metabrowser/{sources,repos}/` | No | Yes | Git remote (`origin`) | Never (`test_local_browsing_in_process_never_calls_the_application_cache`) |
 | GitHub SQLite WAL catalog | `sources/<slug>/pulls/catalog.sqlite3` | No | Yes (network) | GitHub GraphQL and REST via `gh` | Never (GitHub checkouts and mirrors only) |
 | GitHub Tier 2 blobs | `sources/<slug>/pulls/blobs/<h[:2]>/<h>.json` | No | Yes (network) | GitHub REST and GraphQL via `gh` | Never |
@@ -92,22 +92,22 @@ can read or redirect private repository content (see
 ```text
 ~/.config/metabrowser/
 ├── config.yml                                   SoftSchema permissive YAML
-├── recent-targets.yml                           PyYAML BaseLoader (format mf1)
+├── recent-targets.yml                           PyYAML BaseLoader (FORMAT in recent_targets.py: mf01)
 └── recent-targets.lock                          BSD flock for concurrent writers
 
 ~/.local/state/metabrowser/
-└── logs/
-    └── events-<pid>-<seq>.jsonl                 O_APPEND NDJSON spans, rolled and pruned
+└── events/                                      EVENTS_DIRECTORY in event_log.py
+    └── events-<UTC start>-p<pid>-<segment>.jsonl  O_APPEND NDJSON spans, rolled and pruned
 
 ~/.cache/metabrowser/                            (layout format f04)
 ├── CACHEDIR.TAG                                 Backup-exclusion marker
 ├── layout.yml                                   SoftSchema enforced YAML (CacheLayout/v1)
-├── use.lock                                     Shared/exclusive cache-use lease (flock)
 ├── locks/                                       Stable lock files (never renamed)
+│   ├── use.lock                                 Shared/exclusive cache-use lease (flock, CACHE_USE_LOCK_PATH)
 │   ├── home.lock                                Rank 1: layout migration and global enum
 │   ├── sources/<slug>.lock                      Rank 2: source-alias lock
 │   ├── sources/<digest>.acquire.lock            Side lock: cold-miss acquisition
-│   ├── stores/<store-key>.lock                  Rank 3: store record lock
+│   ├── stores/<store-key>.lock                  Rank 3: repository-store lock
 │   ├── stores/<store-key>.fetch.lock            Side lock: inherited by git fetch children
 │   ├── staging/<entry>.lock                     Side lock: staging liveness
 │   └── providers/                               Provider locks
@@ -134,7 +134,9 @@ can read or redirect private repository content (see
 │   ├── store.yml                                SoftSchema enforced YAML (RepositoryStore/v1)
 │   ├── state.yml                                SoftSchema enforced YAML (RepositoryStoreState/v1)
 │   ├── change-sizes/<oid[0:2]>.json             Sharded JSON bank of measured commit sizes
-│   ├── github-pull-manifests/pull-<n>.json      Prepared File Diff Format manifests
+│   ├── github-pull-manifests/
+│   │   ├── pull-<n>.json                        Prepared File Diff Format PR manifests
+│   │   └── stack-<n>.json                       Prepared File Diff Format stack manifests
 │   └── github-pull-manifest-<slot>.epoch        Direct-mapped corruption-invalidation epochs
 └── plugins/                                     Plugin-private caches (never enumerated by core)
     ├── softschema/<sha256>.sqlite               Single-row WAL SQLite collection cache
@@ -146,13 +148,13 @@ can read or redirect private repository content (see
 
 | Format | Files | Validation and Bounds | Rationale |
 | --- | --- | --- | --- |
-| SoftSchema enforced YAML | `layout.yml`, `source.yml`, `store.yml`, `store-alias.yml`, `state.yml` | Draft 2020-12 schemas and Pydantic models (`cache/contracts.py`, `MAX_RECORD_BYTES`, checked by `devtools/check_artifact_contracts.py`) | Small structural records stay human-readable while refusing drift; caller selects the contract by path so cached data cannot pick its own schema. |
+| SoftSchema enforced YAML | `layout.yml`, `source.yml`, `store.yml`, `store-alias.yml`, `state.yml` | Draft 2020-12 schemas and Pydantic models (`cache/contracts.py`, bounded by `MAX_RECORD_BYTES` in `cache/atomic.py`, checked by `devtools/check_artifact_contracts.py`) | Small structural records stay human-readable while refusing drift; caller selects the contract by path so cached data cannot pick its own schema. |
 | SoftSchema permissive YAML | `config.yml` | Portable-YAML fast reader in `config_file.py` bounded by `CONFIG_MAX_BYTES`, falling back to SoftSchema | User-editable, preserves comments and unknown future keys, and keeps folder opens independent of the cache package. |
 | Plain PyYAML (`BaseLoader`) | `recent-targets.yml` | String-only validation in `recent_targets.py` | Avoids importing SoftSchema or the cache package during local folder startup while keeping the file readable. |
-| SQLite WAL | `catalog.sqlite3`, `plugins/softschema/<hash>.sqlite` | Opened exclusively through `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`); `catalog.sqlite3` adds exact `sqlite_master` admission pinned by `tests/test_github_pull_list.py` | Sub-millisecond indexed range, author, branch, and FTS5 queries across large pull-request histories, multi-process concurrency without `flock`, and zero-side-effect read-only `GET`. |
-| Content-addressed sharded JSON | `pulls/blobs/<h[:2]>/<h>.json` | Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) with SHA-256 verification and Pydantic decoding on read | Keeps large detail payloads (`PullRecord`, `PullFiles`, `PullChecks`, `PullTimeline`, `repo_stacks`, `repo_labels`, oversized release notes) out of SQLite B-tree pages so hot list and search queries stay compact in page cache. |
+| SQLite WAL | `catalog.sqlite3`, `plugins/softschema/<hash>.sqlite` | Opened exclusively through `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`); `catalog.sqlite3` adds exact `sqlite_schema` admission pinned by `tests/test_github_pull_list.py` | Sub-millisecond indexed range, author, branch, and FTS5 queries across large pull-request histories, multi-process concurrency without `flock`, and zero-side-effect read-only `GET`. |
+| Content-addressed sharded JSON | `pulls/blobs/<h[:2]>/<h>.json` | Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) with SHA-256 verification and Pydantic decoding on read | Keeps large detail payloads (`pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, and `release-notes`) out of SQLite B-tree pages so hot list and search queries stay compact in page cache. |
 | Direct atomic JSON and PNG | `change-sizes/`, `github-pull-manifests/`, `agents/`, `pdf/previews/` | Self-validating key and byte bounds (`MAX_BANK_FILE_BYTES` in `git/change_size.py`, `MAX_ENTRY_BYTES` in `builtin_plugins/agents/store.py`, `AREA_MAX_BYTES` and `AREA_MAX_ENTRIES` in `builtin_plugins/pdf/preview_store.py`) | Independent derived caches keyed by immutable content or commit hashes; an unreadable or older-format file is simply a cache miss. |
-| Append-only NDJSON | `logs/events-*.jsonl` | Schema version in `event_log.py`, bounded by `MAX_FILE_BYTES`, `MAX_TOTAL_BYTES`, and `MAX_LINE_BYTES` | Low-overhead `O_APPEND` writes across concurrent servers with shared rolling directory bounds. |
+| Append-only NDJSON | `events/events-*.jsonl` | Schema version in `event_log.py`, bounded by `MAX_FILE_BYTES`, `MAX_TOTAL_BYTES`, and `MAX_LINE_BYTES` | Low-overhead `O_APPEND` writes across concurrent servers with shared rolling directory bounds. |
 
 ## Entity Relationships and SQLite Schemas
 
@@ -168,11 +170,11 @@ erDiagram
     SOURCE_DIR ||--o| STORE_ALIAS : "store-alias.yml (optional for checkouts)"
     STORE_ALIAS }o--|| REPO_STORE : "references store_key"
     REPO_STORE ||--|| BARE_GIT : "repository.git/"
-    REPO_STORE ||--o{ CHANGE_SIZE_BANK : "change-sizes/<xx>.json"
-    REPO_STORE ||--o{ PULL_MANIFEST : "github-pull-manifests/pull-<n>.json"
+    REPO_STORE ||--o{ CHANGE_SIZE_BANK : "change-sizes/&lt;xx&gt;.json"
+    REPO_STORE ||--o{ PULL_MANIFEST : "github-pull-manifests/{pull,stack}-&lt;n&gt;.json"
 
     SOURCE_DIR ||--o| CATALOG_DB : "pulls/catalog.sqlite3 (WAL)"
-    CATALOG_DB ||--|| CHECKPOINT : "singleton (id=1)"
+    CATALOG_DB ||--o| CHECKPOINT : "at most 1 row (id=1)"
     CATALOG_DB ||--o{ PULLS : "number PK"
     PULLS ||--|| PULLS_FTS : "external-content FTS5 (rowid=number)"
     CATALOG_DB ||--o{ PULL_STATUS : "number PK (decoupled)"
@@ -182,14 +184,15 @@ erDiagram
     CATALOG_DB ||--o{ COMMIT_ATTRIBUTIONS : "(reader, oid) PK"
     CATALOG_DB ||--o{ CONTRIBUTOR_PROFILES : "(reader, login) PK"
     CATALOG_DB ||--o{ BLOB_META : "(kind, entity_key) PK"
-    BLOB_META }o--|| BLOB_FILE : "blob_sha256 -> blobs/<h[:2]>/<h>.json"
+    BLOB_META }o--|| BLOB_FILE : "blob_sha256 -> blobs/&lt;h[:2]&gt;/&lt;h&gt;.json"
 ```
 
 ### GitHub Provider Database (`catalog.sqlite3`)
 
-The exact DDL tuples live in `src/metabrowser/builtin_plugins/github/pull_catalog.py`
-(`CATALOG_SCHEMA`) and `src/metabrowser/cache/provider_blobs.py` (`BLOB_META_SCHEMA`),
-pinned by `tests/test_github_pull_list.py`:
+The exact DDL tuples live in `_SCHEMA` (and `_EXPECTED_SCHEMAS`, versioned by
+`CATALOG_SCHEMA` as `PRAGMA user_version`) in
+`src/metabrowser/builtin_plugins/github/pull_catalog.py` and `BLOB_META_SCHEMA` in
+`src/metabrowser/cache/provider_blobs.py`, pinned by `tests/test_github_pull_list.py`:
 
 | Table | Primary Key | Secondary Indexes | Moves `checkpoint.revision` | Role |
 | --- | --- | --- | --- | --- |
@@ -218,16 +221,17 @@ SQLite, indexed by `(kind, entity_key)` in `blob_meta`:
 | `pull_timeline` | `<pr_number>` | Conversation timeline events | `pull_timeline.py` |
 | `repo_stacks` | `stacks` | Detected pull-request stack graph | `pull_stacks.py` |
 | `repo_labels` | `labels` | Repository label catalog and colors | `pull_labels.py` |
-| `release_notes` | `<release_id>` | Oversized release notes spilled from `repo_metadata` | `repo_metadata.py` |
+| `release-notes` | `<reader>:release-<safe_id>` | Oversized release notes spilled from `repo_metadata` (`RELEASE_NOTES_BLOB_KIND`) | `repo_metadata.py` |
 
 ### SoftSchema Collection Database
 
 `builtin_plugins/softschema/indexer.py` owns Metabrowser’s only other SQLite database,
 `plugins/softschema/<sha256>.sqlite`, opened through `LOCAL_SQLITE_POOL` with one table
 (`snapshot(id INTEGER PRIMARY KEY, contents TEXT, generation TEXT)` holding a single row
-bounded by `_SNAPSHOT_VALUE_MAX_BYTES`). Because the format version (`_FORMAT`) and
-package version are hashed into the filename, schema changes never need migrations: a
-new version starts a fresh file and rescans local files on disk.
+bounded by `_SNAPSHOT_VALUE_MAX_BYTES`). Because `_FORMAT`, `version("softschema")`,
+`served_root`, and `root` are hashed into the filename, schema changes never need
+migrations: a new format or library version starts a fresh file and rescans local files
+on disk.
 
 ## End-to-End Data Flows
 
@@ -242,7 +246,7 @@ joins a single-flight background job behind `RefreshCoordinator`, `gh_budget.py`
 ```mermaid
 sequenceDiagram
     participant UI as Browser (mb.objects projection)
-    participant API as FastAPI Server
+    participant API as Starlette Server
     participant RAM as Warm RAM Overlay
     participant DB as catalog.sqlite3 (WAL)
     participant BLOB as blobs/<h[:2]>/<h>.json
@@ -250,7 +254,7 @@ sequenceDiagram
     participant GH as GitHub API (gh subprocess)
 
     UI->>API: GET /api/plugin/github/... (If-None-Match)
-    API->>RAM: Check (home_dev, home_ino, slug, epoch, rev)
+    API->>RAM: Check (home_dev, home_ino, slug, cache_use_epoch, epoch, rev, query_tag)
     alt Warm RAM hit and ETag matches
         API-->>UI: 304 Not Modified
     else Offline cache read (4-case RO WAL matrix)
@@ -265,7 +269,7 @@ sequenceDiagram
         UI->>API: POST /api/plugin/github/...-refresh (same-origin)
         API->>JOB: Start or join single-flight job
         API-->>UI: 202 Accepted
-        JOB->>GH: gh api / gh graphql (If-None-Match, budgeted lane)
+        JOB->>GH: gh api (If-None-Match) / gh api graphql (budgeted lane)
         alt 304 Not Modified
             GH-->>JOB: 304 (0 rate-limit points)
             JOB->>DB: BEGIN IMMEDIATE -> update stamp only (revision unchanged)
@@ -304,12 +308,12 @@ flowchart TD
 
 When opening a repository from a remote URL, acquisition stages into `staging/<entry>/`
 without holding any hierarchy lock during network I/O (`require_no_hierarchy_locks`),
-then holds `source_alias_lock` followed by `store_lock` across the no-replace publish
-into `repos/<store-key>/` and the write of `sources/<slug>/store-alias.yml` (the single
-visibility commit, verified by `tests/test_cache_publish.py`). Subsequent fetches hold
-`locks/stores/<store-key>.fetch.lock`, whose descriptor is inherited by `git fetch`
+then holds `source_alias_lock` followed by `repository_store_lock` across the no-replace
+publish into `repos/<store-key>/` and the write of `sources/<slug>/store-alias.yml` (the
+single visibility commit, verified by `tests/test_cache_publish.py`). Subsequent fetches
+hold `locks/stores/<store-key>.fetch.lock`, whose descriptor is inherited by `git fetch`
 children; `gc.auto=0` keeps previously observed commits readable under the shared
-`use.lock` lease.
+`locks/use.lock` lease.
 
 ## Concurrency and Locking Architecture
 
@@ -323,9 +327,9 @@ never contends with SQLite provider reads or writes
 flowchart TB
     subgraph CoreLocks["Layer 1: Core Git Stores and Layout (Kernel BSD flock)"]
         direction LR
-        R1["Rank 1: home.lock\n(layout migration)"] --> R2["Rank 2: source_alias_lock\n(attach store to source)"] --> R3["Rank 3: store_lock\n(store metadata)"]
+        R1["Rank 1: home.lock\n(layout migration)"] --> R2["Rank 2: source_alias_lock\n(attach store to source)"] --> R3["Rank 3: repository_store_lock\n(store metadata)"]
         SL["Non-blocking side locks:\nacquire.lock, staging.lock, fetch.lock"]
-        UL["Cache-use lease: use.lock\n(shared while serving, exclusive during cleanup)"]
+        UL["Cache-use lease: locks/use.lock\n(shared while serving, exclusive during cleanup)"]
     end
 
     subgraph SqlitePool["Layer 2: Local SQLite WAL and Model 3 Blobs (Zero flock)"]
@@ -353,9 +357,10 @@ Key concurrency invariants from first principles:
   `DirLock` strictly for coarse maintenance (`VACUUM`, catalog replacement,
   `clear_pulls`, and passive checkpoints on SQLite builds below
   `AUTOCHECKPOINT_MIN_LIBRARY`, which avoid the older concurrent WAL-reset race).
-- **Free-threaded Python safety:** Pooled connections set `_CACHED_STATEMENTS = 0` so
-  cross-thread closing cannot defer statement finalization and leave zombie descriptors
-  or uncheckpointed WAL files on Python `3.14t`.
+- **Free-threaded Python safety:** Pooled connections disable CPython’s per-connection
+  statement cache via `_CACHED_STATEMENTS` in `cache/local_sqlite.py` so cross-thread
+  closing cannot defer statement finalization and leave zombie descriptors or
+  uncheckpointed WAL files on Python `3.14t`.
 - **Warm RAM overlay and post-backfill `VACUUM`:** Hot catalog reads (`catalog_window`,
   `catalog_heads`, `catalog_search`) check a bounded per-process `(epoch, revision)` RAM
   overlay (`_WARM_OVERLAY_MAX_ENTRIES`, `_WARM_OVERLAY_MAX_ROWS` in `pull_catalog.py`),
@@ -367,7 +372,7 @@ Key concurrency invariants from first principles:
 | Tier | Immutability Class | Examples | Invalidator | Schema Evolution Contract |
 | --- | --- | --- | --- | --- |
 | Tier A | Inherently immutable | Git objects and commits, `commit_attributions(oid)`, content-addressed `blobs/<sha256>.json`, content-keyed inert Markdown renders, PDF previews, `change-sizes` entries | Content hash or commit OID | Never refetched once stored; a format change uses a new key or misses cleanly without migration. |
-| Tier B | Ref-derived or file-derived | `PulseIndexService`, `FileAgesService`, `pull_manifest`, `softschema` collection snapshot | `(location.identity, ref_state)` or file `(path, size, mtime_ns)` | Recomputed incrementally (fast-forward `old_tip..new_tip`) or on a filename-hashed format bump (`softschema-collection-v2`). |
+| Tier B | Ref-derived or file-derived | `PulseIndexService`, `FileAgesService`, `pull_manifest`, `softschema` collection snapshot | `(location.identity, ref_state)` or file `(path, size, mtime_ns)` | Recomputed incrementally (fast-forward `old_tip..new_tip`) or on a filename-hashed `_FORMAT` bump (`builtin_plugins/softschema/indexer.py`). |
 | Tier C | Mutable remote snapshots | `pulls`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | SQLite relational tables migrate in place across released `CATALOG_SCHEMA` versions to preserve expensive backfills; future versions fail closed (`NewerCatalogError`) so mixed builds never thrash each other; Tier 2 blobs carry their own schema version and refetch on mismatch. |
 | Tier D | Ephemeral operational state | `pull_ops`, `repo_ops`, `gh_budget` rate holds, `RefreshCoordinator` tasks | Monotonic `observed_at` and `reader` | Decoupled from `checkpoint.revision` so probes and failures never churn list ETags or scroll state. |
 
