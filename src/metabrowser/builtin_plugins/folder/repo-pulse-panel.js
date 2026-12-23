@@ -521,7 +521,7 @@ export function describeRepoPulse(
 
   const hasMetaError = Boolean(options.metadataError);
   const pinStale = options.pinStale === true;
-  if (isGithub && meta && meta.refreshing !== true) {
+  if (isGithub && meta && meta.refreshing !== true && !pinStale) {
     const sdk = refreshOutcomeSdk();
     const lastPolicy = sdk.refreshOutcomePolicy(lastOutcome);
     const reasonPolicy = sdk.refreshOutcomePolicy(metaReason);
@@ -529,11 +529,16 @@ export function describeRepoPulse(
     const policy = lastPolicy ?? reasonPolicy;
     const isCacheFailure =
       outcome === "newer_cache" || outcome === "unknown_cache" || outcome === "cache_unwritable";
+    const lastRefresh =
+      meta.last_refresh && typeof meta.last_refresh === "object"
+        ? /** @type {{reset_at?: unknown}} */ (meta.last_refresh)
+        : null;
+    const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
     if (policy?.noticeVisible && (!standing || isCacheFailure)) {
       showNotice = true;
       noticeText =
         outcome === "rate_limited"
-          ? sdk.rateLimitText(null)
+          ? sdk.rateLimitText(resetAt)
           : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
       actionLabel = policy.action === "retry" ? "Retry" : null;
       severity = policy.severity;

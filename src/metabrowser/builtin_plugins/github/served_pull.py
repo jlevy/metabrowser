@@ -1300,9 +1300,13 @@ class ServedPull:
                     self.checks_due = self.status_missing = False
                     self.outcome_on_disk = True
                 except pulls.PullDataError as exc:
+                    from metabrowser.builtin_plugins.github.gh_lists import (
+                        refresh_outcome_for_error,
+                    )
+
                     self.outcome_on_disk = False
                     self.last = PullRefreshOutcome(
-                        outcome=exc.state,
+                        outcome=refresh_outcome_for_error(exc),
                         message=str(exc),
                         reset_at=exc.reset_at,
                         at=_stamp(pulls.utc_now()),

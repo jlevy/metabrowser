@@ -762,8 +762,10 @@ def _decode_row(row: tuple[object, ...] | None, *, source: str) -> RepoMetadataR
         or not isinstance(observed_at, str)
     ):
         return None
+    from metabrowser.builtin_plugins.github.pull_record import parse_refresh_stamp_json
+
     try:
-        stamp = PullRefreshStamp.model_validate_json(stamp_json)
+        stamp = parse_refresh_stamp_json(stamp_json)
     except ValueError:
         return None
     payload: RepoMetadataPayload | None = None

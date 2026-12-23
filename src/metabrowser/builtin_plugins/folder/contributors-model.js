@@ -590,7 +590,7 @@ export function isGitHubEnrichmentHeld(ghSnapshot) {
   }
   const sdk = refreshOutcomeSdk();
   const reason = typeof rec.reason === "string" ? rec.reason : "";
-  if (sdk.isKnownRefreshFailure(reason)) {
+  if (sdk.refreshOutcomePolicy(reason)?.autoPause === true) {
     return true;
   }
   const last =
@@ -598,7 +598,7 @@ export function isGitHubEnrichmentHeld(ghSnapshot) {
       ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
       : null;
   const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  return sdk.isKnownRefreshFailure(outcome);
+  return sdk.refreshOutcomePolicy(outcome)?.autoPause === true;
 }
 
 /**
@@ -1312,13 +1312,18 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       failureKind === "newer_cache" ||
       failureKind === "unknown_cache" ||
       failureKind === "cache_unwritable";
+    const lastRefresh =
+      gh?.last_refresh && typeof gh.last_refresh === "object"
+        ? /** @type {{reset_at?: unknown}} */ (gh.last_refresh)
+        : null;
+    const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
     if (policy?.noticeVisible && (!ghHasData || isCacheFailure)) {
       githubNotice = Object.freeze({
         show: true,
         severity: policy.severity,
         message:
           failureKind === "rate_limited"
-            ? sdk.rateLimitText(null)
+            ? sdk.rateLimitText(resetAt)
             : sdk.refreshFailureText(
                 failureKind,
                 {},

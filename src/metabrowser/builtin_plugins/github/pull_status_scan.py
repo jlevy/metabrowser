@@ -491,8 +491,10 @@ def _stamp(
         walked_numbers = () if previous is None else previous.walked_numbers
         kept_bases = {} if previous is None else dict(previous.bases)
     settle = whole and bool(progress.settle)
+    from metabrowser.builtin_plugins.github.gh_lists import refresh_outcome_for_error
+
     return ScanStamp(
-        outcome="succeeded" if failure is None else failure.state,
+        outcome="succeeded" if failure is None else refresh_outcome_for_error(failure),
         message=None if failure is None else str(failure)[:MAX_REFRESH_MESSAGE_CHARS],
         reset_at=None if failure is None else failure.reset_at,
         at=ended,

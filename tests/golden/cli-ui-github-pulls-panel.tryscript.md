@@ -825,13 +825,13 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "account_changed": {
       "status": "stale",
       "connection": {
-        "text": "Your GitHub CLI account changed. Retry to load with the signed-in account. Showing the pull requests last loaded.",
+        "text": "Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
         "state": "paused",
         "canRefresh": true
       },
       "operation": {
         "state": "degraded",
-        "text": "Your GitHub CLI account changed. Retry to load with the signed-in account. Showing the pull requests last loaded.",
+        "text": "Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
         "busy": false,
         "action": {
           "label": "Retry",

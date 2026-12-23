@@ -895,6 +895,30 @@ class PullRefreshStamp(_Model):
         return value
 
 
+def normalize_persisted_stamp_outcome(data: object) -> object:
+    """Normalize an unrecognized persisted ``outcome`` string on disk to ``"gh_failed"``.
+
+    Direct :class:`PullRefreshStamp` construction stays strict for writes; on-disk
+    readers pass decoded dicts through this helper so a legacy stamp (such as
+    ``"failed"``) or a future release's outcome code never discards an entire cached
+    payload or drops an active rate-limit hold.
+    """
+
+    if isinstance(data, dict):
+        outcome = data.get("outcome")
+        if isinstance(outcome, str) and outcome not in REFRESH_OUTCOMES:
+            return {**data, "outcome": "gh_failed"}
+    return data
+
+
+def parse_refresh_stamp_json(body: str | bytes) -> PullRefreshStamp:
+    """Decode a persisted :class:`PullRefreshStamp` JSON payload tolerating unknown outcomes."""
+
+    import json
+
+    return PullRefreshStamp.model_validate(normalize_persisted_stamp_outcome(json.loads(body)))
+
+
 def note_refresh_outcome(stamp: PullRefreshStamp) -> None:
     """Make a failure *stamp* records the failure of the job that keeps it, in the event
     log (:mod:`metabrowser.event_log`), whether or not the stamp is written: a cache that
@@ -1052,7 +1076,7 @@ def read_pull_refresh(home: Path, slug: str, number: int) -> PullRefreshStamp | 
     if row is None or len(row.body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
         return None
     try:
-        return PullRefreshStamp.model_validate_json(row.body)
+        return parse_refresh_stamp_json(row.body)
     except ValueError:
         return None
 

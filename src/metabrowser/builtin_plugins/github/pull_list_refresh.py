@@ -700,7 +700,7 @@ async def refresh_pull_list(
             )
         )
         if outcome != exc.state:
-            raise PullDataError(outcome, message) from exc
+            raise PullDataError(outcome, message, reset_at=reset_at) from exc
         raise
     finally:
         finish_counting(measurement)

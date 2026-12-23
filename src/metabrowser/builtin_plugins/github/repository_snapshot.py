@@ -204,8 +204,12 @@ def _meta_last_refresh(meta: BlobMeta | None) -> PullRefreshStamp | None:
         return None
     if not isinstance(parsed, dict) or "last_refresh" not in parsed:
         return None
+    from metabrowser.builtin_plugins.github.pull_record import normalize_persisted_stamp_outcome
+
     try:
-        return PullRefreshStamp.model_validate(parsed["last_refresh"])
+        return PullRefreshStamp.model_validate(
+            normalize_persisted_stamp_outcome(parsed["last_refresh"])
+        )
     except ValidationError:
         return None
 

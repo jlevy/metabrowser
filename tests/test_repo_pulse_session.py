@@ -124,6 +124,7 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
         "showNotice": True,
         "severity": "error",
         "actionLabel": "Retry",
+        "noticeText": "Could not reach GitHub.",
     }
     assert step["signedOutNotice"] is False
 

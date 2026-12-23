@@ -107,8 +107,10 @@ def _clear_unwritten_for_source(home: str, slug: str) -> None:
 def _parse_stamp_body(body: str) -> PullRefreshStamp | None:
     if len(body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
         return None
+    from metabrowser.builtin_plugins.github.pull_record import parse_refresh_stamp_json
+
     try:
-        return PullRefreshStamp.model_validate_json(body)
+        return parse_refresh_stamp_json(body)
     except ValueError:
         return None
 

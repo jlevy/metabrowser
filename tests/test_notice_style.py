@@ -256,7 +256,7 @@ def test_auto_discovery_finds_core_and_nested_notice_sites() -> None:
 
 def test_plugin_views_carry_the_primitive_and_declare_a_severity() -> None:
     """A plugin drawing a notice uses the shell's box and names its severity."""
-    for source_js in sorted(PLUGINS_DIR.glob("*/*.js")):
+    for source_js in sorted(PLUGINS_DIR.rglob("*.js")):
         source = source_js.read_text()
         for cls in USE_SITE_CLASSES:
             if f'class="{cls}' in source or f' {cls}"' in source:

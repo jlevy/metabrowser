@@ -744,8 +744,9 @@ async def _keep_comparison_failure(
     at = utc_stamp(pulls.utc_now())
     message = str(error)[:1000]
     companion.outcome_on_disk = False
+    outcome = refresh_outcome_for_error(error)
     companion.last = PullRefreshOutcome(
-        outcome=error.state, message=message, reset_at=error.reset_at, at=at
+        outcome=outcome, message=message, reset_at=error.reset_at, at=at
     )
     try:
         claimed = await claim_source(repository)
@@ -756,7 +757,7 @@ async def _keep_comparison_failure(
                 claimed.slug,
                 companion.number,
                 PullRefreshStamp(
-                    outcome=refresh_outcome_for_error(error),
+                    outcome=outcome,
                     message=message,
                     reset_at=error.reset_at,
                     at=at,

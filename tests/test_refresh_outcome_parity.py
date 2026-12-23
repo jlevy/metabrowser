@@ -129,3 +129,32 @@ def test_no_duplicate_local_refresh_outcome_sets_in_shipped_js() -> None:
         "Use window.metabrowser.REFRESH_OUTCOME_POLICIES instead of local outcome sets:\n  "
         + "\n  ".join(offenders)
     )
+
+
+def test_persisted_stamp_decoder_tolerates_unknown_outcomes_while_writes_stay_strict() -> None:
+    import json
+
+    from pydantic import ValidationError
+
+    from metabrowser.builtin_plugins.github.pull_record import (
+        PullRefreshStamp,
+        parse_refresh_stamp_json,
+    )
+
+    with pytest.raises(ValidationError):
+        PullRefreshStamp(outcome="legacy_unknown", at="2026-09-17T12:00:00Z")  # type: ignore[arg-type]
+
+    decoded = parse_refresh_stamp_json(
+        json.dumps(
+            {
+                "outcome": "future_outcome",
+                "at": "2026-09-17T12:00:00Z",
+                "reset_at": "2026-09-17T13:00:00Z",
+                "message": "kept",
+            }
+        )
+    )
+    assert decoded.outcome == "gh_failed"
+    assert decoded.at == "2026-09-17T12:00:00Z"
+    assert decoded.reset_at == "2026-09-17T13:00:00Z"
+    assert decoded.message == "kept"

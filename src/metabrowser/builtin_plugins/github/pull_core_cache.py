@@ -257,8 +257,18 @@ class CachedCoreFailure(BaseModel):
 def _parse_core_failure(body: str, catalog: CatalogState) -> PullRefreshStamp | None:
     if len(body.encode("utf-8")) > MAX_PULL_RECORD_BYTES:
         return None
+    import json
+
+    from metabrowser.builtin_plugins.github.pull_record import normalize_persisted_stamp_outcome
+
     try:
-        entry = CachedCoreFailure.model_validate_json(body)
+        decoded = json.loads(body)
+        if isinstance(decoded, dict) and "failure" in decoded:
+            decoded = {
+                **decoded,
+                "failure": normalize_persisted_stamp_outcome(decoded["failure"]),
+            }
+        entry = CachedCoreFailure.model_validate(decoded)
     except ValueError:
         return None
     if (entry.source, entry.repository_id, entry.reader, entry.epoch) != _identity(catalog):

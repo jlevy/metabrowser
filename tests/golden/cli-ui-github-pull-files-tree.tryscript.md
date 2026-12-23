@@ -403,7 +403,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "account_changed",
-        "says": "Your GitHub CLI account changed. Retry to load with the signed-in account."
+        "says": "Your GitHub CLI account changed; retry to load it again."
       },
       "rate_limited": {
         "status": "stale",

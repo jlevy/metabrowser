@@ -5613,7 +5613,7 @@
       severity: "error",
     }),
     account_changed: Object.freeze({
-      text: "Your GitHub CLI account changed. Retry to load with the signed-in account.",
+      text: "Your GitHub CLI account changed; retry to load it again.",
       autoPause: false,
       action: "retry",
       noticeVisible: true,
@@ -6183,7 +6183,7 @@
           return false;
         }
         const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (isKnownRefreshFailure(reason)) {
+        if (refreshOutcomePolicy(reason)?.autoPause === true) {
           return false;
         }
         const last =
@@ -6191,7 +6191,7 @@
             ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
             : null;
         const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        if (isKnownRefreshFailure(outcome)) {
+        if (refreshOutcomePolicy(outcome)?.autoPause === true) {
           return false;
         }
         return true;
@@ -6954,7 +6954,7 @@
           return true;
         }
         const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (isKnownRefreshFailure(reason)) {
+        if (refreshOutcomePolicy(reason)?.autoPause === true) {
           return true;
         }
         const last =
@@ -6962,7 +6962,7 @@
             ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
             : null;
         const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return isKnownRefreshFailure(outcome);
+        return refreshOutcomePolicy(outcome)?.autoPause === true;
       }
 
       /**

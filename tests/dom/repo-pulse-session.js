@@ -734,6 +734,7 @@ async function main() {
         showNotice: failedMetaDesc.metadataStatus.showNotice,
         severity: failedMetaDesc.metadataStatus.severity,
         actionLabel: failedMetaDesc.metadataStatus.actionLabel,
+        noticeText: failedMetaDesc.metadataStatus.noticeText,
       },
       signedOutNotice: signedOutMetaDesc.metadataStatus.showNotice,
     });

@@ -305,42 +305,61 @@ function isRefreshStampExpr(expr, refreshBindings) {
 }
 
 /**
- * Collect identifiers bound to a `.last_refresh` object inside *tree*.
- * @param {import("typescript").SourceFile} tree
- * @returns {Set<string>}
- */
-function collectRefreshBindings(tree) {
-  /** @type {Set<string>} */
-  const bindings = new Set();
-  /** @param {import("typescript").Node} node */
-  function scan(node) {
-    if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer &&
-      isLastRefreshAccess(node.initializer)
-    ) {
-      bindings.add(node.name.text);
-    }
-    ts.forEachChild(node, scan);
-  }
-  scan(tree);
-  return bindings;
-}
-
-/**
  * @param {string} file
  * @param {object[]} records
  */
 function collect(file, records) {
   const source = readFileSync(file, "utf8");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const refreshBindings = collectRefreshBindings(tree);
+  /** @type {Array<Map<string, boolean>>} */
+  const scopes = [new Map()];
+  const activeBindings = () => {
+    /** @type {Set<string>} */
+    const set = new Set();
+    /** @type {Set<string>} */
+    const seen = new Set();
+    for (let i = scopes.length - 1; i >= 0; i -= 1) {
+      for (const [name, flag] of scopes[i]) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          if (flag) {
+            set.add(name);
+          }
+        }
+      }
+    }
+    return set;
+  };
+  const createsScope = (/** @type {import("typescript").Node} */ node) =>
+    ts.isBlock(node) ||
+    ts.isFunctionLike(node) ||
+    ts.isForStatement(node) ||
+    ts.isCatchClause(node);
   const lineOf = (/** @type {import("typescript").Node} */ node) =>
     tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
 
   /** @param {import("typescript").Node} node */
   function visit(node) {
+    const pushed = createsScope(node);
+    if (pushed) {
+      scopes.push(new Map());
+    }
+    const refreshBindings = activeBindings();
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const bound = Boolean(
+        node.initializer && isRefreshStampExpr(node.initializer, refreshBindings),
+      );
+      scopes[scopes.length - 1].set(node.name.text, bound);
+    } else if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    ) {
+      scopes[scopes.length - 1].set(
+        node.left.text,
+        isRefreshStampExpr(node.right, refreshBindings),
+      );
+    }
     if (
       ts.isPropertyAccessExpression(node) &&
       node.name.text === "message" &&
@@ -486,6 +505,9 @@ function collect(file, records) {
       }
     }
     ts.forEachChild(node, visit);
+    if (pushed) {
+      scopes.pop();
+    }
   }
 
   visit(tree);
