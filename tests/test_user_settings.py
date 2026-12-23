@@ -224,7 +224,7 @@ def test_unavailable_operator_storage_defaults_only_for_runtime(
     assert default_inventory_config().budget.max_files == INVENTORY_LIMIT.default
     with pytest.raises(ConfigStorageError, match="cannot be read"):
         read_setting(INVENTORY_LIMIT)
-    explicit = run_metab(["--settings"])
+    explicit = run_metab(["config", "show"])
     assert explicit.exit_code == 1 and "cannot be read" in explicit.stderr
     assert not configuration_directory().exists()
 
@@ -232,7 +232,7 @@ def test_unavailable_operator_storage_defaults_only_for_runtime(
     # explicit inspection still identifies the operator environment variable to fix.
     monkeypatch.setenv("METABROWSER_CONFIG_DIR", "relative/config")
     assert inventory_max_files() == INVENTORY_LIMIT.default
-    explicit = run_metab(["--settings"])
+    explicit = run_metab(["config", "show"])
     assert explicit.exit_code == 1 and "METABROWSER_CONFIG_DIR" in explicit.stderr
 
 
@@ -449,7 +449,7 @@ def test_failed_publication_preserves_previous_config(monkeypatch: pytest.Monkey
 def test_cli_mode_is_explicit_and_walk_uses_default_or_its_own_override(tmp_path: Path) -> None:
     for name in ("a.txt", "b.txt", "c.txt"):
         (tmp_path / name).write_text("entry")
-    result = run_metab(["--settings", "--set", "inventory_max_files", "2", "--json"])
+    result = run_metab(["config", "set", "inventory_max_files", "2", "--json"])
     assert result.exit_code == 0, result.stderr
     settings = json.loads(result.stdout)
     assert settings["config_file"] == str(configuration_directory() / CONFIG_RECORD)
@@ -457,22 +457,24 @@ def test_cli_mode_is_explicit_and_walk_uses_default_or_its_own_override(tmp_path
     assert settings["settings"][0]["value"] == 2
     config_path = configuration_directory() / CONFIG_RECORD
     config_path.write_text(config_path.read_text() + "  unknown_custom_key: {nested: true}\n")
-    reread = run_metab(["--settings", "--json"])
+    reread = run_metab(["config", "show", "--json"])
     assert reread.exit_code == 0, reread.stderr
-    assert json.loads(reread.stdout) == settings
+    reread_payload = json.loads(reread.stdout)
+    assert reread_payload["config_file"] == settings["config_file"]
+    assert reread_payload["settings"][0] == settings["settings"][0]
     for arguments, expected in (([], 2), (["--max-files", "3"], 3)):
-        walked = run_metab([str(tmp_path), "--walk", "--format", "json", *arguments])
+        walked = run_metab(["walk", str(tmp_path), "--json", *arguments])
         assert walked.exit_code == 0, walked.stderr
         assert sum(row["type"] == "file" for row in json.loads(walked.stdout)["tree"]) == expected
     for arguments in (
-        ["--set", "inventory_max_files", "2"],
-        [".", "--settings"],
-        ["--settings", "--walk"],
-        ["--settings", "--set", "inventory_max_files", "2", "--reset", "inventory_max_files"],
+        ["config", "set", "inventory_max_files"],
+        ["config", "show", "."],
+        ["config", "show", "--walk"],
+        ["config", "set", "inventory_max_files", "2", "--reset"],
     ):
         refused = run_metab(arguments)
         assert refused.exit_code != 0
-    reset = run_metab(["--settings", "--reset", "inventory_max_files", "--json"])
+    reset = run_metab(["config", "reset", "inventory_max_files", "--json"])
     assert reset.exit_code == 0, reset.stderr
     assert json.loads(reset.stdout)["settings"][0]["source"] == "default"
 
@@ -487,9 +489,9 @@ def test_explicit_walk_bound_does_not_read_an_invalid_global_limit(tmp_path: Pat
         path.read_text().replace("inventory_max_files: 7", "inventory_max_files: broken")
     )
     for fmt in ("text", "json", "yaml"):
-        result = run_metab([str(root), "--walk", "--max-files", "2", "--format", fmt])
+        result = run_metab(["walk", str(root), "--max-files", "2", "--format", fmt])
         assert result.exit_code == 0, result.stderr
-    assert run_metab([str(root), "--walk", "--format", "json"]).exit_code == 1
+    assert run_metab(["walk", str(root), "--json"]).exit_code == 1
 
 
 def test_bad_saved_limit_stops_local_browsing_without_a_write(tmp_path: Path) -> None:
@@ -502,12 +504,12 @@ def test_bad_saved_limit_stops_local_browsing_without_a_write(tmp_path: Path) ->
         path.read_text().replace("inventory_max_files: 7", "inventory_max_files: broken")
     )
     previous = path.read_bytes()
-    for arguments in ([str(root), "--api", "/api/index/meta"], ["--settings"]):
+    for arguments in (["api", "/api/index/meta", "-C", str(root)], ["config", "show"]):
         refused = run_metab(arguments)
         assert refused.exit_code == 1 and "inventory_max_files" in refused.stderr
     assert path.read_bytes() == previous
     update_setting("inventory_max_files", None)
-    result = run_metab([str(root), "--api", "/api/index/meta", "--format", "json"])
+    result = run_metab(["api", "/api/index/meta", "-C", str(root), "--json"])
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["max_files"] == INVENTORY_LIMIT.default
 

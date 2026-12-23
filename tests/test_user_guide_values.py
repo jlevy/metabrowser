@@ -254,26 +254,26 @@ def stated_values() -> list[Stated]:
         ),
         Stated(
             "docs/reference-cli.md",
-            "the --present refusal status",
-            r"^\| (\d+) \| `--present`: ROOT cannot be presented",
+            "the open refusal status",
+            r"^\| (\d+) \| `metab open`: TARGET cannot be presented",
             (str(PRESENT_REFUSED_EXIT_CODE),),
         ),
         Stated(
             "docs/reference-cli.md",
-            "the --present status when no app takes the target",
-            r"^\| (\d+) \| `--present`: no app takes the target",
+            "the open status when no app takes the target",
+            r"^\| (\d+) \| `metab open`: no app takes the target",
             (str(PRESENT_NO_APP_EXIT_CODE),),
         ),
         Stated(
             "docs/reference-cli.md",
-            "the --present status when LaunchServices is blocked",
-            r"^\| (\d+) \| `--present`: LaunchServices could not be asked",
+            "the open status when LaunchServices is blocked",
+            r"^\| (\d+) \| `metab open`: LaunchServices could not be asked",
             (str(PRESENT_BLOCKED_EXIT_CODE),),
         ),
         Stated(
             "docs/reference-cli.md",
-            "the variable that names the app --present looks for",
-            r"^\| `(\w+)` \| The app `--present` hands a target to",
+            "the variable that names the app open looks for",
+            r"^\| `(\w+)` \| The app `metab open` hands a target to",
             (BUNDLE_ID_ENV,),
         ),
         Stated(
@@ -512,7 +512,7 @@ def test_the_values_check_sees_what_it_must() -> None:
     assert _series(["a", "b"]) == "a and b"
 
 
-_PRESENT_SECTION = "Presenting a Target: `--present`"
+_PRESENT_SECTION = "Presenting a Target (`metab open`)"
 
 
 def test_the_present_guide_names_every_delivery_code_and_kind() -> None:

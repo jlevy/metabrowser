@@ -25,8 +25,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from click.testing import CliRunner
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from metabrowser import event_log, server
 from metabrowser.cache.atomic import write_record_atomic
@@ -40,7 +40,7 @@ from metabrowser.cache.records import (
 )
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.update import RefreshOutcome, StoreUpdate, update_store
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.git.tree_source import GitPath, GitRevisionSubject, store_batch_reader_count
 from metabrowser.home import ensure_private_directory, ensure_storage_root
 from metabrowser.mirror_refresh import (
@@ -96,6 +96,7 @@ pytestmark = [
 ]
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 _JSON = {"content-type": "application/json"}
 _STALE_AT = "2020-01-01T00:00:00Z"
@@ -487,7 +488,9 @@ def test_one_shot_api_fails_when_the_refresh_outlasts_its_wait(
     monkeypatch.setattr("metabrowser.cli.api_cli._REFRESH_DRAIN_S", 0.2)
     body = tmp_path / "refresh.json"
     body.write_text("{}\n", encoding="utf-8")
-    result = runner.invoke(_app, [origin.url, "--api", "/api/source/refresh", "--data", str(body)])
+    result = runner.invoke(
+        _cli, ["api", "/api/source/refresh", "-C", origin.url, "--data", str(body)]
+    )
     # Leaving stopped the refresh instead of waiting for it.
     assert ended == ["cancelled"]
     assert result.exit_code != 0
@@ -1153,7 +1156,7 @@ def test_only_a_server_runs_the_idle_timer(
 
     monkeypatch.setattr(MirrorSession, "run_idle_refresh", recorded)
     for route in ("/api/source/status", "/api/git/repo"):
-        result = runner.invoke(_app, [origin.url, "--api", route])
+        result = runner.invoke(_cli, ["api", route, "-C", origin.url])
         assert result.exit_code == 0, result.output
     assert timers == []
 
@@ -1593,7 +1596,7 @@ def test_a_page_left_open_across_a_restart_onto_another_pin_is_refused(
     body.write_text("{}\n", encoding="utf-8")
     assert (
         runner.invoke(
-            _app, [origin.url, "--api", "/api/source/refresh", "--data", str(body)]
+            _cli, ["api", "/api/source/refresh", "-C", origin.url, "--data", str(body)]
         ).exit_code
         == 0
     )

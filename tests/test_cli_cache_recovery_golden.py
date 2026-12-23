@@ -77,7 +77,7 @@ _KILLED_AT_PUBLICATION: Final = textwrap.dedent(
     import os, signal, sys, time
     from metabrowser.cache import acquire
     from metabrowser.cli import clone_report
-    from metabrowser.cli.main import _run_cli
+    from metabrowser.cli.app import run_cli
     from metabrowser.git.process import detect_git_version
 
     version, _raw = detect_git_version()
@@ -99,7 +99,7 @@ _KILLED_AT_PUBLICATION: Final = textwrap.dedent(
         return publish(*args, **kwargs)
 
     acquire.publish_entry = publish_entry
-    _run_cli(sys.argv[2:], prog_name="metab")
+    run_cli(sys.argv[2:], prog_name="metab")
     """
 )
 
@@ -152,7 +152,7 @@ def test_golden_interrupted_before_store_publication(
     session.origin("A", url)
 
     session.note("A child is killed at the rename that would publish the store.")
-    _killed_at_publication(session, "metab <ORIGIN-A> --no-serve", [url, "--no-serve"], survive=0)
+    _killed_at_publication(session, "metab fetch <ORIGIN-A>", ["fetch", url], survive=0)
     assert len(list((home / "staging").iterdir())) == 1
     assert list((home / "repos").iterdir()) == []
 
@@ -179,7 +179,7 @@ def test_golden_interrupted_between_store_and_alias_publication(
     session.origin("A", url)
 
     session.note("A child publishes the store and is killed at the source alias rename.")
-    _killed_at_publication(session, "metab <ORIGIN-A> --no-serve", [url, "--no-serve"], survive=1)
+    _killed_at_publication(session, "metab fetch <ORIGIN-A>", ["fetch", url], survive=1)
     assert len(list((home / "repos").iterdir())) == 1
     assert list((home / "sources").iterdir()) == []
 
@@ -248,8 +248,8 @@ def test_golden_fetch_failures_leave_other_sources_untouched(
         assert str(tmp_path) not in failed.stdout + failed.error
     session.note("The route mode refuses the same way and never issues the route.")
     session.run(
-        "metab <ORIGIN-MISSING> --api /api/cache/sources",
-        [file_url(missing), "--api", "/api/cache/sources"],
+        "metab api /api/cache/sources -C <ORIGIN-MISSING>",
+        ["api", "/api/cache/sources", "-C", file_url(missing)],
         exit_code=1,
     )
 
@@ -267,8 +267,8 @@ def test_golden_fetch_failures_leave_other_sources_untouched(
     assert hit.stdout == first.stdout
     path_a = url.removeprefix("file://")
     folded = session.run(
-        "metab FILE://LocalHost<PATH-A>/ --no-serve",
-        [f"FILE://LocalHost{path_a}/", "--no-serve"],
+        "metab fetch FILE://LocalHost<PATH-A>/",
+        ["fetch", f"FILE://LocalHost{path_a}/"],
     )
     assert (folded.stdout, folded.stderr) == (hit.stdout, hit.stderr)
     assert _snapshot(home / "repos") == snapshot
@@ -308,8 +308,8 @@ def test_golden_below_floor_git_refuses_a_miss_and_still_reuses_a_hit(
     assert "unsupported Git version (git version 2.43.0)" in refused.stderr
     assert not home.exists()
     session.run(
-        "metab <ORIGIN-A> --api /api/cache/layout",
-        [url_a, "--api", "/api/cache/layout"],
+        "metab api /api/cache/layout -C <ORIGIN-A>",
+        ["api", "/api/cache/layout", "-C", url_a],
         exit_code=1,
     )
     assert not home.exists()
@@ -361,8 +361,8 @@ def test_golden_refusals_name_their_repair(tmp_path: Path, monkeypatch: pytest.M
     for value in ("", "relative/home"):
         monkeypatch.setenv("METABROWSER_CACHE_DIR", value)
         session.run(
-            f"METABROWSER_CACHE_DIR={value} metab <ORIGIN-A> --no-serve",
-            [url_a, "--no-serve"],
+            f"METABROWSER_CACHE_DIR={value} metab fetch <ORIGIN-A>",
+            ["fetch", url_a],
             exit_code=1,
         )
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))

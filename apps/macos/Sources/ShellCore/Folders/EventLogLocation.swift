@@ -39,8 +39,6 @@ public nonisolated enum EventLogLocation {
         case tell(title: String, message: String)
     }
 
-    static let route = "/api/event-log?limit=1"
-
     /// What the menu item does for each answer `metab` can give.
     public static func action(for answer: Answer) -> Action {
         switch answer {
@@ -64,7 +62,7 @@ public nonisolated enum EventLogLocation {
     }
 
     public static func arguments(folder: String) -> [String] {
-        [folder, "--api", route, "--format", "json"]
+        ["logs", "list", "--limit", "1", "--json"]
     }
 
     /// The command, in a server's environment, run in `folder`.

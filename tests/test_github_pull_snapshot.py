@@ -673,19 +673,19 @@ def test_rendered_markdown_in_a_checkout_reads_the_head_blob_not_the_working_tre
     request = tmp_path / "request.json"
     request.write_text(json.dumps({"number": 10, "retry": True, "comparison": True}) + "\n")
     fetched = run_metab(
-        [str(checkout), "--api", "/api/plugin/github/pull-refresh", "--data", str(request)]
+        ["api", "/api/plugin/github/pull-refresh", "-C", str(checkout), "--data", str(request)]
     )
     assert fetched.exit_code == 0, fetched.stderr
     envelope = _after(fetched)
     route = envelope["comparison_route"]
-    manifest = run_metab([str(checkout), "--api", route]).payload()["manifest"]
+    manifest = run_metab(["api", route, "-C", str(checkout)]).payload()["manifest"]
     draft = next(
         change
         for change in manifest["files"]
         if (change["new"] or {}).get("path") == "docs/draft.md"
     )
     rendered = run_metab(
-        [str(checkout), "--api", f"{envelope['rendered_route']}&file={draft['id']}"]
+        ["api", f"{envelope['rendered_route']}&file={draft['id']}", "-C", str(checkout)]
     )
     assert rendered.exit_code == 0, rendered.stderr
     answer = rendered.payload()

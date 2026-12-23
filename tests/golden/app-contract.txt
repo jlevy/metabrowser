@@ -1,4 +1,4 @@
-# metab --exit-on-eof --present --recent --version
+# metab --color never --version
 exit: 0
 --- stdout ---
 metab <VERSION>
@@ -16,10 +16,10 @@ version
 exit: 2
 --- stdout ---
 --- stderr ---
-<text>--no-such-option-for-the-app-contract<text>
+<text>--no-such-option-for-the-app-contract
 --- contract ---
 unknown-option
-# metab --plugins --json
+# metab plugins list --json
 exit: 0
 --- stdout ---
 {
@@ -203,14 +203,14 @@ exit: 0
 --- stderr ---
 --- contract ---
 plugins
-# METABROWSER_RECORD_RECENT=0 metab <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411
+# METABROWSER_RECORD_RECENT=0 metab serve <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411
 exit: 0
 --- stdout ---
 Serving <ROOT>/served at http://127.0.0.1:8411/view/  [dev build: <STATE>]
 --- stderr ---
 --- contract ---
 serve/folder
-# metab --recent --json
+# metab recent list --json
 exit: 0
 --- stdout ---
 {
@@ -220,13 +220,13 @@ exit: 0
 --- stderr ---
 --- contract ---
 recent-list/empty
-# metab <ROOT>/served/ --recent-add
+# metab recent add <ROOT>/served/
 exit: 0
 --- stdout ---
 --- stderr ---
 --- contract ---
 recent-add/folder
-# metab --recent --json
+# metab recent list --json
 exit: 0
 --- stdout ---
 {
@@ -243,19 +243,19 @@ exit: 0
 --- stderr ---
 --- contract ---
 recent-list/after-an-open
-# metab https://github.com/Octo/Demo/pull/12 --recent-add
+# metab recent add https://github.com/Octo/Demo/pull/12
 exit: 0
 --- stdout ---
 --- stderr ---
 --- contract ---
 recent-add/repository
-# metab <ROOT>/checkout --recent-add
+# metab recent add <ROOT>/checkout
 exit: 0
 --- stdout ---
 --- stderr ---
 --- contract ---
 recent-add/checkout
-# metab --recent --json
+# metab recent list --json
 exit: 0
 --- stdout ---
 {
@@ -284,19 +284,19 @@ exit: 0
 --- stderr ---
 --- contract ---
 recent-list/listed
-# metab <ROOT>/served --recent-forget
+# metab recent forget <ROOT>/served
 exit: 0
 --- stdout ---
 --- stderr ---
 --- contract ---
 recent-forget/folder
-# metab --recent-clear
+# metab recent clear
 exit: 0
 --- stdout ---
 --- stderr ---
 --- contract ---
 recent-clear
-# metab --recent --json
+# metab recent list --json
 exit: 0
 --- stdout ---
 {
@@ -306,14 +306,14 @@ exit: 0
 --- stderr ---
 --- contract ---
 recent-list/problem
-# metab <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411 --path 'sub dir/résumé notes #1~ (draft)?.md'
+# metab serve <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411 --path 'sub dir/résumé notes #1~ (draft)?.md'
 exit: 0
 --- stdout ---
 Serving <ROOT>/served at http://127.0.0.1:8411/view/sub%20dir/r%C3%A9sum%C3%A9%20notes%20%231~%20%28draft%29%3F.md  [dev build: <STATE>]
 --- stderr ---
 --- contract ---
 serve-path/file
-# metab <ROOT>/served --api /api/identity
+# metab api /api/identity --root <ROOT>/served
 exit: 0
 --- stdout ---
 status: 200
@@ -327,7 +327,7 @@ status: 200
 --- stderr ---
 --- contract ---
 identity/folder
-# HOME=<ROOT> metab <ROOT>/served --api /api/identity
+# HOME=<ROOT> metab api /api/identity --root <ROOT>/served
 exit: 0
 --- stdout ---
 status: 200
@@ -341,7 +341,7 @@ status: 200
 --- stderr ---
 --- contract ---
 identity/under-home
-# metab <ROOT>/checkout --api /api/identity
+# metab api /api/identity --root <ROOT>/checkout
 exit: 0
 --- stdout ---
 status: 200
@@ -355,7 +355,7 @@ status: 200
 --- stderr ---
 --- contract ---
 identity/checkout
-# metab <ROOT>/served --api /api/source/status
+# metab api /api/source/status --root <ROOT>/served
 exit: 0
 --- stdout ---
 status: 200
@@ -365,7 +365,7 @@ status: 200
 --- stderr ---
 --- contract ---
 source-status/folder
-# metab file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
+# metab serve file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
 Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/  [dev build: <STATE>]
@@ -374,7 +374,7 @@ cloning file://<ROOT>/origin.git into <text>
 cloned file://<ROOT>/origin.git in <text>
 --- contract ---
 serve/repository-cloned
-# metab file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
+# metab serve file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
 Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/  [dev build: <STATE>]
@@ -382,7 +382,7 @@ Serving file://<ROOT>/origin.git at http://127.0.0.1:8475/view/  [dev build: <ST
 using the clone of file://<ROOT>/origin.git cached in <text>
 --- contract ---
 serve/repository-cached
-# metab file://<ROOT>/origin.git --api /api/identity
+# metab api /api/identity --root file://<ROOT>/origin.git
 exit: 0
 --- stdout ---
 status: 200
@@ -396,7 +396,7 @@ status: 200
 --- stderr ---
 --- contract ---
 identity/mirror
-# metab file://<ROOT>/origin.git --api /api/source/status
+# metab api /api/source/status --root file://<ROOT>/origin.git
 exit: 0
 --- stdout ---
 status: 200
@@ -406,7 +406,7 @@ status: 200
 --- stderr ---
 --- contract ---
 source-status/mirror
-# metab file://<ROOT>/origin.git --api /api/source/link --data <ROOT>/link.json
+# metab api /api/source/link --root file://<ROOT>/origin.git --data <ROOT>/link.json
 exit: 0
 --- stdout ---
 status: 200
@@ -417,7 +417,7 @@ status: 200
 --- stderr ---
 --- contract ---
 source-link/repository
-# metab file://<ROOT>/origin.git --api /api/source/link --data <ROOT>/elsewhere.json
+# metab api /api/source/link --root file://<ROOT>/origin.git --data <ROOT>/elsewhere.json
 exit: 1
 --- stdout ---
 status: 409
@@ -428,14 +428,14 @@ status: 409
 --- stderr ---
 --- contract ---
 source-link/elsewhere
-# metab file://<ROOT>/origin.git --no-serve
+# metab fetch file://<ROOT>/origin.git
 exit: 0
 --- stdout ---
 <shown as written, not read>
 --- stderr ---
 --- contract ---
 acquire/in-terminal
-# metab https://github.com/Octo/Demo.git --present --dry-run --format json
+# metab open https://github.com/Octo/Demo.git --dry-run --json
 exit: 0
 --- stdout ---
 {
@@ -450,7 +450,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/repository
-# metab https://github.com/octo/demo/pull/12/files --present --dry-run --format json
+# metab open https://github.com/octo/demo/pull/12/files --dry-run --json
 exit: 0
 --- stdout ---
 {
@@ -465,7 +465,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/pull-request
-# metab https://github.com/octo/demo/commit/523f476b --present --dry-run --format json
+# metab open https://github.com/octo/demo/commit/523f476b --dry-run --json
 exit: 0
 --- stdout ---
 {
@@ -480,7 +480,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/commit
-# metab https://github.com/octo/demo/tree/main/docs --present --dry-run --format json
+# metab open https://github.com/octo/demo/tree/main/docs --dry-run --json
 exit: 0
 --- stdout ---
 {
@@ -495,7 +495,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/tree
-# metab 'https://raw.githubusercontent.com/octo/demo/main/README.md?token=dropped' --present --dry-run --format json
+# metab open 'https://raw.githubusercontent.com/octo/demo/main/README.md?token=dropped' --dry-run --json
 exit: 0
 --- stdout ---
 {
@@ -510,7 +510,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 present-dry-run/file
-# metab https://github.com/octo/demo/issues/1 --present --dry-run --format json
+# metab open https://github.com/octo/demo/issues/1 --dry-run --json
 exit: 3
 --- stdout ---
 {
@@ -526,7 +526,7 @@ exit: 3
 --- stderr ---
 --- contract ---
 present-dry-run/refused
-# metab <ROOT>/support --api '/api/cache/sources?limit=100' --format json
+# metab api '/api/cache/sources?limit=100' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
@@ -536,7 +536,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 cache-sources/none
-# metab <ROOT>/support --api '/api/cache/sources?limit=100' --format json
+# metab api '/api/cache/sources?limit=100' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
@@ -575,7 +575,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 cache-sources/held
-# metab <ROOT>/support --api '/api/cache/sources?limit=2' --format json
+# metab api '/api/cache/sources?limit=2' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
@@ -600,7 +600,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 cache-sources/first-page
-# metab <ROOT>/support --api '/api/cache/sources?limit=2&after=<opaque>' --format json
+# metab api '/api/cache/sources?limit=2&after=<opaque>' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
@@ -625,7 +625,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 cache-sources/next-page
-# METABROWSER_STATE_DIR=<ROOT>/events-state metab <ROOT>/support --api '/api/event-log?limit=1' --format json
+# METABROWSER_STATE_DIR=<ROOT>/events-state metab logs list --limit 1 --json
 exit: 0
 --- stdout ---
 {
@@ -633,16 +633,13 @@ exit: 0
   "files": [
     {
       "name": "events-20261119T210201Z-p4242-000.jsonl"
-    },
-    {
-      "name": "events-20261118T090000Z-p17-000.jsonl"
     }
   ]
 }
 --- stderr ---
 --- contract ---
 event-log/found
-# METABROWSER_STATE_DIR=<ROOT>/quiet-state metab <ROOT>/support --api '/api/event-log?limit=1' --format json
+# METABROWSER_STATE_DIR=<ROOT>/quiet-state metab logs list --limit 1 --json
 exit: 0
 --- stdout ---
 {
@@ -652,7 +649,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 event-log/empty
-# metab --doctor --json
+# metab doctor --json
 exit: 0
 --- stdout ---
 {
@@ -892,7 +889,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 doctor/clean
-# METABROWSER_DOCTOR_APP=<ROOT>/Metabrowser.app FAKE_GH_STATUS=signed-out metab --doctor --json
+# METABROWSER_DOCTOR_APP=<ROOT>/Metabrowser.app FAKE_GH_STATUS=signed-out metab doctor --json
 exit: 1
 --- stdout ---
 {

@@ -18,13 +18,13 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 import pytest
+from click.testing import CliRunner
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from metabrowser import server
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.present import Presentable, resolve_target
 from metabrowser.git.tree_source import GitPath
 from metabrowser.mirror_refresh import RefreshResult
@@ -46,6 +46,7 @@ pytestmark = [
 REPO = "https://github.com/octo/demo"
 _JSON_HEADERS = {"content-type": "application/json"}
 runner = CliRunner()
+_cli: Any = create_cli()
 _GH_LOOKUPS = (
     "metabrowser.builtin_plugins.github.provider",
     "metabrowser.builtin_plugins.github.gh",
@@ -103,7 +104,7 @@ def _serve(url: str) -> Any:
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, [url, "--no-open"])
+        result = runner.invoke(_cli, ["serve", url, "--no-open"])
     if result.exit_code == 0:
         assert server_class.call_args.args[0].app is server.app
     return result
@@ -263,7 +264,7 @@ def test_the_banner_displays_a_ref_name_as_the_pin_line_does(
     assert not {"\u009b", "\u200b"} & set(served.output)
 
     reset_source_session()
-    printed = runner.invoke(_app, [url, "--no-serve"])
+    printed = runner.invoke(_cli, ["fetch", url])
     assert printed.exit_code == 0, printed.output
     assert f"pin: {commit} (branch {shown})\n" in printed.stdout
 
@@ -326,7 +327,7 @@ def test_a_selection_no_fetch_brings_is_reported_not_found(origin: Path) -> None
 
 
 def test_one_shot_modes_still_refuse_a_missing_selection(origin: Path) -> None:
-    result = runner.invoke(_app, [f"{REPO}/tree/never", "--api", "/api/source/status"])
+    result = runner.invoke(_cli, ["api", "/api/source/status", "-C", f"{REPO}/tree/never"])
     assert result.exit_code == 1
     assert "(ref_not_found)" in str(result.exception)
 

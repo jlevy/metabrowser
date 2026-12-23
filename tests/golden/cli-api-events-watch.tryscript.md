@@ -59,7 +59,7 @@ polls would compare.
 A delimited file’s is its table source’s, the one every table read samples.
 
 ```console
-$ metab watchroot --api /api/events/watch --data table.json
+$ metab api /api/events/watch -C watchroot --data table.json
 api: /api/events/watch
 status: 200
 {
@@ -73,7 +73,7 @@ status: 200
 ```
 
 ```console
-$ metab watchroot --api '/api/plugin/table/rows?path=people.csv' > rows.txt
+$ metab api '/api/plugin/table/rows?path=people.csv' -C watchroot > rows.txt
 ? 0
 ```
 
@@ -87,7 +87,7 @@ A path deeper than the stream’s tree, which its inventory events never name, i
 the same way.
 
 ```console
-$ metab watchroot --api /api/events/watch --data plain.json
+$ metab api /api/events/watch -C watchroot --data plain.json
 api: /api/events/watch
 status: 200
 {
@@ -103,7 +103,7 @@ status: 200
 Nothing readable there is no generation, which a watch reports as a change to `null`.
 
 ```console
-$ metab watchroot --api /api/events/watch --data gone.json
+$ metab api /api/events/watch -C watchroot --data gone.json
 api: /api/events/watch
 status: 200
 {
@@ -122,7 +122,7 @@ A connection id from a stream that ended, or from a server that restarted, is re
 both ways; the page registers again on its next snapshot’s id.
 
 ```console
-$ metab watchroot --api /api/events/watch --data register.json
+$ metab api /api/events/watch -C watchroot --data register.json
 api: /api/events/watch
 status: 409
 {
@@ -136,7 +136,7 @@ Error: /api/events/watch returned HTTP 409
 ```
 
 ```console
-$ metab watchroot --api /api/events/watch --data unregister.json
+$ metab api /api/events/watch -C watchroot --data unregister.json
 api: /api/events/watch
 status: 409
 {
@@ -152,7 +152,7 @@ Error: /api/events/watch returned HTTP 409
 ## Test: a malformed registration is refused
 
 ```console
-$ metab watchroot --api /api/events/watch --data noconnection.json
+$ metab api /api/events/watch -C watchroot --data noconnection.json
 api: /api/events/watch
 status: 400
 {
@@ -165,7 +165,7 @@ Error: /api/events/watch returned HTTP 400
 ```
 
 ```console
-$ metab watchroot --api /api/events/watch --data notobject.json
+$ metab api /api/events/watch -C watchroot --data notobject.json
 api: /api/events/watch
 status: 400
 {
@@ -183,7 +183,7 @@ A pinned file cannot change, and a pin has no event stream, so the route answers
 `/api/events` does.
 
 ```console
-$ metab checkout --ref main --api /api/events/watch --data table.json
+$ metab api /api/events/watch -C checkout --ref main --data table.json
 api: /api/events/watch
 status: 409
 {

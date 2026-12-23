@@ -117,16 +117,15 @@ public nonisolated enum RecentTargets {
     /// The most recent targets shown in a native menu.
     public static let menuLimit = 16
 
-    /// The mode that lists the targets. Setup refuses a `metab` without it
-    /// (`RuntimeDiscovery.validate`), so every `metab` the app runs has the four modes.
-    public static let listFlag = "--recent"
-    public static let listArguments = [listFlag, "--json"]
-    public static let clearArguments = ["--recent-clear"]
+    /// The subcommand arguments that manage recent targets. Setup refuses pre-redesign `metab`
+    /// builds (`RuntimeDiscovery.validate`), so every `metab` the app runs has these four verbs.
+    public static let listArguments = ["recent", "list", "--json"]
+    public static let clearArguments = ["recent", "clear"]
 
     /// Records `target` as opened: the app runs it for each open, as it shows it
     /// (`changes(showing:because:)`). A folder's path is absolute and a repository's
     /// address starts with its scheme, so neither can read as an option.
-    public static func addArguments(_ target: String) -> [String] { [target, "--recent-add"] }
+    public static func addArguments(_ target: String) -> [String] { ["recent", "add", target] }
 
     /// What `metab` is given for `root`: a folder's path, or a repository's address whole.
     /// A URL's path alone, `/owner/repo`, would name a folder.
@@ -134,7 +133,7 @@ public nonisolated enum RecentTargets {
         root.isFileURL ? root.path(percentEncoded: false) : root.absoluteString
     }
 
-    public static func forgetArguments(_ root: String) -> [String] { [root, "--recent-forget"] }
+    public static func forgetArguments(_ root: String) -> [String] { ["recent", "forget", root] }
 
     /// Why the app shows a root, a folder or a repository, which decides whether the list
     /// changes. The app reports each root it shows (`RecentTargetsMenu.shown`), and only

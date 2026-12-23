@@ -152,7 +152,7 @@ MIGRATIONS: Final[Mapping[str, Migration]] = {}
 _FORMAT_PATTERN: Final = re.compile(r"mf([0-9]{2,})")
 _HEADER: Final = (
     "# Metabrowser's recent targets: the folders and repositories opened lately, newest\n"
-    "# first. metab writes this file as it serves; `metab --recent` lists it.\n"
+    "# first. metab writes this file as it serves; `metab recent list` lists it.\n"
 )
 
 # How many entries the list keeps; the oldest falls off. It is the longest list macOS

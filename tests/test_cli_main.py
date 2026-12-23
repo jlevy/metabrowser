@@ -20,26 +20,29 @@ import sys
 import time
 from pathlib import Path
 from textwrap import dedent
-from typing import Protocol
+from typing import Any, Protocol
 from unittest.mock import MagicMock, patch
 
 import pytest
 import uvicorn
 from click import unstyle
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 import metabrowser.git.process as git_process
 from metabrowser import __version__
 from metabrowser.build_version import display_version_line
 from metabrowser.cache import urls as cache_urls
-from metabrowser.cli.http_readiness import wait_for_http_ok_then
-from metabrowser.cli.main import (
-    _EXPLICIT_URL,
-    _app,
-    _is_plain_local_root,
-    _root_in_full,
-    main,
+from metabrowser.cli.app import create_cli, main
+from metabrowser.cli.core.target import (
+    EXPLICIT_URL_RE as _EXPLICIT_URL,
 )
+from metabrowser.cli.core.target import (
+    is_plain_local_root as _is_plain_local_root,
+)
+from metabrowser.cli.core.target import (
+    root_in_full as _root_in_full,
+)
+from metabrowser.cli.http_readiness import wait_for_http_ok_then
 from metabrowser.cli.serve import (
     _STOPPING_NOTICE,
     _QuietForceExitServer,
@@ -55,6 +58,7 @@ from tests.child_io import read_line
 from tests.held_port import listener_on
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 # Rich may interleave panel borders between words when wrapping narrow output.
 RICH_PANEL_GLYPH_RE = re.compile(r"[│╭╮╰╯─]")
@@ -85,30 +89,37 @@ def _plain_output(result: _ResultWithOutput) -> str:
 
 
 def test_cli_help_shows_modes_and_examples() -> None:
-    result = runner.invoke(_app, ["--help"])
+    result = runner.invoke(_cli, ["--help"])
     output = _plain_output(result)
     compact_output = " ".join(output.split())
     assert result.exit_code == 0
-    assert "[ROOT]" in compact_output
-    assert "--walk" in output
-    assert "--remote" in output
-    assert "--plugins" in output
-    assert "--plugin" in output
-    assert "--doctor" in output
-    assert "--no-serve" in output
+    for command in (
+        "open",
+        "serve",
+        "remote",
+        "fetch",
+        "show",
+        "api",
+        "walk",
+        "diff",
+        "plugins",
+        "doctor",
+    ):
+        assert command in output
     assert "--version" in output
-    assert "metab ." in compact_output
-    assert "file://" in compact_output
-    assert "metab --remote example-host --path /srv/shared-files" in compact_output
-    assert "--untrusted" in output
-    assert "--no-active-content" in output
-    assert "--allow-edits" in output
+    assert "metab open ." in compact_output
+    assert "metab serve . --no-open" in compact_output
+
+    serve_help = _plain_output(runner.invoke(_cli, ["serve", "--help"]))
+    assert "--untrusted" in serve_help
+    assert "--no-active-content" in serve_help
+    assert "--allow-edits" in serve_help
 
 
 def test_cli_version_uses_the_shared_display_line() -> None:
     """The CLI uses the build identity shared with browser surfaces."""
 
-    result = runner.invoke(_app, ["--version"])
+    result = runner.invoke(_cli, ["--version"])
 
     assert result.exit_code == 0
     reported = result.output.strip()
@@ -116,99 +127,84 @@ def test_cli_version_uses_the_shared_display_line() -> None:
 
 
 def test_cli_empty_command_shows_help_instead_of_serving_default_root() -> None:
-    result = runner.invoke(_app, [])
+    result = runner.invoke(_cli, [])
     assert result.exit_code == 0
     assert "Usage" in result.output
-    assert "--walk" in _plain_output(result)
+    assert "walk" in _plain_output(result)
 
 
-def test_cli_old_subcommand_spelling_is_rejected() -> None:
-    """``metab serve .`` is not a subcommand anymore; the extra positional
-    is a usage error rather than silently serving a directory named `serve`.
-    """
-    result = runner.invoke(_app, ["serve", "."])
+def test_cli_unknown_subcommand_is_rejected() -> None:
+    """An unknown command name is a usage error."""
+    result = runner.invoke(_cli, ["nonexistent-subcommand"])
     assert result.exit_code == 2
-    assert "unexpected extra argument" in _plain_output(result).lower()
+    assert "no such command" in _plain_output(result).lower()
 
 
 # ── Mode selection and option applicability ────────────────────
 
 
-def test_cli_mode_flags_are_mutually_exclusive() -> None:
-    result = runner.invoke(_app, [".", "--walk", "--plugins"])
-    output = _plain_output(result)
-    assert result.exit_code == 2
-    assert "mutually exclusive" in output
-    assert "--walk" in output
-    assert "--plugins" in output
-
-
 @pytest.mark.parametrize(
-    ("args", "rejected", "mode"),
+    ("args", "rejected"),
     [
-        ([".", "--walk", "--untrusted"], "--untrusted", "--walk"),
-        ([".", "--walk", "--port", "9000"], "--port", "--walk"),
-        ([".", "--walk", "--no-open"], "--no-open", "--walk"),
-        ([".", "--format", "json"], "--format", "serve mode"),
-        ([".", "--detail", "summary"], "--detail", "serve mode"),
-        ([".", "--json"], "--json", "serve mode"),
-        (["--plugins", "--port", "9000"], "--port", "--plugins"),
-        (["--doctor", "--log-level", "debug"], "--log-level", "--doctor"),
-        (["--remote", "vm", "--path", "/runs", "--port", "9000"], "--port", "--remote"),
-        (["--remote", "vm", "--path", "/runs", "--json"], "--json", "--remote"),
+        (["walk", ".", "--untrusted"], "--untrusted"),
+        (["walk", ".", "--port", "9000"], "--port"),
+        (["walk", ".", "--no-open"], "--no-open"),
+        (["serve", ".", "--format", "json"], "--format"),
+        (["serve", ".", "--detail", "summary"], "--detail"),
+        (["plugins", "list", "--port", "9000"], "--port"),
+        (["remote", "vm", "/runs", "--base-port", "9000"], "--base-port"),
+        (["remote", "vm", "/runs", "--zone", "us-central1-a"], "--zone"),
     ],
 )
-def test_cli_rejects_options_outside_selected_mode(
-    args: list[str], rejected: str, mode: str
-) -> None:
-    result = runner.invoke(_app, args)
+def test_cli_rejects_options_outside_selected_mode(args: list[str], rejected: str) -> None:
+    result = runner.invoke(_cli, args)
     output = " ".join(_plain_output(result).split())
     assert result.exit_code == 2
-    assert f"{rejected} not valid with {mode}" in output
+    assert rejected in output
 
 
 def test_cli_defaulted_options_never_trigger_mode_rejection(tmp_path: Path) -> None:
     """Only explicitly-passed options are applicability-checked: a plain
     walk must not trip over serve-option defaults."""
-    result = runner.invoke(_app, [str(tmp_path), "--walk", "--max-depth", "0"])
+    result = runner.invoke(_cli, ["walk", str(tmp_path), "--max-depth", "0"])
     assert result.exit_code == 0, result.output
 
 
 def test_cli_serve_requires_root() -> None:
-    result = runner.invoke(_app, ["--no-open"])
+    result = runner.invoke(_cli, ["serve", "--no-open"])
     output = _plain_output(result)
     assert result.exit_code == 2
-    assert "ROOT is required" in output
+    assert "Missing argument 'TARGET'" in output
 
 
 def test_cli_walk_requires_root() -> None:
-    result = runner.invoke(_app, ["--walk"])
+    result = runner.invoke(_cli, ["walk"])
     output = _plain_output(result)
     assert result.exit_code == 2
-    assert "ROOT is required" in output
+    assert "Missing argument 'TARGET'" in output
 
 
 @pytest.mark.parametrize(
     "args",
     [
-        [".", "--plugins"],
-        [".", "--plugin", "markdown"],
-        [".", "--doctor"],
-        [".", "--remote", "vm", "--path", "/runs"],
+        ["plugins", "list", "."],
+        ["plugins", "show", "markdown", "."],
+        ["doctor", "."],
+        ["recent", "list", "."],
     ],
 )
 def test_cli_root_rejected_outside_serve_and_walk(args: list[str]) -> None:
-    result = runner.invoke(_app, args)
+    result = runner.invoke(_cli, args)
     output = _plain_output(result)
     assert result.exit_code == 2
-    assert "ROOT is not used" in output
+    assert "unexpected extra argument" in output.lower()
 
 
 def test_cli_remote_requires_explicit_path() -> None:
-    result = runner.invoke(_app, ["--remote", "my-vm"])
+    result = runner.invoke(_cli, ["remote", "my-vm"])
     output = _plain_output(result)
     assert result.exit_code == 2
-    assert "--path" in output
+    assert "PATH" in output
 
 
 # ── Value validation during parsing ────────────────────────────
@@ -217,18 +213,18 @@ def test_cli_remote_requires_explicit_path() -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        [".", "--walk", "--format", "xml"],
-        [".", "--walk", "--detail", "verbose"],
-        [".", "--walk", "--log-level", "trace"],
-        [".", "--walk", "--max-depth", "-1"],
-        [".", "--walk", "--max-files", "0"],
-        [".", "--port", "0", "--no-open"],
-        [".", "--port", str(MAX_TCP_PORT + 1), "--no-open"],
-        [".", "--log-level", "trace", "--no-open"],
+        ["walk", ".", "--format", "xml"],
+        ["walk", ".", "--detail", "verbose"],
+        ["walk", ".", "--log-level", "trace"],
+        ["walk", ".", "--max-depth", "-1"],
+        ["walk", ".", "--max-files", "0"],
+        ["serve", ".", "--port", "0", "--no-open"],
+        ["serve", ".", "--port", str(MAX_TCP_PORT + 1), "--no-open"],
+        ["serve", ".", "--log-level", "trace", "--no-open"],
     ],
 )
 def test_cli_rejects_invalid_option_values_during_parsing(args: list[str]) -> None:
-    result = runner.invoke(_app, args)
+    result = runner.invoke(_cli, args)
 
     assert result.exit_code == 2
     assert "Invalid value" in _plain_output(result)
@@ -250,7 +246,7 @@ def test_console_entry_point_handles_interrupt_while_loading_cli(tmp_path: Path)
             real_import = builtins.__import__
 
             def delayed_import(name, globals=None, locals=None, fromlist=(), level=0):
-                if name == "metabrowser.cli.main":
+                if name == "metabrowser.cli.app":
                     Path(os.environ["METABROWSER_TEST_IMPORT_MARKER"]).touch()
                     while True:
                         time.sleep(1)
@@ -333,7 +329,7 @@ def test_console_entry_point_interrupts_background_filesystem_work(tmp_path: Pat
 
     console_script = Path(sys.executable).with_name("metab")
     process = subprocess.Popen(
-        [str(console_script), str(root), "--no-open", "--port", str(port)],
+        [str(console_script), "serve", str(root), "--no-open", "--port", str(port)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -363,7 +359,7 @@ def test_console_entry_point_reports_expected_errors_without_tracebacks(tmp_path
     missing = tmp_path / "missing"
 
     result = subprocess.run(
-        [sys.executable, "-m", "metabrowser.cli.main", str(missing), "--no-open"],
+        [sys.executable, "-m", "metabrowser.cli.app", "serve", str(missing), "--no-open"],
         capture_output=True,
         text=True,
         timeout=30,
@@ -387,11 +383,10 @@ def test_console_entry_point_treats_closed_output_pipe_as_success(tmp_path: Path
         [
             sys.executable,
             "-m",
-            "metabrowser.cli.main",
+            "metabrowser.cli.app",
+            "walk",
             str(root),
-            "--walk",
-            "--format",
-            "json",
+            "--json",
             "--stream",
         ],
         stdout=subprocess.PIPE,
@@ -410,10 +405,11 @@ def test_console_entry_point_treats_closed_output_pipe_as_success(tmp_path: Path
 
 
 def test_console_entry_point_does_not_hide_unrelated_broken_pipe(monkeypatch) -> None:
-    def _raise_unrelated_broken_pipe(**_kwargs: object) -> None:
+    def _raise_unrelated_broken_pipe(*_args: object, **_kwargs: object) -> None:
         raise BrokenPipeError("internal pipe failed")
 
-    monkeypatch.setattr("metabrowser.cli.main._app", _raise_unrelated_broken_pipe)
+    monkeypatch.setattr("metabrowser.cli.app._cli.main", _raise_unrelated_broken_pipe)
+    monkeypatch.setattr(sys, "argv", ["metab", "--help"])
 
     with pytest.raises(BrokenPipeError, match="internal pipe failed"):
         main()
@@ -429,13 +425,12 @@ def test_server_module_execution_delegates_to_canonical_cli() -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    # Typer colors its help under GITHUB_ACTIONS or FORCE_COLOR, and styles an option's
-    # first `-` apart from the rest, so the option names are read with the styling removed.
+    # Help may carry ANSI styling under FORCE_COLOR, so strip styling before matching.
     shown = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
-    assert "--plugins" in shown
-    assert "--remote" in shown
-    assert "--walk" in shown
-    assert "--present" in shown
+    assert "plugins" in shown
+    assert "remote" in shown
+    assert "walk" in shown
+    assert "open" in shown
 
 
 # ── Serve mode ─────────────────────────────────────────────────
@@ -693,7 +688,7 @@ def test_serve_reports_unusable_kpress_as_a_cli_error(tmp_path: Path) -> None:
         patch("metabrowser.kpress_adapter.prepare_browser_assets", side_effect=missing),
         patch("metabrowser.cli.serve._QuietForceExitServer") as server_cls,
     ):
-        result = runner.invoke(_app, [str(tmp_path), "--no-open"])
+        result = runner.invoke(_cli, ["serve", str(tmp_path), "--no-open"])
 
     assert isinstance(result.exception, CLIError)
     assert "KPress cannot provide the browser shell's assets" in str(result.exception)
@@ -707,7 +702,7 @@ def test_nonserve_api_keeps_kpress_runtime_lazy(tmp_path: Path, monkeypatch) -> 
     sentinel = object()
     monkeypatch.setattr(kpress_adapter, "_kpress_runtime", sentinel)
     with patch("metabrowser.kpress_adapter.prepare_browser_assets") as prepare:
-        result = runner.invoke(_app, [str(tmp_path), "--api", "/api/capabilities"])
+        result = runner.invoke(_cli, ["api", "/api/capabilities", "-C", str(tmp_path)])
 
     assert result.exit_code == 0, result.exception
     assert kpress_adapter._kpress_runtime is sentinel
@@ -715,7 +710,7 @@ def test_nonserve_api_keeps_kpress_runtime_lazy(tmp_path: Path, monkeypatch) -> 
 
 
 def test_cli_untrusted_publishes_conservative_capabilities(tmp_path: Path) -> None:
-    result = runner.invoke(_app, [str(tmp_path), "--api", "/api/capabilities", "--untrusted"])
+    result = runner.invoke(_cli, ["api", "/api/capabilities", "-C", str(tmp_path), "--untrusted"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output[result.output.index("{") :])
     assert payload["capabilities"] == {"active_content": False, "mutations": False}
@@ -779,7 +774,7 @@ def test_repo_local_dotenv_cannot_lift_the_untrusted_profile(
     monkeypatch.chdir(repo)
     _forget_trust_env(monkeypatch)
 
-    result = runner.invoke(_app, [str(repo), "--api", "/api/capabilities", "--untrusted"])
+    result = runner.invoke(_cli, ["api", "/api/capabilities", "-C", str(repo), "--untrusted"])
     assert result.exit_code == 0, result.output
     assert _published_capabilities(result) == {"active_content": False, "mutations": False}
 
@@ -804,13 +799,13 @@ def test_repo_local_dotenv_cannot_enable_capabilities_at_all(
     monkeypatch.chdir(repo)
     _forget_trust_env(monkeypatch)
 
-    from_file = runner.invoke(_app, [str(repo), "--api", "/api/capabilities"])
+    from_file = runner.invoke(_cli, ["api", "/api/capabilities", "-C", str(repo)])
     assert from_file.exit_code == 0, from_file.output
     assert _published_capabilities(from_file) == {"active_content": True, "mutations": False}
     assert os.environ.get("METABROWSER_LOG_LEVEL") == "WARNING"
 
     monkeypatch.setenv("METAB_ALLOW_EDITS", "1")
-    from_shell = runner.invoke(_app, [str(repo), "--api", "/api/capabilities"])
+    from_shell = runner.invoke(_cli, ["api", "/api/capabilities", "-C", str(repo)])
     assert from_shell.exit_code == 0, from_shell.output
     assert _published_capabilities(from_shell) == {"active_content": True, "mutations": True}
 
@@ -826,7 +821,7 @@ def test_serve_reports_sigint_as_exit_130(tmp_path: Path) -> None:
             ),
         ):
             server_cls.return_value.interrupted = True
-            result = runner.invoke(_app, [str(tmp_path), "--no-open"])
+            result = runner.invoke(_cli, ["serve", str(tmp_path), "--no-open"])
     finally:
         signal.signal(signal.SIGINT, previous)
 
@@ -847,7 +842,7 @@ def _serve_then_interrupt(root: Path, *, count: int, gap_s: float) -> tuple[int 
 
     console_script = Path(sys.executable).with_name("metab")
     process = subprocess.Popen(
-        [str(console_script), str(root), "--no-open", "--port", str(port)],
+        [str(console_script), "serve", str(root), "--no-open", "--port", str(port)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -922,7 +917,7 @@ def test_console_entry_point_survives_repeated_interrupts(tmp_path: Path) -> Non
 def test_cli_bare_path_routes_to_serve() -> None:
     """A bare path positional serves: a nonexistent directory fails on the
     directory check, not on argument routing."""
-    result = runner.invoke(_app, ["/this/path/does/not/exist/anywhere"])
+    result = runner.invoke(_cli, ["serve", "/this/path/does/not/exist/anywhere"])
     assert "No such command" not in result.output
 
     assert isinstance(result.exception, CLIError)
@@ -1030,7 +1025,7 @@ def test_cli_serves_an_existing_folder_without_asking_the_grammar(
 
     monkeypatch.setattr(cache_urls, "classify_root_argument", never_classified)
 
-    result = runner.invoke(_app, ["me@host:dir", "--walk"])
+    result = runner.invoke(_cli, ["walk", "me@host:dir"])
 
     assert result.exit_code == 0, result.exception
     assert "a.txt [file] size=1" in result.output
@@ -1045,7 +1040,7 @@ def test_cli_serves_an_existing_folder_without_asking_the_grammar(
             "https:/github.com/octo/demo",
             "a Git source has no filesystem to walk (https://github.com/octo/demo)",
         ),
-        ("ftp://host/dir", "ftp:/host/dir", "invalid ROOT (unsupported_transport)"),
+        ("ftp://host/dir", "ftp:/host/dir", "invalid target (unsupported_transport)"),
     ],
 )
 def test_cli_explicit_scheme_url_is_a_source_even_when_its_path_exists(
@@ -1066,8 +1061,8 @@ def test_cli_explicit_scheme_url_is_a_source_even_when_its_path_exists(
     folder = tmp_path / path_it_would_name
     folder.mkdir(parents=True)
 
-    as_url = runner.invoke(_app, [value, "--walk"])
-    as_path = runner.invoke(_app, [path_it_would_name, "--walk"])
+    as_url = runner.invoke(_cli, ["walk", value])
+    as_path = runner.invoke(_cli, ["walk", path_it_would_name])
 
     assert isinstance(as_url.exception, CLIError)
     assert message in str(as_url.exception)
@@ -1092,7 +1087,7 @@ def test_cli_opens_an_existing_file_whose_name_looks_like_a_source(
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, ["me@host:notes.md", "--no-open"])
+        result = runner.invoke(_cli, ["serve", "me@host:notes.md", "--no-open"])
 
     assert result.exit_code == 0, result.exception
     server_cls.assert_called_once()
@@ -1112,8 +1107,8 @@ def test_cli_follows_a_symlink_whose_name_looks_like_a_source(
     (tmp_path / "me@host:link").symlink_to(target, target_is_directory=True)
     (tmp_path / "me@host:dangling").symlink_to(tmp_path / "nowhere")
 
-    linked = runner.invoke(_app, ["me@host:link", "--walk"])
-    dangling = runner.invoke(_app, ["me@host:dangling", "--walk"])
+    linked = runner.invoke(_cli, ["walk", "me@host:link"])
+    dangling = runner.invoke(_cli, ["walk", "me@host:dangling"])
 
     assert linked.exit_code == 0, linked.exception
     assert "a.txt [file] size=1" in linked.output
@@ -1129,13 +1124,13 @@ def test_cli_follows_a_symlink_whose_name_looks_like_a_source(
 )
 @pytest.mark.parametrize(
     "mode",
-    [["--walk"], ["--api", "/api/tree?depth=1"], ["--no-open"], ["--check-api"]],
+    [["walk"], ["api", "/api/tree?depth=1", "-C"], ["serve", "--no-open"], ["check"]],
 )
 def test_cli_refuses_a_root_it_cannot_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: list[str]
 ) -> None:
-    """An existing path the process may not read is a usage error, as it was while ROOT
-    was a path argument, not a tree that walks or serves as empty."""
+    """An existing path the process may not read is a usage error, not a tree that
+    walks or serves as empty."""
     monkeypatch.chdir(tmp_path)
     locked = tmp_path / "locked"
     locked.mkdir()
@@ -1152,15 +1147,15 @@ def test_cli_refuses_a_root_it_cannot_read(
                 return_value=listener_on(8411),
             ),
         ):
-            folder = runner.invoke(_app, ["locked", *mode])
-            file = runner.invoke(_app, ["secret.txt", *mode])
+            folder = runner.invoke(_cli, [*mode, "locked"])
+            file = runner.invoke(_cli, [*mode, "secret.txt"])
     finally:
         locked.chmod(0o755)
         secret.chmod(0o644)
 
     server_cls.assert_not_called()
     assert folder.exit_code == 2
-    assert "Invalid value for '[ROOT]': Path 'locked' is not readable." in _plain_output(folder)
+    assert "Path 'locked' is not readable." in _plain_output(folder)
     assert file.exit_code == 2
     assert "Path 'secret.txt' is not readable." in _plain_output(file)
 
@@ -1168,14 +1163,14 @@ def test_cli_refuses_a_root_it_cannot_read(
 def test_cli_file_url_is_a_git_source_and_is_not_walked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A `file://` ROOT is a Git source, so it is never walked as a directory."""
+    """A `file://` target is a Git source, so it is never walked as a directory."""
 
     home = tmp_path / "home"
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
-    result = runner.invoke(_app, ["file:///srv/git/repo.git", "--walk"])
+    result = runner.invoke(_cli, ["walk", "file:///srv/git/repo.git"])
     assert isinstance(result.exception, CLIError)
     message = str(result.exception)
-    assert "--walk runs the filesystem inventory walker" in message
+    assert "`metab walk` runs the filesystem inventory walker" in message
     assert "file:///srv/git/repo.git" in message
     assert "not a directory" not in message
     assert not home.exists()
@@ -1186,16 +1181,16 @@ def test_cli_ssh_clone_url_is_a_git_source_and_is_not_served(
 ) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
-    result = runner.invoke(_app, ["ssh://git@example.com/owner/repo.git", "--no-open"])
+    result = runner.invoke(_cli, ["serve", "ssh://git@example.com/owner/repo.git", "--no-open"])
     assert isinstance(result.exception, CLIError)
     assert "ssh Git sources are not served yet" in str(result.exception)
     assert not home.exists()
 
 
 def test_cli_rejects_a_remote_helper_root() -> None:
-    result = runner.invoke(_app, ["ext::sh -c evil", "--no-open"])
+    result = runner.invoke(_cli, ["serve", "ext::sh -c evil", "--no-open"])
     assert isinstance(result.exception, CLIError)
-    assert "invalid ROOT (remote_helper_syntax)" in str(result.exception)
+    assert "invalid target (remote_helper_syntax)" in str(result.exception)
 
 
 def test_serve_expands_home_relative_root(tmp_path: Path, monkeypatch) -> None:
@@ -1210,7 +1205,7 @@ def test_serve_expands_home_relative_root(tmp_path: Path, monkeypatch) -> None:
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, ["~/artifacts", "--no-open"])
+        result = runner.invoke(_cli, ["serve", "~/artifacts", "--no-open"])
 
     assert result.exit_code == 0, result.exception
     server_cls.assert_called_once()
@@ -1244,7 +1239,7 @@ def test_serve_restores_uvicorn_logging_state(tmp_path: Path, failure: RuntimeEr
             ),
         ):
             server_cls.return_value.run.side_effect = force_exit
-            result = runner.invoke(_app, [str(root), "--no-open"])
+            result = runner.invoke(_cli, ["serve", str(root), "--no-open"])
 
         if failure is None:
             assert result.exit_code == 0, result.exception
@@ -1314,7 +1309,7 @@ def test_browsed_repo_dotenv_cannot_reach_the_git_subprocess_environment(
         monkeypatch.setenv(key, "")
         monkeypatch.delenv(key)
 
-    result = runner.invoke(_app, [str(repo), "--api", "/api/capabilities"])
+    result = runner.invoke(_cli, ["api", "/api/capabilities", "-C", str(repo)])
     assert result.exit_code == 0, result.output
 
     child_env = git_environment()
@@ -1351,7 +1346,7 @@ def test_serve_expands_home_from_the_process_environment(tmp_path: Path, monkeyp
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, ["~/artifacts", "--no-open"])
+        result = runner.invoke(_cli, ["serve", "~/artifacts", "--no-open"])
 
     assert result.exit_code == 0, result.exception
     server_cls.assert_called_once()
@@ -1382,7 +1377,7 @@ def test_serve_mode_loads_the_dotenv_chain(tmp_path: Path, monkeypatch) -> None:
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, [str(root), "--no-open"])
+        result = runner.invoke(_cli, ["serve", str(root), "--no-open"])
 
     assert result.exit_code == 0, result.exception
     server_cls.assert_called_once()
@@ -1405,8 +1400,8 @@ def test_serve_rejects_deep_links_outside_root(tmp_path: Path) -> None:
             ),
         ):
             result = runner.invoke(
-                _app,
-                [str(root), "--path", path, "--no-open"],
+                _cli,
+                ["serve", str(root), "--path", path, "--no-open"],
             )
 
         assert isinstance(result.exception, CLIError)
@@ -1419,8 +1414,8 @@ def test_serve_rejects_file_root_with_path_as_usage_error(tmp_path: Path) -> Non
     artifact.write_text("payload")
 
     result = runner.invoke(
-        _app,
-        [str(artifact), "--path", "nested", "--no-open"],
+        _cli,
+        ["serve", str(artifact), "--path", "nested", "--no-open"],
     )
 
     assert result.exit_code == 2
@@ -1441,7 +1436,7 @@ def test_serve_wildcard_bind_uses_loopback_url_and_keeps_host_validation(
     from metabrowser import server
 
     with patch("metabrowser.cli.serve._QuietForceExitServer") as server_cls:
-        result = runner.invoke(_app, [str(tmp_path), "--no-open", "--host", "0.0.0.0"])
+        result = runner.invoke(_cli, ["serve", str(tmp_path), "--no-open", "--host", "0.0.0.0"])
     assert result.exit_code == 0, _plain_output(result)
     assert "http://127.0.0.1:" in _plain_output(result)
     assert "http://0.0.0.0" not in _plain_output(result)
@@ -1455,7 +1450,9 @@ def test_serve_concrete_bind_host_is_permitted_by_middleware(tmp_path: Path) -> 
 
     try:
         with patch("metabrowser.cli.serve._QuietForceExitServer"):
-            result = runner.invoke(_app, [str(tmp_path), "--no-open", "--host", "127.0.0.1"])
+            result = runner.invoke(
+                _cli, ["serve", str(tmp_path), "--no-open", "--host", "127.0.0.1"]
+            )
         assert result.exit_code == 0, _plain_output(result)
         assert "127.0.0.1" in server._EXTRA_ALLOWED_HOSTS
         # A non-loopback concrete host registers its normalized name. Use the
@@ -1477,7 +1474,7 @@ def test_walk_restores_process_logging_state(tmp_path: Path) -> None:
     original_level = logger.level
     original_propagate = logger.propagate
 
-    result = runner.invoke(_app, [str(tmp_path), "--walk", "--max-depth", "0"])
+    result = runner.invoke(_cli, ["walk", str(tmp_path), "--max-depth", "0"])
 
     assert result.exit_code == 0, result.exception
     assert logger.handlers == original_handlers
@@ -1494,8 +1491,8 @@ def test_walk_rejects_subpaths_outside_root(tmp_path: Path) -> None:
 
     for path in ("../outside.txt", "outside-link"):
         result = runner.invoke(
-            _app,
-            [str(root), "--walk", "--format", "json", "--path", path],
+            _cli,
+            ["walk", str(root), "--format", "json", "--path", path],
         )
 
         assert isinstance(result.exception, CLIError)
@@ -1507,10 +1504,10 @@ def test_walk_rejects_path_in_modes_that_cannot_scope_to_a_subtree(tmp_path: Pat
     (root / "nested").mkdir(parents=True)
 
     for args in (
-        [str(root), "--walk", "--path", "nested"],
-        [str(root), "--walk", "--format", "json", "--stream", "--path", "nested"],
+        ["walk", str(root), "--path", "nested"],
+        ["walk", str(root), "--format", "json", "--stream", "--path", "nested"],
     ):
-        result = runner.invoke(_app, args)
+        result = runner.invoke(_cli, args)
 
         assert result.exit_code == 2
         output = " ".join(_plain_output(result).split())
@@ -1524,8 +1521,8 @@ def test_walk_rejects_file_subpaths(tmp_path: Path) -> None:
     (root / "artifact.json").write_text("{}")
 
     result = runner.invoke(
-        _app,
-        [str(root), "--walk", "--format", "json", "--path", "artifact.json"],
+        _cli,
+        ["walk", str(root), "--format", "json", "--path", "artifact.json"],
     )
 
     assert isinstance(result.exception, CLIError)
@@ -1536,7 +1533,7 @@ def test_walk_rejects_file_subpaths(tmp_path: Path) -> None:
 
 
 def test_cli_plugins_list_works() -> None:
-    result = runner.invoke(_app, ["--plugins"])
+    result = runner.invoke(_cli, ["plugins", "list"])
     assert result.exit_code == 0
     # Built-in plugins should always be discovered.
     assert "agents" in result.output

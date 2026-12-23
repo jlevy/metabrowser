@@ -170,7 +170,7 @@ def _start_server(
     port = _free_port()
     log_file = stack.enter_context(log_path.open("w", encoding="utf-8"))
     proc = subprocess.Popen(
-        [str(_METAB), str(root), "--no-open", "--port", str(port)],
+        [str(_METAB), "serve", str(root), "--no-open", "--port", str(port)],
         stdin=subprocess.PIPE,
         stdout=log_file,
         stderr=subprocess.STDOUT,

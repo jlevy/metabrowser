@@ -159,19 +159,24 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
         "full above; a record that differs is printed in full. <STATUS n>, <READINESS "
         "head>, and <CHECKS n> are its status, verdict, and checks, the same way.\n"
     )
-    first = session.run(f"{PULL}/7", "--api", f"{ROUTE}?number=7")
+    first = session.run("api", f"{ROUTE}?number=7", "-C", f"{PULL}/7")
     assert first.exit_code == 0, first.stderr
     envelope = first.payload()
     assert envelope["state"] == "current"
     assert envelope["pin"] == origin["fork_head"]
     assert envelope["record"]["comparison"]["base"] == origin["base"]
-    refreshed = session.run(f"{PULL}/7", "--no-serve")
+    refreshed = session.run("fetch", f"{PULL}/7")
     assert refreshed.exit_code == 0, refreshed.stderr
     # The route a page posts to, through a refresh that completes: the one-shot command
     # prints the 202, waits, prints the record after it, and exits 0. A subprocess
     # transcript cannot show this, because it has no `gh` and no origin to fetch from.
     routed = session.run(
-        f"{PULL}/7", "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=7, retry=True)
+        "api",
+        f"{ROUTE}-refresh",
+        "-C",
+        f"{PULL}/7",
+        "--data",
+        _body(tmp_path, number=7, retry=True),
     )
     assert routed.exit_code == 0, routed.stderr
     started, _after, ended = routed.stdout.partition(f"after: {ROUTE}?number=7\nstatus: 200\n")
@@ -180,7 +185,7 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     assert json.loads(ended)["state"] == "current"
     assert json.loads(ended)["record"] == envelope["record"]
     fork_commit = session.run(
-        f"{PULL}/7/commits/{origin['fork_earlier'][:7]}", "--show", "src/app.txt"
+        "show", "src/app.txt", "-C", f"{PULL}/7/commits/{origin['fork_earlier'][:7]}"
     )
     assert fork_commit.exit_code == 0, fork_commit.stderr
 
@@ -193,9 +198,9 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     )
     status_page = "graphql:status:7:start"
     session.answer(_api(online, status_page, {"status": 502, "body": {"message": "Bad Gateway"}}))
-    refused = session.run(f"{PULL}/7", "--no-serve")
+    refused = session.run("fetch", f"{PULL}/7")
     assert refused.exit_code == 0 and "the refresh failed" not in refused.stdout
-    checks_tab = session.run(f"{PULL}/7", "--show", "/pull/7/checks")
+    checks_tab = session.run("show", "/pull/7/checks", "-C", f"{PULL}/7")
     assert checks_tab.exit_code == 0, checks_tab.stderr
     assert (
         " readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting"
@@ -207,10 +212,10 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     session.answer(
         _with(online, api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1})
     )
-    offline = session.run(f"{PULL}/7", "--api", f"{ROUTE}?number=7")
+    offline = session.run("api", f"{ROUTE}?number=7", "-C", f"{PULL}/7")
     assert offline.exit_code == 0, offline.stderr
     assert offline.payload()["record"] == envelope["record"]
-    stale = session.run(f"{PULL}/7", "--no-serve")
+    stale = session.run("fetch", f"{PULL}/7")
     assert stale.exit_code == 0 and "; the refresh failed: " in stale.stdout
     assert "(network_error))" in stale.stdout
 
@@ -221,21 +226,21 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
         "## A repository URL, and a pull request no URL named: asked for by a request that "
         "is not a reader's, nothing starts; asked for by a reader's, it is fetched.\n"
     )
-    untouched = session.run(CANONICAL, "--api", f"{ROUTE}?number=10")
+    untouched = session.run("api", f"{ROUTE}?number=10", "-C", CANONICAL)
     assert untouched.payload()["reason"] == "not_cached"
     automatic = session.run(
-        CANONICAL, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=10)
+        "api", f"{ROUTE}-refresh", "-C", CANONICAL, "--data", _body(tmp_path, number=10)
     )
     assert automatic.exit_code == 0, automatic.stderr
     assert automatic.payload()["refresh"] == "not_cached"
     assert logged_gh_calls(tmp_path) == []
     fetched = session.run(
-        CANONICAL, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=10, retry=True)
+        "api", f"{ROUTE}-refresh", "-C", CANONICAL, "--data", _body(tmp_path, number=10, retry=True)
     )
     assert fetched.exit_code == 0, fetched.stderr
     # Fresh now, so the same automatic request is not due.
     not_due = session.run(
-        CANONICAL, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=10)
+        "api", f"{ROUTE}-refresh", "-C", CANONICAL, "--data", _body(tmp_path, number=10)
     )
     assert not_due.exit_code == 0, not_due.stderr
     assert not_due.payload()["refresh"] == "not_due"
@@ -247,7 +252,12 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
         "says record_held in place of the record.\n"
     )
     held = session.run(
-        CANONICAL, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=10, held=revision)
+        "api",
+        f"{ROUTE}-refresh",
+        "-C",
+        CANONICAL,
+        "--data",
+        _body(tmp_path, number=10, held=revision),
     )
     assert held.exit_code == 0, held.stderr
     answered = held.payload()["pull"]
@@ -258,15 +268,15 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     }
     assert logged_gh_calls(tmp_path) == []
     # The pin is still the default branch, and status names no pull request.
-    status = session.run(CANONICAL, "--api", "/api/source/status").payload()
+    status = session.run("api", "/api/source/status", "-C", CANONICAL).payload()
     assert (status["pull_request"], status["ref"]) == (
         None,
         f"refs/remotes/origin/{DEFAULT_BRANCH}",
     )
 
     for number in (8, 9):
-        assert session.run(f"{PULL}/{number}", "--no-serve").exit_code == 0
-    merged = session.run(f"{PULL}/8", "--api", f"{ROUTE}?number=8")
+        assert session.run("fetch", f"{PULL}/{number}").exit_code == 0
+    merged = session.run("api", f"{ROUTE}?number=8", "-C", f"{PULL}/8")
     assert merged.payload()["record"]["comparison"] == {
         "base": origin["base"],
         "head": origin["merged_head"],
@@ -326,7 +336,7 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     ]
     for state, answers in refusals:
         session.answer(answers)
-        refused = session.run(f"{PULL}/11", "--no-serve")
+        refused = session.run("fetch", f"{PULL}/11")
         if state in SIGN_IN_STATES:
             # Only gh reads a pull request, so the default branch would answer another
             # URL: the command stops with the step that fixes it.
@@ -342,7 +352,7 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     # With no reset time to give, the refusal's stamp says null, and is kept: the route
     # answers from it, so the next command within the window does not ask gh again.
     session.answer(secondary)
-    limited = session.run(f"{PULL}/11", "--api", f"{ROUTE}?number=11")
+    limited = session.run("api", f"{ROUTE}?number=11", "-C", f"{PULL}/11")
     last = limited.payload()["last_refresh"]
     assert (last["outcome"], last["reset_at"]) == ("rate_limited", None)
 
@@ -369,12 +379,12 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
             "## Git's fetch of refs/pull/7/head is answered here with the text Git printed "
             "for a repository GitHub does not show.\n"
         )
-        hidden = session.run(f"{PULL}/7", "--no-serve")
+        hidden = session.run("fetch", f"{PULL}/7")
     assert hidden.exit_code == 0 and "(not_found_or_private))" in hidden.stdout
 
     # The account switches between the two account checks around a complete read.
     session.answer(_with(online, auth=[account("octo-reader"), account("someone-else")]))
-    switched = session.run(f"{PULL}/7", "--no-serve")
+    switched = session.run("fetch", f"{PULL}/7")
     assert switched.exit_code == 0 and "(account_changed))" in switched.stdout
 
     # The API names a head that refs/pull/7/head does not: read again once, then give up
@@ -383,15 +393,15 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     body = online["api"][path]["body"]
     moved = ok(path, {**body, "head": {**body["head"], "sha": origin["merged_head"]}})
     session.answer(_api(online, path, moved))
-    mismatch = session.run(f"{PULL}/7", "--no-serve")
+    mismatch = session.run("fetch", f"{PULL}/7")
     assert mismatch.exit_code == 0 and "(head_mismatch))" in mismatch.stdout
 
     monkeypatch.setattr("metabrowser.builtin_plugins.github.gh.gh_executable", lambda: None)
-    missing = session.run(f"{PULL}/11", "--api", f"{ROUTE}?number=11")
+    missing = session.run("api", f"{ROUTE}?number=11", "-C", f"{PULL}/11")
     assert missing.exit_code == 1 and missing.stderr.rstrip().endswith("(gh_missing)")
     assert missing.stdout == ""
     # The cached record outlived every failed refresh.
-    kept = session.run(f"{PULL}/7", "--api", f"{ROUTE}?number=7")
+    kept = session.run("api", f"{ROUTE}?number=7", "-C", f"{PULL}/7")
     assert kept.exit_code == 0 and kept.payload()["record"] == envelope["record"]
 
     # The records and refresh stamps lie beside the source's own records, where the
@@ -399,7 +409,7 @@ def test_golden_pull_requests_fetch_refresh_and_read_offline(
     # problems. Read from a local root, which opens no source and asks gh nothing.
     (tmp_path / "root").mkdir()
     slug = origin_identity(CANONICAL).slug
-    cached = session.run(str(tmp_path / "root"), "--api", f"/api/cache/source/{slug}")
+    cached = session.run("api", f"/api/cache/source/{slug}", "-C", str(tmp_path / "root"))
     assert cached.exit_code == 0, cached.stderr
 
     rendered = normalize_pull_comparison_scopes(
@@ -417,9 +427,9 @@ def test_golden_pull_timeline_fetch_and_offline(
 ) -> None:
     session = _Session(tmp_path, monkeypatch, pull_origin)
     selected = f"{PULL}/7"
-    acquired = session.run(selected, "--no-serve")
+    acquired = session.run("fetch", selected)
     assert acquired.exit_code == 0, acquired.stderr
-    cached = run_metab((selected, "--api", f"{ROUTE}?number=7"))
+    cached = run_metab(("api", f"{ROUTE}?number=7", "-C", selected))
     assert cached.exit_code == 0, cached.stderr
     envelope = cached.payload()
     record = envelope["record"]
@@ -472,7 +482,7 @@ def test_golden_pull_timeline_fetch_and_offline(
     revision = envelope["record_revision"]
     body = tmp_path / "timeline.json"
     body.write_text(json.dumps({"number": 7, "record_revision": revision}), encoding="utf-8")
-    args = (selected, "--api", f"{ROUTE}-timeline", "--data", str(body))
+    args = ("api", f"{ROUTE}-timeline", "-C", selected, "--data", str(body))
     session.blocks.append(
         "## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter automatic "
         "work leaves to the reader. The page's own ask for the timeline waits: nothing is "
@@ -528,7 +538,7 @@ def test_golden_pull_timeline_fetch_and_offline(
     assert held.exit_code == 0, held.stderr
     assert held.payload() == live.payload()
     assert "gh api graphql timeline" not in session.blocks[-1]
-    unchanged = run_metab((selected, "--api", f"{ROUTE}?number=7"))
+    unchanged = run_metab(("api", f"{ROUTE}?number=7", "-C", selected))
     assert unchanged.payload() == envelope
     rendered = label_home(Labels().apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered

@@ -31,16 +31,16 @@ from unittest.mock import patch
 from xml.etree import ElementTree
 
 import pytest
+from click.testing import CliRunner
 from starlette.routing import Route
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from devtools import check_startup_scripts
 from metabrowser import kpress_adapter, recent_targets, server
 from metabrowser.cache.acquire import PublishedSource, acquire_source
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.capabilities import get_capabilities, untrusted_shell_csp
-from metabrowser.cli.main import _app, _run_cli
+from metabrowser.cli.app import create_cli, run_cli
 from metabrowser.commit_ids import short_commit
 from metabrowser.errors import CLIError
 from metabrowser.git.process import GitUnavailableError
@@ -81,6 +81,7 @@ pytestmark = [
 ]
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 # The forced untrusted profile: /raw keeps its sandbox and loses allow-scripts.
 _RAW_CSP_NO_SCRIPTS = "sandbox allow-popups allow-forms allow-downloads"
@@ -185,7 +186,7 @@ def _serve(url: str, *extra: str) -> Any:
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, [url, "--no-open", *extra])
+        result = runner.invoke(_cli, ["serve", url, "--no-open", *extra])
     if result.exit_code == 0:
         config = server_class.call_args.args[0]
         assert config.app is server.app
@@ -228,7 +229,7 @@ def test_golden_serve_pin_banner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert result.exit_code == 0, result.output
         blocks.append(
             block(
-                " ".join(["metab file://<ROOT>/origin.git --no-open", *arguments]),
+                " ".join(["metab serve file://<ROOT>/origin.git --no-open", *arguments]),
                 result.exit_code,
                 normalize_console(result.stdout, tmp_path),
                 normalize_console(label_home(result.stderr, home), tmp_path),
@@ -329,7 +330,7 @@ def _run_serve(args: list[str]) -> tuple[int, str, str]:
     code = 0
     with redirect_stdout(out), redirect_stderr(err):
         try:
-            _run_cli(args)
+            run_cli(args)
         except SystemExit as exc:
             code = 0 if exc.code is None else int(exc.code)
     return code, out.getvalue(), err.getvalue()
@@ -356,7 +357,7 @@ def test_a_pin_that_fails_to_reopen_in_the_server_exits_without_a_traceback(
         raise GitUnavailableError(f"repository store is not a directory: {home}/x")
 
     monkeypatch.setattr("metabrowser.cli.git_pin_cli.open_revision", second_open_fails)
-    code, stdout, stderr = _run_serve([origin.url, "--no-open"])
+    code, stdout, stderr = _run_serve(["serve", origin.url, "--no-open"])
 
     assert len(calls) == 2
     assert code == 1, (stdout, stderr)
@@ -391,7 +392,7 @@ def test_a_folder_whose_startup_fails_exits_non_zero(
     monkeypatch.setattr(server, "lifespan_subject", failing_subject)
     folder = tmp_path / "folder"
     folder.mkdir()
-    code, _stdout, stderr = _run_serve([str(folder), "--no-open"])
+    code, _stdout, stderr = _run_serve(["serve", str(folder), "--no-open"])
     assert code == 1
     assert "Error: the server did not start; the log above says why" in stderr
 
@@ -748,13 +749,20 @@ def test_the_api_mode_prints_where_the_mirror_is_kept(
     store_key = origin_identity(origin.url).store_key
     location = str(home / "repos" / store_key / "repository.git")
 
-    status = ok([origin.url, "--api", "/api/source/status"])
+    status = ok(["api", "/api/source/status", "-C", origin.url])
     assert status.payload()["location"] == location
     assert status.payload()["origin"] == origin.url
     assert "<ROOT>" not in status.stdout
 
     switched = ok(
-        [origin.url, "--api", "/api/source/pin", "--data", _body(tmp_path, {"oid": origin.first})]
+        [
+            "api",
+            "/api/source/pin",
+            "-C",
+            origin.url,
+            "--data",
+            _body(tmp_path, {"oid": origin.first}),
+        ]
     )
     assert switched.payload()["status"]["location"] == location
     assert switched.stdout.count(str(home)) == 1

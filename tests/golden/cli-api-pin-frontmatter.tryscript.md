@@ -46,7 +46,7 @@ a GitHub branch is read; a pinned revision always renders under the untrusted pr
 ## Test: the pinned file’s front matter parses
 
 ```console
-$ metab checkout --ref main --api '/api/file?path=g1-aGFyYm9yLm1k' > harbor-file.txt
+$ metab api '/api/file?path=g1-aGFyYm9yLm1k' -C checkout --ref main > harbor-file.txt
 ? 0
 ```
 
@@ -69,7 +69,7 @@ The posted front matter carries the anchor; the render reports no error, and its
 Frontmatter disclosure holds the file’s keys.
 
 ```console
-$ metab checkout --ref main --api /api/kpress/render --data harbor-pin.json > harbor-pin.txt
+$ metab api /api/kpress/render -C checkout --ref main --data harbor-pin.json > harbor-pin.txt
 ? 0
 ```
 
@@ -92,7 +92,7 @@ $ grep -o '<dt>bead</dt><dd>[^<]*</dd>' harbor-pin.txt
 The same request against the working tree, a trusted folder, parses the file too.
 
 ```console
-$ metab checkout --api /api/kpress/render --data harbor-folder.json > harbor-folder.txt
+$ metab api /api/kpress/render -C checkout --data harbor-folder.json > harbor-folder.txt
 ? 0
 ```
 
@@ -110,7 +110,7 @@ read, and carry the parser’s reason beside it, quoting the file’s own line, 
 draws one from the diagnostic (`cli-ui-markdown-frontmatter-error.tryscript.md`).
 
 ```console
-$ metab checkout --ref main --api '/api/file?path=g1-YnJva2VuLm1k' > broken-file.txt
+$ metab api '/api/file?path=g1-YnJva2VuLm1k' -C checkout --ref main > broken-file.txt
 ? 0
 ```
 
@@ -123,7 +123,7 @@ $ grep -E '^  "(kind|frontmatter|frontmatter_error|frontmatter_error_detail)":' 
 ```
 
 ```console
-$ metab checkout --ref main --api /api/kpress/render --data broken-pin.json > broken-pin.txt
+$ metab api /api/kpress/render -C checkout --ref main --data broken-pin.json > broken-pin.txt
 ? 0
 ```
 

@@ -1,5 +1,5 @@
 ## No list is cached. Opening the pull request fetches its record, whose comparison in the store names the file.
-# metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --no-serve
+# metab fetch 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -26,7 +26,7 @@ gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
 ## Once the list is cached, the files route's own list names it, with no Git.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -96,7 +96,7 @@ status: 200
 --- body ---
 {"number": 7}
 --- gh ---
-# metab 'https://github.com/octo/demo/pull/7/files#diff-eae8d22bc4fc6d599e92d3cc7266ae3adb0e1ffa3c89a8d9cbbb33eec9462386L1-R1' --api '/api/plugin/github/pull-files?number=7'
+# metab api '/api/plugin/github/pull-files?number=7' -C 'https://github.com/octo/demo/pull/7/files#diff-eae8d22bc4fc6d599e92d3cc7266ae3adb0e1ffa3c89a8d9cbbb33eec9462386L1-R1'
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=7
@@ -159,7 +159,7 @@ diff_line: L1-R1 (the Changes tab opens at the file, not the line)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
 ## GitHub's Changes page is `/changes` since 2026-01-22, and `/files` its older spelling: both carry the same anchor.
-# metab 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --no-serve
+# metab fetch 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -183,7 +183,7 @@ gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
 ## A file the pull request does not change, and a hash GitHub never writes.
-# metab 'https://github.com/octo/demo/pull/7/files#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5' --no-serve
+# metab fetch 'https://github.com/octo/demo/pull/7/files#diff-b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -205,7 +205,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d' --no-serve
+# metab fetch 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -227,7 +227,7 @@ gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
 ## Offline, a pull request with no record and no list: nothing names the file, and the pin is the default branch.
-# metab 'https://github.com/octo/demo/pull/11/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2' --no-serve
+# metab fetch 'https://github.com/octo/demo/pull/11/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo

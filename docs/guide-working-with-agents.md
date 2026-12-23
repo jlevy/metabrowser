@@ -28,7 +28,7 @@ native app preview.
 ## Ask an Agent to Show You a Page
 
 For example, ask “show me what the last commit changed” or “open pull request 123 in my
-browser.” For a folder, file, or GitHub URL, the agent uses `metab --present`. With the
+browser.” For a folder, file, or GitHub URL, the agent uses `metab open`. With the
 default settings, it hands the target to the installed Mac app when available and
 otherwise starts a server for your browser.
 The [opening preference](reference-cli.md#choosing-the-app-or-a-browser) controls that
@@ -37,15 +37,15 @@ choice. To request one destination, name the app or the browser.
 ### In the App
 
 ```shell
-metab --present . --path docs/plan.md --open-in app --format json
-metab --present https://github.com/owner/repo/pull/123 --open-in app --format json
+metab open . --path docs/plan.md --open-in app --json
+metab open https://github.com/owner/repo/pull/123 --open-in app --json
 ```
 
 The report tells the agent whether macOS accepted the handoff.
 The app gives no confirmation that a window displayed the page.
 If the app is missing or cannot accept the target, the report explains why.
-See [presenting a target](reference-cli.md#presenting-a-target---present) for the report
-and exit codes.
+See [presenting a target](reference-cli.md#presenting-a-target-metab-open) for the
+report and exit codes.
 
 ### In a Browser
 
@@ -53,19 +53,19 @@ When you ask for a browser, the agent presents with `--open-in browser`, which n
 looks for the app:
 
 ```shell
-metab --present . --path docs/plan.md --open-in browser --format json
+metab open . --path docs/plan.md --open-in browser --json
 ```
 
 The browser handoff reports the server’s process ID and its address once ready.
 The agent can reuse that address for other pages under the same root and stop the server
-when you are done. On the same machine, an agent can use `--no-open` if it cannot reach
-the browser or `--present` cannot address the page.
+when you are done. On the same machine, an agent can use `metab serve --no-open` if it
+cannot reach the browser or `metab open` cannot address the page.
 It gives you the local address:
 
 ```shell
-metab . --no-open
-metab . --path docs/plan.md --no-open
-metab https://github.com/owner/repo/pull/123 --no-open
+metab serve . --no-open
+metab serve . --path docs/plan.md --no-open
+metab serve https://github.com/owner/repo/pull/123 --no-open
 ```
 
 Each prints the page it serves:
@@ -77,9 +77,8 @@ Serving /path/to/repo at http://127.0.0.1:<port>/view/docs/plan.md
 The port is the first free one from 8411, so the agent reads it from that line.
 `--no-open` leaves the choice of browser to you.
 The loopback address is reachable on that computer.
-For files on a remote machine, run
-`metab --remote example-host --path /srv/shared-files` on your computer to open the view
-through an SSH tunnel.
+For files on a remote machine, run `metab remote example-host /srv/shared-files` on your
+computer to open the view through an SSH tunnel.
 See [Remote Directories](reference-cli.md#remote-directories).
 
 One server serves every page under its folder, so the agent can hand you several
@@ -101,7 +100,7 @@ the repository.
 | `/stack/<s>`, `/stack/<s>/guided`, `/stack/<s>/docs`, `/stack/<s>/changes` | A native stack (its guide when it has one), its guide, its documents, and its changes |
 | `/stack/<s>/changes/<path>` | One changed file in a stack’s changes |
 
-`--present` cannot name a stack’s page, so to show you a stack’s guide the agent either
+`metab open` cannot name a stack’s page, so to show you a stack’s guide the agent either
 presents the top layer’s pull request, where **Stack Overview** in the stack menu opens
 the stack’s page, or serves the repository and gives you its `/stack/<s>/guided`
 address.
@@ -112,7 +111,7 @@ The server runs until the agent stops it or you ask it to.
 
 ### Let an Agent Reach the App From a Sandbox
 
-`--present` asks LaunchServices for the app and hands it the target with
+`metab open` asks LaunchServices for the app and hands it the target with
 `/usr/bin/open`, and an agent’s sandbox can block either step.
 The command then reports `lookup_failed` or `open_failed`, with the status the
 [exit-status table](reference-cli.md#exit-status) gives a target LaunchServices did not
@@ -123,20 +122,20 @@ when no app takes the target it starts a `metab` server outside the sandbox; wit
 the rerun hands the app the target or sends nothing.
 The skill never reruns a delivery to a browser outside the sandbox: it serves that page
 inside the sandbox instead.
-A rule can let the one command prefix, `metab --present`, run outside the sandbox every
-time. The skill writes `--present` first and runs the command alone, with no redirect or
-pipe, so that such a rule matches it and nothing else.
+A rule can let the one command prefix, `metab open`, run outside the sandbox every time.
+The skill runs the command alone, with no redirect or pipe, so that such a rule matches
+it and nothing else.
 
 > **A rule runs `metab` with your full access, and lets the agent start a server outside
-> the sandbox.** The rule matches `metab --present` whatever follows, so besides handing
-> the app a target, a matched command can start a `metab` server for any path the agent
+> the sandbox.** The rule matches `metab open` whatever follows, so besides handing the
+> app a target, a matched command can start a `metab` server for any path the agent
 > names: under `--open-in browser`, or under the default `auto` when no app takes the
 > target. That server runs outside the sandbox, serves the path on a loopback address the
 > report gives the agent, and keeps running after the session ends, until it is stopped.
 > No `open_in` setting prevents it, since `--open-in` overrides them.
 > **Set `present_browser: false`** in `config.yml`
 > ([Turning Browser Delivery Off](reference-cli.md#turning-browser-delivery-off)) with
-> any rule: `--present` then hands the app a target or nothing, and no option of the
+> any rule: `metab open` then hands the app a target or nothing, and no option of the
 > command undoes it. It holds while the agent cannot also write `config.yml` or choose
 > the configuration directory for that command: `METABROWSER_CONFIG_DIR`,
 > `XDG_CONFIG_HOME`, and `HOME` choose it, and a directory without `config.yml` allows a
@@ -159,12 +158,12 @@ pipe, so that such a rule matches it and nothing else.
   mode approves or asks you about each time.
   An entry in `sandbox.excludedCommands`, in your user or project settings, runs
   matching commands outside the sandbox, still through the usual permission prompts,
-  which an allow rule such as `Bash(metab --present *)` answers without asking
+  which an allow rule such as `Bash(metab open *)` answers without asking
   ([Claude Code’s sandboxing guide](https://code.claude.com/docs/en/sandboxing), which
   warns about an exclusion for a tool the agent can write):
 
   ```json
-  {"sandbox": {"excludedCommands": ["metab --present *"]}}
+  {"sandbox": {"excludedCommands": ["metab open *"]}}
   ```
 
   The entry matches the text of the call, so a redirect, a pipe, `cd`, or another
@@ -179,7 +178,7 @@ pipe, so that such a rule matches it and nothing else.
   ([Codex rules](https://learn.chatgpt.com/docs/agent-configuration/rules)):
 
   ```python
-  prefix_rule(pattern = ["metab", "--present"], decision = "allow")
+  prefix_rule(pattern = ["metab", "open"], decision = "allow")
   ```
 
 Both rules match the command as the agent types it, so a `metab` the agent runs by its
@@ -195,31 +194,31 @@ path, as it runs a separate checkout’s, needs that path in place of `metab`.
 
 ## Reading the Data Without a Browser
 
-Every route the page reads is reachable from `metab`, and each data mode runs the server
-in the same process, with no port and nothing left running, so a POST through `--api`
-changes nothing on a server that is already running.
-What a mode prints is what the page would draw, so an agent can check its work against
-the same data you see.
+Every route the page reads is reachable from `metab`, and each inspection subcommand
+runs the server in the same process, with no port and nothing left running, so a POST
+through `metab api` changes nothing on a server that is already running.
+What a command prints is what the page would draw, so an agent can check its work
+against the same data you see.
 
 | To learn | Run |
 | --- | --- |
-| Which routes this build serves | `metab ROOT --api /api/routes --format json` |
-| What the page shows for one path or address: route, kind, views, and model | `metab ROOT --show PATH` |
-| One route’s answer | `metab ROOT --api ROUTE --format json` |
-| The whole inventory | `metab ROOT --walk --format json`, or `--stream` for one record per line |
-| What a change set holds | `metab ROOT --diff BASE..TARGET`, or `--diff REV` for one commit |
-| Whether a pull request was read, and why not | `metab URL --api '/api/plugin/github/pull?number=N' --format json`, then its `state` and `last_refresh.outcome` |
+| Which routes this build serves | `metab api /api/routes -C ROOT --json` |
+| What the page shows for one path or address: route, kind, views, and model | `metab show PATH -C ROOT` |
+| One route’s answer | `metab api ROUTE -C ROOT --json` |
+| The whole inventory | `metab walk ROOT --json`, or `--stream` for one record per line |
+| What a change set holds | `metab diff BASE..TARGET -C ROOT`, or `metab diff REV -C ROOT` for one commit |
+| Whether a pull request was read, and why not | `metab api '/api/plugin/github/pull?number=N' -C URL --json`, then its `state` and `last_refresh.outcome` |
 
-With `--format json`, `--api` prints only the envelope, so the output parses, and it
-exits nonzero when the route answers outside 2xx. A pull request that cannot be read is
-not such an answer: the command still exits 0, so the skill reads the record’s `state`
-and `last_refresh.outcome` instead.
+With `--json`, `metab api` prints only the envelope, so the output parses, and it exits
+nonzero when the route answers outside 2xx. A pull request that cannot be read is not
+such an answer: the command still exits 0, so the skill reads the record’s `state` and
+`last_refresh.outcome` instead.
 Beside a checkout, a read never fetches a pull request; the skill POSTs
 `/api/plugin/github/pull-refresh` for one the cache does not hold.
-Routes that read the inventory wait for the scan to finish, so prefer one `--walk` over
-many `/api/tree` calls on a large tree.
-[The command-line guide](reference-cli.md) has every mode and option, and `metab --help`
-is the reference.
+Routes that read the inventory wait for the scan to finish, so prefer one `metab walk`
+over many `/api/tree` calls on a large tree.
+[The command-line guide](reference-cli.md) has every subcommand and option, and
+`metab --help` is the reference.
 
 ## Trust
 

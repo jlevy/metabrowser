@@ -1,5 +1,5 @@
 ## A repository is cloned, and its store is named for it.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -9,7 +9,7 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s
-# metab <ROOT> --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -58,7 +58,7 @@ status: 200
 --- stderr ---
 ## The cache is rewritten as the first release left it: the store is named by the whole digest of its identity, and the layout says f01.
 ## A read answers that the home awaits its migration, and changes nothing.
-# metab <ROOT> --api /api/cache/layout
+# metab api /api/cache/layout -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/layout
@@ -81,7 +81,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab <ROOT> --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>
 exit: 1
 --- stdout ---
 api: /api/cache/stores
@@ -93,7 +93,7 @@ status: 409
 --- stderr ---
 Error: /api/cache/stores returned HTTP 409
 ## The first open of a repository migrates the home, renames the store where it stands, and reuses it: nothing is fetched.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -102,7 +102,7 @@ store: <STORE-A>
 revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 using the clone of <ORIGIN-A> cached in <HOME>, fetched less than a minute ago
-# metab <ROOT> --api /api/cache/layout
+# metab api /api/cache/layout -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/layout
@@ -125,7 +125,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab <ROOT> --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/stores

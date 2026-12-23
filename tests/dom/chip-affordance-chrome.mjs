@@ -67,6 +67,7 @@ async function serveFolder() {
   const server = spawn(
     metab,
     [
+      "serve",
       root,
       // Untrusted, so a document's images over `http` are the chips that stand for them.
       "--untrusted",

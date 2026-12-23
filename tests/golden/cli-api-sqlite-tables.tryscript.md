@@ -39,7 +39,7 @@ A database is claimed by its first bytes whatever its name, and a `.db` file tha
 one stays binary.
 
 ```console
-$ metab dbroot --show app.db
+$ metab show app.db -C dbroot
 show: app.db
 route: /view/app.db
 object: file app.db
@@ -50,7 +50,7 @@ model: binary envelope; size=1298432
 ```
 
 ```console
-$ metab dbroot --show app.db/~6f72646572206974656d73
+$ metab show app.db/~6f72646572206974656d73 -C dbroot
 show: app.db/~6f72646572206974656d73
 route: /view/app.db/~6f72646572206974656d73
 object: file app.db/~6f72646572206974656d73
@@ -61,7 +61,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=a
 ```
 
 ```console
-$ metab dbroot --show History/items
+$ metab show History/items -C dbroot
 show: History/items
 route: /view/History/items
 object: file History/items
@@ -72,7 +72,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=H
 ```
 
 ```console
-$ metab dbroot --show fake.db
+$ metab show fake.db -C dbroot
 show: fake.db
 route: /view/fake.db
 object: file fake.db
@@ -90,7 +90,7 @@ An estimate is cheap: the largest rowid, or `ANALYZE`’s count, never a count.
 A table whose rows have no key is named by position, as a view’s rows are.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/tables?path=app.db' > answer-1.txt
+$ metab api '/api/plugin/table/tables?path=app.db' -C dbroot > answer-1.txt
 ? 0
 ```
 
@@ -200,7 +200,7 @@ $ grep -E '"(id|label|group|keyed|estimate)"' answer-1.txt
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/tables?path=History' > answer-2.txt
+$ metab api '/api/plugin/table/tables?path=History' -C dbroot > answer-2.txt
 ? 0
 ```
 
@@ -220,7 +220,7 @@ tables are muted and views badged.
 A file the kind’s extensions name that is not a database has none.
 
 ```console
-$ metab dbroot --api '/api/plugin/sqlite/children?path=app.db'
+$ metab api '/api/plugin/sqlite/children?path=app.db' -C dbroot
 api: /api/plugin/sqlite/children?path=app.db
 status: 200
 {
@@ -319,7 +319,7 @@ status: 200
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/sqlite/children?path=fake.db'
+$ metab api '/api/plugin/sqlite/children?path=fake.db' -C dbroot
 api: /api/plugin/sqlite/children?path=fake.db
 status: 200
 {
@@ -335,7 +335,7 @@ does not filter. `users` is keyed by its integer primary key, and the foreign ke
 `orders` is a back-reference here.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/schema?path=app.db/users' > users-schema.txt
+$ metab api '/api/plugin/table/schema?path=app.db/users' -C dbroot > users-schema.txt
 ? 0
 ```
 
@@ -411,7 +411,7 @@ column shows; `grants` names a `WITHOUT ROWID` table through a composite foreign
 one reference over two fields.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/schema?path=app.db/orders' > answer-4.txt
+$ metab api '/api/plugin/table/schema?path=app.db/orders' -C dbroot > answer-4.txt
 ? 0
 ```
 
@@ -432,7 +432,7 @@ $ grep -E -A10 '^  "key"' answer-4.txt
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/schema?path=app.db/grants'
+$ metab api '/api/plugin/table/schema?path=app.db/grants' -C dbroot
 api: /api/plugin/table/schema?path=app.db/grants
 status: 200
 {
@@ -546,7 +546,7 @@ Past `SORT_UNINDEXED_MAX_ROWS`, only the key and a field an index leads with sor
 rest say why, and a sort of one is refused.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/schema?path=big.db/events' > answer-6.txt
+$ metab api '/api/plugin/table/schema?path=big.db/events' -C dbroot > answer-6.txt
 ? 0
 ```
 
@@ -565,7 +565,7 @@ $ grep -E '"(name|sortable|sort_note)"' answer-6.txt
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=big.db/events&sort=kind'
+$ metab api '/api/plugin/table/rows?path=big.db/events&sort=kind' -C dbroot
 api: /api/plugin/table/rows?path=big.db/events&sort=kind
 status: 400
 {
@@ -588,7 +588,7 @@ hex with its size, text that is not valid UTF-8 is marked, and a value longer th
 page reads whole is previewed from its stored bytes with its size.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&cols=id&cols=age&cols=active&cols=prefs&cols=avatar&cols=bio' > answer-7.txt
+$ metab api '/api/plugin/table/rows?path=app.db/users&cols=id&cols=age&cols=active&cols=prefs&cols=avatar&cols=bio' -C dbroot > answer-7.txt
 ? 0
 ```
 
@@ -732,7 +732,7 @@ A reference is resolved for the whole page in one read: a value no row holds is 
 missing, and an infinite real is `{real}`.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/orders'
+$ metab api '/api/plugin/table/rows?path=app.db/orders' -C dbroot
 api: /api/plugin/table/rows?path=app.db/orders
 status: 200
 {
@@ -839,7 +839,7 @@ its own index seek, and its cursor names the region it stopped in.
 Ascending, the nulls come first; descending, last.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&sort=email&cols=email&limit=3' > answer-8.txt
+$ metab api '/api/plugin/table/rows?path=app.db/users&sort=email&cols=email&limit=3' -C dbroot > answer-8.txt
 ? 0
 ```
 
@@ -855,7 +855,7 @@ $ grep -E '"(email|next_after|count)"' answer-8.txt
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&sort=email&order=desc&cols=email&limit=3'
+$ metab api '/api/plugin/table/rows?path=app.db/users&sort=email&order=desc&cols=email&limit=3' -C dbroot
 api: /api/plugin/table/rows?path=app.db/users&sort=email&order=desc&cols=email&limit=3
 status: 200
 {
@@ -903,7 +903,7 @@ status: 200
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&sort=email&order=desc&cols=email&limit=3&after=c.WyJlbWFpbCIsImRlc2MiLCJ2IiwiRVZFQGV4YW1wbGUuY29tIixbNV0sM10' > answer-10.txt
+$ metab api '/api/plugin/table/rows?path=app.db/users&sort=email&order=desc&cols=email&limit=3&after=c.WyJlbWFpbCIsImRlc2MiLCJ2IiwiRVZFQGV4YW1wbGUuY29tIixbNV0sM10' -C dbroot > answer-10.txt
 ? 0
 ```
 
@@ -920,7 +920,7 @@ $ grep -E '"(email|next_after)"' answer-10.txt
 A cursor made for another sort is refused by name.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&sort=age&after=c.WyJlbWFpbCIsImRlc2MiLCJ2IiwiRVZFQGV4YW1wbGUuY29tIixbNV0sM10' > answer-11.txt
+$ metab api '/api/plugin/table/rows?path=app.db/users&sort=age&after=c.WyJlbWFpbCIsImRlc2MiLCJ2IiwiRVZFQGV4YW1wbGUuY29tIixbNV0sM10' -C dbroot > answer-11.txt
 Error: /api/plugin/table/rows?path=app.db/users&sort=age&after=c.WyJlbWFpbCIsImRlc2MiLCJ2IiwiRVZFQGV4YW1wbGUuY29tIixbNV0sM10 returned HTTP 400
 ? 1
 ```
@@ -936,7 +936,7 @@ An indexed sort of a table past the unindexed bound is a seek, and its count is 
 to `COUNT_CAP`.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=big.db/events&sort=at&order=desc&cols=at&limit=2' > answer-12.txt
+$ metab api '/api/plugin/table/rows?path=big.db/events&sort=at&order=desc&cols=at&limit=2' -C dbroot > answer-12.txt
 ? 0
 ```
 
@@ -957,7 +957,7 @@ A view has no key, so its rows are named by their position in its own order, and
 that calls built-in functions reads under the reads-only authorizer.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/shouting&order=desc&limit=2' > answer-13.txt
+$ metab api '/api/plugin/table/rows?path=app.db/shouting&order=desc&limit=2' -C dbroot > answer-13.txt
 ? 0
 ```
 
@@ -980,7 +980,7 @@ An order filter compares values of its own kind; a search looks in text fields a
 which; `ref=` keeps the rows that reference one record.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&f.age=gt:35&cols=name' > answer-14.txt
+$ metab api '/api/plugin/table/rows?path=app.db/users&f.age=gt:35&cols=name' -C dbroot > answer-14.txt
 ? 0
 ```
 
@@ -995,7 +995,7 @@ $ grep -E '"(name|count)"' answer-14.txt
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/users&q=EXAMPLE&cols=email' > answer-15.txt
+$ metab api '/api/plugin/table/rows?path=app.db/users&q=EXAMPLE&cols=email' -C dbroot > answer-15.txt
 ? 0
 ```
 
@@ -1036,7 +1036,7 @@ $ grep -E -A4 '"(email|searched)"' answer-15.txt
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/orders&ref=users:k.WzFd' > answer-16.txt
+$ metab api '/api/plugin/table/rows?path=app.db/orders&ref=users:k.WzFd' -C dbroot > answer-16.txt
 ? 0
 ```
 
@@ -1052,7 +1052,7 @@ $ grep -E '"(note|count)"' answer-16.txt
 The declared field pair names the same rows when it is the table’s only relationship.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/orders&ref=users:k.WzFd&via=%5B%5B%22user_id%22%5D%2C%5B%22id%22%5D%5D' > scoped-16.txt
+$ metab api '/api/plugin/table/rows?path=app.db/orders&ref=users:k.WzFd&via=%5B%5B%22user_id%22%5D%2C%5B%22id%22%5D%5D' -C dbroot > scoped-16.txt
 ? 0
 ```
 
@@ -1068,7 +1068,7 @@ $ grep -E '"(note|count)"' scoped-16.txt
 A value past the reader’s length limit is not examined, and the page counts it.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/rows?path=app.db/huge&q=small' > answer-17.txt
+$ metab api '/api/plugin/table/rows?path=app.db/huge&q=small' -C dbroot > answer-17.txt
 ? 0
 ```
 
@@ -1087,7 +1087,7 @@ A record previews each value past the record bound and counts the rows of each t
 that reference it.
 
 ```console
-$ metab dbroot --api '/api/plugin/table/record?path=app.db/users&key=k.WzFd'
+$ metab api '/api/plugin/table/record?path=app.db/users&key=k.WzFd' -C dbroot
 api: /api/plugin/table/record?path=app.db/users&key=k.WzFd
 status: 200
 {
@@ -1137,7 +1137,7 @@ status: 200
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/card?path=app.db/grants&key=k.WzFd'
+$ metab api '/api/plugin/table/card?path=app.db/grants&key=k.WzFd' -C dbroot
 api: /api/plugin/table/card?path=app.db/grants&key=k.WzFd
 status: 200
 {
@@ -1168,7 +1168,7 @@ status: 200
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/table/record?path=app.db/users&key=k.Wzk5OV0' > answer-18.txt
+$ metab api '/api/plugin/table/record?path=app.db/users&key=k.Wzk5OV0' -C dbroot > answer-18.txt
 Error: /api/plugin/table/record?path=app.db/users&key=k.Wzk5OV0 returned HTTP 404
 ? 1
 ```
@@ -1186,7 +1186,7 @@ Each object’s DDL, with its indexes and triggers, and every table’s foreign 
 table’s address, that table’s alone.
 
 ```console
-$ metab dbroot --api '/api/plugin/sqlite/schema?path=app.db/grants'
+$ metab api '/api/plugin/sqlite/schema?path=app.db/grants' -C dbroot
 api: /api/plugin/sqlite/schema?path=app.db/grants
 status: 200
 {
@@ -1222,7 +1222,7 @@ status: 200
 ```
 
 ```console
-$ metab dbroot --api '/api/plugin/sqlite/schema?path=app.db/nothing'
+$ metab api '/api/plugin/sqlite/schema?path=app.db/nothing' -C dbroot
 api: /api/plugin/sqlite/schema?path=app.db/nothing
 status: 404
 {
@@ -1240,7 +1240,7 @@ Error: /api/plugin/sqlite/schema?path=app.db/nothing returned HTTP 404
 Every route of the plugin takes a table’s address and answers for its database.
 
 ```console
-$ metab dbroot --api '/api/plugin/sqlite/info?path=app.db/users' > info.txt
+$ metab api '/api/plugin/sqlite/info?path=app.db/users' -C dbroot > info.txt
 ? 0
 ```
 

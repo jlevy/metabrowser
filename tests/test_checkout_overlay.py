@@ -100,7 +100,7 @@ def test_a_merge_heavy_depth_3_checkout_is_never_served_the_wrong_merge_base(
     # Deepened in the store, within the job: certain at A4, and the true Files changed.
     assert _names(replica, envelope["record"]["comparison"]["base"]) == "A4"
     assert envelope["record"]["unavailable"] == {}
-    compared = ok([PULL, "--api", envelope["comparison_route"]])
+    compared = ok(["api", envelope["comparison_route"], "-C", PULL])
     assert _changed_paths(compared) == {"p"}
     # The link was replaced before Git could write through it.
     assert not (merge_heavy.store / "shallow").is_symlink()
@@ -133,7 +133,7 @@ def test_offline_an_uncertain_merge_base_stays_typed_and_no_guess_is_shown(
     checkout = clone_checkout(
         replica, merge_heavy.tmp_path / "checkout", "--depth", "3", "--no-single-branch"
     )
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     # The pull request's head is fetched with the origin there, and then the network goes.
     real_fetch = pull_refs.fetch_into_store
 
@@ -178,7 +178,7 @@ def test_a_depth_1_checkout_has_an_empty_answer_that_is_uncertain_then_certain(
         pull_refs.DEEPEN_ROUNDS[: len([depth for depth in rounds if depth is not None])]
     )
     assert any(depth is not None for depth in rounds)
-    assert _changed_paths(ok([PULL, "--api", envelope["comparison_route"]])) == {"p"}
+    assert _changed_paths(ok(["api", envelope["comparison_route"], "-C", PULL])) == {"p"}
 
 
 def test_a_deepened_lender_settles_the_answer_with_no_fetch(
@@ -195,7 +195,7 @@ def test_a_deepened_lender_settles_the_answer_with_no_fetch(
     pinned_git(checkout, "remote", "set-url", "origin", replica.url)
     pinned_git(checkout, "fetch", "-q", "--deepen=10", "origin")
     pinned_git(checkout, "remote", "set-url", "origin", REMOTE_SPELLING)
-    envelope = ok([PULL, "--no-serve"])
+    envelope = ok(["fetch", PULL])
     assert envelope.exit_code == 0
     assert merge_heavy.pull()["record"]["comparison"]["base"] == replica["A4"]
     assert (merge_heavy.store / "shallow").is_symlink()
@@ -236,12 +236,13 @@ def test_an_answer_that_is_a_tip_is_certain_whatever_the_boundary_says(linear: _
     pinned_git(replica.origin, "update-ref", "refs/heads/side", tip)
     checkout = clone_checkout(replica, linear.tmp_path / "checkout")
     (checkout / ".git" / "shallow").write_text(s1 + "\n", encoding="utf-8")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     answered = ok(
         [
-            CANONICAL,
-            "--api",
+            "api",
             f"/api/plugin/diff/comparison?left={replica['H1']}&right={tip}&base_policy=merge_base",
+            "-C",
+            CANONICAL,
         ]
     )
     assert answered.payload()["resolved"]["left"]["id"] == replica["H1"]
@@ -260,10 +261,11 @@ def test_the_comparison_route_refuses_an_uncertain_merge_base_too(
     merge_heavy.pull("--checkout", str(checkout))
     answered = run_metab(
         [
-            PULL,
-            "--api",
+            "api",
             f"/api/plugin/diff/comparison?left={replica['M7']}&right={replica['H2']}"
             "&base_policy=merge_base",
+            "-C",
+            PULL,
         ]
     )
     assert answered.exit_code != 0 or "base_uncertain" in answered.stdout
@@ -274,15 +276,17 @@ def test_the_comparison_route_refuses_an_uncertain_merge_base_too(
 def test_a_named_checkouts_planted_refs_are_never_served(linear: _Stand) -> None:
     replica = linear.replica
     checkout, attacker = _planted(linear)
-    served = ok([CANONICAL, "--checkout", str(checkout), "--api", "/api/source/refs?kind=branch"])
+    served = ok(
+        ["api", "/api/source/refs?kind=branch", "-C", CANONICAL, "--checkout", str(checkout)]
+    )
     names = {row["name"]: row["commit"] for row in served.payload()["refs"]}
     assert names == {"trunk": replica["M5"]}
-    tags = ok([CANONICAL, "--api", "/api/source/refs?kind=tag"]).payload()["refs"]
+    tags = ok(["api", "/api/source/refs?kind=tag", "-C", CANONICAL]).payload()["refs"]
     assert tags == []
     assert linear.store_refs() == {"refs/remotes/origin/trunk": replica["M5"]}
     assert attacker not in linear.store_refs().values()
     # A refresh is the mirror's own fetch, with the same tips, and adds nothing of theirs.
-    assert ok([PULL, "--no-serve"]).exit_code == 0
+    assert ok(["fetch", PULL]).exit_code == 0
     assert set(linear.store_refs()) == {"refs/remotes/origin/trunk", "refs/pull/1/head"}
 
 
@@ -359,7 +363,7 @@ def test_a_fetch_negotiates_from_the_matching_remote_and_only_what_the_store_can
     (checkout / ".git" / "refs" / "remotes" / "upstream" / "blob").write_text(
         blob + "\n", encoding="utf-8"
     )
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     fetches = [
         line
         for line in trace.read_text(encoding="utf-8").splitlines()
@@ -393,7 +397,7 @@ def test_a_checkout_of_another_repository_is_refused_and_says_what_it_found(
 ) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "other")
     pinned_git(checkout, "remote", "set-url", "origin", "https://user:secret@github.com/a/b.git")
-    result = refused([PULL, "--checkout", str(checkout), "--api", STATUS])
+    result = refused(["api", STATUS, "-C", PULL, "--checkout", str(checkout)])
     assert "is not a checkout of https://github.com/octo/demo" in result.error
     assert "origin is https://github.com/a/b" in result.error
     assert "secret" not in result.stderr
@@ -408,7 +412,7 @@ def test_the_working_directory_never_lends_and_says_so_once(
     below.mkdir(parents=True)
     monkeypatch.chdir(below)
 
-    first = ok([PULL, "--api", STATUS])
+    first = ok(["api", STATUS, "-C", PULL])
     assert first.payload()["borrows"] is None
     assert first.stderr.count("--checkout") == 1
     assert f"--checkout {checkout.resolve()}" in first.stderr
@@ -417,7 +421,7 @@ def test_the_working_directory_never_lends_and_says_so_once(
     assert "lender" not in (store.parent / "store.yml").read_text(encoding="utf-8")
     # Only the origin's refs, and a full store: its own objects answer with the checkout gone.
     assert "refs/remotes/origin/release-2.0" not in linear.store_refs()
-    second = ok([PULL, "--api", STATUS])
+    second = ok(["api", STATUS, "-C", PULL])
     assert "--checkout" not in second.stderr
 
 
@@ -429,7 +433,7 @@ def test_a_planted_git_file_pointing_elsewhere_lends_nothing(
     stand_here.mkdir()
     (stand_here / ".git").write_text(f"gitdir: {checkout / '.git'}\n", encoding="utf-8")
     monkeypatch.chdir(stand_here)
-    assert ok([CANONICAL, "--api", STATUS]).payload()["borrows"] is None
+    assert ok(["api", STATUS, "-C", CANONICAL]).payload()["borrows"] is None
     assert not (linear.store / "objects" / "info" / "alternates").exists()
 
 
@@ -444,8 +448,8 @@ def test_no_suggestion_outside_a_checkout_of_the_repository(tmp_path: Path) -> N
 
 def test_a_full_mirror_is_kept_when_a_checkout_is_named_afterwards(linear: _Stand) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--no-serve"])
-    named = ok([CANONICAL, "--checkout", str(checkout), "--api", STATUS])
+    ok(["fetch", CANONICAL])
+    named = ok(["api", STATUS, "-C", CANONICAL, "--checkout", str(checkout)])
     assert named.payload()["borrows"] is None
     assert "it is kept" in named.stderr
     assert not (linear.store / "objects" / "info" / "alternates").exists()
@@ -454,14 +458,14 @@ def test_a_full_mirror_is_kept_when_a_checkout_is_named_afterwards(linear: _Stan
 def test_a_healthy_overlay_keeps_its_checkout_when_another_is_named(linear: _Stand) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
     other = clone_checkout(linear.replica, linear.tmp_path / "other")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
-    named = ok([CANONICAL, "--checkout", str(other), "--api", STATUS])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
+    named = ok(["api", STATUS, "-C", CANONICAL, "--checkout", str(other)])
     assert named.payload()["borrows"] == str(checkout.resolve())
     assert "--checkout changed nothing" in named.stderr
 
 
 def test_checkout_is_refused_on_a_folder(tmp_path: Path) -> None:
-    result = refused([str(tmp_path), "--checkout", str(tmp_path), "--api", STATUS])
+    result = refused(["api", STATUS, "-C", str(tmp_path), "--checkout", str(tmp_path)])
     assert "--checkout names a checkout" in result.error
 
 
@@ -481,9 +485,9 @@ def test_nothing_writes_to_the_checkout_from_acquisition_to_deepening(
         before = fingerprint(checkout)
         envelope = merge_heavy.pull("--checkout", str(checkout))
         assert envelope["record"]["comparison"]["base"] == replica["A4"]
-        ok([PULL, "--no-serve"])
-        ok([PULL, "--api", envelope["comparison_route"]])
-        ok([PULL, "--show", "p"])
+        ok(["fetch", PULL])
+        ok(["api", envelope["comparison_route"], "-C", PULL])
+        ok(["show", "p", "-C", PULL])
         outcome = asyncio.run(
             update_store(merge_heavy.home, merge_heavy.store.parent.name, remote_url=replica.url)
         )
@@ -542,9 +546,9 @@ def test_a_hostile_checkout_configuration_runs_nothing(merge_heavy: _Stand) -> N
     marker = merge_heavy.tmp_path / "marker"
     _hostile_configuration(checkout, marker)
     envelope = merge_heavy.pull("--checkout", str(checkout))
-    ok([PULL, "--api", envelope["comparison_route"]])
-    ok([PULL, "--show", "p"])
-    ok([PULL, "--no-serve"])
+    ok(["api", envelope["comparison_route"], "-C", PULL])
+    ok(["show", "p", "-C", PULL])
+    ok(["fetch", PULL])
     assert not marker.exists(), marker.read_text(encoding="utf-8")
 
 
@@ -564,8 +568,8 @@ def test_no_git_process_runs_with_the_checkout_as_its_repository(
         merge_heavy.replica, merge_heavy.tmp_path / "checkout", "--depth", "3", "--no-single-branch"
     )
     envelope = merge_heavy.pull("--checkout", str(checkout))
-    ok([PULL, "--api", envelope["comparison_route"]])
-    ok([PULL, "--no-serve"])
+    ok(["api", envelope["comparison_route"], "-C", PULL])
+    ok(["fetch", PULL])
     lines = trace.read_text(encoding="utf-8").splitlines()
     assert any("fetch" in line for line in lines)
     named = [line for line in lines if "built-in: git" in line or "run_command: " in line]
@@ -602,7 +606,7 @@ def test_a_lender_that_cannot_lend_falls_to_a_full_clone_and_says_why(
     spoil(checkout)
     checked = check_lender(checkout, SOURCE)
     assert isinstance(checked, LenderRefusal) and checked.code == code
-    result = ok([PULL, "--checkout", str(checkout), "--api", STATUS])
+    result = ok(["api", STATUS, "-C", PULL, "--checkout", str(checkout)])
     assert result.payload()["borrows"] is None
     assert f"{checked.message}; cloning" in result.stderr
     assert not (linear.store / "objects" / "info" / "alternates").exists()
@@ -611,7 +615,7 @@ def test_a_lender_that_cannot_lend_falls_to_a_full_clone_and_says_why(
 def test_a_lender_of_another_object_format_falls_to_a_full_clone(linear: _Stand) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
     pinned_git(checkout, "config", "extensions.objectFormat", "sha256")
-    result = ok([PULL, "--checkout", str(checkout), "--api", STATUS])
+    result = ok(["api", STATUS, "-C", PULL, "--checkout", str(checkout)])
     assert result.payload()["borrows"] is None
     assert "the checkout's objects are sha256 and the origin's are sha1; cloning" in result.stderr
 
@@ -631,7 +635,7 @@ def test_objects_that_cannot_be_read_fall_to_a_full_clone(linear: _Stand) -> Non
 def test_a_path_that_is_no_checkout_is_refused(linear: _Stand) -> None:
     empty = linear.tmp_path / "empty"
     empty.mkdir()
-    result = refused([PULL, "--checkout", str(empty), "--api", STATUS])
+    result = refused(["api", STATUS, "-C", PULL, "--checkout", str(empty)])
     assert "is not a Git checkout" in result.error
     with pytest.raises(CheckoutRefusedError):
         check_lender(linear.tmp_path / "absent", SOURCE)
@@ -686,7 +690,7 @@ def test_a_linked_worktree_lends_the_common_directorys_objects(linear: _Stand) -
     pinned_git(checkout, "worktree", "add", "-q", "-b", "feature-x", str(worktree))
     assert (worktree / ".git").is_file()
     before = fingerprint(checkout)
-    status = ok([PULL, "--checkout", str(worktree), "--api", STATUS]).payload()
+    status = ok(["api", STATUS, "-C", PULL, "--checkout", str(worktree)]).payload()
     assert status["borrows"] == str(checkout.resolve())
     assert (linear.store / "objects" / "info" / "alternates").read_text(encoding="utf-8") == (
         f"{(checkout / '.git' / 'objects').resolve()}\n"
@@ -694,7 +698,7 @@ def test_a_linked_worktree_lends_the_common_directorys_objects(linear: _Stand) -
     assert fingerprint(checkout) == before
     # The linked worktree goes; the common directory and its objects stay.
     pinned_git(checkout, "worktree", "remove", "--force", str(worktree))
-    assert ok([PULL, "--api", STATUS]).payload()["borrows"] == str(checkout.resolve())
+    assert ok(["api", STATUS, "-C", PULL]).payload()["borrows"] == str(checkout.resolve())
 
 
 def test_a_pull_request_reads_the_same_from_an_overlay_as_from_a_full_mirror(
@@ -702,22 +706,22 @@ def test_a_pull_request_reads_the_same_from_an_overlay_as_from_a_full_mirror(
 ) -> None:
     replica = linear.replica
     checkout = clone_checkout(replica, linear.tmp_path / "checkout")
-    ok([PULL, "--no-serve"])
+    ok(["fetch", PULL])
     full_record = linear.pull()["record"]
     route = linear.pull()["comparison_route"]
     full = {
-        "comparison": ok([PULL, "--api", route]).stdout,
-        "file": ok([PULL, "--show", "p"]).stdout,
-        "tree": ok([PULL, "--api", "/api/tree?depth=2"]).stdout,
+        "comparison": ok(["api", route, "-C", PULL]).stdout,
+        "file": ok(["show", "p", "-C", PULL]).stdout,
+        "tree": ok(["api", "/api/tree?depth=2", "-C", PULL]).stdout,
     }
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(linear.tmp_path / "overlay-home"))
-    overlay_record = ok([PULL, "--checkout", str(checkout), "--api", PULL_ROUTE]).payload()[
+    overlay_record = ok(["api", PULL_ROUTE, "-C", PULL, "--checkout", str(checkout)]).payload()[
         "record"
     ]
     overlay = {
-        "comparison": ok([PULL, "--api", route]).stdout,
-        "file": ok([PULL, "--show", "p"]).stdout,
-        "tree": ok([PULL, "--api", "/api/tree?depth=2"]).stdout,
+        "comparison": ok(["api", route, "-C", PULL]).stdout,
+        "file": ok(["show", "p", "-C", PULL]).stdout,
+        "tree": ok(["api", "/api/tree?depth=2", "-C", PULL]).stdout,
     }
     assert overlay_record == full_record
     assert overlay == full
@@ -734,7 +738,7 @@ def test_borrowing_copies_no_object_the_checkout_has(linear: _Stand) -> None:
     assert envelope["record"]["comparison"]["base"] == replica["M4"]
     assert linear.store_git("count-objects") == "0 objects, 0 kilobytes"
     assert linear.store_git("cat-file", "-t", replica["H1"]) == "commit"
-    status = ok([PULL, "--api", STATUS])
+    status = ok(["api", STATUS, "-C", PULL])
     assert status.payload()["borrows"] == str(checkout.resolve())
     assert status.payload()["shallow"] is False
 
@@ -759,10 +763,10 @@ def test_a_head_the_checkout_lacks_is_fetched_into_the_store_alone(linear: _Stan
 
 def test_the_store_says_what_it_borrows_and_a_full_store_says_nothing(linear: _Stand) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    first = ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    first = ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     assert f"borrowing objects from {checkout.resolve()}" in first.stderr
     assert f"borrows: {checkout.resolve()}" in first.stdout
-    again = ok([CANONICAL, "--no-serve"])
+    again = ok(["fetch", CANONICAL])
     assert f"borrowing objects from {checkout.resolve()}" in again.stderr
     store = (linear.store.parent / "store.yml").read_text(encoding="utf-8")
     assert "lender:" in store and "remote: origin" in store
@@ -772,7 +776,7 @@ def test_the_store_says_what_it_borrows_and_a_full_store_says_nothing(linear: _S
 
 
 def test_a_full_stores_record_has_no_lender_key(linear: _Stand) -> None:
-    ok([CANONICAL, "--no-serve"])
+    ok(["fetch", CANONICAL])
     assert "lender" not in (linear.store.parent / "store.yml").read_text(encoding="utf-8")
 
 
@@ -780,7 +784,7 @@ def test_a_shallow_checkout_says_so(merge_heavy: _Stand) -> None:
     checkout = clone_checkout(
         merge_heavy.replica, merge_heavy.tmp_path / "checkout", "--depth", "3", "--no-single-branch"
     )
-    result = ok([CANONICAL, "--checkout", str(checkout), "--api", STATUS])
+    result = ok(["api", STATUS, "-C", CANONICAL, "--checkout", str(checkout)])
     assert "history is shallow, as the checkout's is" in result.stderr
     assert result.payload()["shallow"] is True
     assert (merge_heavy.store / "shallow").is_symlink()
@@ -788,12 +792,12 @@ def test_a_shallow_checkout_says_so(merge_heavy: _Stand) -> None:
 
 def test_the_cache_routes_report_the_mode_and_the_lenders_health(linear: _Stand) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
-    row = ok([CANONICAL, "--api", "/api/cache/stores"]).payload()["stores"][0]
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
+    row = ok(["api", "/api/cache/stores", "-C", CANONICAL]).payload()["stores"][0]
     assert (row["mode"], row["lender"], row["publication"]) == ("overlay", "present", "published")
     assert str(checkout) not in json.dumps(row)
     shutil.move(checkout, linear.tmp_path / "moved")
-    row = ok([CANONICAL, "--api", "/api/cache/stores"]).payload()["stores"][0]
+    row = ok(["api", "/api/cache/stores", "-C", CANONICAL]).payload()["stores"][0]
     assert (row["mode"], row["lender"]) == ("overlay", "lender_missing")
 
 
@@ -837,7 +841,7 @@ def test_a_pull_requests_dangling_head_cannot_wedge_a_refresh(linear: _Stand) ->
     assert update.outcome is RefreshOutcome.succeeded
     assert "refs/pull/1/head" not in linear.store_refs()
 
-    assert ok([PULL, "--no-serve"]).exit_code == 0
+    assert ok(["fetch", PULL]).exit_code == 0
     assert linear.store_refs()["refs/pull/1/head"] == replica["H1"]
     assert linear.store_git("cat-file", "-t", replica["H1"]) == "commit"
 
@@ -855,7 +859,7 @@ def test_a_branch_the_checkout_lost_comes_back_with_the_refresh(linear: _Stand) 
     feat = pinned_git(feat_work, "rev-parse", "HEAD")
     pinned_git(replica.origin, "worktree", "remove", "--force", str(feat_work))
     checkout = clone_checkout(replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     assert linear.store_refs()["refs/remotes/origin/feat"] == feat
     pinned_git(checkout, "update-ref", "-d", "refs/remotes/origin/feat")
     pinned_git(checkout, "reflog", "expire", "--expire-unreachable=now", "--all")

@@ -50,11 +50,11 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 public nonisolated enum MetabRequirement {
     public static let minimumRelease = [0, 19, 0]
 
-    /// The flags a `metab` must take that its number cannot show (`flagShortfall`), oldest
-    /// first: `RuntimeDiscovery.validate` passes them all with `--version`. `--exit-on-eof`
-    /// ends a server with the app, `--present` resolves a GitHub link, and `--recent` lists
-    /// the recent targets.
-    public static let requiredFlags = [CLIServeLaunch.exitOnEOF, PresentDryRun.flag, RecentTargets.listFlag]
+    /// The root flags a `metab` must take that its version number cannot show
+    /// (`flagShortfall`), oldest first: `RuntimeDiscovery.validate` passes `--color never`
+    /// with `--version` (`probeArguments`), distinguishing post-redesign subcommand builds
+    /// from pre-redesign `.devN` builds of the same minor version.
+    public static let requiredFlags = [RuntimeDiscovery.colorFlag]
 
     public static var minimum: String { minimumRelease.map(String.init).joined(separator: ".") }
 
@@ -73,7 +73,7 @@ public nonisolated enum MetabRequirement {
     }
 
     /// What a `metab` that `RuntimeDiscovery.validate` found too old lacks when its number
-    /// meets the minimum: "built before --recent". Nil when its number is below the
+    /// meets the minimum: "built before --color". Nil when its number is below the
     /// minimum, which then says why. `validate` finds a build that meets the number too old
     /// only when it rejects one of `requiredFlags` as an unknown option
     /// (`RuntimeDiscovery.rejectsServeFlag`), and a build without any of them was built

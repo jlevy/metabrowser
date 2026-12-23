@@ -54,8 +54,6 @@ def _diff_action(
         fmt="json" if context.as_json else "text",
         patch_path=patch,
         check=check,
-        raise_cli_error=True,
-        check_flag="--check",
     )
 
 

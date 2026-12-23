@@ -33,7 +33,7 @@ inventory does list is an ordinary folder with no such key.
 ## Test: a hidden folder keeps its envelope and its README
 
 ```console
-$ metab hiddenroot --api '/api/file?path=.hidden/'
+$ metab api '/api/file?path=.hidden/' -C hiddenroot
 api: /api/file?path=.hidden/
 status: 200
 {
@@ -82,7 +82,7 @@ status: 200
 ## Test: so does a folder under a hidden one
 
 ```console
-$ metab hiddenroot --api '/api/file?path=.hidden/sub'
+$ metab api '/api/file?path=.hidden/sub' -C hiddenroot
 api: /api/file?path=.hidden/sub
 status: 200
 {
@@ -131,7 +131,7 @@ status: 200
 ## Test: the tree and the rollup have nothing to say about it
 
 ```console
-$ metab hiddenroot --api '/api/tree?path=.hidden' 2>&1
+$ metab api '/api/tree?path=.hidden' -C hiddenroot 2>&1
 api: /api/tree?path=.hidden
 status: 404
 {
@@ -142,7 +142,7 @@ Error: /api/tree?path=.hidden returned HTTP 404
 ```
 
 ```console
-$ metab hiddenroot --api '/api/rollup?path=.hidden' 2>&1
+$ metab api '/api/rollup?path=.hidden' -C hiddenroot 2>&1
 api: /api/rollup?path=.hidden
 status: 404
 {
@@ -155,7 +155,7 @@ Error: /api/rollup?path=.hidden returned HTTP 404
 ## Test: a symbolic link to a folder, and a folder through one
 
 ```console
-$ metab hiddenroot --api '/api/file?path=link/'
+$ metab api '/api/file?path=link/' -C hiddenroot
 api: /api/file?path=link/
 status: 200
 {
@@ -202,7 +202,7 @@ status: 200
 ```
 
 ```console
-$ metab hiddenroot --api '/api/file?path=link/nested'
+$ metab api '/api/file?path=link/nested' -C hiddenroot
 api: /api/file?path=link/nested
 status: 200
 {
@@ -249,7 +249,7 @@ status: 200
 ```
 
 ```console
-$ metab hiddenroot --api '/api/rollup?path=link' 2>&1
+$ metab api '/api/rollup?path=link' -C hiddenroot 2>&1
 api: /api/rollup?path=link
 status: 404
 {
@@ -262,7 +262,7 @@ Error: /api/rollup?path=link returned HTTP 404
 ## Test: a file inside a hidden folder still opens
 
 ```console
-$ metab hiddenroot --api '/api/file?path=.hidden/notes.txt'
+$ metab api '/api/file?path=.hidden/notes.txt' -C hiddenroot
 api: /api/file?path=.hidden/notes.txt
 status: 200
 {
@@ -299,7 +299,7 @@ status: 200
 ## Test: a dot-folder on the inventory’s allowlist is an ordinary folder
 
 ```console
-$ metab hiddenroot --api '/api/file?path=.logs/'
+$ metab api '/api/file?path=.logs/' -C hiddenroot
 api: /api/file?path=.logs/
 status: 200
 {

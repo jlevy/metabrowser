@@ -359,7 +359,11 @@ def metab_check(
     invocation = [executable]
     main_module = sys.modules.get("__main__")
     spec = main_module.__spec__ if main_module is not None else None
-    if spec is not None and spec.name in {"metabrowser.server", "metabrowser.cli.main"}:
+    if spec is not None and spec.name in {
+        "metabrowser.server",
+        "metabrowser.cli.app",
+        "metabrowser.cli.entrypoint",
+    }:
         # A module entry uses its source file as argv[0], which is not a console script.
         invocation = [sys.executable, "-m", spec.name]
     details: list[tuple[str, str]] = [
@@ -417,7 +421,7 @@ def metab_check(
             "Python selection. Follow the installation options for the matching requirement.",
             url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
         )
-    rerun = [*invocation, "--doctor", "--json"]
+    rerun = [*invocation, "doctor", "--json"]
     for directory in plugin_dirs:
         rerun.extend(("--plugins-dir", str(directory)))
     details.extend(

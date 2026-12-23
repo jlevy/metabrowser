@@ -27,12 +27,12 @@ the only list: other documents name an example and link here, and
 | Table | Holds | Held by |
 | --- | --- | --- |
 | `[[command]]` | A `metab` command the app runs, as an argument list with a placeholder for each value that varies, and what the app reads of its answer: the keys of a JSON object, the lines of a stream, or only the exit status. `shown` and `opaque` name the keys whose text the app only shows, or keeps unread | A block of the golden; `AppContractTests` |
-| `[[route]]` | A route the app asks a ready server over HTTP, and the keys it reads | A block of the golden, asked with `--api`; `AppContractTests` |
+| `[[route]]` | A route the app asks a ready server over HTTP, and the keys it reads | A block of the golden, asked with `metab api`; `AppContractTests` |
 | `[[line]]` | A line of output the app reads as text, as a pattern for the part it parses | The golden, another golden it names, or the test in `pinned_by` |
 | `[[env]]` | A variable of `metab`’s that the app sets for a child | A block that sets it, in the golden or in another golden it names |
 | `[[behavior]]` | What the app relies on that is neither a field nor a line: a server stopping when its stdin closes, the name of the executable, or a selector the app’s own script looks for in a page | What `pinned_by` names, and the copies golden for its `values` |
 | `[[copy]]` | A value of `metab`’s that the app holds a copy of, such as the port its walk starts from | The test in `pinned_by`: a Python test that reads the Swift source, or a test of the app’s that reads the golden. The copies golden records each of its `values` |
-| `[[app_side]]` | What `metab --present` reads of the app before it hands it a target | The test in `pinned_by`, and the copies golden |
+| `[[app_side]]` | What `metab open` reads of the app before it hands it a target | The test in `pinned_by`, and the copies golden |
 | `[files.*]` | Every Swift file that starts a process, decodes JSON, sends a request, or scripts a page, with what it runs or reads | The source search in `check_app_contract.py` |
 
 A `pinned_by` takes two forms.
@@ -87,8 +87,8 @@ the exit status and what the declaration says the app reads.
   An answer printed on one line changes the transcript, and then fails the app’s reader
   in `AppContractTests`.
 - **A route’s block is its status and its declared keys.** The app checks a response’s
-  status and decodes its body whole, so what `--api` prints around the answer, and how
-  it frames it, is `--api`’s own and is not recorded.
+  status and decodes its body whole, so what `metab api` prints around the answer, and
+  how it frames it, is `metab api`’s own and is not recorded.
 - **The fixtures are the driver’s own.** It builds the origin it serves and the cache it
   asks about, holding what the app tells apart and nothing more: a published source, the
   same repository under another address, one that is listed and not published, and
@@ -108,7 +108,7 @@ The line makes that change visible to the release rule, since an app already ins
 keeps the old value.
 
 The driver’s docstring says what differs from the app’s own runs and why: no server
-listens, a route is asked with `--api`, and the repository is a `file://` origin.
+listens, a route is asked with `metab api`, and the repository is a `file://` origin.
 Two lines of a clone’s report cannot be shown by a transcript, because `metab` writes
 them only after a wait, and the `Error:` line of a failed start is shown by
 `cli-github-not-found.txt`, which needs a stand-in for GitHub.
@@ -188,10 +188,10 @@ Two checks hold a release to it, and a tool asks any `metab`.
   The pull request that prepares a release adds that heading, so choosing a patch
   version for a release that changes the contract fails its `make lint-check`.
 - **Any `metab` can be asked.**
-  `python -m devtools.check_app_contract accepts /path/to/metab` runs each command the
-  app runs with `--version` after it, which a `metab` answers before it reads any other
-  option. A build that lacks a flag exits 2 naming it, which is the app’s own setup probe
-  extended to every declared command.
+  `python -m devtools.check_app_contract accepts /path/to/metab` probes each command the
+  app runs (`--version` for root probes, `--help` for subcommands).
+  A build that lacks a subcommand or flag exits 2 naming it, which is the app’s own
+  setup probe extended to every declared command.
   It starts nothing and writes nothing, and it asks no route, which needs a server.
 
 A field or flag the app begins to read is new in the declaration, so it is a change and

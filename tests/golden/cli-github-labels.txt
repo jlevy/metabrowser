@@ -1,5 +1,5 @@
 ## A cache-only read; a refresh asks GitHub for the set, one page.
-# metab https://github.com/octo/demo --api /api/plugin/github/labels
+# metab api /api/plugin/github/labels -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels
@@ -23,7 +23,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-# metab https://github.com/octo/demo --api /api/plugin/github/labels-refresh --data request.json
+# metab api /api/plugin/github/labels-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels-refresh
@@ -88,7 +88,7 @@ status: 200
 gh api user
 gh api repos/octo/demo/labels?per_page=100&page=1
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/labels
+# metab api /api/plugin/github/labels -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels
@@ -129,7 +129,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/labels-refresh --data request.json
+# metab api /api/plugin/github/labels-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels-refresh
@@ -178,7 +178,7 @@ status: 200
 --- gh ---
 ## A record cached before label colors names its labels alone; the pull envelope
 ## carries the set's entry for each, and a colored record needs none.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -519,7 +519,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -709,7 +709,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -904,7 +904,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A due refresh asks again with the page's ETag; a 304 keeps the set.
-# metab https://github.com/octo/demo --api /api/plugin/github/labels-refresh --data request.json
+# metab api /api/plugin/github/labels-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels-refresh
@@ -990,7 +990,7 @@ status: 200
 gh api user
 gh api repos/octo/demo/labels?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/labels
+# metab api /api/plugin/github/labels -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/labels

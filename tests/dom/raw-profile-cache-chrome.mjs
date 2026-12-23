@@ -52,6 +52,7 @@ async function serve(flags, requestedPort) {
   const server = spawn(
     metab,
     [
+      "serve",
       root,
       "--no-open",
       "--port",

@@ -20,8 +20,8 @@ It routes to [Presenting Targets](agent-presenting-targets.md),
 
 ## Feature and Format References
 
-- [CLI](reference-cli.md) covers command modes, outputs, settings, and exit status.
-  Run `metab --help` for flags and `metab --help-topic index` for installed manuals.
+- [CLI](reference-cli.md) covers subcommands, outputs, settings, and exit status.
+  Run `metab --help` for commands and `metab docs` for installed manuals.
 - [Files and Live Updates](reference-files.md) covers folders, file types, summaries,
   and what refreshes automatically.
 - [Git History and Comparisons](reference-git-history.md) covers history, revisions, and

@@ -414,7 +414,7 @@ def _smoke_installed_help(cli_command: list[str], env: dict[str, str]) -> None:
     with tempfile.TemporaryDirectory(prefix="metabrowser-help-smoke-") as directory:
         offline = {**env, "UV_OFFLINE": "1"}
         index = subprocess.run(
-            [*cli_command, "--help-topic", "index"],
+            [*cli_command, "docs"],
             cwd=directory,
             env=offline,
             check=True,
@@ -424,7 +424,7 @@ def _smoke_installed_help(cli_command: list[str], env: dict[str, str]) -> None:
         if [line.split()[0] for line in index.splitlines()[1:]] != [topic.name for topic in TOPICS]:
             raise RuntimeError("installed help did not list all topics")
         concepts = subprocess.run(
-            [*cli_command, "--help-topic", "concepts"],
+            [*cli_command, "docs", "concepts"],
             cwd=directory,
             env=offline,
             check=True,
@@ -476,7 +476,7 @@ def _smoke_install(wheel: Path) -> None:
         "--no-project",
         *_with_artifact(wheel),
         "metab",
-        "--doctor",
+        "doctor",
     ]
     # `--doctor` counts an `open_in` it cannot read, or `app` where no app takes a target,
     # as a problem, so the developer's own preference and config.yml would decide this
@@ -511,8 +511,8 @@ def _smoke_install(wheel: Path) -> None:
         "--no-project",
         *_with_artifact(wheel),
         "metab",
+        "check",
         str(ROOT / "tests" / "manual-fixtures"),
-        "--check-api",
     ]
     subprocess.run(api_check_command, cwd=ROOT, env=env, check=True)
 

@@ -91,7 +91,7 @@ def test_golden_stack_change(
         return result
 
     def change(query: str) -> dict[str, Any]:
-        result = run(CANONICAL, "--api", f"{ROUTE}?{query}")
+        result = run("api", f"{ROUTE}?{query}", "-C", CANONICAL)
         return result.payload()
 
     blocks.append("## No snapshot yet: no stack has a change, and nothing asks GitHub.\n")
@@ -102,9 +102,10 @@ def test_golden_stack_change(
     request = tmp_path / "request.json"
     request.write_text("{}\n")
     run(
-        CANONICAL,
-        "--api",
+        "api",
         "/api/plugin/github/stacks-refresh",
+        "-C",
+        CANONICAL,
         "--data",
         str(request),
         gh_free=False,
@@ -116,13 +117,14 @@ def test_golden_stack_change(
     def listed(number: int) -> None:
         """Fetch pull request *number*'s record, then its list of changed files from it."""
 
-        assert run(f"{CANONICAL}/pull/{number}", "--no-serve", gh_free=False).exit_code == 0
+        assert run("fetch", f"{CANONICAL}/pull/{number}", gh_free=False).exit_code == 0
         body = lists / f"files-{number}.json"
         body.write_text(json.dumps({"number": number}) + "\n")
         refresh = run(
-            CANONICAL,
-            "--api",
+            "api",
             "/api/plugin/github/pull-files-refresh",
+            "-C",
+            CANONICAL,
             "--data",
             str(body),
             gh_free=False,
@@ -148,7 +150,7 @@ def test_golden_stack_change(
     blocks.append("## A stack of one pull request whose list is not fetched has none.\n")
     assert change("number=90")["reason"] == "not_cached"
     blocks.append("## A request that names anything but the stack's number is refused.\n")
-    refused = run(CANONICAL, "--api", f"{ROUTE}?number=70&left=main")
+    refused = run("api", f"{ROUTE}?number=70&left=main", "-C", CANONICAL)
     assert "status: 400" in refused.stdout
     rendered = label_home(Labels().apply("".join(blocks)), home)
     assert str(tmp_path) not in rendered and "file://" not in rendered

@@ -44,7 +44,7 @@ counts are literal.
 ## Test: plain folder returns negative repository envelope
 
 ```console
-$ metab plainroot --api '/api/git/pulse?sync=1&now=1735689600'
+$ metab api '/api/git/pulse?sync=1&now=1735689600' -C plainroot
 api: /api/git/pulse?sync=1&now=1735689600
 status: 200
 {
@@ -57,7 +57,7 @@ status: 200
 ## Test: unborn HEAD returns ready empty pulse
 
 ```console
-$ metab unbornroot --api '/api/git/pulse?sync=1&now=1735689600'
+$ metab api '/api/git/pulse?sync=1&now=1735689600' -C unbornroot
 api: /api/git/pulse?sync=1&now=1735689600
 status: 200
 {
@@ -121,7 +121,7 @@ status: 200
 ## Test: default branch all-time pulse
 
 ```console
-$ metab gitroot --api '/api/git/pulse?sync=1&now=1735689600'
+$ metab api '/api/git/pulse?sync=1&now=1735689600' -C gitroot
 api: /api/git/pulse?sync=1&now=1735689600
 status: 200
 {
@@ -318,7 +318,7 @@ status: 200
 ## Test: bounded 30d window with net churn
 
 ```console
-$ metab gitroot --api '/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600'
+$ metab api '/api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600' -C gitroot
 api: /api/git/pulse?window=30d&include_churn=1&sync=1&now=1735689600
 status: 200
 {
@@ -632,7 +632,7 @@ status: 200
 ## Test: all-branches scope includes side branch commits
 
 ```console
-$ metab gitroot --api '/api/git/pulse?scope=all&sync=1&now=1735689600'
+$ metab api '/api/git/pulse?scope=all&sync=1&now=1735689600' -C gitroot
 api: /api/git/pulse?scope=all&sync=1&now=1735689600
 status: 200
 {
@@ -829,7 +829,7 @@ status: 200
 ## Test: invalid window parameter returns HTTP 400
 
 ```console
-$ metab gitroot --api '/api/git/pulse?window=invalid'
+$ metab api '/api/git/pulse?window=invalid' -C gitroot
 api: /api/git/pulse?window=invalid
 status: 400
 {

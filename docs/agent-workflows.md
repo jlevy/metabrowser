@@ -23,28 +23,29 @@ the environment, to hold `@latest` back to releases that have aged past the revi
 window.
 
 `<invocation>` below means whichever of those two commands applies.
-Run `<invocation> --help` before the first operation when the required flags are not
-already clear. Serving is the default operation; every other operation is a mode flag on
-the same single command.
+Run `<invocation> --help` (or `<invocation> help <command>`) before the first operation
+when the required options are not already clear.
+Every operation is an explicit subcommand (`open`, `serve`, `show`, `api`, `walk`,
+`diff`, `fetch`, `config`, `cache`, `recent`, `plugins`, `logs`, `doctor`, `check`,
+`docs`).
 
 A cool-off decides which release `@latest` resolves to, so treat `--help` as
 authoritative rather than assuming this document matches the installed build.
-A release older than the flat CLI exposes `serve`, `walk`, `plugins`, and `remote`
-subcommands instead of mode flags; report that and use its own help if the environment
-resolves one.
+A release older than the subcommand CLI uses flat mode flags instead of subcommands;
+report that and use its own help if the environment resolves one.
 
 The bundled manuals match the installed `metab`. Use `metab --version` to identify that
 build.
 The Unreleased section of the [changelog](../CHANGELOG.md) lists changes since the
 newest release. If you need an unreleased feature, follow
 [Install metab](guide-installation.md#install-metab) for the code on `main` and use the
-checkout’s `.venv/bin/metab`. When a command here fails with `No such option`, or
-`--api` answers 404 for a route named here, check the build’s own `--help` and report
-any version mismatch.
+checkout’s `.venv/bin/metab`. When a command here fails with `No such command` or
+`No such option`, or `metab api` answers 404 for a route named here, check the build’s
+own `--help` and report any version mismatch.
 Use one build for one cache: an older `metab` reads a record a newer one wrote as
 `absent`, with the reason `schema_mismatch` or `unreadable`. The macOS app is a separate
 front end over the same server.
-Use `--present` to hand it a page.
+Use `metab open` to hand it a page.
 See the [current macOS runtime requirement](guide-installation.md#release-status).
 
 ## Check the Required Tools
@@ -55,12 +56,12 @@ Private GitHub URLs and fresh pull-request metadata also need `gh` signed in wit
 to the repository, even for a public pull request.
 An existing checkout or cached record can still be read without new GitHub work.
 
-Use `<invocation> --doctor` to identify the runtime and tools in the environment that
-will run the task. Follow
-[Git and GitHub Setup](guide-installation.md#git-and-github-setup) when that capability
-needs repair; a missing optional tool does not prevent unrelated local file work.
-Have the user complete interactive `gh auth login --hostname github.com`, then verify
-with `gh auth status --active --hostname github.com`. Check repository visibility with
+Use `<invocation> doctor` to identify the runtime and tools in the environment that will
+run the task. Follow [Git and GitHub Setup](guide-installation.md#git-and-github-setup)
+when that capability needs repair; a missing optional tool does not prevent unrelated
+local file work. Have the user complete interactive
+`gh auth login --hostname github.com`, then verify with
+`gh auth status --active --hostname github.com`. Check repository visibility with
 `gh repo view owner/repo`, then verify the actual Metabrowser operation; authentication
 alone does not prove repository or pull-request access.
 Do not request a token in chat.
@@ -73,14 +74,14 @@ and environment from the terminal.
   a browser: see
   [Hand the User a Page](agent-presenting-targets.md#hand-the-user-a-page)
 - Read the data behind any view without a browser:
-  `<invocation> <root> --api <route> --format json` issues one API route and prints its
-  answer as one JSON document, and `<invocation> <root> --show <path>` reports the
-  route, kind, views, and model for one selection or address.
-  `<invocation> <root> --api /api/routes --format json` lists the routes this build
-  serves. Each of these runs a server of its own inside the command, so a POST through
-  `--api` changes nothing on a server that is already running
-- Produce a text, JSON, YAML, or streaming inventory: use `<path> --walk` with
-  `--format` and `--stream` as needed
+  `<invocation> api <route> -C <root> --json` issues one API route and prints its answer
+  as one JSON document, and `<invocation> show <path> -C <root>` reports the route,
+  kind, views, and model for one selection or address.
+  `<invocation> api /api/routes -C <root> --json` lists the routes this build serves.
+  Each of these runs a server of its own inside the command, so a POST through
+  `metab api` changes nothing on a server that is already running
+- Produce a text, JSON, YAML, or streaming inventory: use `metab walk <path>` with
+  `--json`, `--format`, and `--stream` as needed
 - Read a log, including one still being written: see
   [Read Logs](agent-inspecting-data.md#read-logs)
 - Read commits and diffs: see
@@ -95,9 +96,9 @@ and environment from the terminal.
   [Measure Performance](agent-inspecting-data.md#measure-performance)
 - Browse a remote directory through SSH: see
   [Browse a Remote Directory](agent-presenting-targets.md#browse-a-remote-directory)
-- Inspect or validate plugins: use `--plugins --json` for structured discovery,
-  `--plugin <name> --json` for one resolved plugin, and `--doctor --json` for
-  machine-readable validation
+- Inspect or validate plugins: use `metab plugins list --json` for structured discovery,
+  `metab plugins show <name> --json` for one resolved plugin, and `metab doctor --json`
+  for machine-readable validation
 - Investigate low disk space or clean the repository cache: see
   [Inspect and Clean the Cache](agent-inspecting-data.md#inspect-and-clean-the-cache)
 
@@ -108,8 +109,8 @@ and environment from the terminal.
 - Serve or present only paths the user placed in scope, and present a GitHub URL only
   for a repository the user asked to see, since the app clones and reads it with their
   `gh` sign-in
-- Reach the app only through `--present`, without `--app-bundle-id`: never run `open` on
-  it, which skips the check that the bundle is the installed Metabrowser app
+- Reach the app only through `metab open`, without `--app-bundle-id`: never run `open`
+  on it, which skips the check that the bundle is the installed Metabrowser app
 - Keep the default localhost binding.
   Never expose Metabrowser directly to the public internet; change the binding only for
   an explicitly requested trusted network.
@@ -118,25 +119,25 @@ and environment from the terminal.
 - Keep Python entry-point plugins in the same uvx or uv tool environment as Metabrowser;
   run `uvx --with <distribution>==<version> metabrowser@latest` only for an explicitly
   trusted, version-pinned plugin distribution
-- Prefer `--walk --format json` when the task needs machine-readable inventory rather
-  than an interactive browser
+- Prefer `metab walk <path> --json` when the task needs machine-readable inventory
+  rather than an interactive browser
 - Parse JSON from standard output; human-readable diagnostics, such as the `selection`
-  and `pull_request` lines of a URL-backed `--api` or `--show`, use standard error, as
-  does a `slow server request` line, which reports a request’s time and is not a
-  failure. `--no-serve` prints its report for a person on standard output
-- In a headless environment, avoid opening a browser: serve with `--no-open` rather than
-  presenting, which may start a browser, and report the local URL and whether the server
-  is still running
-- Preserve nonzero exits from all plugin modes; discovery errors mean the registry is
-  partial even when some plugins were returned
+  and `pull_request` lines of a URL-backed `metab api` or `metab show`, use standard
+  error, as does a `slow server request` line, which reports a request’s time and is not
+  a failure. `metab fetch` prints its report for a person on standard output
+- In a headless environment, avoid opening a browser: serve with
+  `metab serve <root> --no-open` rather than `metab open`, which may start a browser,
+  and report the local URL and whether the server is still running
+- Preserve nonzero exits from `plugins` and `doctor`; discovery errors mean the registry
+  is partial even when some plugins were returned
 
 ## Report the Result
 
 State what Metabrowser opened or inspected; for a page handed to the app, what you
 handed it, the file itself for a file, and that the app was handed it without confirming
-a window shows it; for a server, whether you or `--present` started it, the served root,
-the selected file when applicable, each address you handed the user, and whether the
-server is still running; and any plugin or validation errors.
+a window shows it; for a server, whether you or `metab open` started it, the served
+root, the selected file when applicable, each address you handed the user, and whether
+the server is still running; and any plugin or validation errors.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

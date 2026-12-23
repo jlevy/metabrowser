@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import typer
 
 from metabrowser.cli import diff_cli
 from metabrowser.diff.adapters import git as adapter
+from metabrowser.errors import CLIError
 from tests.diff_fixture_repo import git
 from tests.required_tools import needs_git
 
@@ -86,10 +86,8 @@ def test_every_file_is_hydrated_and_one_too_large_alone_is_said(
     assert "A    c.txt  [+30]" in text
     assert "M    logo.bin  [binary]" in text
 
-    with pytest.raises(typer.Exit) as refused:
+    with pytest.raises(CLIError, match=r"carries no textual patch \(too_large\)"):
         _run(root, capsys, patch_path="big.txt")
-    assert refused.value.exit_code == 2
-    assert "carries no textual patch (too_large)" in capsys.readouterr().err
 
 
 def test_diff_check_refuses_a_comparison_it_cannot_apply_whole_by_name(
@@ -98,8 +96,7 @@ def test_diff_check_refuses_a_comparison_it_cannot_apply_whole_by_name(
     root = _sized(tmp_path)
     assert "apply: clean" in _run(root, capsys, check=True)
     monkeypatch.setattr(adapter, "MAX_FILE_PATCH_BYTES", 400)
-    with pytest.raises(typer.Exit) as refused:
+    with pytest.raises(CLIError) as refused:
         _run(root, capsys, check=True)
-    assert refused.value.exit_code == 2
-    err = capsys.readouterr().err
-    assert "--diff-check" in err and "big.txt" in err and "too_large" in err
+    message = str(refused.value)
+    assert "--check" in message and "big.txt" in message and "too_large" in message

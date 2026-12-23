@@ -844,13 +844,13 @@ def test_a_route_named_in_a_command_is_evidence(
     _write_golden(
         golden_dir,
         "direct.tryscript.md",
-        "```console\n$ metab root --api '/api/tree?depth=1'\n```\n",
+        "```console\n$ metab api '/api/tree?depth=1' -C root\n```\n",
     )
     monkeypatch.setattr(check_parity, "GOLDEN_DIR", golden_dir)
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
-        _write_registry(tmp_path, "| `/api/tree` | covered | `--api` | `direct.tryscript.md` |"),
+        _write_registry(tmp_path, "| `/api/tree` | covered | `api` | `direct.tryscript.md` |"),
     )
 
     assert check_parity.check() == []
@@ -865,15 +865,13 @@ def test_a_route_command_may_set_its_environment_before_metab(
     _write_golden(
         golden_dir,
         "environment.tryscript.md",
-        "```console\n$ METABROWSER_CACHE_DIR=$PWD/home metab root --api /api/tree\n{}\n```\n",
+        "```console\n$ METABROWSER_CACHE_DIR=$PWD/home metab api /api/tree -C root\n{}\n```\n",
     )
     monkeypatch.setattr(check_parity, "GOLDEN_DIR", golden_dir)
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
-        _write_registry(
-            tmp_path, "| `/api/tree` | covered | `--api` | `environment.tryscript.md` |"
-        ),
+        _write_registry(tmp_path, "| `/api/tree` | covered | `api` | `environment.tryscript.md` |"),
     )
 
     assert check_parity.check() == []
@@ -884,7 +882,7 @@ def test_a_route_command_may_set_its_environment_before_metab(
     [
         "METABROWSER_CACHE_DIR=$PWD/home printf /api/tree",
         "METABROWSER_CACHE_DIR=$PWD/home",
-        "--api=/api/tree metab root --api /api/rollup",
+        "--api=/api/tree metab api /api/rollup -C root",
     ],
 )
 def test_an_environment_prefix_cannot_launder_another_command(
@@ -900,9 +898,7 @@ def test_an_environment_prefix_cannot_launder_another_command(
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
-        _write_registry(
-            tmp_path, "| `/api/tree` | covered | `--api` | `environment.tryscript.md` |"
-        ),
+        _write_registry(tmp_path, "| `/api/tree` | covered | `api` | `environment.tryscript.md` |"),
     )
 
     problems = check_parity.check()
@@ -915,21 +911,21 @@ def test_a_mode_that_resolves_a_route_internally_is_evidence(
     monkeypatch: pytest.MonkeyPatch,
     no_registered_kinds: None,
 ) -> None:
-    """`--show` issues /api/file without naming it, so the mode is the evidence."""
+    """`show` issues /api/file without naming it, so the subcommand is the evidence."""
 
     monkeypatch.setattr(check_parity, "registered_surfaces", lambda: {"/api/file"})
     golden_dir = tmp_path / "golden"
     _write_golden(
         golden_dir,
         "indirect.tryscript.md",
-        "```console\n$ metab root --show README.md\n? 0\n```\n",
+        "```console\n$ metab show README.md -C root\n? 0\n```\n",
     )
     monkeypatch.setattr(check_parity, "GOLDEN_DIR", golden_dir)
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
         _write_registry(
-            tmp_path, "| `/api/file` | covered | `--show PATH` | `indirect.tryscript.md` |"
+            tmp_path, "| `/api/file` | covered | `show PATH` | `indirect.tryscript.md` |"
         ),
     )
 
@@ -1086,25 +1082,25 @@ def _in_process_block(command: str, exit_status: str = "0", stdout: str = "") ->
 @pytest.mark.parametrize(
     ("transcript", "problem"),
     [
-        (_in_process_block("metab root --api /api/tree --data body.json"), None),
+        (_in_process_block("metab api /api/tree -C root --data body.json"), None),
         # One passing command among others is enough, as it is in a tryscript.
         (
-            _in_process_block("metab root --walk")
-            + _in_process_block("metab 'root' --api /api/tree"),
+            _in_process_block("metab walk root")
+            + _in_process_block("metab api /api/tree -C 'root'"),
             None,
         ),
-        (_in_process_block("metab root --api /api/tree", "1"), "no successful exact"),
+        (_in_process_block("metab api /api/tree -C root", "1"), "no successful exact"),
         # A transcript writes a process that was killed with a word for its exit.
-        (_in_process_block("metab root --api /api/tree", "killed"), "no successful exact"),
-        (_in_process_block("metab root --api /api/treetop"), "never exercises it"),
+        (_in_process_block("metab api /api/tree -C root", "killed"), "no successful exact"),
+        (_in_process_block("metab api /api/treetop -C root"), "never exercises it"),
         (_in_process_block("printf /api/tree"), "never exercises it"),
         # What a command printed is not a command that ran, whatever it looks like.
         (
-            _in_process_block("metab root --walk", stdout="metab root --api /api/tree\n"),
+            _in_process_block("metab walk root", stdout="metab api /api/tree -C root\n"),
             "never exercises it",
         ),
         # Nothing runs a console block in a `.txt`, so it is not evidence here.
-        ("```console\n$ metab root --api /api/tree\n{}\n```\n", "never exercises it"),
+        ("```console\n$ metab api /api/tree -C root\n{}\n```\n", "never exercises it"),
     ],
     ids=[
         "exits-0",
@@ -1130,7 +1126,7 @@ def test_a_named_in_process_golden_is_held_to_the_same_route_rules(
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
-        _write_registry(tmp_path, "| `/api/tree` | covered | `--api` | `session.txt` |"),
+        _write_registry(tmp_path, "| `/api/tree` | covered | `api` | `session.txt` |"),
     )
 
     problems = check_parity.check()
@@ -1142,7 +1138,7 @@ def test_a_named_in_process_golden_is_held_to_the_same_route_rules(
 
 
 # One whole command as the gate reads it, printed by a command rather than run by one.
-_PRINTED_COMMAND = "# metab root --api /api/tree\nexit: 0\n--- stdout ---\n"
+_PRINTED_COMMAND = "# metab api /api/tree -C root\nexit: 0\n--- stdout ---\n"
 
 
 def test_a_printed_command_header_reads_as_a_command_so_it_cannot_be_recorded(
@@ -1159,18 +1155,18 @@ def test_a_printed_command_header_reads_as_a_command_so_it_cannot_be_recorded(
     _write_golden(
         golden_dir,
         "session.txt",
-        _in_process_block("metab root --walk", stdout=_PRINTED_COMMAND),
+        _in_process_block("metab walk root", stdout=_PRINTED_COMMAND),
     )
     monkeypatch.setattr(check_parity, "GOLDEN_DIR", golden_dir)
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
-        _write_registry(tmp_path, "| `/api/tree` | covered | `--api` | `session.txt` |"),
+        _write_registry(tmp_path, "| `/api/tree` | covered | `api` | `session.txt` |"),
     )
 
     assert check_parity.check() == []
     with pytest.raises(ValueError, match="2 command headers"):
-        block("metab root --walk", 0, _PRINTED_COMMAND, "")
+        block("metab walk root", 0, _PRINTED_COMMAND, "")
 
 
 @pytest.mark.parametrize(
@@ -1225,15 +1221,15 @@ def test_a_failing_tryscript_is_supplemented_by_a_named_in_process_golden(
     _write_golden(
         golden_dir,
         "failed.tryscript.md",
-        "```console\n$ metab root --api /api/tree\nstatus: 202\n? 1\n```\n",
+        "```console\n$ metab api /api/tree -C root\nstatus: 202\n? 1\n```\n",
     )
-    _write_golden(golden_dir, "session.txt", _in_process_block("metab root --api /api/tree"))
+    _write_golden(golden_dir, "session.txt", _in_process_block("metab api /api/tree -C root"))
     monkeypatch.setattr(check_parity, "GOLDEN_DIR", golden_dir)
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
         _write_registry(
-            tmp_path, "| `/api/tree` | covered | `--api` | `failed.tryscript.md`, `session.txt` |"
+            tmp_path, "| `/api/tree` | covered | `api` | `failed.tryscript.md`, `session.txt` |"
         ),
     )
 
@@ -1243,13 +1239,13 @@ def test_a_failing_tryscript_is_supplemented_by_a_named_in_process_golden(
 @pytest.mark.parametrize(
     ("golden", "evidence"),
     [
-        ("```console\n$ metab root --api /api/tree\n{}\n? 0\n```\n", True),
+        ("```console\n$ metab api /api/tree -C root\n{}\n? 0\n```\n", True),
         # tryscript runs a `bash` fence as it runs a `console` one.
-        ("```bash\n$ metab root --api /api/tree\n{}\n```\n", True),
+        ("```bash\n$ metab api /api/tree -C root\n{}\n```\n", True),
         # An indented fence opens nothing, so tryscript never runs this command.
-        ("  ```console\n  $ metab root --api /api/tree\n  {}\n  ```\n", False),
-        ("```shell\n$ metab root --api /api/tree\n{}\n```\n", False),
-        ("```console\n$ metab root --api /api/tree\n{}\n", False),
+        ("  ```console\n  $ metab api /api/tree -C root\n  {}\n  ```\n", False),
+        ("```shell\n$ metab api /api/tree -C root\n{}\n```\n", False),
+        ("```console\n$ metab api /api/tree -C root\n{}\n", False),
     ],
     ids=["console", "bash", "indented-fence", "other-info-string", "unclosed-fence"],
 )
@@ -1266,7 +1262,7 @@ def test_only_a_block_tryscript_runs_is_evidence(
     monkeypatch.setattr(
         check_parity,
         "REGISTRY_DOC",
-        _write_registry(tmp_path, "| `/api/tree` | covered | `--api` | `block.tryscript.md` |"),
+        _write_registry(tmp_path, "| `/api/tree` | covered | `api` | `block.tryscript.md` |"),
     )
 
     problems = check_parity.check()
@@ -1283,12 +1279,12 @@ def test_an_error_golden_can_supplement_successful_route_evidence(
     _write_golden(
         golden_dir,
         "success.tryscript.md",
-        "```console\n$ metab root --api /api/tree\n{}\n? 0\n```\n",
+        "```console\n$ metab api /api/tree -C root\n{}\n? 0\n```\n",
     )
     _write_golden(
         golden_dir,
         "error.tryscript.md",
-        "```console\n$ metab root --api /api/tree\nerror\n? 1\n```\n",
+        "```console\n$ metab api /api/tree -C root\nerror\n? 1\n```\n",
     )
     monkeypatch.setattr(check_parity, "GOLDEN_DIR", golden_dir)
     monkeypatch.setattr(
@@ -1382,7 +1378,7 @@ def test_interaction_commands_cannot_smuggle_eval_before_a_session_name(
 def _model_row_problems(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str, command: str, golden: str
 ) -> list[str]:
-    monkeypatch.setattr(check_parity, "_MODEL_MODES", {"--present": "cli/present.py"})
+    monkeypatch.setattr(check_parity, "_MODEL_MODES", {"open": "cli/present.py"})
     golden_dir = tmp_path / "golden"
     _write_golden(golden_dir, "present.tryscript.md", golden)
     doc = _write_registry(tmp_path, "| `/api/tree` | exempt | — | streaming |")
@@ -1398,7 +1394,7 @@ def _model_row_problems(
     return [problem for problem in check_parity.check() if "app.present" in problem]
 
 
-_PRESENT_COMMAND = "metab notes --present --dry-run --format json"
+_PRESENT_COMMAND = "metab open notes --dry-run --json"
 
 
 def test_a_model_a_mode_owns_is_covered_by_a_golden_that_runs_the_mode(
@@ -1421,8 +1417,8 @@ def test_a_model_a_mode_owns_is_covered_by_a_golden_that_runs_the_mode(
     [
         # Only a module a mode owns, and only through that mode.
         ("cli/serve.py", _PRESENT_COMMAND, "an owned model must name exactly one module"),
-        ("cli/present.py", "metab notes --walk --format json", "does not run the mode"),
-        ("cli/present.py", "metab notes --present --api /api/tree", "cannot be shown by --api"),
+        ("cli/present.py", "metab walk notes --json", "does not run the subcommand"),
+        ("cli/present.py", "metab api /api/tree -C notes", "cannot be shown by `api`"),
     ],
 )
 def test_an_owned_model_cannot_be_credited_to_another_module_or_mode(
@@ -1445,13 +1441,13 @@ def test_a_mode_that_owns_a_model_needs_a_row(
 ) -> None:
     # The fixture registry has no `owned-model` row, as the real one would with both
     # `app.present-*` data rows deleted.
-    monkeypatch.setattr(check_parity, "_MODEL_MODES", {"--present": "cli/present.py"})
+    monkeypatch.setattr(check_parity, "_MODEL_MODES", {"open": "cli/present.py"})
     doc = _write_registry(tmp_path, "| `/api/tree` | exempt | — | streaming |")
     monkeypatch.setattr(check_parity, "REGISTRY_DOC", doc)
 
     problems = check_parity.check()
 
     assert any(
-        "--present owns the model in 'cli/present.py'" in problem and "no 'owned-model'" in problem
+        "open owns the model in 'cli/present.py'" in problem and "no 'owned-model'" in problem
         for problem in problems
     ), problems

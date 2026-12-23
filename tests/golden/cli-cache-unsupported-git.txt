@@ -1,15 +1,15 @@
 ## Git 2.43.0 is below the acquisition floor. The first acquisition is refused and the application home is not created.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: unsupported Git version (git version 2.43.0); acquisition requires 2.43.7 or a patched release at least 2.50.1 on a newer track
-# metab <ORIGIN-A> --api /api/cache/layout
+# metab api /api/cache/layout -C <ORIGIN-A>
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: unsupported Git version (git version 2.43.0); acquisition requires 2.43.7 or a patched release at least 2.50.1 on a newer track
-# metab <ROOT> --api /api/cache/layout
+# metab api /api/cache/layout -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/layout
@@ -24,13 +24,13 @@ status: 200
 }
 --- stderr ---
 ## An empty directory named as the home is left empty.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: unsupported Git version (git version 2.43.0); acquisition requires 2.43.7 or a patched release at least 2.50.1 on a newer track
 ## With a Git at or above the floor, A is acquired.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -41,7 +41,7 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s
 ## Below the floor again, with origin A moved away, A is reused without Git, and a new source B is refused without changing the home.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -50,12 +50,12 @@ store: <STORE-A>
 revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 using the clone of <ORIGIN-A> cached in <HOME>, fetched less than a minute ago
-# metab <ORIGIN-B> --no-serve
+# metab fetch <ORIGIN-B>
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: unsupported Git version (git version 2.43.0); acquisition requires 2.43.7 or a patched release at least 2.50.1 on a newer track
-# metab <ROOT> --api /api/cache/sources
+# metab api /api/cache/sources -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/sources

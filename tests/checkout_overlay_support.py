@@ -76,7 +76,7 @@ class _Stand:
             self.monkeypatch.setenv(name, value)
 
     def pull(self, *flags: str) -> dict[str, Any]:
-        result = ok([PULL, *flags, "--api", PULL_ROUTE])
+        result = ok(["api", PULL_ROUTE, "-C", PULL, *flags])
         return result.payload()
 
 
@@ -241,7 +241,7 @@ def _store_with_dangling_ref(stand: _Stand) -> tuple[Path, str]:
     feat = pinned_git(feat_work, "rev-parse", "HEAD")
     pinned_git(replica.origin, "worktree", "remove", "--force", str(feat_work))
     checkout = clone_checkout(replica, stand.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     assert stand.store_refs()["refs/remotes/origin/feat"] == feat
     pinned_git(replica.origin, "branch", "-q", "-D", "feat")
     pinned_git(checkout, "remote", "set-url", "origin", replica.url)
@@ -265,7 +265,7 @@ def refused_cat_file(store: Path, oid: str) -> bool:
 @pytest.fixture
 def moved(linear: _Stand) -> Iterator[tuple[_Stand, Path, Path]]:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([PULL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", PULL, "--checkout", str(checkout)])
     target = linear.tmp_path / "moved"
     shutil.move(checkout, target)
     yield linear, checkout, target
@@ -287,7 +287,7 @@ def _shallow_heavy(stand: _Stand) -> Path:
 def _lender_missing(result: Invocation, reason: str) -> None:
     assert "(lender_missing)" in result.error
     assert reason in result.error
-    assert f"metab {CANONICAL} --checkout <new path>" in result.error
+    assert f"metab serve {CANONICAL} --checkout <new path>" in result.error
     assert "Traceback" not in result.stderr
 
 

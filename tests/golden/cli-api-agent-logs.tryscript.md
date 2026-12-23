@@ -23,7 +23,7 @@ The fixtures are synthetic; `tests/test_agent_log_formats.py` pins the parsed ev
 ## Test: a Claude Code session transcript
 
 ```console
-$ metab root --show claude-transcript.jsonl
+$ metab show claude-transcript.jsonl -C root
 show: claude-transcript.jsonl
 route: /view/claude-transcript.jsonl
 object: file claude-transcript.jsonl
@@ -36,7 +36,7 @@ model: jsonl envelope; size=10570
 ## Test: a Codex rollout
 
 ```console
-$ metab root --show codex-rollout.jsonl
+$ metab show codex-rollout.jsonl -C root
 show: codex-rollout.jsonl
 route: /view/codex-rollout.jsonl
 object: file codex-rollout.jsonl
@@ -51,7 +51,7 @@ model: jsonl envelope; size=6611
 Records without conversation count as `system`; each content block counts once.
 
 ```console
-$ metab root --api '/api/plugin/agents/charts?path=claude-transcript.jsonl'
+$ metab api '/api/plugin/agents/charts?path=claude-transcript.jsonl' -C root
 api: /api/plugin/agents/charts?path=claude-transcript.jsonl
 status: 200
 {
@@ -138,7 +138,7 @@ status: 200
 Commands run inside Codex’s `exec` tool count as tool calls of their own.
 
 ```console
-$ metab root --api '/api/plugin/agents/charts?path=codex-rollout.jsonl'
+$ metab api '/api/plugin/agents/charts?path=codex-rollout.jsonl' -C root
 api: /api/plugin/agents/charts?path=codex-rollout.jsonl
 status: 200
 {

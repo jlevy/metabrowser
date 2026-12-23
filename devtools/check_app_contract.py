@@ -195,14 +195,14 @@ def _mentions(source: str, word: str) -> bool:
 
 
 def _declared_routes(contract: Contract) -> dict[str, Surface]:
-    """Every route the contract names: a route's own, and one a command passes ``--api``."""
+    """Every route the contract names: a route's own, and one a command passes to `api`."""
 
     routes: dict[str, Surface] = {}
     for surface in contract.surfaces:
         if surface.kind == "route":
             routes[surface.route] = surface
-        elif "--api" in surface.argv:
-            route = surface.argv[surface.argv.index("--api") + 1]
+        elif surface.argv[:1] == ("api",) and len(surface.argv) >= 2:
+            route = surface.argv[1]
             routes[route.partition("?")[0]] = surface
     return routes
 
@@ -496,19 +496,20 @@ def required_flags(sources: Mapping[str, str]) -> list[str]:
 
 
 def _probe_problems(contract: Contract, sources: Mapping[str, str]) -> list[str]:
-    """The declared probe is the flags setup probes a ``metab`` with, then ``--version``."""
+    """The declared probe uses the flags setup probes a ``metab`` with, then ``--version``."""
 
     probe = contract.surface(PROBE_ID)
     if probe is None:
         return [f"the contract declares no [[command]] {PROBE_ID}, setup's check of a metab"]
     try:
-        expected = [*required_flags(sources), "--version"]
+        flags = required_flags(sources)
     except ContractError as error:
         return [str(error)]
-    if list(probe.argv) != expected:
+    missing = [flag for flag in flags if flag not in probe.argv]
+    if missing or probe.argv[-1:] != ("--version",):
         return [
-            f"[[command]] {PROBE_ID}: declares `{' '.join(probe.argv)}`, and the app probes "
-            f"with `{' '.join(expected)}` (MetabRequirement.requiredFlags, then --version)"
+            f"[[command]] {PROBE_ID}: declares `{' '.join(probe.argv)}`, which does not probe "
+            f"MetabRequirement.requiredFlags ({', '.join(flags)}) with trailing --version"
         ]
     return []
 
@@ -1003,25 +1004,32 @@ def report(contract: Contract, sources: Mapping[str, str]) -> str:
 
 
 def probe_commands(contract: Contract) -> list[tuple[Surface, list[str]]]:
-    """Each command the app runs, with ``--version`` after it: what asks a ``metab``
-    whether it takes the command's flags, as the app's own probe asks about three."""
+    """Each command the app runs, probed without side effects (`--version` or `--help`).
+
+    Root-level `--version` commands run as declared; subcommands append `--help` so Click
+    validates the subcommand name and every declared option before printing usage and
+    exiting 0.
+    """
 
     commands: list[tuple[Surface, list[str]]] = []
     for surface in contract.surfaces:
         if surface.kind != "command" or not surface.app_runs:
             continue
         argv = [word.format(**_PROBE_VALUES) for word in surface.argv]
-        commands.append((surface, argv if "--version" in argv else [*argv, "--version"]))
+        if "--version" in argv:
+            commands.append((surface, argv))
+        else:
+            commands.append((surface, [*argv, "--help"]))
     return commands
 
 
 def accepts(contract: Contract, executable: str) -> list[str]:
     """The commands *executable* does not take, each with what it said.
 
-    ``--version`` is answered before any other option is read, so a ``metab`` that knows
-    every flag of a command prints its version and one that does not exits 2 naming the
-    first it does not know. Nothing is served, opened, or written. A route is not asked:
-    that needs a server.
+    ``--version`` and ``--help`` are eager callbacks that run after Click validates the
+    command path and options, so a ``metab`` that accepts every subcommand and option
+    exits 0 without serving, opening, or writing anything. A route is not asked: that
+    needs a server.
     """
 
     refused: list[str] = []
@@ -1038,7 +1046,15 @@ def accepts(contract: Contract, executable: str) -> list[str]:
         except (OSError, subprocess.TimeoutExpired) as error:
             refused.append(f"{surface.id}: could not run `{executable}`: {error}")
             continue
-        if result.returncode == 0 and re.search(r"^metab \S", result.stdout, re.MULTILINE):
+        if "--version" in argv:
+            ok = result.returncode == 0 and bool(
+                re.search(r"^metab \S", result.stdout, re.MULTILINE)
+            )
+        else:
+            ok = result.returncode == 0 and bool(
+                re.search(r"^Usage: metab ", result.stdout, re.MULTILINE)
+            )
+        if ok:
             continue
         said = [line.strip(" │") for line in (result.stderr or result.stdout).splitlines()]
         # The line that names one of the command's flags, as the app's own probe reads it.

@@ -20,16 +20,18 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
-from typing import TextIO, cast
+from typing import Any, TextIO, cast
 
 import pytest
 import yaml
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser import recent_targets
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.common import LocalOpen, resolve_local_open
-from metabrowser.cli.main import _app
 from metabrowser.errors import CLIError
+
+_cli: Any = create_cli()
 from metabrowser.recent_targets import (
     FORMAT,
     FORMAT_HISTORY,
@@ -718,7 +720,7 @@ def test_recent_add_of_a_file_records_its_folder_and_the_file(
     (folder / "notes.md").write_text("notes\n")
     runner = CliRunner()
 
-    added = runner.invoke(_app, [str(folder / "notes.md"), "--recent-add"])
+    added = runner.invoke(_cli, ["recent", "add", str(folder / "notes.md")])
 
     assert added.exit_code == 0, added.output
     [entry] = read().targets
@@ -727,7 +729,7 @@ def test_recent_add_of_a_file_records_its_folder_and_the_file(
         recorded_path(folder),
         recorded_path(folder / "notes.md"),
     )
-    listed = runner.invoke(_app, ["--recent", "--json"])
+    listed = runner.invoke(_cli, ["recent", "list", "--json"])
     assert '"target": ' + json.dumps(recorded_path(folder / "notes.md")) in listed.output
 
 
@@ -743,13 +745,13 @@ def test_recent_add_records_whether_the_folder_is_a_checkout(
     runner = CliRunner()
 
     for folder in (plain, checkout):
-        assert runner.invoke(_app, [str(folder), "--recent-add"]).exit_code == 0
+        assert runner.invoke(_cli, ["recent", "add", str(folder)]).exit_code == 0
 
     assert [(entry.root, entry.git) for entry in read().targets] == [
         (recorded_path(checkout), True),
         (recorded_path(plain), False),
     ]
-    listed = json.loads(runner.invoke(_app, ["--recent", "--json"]).output)
+    listed = json.loads(runner.invoke(_cli, ["recent", "list", "--json"]).output)
     assert [(entry["root"], entry["git"]) for entry in listed["targets"]] == [
         (recorded_path(checkout), True),
         (recorded_path(plain), False),
@@ -835,11 +837,11 @@ def test_a_folder_that_is_gone_is_forgotten_through_a_link_above_it(
     link = tmp_path / "link"
     link.symlink_to(real)
     runner = CliRunner()
-    assert runner.invoke(_app, [str(link / "project"), "--recent-add"]).exit_code == 0
+    assert runner.invoke(_cli, ["recent", "add", str(link / "project")]).exit_code == 0
     assert [target.root for target in read().targets] == [recorded_path(real / "project")]
     (real / "project").rmdir()
 
-    forgotten = runner.invoke(_app, [str(link / "project"), "--recent-forget"])
+    forgotten = runner.invoke(_cli, ["recent", "forget", str(link / "project")])
 
     assert forgotten.exit_code == 0, forgotten.output
     assert "Forgotten." in forgotten.output
@@ -1079,6 +1081,7 @@ def test_a_serve_records_its_folder_before_it_announces_itself(
     process = subprocess.Popen(
         [
             str(console_script),
+            "serve",
             str(served / "a.txt" if root_is_file else served),
             "--no-open",
             "--exit-on-eof",
@@ -1110,6 +1113,7 @@ def test_a_serve_records_its_folder_before_it_announces_itself(
         quiet = subprocess.Popen(
             [
                 str(console_script),
+                "serve",
                 str(tmp_path),
                 "--no-open",
                 "--exit-on-eof",
@@ -1153,7 +1157,14 @@ def test_only_a_serve_at_a_terminal_records_without_being_told(
 
     def serve(root: Path, stdin: int) -> subprocess.Popen[str]:
         # Not the default port, which parallel workers' servers search from too.
-        command = [str(console_script), str(root), "--no-open", "--port", str(_free_port())]
+        command = [
+            str(console_script),
+            "serve",
+            str(root),
+            "--no-open",
+            "--port",
+            str(_free_port()),
+        ]
         return subprocess.Popen(
             command,
             stdin=stdin,

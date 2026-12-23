@@ -60,7 +60,7 @@ The SQLite library’s version is the machine’s, so the transcripts elide it.
 ## Test: the marker is the store’s kind, and a file merely named so is not
 
 ```console
-$ metab storeroot --show notes/fsqlite.json
+$ metab show notes/fsqlite.json -C storeroot
 show: notes/fsqlite.json
 route: /view/notes/fsqlite.json
 object: file notes/fsqlite.json
@@ -71,7 +71,7 @@ model: text envelope; size=125 content_bytes=125 content_truncated=False
 ```
 
 ```console
-$ metab storeroot --show other/fsqlite.json > other.txt
+$ metab show other/fsqlite.json -C storeroot > other.txt
 ? 0
 ```
 
@@ -84,7 +84,7 @@ kind: structured
 A snapshot opened by itself is a SQLite database, named by its `application_id`.
 
 ```console
-$ metab storeroot --show notes/snapshots/000000000002.fsqlite.sqlite > snapshot.txt
+$ metab show notes/snapshots/000000000002.fsqlite.sqlite -C storeroot > snapshot.txt
 ? 0
 ```
 
@@ -101,7 +101,7 @@ One envelope is committed and waits for the next reconcile; the other has no `CO
 marker, a capture in flight or torn; the `.work-` working copy is not an envelope.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/info?path=notes/fsqlite.json'
+$ metab api '/api/plugin/fsqlite/info?path=notes/fsqlite.json' -C storeroot
 api: /api/plugin/fsqlite/info?path=notes/fsqlite.json
 status: 200
 {
@@ -200,7 +200,7 @@ each at `<marker>/<segment>` as a database’s are, with the snapshot it read.
 `applied_tx` and `fsqlite_meta`, the format’s own, are muted as internal.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/children?path=notes/fsqlite.json'
+$ metab api '/api/plugin/fsqlite/children?path=notes/fsqlite.json' -C storeroot
 api: /api/plugin/fsqlite/children?path=notes/fsqlite.json
 status: 200
 {
@@ -230,7 +230,7 @@ The table routes read the store through the SQLite source over that snapshot, un
 store’s generation: its tables by group, then one table’s schema and rows.
 
 ```console
-$ metab storeroot --api '/api/plugin/table/tables?path=notes/fsqlite.json'
+$ metab api '/api/plugin/table/tables?path=notes/fsqlite.json' -C storeroot
 api: /api/plugin/table/tables?path=notes/fsqlite.json
 status: 200
 {
@@ -268,7 +268,7 @@ status: 200
 ```
 
 ```console
-$ metab storeroot --show notes/fsqlite.json/notes
+$ metab show notes/fsqlite.json/notes -C storeroot
 show: notes/fsqlite.json/notes
 route: /view/notes/fsqlite.json/notes
 object: file notes/fsqlite.json/notes
@@ -279,7 +279,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=n
 ```
 
 ```console
-$ metab storeroot --api '/api/plugin/table/rows?path=notes/fsqlite.json/notes'
+$ metab api '/api/plugin/table/rows?path=notes/fsqlite.json/notes' -C storeroot
 api: /api/plugin/table/rows?path=notes/fsqlite.json/notes
 status: 200
 {
@@ -324,7 +324,7 @@ status: 200
 ```
 
 ```console
-$ metab storeroot --api '/api/plugin/table/schema?path=notes/fsqlite.json/notes' > notes-schema.json
+$ metab api '/api/plugin/table/schema?path=notes/fsqlite.json/notes' -C storeroot > notes-schema.json
 ? 0
 ```
 
@@ -344,7 +344,7 @@ $ grep -E '"(name|type|key)"' notes-schema.json
 An internal table is listed and read like any other.
 
 ```console
-$ metab storeroot --api '/api/plugin/table/rows?path=notes/fsqlite.json/applied_tx'
+$ metab api '/api/plugin/table/rows?path=notes/fsqlite.json/applied_tx' -C storeroot
 api: /api/plugin/table/rows?path=notes/fsqlite.json/applied_tx
 status: 200
 {
@@ -385,7 +385,7 @@ The Schema view’s route answers as the SQLite plugin’s does for a database, 
 whole snapshot or for the one table its address names.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/schema?path=notes/fsqlite.json/notes'
+$ metab api '/api/plugin/fsqlite/schema?path=notes/fsqlite.json/notes' -C storeroot
 api: /api/plugin/fsqlite/schema?path=notes/fsqlite.json/notes
 status: 200
 {
@@ -408,7 +408,7 @@ status: 200
 ```
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/schema?path=notes/fsqlite.json/absent'
+$ metab api '/api/plugin/fsqlite/schema?path=notes/fsqlite.json/absent' -C storeroot
 api: /api/plugin/fsqlite/schema?path=notes/fsqlite.json/absent
 status: 404
 {
@@ -425,7 +425,7 @@ A snapshot opened by itself is a database, and its `application_id` groups the r
 tables as internal there too.
 
 ```console
-$ metab storeroot --api '/api/plugin/table/tables?path=notes/snapshots/000000000002.fsqlite.sqlite' > snapshot-tables.json
+$ metab api '/api/plugin/table/tables?path=notes/snapshots/000000000002.fsqlite.sqlite' -C storeroot > snapshot-tables.json
 ? 0
 ```
 
@@ -445,7 +445,7 @@ $ grep -E '"(id|group)"' snapshot-tables.json
 A pointer that is not ASCII digits is corrupt, never version 0.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/info?path=torn/fsqlite.json'
+$ metab api '/api/plugin/fsqlite/info?path=torn/fsqlite.json' -C storeroot
 api: /api/plugin/fsqlite/info?path=torn/fsqlite.json
 status: 200
 {
@@ -474,7 +474,7 @@ A pointer that names a snapshot garbage collection has removed is read again onc
 that still names a missing snapshot is corrupt.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/info?path=collected/fsqlite.json' > collected.json
+$ metab api '/api/plugin/fsqlite/info?path=collected/fsqlite.json' -C storeroot > collected.json
 ? 0
 ```
 
@@ -491,7 +491,7 @@ A marker naming a format version this reader does not know is unsupported, not c
 and nothing past it is read.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/info?path=newer/fsqlite.json'
+$ metab api '/api/plugin/fsqlite/info?path=newer/fsqlite.json' -C storeroot
 api: /api/plugin/fsqlite/info?path=newer/fsqlite.json
 status: 200
 {
@@ -511,7 +511,7 @@ A snapshot without fsqlite’s `application_id` is corrupt.
 Info shows the store error.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/info?path=foreign/fsqlite.json' > foreign.json
+$ metab api '/api/plugin/fsqlite/info?path=foreign/fsqlite.json' -C storeroot > foreign.json
 ? 0
 ```
 
@@ -525,7 +525,7 @@ $ grep -A3 '"error"' foreign.json
 ```
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/children?path=torn/fsqlite.json'
+$ metab api '/api/plugin/fsqlite/children?path=torn/fsqlite.json' -C storeroot
 api: /api/plugin/fsqlite/children?path=torn/fsqlite.json
 status: 200
 {
@@ -541,7 +541,7 @@ status: 200
 The table routes refuse a store they cannot read, naming the same state.
 
 ```console
-$ metab storeroot --api '/api/plugin/table/tables?path=newer/fsqlite.json'
+$ metab api '/api/plugin/table/tables?path=newer/fsqlite.json' -C storeroot
 api: /api/plugin/table/tables?path=newer/fsqlite.json
 status: 422
 {
@@ -556,7 +556,7 @@ Error: /api/plugin/table/tables?path=newer/fsqlite.json returned HTTP 422
 ```
 
 ```console
-$ metab storeroot --api '/api/plugin/table/rows?path=collected/fsqlite.json/notes'
+$ metab api '/api/plugin/table/rows?path=collected/fsqlite.json/notes' -C storeroot
 api: /api/plugin/table/rows?path=collected/fsqlite.json/notes
 status: 422
 {
@@ -573,7 +573,7 @@ Error: /api/plugin/table/rows?path=collected/fsqlite.json/notes returned HTTP 42
 A path that is not a store’s marker is not found.
 
 ```console
-$ metab storeroot --api '/api/plugin/fsqlite/info?path=notes/current'
+$ metab api '/api/plugin/fsqlite/info?path=notes/current' -C storeroot
 api: /api/plugin/fsqlite/info?path=notes/current
 status: 404
 {

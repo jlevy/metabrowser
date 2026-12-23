@@ -50,7 +50,7 @@ machine.
 ## Test: `.md` keeps the edited Markdown file and the rename into Markdown
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&types=.md'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&types=.md' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&types=.md
 status: 200
 {
@@ -186,7 +186,7 @@ status: 200
 ## Test: `.txt` keeps the rename out of plain text, by its old side
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&types=.txt'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&types=.txt' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&types=.txt
 status: 200
 {
@@ -269,7 +269,7 @@ status: 200
 Case folds, and a token named twice is named once.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&types=.PY,.png&types=.py'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&types=.PY,.png&types=.py' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&types=.PY,.png&types=.py
 status: 200
 {
@@ -385,7 +385,7 @@ status: 200
 ## Test: a type the change set has none of answers an empty, valid document
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&types=.rs'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&types=.rs' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&types=.rs
 status: 200
 {
@@ -437,7 +437,7 @@ The diff view asks for a deferred file without the narrowing: it asks only for f
 narrowed list holds.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&types=.md&file=src/app.py'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&types=.md&file=src/app.py' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&types=.md&file=src/app.py
 status: 404
 {
@@ -457,7 +457,7 @@ A pull request’s Docs tab asks for `type:docs`: here the edited `README.md` an
 rename of `notes.txt` to `notes.md`, and not the Python file or the image.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&group=type:docs' > docs.json
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&group=type:docs' -C gitroot > docs.json
 ? 0
 ```
 
@@ -481,7 +481,7 @@ status: 200
 A comparison’s files have no ages, so only a `type:` group narrows one.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&group=age:live'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&group=age:live' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&group=age:live
 status: 400
 {
@@ -501,7 +501,7 @@ A change counts once under each type either side has, so the rename counts under
 and `.txt`. Neither side of a comparison has gitignored files, so the third column is 0.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&view=types'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&view=types' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&view=types
 status: 200
 {
@@ -611,12 +611,12 @@ The menu keeps every type while the reader narrows, so `types=` and `file=` chan
 nothing here: the answer below its address line is the whole comparison’s.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&view=types' > whole.txt
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&view=types' -C gitroot > whole.txt
 ? 0
 ```
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&view=types&types=.md&file=README.md' > narrowed.txt
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&view=types&types=.md&file=README.md' -C gitroot > narrowed.txt
 ? 0
 ```
 
@@ -629,7 +629,7 @@ same
 ## Test: an unknown view is refused
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=HEAD&view=tally'
+$ metab api '/api/plugin/diff/comparison?revision=HEAD&view=tally' -C gitroot
 api: /api/plugin/diff/comparison?revision=HEAD&view=tally
 status: 400
 {

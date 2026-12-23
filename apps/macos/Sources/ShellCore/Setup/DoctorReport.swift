@@ -126,11 +126,11 @@ public nonisolated enum DoctorAnswer: Equatable, Sendable {
 /// `PATH` (`ChildEnvironment`), so the `gh` and `git` it reports are the ones the app's
 /// servers run. A report exits 1 when it holds a problem; that is still a report.
 public nonisolated enum DoctorRun {
-    public static let arguments = ["--doctor", "--json"]
+    public static let arguments = ["doctor", "--json"]
     public static let timeout = RuntimeDiscovery.doctorTimeout
     /// What the window says of a report without `checks`.
     public static let noChecks =
-        "This metab reports no setup checks: it was built before metab --doctor checked Git and the "
+        "This metab reports no setup checks: it was built before metab doctor checked Git and the "
         + "configuration and cache directories. See Setup Help to choose a newer runtime."
 
     /// Names this app's bundle to the doctor, whose `metab` check then compares with this
@@ -218,7 +218,7 @@ public nonisolated enum DoctorRun {
             return report.text(after: header)
         case .unreadable(let reason, let output):
             let printed = output.isEmpty ? ["  (nothing)"] : output.map { "  \($0)" }
-            return (header + ["metab --doctor --json \(reason).", "It printed:"] + printed).joined(separator: "\n")
+            return (header + ["metab doctor --json \(reason).", "It printed:"] + printed).joined(separator: "\n")
                 + "\n"
         }
     }

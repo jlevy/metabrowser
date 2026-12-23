@@ -74,7 +74,7 @@ def test_golden_repository_labels(
     blocks: list[str] = []
 
     def run(route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        args = [CANONICAL, "--api", route]
+        args = ["api", route, "-C", CANONICAL]
         sections: dict[str, list[str]] = {}
         if body is not None:
             request = tmp_path / "request.json"

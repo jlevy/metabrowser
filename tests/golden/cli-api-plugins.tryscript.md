@@ -40,7 +40,7 @@ Each is reachable at `/api/plugin/<plugin>/<route>`, and none had a transcript.
 ## Test: structured data parsed into a tree
 
 ```console
-$ metab hookroot --api '/api/plugin/structured/parsed?path=data.json'
+$ metab api '/api/plugin/structured/parsed?path=data.json' -C hookroot
 api: /api/plugin/structured/parsed?path=data.json
 status: 200
 {
@@ -72,7 +72,7 @@ status: 200
 Zero, or less, caches nothing and every request parses; it is not an error.
 
 ```console
-$ STRUCTURED_CACHE_SIZE=0 metab hookroot --api '/api/plugin/structured/parsed?path=data.json'
+$ STRUCTURED_CACHE_SIZE=0 metab api '/api/plugin/structured/parsed?path=data.json' -C hookroot
 api: /api/plugin/structured/parsed?path=data.json
 status: 200
 {
@@ -105,7 +105,7 @@ Nothing fits under a cap below zero, so the file is not read and the Tree view f
 back to Source.
 
 ```console
-$ STRUCTURED_PARSE_MAX_BYTES=-1 metab hookroot --api '/api/plugin/structured/parsed?path=data.json'
+$ STRUCTURED_PARSE_MAX_BYTES=-1 metab api '/api/plugin/structured/parsed?path=data.json' -C hookroot
 api: /api/plugin/structured/parsed?path=data.json
 status: 200
 {
@@ -128,7 +128,7 @@ status: 200
 ## Test: a bounded byte chunk
 
 ```console
-$ metab hookroot --api '/api/plugin/binary/chunk?path=blob.bin&offset=0&limit=4'
+$ metab api '/api/plugin/binary/chunk?path=blob.bin&offset=0&limit=4' -C hookroot
 api: /api/plugin/binary/chunk?path=blob.bin&offset=0&limit=4
 status: 200
 {
@@ -154,7 +154,7 @@ A default chunk size below zero, and a requested limit clamped to a maximum belo
 read nothing and say whether bytes remain.
 
 ```console
-$ METABROWSER_BINARY_PREVIEW_BYTES=-1 metab hookroot --api '/api/plugin/binary/chunk?path=blob.bin'
+$ METABROWSER_BINARY_PREVIEW_BYTES=-1 metab api '/api/plugin/binary/chunk?path=blob.bin' -C hookroot
 api: /api/plugin/binary/chunk?path=blob.bin
 status: 200
 {
@@ -174,7 +174,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_BINARY_PREVIEW_MAX_CHUNK_BYTES=-1 metab hookroot --api '/api/plugin/binary/chunk?path=blob.bin&offset=2&limit=4'
+$ METABROWSER_BINARY_PREVIEW_MAX_CHUNK_BYTES=-1 metab api '/api/plugin/binary/chunk?path=blob.bin&offset=2&limit=4' -C hookroot
 api: /api/plugin/binary/chunk?path=blob.bin&offset=2&limit=4
 status: 200
 {
@@ -198,7 +198,7 @@ The first window is empty and says the preview is limited, and there is no later
 an offset is clamped to the ceiling, which is no place in the file.
 
 ```console
-$ METABROWSER_BINARY_PREVIEW_MAX_BYTES=-1 metab hookroot --api '/api/plugin/binary/chunk?path=blob.bin'
+$ METABROWSER_BINARY_PREVIEW_MAX_BYTES=-1 metab api '/api/plugin/binary/chunk?path=blob.bin' -C hookroot
 api: /api/plugin/binary/chunk?path=blob.bin
 status: 200
 {
@@ -218,7 +218,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_BINARY_PREVIEW_MAX_BYTES=-1 metab hookroot --api '/api/plugin/binary/chunk?path=blob.bin&offset=2'
+$ METABROWSER_BINARY_PREVIEW_MAX_BYTES=-1 metab api '/api/plugin/binary/chunk?path=blob.bin&offset=2' -C hookroot
 api: /api/plugin/binary/chunk?path=blob.bin&offset=2
 status: 404
 {
@@ -233,7 +233,7 @@ Error: /api/plugin/binary/chunk?path=blob.bin&offset=2 returned HTTP 404
 ## Test: agent-log charts
 
 ```console
-$ metab hookroot --api '/api/plugin/agents/charts?path=session.jsonl'
+$ metab api '/api/plugin/agents/charts?path=session.jsonl' -C hookroot
 api: /api/plugin/agents/charts?path=session.jsonl
 status: 200
 {
@@ -254,7 +254,7 @@ status: 200
 ## Test: a patch file as a File Diff Format document
 
 ```console
-$ metab hookroot --api '/api/plugin/diff/document?path=change.patch'
+$ metab api '/api/plugin/diff/document?path=change.patch' -C hookroot
 api: /api/plugin/diff/document?path=change.patch
 status: 200
 {
@@ -351,7 +351,7 @@ This one makes `.rej` files the `diff` kind, so `/api/file` sends the Diff view 
 `change.rej`.
 
 ```console
-$ metab hookroot --plugins-dir rejplugin --api '/api/file?path=change.rej' > file.txt
+$ metab api '/api/file?path=change.rej' -C hookroot --plugins-dir rejplugin > file.txt
 ? 0
 ```
 
@@ -368,7 +368,7 @@ The view’s data request is then answered whatever the file is called, with the
 the file holds.
 
 ```console
-$ metab hookroot --plugins-dir rejplugin --api '/api/plugin/diff/document?path=change.rej' > document.txt
+$ metab api '/api/plugin/diff/document?path=change.rej' -C hookroot --plugins-dir rejplugin > document.txt
 ? 0
 ```
 
@@ -388,7 +388,7 @@ status: 200
 ## Test: a file that holds no diff is an empty change set, not a missing file
 
 ```console
-$ metab hookroot --api '/api/plugin/diff/document?path=tracked.txt'
+$ metab api '/api/plugin/diff/document?path=tracked.txt' -C hookroot
 api: /api/plugin/diff/document?path=tracked.txt
 status: 200
 {
@@ -433,7 +433,7 @@ status: 200
 ## Test: the entries inside a patch container
 
 ```console
-$ metab hookroot --api '/api/plugin/diff/children?path=change.patch'
+$ metab api '/api/plugin/diff/children?path=change.patch' -C hookroot
 api: /api/plugin/diff/children?path=change.patch
 status: 200
 {
@@ -452,7 +452,7 @@ status: 200
 ## Test: a comparison naming neither endpoint is refused
 
 ```console
-$ metab hookroot --api '/api/plugin/diff/comparison'
+$ metab api '/api/plugin/diff/comparison' -C hookroot
 api: /api/plugin/diff/comparison
 status: 400
 {

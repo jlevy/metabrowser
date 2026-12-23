@@ -22,7 +22,7 @@ The contract table and linked record are read by the shared table routes.
 ## Test: index a collection and keep the opened folder as the table scope
 
 ```console
-$ metab library --show people --format json > folder.json
+$ metab show people -C library --json > folder.json
 ? 0
 ```
 
@@ -33,7 +33,7 @@ $ jq -c '{kind,views:[.views[]|{id,default}]}' folder.json
 ```
 
 ```console
-$ metab library --api '/api/plugin/softschema/collection?path=people&wait=1' --format json > summary.json
+$ metab api '/api/plugin/softschema/collection?path=people&wait=1' -C library --json > summary.json
 ? 0
 ```
 
@@ -44,7 +44,7 @@ $ jq -c '{root,state,complete,paths_checked,tables}' summary.json
 ```
 
 ```console
-$ metab library --api '/api/plugin/table/schema?path=people&table=example%3APerson%2Fv1&wait=1' --format json > schema.json
+$ metab api '/api/plugin/table/schema?path=people&table=example%3APerson%2Fv1&wait=1' -C library --json > schema.json
 ? 0
 ```
 
@@ -55,7 +55,7 @@ The person’s display name.
 ```
 
 ```console
-$ metab library --api '/api/plugin/table/rows?path=people&table=example%3APerson%2Fv1&wait=1' --format json > rows.json
+$ metab api '/api/plugin/table/rows?path=people&table=example%3APerson%2Fv1&wait=1' -C library --json > rows.json
 ? 0
 ```
 
@@ -66,7 +66,7 @@ $ jq -c '{count,name:.rows[0].cells.name}' rows.json
 ```
 
 ```console
-$ key=$(jq -r '.rows[0].key' rows.json) && metab library --api "/api/plugin/table/record?path=people&table=example%3APerson%2Fv1&wait=1&key=$key" --format json > detail.json
+$ key=$(jq -r '.rows[0].key' rows.json) && metab api "/api/plugin/table/record?path=people&table=example%3APerson%2Fv1&wait=1&key=$key" -C library --json > detail.json
 ? 0
 ```
 
@@ -84,7 +84,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab library --ref main --api '/api/plugin/softschema/collection?path=g1-cGVvcGxl&wait=1' --format json > pin.json
+$ metab api '/api/plugin/softschema/collection?path=g1-cGVvcGxl&wait=1' -C library --ref main --json > pin.json
 ? 0
 ```
 

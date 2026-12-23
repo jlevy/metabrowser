@@ -1,6 +1,6 @@
 == A folder opens on its working tree: no pin and no ref, and the subject is the folder.
 
-# metab checkout --api /api/source/status
+# metab api /api/source/status -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -34,7 +34,7 @@ status: 200
 
 == The selector lists the working tree and the checkout's own branches. working_tree says the working tree is served and where HEAD is, its branch and its commit, read from the checkout as the listing is made; kinds names the four lists in the order of the selector's tabs. The origin's default branch lists with the primary branches. The checked_out field names the branch the working tree is on. The current field marks a served ref.
 
-# metab checkout --api /api/source/refs
+# metab api /api/source/refs -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs
@@ -94,7 +94,7 @@ status: 200
 
 == The working tree's own list has no refs and answers working_tree alone, with no Git process: what the selector's Working tree tab shows, and what a page asks each time its watch says the checkout's HEAD moved. That watch is on the path .git/HEAD of the page's event stream, whose generation is what HEAD names, so it is the same for a linked worktree, whose HEAD is not under that path.
 
-# metab checkout --api '/api/source/refs?kind=working_tree'
+# metab api '/api/source/refs?kind=working_tree' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=working_tree
@@ -124,7 +124,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api /api/events/watch --data watch-head.json
+# metab api /api/events/watch -C checkout --data watch-head.json
 exit: 0
 --- stdout ---
 api: /api/events/watch
@@ -140,7 +140,7 @@ status: 200
 
 == Remote-tracking branches are a third list, each with its remote's name. The symbolic origin/HEAD a clone writes puts its target among the primary branches. Tags list newest first, peeled to the commit they name.
 
-# metab checkout --api '/api/source/refs?kind=remote'
+# metab api '/api/source/refs?kind=remote' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=remote
@@ -189,7 +189,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api '/api/source/refs?kind=tag'
+# metab api '/api/source/refs?kind=tag' -C checkout
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=tag
@@ -240,7 +240,7 @@ status: 200
 
 == A branch is served as a revision of the checkout: a pin named as the folder is, with no origin and nothing to refresh, since nothing is fetched into a checkout. location is the checkout, whose Git objects the pages are read from. The page was on the folder's README.md; view_href is that file at the revision's address.
 
-# metab checkout --api /api/source/pin --data pin-feature-view.json
+# metab api /api/source/pin -C checkout --data pin-feature-view.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -279,7 +279,7 @@ status: 200
 
 == The checked-out branch is its last commit, not the working tree. STAGED.md is in the index and in no commit, so a page on it goes to the root.
 
-# metab checkout --api /api/source/pin --data pin-checked-out.json
+# metab api /api/source/pin -C checkout --data pin-checked-out.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -318,7 +318,7 @@ status: 200
 
 == A remote-tracking branch and a tag are served by name.
 
-# metab checkout --api /api/source/pin --data pin-remote.json
+# metab api /api/source/pin -C checkout --data pin-remote.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -354,7 +354,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --api /api/source/pin --data pin-tag.json
+# metab api /api/source/pin -C checkout --data pin-tag.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -392,7 +392,7 @@ status: 200
 
 == The working tree is asked for by name. It is already served in a new start, so nothing changes.
 
-# metab checkout --api /api/source/pin --data pin-working-tree.json
+# metab api /api/source/pin -C checkout --data pin-working-tree.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -430,7 +430,7 @@ status: 200
 
 == A ref the checkout lacks is not found, and nothing is fetched. Revision syntax and a mixed selection are refused before any lookup.
 
-# metab checkout --api /api/source/pin --data pin-gone.json
+# metab api /api/source/pin -C checkout --data pin-gone.json
 exit: 1
 --- stdout ---
 api: /api/source/pin
@@ -442,7 +442,7 @@ status: 404
 --- stderr ---
 Error: /api/source/pin returned HTTP 404
 
-# metab checkout --api /api/source/pin --data pin-syntax.json
+# metab api /api/source/pin -C checkout --data pin-syntax.json
 exit: 1
 --- stdout ---
 api: /api/source/pin
@@ -454,7 +454,7 @@ status: 400
 --- stderr ---
 Error: /api/source/pin returned HTTP 400
 
-# metab checkout --api /api/source/pin --data pin-working-tree-and-ref.json
+# metab api /api/source/pin -C checkout --data pin-working-tree-and-ref.json
 exit: 1
 --- stdout ---
 api: /api/source/pin
@@ -466,9 +466,9 @@ status: 400
 --- stderr ---
 Error: /api/source/pin returned HTTP 400
 
-== --ref opens the folder on a branch: metab PATH --ref NAME starts on a revision where metab PATH starts on the working tree, by the switch the selector makes.
+== --ref opens the folder on a branch: metab serve PATH --ref NAME starts on a revision where metab serve PATH starts on the working tree, by the switch the selector makes.
 
-# metab checkout --ref feature --api /api/source/status
+# metab api /api/source/status -C checkout --ref feature
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -502,7 +502,7 @@ status: 200
 
 == A revision of one of the checkout's own branches follows that branch: follows is true, latest is the branch's commit as last read in the checkout, and probe_every_s is how often a visible page asks where the branch is. That ask is the page's own; for it the server reads the checkout's refs, fetches nothing, and answers probed. A commit opened by its ID and the working tree never move, so the ask is refused there as a folder's refresh is.
 
-# metab checkout --ref feature --api /api/source/refresh --data page-ask.json
+# metab api /api/source/refresh -C checkout --ref feature --data page-ask.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -537,7 +537,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --ref fcb9d63c3c85 --api /api/source/refresh --data page-ask.json
+# metab api /api/source/refresh -C checkout --ref fcb9d63c3c85 --data page-ask.json
 exit: 1
 --- stdout ---
 api: /api/source/refresh
@@ -551,7 +551,7 @@ status: 409
 --- stderr ---
 Error: /api/source/refresh returned HTTP 409
 
-# metab checkout --api /api/source/refresh --data page-ask.json
+# metab api /api/source/refresh -C checkout --data page-ask.json
 exit: 1
 --- stdout ---
 api: /api/source/refresh
@@ -567,7 +567,7 @@ Error: /api/source/refresh returned HTTP 409
 
 == A revision's files are read by the routes a page reads them by. feature has FEATURE.md and the committed README.md, and none of the working tree's edited, staged, or untracked files. The catalog is every file of the revision, each named by its GitPath wire (p), as on a mirror.
 
-# metab checkout --ref feature --api /api/catalog
+# metab api /api/catalog -C checkout --ref feature
 exit: 0
 --- stdout ---
 api: /api/catalog
@@ -591,7 +591,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --ref feature --show FEATURE.md
+# metab show FEATURE.md -C checkout --ref feature
 exit: 0
 --- stdout ---
 show: FEATURE.md
@@ -604,7 +604,7 @@ model: text envelope; size=17 content_bytes=17 content_truncated=False
 
 == The Commits tab shows the revision the Files tab shows: on feature, HEAD is feature's commit, detached, and the history is that commit's, from feature back to first, where the working tree's starts at the checked-out topic.
 
-# metab checkout --ref feature --api /api/git/repo
+# metab api /api/git/repo -C checkout --ref feature
 exit: 0
 --- stdout ---
 api: /api/git/repo
@@ -621,7 +621,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --ref feature --api '/api/git/log?limit=2'
+# metab api '/api/git/log?limit=2' -C checkout --ref feature
 exit: 0
 --- stdout ---
 api: /api/git/log?limit=2
@@ -705,7 +705,7 @@ status: 200
 
 == --ref takes a tag, a remote-tracking branch, and a commit ID. A window of a revision is still called by its folder, and its full name adds what is shown. The two identities run with HOME at the sandbox, so the folder is named from ~.
 
-# metab checkout --ref v1 --api /api/identity
+# metab api /api/identity -C checkout --ref v1
 exit: 0
 --- stdout ---
 api: /api/identity
@@ -721,7 +721,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --ref origin/feature --api /api/identity
+# metab api /api/identity -C checkout --ref origin/feature
 exit: 0
 --- stdout ---
 api: /api/identity
@@ -737,7 +737,7 @@ status: 200
 }
 --- stderr ---
 
-# metab checkout --ref fcb9d63c3c85 --show README.md
+# metab show README.md -C checkout --ref fcb9d63c3c85
 exit: 0
 --- stdout ---
 show: README.md
@@ -750,7 +750,7 @@ model: text envelope; size=9 content_bytes=9 content_truncated=False
 
 == The navigation check runs on a revision. A revision has no recency, so the live filter answers its typed refusal, which is what a page hides that filter by.
 
-# metab checkout --ref feature --check-api
+# metab check checkout --ref feature
 exit: 0
 --- stdout ---
 api check: checkout
@@ -766,33 +766,33 @@ result: pass
 
 == A ref the checkout lacks, revision syntax, and a root with no checkout are refused, and nothing starts. A Git source names its branch or tag in its URL.
 
-# metab checkout --ref gone --api /api/source/status
+# metab api /api/source/status -C checkout --ref gone
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: --ref gone: no branch or tag with that name is in the checkout
 
-# metab checkout --ref topic~1 --show README.md
+# metab show README.md -C checkout --ref topic~1
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: --ref topic~1: the ref is not a valid Git ref name
 
-# metab plain --ref feature --api /api/source/status
+# metab api /api/source/status -C plain --ref feature
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: --ref names a branch or tag of a checkout, and ROOT is not a Git repository's root
 
-# metab file://<ROOT>/origin.git --ref feature --api /api/source/status
+# metab api /api/source/status -C file://<ROOT>/origin.git --ref feature
 exit: 1
 --- stdout ---
 --- stderr ---
-Error: --ref names a branch or tag of a local checkout, and ROOT is a Git source; name the branch or tag in the URL
+Error: --ref names a branch or tag of a local checkout, and the target is a Git source; name the branch or tag in the URL
 
 == A window of a checkout is called by its folder, and a plain folder has no refs to choose among.
 
-# metab checkout --api /api/identity
+# metab api /api/identity -C checkout
 exit: 0
 --- stdout ---
 api: /api/identity
@@ -808,7 +808,7 @@ status: 200
 }
 --- stderr ---
 
-# metab plain --api /api/source/refs
+# metab api /api/source/refs -C plain
 exit: 1
 --- stdout ---
 api: /api/source/refs

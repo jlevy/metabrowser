@@ -45,7 +45,7 @@ is the one genuinely unstable thing in the recipe.
 ## Test: repository identity and HEAD
 
 ```console
-$ metab gitroot --api /api/git/repo
+$ metab api /api/git/repo -C gitroot
 api: /api/git/repo
 status: 200
 {
@@ -64,7 +64,7 @@ status: 200
 ## Test: refs, with the branch and the tag
 
 ```console
-$ metab gitroot --api /api/git/refs
+$ metab api /api/git/refs -C gitroot
 api: /api/git/refs
 status: 200
 {
@@ -92,7 +92,7 @@ status: 200
 ## Test: history summary
 
 ```console
-$ metab gitroot --api /api/git/summary
+$ metab api /api/git/summary -C gitroot
 api: /api/git/summary
 status: 200
 {
@@ -109,7 +109,7 @@ status: 200
 so unlike the revisions it cannot be pinned by any fixture.
 
 ```console
-$ metab gitroot --api '/api/git/log?limit=2'
+$ metab api '/api/git/log?limit=2' -C gitroot
 api: /api/git/log?limit=2
 status: 200
 {
@@ -183,7 +183,7 @@ status: 200
 ## Test: one commit’s detail and file changes
 
 ```console
-$ metab gitroot --api /api/git/commit/703de1c4a3360d55e60646f300ceb6c926377221
+$ metab api /api/git/commit/703de1c4a3360d55e60646f300ceb6c926377221 -C gitroot
 api: /api/git/commit/703de1c4a3360d55e60646f300ceb6c926377221
 status: 200
 {
@@ -252,7 +252,7 @@ The answer names the miss as `commit_not_found`, which the browser tells apart f
 request that failed: the repository does not have the commit.
 
 ```console
-$ metab gitroot --api /api/git/commit/0000000000000000000000000000000000000000
+$ metab api /api/git/commit/0000000000000000000000000000000000000000 -C gitroot
 api: /api/git/commit/0000000000000000000000000000000000000000
 status: 404
 {
@@ -269,7 +269,7 @@ A short ID or a ref name in a `/commit/` address reaches this route.
 It is not looked up, and the answer’s `revision_not_full` is what the page says so from.
 
 ```console
-$ metab gitroot --api /api/git/commit/703de1c
+$ metab api /api/git/commit/703de1c -C gitroot
 api: /api/git/commit/703de1c
 status: 400
 {
@@ -287,7 +287,7 @@ The resolved form needs a repository, so it lives here: the manifest reports the
 changed files and the patches carry their hunks.
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?revision=703de1c4a3360d55e60646f300ceb6c926377221'
+$ metab api '/api/plugin/diff/comparison?revision=703de1c4a3360d55e60646f300ceb6c926377221' -C gitroot
 api: /api/plugin/diff/comparison?revision=703de1c4a3360d55e60646f300ceb6c926377221
 status: 200
 {
@@ -426,7 +426,7 @@ This is their first end-to-end coverage: the grammar decodes, the comparison res
 and the views come from the same registry `/api/file` reads.
 
 ```console
-$ metab gitroot --show /commit/703de1c4a3360d55e60646f300ceb6c926377221
+$ metab show /commit/703de1c4a3360d55e60646f300ceb6c926377221 -C gitroot
 show: /commit/703de1c4a3360d55e60646f300ceb6c926377221
 route: /commit/703de1c4a3360d55e60646f300ceb6c926377221
 object: commit 703de1c4a3360d55e60646f300ceb6c926377221
@@ -439,7 +439,7 @@ model: comparison envelope; comparison_id=git:6af1e10278161613 kind=content base
 ## Test: `--show` resolves one file inside a commit
 
 ```console
-$ metab gitroot --show /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md
+$ metab show /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md -C gitroot
 show: /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md
 route: /commit/703de1c4a3360d55e60646f300ceb6c926377221/README.md
 object: commit 703de1c4a3360d55e60646f300ceb6c926377221
@@ -457,7 +457,7 @@ The Python grammar must decode that same address rather than mistake the ref’s
 for comparison-file separators.
 
 ```console
-$ metab gitroot --show '/commit/refs%2Fheads%2Fmain'
+$ metab show '/commit/refs%2Fheads%2Fmain' -C gitroot
 show: /commit/refs%2Fheads%2Fmain
 route: /commit/refs%2Fheads%2Fmain
 object: commit 703de1c4a3360d55e60646f300ceb6c926377221
@@ -470,7 +470,7 @@ model: comparison envelope; comparison_id=git:6af1e10278161613 kind=content base
 ## Test: a malformed revision is refused by the grammar
 
 ```console
-$ metab gitroot --show '/commit/not-a-revision!'
+$ metab show '/commit/not-a-revision!' -C gitroot
 Error: /commit/not-a-revision! is not a route this grammar accepts
 ? 1
 ```

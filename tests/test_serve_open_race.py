@@ -28,14 +28,15 @@ import webbrowser
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser.cli import http_readiness
 from metabrowser.cli import serve as serve_module
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from tests.held_port import listener_on
 
 # Breaks a deadlock in a broken build; it is not a latency budget. A passing
@@ -43,6 +44,7 @@ from tests.held_port import listener_on
 _DEADLOCK_BREAKER_S = 30.0
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 
 class _PollClock:
@@ -381,7 +383,7 @@ def test_the_cli_opens_the_browser_only_after_its_server_answers(
     monkeypatch.setattr(serve_module, "_run_until_interrupted", run_in_place_of_uvicorn)
     monkeypatch.setattr(serve_module, "_wait_for_http_ok_then_open", wait_then_open_and_finish)
     try:
-        result = runner.invoke(_app, [str(tmp_path)])
+        result = runner.invoke(_cli, ["serve", str(tmp_path)])
         assert result.exit_code == 0, f"{result.output}{result.exception!r}"
         assert opened_before_serving == [], "opened the browser before the server started"
         assert served == [("127.0.0.1", index.port)], "uvicorn must serve the polled port"

@@ -39,7 +39,7 @@ The torn last line, and a line of a later schema version, are counted and skippe
 `events.jsonl` is a JSONL file with another name, and stays a generic log.
 
 ```console
-$ metab root --show events-20261119T220000Z-p7007-000.jsonl
+$ metab show events-20261119T220000Z-p7007-000.jsonl -C root
 show: events-20261119T220000Z-p7007-000.jsonl
 route: /view/events-20261119T220000Z-p7007-000.jsonl
 object: file events-20261119T220000Z-p7007-000.jsonl
@@ -50,7 +50,7 @@ model: jsonl envelope; size=14917
 ```
 
 ```console
-$ metab root --show events.jsonl
+$ metab show events.jsonl -C root
 show: events.jsonl
 route: /view/events.jsonl
 object: file events.jsonl
@@ -61,7 +61,7 @@ model: jsonl envelope; size=43
 ```
 
 ```console
-$ metab root --show session.jsonl
+$ metab show session.jsonl -C root
 show: session.jsonl
 route: /view/session.jsonl
 object: file session.jsonl
@@ -77,7 +77,7 @@ A segment the server has just opened holds one record; its envelope says it is a
 log and lists the views it opens with, the default first.
 
 ```console
-$ metab root --api '/api/file?path=events-20261119T230000Z-p9-000.jsonl'
+$ metab api '/api/file?path=events-20261119T230000Z-p9-000.jsonl' -C root
 api: /api/file?path=events-20261119T230000Z-p9-000.jsonl
 status: 200
 {
@@ -185,7 +185,7 @@ A mark, a span, and what a page reported sit among the roots, and a span says ho
 spans are directly below it and how many in all.
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&offset=22&limit=2'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&offset=22&limit=2' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&offset=22&limit=2
 status: 200
 {
@@ -304,7 +304,7 @@ status: 200
 ## Test: the spans a job started, and the processes it ran
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:23'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:23' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:23
 status: 200
 {
@@ -447,7 +447,7 @@ Only the jobs: the requests that started them are shown as context (`matched` is
 with only the children that lead to a match.
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&kind=job&outcome=failed,never_completed'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&kind=job&outcome=failed,never_completed' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&kind=job&outcome=failed,never_completed
 status: 200
 {
@@ -571,7 +571,7 @@ status: 200
 A span that never ended counts for the time it had run when the log did.
 
 ```console
-$ metab root --api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&limit=3'
+$ metab api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&limit=3' -C root
 api: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&limit=3
 status: 200
 {
@@ -747,7 +747,7 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&kind=subprocess&min_ms=1000&limit=2'
+$ metab api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&kind=subprocess&min_ms=1000&limit=2' -C root
 api: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&kind=subprocess&min_ms=1000&limit=2
 status: 200
 {
@@ -911,7 +911,7 @@ status: 200
 ## Test: each kind and name, counted, timed, and ended
 
 ```console
-$ metab root --api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=job,subprocess'
+$ metab api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=job,subprocess' -C root
 api: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=job,subprocess
 status: 200
 {
@@ -1111,7 +1111,7 @@ the messages and addresses.
 What a page saw is listed apart, because it says what the page saw and not why.
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=events-20261119T220000Z-p7007-000.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=events-20261119T220000Z-p7007-000.jsonl' -C root
 api: /api/plugin/event-log/errors?path=events-20261119T220000Z-p7007-000.jsonl
 status: 200
 {
@@ -1434,7 +1434,7 @@ status: 200
 A segment a server has just opened holds one record and no spans, and its Errors say so.
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=events-20261119T230000Z-p9-000.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=events-20261119T230000Z-p9-000.jsonl' -C root
 api: /api/plugin/event-log/errors?path=events-20261119T230000Z-p9-000.jsonl
 status: 200
 {
@@ -1509,7 +1509,7 @@ so a page can open each span above it at the page that holds the next.
 A row the filter does not show, or the file does not hold, says so.
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=newest&limit=1&focus=7007:25'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=newest&limit=1&focus=7007:25' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=newest&limit=1&focus=7007:25
 status: 200
 {
@@ -1620,7 +1620,7 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:25&kind=request
 status: 200
 {
@@ -1718,7 +1718,7 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=1&focus=7007:999
 status: 200
 {
@@ -1813,7 +1813,7 @@ status: 200
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=sideways'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=sideways' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&order=sideways
 status: 400
 {
@@ -1827,7 +1827,7 @@ Error: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jso
 ## Test: what the routes refuse
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:99'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:99' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&parent=7007:99
 status: 404
 {
@@ -1840,7 +1840,7 @@ Error: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jso
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=0'
+$ metab api '/api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=0' -C root
 api: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jsonl&limit=0
 status: 400
 {
@@ -1852,7 +1852,7 @@ Error: /api/plugin/event-log/timeline?path=events-20261119T220000Z-p7007-000.jso
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs'
+$ metab api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs' -C root
 api: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs
 status: 400
 {
@@ -1864,7 +1864,7 @@ Error: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&bogus=1'
+$ metab api '/api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&bogus=1' -C root
 api: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.jsonl&bogus=1
 status: 400
 {
@@ -1876,7 +1876,7 @@ Error: /api/plugin/event-log/slowest?path=events-20261119T220000Z-p7007-000.json
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=absent.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=absent.jsonl' -C root
 api: /api/plugin/event-log/errors?path=absent.jsonl
 status: 404
 {
@@ -1888,7 +1888,7 @@ Error: /api/plugin/event-log/errors?path=absent.jsonl returned HTTP 404
 ```
 
 ```console
-$ metab root --api '/api/plugin/event-log/errors?path=events.jsonl'
+$ metab api '/api/plugin/event-log/errors?path=events.jsonl' -C root
 api: /api/plugin/event-log/errors?path=events.jsonl
 status: 415
 {

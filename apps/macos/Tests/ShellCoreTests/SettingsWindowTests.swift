@@ -396,7 +396,7 @@ import Testing
     /// The new native path field and shared command payload keep Doctor's copy
     /// protection in both report modes, including visible Unicode executable names.
     @Test(arguments: [
-        ("/opt/Café ❤️/metab", "/opt/Café ❤️/metab", "'/opt/Café ❤️/metab' --doctor --json"),
+        ("/opt/Café ❤️/metab", "/opt/Café ❤️/metab", "'/opt/Café ❤️/metab' doctor --json"),
         ("/opt/\u{001B}metab", "/opt/\u{FFFD}metab", nil),
     ])
     func pathLayoutPreservesSafeCommandsInBothReportModes(_ path: String, _ shown: String, _ command: String?) async throws {
@@ -441,7 +441,7 @@ import Testing
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextView.self, in: window.contentView).contains { $0.string.contains("command:") }
         })
-        #expect(view.commandToCopy == "/opt/metab/bin/metab --doctor --json")
+        #expect(view.commandToCopy == "/opt/metab/bin/metab doctor --json")
 
         var replacement = Self.setup
         replacement.runtime.executable = "/opt/replacement/metab"
@@ -454,14 +454,14 @@ import Testing
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextField.self, in: window.contentView).contains { $0.stringValue == replacement.runtime.executable }
         })
-        #expect(view.commandToCopy == "/opt/replacement/metab --doctor --json")
+        #expect(view.commandToCopy == "/opt/replacement/metab doctor --json")
 
         model.answer = .report(DoctorReport(ok: true, rows: [], hasChecks: true))
         model.isRunning = false
         try #require(await eventually(within: .seconds(10)) {
             views(NSTextView.self, in: window.contentView).contains { $0.string.contains(replacement.runtime.executable) }
         })
-        #expect(view.commandToCopy == "/opt/replacement/metab --doctor --json")
+        #expect(view.commandToCopy == "/opt/replacement/metab doctor --json")
     }
 
     /// Help > Check Setup… and a click on its tab each bring the pane on screen, which runs
@@ -504,7 +504,7 @@ import Testing
         })
         fixture.checkSetup.showsRawReport = true
         let text = try #require(fixture.checkSetup.text)
-        #expect(text.contains(Self.setup.runtime.executable + " --doctor --json"))
+        #expect(text.contains(Self.setup.runtime.executable + " doctor --json"))
 
         #expect(await eventually(within: .seconds(10)) { views(NSTextView.self, in: window.contentView).count == 1 })
         let report = try #require(views(NSTextView.self, in: window.contentView).first)
@@ -720,7 +720,7 @@ import Testing
             views(NSTextView.self, in: fixture.window.contentView).count == 1
         })
         let report = try #require(views(NSTextView.self, in: fixture.window.contentView).first)
-        #expect(report.string.contains("command: " + Self.setup.runtime.executable + " --doctor --json"))
+        #expect(report.string.contains("command: " + Self.setup.runtime.executable + " doctor --json"))
         #expect(report.string.contains("permission denied"))
         #expect(report.string.contains("diagnostic detail"))
     }
@@ -744,7 +744,7 @@ import Testing
         let golden = try String(
             contentsOf: root.appending(path: "tests/golden/cli-doctor.tryscript.md"), encoding: .utf8)
         let all = golden.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let start = try #require(all.firstIndex(of: "$ metab --doctor --json")) + 1
+        let start = try #require(all.firstIndex(of: "$ metab doctor --json")) + 1
         let end = try #require(all[start...].firstIndex { $0.hasPrefix("? ") })
         return Array(all[start..<end])
     }

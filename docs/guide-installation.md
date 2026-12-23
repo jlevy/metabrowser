@@ -58,14 +58,14 @@ Homebrew does neither: after `brew install uv` and `uv tool install`, run
 To open a folder once, let uv run the latest release in a tool environment:
 
 ```shell
-uvx metabrowser@latest ./path/to/directory
+uvx metabrowser@latest serve ./path/to/directory
 ```
 
 For a reproducible local, CI, or agent run, replace `<version>` with the release you
 reviewed:
 
 ```shell
-uvx 'metabrowser@<version>' ./path/to/directory
+uvx 'metabrowser@<version>' serve ./path/to/directory
 ```
 
 On macOS and on x86-64 or ARM64 Linux, install `metab` with the YAML accelerator for
@@ -73,7 +73,7 @@ everyday use. The native parser speeds up indexing folders with many YAML record
 
 ```shell
 uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
-metab ./path/to/directory
+metab serve ./path/to/directory
 ```
 
 The `3.14+gil` selector chooses a standard, GIL-enabled CPython build with a parser
@@ -91,7 +91,7 @@ uv tool install --upgrade --python 3.14+gil 'metabrowser[yaml-accelerator]==<ver
 
 For a plain install, use `uv tool install --upgrade 'metabrowser==<version>'`. For a
 pipx install, use `pipx upgrade metabrowser`. To repair a uv install, add `--reinstall`
-to the matching install command and check it with `metab --doctor`.
+to the matching install command and check it with `metab doctor`.
 
 Metabrowser installs KPress, its Markdown renderer, at the exact version that
 `pyproject.toml` and `uv.lock` record.
@@ -102,23 +102,22 @@ Check the installation before adding GitHub access or the Mac app:
 
 ```shell
 metab --version
-metab --doctor
-metab --help-topic index
+metab doctor
+metab docs
 ```
 
 Doctor can report missing optional tools while local files still work.
 Read the affected capability and remedy in each row;
 [Diagnose Your Setup](#diagnose-your-setup) explains the report.
 The manuals are bundled with the installed build and work offline.
-If an older release does not recognize `--help-topic`, use `metab --help` and this
-guide.
+Use `metab --help` for commands and `metab docs <topic>` to read any bundled guide.
 
 To run the code on `main` before it is released, use a source checkout:
 [Development](dev-workflow.md#set-up) has the setup, and then
 
 ```shell
 make install
-uv --config-file uv.toml run --frozen metab ./path/to/directory
+uv --config-file uv.toml run --frozen metab serve ./path/to/directory
 ```
 
 ## Diagnose Your Setup
@@ -126,8 +125,8 @@ uv --config-file uv.toml run --frozen metab ./path/to/directory
 Run Doctor with the same `metab` and environment that encountered the issue:
 
 ```shell
-metab --doctor
-metab --doctor --json
+metab doctor
+metab doctor --json
 ```
 
 The first command gives a readable report.
@@ -207,9 +206,9 @@ URL:
 
 ```shell
 gh repo view owner/repo
-metab --doctor
-metab https://github.com/owner/repo
-metab https://github.com/owner/repo/pull/123
+metab doctor
+metab serve https://github.com/owner/repo
+metab serve https://github.com/owner/repo/pull/123
 ```
 
 [Diagnose your setup](#diagnose-your-setup) checks the Git and `gh` actually used by

@@ -1,5 +1,5 @@
 ## Stack 70 is pending: its guide waits for the members too, since a member not read yet may carry it.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70'
+# metab api '/api/plugin/github/guided-review?stack=70' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70
@@ -14,7 +14,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 8 and 10 read, 70 is current: 10, its top, carries a `stack-review` block pinned to the stack's pair, so its guide reads ready, its layers as rows and its file from the stack's Changes; 8's block below it is not the stack's.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70'
+# metab api '/api/plugin/github/guided-review?stack=70' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70
@@ -239,7 +239,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## Its second step.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&step=2'
+# metab api '/api/plugin/github/guided-review?stack=70&step=2' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&step=2
@@ -426,7 +426,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A comparison named by less than its two commits and its key is refused.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&left=<base>'
+# metab api '/api/plugin/github/guided-review?stack=70&left=<base>' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&left=<base>
@@ -439,7 +439,7 @@ status: 400
 Error: /api/plugin/github/guided-review?stack=70&left=<base> returned HTTP 400
 --- gh ---
 ## A step past its last.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&step=3'
+# metab api '/api/plugin/github/guided-review?stack=70&step=3' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&step=3
@@ -454,7 +454,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 10's description renders without the block, as a guide's does.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-markdown?number=10&part=body'
+# metab api '/api/plugin/github/pull-markdown?number=10&part=body' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-markdown?number=10&part=body
@@ -594,7 +594,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A request that names a pull request and a stack is refused.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&number=10'
+# metab api '/api/plugin/github/guided-review?stack=70&number=10' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&number=10
@@ -607,7 +607,7 @@ status: 400
 Error: /api/plugin/github/guided-review?stack=70&number=10 returned HTTP 400
 --- gh ---
 ## Stack 72 is not linear, so its guide is unavailable, with the stack's reason.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=72'
+# metab api '/api/plugin/github/guided-review?stack=72' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=72
@@ -623,7 +623,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 9 read, 73 is current. Its top, 9, carries no block, so its guide is 8's, below it: pinned to 8's own head, it is out of date, and its file is no longer in the stack's changes, since 9's head lacks 8's.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=73'
+# metab api '/api/plugin/github/guided-review?stack=73' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=73
@@ -829,7 +829,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The stack's page, as `--show` reports it: the merge its header shows, its guide, Guided Review as its front page's tab, and Changes at Changes' own address. Its files are its header's Diff summary, so there is no Files tab to show.
-# metab https://github.com/octo/demo --show /stack/70
+# metab show /stack/70 -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 show: /stack/70
@@ -840,7 +840,7 @@ views: pull-stack (default)
 model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft files=1 additions=1 deletions=0 in_two_or_more_layers=0 guide=#10 tab=guided comparison_route=/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --show /stack/70/changes
+# metab show /stack/70/changes -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 show: /stack/70/changes
@@ -851,13 +851,13 @@ views: pull-stack (default)
 model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft files=1 additions=1 deletions=0 in_two_or_more_layers=0 guide=#10 tab=changes comparison_route=/api/plugin/github/stack-comparison?number=70&left=<base>&right=<draft_head>&base_policy=direct&key=ebfe45cd812c6d00f8d4a921576b31d7&build=<BUILD>&store=<STORE>
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --show /stack/70/files
+# metab show /stack/70/files -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: /stack/70/files is not a route this grammar accepts
 --- gh ---
-# metab https://github.com/octo/demo --show /stack/70/guided
+# metab show /stack/70/guided -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 show: /stack/70/guided
@@ -869,7 +869,7 @@ model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft 
 --- stderr ---
 --- gh ---
 ## The stack's page at a file, as `--show` reports it: its kind and layers.
-# metab https://github.com/octo/demo --show /stack/70/changes/docs/draft.md
+# metab show /stack/70/changes/docs/draft.md -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 show: /stack/70/changes/docs/draft.md
@@ -881,7 +881,7 @@ model: stack envelope; state=current merge=wip->topic members=8:merged,10:draft 
 --- stderr ---
 --- gh ---
 ## Its guide, asked at the comparison a page still draws, reads as it did there.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=ebfe45cd812c6d00f8d4a921576b31d7'
+# metab api '/api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=ebfe45cd812c6d00f8d4a921576b31d7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=ebfe45cd812c6d00f8d4a921576b31d7
@@ -1068,7 +1068,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A comparison the route never gave has moved, as the stack's comparison route says.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=00000000000000000000000000000000'
+# metab api '/api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=00000000000000000000000000000000' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=00000000000000000000000000000000
@@ -1083,7 +1083,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 10's author pins its guide to the stack's new pair, and 10 is read again.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data ask.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data ask.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -1388,7 +1388,7 @@ gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
 ## Its guide, asked at the comparison a page still draws, is pinned past it, so it says the stack has moved, as a comparison the route never gave does.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=ebfe45cd812c6d00f8d4a921576b31d7'
+# metab api '/api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=ebfe45cd812c6d00f8d4a921576b31d7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=70&step=2&left=<base>&right=<draft_head>&key=ebfe45cd812c6d00f8d4a921576b31d7
@@ -1403,7 +1403,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## Last, stack 74 arrives, 7 alone.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -1741,7 +1741,7 @@ gh api user
 gh api repos/octo/demo/stacks?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 ## 7's description has two `stack-review` blocks, so 74's guide is refused, and says why.
-# metab https://github.com/octo/demo --api '/api/plugin/github/guided-review?stack=74'
+# metab api '/api/plugin/github/guided-review?stack=74' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/guided-review?stack=74

@@ -43,7 +43,7 @@ The `before:` block writes operator plugins, loaded with `--plugins-dir`:
 ## Test: a plugin whose provider is loaded is kept, and its requirement listed
 
 ```console
-$ metab --plugins-dir ok --plugin uses-md
+$ metab plugins show uses-md --plugins-dir ok
 name:            uses-md
 display_name:    (none)
 version:         0.0.0
@@ -69,9 +69,9 @@ assets in static_root:
 ## Test: --doctor reports the dependency graph
 
 ```console
-$ metab --plugins-dir ok --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 19 plugin(s) OK
+$ metab doctor --plugins-dir ok 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -101,7 +101,7 @@ back to the plugin, or a provider that was itself refused.
 The other plugins still load, so `--plugins` lists them and exits 1.
 
 ```console
-$ metab --plugins-dir gaps --plugins 2>&1 >/dev/null
+$ metab plugins list --plugins-dir gaps 2>&1 >/dev/null
 
 Discovery errors:
   • plugin 'loop-a' is refused: its requirements form a cycle, loop-a -> loop-b -> loop-a
@@ -114,8 +114,8 @@ Discovery errors:
 ## Test: --doctor lists each refusal as a problem
 
 ```console
-$ metab --plugins-dir gaps --doctor 2>&1 >/dev/null
-metab --doctor: 4 problem(s):
+$ metab doctor --plugins-dir gaps 2>&1 >/dev/null
+metab doctor: 4 problem(s):
   • plugin 'loop-a' is refused: its requirements form a cycle, loop-a -> loop-b -> loop-a
   • plugin 'loop-b' is refused: its requirements form a cycle, loop-b -> loop-a -> loop-b
   • plugin 'needs-absent' is refused: it requires 'absent', which was not discovered
@@ -145,8 +145,8 @@ invalid: the built-in `markdown` stays, so `folder` and `github`, which require 
 too.
 
 ```console
-$ metab --plugins-dir override --doctor 2>&1 >/dev/null
-metab --doctor: 1 problem(s):
+$ metab doctor --plugins-dir override 2>&1 >/dev/null
+metab doctor: 1 problem(s):
   • plugin 'markdown' is refused: it requires 'absent', which was not discovered; the plugin it overrides (builtin) is kept
 plugin requirements:
   agents: requires structured

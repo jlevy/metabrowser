@@ -263,16 +263,18 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "Pull requests 7 and 8 are read, then the catalog. A record the catalog has not seen "
         "change is current; 7 is open, and its docs check is still running."
     )
-    first = session.run(f"{CANONICAL}/pull/7", "--api", f"{PULL}?number=7")
+    first = session.run("api", f"{PULL}?number=7", "-C", f"{CANONICAL}/pull/7")
     assert first.exit_code == 0, first.stderr
     assert first.payload()["checks_pending"] is True
-    merged = session.run(CANONICAL, "--api", f"{PULL}-refresh", body={"number": 8, "retry": True})
+    merged = session.run(
+        "api", f"{PULL}-refresh", "-C", CANONICAL, body={"number": 8, "retry": True}
+    )
     assert merged.exit_code == 0, merged.stderr
-    scanned = session.run(CANONICAL, "--api", PULLS_REFRESH, body={})
+    scanned = session.run("api", PULLS_REFRESH, "-C", CANONICAL, body={})
     assert scanned.exit_code == 0, scanned.stderr
 
     session.advance(2 * 3600)
-    delta = session.run(CANONICAL, "--api", PULLS_REFRESH, body={})
+    delta = session.run("api", PULLS_REFRESH, "-C", CANONICAL, body={})
     assert delta.exit_code == 0, delta.stderr
     calls = session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
     # One scan of what changed: one account check and one GraphQL page; and, its clock past,
@@ -282,7 +284,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         f"gh api graphql statuses cursor={cursor}"
         for cursor in ("start", "statuses-25", "statuses-50", "statuses-75")
     ]
-    vouched = session.run(CANONICAL, "--api", f"{PULL}?number=8").payload()
+    vouched = session.run("api", f"{PULL}?number=8", "-C", CANONICAL).payload()
     assert (vouched["state"], vouched["verified_by"], vouched["verified_at"]) == (
         "current",
         "catalog",
@@ -295,7 +297,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "7's found its checks as its read left them, so it is current too, and its docs "
         "check is still pending."
     )
-    pending = session.run(CANONICAL, "--api", f"{PULL}?number=7").payload()
+    pending = session.run("api", f"{PULL}?number=7", "-C", CANONICAL).payload()
     assert (pending["state"], pending["checks_pending"], pending["verified_by"]) == (
         "current",
         True,
@@ -311,7 +313,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "the records: 7 and 8 are current; 10 has no record, so it is read."
     )
     prefetch = session.run(
-        CANONICAL, "--api", PREFETCH, body={"records": [7, 8, 10], "files": [8]}, full=True
+        "api", PREFETCH, "-C", CANONICAL, body={"records": [7, 8, 10], "files": [8]}, full=True
     )
     assert prefetch.exit_code == 0, prefetch.stderr
     report = json.loads(prefetch.stdout[prefetch.stdout.rindex("status: 200\n{") + 12 :])
@@ -339,7 +341,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "interval reads its status alone. The same ask probes the repository's list, one read "
         "of the row updated last, as a visible Pulls tab's ask would."
     )
-    checks = session.run(CANONICAL, "--api", f"{PULL}-refresh", body={"number": 7})
+    checks = session.run("api", f"{PULL}-refresh", "-C", CANONICAL, body={"number": 7})
     assert checks.exit_code == 0, checks.stderr
     calls = session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
     assert f"gh api {LIST_PROBE_PATH}" in calls, calls
@@ -348,7 +350,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
     ]
     assert any("comments" in call for call in api), calls
     assert all(call.endswith("(If-None-Match)") for call in api), calls
-    read = session.run(CANONICAL, "--api", f"{PULL}?number=7").payload()
+    read = session.run("api", f"{PULL}?number=7", "-C", CANONICAL).payload()
     assert (read["state"], read["fetched_at"]) == ("current", _stamp(session.now))
 
     session.advance(5)
@@ -358,7 +360,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "with: a paid read of each page, counted as a change. So the status is read alone, an "
         "account check and one GraphQL query, and nothing of the record over REST."
     )
-    seeding = session.run(CANONICAL, "--api", f"{PULL}-refresh", body={"number": 7})
+    seeding = session.run("api", f"{PULL}-refresh", "-C", CANONICAL, body={"number": 7})
     assert seeding.exit_code == 0, seeding.stderr
     assert '"refresh": "started"' in seeding.stdout
     calls = session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
@@ -371,14 +373,14 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "gh api user",
         "gh api graphql status number=7 cursor=start",
     ], calls
-    kept = session.run(CANONICAL, "--api", f"{PULL}?number=7").payload()
+    kept = session.run("api", f"{PULL}?number=7", "-C", CANONICAL).payload()
     assert kept["fetched_at"] == read["fetched_at"], "the record was not read again"
     session.advance(5)
     session.say(
         "Five seconds on, the next ask's probe sends the ETags that one kept beside the "
         "status, GitHub answers both pages 304, and nothing is due."
     )
-    again = session.run(CANONICAL, "--api", f"{PULL}-refresh", body={"number": 7})
+    again = session.run("api", f"{PULL}-refresh", "-C", CANONICAL, body={"number": 7})
     assert '"refresh": "not_due"' in again.stdout, again.stdout
     calls = session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
     assert [call for call in calls if LIST_PROBE_PATH not in call] == [
@@ -401,20 +403,20 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         moved, _catalog(origin, {7: {"updated_at": pushed_at, "head_sha": earlier}})
     )
     session.answer(moved)
-    assert session.run(CANONICAL, "--api", PULLS_REFRESH, body={}).exit_code == 0
-    stale = session.run(CANONICAL, "--api", f"{PULL}?number=7").payload()
+    assert session.run("api", PULLS_REFRESH, "-C", CANONICAL, body={}).exit_code == 0
+    stale = session.run("api", f"{PULL}?number=7", "-C", CANONICAL).payload()
     assert (stale["state"], stale["head_moved"]) == ("stale", True)
     refreshed = session.run(
-        CANONICAL, "--api", PREFETCH, body={"records": [7], "files": [7]}, full=True
+        "api", PREFETCH, "-C", CANONICAL, body={"records": [7], "files": [7]}, full=True
     )
     assert refreshed.exit_code == 0, refreshed.stderr
-    after = session.run(CANONICAL, "--api", f"{PULL}?number=7").payload()
+    after = session.run("api", f"{PULL}?number=7", "-C", CANONICAL).payload()
     assert (after["state"], after["verified_by"], after["head_moved"]) == (
         "current",
         "catalog",
         False,
     )
-    files = session.run(CANONICAL, "--api", "/api/plugin/github/pull-files?number=7&limit=0")
+    files = session.run("api", "/api/plugin/github/pull-files?number=7&limit=0", "-C", CANONICAL)
     assert (files.payload()["state"], files.payload()["head"]) == ("current", earlier)
 
     session.say(
@@ -428,9 +430,10 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
     )
     share = (gh_budget.SPECULATIVE_CORE_PER_HOUR, gh_budget.SPECULATIVE_CORE_PER_HOUR)
     spent_share = session.run(
-        CANONICAL,
-        "--api",
+        "api",
         PREFETCH,
+        "-C",
+        CANONICAL,
         body={"records": [9], "files": [10, 9]},
         full=True,
         spent=share,
@@ -459,7 +462,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
         "before 106."
     )
     session.answer(_low_budget(moved, 1000))
-    low = session.run(CANONICAL, "--api", PREFETCH, body={"records": [9, 106]}, full=True)
+    low = session.run("api", PREFETCH, "-C", CANONICAL, body={"records": [9, 106]}, full=True)
     assert low.exit_code == 0, low.stderr
     report = json.loads(low.stdout[low.stdout.rindex("status: 200\n{") + 12 :])
     assert [(entry["number"], entry["outcome"]) for entry in report["recent"]] == [
@@ -483,7 +486,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
     }
     changed = {**moved, "api": {**moved["api"], pull_path: ok(pull_path, retitled)}}
     session.answer(_low_budget(changed, 1000))
-    found = session.run(CANONICAL, "--api", f"{PULL}-refresh", body={"number": 7})
+    found = session.run("api", f"{PULL}-refresh", "-C", CANONICAL, body={"number": 7})
     assert found.exit_code == 0, found.stderr
     assert '"refresh": "started"' in found.stdout
     calls = session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
@@ -495,7 +498,7 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
     assert calls[1] == "gh api user" and calls[-2] == "gh api user (If-None-Match)", calls
     assert calls[-1] == "gh api graphql status number=7 cursor=start", calls
     assert len(calls) == 8, calls
-    reread = session.run(CANONICAL, "--api", f"{PULL}?number=7", full=True).payload()
+    reread = session.run("api", f"{PULL}?number=7", "-C", CANONICAL, full=True).payload()
     assert reread["record"]["pull"]["title"] == "Retitled below the floor"
     session.blocks.pop()
 
@@ -517,8 +520,8 @@ def test_golden_records_checked_against_the_catalog_and_a_budgeted_prefetch(
     }
     session.answer(limited)
     session.advance(61)
-    assert session.run(CANONICAL, "--api", PULLS_REFRESH, body={"retry": True}).exit_code == 1
-    deferred = session.run(CANONICAL, "--api", PREFETCH, body={"records": [106]}, full=True)
+    assert session.run("api", PULLS_REFRESH, "-C", CANONICAL, body={"retry": True}).exit_code == 1
+    deferred = session.run("api", PREFETCH, "-C", CANONICAL, body={"records": [106]}, full=True)
     assert deferred.payload() == {"prefetch": "deferred", "queued": 0, "reason": "rate_hold"}
     assert not session.blocks[-1].rsplit("--- gh ---\n", 1)[1].strip()
 
@@ -542,7 +545,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         "The catalog is read. Each open pull request's row names its head and base branch, and "
         "none has a record, so none has a comparison. It still calls 8 open, merged since."
     )
-    assert session.run(CANONICAL, "--api", PULLS_REFRESH, body={}).exit_code == 0
+    assert session.run("api", PULLS_REFRESH, "-C", CANONICAL, body={}).exit_code == 0
 
     fetches: list[list[str]] = []
     fetch = pull_refs.fetch_into_store
@@ -566,7 +569,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         "list is the store's comparison of the head with it: no request goes to GitHub, and the "
         "hour's cap of lists is not charged."
     )
-    first = session.run(CANONICAL, "--api", PREFETCH, body={"files": [10]}, full=True)
+    first = session.run("api", PREFETCH, "-C", CANONICAL, body={"files": [10]}, full=True)
     assert first.exit_code == 0, first.stderr
     report = json.loads(first.stdout[first.stdout.rindex("status: 200\n{") + 12 :])
     assert [(entry["kind"], entry["number"], entry["outcome"]) for entry in report["recent"]] == [
@@ -581,7 +584,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         "fork, is not in the store, and one fetch brings it with its base branch."
     )
     fetches.clear()
-    second = session.run(CANONICAL, "--api", PREFETCH, body={"files": [7, 10]}, full=True)
+    second = session.run("api", PREFETCH, "-C", CANONICAL, body={"files": [7, 10]}, full=True)
     report = json.loads(second.stdout[second.stdout.rindex("status: 200\n{") + 12 :])
     assert [(entry["kind"], entry["number"], entry["outcome"]) for entry in report["recent"]] == [
         ("files", 7, "refreshed"),
@@ -596,7 +599,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
     )
     for number, head in ((7, origin["fork_head"]), (10, origin["draft_head"])):
         listed = session.run(
-            CANONICAL, "--api", f"/api/plugin/github/pull-files?number={number}&limit=0"
+            "api", f"/api/plugin/github/pull-files?number={number}&limit=0", "-C", CANONICAL
         ).payload()
         assert (listed["state"], listed["listed_from"], listed["head"], listed["base_ref"]) == (
             "current",
@@ -607,7 +610,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         # Each refresh's generation is minted at random; the summary below names it.
         session.labels.add(listed["generation"], f"<GENERATION_{number}>")
     summary = session.run(
-        CANONICAL, "--api", "/api/plugin/github/pull-files-summary?numbers=7,10", full=True
+        "api", "/api/plugin/github/pull-files-summary?numbers=7,10", "-C", CANONICAL, full=True
     )
     assert [row["state"] for row in summary.payload()["rows"]] == ["listed", "listed"]
 
@@ -617,7 +620,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         "would list nothing: the list is skipped, and nothing is asked of GitHub."
     )
     hidden = session.run(
-        CANONICAL, "--api", PREFETCH, body={"files": [8], "local": True}, full=True
+        "api", PREFETCH, "-C", CANONICAL, body={"files": [8], "local": True}, full=True
     )
     report = json.loads(hidden.stdout[hidden.stdout.rindex("status: 200\n{") + 12 :])
     assert [(entry["number"], entry["outcome"]) for entry in report["recent"]][-1] == (
@@ -633,7 +636,7 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         "stand-in does not answer."
     )
     fetches.clear()
-    merged = session.run(CANONICAL, "--api", PREFETCH, body={"files": [8]}, full=True)
+    merged = session.run("api", PREFETCH, "-C", CANONICAL, body={"files": [8]}, full=True)
     report = json.loads(merged.stdout[merged.stdout.rindex("status: 200\n{") + 12 :])
     assert report["files"]["hour_used"] == 1
     # The price the reserve counts a list from GitHub at is what 8's spent: its one page
@@ -643,12 +646,12 @@ def test_golden_open_pull_requests_are_listed_from_one_head_fetch(
         == pull_prefetch.POINTS_PER_FILES_LIST
     )
     assert fetches == [[topic]]
-    listed = session.run(CANONICAL, "--api", "/api/plugin/github/pull-files?number=8&limit=0")
+    listed = session.run("api", "/api/plugin/github/pull-files?number=8&limit=0", "-C", CANONICAL)
     assert listed.payload().get("listed_from") != "comparison"
 
     session.say("Asked again for 7 and 10, both lists are current: nothing is fetched or asked.")
     fetches.clear()
-    again = session.run(CANONICAL, "--api", PREFETCH, body={"files": [7, 10]}, full=True)
+    again = session.run("api", PREFETCH, "-C", CANONICAL, body={"files": [7, 10]}, full=True)
     report = json.loads(again.stdout[again.stdout.rindex("status: 200\n{") + 12 :])
     assert [(entry["number"], entry["outcome"]) for entry in report["recent"]] == [
         (7, "skipped:not_due"),

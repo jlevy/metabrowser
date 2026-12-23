@@ -26,7 +26,7 @@ The setup checks that end the report depend on the host, so they are elided here
 ## Test: --plugins lists every discovered plugin
 
 ```console
-$ metab --plugins
+$ metab plugins list
 NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
 -------------  -------  ----------------------  -----------------------  -----  -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,live
@@ -53,7 +53,7 @@ unknown-jsonl  builtin  -                       agents                   2      
 ## Test: --plugins --json
 
 ```console
-$ metab --plugins --json
+$ metab plugins list --json
 {
   "plugins": [
     {
@@ -534,7 +534,7 @@ $ metab --plugins --json
 ## Test: --plugin markdown shows one manifest
 
 ```console
-$ metab --plugin markdown
+$ metab plugins show markdown
 name:            markdown
 display_name:    Markdown
 version:         0.0.1
@@ -597,7 +597,7 @@ assets in static_root:
 ## Test: --plugin markdown --json
 
 ```console
-$ metab --plugin markdown --json
+$ metab plugins show markdown --json
 {
   "plugin": {
     "name": "markdown",
@@ -725,9 +725,9 @@ tryscript matches stdout and stderr as one text, so each stream of a clean run i
 recorded on its own: the answer is on stdout, and stderr is empty.
 
 ```console
-$ metab --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+$ metab doctor 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -752,14 +752,14 @@ github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ## Test: --doctor writes nothing to stderr when nothing is wrong
 
 ```console
-$ metab --doctor >/dev/null
+$ metab doctor >/dev/null
 ? 0
 ```
 
 ## Test: --doctor --json
 
 ```console
-$ metab --doctor --json 2>/dev/null
+$ metab doctor --json 2>/dev/null
 {
   "ok": true,
   "plugin_count": 18,
@@ -796,7 +796,7 @@ $ metab --doctor --json 2>/dev/null
 ## Test: --doctor --json writes nothing to stderr when nothing is wrong
 
 ```console
-$ metab --doctor --json >/dev/null
+$ metab doctor --json >/dev/null
 ? 0
 ```
 

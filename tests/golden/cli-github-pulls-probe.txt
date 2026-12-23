@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -16,7 +16,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 ## The clock moves on 20 s, to 2026-09-17T12:00:20Z.
 ## An automatic ask finds nothing due and probes: one conditional read of the issue or pull request updated last, with no account check. The catalog holds that row, so the list starts nothing, and `checked_at` says when GitHub confirmed the list. The first scan of the open pull requests' statuses starts beside it.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -76,7 +76,7 @@ gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api graphql statuses cursor=start
 ## The clock moves on 10 s, to 2026-09-17T12:00:30Z.
 ## GitHub retitles #10. The next ask's probe finds a row the catalog lacks and starts the delta scan at once, 30 s into a 60 s window.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -88,7 +88,7 @@ status: 200 succeeded, 2 cached PRs
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api user
 gh api graphql catalog state=updated cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&limit=1'
+# metab api '/api/plugin/github/pulls?state=all&limit=1' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=all&limit=1
@@ -168,7 +168,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A reader's Refresh never probes: it scans.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started

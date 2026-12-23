@@ -58,15 +58,15 @@ pytestmark = [
     needs_git,
 ]
 
-# A visible page's own ask, as ``--api`` posts it.
-_PAGE_ASK = ("--api", "/api/source/refresh", "--data", "page-ask.json")
+# A visible page's own ask, as ``api`` posts it.
+_PAGE_ASK = ("--data", "page-ask.json")
 
 # Each section's words, then its commands: the arguments after ``metab`` and the exit
 # status each must have.
 _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
     (
         "A folder opens on its working tree: no pin and no ref, and the subject is the folder.",
-        ((("checkout", "--api", "/api/source/status"), 0),),
+        ((("api", "/api/source/status", "-C", "checkout"), 0),),
     ),
     (
         "The selector lists the working tree and the checkout's own branches. working_tree says "
@@ -75,7 +75,7 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "selector's tabs. The origin's default branch lists with the primary branches. "
         "The checked_out field names the branch the working tree is on. The current field marks "
         "a served ref.",
-        ((("checkout", "--api", "/api/source/refs"), 0),),
+        ((("api", "/api/source/refs", "-C", "checkout"), 0),),
     ),
     (
         "The working tree's own list has no refs and answers working_tree alone, with no Git "
@@ -84,8 +84,8 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "the page's event stream, whose generation is what HEAD names, so it is the same for "
         "a linked worktree, whose HEAD is not under that path.",
         (
-            (("checkout", "--api", "/api/source/refs?kind=working_tree"), 0),
-            (("checkout", "--api", "/api/events/watch", "--data", "watch-head.json"), 0),
+            (("api", "/api/source/refs?kind=working_tree", "-C", "checkout"), 0),
+            (("api", "/api/events/watch", "-C", "checkout", "--data", "watch-head.json"), 0),
         ),
     ),
     (
@@ -93,8 +93,8 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "origin/HEAD a clone writes puts its target among the primary branches. Tags list newest "
         "first, peeled to the commit they name.",
         (
-            (("checkout", "--api", "/api/source/refs?kind=remote"), 0),
-            (("checkout", "--api", "/api/source/refs?kind=tag"), 0),
+            (("api", "/api/source/refs?kind=remote", "-C", "checkout"), 0),
+            (("api", "/api/source/refs?kind=tag", "-C", "checkout"), 0),
         ),
     ),
     (
@@ -102,41 +102,48 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "no origin and nothing to refresh, since nothing is fetched into a checkout. location "
         "is the checkout, whose Git objects the pages are read from. The page was on the "
         "folder's README.md; view_href is that file at the revision's address.",
-        ((("checkout", "--api", "/api/source/pin", "--data", "pin-feature-view.json"), 0),),
+        ((("api", "/api/source/pin", "-C", "checkout", "--data", "pin-feature-view.json"), 0),),
     ),
     (
         "The checked-out branch is its last commit, not the working tree. STAGED.md is in the "
         "index and in no commit, so a page on it goes to the root.",
-        ((("checkout", "--api", "/api/source/pin", "--data", "pin-checked-out.json"), 0),),
+        ((("api", "/api/source/pin", "-C", "checkout", "--data", "pin-checked-out.json"), 0),),
     ),
     (
         "A remote-tracking branch and a tag are served by name.",
         (
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-remote.json"), 0),
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-tag.json"), 0),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-remote.json"), 0),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-tag.json"), 0),
         ),
     ),
     (
         "The working tree is asked for by name. It is already served in a new start, so "
         "nothing changes.",
-        ((("checkout", "--api", "/api/source/pin", "--data", "pin-working-tree.json"), 0),),
+        ((("api", "/api/source/pin", "-C", "checkout", "--data", "pin-working-tree.json"), 0),),
     ),
     (
         "A ref the checkout lacks is not found, and nothing is fetched. Revision syntax and a "
         "mixed selection are refused before any lookup.",
         (
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-gone.json"), 1),
-            (("checkout", "--api", "/api/source/pin", "--data", "pin-syntax.json"), 1),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-gone.json"), 1),
+            (("api", "/api/source/pin", "-C", "checkout", "--data", "pin-syntax.json"), 1),
             (
-                ("checkout", "--api", "/api/source/pin", "--data", "pin-working-tree-and-ref.json"),
+                (
+                    "api",
+                    "/api/source/pin",
+                    "-C",
+                    "checkout",
+                    "--data",
+                    "pin-working-tree-and-ref.json",
+                ),
                 1,
             ),
         ),
     ),
     (
-        "--ref opens the folder on a branch: metab PATH --ref NAME starts on a revision where "
-        "metab PATH starts on the working tree, by the switch the selector makes.",
-        ((("checkout", "--ref", "feature", "--api", "/api/source/status"), 0),),
+        "--ref opens the folder on a branch: metab serve PATH --ref NAME starts on a revision where "
+        "metab serve PATH starts on the working tree, by the switch the selector makes.",
+        ((("api", "/api/source/status", "-C", "checkout", "--ref", "feature"), 0),),
     ),
     (
         "A revision of one of the checkout's own branches follows that branch: follows is "
@@ -146,9 +153,20 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "answers probed. A commit opened by its ID and the working tree never move, so the "
         "ask is refused there as a folder's refresh is.",
         (
-            (("checkout", "--ref", "feature", *_PAGE_ASK), 0),
-            (("checkout", "--ref", "fcb9d63c3c85", *_PAGE_ASK), 1),
-            (("checkout", *_PAGE_ASK), 1),
+            (("api", "/api/source/refresh", "-C", "checkout", "--ref", "feature", *_PAGE_ASK), 0),
+            (
+                (
+                    "api",
+                    "/api/source/refresh",
+                    "-C",
+                    "checkout",
+                    "--ref",
+                    "fcb9d63c3c85",
+                    *_PAGE_ASK,
+                ),
+                1,
+            ),
+            (("api", "/api/source/refresh", "-C", "checkout", *_PAGE_ASK), 1),
         ),
     ),
     (
@@ -157,8 +175,8 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "staged, or untracked files. The catalog is every file of the revision, each named by "
         "its GitPath wire (p), as on a mirror.",
         (
-            (("checkout", "--ref", "feature", "--api", "/api/catalog"), 0),
-            (("checkout", "--ref", "feature", "--show", "FEATURE.md"), 0),
+            (("api", "/api/catalog", "-C", "checkout", "--ref", "feature"), 0),
+            (("show", "FEATURE.md", "-C", "checkout", "--ref", "feature"), 0),
         ),
     ),
     (
@@ -166,8 +184,8 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "feature's commit, detached, and the history is that commit's, from feature "
         "back to first, where the working tree's starts at the checked-out topic.",
         (
-            (("checkout", "--ref", "feature", "--api", "/api/git/repo"), 0),
-            (("checkout", "--ref", "feature", "--api", "/api/git/log?limit=2"), 0),
+            (("api", "/api/git/repo", "-C", "checkout", "--ref", "feature"), 0),
+            (("api", "/api/git/log?limit=2", "-C", "checkout", "--ref", "feature"), 0),
         ),
     ),
     (
@@ -175,32 +193,35 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
         "is still called by its folder, and its full name adds what is shown. The two "
         "identities run with HOME at the sandbox, so the folder is named from ~.",
         (
-            (("checkout", "--ref", "v1", "--api", "/api/identity"), 0),
-            (("checkout", "--ref", "origin/feature", "--api", "/api/identity"), 0),
-            (("checkout", "--ref", "fcb9d63c3c85", "--show", "README.md"), 0),
+            (("api", "/api/identity", "-C", "checkout", "--ref", "v1"), 0),
+            (("api", "/api/identity", "-C", "checkout", "--ref", "origin/feature"), 0),
+            (("show", "README.md", "-C", "checkout", "--ref", "fcb9d63c3c85"), 0),
         ),
     ),
     (
         "The navigation check runs on a revision. A revision has no recency, so the live "
         "filter answers its typed refusal, which is what a page hides that filter by.",
-        ((("checkout", "--ref", "feature", "--check-api"), 0),),
+        ((("check", "checkout", "--ref", "feature"), 0),),
     ),
     (
         "A ref the checkout lacks, revision syntax, and a root with no checkout are refused, "
         "and nothing starts. A Git source names its branch or tag in its URL.",
         (
-            (("checkout", "--ref", "gone", "--api", "/api/source/status"), 1),
-            (("checkout", "--ref", "topic~1", "--show", "README.md"), 1),
-            (("plain", "--ref", "feature", "--api", "/api/source/status"), 1),
-            (("file://<ROOT>/origin.git", "--ref", "feature", "--api", "/api/source/status"), 1),
+            (("api", "/api/source/status", "-C", "checkout", "--ref", "gone"), 1),
+            (("show", "README.md", "-C", "checkout", "--ref", "topic~1"), 1),
+            (("api", "/api/source/status", "-C", "plain", "--ref", "feature"), 1),
+            (
+                ("api", "/api/source/status", "-C", "file://<ROOT>/origin.git", "--ref", "feature"),
+                1,
+            ),
         ),
     ),
     (
         "A window of a checkout is called by its folder, and a plain folder has no refs to "
         "choose among.",
         (
-            (("checkout", "--api", "/api/identity"), 0),
-            (("plain", "--api", "/api/source/refs"), 1),
+            (("api", "/api/identity", "-C", "checkout"), 0),
+            (("api", "/api/source/refs", "-C", "plain"), 1),
         ),
     ),
 )
@@ -210,8 +231,8 @@ _SECTIONS: tuple[tuple[str, tuple[tuple[tuple[str, ...], int], ...]], ...] = (
 # directory is: a revision's full name then starts ``~/``.
 _AT_HOME: frozenset[tuple[str, ...]] = frozenset(
     {
-        ("checkout", "--ref", "v1", "--api", "/api/identity"),
-        ("checkout", "--ref", "origin/feature", "--api", "/api/identity"),
+        ("api", "/api/identity", "-C", "checkout", "--ref", "v1"),
+        ("api", "/api/identity", "-C", "checkout", "--ref", "origin/feature"),
     }
 )
 

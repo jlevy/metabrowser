@@ -89,7 +89,7 @@ from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, classify_root_argument
 from metabrowser.cli import clone_report
-from metabrowser.cli.main import _run_cli
+from metabrowser.cli.app import run_cli
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.source import reset_source_session, serve_subject_opener
@@ -396,7 +396,7 @@ def run_metab(args: Sequence[str]) -> Invocation:
     exit_code = 0
     with redirect_stdout(out), redirect_stderr(err):
         try:
-            _run_cli(list(args), prog_name="metab")
+            run_cli(list(args), prog_name="metab")
         except SystemExit as exc:
             exit_code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
         sys.stdout.flush()

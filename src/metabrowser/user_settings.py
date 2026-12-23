@@ -164,7 +164,7 @@ def setting_definition(name: str) -> IntegerSetting:
     for setting in SETTINGS:
         if setting.name == name:
             return setting
-    raise CLIError(f"Unknown setting {name!r}; list settings with metab --settings")
+    raise CLIError(f"Unknown setting {name!r}; list settings with `metab config show`")
 
 
 def config_setting_definition(name: str) -> AnySetting:
@@ -189,7 +189,7 @@ def read_setting(setting: IntegerSetting, directory: Path | None = None) -> Sett
         parsed = setting.validate(value)
     except CLIError as exc:
         raise ConfigSettingError(
-            f"{path.name}: {exc}; reset with metab --settings --reset {setting.name}"
+            f"{path.name}: {exc}; reset with `metab config reset {setting.name}`"
         ) from exc
     return SettingValue(setting, parsed, "config")
 

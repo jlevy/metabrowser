@@ -954,9 +954,9 @@ def test_a_server_that_says_where_it_serves_runs_detached(
             0,
         )
         assert delivery.url is not None and _LOOPBACK_VIEW.fullmatch(delivery.url)
-        # `metab ROOT` with its --path, options before `--`, and without --no-open, so it
-        # opens the browser itself.
-        assert record.read_text() == f"--path docs/guide.md -- {value}\n"
+        # `metab serve TARGET` with its --path, options before `--`, and without --no-open,
+        # so it opens the browser itself.
+        assert record.read_text() == f"serve --path docs/guide.md -- {value}\n"
         assert delivery.pid is not None and delivery.log is not None
         # A session of its own, so neither this command's exit nor a hangup reaches it.
         assert os.getsid(delivery.pid) == delivery.pid
@@ -1331,11 +1331,22 @@ def test_a_real_server_serves_the_target_detached_until_killed(
     browser.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$1" >> "{opened}"\n')
     browser.chmod(0o755)
     monkeypatch.setenv("BROWSER", str(browser))
-    # `metab ROOT` searches upward from the default port, which a parallel worker's
+    # `metab serve` searches upward from the default port, which a parallel worker's
     # server can take between this server's probe and its bind; an ephemeral port
     # starts the search where no fixed-port server is.
+    port = str(_free_port())
     monkeypatch.setattr(
-        present, "server_command", (*present.SERVER_COMMAND, "--port", str(_free_port()))
+        present,
+        "_serve_arguments",
+        lambda value, path: [
+            *present.SERVER_COMMAND,
+            "serve",
+            "--port",
+            port,
+            *(("--path", path) if path else ()),
+            "--",
+            value,
+        ],
     )
     monkeypatch.setattr(present, "server_log_directory", lambda: str(tmp_path))
 
@@ -1379,9 +1390,7 @@ def test_doctor_reports_a_browser_preference_and_looks_for_no_app(
         "present_browser": True,
         "app": None,
     }
-    assert (
-        report.line == "metab --doctor: open_in browser (environment); --present looks for no app"
-    )
+    assert report.line == "metab doctor: open_in browser (environment); --present looks for no app"
     assert (report.problems, asked) == ((), [])
 
 
@@ -1406,7 +1415,7 @@ def test_doctor_reports_the_app_auto_finds(monkeypatch: pytest.MonkeyPatch, home
         },
     }
     assert report.line == (
-        f"metab --doctor: open_in auto (default); the app: {bundle} ({DEV_BUNDLE_ID})"
+        f"metab doctor: open_in auto (default); the app: {bundle} ({DEV_BUNDLE_ID})"
     )
     assert report.problems == ()
     assert (report.app_path, report.app_minimum_metab) == (str(bundle), None)
@@ -1511,5 +1520,5 @@ def test_doctor_reports_a_preference_it_cannot_read_and_still_looks(
     assert report.problems == (
         f"open_in: {OPEN_IN_ENV} is not auto, app, or browser; set it to one, or unset it",
     )
-    assert report.line.startswith("metab --doctor: open_in unreadable; the app: none")
+    assert report.line.startswith("metab doctor: open_in unreadable; the app: none")
     assert asked == list(DEFAULT_BUNDLE_IDS)

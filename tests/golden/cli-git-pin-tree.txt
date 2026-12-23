@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api '/api/tree?depth=0'
+# metab api '/api/tree?depth=0' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?depth=0
@@ -169,7 +169,7 @@ status: 200
   ]
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?depth=2'
+# metab api '/api/tree?depth=2' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?depth=2
@@ -458,7 +458,7 @@ status: 200
   ],
   <157 lines, from "tally_cache_status": "done", on, are the same as in '/api/tree?depth=0' above>
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?path=g1-YQ&depth=1'
+# metab api '/api/tree?path=g1-YQ&depth=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?path=g1-YQ&depth=1
@@ -510,7 +510,7 @@ status: 200
   ],
   <157 lines, from "tally_cache_status": "done", on, are the same as in '/api/tree?depth=0' above>
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?path=g1-bGlua3M&depth=1'
+# metab api '/api/tree?path=g1-bGlua3M&depth=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?path=g1-bGlua3M&depth=1
@@ -543,7 +543,7 @@ status: 200
   ],
   <157 lines, from "tally_cache_status": "done", on, are the same as in '/api/tree?depth=0' above>
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?depth=1&types=.md'
+# metab api '/api/tree?depth=1&types=.md' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?depth=1&types=.md

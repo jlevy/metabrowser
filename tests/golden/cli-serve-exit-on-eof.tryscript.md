@@ -27,7 +27,7 @@ servers whose startup is held before the banner.
 ## Test: a closed stdin stops serving
 
 ```console
-$ metab served --no-open --exit-on-eof < /dev/null 2>&1 >/dev/null
+$ metab serve served --no-open --exit-on-eof < /dev/null 2>&1 >/dev/null
 Stopping Metabrowser: stdin closed.
 ? 0
 ```
@@ -35,11 +35,10 @@ Stopping Metabrowser: stdin closed.
 ## Test: the flag belongs to serve mode
 
 ```console
-$ metab served --walk --exit-on-eof 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --exit-on-eof not valid with --walk                                          │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk served --exit-on-eof 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: No such option: --exit-on-eof
 ? 2
 ```

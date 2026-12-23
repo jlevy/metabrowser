@@ -75,36 +75,36 @@ def test_a_killed_deepens_lock_is_cleaned_up(merge_heavy: _Stand) -> None:
     )
     merge_heavy.pull("--checkout", str(checkout))
     (merge_heavy.store / "shallow.lock").write_text("", encoding="utf-8")
-    ok([PULL, "--no-serve"])
+    ok(["fetch", PULL])
     assert not (merge_heavy.store / "shallow.lock").exists()
 
 
 @pytest.mark.parametrize(
-    "mode",
+    "argv",
     [
-        ("--api", STATUS),
-        ("--api", PULL_ROUTE),
-        ("--show", "m"),
-        ("--no-serve",),
-        ("--check-api",),
+        ["api", STATUS, "-C", PULL],
+        ["api", PULL_ROUTE, "-C", PULL],
+        ["show", "m", "-C", PULL],
+        ["fetch", PULL],
+        ["check", PULL],
     ],
     ids=["status", "pull", "show", "no-serve", "check-api"],
 )
 def test_a_moved_checkout_is_a_typed_refusal_that_names_the_repair(
-    moved: tuple[_Stand, Path, Path], mode: tuple[str, ...]
+    moved: tuple[_Stand, Path, Path], argv: list[str]
 ) -> None:
     _unused, checkout, _target = moved
-    result = refused([PULL, *mode])
+    result = refused(argv)
     assert "(lender_missing)" in result.error
     assert str(checkout.resolve()) in result.error
-    assert f"metab {CANONICAL} --checkout <new path>" in result.error
+    assert f"metab serve {CANONICAL} --checkout <new path>" in result.error
     assert "Traceback" not in result.stderr
 
 
 def test_serving_refuses_a_moved_checkout_before_anything_is_bound(
     moved: tuple[_Stand, Path, Path],
 ) -> None:
-    result = refused([PULL, "--no-open", "--port", "1"])
+    result = refused(["serve", PULL, "--no-open", "--port", "1"])
     assert "(lender_missing)" in result.error
 
 
@@ -112,11 +112,11 @@ def test_naming_the_new_place_repairs_a_moved_checkout(
     moved: tuple[_Stand, Path, Path],
 ) -> None:
     stand, checkout, target = moved
-    repaired = ok([PULL, "--checkout", str(target), "--api", STATUS])
+    repaired = ok(["api", STATUS, "-C", PULL, "--checkout", str(target)])
     assert repaired.payload()["borrows"] == str(target.resolve())
     assert "borrowing objects from" in repaired.stderr
     # Remembered from then on.
-    assert ok([PULL, "--api", STATUS]).payload()["borrows"] == str(target.resolve())
+    assert ok(["api", STATUS, "-C", PULL]).payload()["borrows"] == str(target.resolve())
     alternates = (stand.store / "objects" / "info" / "alternates").read_text(encoding="utf-8")
     assert alternates == f"{(target / '.git' / 'objects').resolve()}\n"
     assert os.readlink(stand.store / "shallow") == str((target / ".git" / "shallow").resolve())
@@ -137,7 +137,7 @@ def test_a_repair_keeps_a_boundary_the_store_owns_and_gains_the_new_checkouts(
     )
     lent = set((other / ".git" / "shallow").read_text(encoding="utf-8").split())
     shutil.rmtree(checkout)
-    ok([PULL, "--checkout", str(other), "--api", STATUS])
+    ok(["api", STATUS, "-C", PULL, "--checkout", str(other)])
     boundary = merge_heavy.store / "shallow"
     assert not boundary.is_symlink()
     assert set(boundary.read_text(encoding="utf-8").split()) == owned | lent
@@ -146,12 +146,12 @@ def test_a_repair_keeps_a_boundary_the_store_owns_and_gains_the_new_checkouts(
 def test_a_repair_is_checked_as_a_new_lender_is(moved: tuple[_Stand, Path, Path]) -> None:
     stand, _checkout, target = moved
     pinned_git(target, "config", "extensions.partialClone", "origin")
-    result = refused([PULL, "--checkout", str(target), "--api", STATUS])
+    result = refused(["api", STATUS, "-C", PULL, "--checkout", str(target)])
     assert "cannot repair this mirror" in result.error
     other = stand.tmp_path / "other"
     other.mkdir()
     pinned_git(other, "init", "-q")
-    assert "is not a checkout of" in refused([PULL, "--checkout", str(other)]).error
+    assert "is not a checkout of" in refused(["serve", PULL, "--checkout", str(other)]).error
 
 
 def test_a_refresh_reports_a_moved_checkout_by_name(moved: tuple[_Stand, Path, Path]) -> None:
@@ -190,22 +190,22 @@ def test_alternates_that_disagree_with_the_record_are_refused_as_damaged(
     linear: _Stand, tamper: Callable[[Path, Path], object]
 ) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     tamper(linear.store, linear.tmp_path)
-    result = refused([CANONICAL, "--api", STATUS])
+    result = refused(["api", STATUS, "-C", CANONICAL])
     assert "(damaged)" in result.error
     for root in (str(linear.tmp_path), CANONICAL):
-        row = ok([root, "--api", "/api/cache/stores"]).payload()["stores"][0]
+        row = ok(["api", "/api/cache/stores", "-C", root]).payload()["stores"][0]
         assert row["publication"] == "damaged"
         assert row["problems"][0]["code"] == "mismatch"
 
 
 def test_alternates_a_full_store_should_not_have_are_refused(linear: _Stand) -> None:
-    ok([CANONICAL, "--no-serve"])
+    ok(["fetch", CANONICAL])
     (linear.store / "objects" / "info" / "alternates").write_text(
         f"{linear.tmp_path}\n", encoding="utf-8"
     )
-    assert "(damaged)" in refused([CANONICAL, "--api", STATUS]).error
+    assert "(damaged)" in refused(["api", STATUS, "-C", CANONICAL]).error
 
 
 def test_borrowing_cannot_change_the_untrusted_profile(
@@ -214,13 +214,15 @@ def test_borrowing_cannot_change_the_untrusted_profile(
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
     monkeypatch.setenv("METAB_ACTIVE_CONTENT", "1")
     monkeypatch.setenv("METAB_ALLOW_EDITS", "1")
-    refused_edits = refused([PULL, "--checkout", str(checkout), "--allow-edits", "--api", STATUS])
+    refused_edits = refused(
+        ["api", STATUS, "-C", PULL, "--checkout", str(checkout), "--allow-edits"]
+    )
     assert "always runs under the untrusted profile" in refused_edits.error
-    overlay = ok([PULL, "--checkout", str(checkout), "--api", "/api/capabilities"]).payload()
+    overlay = ok(["api", "/api/capabilities", "-C", PULL, "--checkout", str(checkout)]).payload()
     assert overlay["capabilities"] == {"active_content": False, "mutations": False}
     assert (linear.store / "objects" / "info" / "alternates").exists()
     shutil.rmtree(linear.home)
-    full = ok([PULL, "--api", "/api/capabilities"]).payload()
+    full = ok(["api", "/api/capabilities", "-C", PULL]).payload()
     assert full["capabilities"] == overlay["capabilities"]
     assert not (linear.store / "objects" / "info" / "alternates").exists()
 
@@ -236,7 +238,7 @@ def test_a_served_overlay_names_its_checkout_only_where_it_names_its_location(
     """
 
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     path = str(checkout.resolve())
     apply_capabilities(untrusted=True, no_active_content=False, allow_edits=False)
     serve_published(asyncio.run(acquire_source(SOURCE, home=linear.home)))
@@ -263,7 +265,7 @@ def test_a_running_server_answers_by_name_when_the_checkout_goes(linear: _Stand)
     """Never a traceback or a blank page: a read and a refresh each say what happened."""
 
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     apply_capabilities(untrusted=True, no_active_content=False, allow_edits=False)
     serve_published(asyncio.run(acquire_source(SOURCE, home=linear.home)))
     wire = GitPath.from_display("m").to_wire()
@@ -296,7 +298,7 @@ def test_the_source_tip_explains_that_the_mirror_shares_objects(linear: _Stand) 
     )
 
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    status = ok([PULL, "--checkout", str(checkout), "--api", STATUS]).payload()
+    status = ok(["api", STATUS, "-C", PULL, "--checkout", str(checkout)]).payload()
     tip = _mirror_tip(status)
     assert status["borrows"] == str(checkout.resolve())
     assert tip == "Bare Git mirror that shares objects with a local checkout."
@@ -315,14 +317,14 @@ def test_a_boundary_commits_diff_is_refused_on_a_pin_rather_than_shown_against_n
     replica = merge_heavy.replica
     merge_heavy.pull("--checkout", str(_shallow_heavy(merge_heavy)))
     for name in ("A5", "A1"):
-        refusal = refused([PULL, "--api", f"{_COMPARISON}?revision={replica[name]}"])
+        refusal = refused(["api", f"{_COMPARISON}?revision={replica[name]}", "-C", PULL])
         assert "parent_unavailable" in refusal.stdout, name
         assert "+a5" not in refusal.stdout
-        detail = ok([PULL, "--api", f"/api/git/commit/{replica[name]}"]).payload()
+        detail = ok(["api", f"/api/git/commit/{replica[name]}", "-C", PULL]).payload()
         assert detail["files"] == []
         assert set(detail["stats"].values()) == {None}, name
     # A commit above the boundary compares against its parent as ever.
-    above = ok([PULL, "--api", f"{_COMPARISON}?revision={replica['A6']}"]).payload()
+    above = ok(["api", f"{_COMPARISON}?revision={replica['A6']}", "-C", PULL]).payload()
     assert above["resolved"]["left"]["id"] == replica["A5"]
 
 
@@ -330,10 +332,10 @@ def test_a_real_root_commit_still_compares_against_the_empty_tree(linear: _Stand
     replica = linear.replica
     checkout = clone_checkout(replica, linear.tmp_path / "checkout")
     linear.pull("--checkout", str(checkout))
-    root = ok([PULL, "--api", f"{_COMPARISON}?revision={replica['M1']}"]).payload()
+    root = ok(["api", f"{_COMPARISON}?revision={replica['M1']}", "-C", PULL]).payload()
     assert root["resolved"]["left"]["kind"] == "empty"
     assert [change["new"]["path"] for change in root["manifest"]["files"]] == ["m"]
-    detail = ok([PULL, "--api", f"/api/git/commit/{replica['M1']}"]).payload()
+    detail = ok(["api", f"/api/git/commit/{replica['M1']}", "-C", PULL]).payload()
     assert detail["stats"]["files_added"] == 1
 
 
@@ -344,19 +346,19 @@ def test_a_shallow_folder_refuses_a_boundary_commits_diff_the_same_way(
 
     replica = merge_heavy.replica
     checkout = _shallow_heavy(merge_heavy)
-    refusal = refused([str(checkout), "--api", f"{_COMPARISON}?revision={replica['A5']}"])
+    refusal = refused(["api", f"{_COMPARISON}?revision={replica['A5']}", "-C", str(checkout)])
     assert "parent_unavailable" in refusal.stdout
     assert "+a5" not in refusal.stdout
-    at_cli = run_metab([str(checkout), "--diff", replica["A5"]])
+    at_cli = run_metab(["diff", replica["A5"], "-C", str(checkout)])
     assert at_cli.exit_code != 0 and "parent_unavailable" in at_cli.stderr
     assert "+a5" not in at_cli.stdout
-    detail = ok([str(checkout), "--api", f"/api/git/commit/{replica['A5']}"]).payload()
+    detail = ok(["api", f"/api/git/commit/{replica['A5']}", "-C", str(checkout)]).payload()
     assert detail["files"] == [] and set(detail["stats"].values()) == {None}
     # The log is Git's cut graph, labelled shallow by the status route; the commit above
     # the boundary and its diff read as ever.
-    log = ok([str(checkout), "--api", "/api/git/log?limit=10"]).payload()
+    log = ok(["api", "/api/git/log?limit=10", "-C", str(checkout)]).payload()
     assert [c["parent_ids"] for c in log["commits"] if c["id"] == replica["A5"]] == [[]]
-    above = ok([str(checkout), "--api", f"{_COMPARISON}?revision={replica['A6']}"]).payload()
+    above = ok(["api", f"{_COMPARISON}?revision={replica['A6']}", "-C", str(checkout)]).payload()
     assert above["resolved"]["left"]["id"] == replica["A5"]
 
 
@@ -369,13 +371,13 @@ def test_a_refusal_at_the_boundary_is_not_kept_once_the_checkout_deepens(
     merge_heavy.pull("--checkout", str(checkout))
     own_diff = f"{_COMPARISON}?revision={replica['A5']}"
     from_base = f"{_COMPARISON}?left={replica['M7']}&right={replica['H2']}&base_policy=merge_base"
-    assert "parent_unavailable" in refused([PULL, "--api", own_diff]).stdout
-    assert "base_uncertain" in refused([PULL, "--api", from_base]).stdout
+    assert "parent_unavailable" in refused(["api", own_diff, "-C", PULL]).stdout
+    assert "base_uncertain" in refused(["api", from_base, "-C", PULL]).stdout
     pinned_git(checkout, "remote", "set-url", "origin", replica.url)
     pinned_git(checkout, "fetch", "-q", "--unshallow", "origin")
     pinned_git(checkout, "remote", "set-url", "origin", REMOTE_SPELLING)
     for route in (own_diff, from_base):
-        assert ok([PULL, "--api", route]).payload()["resolved"]["left"]["id"] == replica["A4"]
+        assert ok(["api", route, "-C", PULL]).payload()["resolved"]["left"]["id"] == replica["A4"]
 
 
 def test_a_lenders_own_attributes_change_no_comparison(
@@ -387,11 +389,11 @@ def test_a_lenders_own_attributes_change_no_comparison(
     checkout = clone_checkout(replica, linear.tmp_path / "checkout")
     linear.pull("--checkout", str(checkout))
     route = f"{_COMPARISON}?left={replica['M3']}&right={replica['M5']}"
-    before = ok([PULL, "--api", route]).stdout
+    before = ok(["api", route, "-C", PULL]).stdout
     (checkout / ".git" / "info").mkdir(exist_ok=True)
     (checkout / ".git" / "info" / "attributes").write_text("* binary\n", encoding="utf-8")
     monkeypatch.setattr(sidekick, "_COMPARISONS", ComparisonCache())
-    after = ok([PULL, "--api", route])
+    after = ok(["api", route, "-C", PULL])
     assert after.stdout == before
     assert after.payload()["manifest"]["files"][0]["binary"] is False
 
@@ -407,7 +409,7 @@ def test_a_kept_comparison_is_still_its_commits_diff_when_the_lender_loses_them(
 
     replica = linear.replica
     checkout = clone_checkout(replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     apply_capabilities(untrusted=True, no_active_content=False, allow_edits=False)
     serve_published(asyncio.run(acquire_source(SOURCE, home=linear.home)))
     params = {"left": replica["M3"], "right": replica["M5"]}
@@ -438,8 +440,13 @@ def test_a_lender_that_grew_its_own_alternates_is_refused_on_every_later_open(
     donor = clone_checkout(linear.replica, linear.tmp_path / "donor")
     chain = checkout / ".git" / "objects" / "info" / "alternates"
     chain.write_text(f"{donor / '.git' / 'objects'}\n", encoding="utf-8")
-    for mode in (("--api", STATUS), ("--api", PULL_ROUTE), ("--show", "m"), ("--no-serve",)):
-        _lender_missing(refused([PULL, *mode]), "now borrows objects itself")
+    for argv in (
+        ["api", STATUS, "-C", PULL],
+        ["api", PULL_ROUTE, "-C", PULL],
+        ["show", "m", "-C", PULL],
+        ["fetch", PULL],
+    ):
+        _lender_missing(refused(argv), "now borrows objects itself")
     # A running server's refresh and a pull request's fetch refuse the same way.
     update = asyncio.run(
         update_store(linear.home, linear.store.parent.name, remote_url=linear.replica.url)
@@ -449,12 +456,14 @@ def test_a_lender_that_grew_its_own_alternates_is_refused_on_every_later_open(
     with pytest.raises(pull_refs.PullRefError) as raised:
         asyncio.run(pull_refs.fetch_pull_head(published, 1))
     assert raised.value.state == "lender_missing"
-    stores = ok([CANONICAL, "--api", "/api/cache/stores"]).payload()["stores"]
+    stores = ok(["api", "/api/cache/stores", "-C", CANONICAL]).payload()["stores"]
     assert stores[0]["lender"] == "lender_missing"
     # Naming the same checkout cannot repair it while it borrows; without the chain it lends.
-    assert "cannot repair" in refused([PULL, "--checkout", str(checkout), "--api", STATUS]).error
+    assert (
+        "cannot repair" in refused(["api", STATUS, "-C", PULL, "--checkout", str(checkout)]).error
+    )
     chain.unlink()
-    assert ok([PULL, "--api", STATUS]).payload()["borrows"] == str(checkout.resolve())
+    assert ok(["api", STATUS, "-C", PULL]).payload()["borrows"] == str(checkout.resolve())
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads everything")
@@ -484,13 +493,13 @@ def test_an_unreadable_lender_keeps_its_refs_rather_than_being_swept(linear: _St
         assert linear.store_refs() == before
         # The directory itself unreadable: refused at open as a new lender would be.
         packs.chmod(0)
-        _lender_missing(refused([PULL, "--api", STATUS]), "could not be read")
+        _lender_missing(refused(["api", STATUS, "-C", PULL]), "could not be read")
         assert linear.store_refs() == before
     finally:
         packs.chmod(0o755)
         for pack in pack_files:
             pack.chmod(0o644)
-    assert ok([PULL, "--api", STATUS]).payload()["borrows"] == str(checkout.resolve())
+    assert ok(["api", STATUS, "-C", PULL]).payload()["borrows"] == str(checkout.resolve())
     assert linear.store_refs() == before
 
 
@@ -548,12 +557,12 @@ def test_another_repository_at_the_lenders_path_is_refused_and_the_flag_replaces
     shutil.rmtree(checkout)
     clone_checkout(merge_heavy_replica, checkout)
     pinned_git(checkout, "remote", "set-url", "origin", "https://github.com/other/repo.git")
-    _lender_missing(refused([PULL, "--api", STATUS]), "is not one any more")
+    _lender_missing(refused(["api", STATUS, "-C", PULL]), "is not one any more")
     complete = clone_checkout(linear.replica, linear.tmp_path / "complete")
-    repaired = ok([PULL, "--checkout", str(complete), "--api", STATUS])
+    repaired = ok(["api", STATUS, "-C", PULL, "--checkout", str(complete)])
     assert repaired.payload()["borrows"] == str(complete.resolve())
     assert (
-        ok([PULL, "--api", PULL_ROUTE]).payload()["record"]["comparison"]["head"]
+        ok(["api", PULL_ROUTE, "-C", PULL]).payload()["record"]["comparison"]["head"]
         == (linear.replica["H1"])
     )
 
@@ -577,15 +586,15 @@ def test_a_repair_that_stopped_before_its_record_is_finished_by_the_same_command
         raise acquire.AcquisitionError("the disk refused the record")
 
     monkeypatch.setattr(acquire, "write_record_atomic", refusing)
-    stopped = refused([PULL, "--checkout", str(target), "--api", STATUS])
+    stopped = refused(["api", STATUS, "-C", PULL, "--checkout", str(target)])
     assert "Traceback" not in stopped.stderr
     alternates = stand.store / "objects" / "info" / "alternates"
     assert alternates.read_text(encoding="utf-8") == f"{(target / '.git' / 'objects').resolve()}\n"
     # Half written: refused as damaged without the flag, and never a wrong read.
-    assert "(damaged)" in refused([PULL, "--api", STATUS]).error
-    repaired = ok([PULL, "--checkout", str(target), "--api", STATUS])
+    assert "(damaged)" in refused(["api", STATUS, "-C", PULL]).error
+    repaired = ok(["api", STATUS, "-C", PULL, "--checkout", str(target)])
     assert repaired.payload()["borrows"] == str(target.resolve())
-    assert ok([PULL, "--api", STATUS]).payload()["borrows"] == str(target.resolve())
+    assert ok(["api", STATUS, "-C", PULL]).payload()["borrows"] == str(target.resolve())
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes everything")
@@ -620,22 +629,22 @@ def test_a_repair_the_disk_refuses_is_an_error_and_the_same_command_finishes_it(
     # Private, as the cache requires of its directories, and not writable.
     directory.chmod(0o500)
     try:
-        stopped = refused([PULL, "--checkout", str(target), "--api", STATUS])
+        stopped = refused(["api", STATUS, "-C", PULL, "--checkout", str(target)])
         assert said in stopped.error
         assert "Traceback" not in stopped.stderr
         assert str(stand.home) not in stopped.error
         assert record.read_bytes() == before[1]
         if half_written:
             assert alternates.read_text(encoding="utf-8").startswith(str(target.resolve()))
-            assert "(damaged)" in refused([PULL, "--api", STATUS]).error
+            assert "(damaged)" in refused(["api", STATUS, "-C", PULL]).error
         else:
             assert alternates.read_text(encoding="utf-8") == before[0]
-            _lender_missing(refused([PULL, "--api", STATUS]), "is gone")
+            _lender_missing(refused(["api", STATUS, "-C", PULL]), "is gone")
     finally:
         directory.chmod(0o700)
-    repaired = ok([PULL, "--checkout", str(target), "--api", STATUS])
+    repaired = ok(["api", STATUS, "-C", PULL, "--checkout", str(target)])
     assert repaired.payload()["borrows"] == str(target.resolve())
-    assert ok([PULL, "--api", STATUS]).payload()["borrows"] == str(target.resolve())
+    assert ok(["api", STATUS, "-C", PULL]).payload()["borrows"] == str(target.resolve())
 
 
 def test_a_repair_waits_for_no_fetch_and_is_refused_while_one_holds_the_store(
@@ -645,21 +654,21 @@ def test_a_repair_waits_for_no_fetch_and_is_refused_while_one_holds_the_store(
 
     stand, _checkout, target = moved
     with store_fetch_lock(stand.home, stand.store.parent.name):
-        result = refused([PULL, "--checkout", str(target), "--api", STATUS])
+        result = refused(["api", STATUS, "-C", PULL, "--checkout", str(target)])
     assert "Traceback" not in result.stderr
     record = (stand.store.parent / "store.yml").read_text(encoding="utf-8")
     assert str(target.resolve()) not in record
-    assert ok([PULL, "--checkout", str(target), "--api", STATUS]).payload()["borrows"] == str(
+    assert ok(["api", STATUS, "-C", PULL, "--checkout", str(target)]).payload()["borrows"] == str(
         target.resolve()
     )
 
 
 def test_a_cache_route_says_that_checkout_is_not_applied(moved: tuple[_Stand, Path, Path]) -> None:
     _stand, _checkout, target = moved
-    answered = ok([PULL, "--checkout", str(target), "--api", "/api/cache/stores"])
+    answered = ok(["api", "/api/cache/stores", "-C", PULL, "--checkout", str(target)])
     assert "not applied to a cache route" in answered.stderr
     assert answered.payload()["stores"][0]["lender"] == "lender_missing"
-    assert "lender_missing" in refused([PULL, "--api", STATUS]).error
+    assert "lender_missing" in refused(["api", STATUS, "-C", PULL]).error
 
 
 @pytest.mark.parametrize("store", ["full", "overlay"], ids=["full-mirror", "healthy-overlay"])
@@ -667,13 +676,13 @@ def test_a_path_that_is_no_checkout_is_refused_the_same_way_on_every_hit(
     linear: _Stand, store: str
 ) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "checkout")
-    ok([CANONICAL, *(("--checkout", str(checkout)) if store == "overlay" else ()), "--no-serve"])
+    ok(["fetch", CANONICAL, *(("--checkout", str(checkout)) if store == "overlay" else ())])
     absent = linear.tmp_path / "absent"
-    assert "is not a Git checkout" in refused([PULL, "--checkout", str(absent), "--no-serve"]).error
+    assert "is not a Git checkout" in refused(["fetch", PULL, "--checkout", str(absent)]).error
     empty = linear.tmp_path / "empty"
     empty.mkdir()
     pinned_git(empty, "init", "-q")
-    assert "is not a checkout of" in refused([PULL, "--checkout", str(empty), "--no-serve"]).error
+    assert "is not a checkout of" in refused(["fetch", PULL, "--checkout", str(empty)]).error
 
 
 @pytest.mark.parametrize(
@@ -691,7 +700,7 @@ def test_a_path_that_is_no_checkout_is_refused_the_same_way_on_every_hit(
 def test_a_refusal_never_prints_a_remotes_credentials(linear: _Stand, spelling: str) -> None:
     checkout = clone_checkout(linear.replica, linear.tmp_path / "other")
     pinned_git(checkout, "remote", "set-url", "origin", spelling)
-    result = refused([PULL, "--checkout", str(checkout), "--api", STATUS])
+    result = refused(["api", STATUS, "-C", PULL, "--checkout", str(checkout)])
     assert "is not a checkout of https://github.com/octo/demo" in result.error
     assert "GHP_SUPERSECRET_TOKEN" not in result.stderr + result.stdout
     assert "a/b" in result.error
@@ -741,7 +750,7 @@ def test_a_remote_spelled_as_a_path_is_the_file_source_of_that_path(
     assert isinstance(checked, Lender) and checked.remote == "origin"
     (checkout / "sub").mkdir()
     assert suggested_checkout(source, checkout / "sub") == checkout.resolve()
-    borrowed = ok([source.normalized, "--checkout", str(checkout), "--api", STATUS])
+    borrowed = ok(["api", STATUS, "-C", source.normalized, "--checkout", str(checkout)])
     assert borrowed.payload()["borrows"] == str(checkout.resolve())
     assert "borrowing objects from" in borrowed.stderr
 
@@ -786,7 +795,7 @@ def test_a_refresh_brings_only_what_the_store_lacks_and_not_the_gap_again(
         pinned_git(side_work, "add", "s")
         pinned_git(side_work, "commit", "-qm", f"S{number}")
     checkout = clone_checkout(replica, linear.tmp_path / "checkout", "--single-branch")
-    ok([CANONICAL, "--checkout", str(checkout), "--no-serve"])
+    ok(["fetch", CANONICAL, "--checkout", str(checkout)])
     assert "refs/remotes/origin/side" in linear.store_refs()
     linear.store_git("config", "transfer.unpackLimit", "1")
     received: list[int] = []

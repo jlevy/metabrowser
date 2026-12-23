@@ -39,6 +39,7 @@ async function serve() {
   const server = spawn(
     metab,
     [
+      "serve",
       source,
       "--no-open",
       "--port",

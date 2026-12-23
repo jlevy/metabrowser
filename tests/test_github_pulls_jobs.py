@@ -605,8 +605,8 @@ def test_metadata_publication_refits_after_merge_and_preserves_record_on_stage_f
     assert error.value.state == "cache_unwritable"
     assert str(error.value) == (
         "the record of pull request #7 could not be written to the cache: the file system "
-        "refused it. To clear the GitHub cache of octo/demo, run `echo '{}' | metab "
-        "https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, "
+        "refused it. To clear the GitHub cache of octo/demo, run `echo '{}' | "
+        "metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, "
         "then retry"
     )
     assert "private path detail" not in str(error.value)

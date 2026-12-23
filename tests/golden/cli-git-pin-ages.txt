@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api /api/index/progress
+# metab api /api/index/progress -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/index/progress
@@ -24,7 +24,7 @@ status: 200
 --- stderr ---
 cloning <ORIGIN> into <HOME>
 cloned <ORIGIN> in 0.0 s
-# metab file://<ORIGIN> --api '/api/tree?depth=2'
+# metab api '/api/tree?depth=2' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?depth=2
@@ -278,7 +278,7 @@ status: 200
   ]
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?path=g1-ZG9jcw&depth=1'
+# metab api '/api/tree?path=g1-ZG9jcw&depth=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?path=g1-ZG9jcw&depth=1

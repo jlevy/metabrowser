@@ -92,7 +92,7 @@ public nonisolated struct DiscoveryReport: Equatable, Sendable {
 /// for Settings, the log, and the first-run status.
 ///
 /// Cheap locations come first, each a file check plus
-/// `metab --exit-on-eof --present --recent --version` (`validate`): the saved path, `METABROWSER_METAB`, `~/.local/bin`, uv's tool bin
+/// `metab --color never --version` (`validate`): the saved path, `METABROWSER_METAB`, `~/.local/bin`, uv's tool bin
 /// directory, and the Homebrew prefixes. The login shell is consulted only when they do
 /// not answer for `metab`, `git`, or `gh`, because it runs the user's shell startup files
 /// in this app's name, which can take seconds and can raise privacy prompts the user
@@ -105,7 +105,7 @@ public nonisolated enum RuntimeDiscovery {
     /// A login shell whose startup files take longer is given up on, and setup goes on
     /// without its `PATH`.
     static let shellTimeout: Duration = .seconds(8)
-    /// Check Setup… stops `metab --doctor --json` after this, so a check stuck on a
+    /// Check Setup… stops `metab doctor --json` after this, so a check stuck on a
     /// hung tool or network leaves the window usable.
     public static let doctorTimeout: Duration = .seconds(60)
     static let beginMarker = "__METABROWSER_LOGIN_ENV_BEGIN__"
@@ -172,14 +172,12 @@ public nonisolated enum RuntimeDiscovery {
         return env.home + "/.local/bin"
     }
 
-    /// Runs `metab --exit-on-eof --present --recent --version` (`probeArguments`) with the
+    /// Runs `metab --color never --version` (`probeArguments`) with the
     /// same minimal environment a server gets, and holds the version to `MetabRequirement`.
     ///
-    /// The flags are `MetabRequirement.requiredFlags`: the one every server gets
-    /// (`CLIServeLaunch.exitOnEOF`), the one that resolves a GitHub link
-    /// (`PresentDryRun.flag`), and the mode File > Open Recent lists with
-    /// (`RecentTargets.listFlag`). A version number cannot show them: a development build
-    /// of the minimum from before a flag counts as the minimum. Click rejects an unknown
+    /// The flag is `MetabRequirement.requiredFlags` (`RuntimeDiscovery.colorFlag`), introduced
+    /// with the subcommand CLI redesign. A version number cannot show it: a development build
+    /// of the minimum from before the redesign counts as the minimum. Click rejects an unknown
     /// option before the eager `--version` runs, so such a build exits 2 and names the flag
     /// (`rejectsServeFlag`). Only then does `--version` run alone, and a version this app
     /// reads from it makes the `metab` too old whatever its number. Any other failed probe
@@ -243,10 +241,12 @@ public nonisolated enum RuntimeDiscovery {
         return result.output.contains { line in MetabRequirement.requiredFlags.contains { line.contains($0) } }
     }
 
-    /// What `validate` runs first: every flag the app needs that a version number cannot
-    /// show, then `--version`. Click names the first option it does not know, so a build
-    /// from before any of them exits 2 naming one.
-    static let probeArguments = MetabRequirement.requiredFlags + ["--version"]
+    /// The post-redesign root flag `validate` probes alongside `--version`.
+    public static let colorFlag = "--color"
+
+    /// What `validate` runs first: `--color never --version`. Click names the first option
+    /// it does not know, so a pre-redesign build exits 2 naming `--color`.
+    static let probeArguments = [colorFlag, "never", "--version"]
 
     /// `metab 0.12.0` → `0.12.0`. A checkout prints a longer description after it.
     public static func parseVersion(_ output: [String]) -> String? {

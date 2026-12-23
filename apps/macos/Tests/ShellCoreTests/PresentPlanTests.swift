@@ -164,7 +164,7 @@ private nonisolated enum Fixture {
 
     @Test func theDryRunIsTheContractsCommandRunInTheHomeFolder() {
         let link = URL(string: "https://github.com/jlevy/tbd/pull/12")!
-        #expect(PresentDryRun.arguments(for: link) == [link.absoluteString, "--present", "--dry-run", "--format", "json"])
+        #expect(PresentDryRun.arguments(for: link) == ["open", link.absoluteString, "--dry-run", "--json"])
         #expect(PresentDryRun.timeout == RuntimeDiscovery.versionTimeout)
         let setup = RuntimeSetup(
             runtime: Runtime(executable: "/opt/metab", version: "0.12.1", source: .chosen, fingerprint: nil),
@@ -422,9 +422,9 @@ private nonisolated enum Fixture {
 
     @Test func theRouteIsAskedOnePageAtATime() {
         #expect(RepositoryCache.arguments(folder: "/tmp/support", after: nil)
-            == ["/tmp/support", "--api", "/api/cache/sources?limit=100", "--format", "json"])
+            == ["api", "/api/cache/sources?limit=100", "--root", "/tmp/support", "--json"])
         #expect(RepositoryCache.arguments(folder: "/tmp/support", after: "github-com--o--r--0123")
-            == ["/tmp/support", "--api", "/api/cache/sources?limit=100&after=github-com--o--r--0123", "--format", "json"])
+            == ["api", "/api/cache/sources?limit=100&after=github-com--o--r--0123", "--root", "/tmp/support", "--json"])
         let spec = RepositoryCache.spec(folder: "/tmp/support", after: nil, with: setup, inherited: [:])
         #expect(spec.workingDirectory == "/tmp/support")
     }
@@ -443,7 +443,7 @@ private nonisolated enum Fixture {
         let pages = Recorder<LaunchSpec>()
         let found = await RepositoryCache.lookUp(repository, folder: "/tmp/support", with: setup, inherited: [:]) { spec, _ in
             pages.append(spec)
-            return spec.arguments[2].contains("after=")
+            return spec.arguments[1].contains("after=")
                 ? Self.page([("https://github.com/jlevy/tbd", "published", "[]")]) : Self.page([], next: "github-com--a--b--01")
         }
         #expect(found == .cached)

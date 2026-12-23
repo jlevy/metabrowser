@@ -371,7 +371,7 @@ class _Sandbox:
                 "metabrowser.cli.serve.listen_on_available_local_port",
                 return_value=listener_on(port),
             ),
-            patch("metabrowser.cli.main.stop_when_stdin_closes") as lifeline,
+            patch("metabrowser.cli.stdin_lifeline.stop_when_stdin_closes") as lifeline,
         ):
             result = run_metab(argv)
         if result.exit_code == 0:

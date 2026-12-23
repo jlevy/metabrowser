@@ -84,7 +84,7 @@ def cache_clear_command(source: str, *, checkout: bool) -> str:
     """
 
     served = "." if checkout else source
-    return f"echo '{{}}' | metab {served} --api {CACHE_CLEAR_ROUTE} --data -"
+    return f"echo '{{}}' | metab api {CACHE_CLEAR_ROUTE} -C {served} --data -"
 
 
 def _name(source: str) -> str:

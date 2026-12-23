@@ -550,7 +550,10 @@ def test_recording_is_what_a_served_mirror_answers(
     ):
         envelope = recorded[f"failed {name}"]["body"]
         assert envelope["last_refresh"]["outcome"] == name and envelope["fetched"] == 102
-    clear = "`echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`"
+    clear = (
+        "`echo '{}' | metab api /api/plugin/github/cache-clear "
+        "-C https://github.com/octo/demo --data -`"
+    )
     for name in ("newer_cache", "unknown_cache"):
         # A catalog left as it is reads as none, and its refusal names the clear.
         envelope = recorded[f"failed {name}"]["body"]

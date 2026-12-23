@@ -69,7 +69,7 @@ import SwiftUI
             guard !Task.isCancelled, generation == current else { return }
             answer = DoctorRun.answer(result)
             if case .unreadable(let reason, _) = answer {
-                AppLog.app.error("metab --doctor --json \(reason, privacy: .public)")
+                AppLog.app.error("metab doctor --json \(reason, privacy: .public)")
             }
             isRunning = false
             run = nil
@@ -106,7 +106,7 @@ struct CheckSetupView: View {
             } else {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Check Setup runs metab --doctor --json to inspect this app's runtime, tools, and configuration.")
+                        Text("Check Setup runs metab doctor --json to inspect this app's runtime, tools, and configuration.")
                             .fixedSize(horizontal: false, vertical: true)
                         invocation(command: command)
                         verdict
@@ -215,7 +215,7 @@ struct CheckSetupView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button("Open Setup", action: openSetup)
         } else if model.isRunning {
-            Text("Running metab --doctor…").foregroundStyle(.secondary)
+            Text("Running metab doctor…").foregroundStyle(.secondary)
         } else {
             switch model.answer {
             case .none:

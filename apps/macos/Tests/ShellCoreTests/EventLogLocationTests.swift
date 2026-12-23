@@ -88,6 +88,6 @@ struct EventLogLocationTests {
     }
 
     @Test func theCommandAsksTheRouteOfTheFolderWithoutStartingAServer() {
-        #expect(EventLogLocation.arguments(folder: "/support") == ["/support", "--api", "/api/event-log?limit=1", "--format", "json"])
+        #expect(EventLogLocation.arguments(folder: "/support") == ["logs", "list", "--limit", "1", "--json"])
     }
 }

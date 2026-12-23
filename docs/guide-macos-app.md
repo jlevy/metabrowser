@@ -23,7 +23,7 @@ Once the app is open:
   request timings and errors.
   See [Browsing the Log](dev-realtime-debugging.md#browsing-the-log).
 
-The CLI is the app’s runtime: install and verify it first with `metab --doctor`. Git and
+The CLI is the app’s runtime: install and verify it first with `metab doctor`. Git and
 GitHub CLI are separate tools, not bundled with the app.
 Local files need no GitHub account; Git history and public clones need Git, while
 private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Follow
@@ -40,7 +40,7 @@ private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Foll
   A file opens through File > Open Folder…, a drop on a window, or
   `open -a Metabrowser path/to/file`.
 - **A file opens in its folder:** in the most specific open folder that contains it, or
-  else in its own folder, as `metab FILE` serves the file’s folder.
+  else in its own folder, as `metab serve FILE` serves the file’s folder.
   A symbolic link opens where it points.
 - **A drop on a window:** a dropped folder opens as a folder of its own, and a dropped
   file opens as above.
@@ -74,55 +74,56 @@ See
 ## Opening From a Terminal or an Agent
 
 ```shell
-metab ./notes --present
-metab ./notes/report.md --present
-metab https://github.com/owner/repo/pull/123 --present
+metab open ./notes
+metab open ./notes/report.md
+metab open https://github.com/owner/repo/pull/123
 ```
 
-`metab ROOT --present` asks the installed app to open a folder, file, or GitHub URL and
+`metab open TARGET` asks the installed app to open a folder, file, or GitHub URL and
 starts the app if needed.
 With the default settings, it opens a browser when no app is installed.
 Use `--open-in app` to require the app.
-The [command-line guide](reference-cli.md#presenting-a-target---present) describes the
+The [command-line guide](reference-cli.md#presenting-a-target-metab-open) describes the
 report, exit codes, and `--dry-run`, which checks a target without sending it.
 
-- **Which app:** `--present` asks LaunchServices, so it finds the app wherever macOS has
-  registered it: an installed release first, then a development build, which is what
+- **Which app:** `metab open` asks LaunchServices, so it finds the app wherever macOS
+  has registered it: an installed release first, then a development build, which is what
   every build from source is.
   `--app-bundle-id` or `METABROWSER_APP_BUNDLE_ID` names another.
-- **Only the installed app:** `--present` sends only to a current build installed in the
-  system’s or your own Applications folder, so install the app there and open it once.
-  A build elsewhere, such as one left where it was built, is refused with
+- **Only the installed app:** `metab open` sends only to a current build installed in
+  the system’s or your own Applications folder, so install the app there and open it
+  once. A build elsewhere, such as one left where it was built, is refused with
   `app_not_installed`, and an older build, or another app an override names, with
   `app_not_marked`, rather than send what it would drop or run.
-  [The command-line guide](reference-cli.md#presenting-a-target---present) lists the
+  [The command-line guide](reference-cli.md#presenting-a-target-metab-open) lists the
   checks and the developer setting that lifts the first.
 - **A file:** a file named alone joins the most specific folder the app has open that
   holds it, and otherwise opens in its own folder.
   A file named with `--path` inside a folder opens in that folder, unless a folder
   inside it that holds the file is open already, where the file then shows.
 - **A folder inside another:** the app opens each folder in a window of its own, so
-  `--path` naming a folder is not sent to it; present that folder itself.
-- **No app, or a browser by choice:** when no app takes the target, `--present` opens it
-  in your browser instead, on a `metab` server it starts and leaves running, and reports
-  the server’s address and process ID. Set `open_in` to `app` to send only to the app,
-  or to `browser` to skip it, in `config.yml`, `METABROWSER_OPEN_IN`, or `--open-in`
+  `--path` naming a folder is not sent to it; open that folder itself.
+- **No app, or a browser by choice:** when no app takes the target, `metab open` opens
+  it in your browser instead, on a `metab serve` server it starts and leaves running,
+  and reports the server’s address and process ID. Set `open_in` to `app` to send only
+  to the app, or to `browser` to skip it, in `config.yml`, `METABROWSER_OPEN_IN`, or
+  `--open-in`
   ([choosing the app or a browser](reference-cli.md#choosing-the-app-or-a-browser)).
-- **No confirmation yet:** the app does not answer, so `--present` reports what
+- **No confirmation yet:** the app does not answer, so `metab open` reports what
   LaunchServices accepted, never that a window shows it.
 - **In an agent’s sandbox,** LaunchServices may not answer; the report says
   `lookup_failed` or `open_failed`, with its own exit status, rather than that no app is
   installed.
   [Working with agents](guide-working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)
-  has the settings that let an agent run `--present` outside its sandbox, and the
-  `metabrowser` skill uses `--present` to hand you pages.
+  has the settings that let an agent run `metab open` outside its sandbox, and the
+  `metabrowser` skill uses `metab open` to hand you pages.
 
 ## Opening GitHub Links
 
-The app opens the GitHub links `metab URL` opens in a browser: a repository, a pull
-request and its tabs, a commit, and a file or folder at a branch, tag, or commit.
-File > Open URL… (Command-L) opens one you paste or type, `metab URL --present` sends
-one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
+The app opens the GitHub links `metab serve URL` opens in a browser: a repository, a
+pull request and its tabs, a commit, and a file or folder at a branch, tag, or commit.
+File > Open URL… (Command-L) opens one you paste or type, `metab open URL` sends one to
+the app, and so does `open -b io.github.jlevy.metabrowser URL`
 (`io.github.jlevy.metabrowser.dev` for a development build).
 `metab` reads each link first, and the app shows what `metab` makes of it.
 
@@ -132,8 +133,8 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   `//github.com/owner/repo`, and `http://github.com/…` also open over HTTPS. Use the
   GitHub URL for a pull request, commit, file, or folder.
   A space or a letter outside ASCII in the path is sent encoded, as a browser sends it,
-  so a file named `Design Notes.md` opens as it does with `metab URL`. Open checks the
-  URL with `metab`. The panel shows progress until the repository window opens.
+  so a file named `Design Notes.md` opens as it does with `metab serve URL`. Open checks
+  the URL with `metab`. The panel shows progress until the repository window opens.
   If Metabrowser is still finding or checking its server runtime, the panel waits for
   it. If the URL check fails, no server runtime is available, or Metabrowser cannot open
   the repository window, the panel keeps your text and shows the reason under the field.
@@ -235,7 +236,7 @@ one to the app, and so does `open -b io.github.jlevy.metabrowser URL`
   Command-Delete clears what you typed; with nothing typed, it closes the selected open
   folder.
 - **A window per folder:** every folder opens in a window of its own, from File > Open
-  Folder…, Open URL…, Open Recent, the Dock, Finder, `metab --present`, or the folder
+  Folder…, Open URL…, Open Recent, the Dock, Finder, `metab open`, or the folder
   chooser, and a window never becomes a tab of another.
   Window > Merge All Windows and the tab bar are not offered, and System Settings >
   Desktop & Dock > “Prefer tabs when opening documents” does not apply.
@@ -315,7 +316,7 @@ the window, without leaving Metabrowser’s page.
   A link to any other site, and a download, opens in your default browser.
   A file you drop on the popover, such as a screenshot on a comment box, goes to
   github.com.
-- **Opening a GitHub URL directly** with File > Open URL…, `metab URL --present`, or
+- **Opening a GitHub URL directly** with File > Open URL…, `metab open URL`, or
   `open -b` opens Metabrowser’s view of it.
   [Opening GitHub Links](#opening-github-links)
 
@@ -349,7 +350,7 @@ File > Open Recent, the Dock icon’s menu, and the folder chooser’s Recent se
 what you opened lately, most recent first: the folders and GitHub repositories you
 opened in the app, in either build of it, and those `metab` served in Terminal.
 It is `metab`’s own list of [recent targets](reference-cli.md#recent-targets), so
-`metab --recent` shows the same entries, and a folder stays in it however many others
+`metab recent list` shows the same entries, and a folder stays in it however many others
 you open, up to the list’s length.
 
 - **A file** adds the folder it opened in.
@@ -365,8 +366,8 @@ you open, up to the list’s length.
   list as it was.
 - **Only your opens are listed.** A `metab` that an agent, a test, or a tool runs has no
   terminal, so the folders it serves stay out of the list.
-  A folder an agent shows you with `metab --present` is listed, since the app cannot
-  tell it from one you opened.
+  A folder an agent shows you with `metab open` is listed, since the app cannot tell it
+  from one you opened.
   A development build that `make macos-run` starts lists nothing it opens, since agents
   start the app that way for their checks.
 - **The Dock icon’s menu** lists the same items while the app is running, as the app
@@ -426,7 +427,7 @@ Invisible characters are shown safely.
   The app runs [the CLI’s plugin inventory](plugin-sdk-reference.md#inspecting-plugins)
   with the same environment it uses to start its servers, and reuses the result across
   **Setup** and **Plugins** until **Refresh**, so the list is the inventory
-  `metab --plugins` reports for that runtime.
+  `metab plugins list` reports for that runtime.
   **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup).
 
@@ -444,8 +445,8 @@ which can take seconds.
 
 - **The version:** see the
   [current runtime requirement](guide-installation.md#release-status).
-  The app checks each candidate with `metab --exit-on-eof --present --recent --version`
-  and prompts you to upgrade an older installation.
+  The app checks each candidate with `metab --color never --version` and prompts you to
+  upgrade an older installation.
 - **Trust:** the app runs a `metab` it found only if no other account can change it.
   A standard Homebrew prefix, writable by the `admin` group, fails that rule.
   **Settings > Setup** lists each file the app skips and explains why.
@@ -461,8 +462,8 @@ which can take seconds.
 
 ## Checking the Setup
 
-**Help > Check Setup…** runs `metab --doctor --json` with the executable and tools the
-app uses for its servers.
+**Help > Check Setup…** runs `metab doctor --json` with the executable and tools the app
+uses for its servers.
 The tab shows the selected `metab` path, version, and command.
 Use the results to see which capabilities are available, which need attention, and what
 to do next. **Run Doctor Again** repeats the checks after a fix or a runtime change.
@@ -532,7 +533,7 @@ The app moves nothing itself.
   Opening the repository’s root instead, and that offer, are planned in
   [Open Modes](project/architecture/arch-open-modes.md#the-file-menu).
 - There is no updater and no URL scheme, and an agent can hand the app a target with
-  [`--present`](#opening-from-a-terminal-or-an-agent) but cannot yet learn which window
+  [`metab open`](#opening-from-a-terminal-or-an-agent) but cannot yet learn which window
   shows it or move a page that is already open; the
   [native macOS app plan](project/specs/active/plan-2026-11-10-native-macos-app.md) has
   what comes next.

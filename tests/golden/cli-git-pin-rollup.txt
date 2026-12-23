@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api '/api/rollup?depth=1'
+# metab api '/api/rollup?depth=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/rollup?depth=1
@@ -599,7 +599,7 @@ status: 200
   "truncated": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/catalog
+# metab api /api/catalog -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/catalog

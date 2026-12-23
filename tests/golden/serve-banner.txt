@@ -1,4 +1,4 @@
-# metab <ROOT>/walkroot --no-open
+# metab serve <ROOT>/walkroot --no-open
 exit: 0
 --- stdout ---
 Serving <ROOT>/walkroot at http://127.0.0.1:8411/view/  [dev build: <STATE>]

@@ -54,7 +54,7 @@ out, so a file that only adds lines reads `[+1]`, and a change of no lines reads
 `0 lines`.
 
 ```console
-$ metab repo --diff 'HEAD^..HEAD'
+$ metab diff 'HEAD^..HEAD' -C repo
 comparison git:10e5320d75eeeaf3 (direct)
 left  ac107eaa9009cb6012a76154510bfdd9927b5fc2
 right cde4cdc5bf066da46253dae484db273f8d35cb70
@@ -68,7 +68,7 @@ A    new.md  [+1]
 ## Test: one revision compares against its first parent
 
 ```console
-$ metab repo --diff HEAD
+$ metab diff HEAD -C repo
 comparison git:10e5320d75eeeaf3 (first_parent)
 left  ac107eaa9009cb6012a76154510bfdd9927b5fc2
 right cde4cdc5bf066da46253dae484db273f8d35cb70
@@ -82,7 +82,7 @@ A    new.md  [+1]
 ## Test: one file’s hunks
 
 ```console
-$ metab repo --diff 'HEAD^..HEAD' --diff-patch a.py
+$ metab diff 'HEAD^..HEAD' -C repo --patch a.py
 @@ -1,2 +1,2 @@
  def f():
 -    return 1
@@ -96,7 +96,7 @@ The produced hash is the change set applied to the base tree; the target hash is
 own tree. Equal hashes are the completeness proof.
 
 ```console
-$ metab repo --diff 'HEAD^..HEAD' --diff-check
+$ metab diff 'HEAD^..HEAD' -C repo --check
 produced f478561cac77f02927fc25b25e35c321c86a71e934524059e3dcc589e37227f8
 target   f478561cac77f02927fc25b25e35c321c86a71e934524059e3dcc589e37227f8
 apply: clean
@@ -109,7 +109,7 @@ The full ChangeSetDocument for the same comparison, exactly what the diff plugin
 comparison hook serves and the browser model validates.
 
 ```console
-$ metab repo --diff 'HEAD^..HEAD' --format json
+$ metab diff 'HEAD^..HEAD' -C repo --json
 {
   "manifest": {
     "files": [
@@ -304,7 +304,7 @@ $ printf 'diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1,1 +1,1 @@\
 ```
 
 ```console
-$ metab . --diff standalone.patch
+$ metab diff standalone.patch -C .
 comparison patch:f8a380fbae536e49 (direct)
 left  patch
 right patch
@@ -318,7 +318,7 @@ M    x.txt  [+1 -1]
 The page shows a document’s warnings above its files; the text form says the same.
 
 ```console
-$ printf 'this is not a diff at all\n' > prose.patch && metab . --diff prose.patch
+$ printf 'this is not a diff at all\n' > prose.patch && metab diff prose.patch -C .
 comparison patch:[..] (direct)
 left  patch
 right patch
@@ -347,7 +347,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab repo --diff 'main...side'
+$ metab diff 'main...side' -C repo
 comparison git:0626f0b9ec0a1ec4 (merge_base)
 left  ac107eaa9009cb6012a76154510bfdd9927b5fc2
 right d1d6c6b344905bbc379b0f996e6dcd7922b70f4a
@@ -359,23 +359,26 @@ A    side.txt  [+1]
 ## Test: yaml output is refused, not silently wrong
 
 ```console
-$ metab repo --diff HEAD --format yaml 2>&1
-diff error: --format yaml is not supported in diff mode; use text or json
+$ metab diff HEAD -C repo --format yaml 2>&1
+Usage: metab diff [OPTIONS] SPEC
+Try 'metab diff --help' for help.
+
+Error: No such option: --format
 ? 2
 ```
 
 ## Test: unknown revision reports and exits 2
 
 ```console
-$ metab repo --diff nosuchref 2>&1
-diff error: unknown revision 'nosuchref'
-? 2
+$ metab diff nosuchref -C repo 2>&1
+Error: unknown revision 'nosuchref'
+? 1
 ```
 
 ## Test: the oracle refuses a patch-file comparison
 
 ```console
-$ metab . --diff standalone.patch --diff-check 2>&1
-diff error: --diff-check needs a revision comparison, not a patch file
-? 2
+$ metab diff standalone.patch -C . --check 2>&1
+Error: --check needs a revision comparison, not a patch file
+? 1
 ```

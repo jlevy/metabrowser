@@ -81,7 +81,7 @@ public nonisolated struct CLIServeLaunch: ServerLaunch {
     /// A folder by its path, and a repository by its URL, which `metab` clones or finds in
     /// its cache and pins as the URL selects.
     public func arguments(serving root: URL) -> [String] {
-        [Self.argument(serving: root), "--no-open", Self.exitOnEOF, "--host", Self.host, "--port", String(basePort)]
+        ["serve", Self.argument(serving: root), "--no-open", Self.exitOnEOF, "--host", Self.host, "--port", String(basePort)]
     }
 
     /// ROOT as `metab` takes it: a file URL's path, or any other URL as written.

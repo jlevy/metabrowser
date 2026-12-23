@@ -17,16 +17,17 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from click.testing import CliRunner
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from metabrowser import delivery, encoded_assets, server
-from metabrowser.cli import main as cli_main
 from metabrowser.cli import remote
 from metabrowser.cli import serve as serve_module
-from metabrowser.cli.main import _app  # pyright: ignore[reportPrivateUsage]
+from metabrowser.cli.app import create_cli
 from metabrowser.encoded_assets import EncodedAssets
 from tests.held_port import listener_on
+
+_cli: Any = create_cli()
 
 GZIP = {"accept-encoding": "gzip, deflate, br, zstd"}
 
@@ -144,13 +145,13 @@ def _serves_locally(
     monkeypatch.setattr(serve_module, "_run_until_interrupted", serve_in_place_of_uvicorn)
     # Opening a browser, and the stdin watch --exit-on-eof starts, are not under test.
     monkeypatch.setattr(serve_module, "_wait_for_http_ok_then_open", lambda *_args: None)
-    monkeypatch.setattr(cli_main, "stop_when_stdin_closes", lambda: None)
+    monkeypatch.setattr("metabrowser.cli.stdin_lifeline.stop_when_stdin_closes", lambda: None)
     # The suite may itself run in an SSH session or a Codespace.
     for name in delivery.REMOTE_SESSION_VARIABLES:
         monkeypatch.delenv(name, raising=False)
     for name, value in (environ or {}).items():
         monkeypatch.setenv(name, value)
-    result = CliRunner().invoke(_app, argv)
+    result = CliRunner().invoke(_cli, argv)
     assert result.exit_code == 0, f"{result.output}{result.exception!r}"
     assert len(seen) == 1
     # The banner says so exactly when the server was told it (#455 A10).
@@ -187,17 +188,17 @@ def test_only_the_apps_start_on_loopback_serves_locally(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str], local: bool
 ) -> None:
     delivery.serve_locally(not local)
-    assert _serves_locally(monkeypatch, [str(tmp_path), *args]) is local
+    assert _serves_locally(monkeypatch, ["serve", str(tmp_path), *args]) is local
 
 
 @pytest.mark.parametrize("variable", delivery.REMOTE_SESSION_VARIABLES)
 def test_the_apps_start_in_a_remote_session_compresses(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variable: str
 ) -> None:
-    # `ssh host 'metab ROOT --no-open --exit-on-eof'`, a Codespace, a Dev Container.
+    # `ssh host 'metab serve ROOT --no-open --exit-on-eof'`, a Codespace, a Dev Container.
     delivery.serve_locally(True)
     environ = {variable: "203.0.113.9 50000 10.0.0.2 22"}
-    assert _serves_locally(monkeypatch, [str(tmp_path), *APP], environ) is False
+    assert _serves_locally(monkeypatch, ["serve", str(tmp_path), *APP], environ) is False
 
 
 def test_a_remote_session_is_read_from_the_environment() -> None:
@@ -233,6 +234,6 @@ def test_the_far_server_this_remote_starts_compresses(
     script = shlex.split(sent[0][-1])[-1]
     inner = script[script.index("metab ") : script.index(" ) </dev/null")]
     argv = shlex.split(inner)[1:]
-    assert argv == [str(tmp_path), *OLD_REMOTE_SIDE], "an older far server must parse it"
+    assert argv == ["serve", str(tmp_path), *OLD_REMOTE_SIDE]
     delivery.serve_locally(True)
     assert _serves_locally(monkeypatch, argv) is False

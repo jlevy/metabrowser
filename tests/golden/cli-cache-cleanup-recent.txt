@@ -1,5 +1,5 @@
 ## Remember an existing folder and the URL of an acquired repository.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -9,15 +9,15 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s
-# metab <ROOT>/root --recent-add
+# metab recent add <ROOT>/root
 exit: 0
 --- stdout ---
 --- stderr ---
-# metab <ORIGIN-A> --recent-add
+# metab recent add <ORIGIN-A>
 exit: 0
 --- stdout ---
 --- stderr ---
-# metab --recent --json
+# metab recent list --json
 exit: 0
 --- stdout ---
 {
@@ -42,7 +42,7 @@ exit: 0
 }
 --- stderr ---
 ## Preview a duplicate store selector without changing the cache.
-# metab --cache-clean --store <STORE_KEY-A> --store <STORE_KEY-A> --format json
+# metab cache clean --store <STORE_KEY-A> --store <STORE_KEY-A> --json
 exit: 0
 --- stdout ---
 preview, current, layout f04, incomplete=False
@@ -51,7 +51,7 @@ removed: (empty)
 remaining: (empty)
 --- stderr ---
 ## Remove the store alone, leaving its source alias and both recent targets.
-# metab --cache-clean --store <STORE_KEY-A> --apply --format json
+# metab cache clean --store <STORE_KEY-A> --apply --json
 exit: 0
 --- stdout ---
 applied, current, layout f04, incomplete=False
@@ -59,14 +59,14 @@ selected: store <STORE_KEY-A>
 removed: store <STORE_KEY-A>
 remaining: (empty)
 --- stderr ---
-# metab --cache-list --format json
+# metab cache list --json
 exit: 0
 --- stdout ---
 listed, current, layout f04, incomplete=False
 source <SLUG-A> [ok, dangling]
 --- stderr ---
 ## Opening the saved URL follows normal serving and fetches the missing store.
-# metab <ORIGIN-A> --no-open --exit-on-eof --host 127.0.0.1 --port 8475
+# metab serve <ORIGIN-A> --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
 Serving <ORIGIN-A> at http://127.0.0.1:8475/view/  [dev build: <STATE>]
@@ -75,7 +75,7 @@ Revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4 (topic)
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s; starting the server
 ## Whole-cache cleanup includes abandoned staging and a plugin's SQLite database.
-# metab --cache-clean --all --format json
+# metab cache clean --all --json
 exit: 0
 --- stdout ---
 preview, current, layout f04, incomplete=False
@@ -83,7 +83,7 @@ selected: plugins plugins, repos repos, sources sources, staging staging
 removed: (empty)
 remaining: (empty)
 --- stderr ---
-# metab --cache-clean --all --apply --format json
+# metab cache clean --all --apply --json
 exit: 0
 --- stdout ---
 applied, current, layout f04, incomplete=False
@@ -91,7 +91,7 @@ selected: plugins plugins, repos repos, sources sources, staging staging
 removed: plugins plugins, repos repos, sources sources, staging staging
 remaining: (empty)
 --- stderr ---
-# metab --cache-clean --all --apply --format json
+# metab cache clean --all --apply --json
 exit: 0
 --- stdout ---
 applied, current, layout f04, incomplete=False
@@ -99,7 +99,7 @@ selected: (empty)
 removed: (empty)
 remaining: (empty)
 --- stderr ---
-# metab --recent --json
+# metab recent list --json
 exit: 0
 --- stdout ---
 {
@@ -123,7 +123,7 @@ exit: 0
   "problem": null
 }
 --- stderr ---
-# metab <ORIGIN-A> --no-open --exit-on-eof --host 127.0.0.1 --port 8475
+# metab serve <ORIGIN-A> --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
 Serving <ORIGIN-A> at http://127.0.0.1:8475/view/  [dev build: <STATE>]

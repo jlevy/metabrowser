@@ -58,10 +58,10 @@ import Testing
     /// rejecting one of its flags, and a build without any of them predates the newest,
     /// `--recent`, so that is what the screens say about it.
     @Test func aTooOldBuildThatMeetsTheNumberLacksTheFlag() {
-        #expect(MetabRequirement.requiredFlags == ["--exit-on-eof", "--present", "--recent"])
+        #expect(MetabRequirement.requiredFlags == ["--color"])
         #expect(MetabRequirement.flagShortfall("\(MetabRequirement.minimum).dev1")
-            == "built before --recent")
-        #expect(MetabRequirement.flagShortfall(MetabRequirement.minimum) == "built before --recent")
+            == "built before --color")
+        #expect(MetabRequirement.flagShortfall(MetabRequirement.minimum) == "built before --color")
         #expect(MetabRequirement.flagShortfall("0.13.0") == nil)
         #expect(MetabRequirement.flagShortfall("0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)") == nil)
         #expect(MetabRequirement.flagShortfall("0.12.0.post1.dev2") == nil)

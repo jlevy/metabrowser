@@ -233,7 +233,7 @@ class LenderMissingError(AcquisitionError):
         super().__init__(
             f"{problem}: {show_path(lender.checkout)} (lender_missing), and this mirror of "
             f"{source_url} cannot be served without it. If it moved, or another checkout of "
-            f"the repository should lend instead, name it: metab {source_url} --checkout "
+            f"the repository should lend instead, name it: metab serve {source_url} --checkout "
             "<new path>"
         )
 

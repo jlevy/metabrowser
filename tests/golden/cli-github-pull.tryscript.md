@@ -53,7 +53,7 @@ The pin is the head commit, which only `refs/pull/7/head` reaches.
 head, to the head.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -357,7 +357,7 @@ document says how its base was chosen.
 `README.md`, which changed on `topic` after the fork point, is not in it.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base' -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -500,7 +500,7 @@ chooser asks this route for a pull request’s files of the chosen types.
 `.md` keeps `docs/new.md` and leaves out `src/app.txt`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&types=.md'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&types=.md' -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -592,7 +592,7 @@ status: 200
 request’s files from the same route its diff comes from.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&view=types'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&view=types' -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -676,7 +676,7 @@ lines around its hunk from the same comparison
 (tests/golden/cli-api-diff-lines.tryscript.md).
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&file=src/app.txt&view=lines&start=1&count=5'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-comparison?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&base_policy=merge_base&file=src/app.txt&view=lines&start=1&count=5' -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -700,7 +700,7 @@ status: 200
 ## Test: a merged pull request compares from its base.sha
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/8 --api '/api/plugin/diff/comparison?left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=8ae27617c9c475851b67ee69433d008836d112ba&base_policy=merge_base'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/diff/comparison?left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=8ae27617c9c475851b67ee69433d008836d112ba&base_policy=merge_base' -C https://github.com/octo/demo/pull/8
 selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -811,7 +811,7 @@ status: 200
 refresh fetched by ID.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/9 --api '/api/plugin/github/pull?number=9'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=9' -C https://github.com/octo/demo/pull/9
 selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -998,7 +998,7 @@ status: 200
 ## Test: a draft pull request opens at its head
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/10/files --show docs/draft.md
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show docs/draft.md -C https://github.com/octo/demo/pull/10/files
 selection: pull-request
 pin: 7a7d6596e515735d244dc1d942463c95851e139c (pull request 10 head)
 tab: files
@@ -1019,7 +1019,7 @@ The page is still pull request 7’s, read from the record the first test shows 
 and its Files changed still ends at the record’s head, not at the pin.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7/commits/f7c5a99 --show /pull/7/files
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7/files -C https://github.com/octo/demo/pull/7/commits/f7c5a99
 selection: commit
 pin: f7c5a9918657080d6aeb455902615b6e17df760a (commit)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1039,7 +1039,7 @@ Nothing is cached for 14, so it is `absent` with `not_cached`, and reading it as
 `gh`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=14'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=14' -C https://github.com/octo/demo
 api: /api/plugin/github/pull?number=14
 status: 200
 {
@@ -1079,7 +1079,7 @@ status: 200
 The number is required, and only a pull-request number will do.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull -C https://github.com/octo/demo
 api: /api/plugin/github/pull
 status: 400
 {
@@ -1091,7 +1091,7 @@ Error: /api/plugin/github/pull returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=07'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=07' -C https://github.com/octo/demo
 api: /api/plugin/github/pull?number=07
 status: 400
 {
@@ -1110,7 +1110,7 @@ The server leaves it out of the pull requests it last answered, which a prefetch
 `warm` takes only `1`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=14&warm=1'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=14&warm=1' -C https://github.com/octo/demo
 api: /api/plugin/github/pull?number=14&warm=1
 status: 200
 {
@@ -1148,7 +1148,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=14&warm=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=14&warm=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pull?number=14&warm=0
 status: 400
 {
@@ -1163,7 +1163,7 @@ A folder is no GitHub repository, so it has none to answer for: every route says
 the page does.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --api '/api/plugin/github/pull?number=7'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=7' -C plain
 api: /api/plugin/github/pull?number=7
 status: 200
 {
@@ -1201,7 +1201,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --api /api/plugin/github/pull-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-refresh -C plain --data refresh.json
 api: /api/plugin/github/pull-refresh
 status: 409
 {
@@ -1213,7 +1213,7 @@ Error: /api/plugin/github/pull-refresh returned HTTP 409
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --api '/api/plugin/github/pull-markdown?number=7&part=body'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull-markdown?number=7&part=body' -C plain
 api: /api/plugin/github/pull-markdown?number=7&part=body
 status: 409
 {
@@ -1225,7 +1225,7 @@ Error: /api/plugin/github/pull-markdown?number=7&part=body returned HTTP 409
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --show /pull/7
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7 -C plain
 show: /pull/7
 route: /pull/7
 object: pull-request 7
@@ -1238,7 +1238,7 @@ model: pull envelope; state=absent reason=not_github tab=conversation
 A native stack’s page is in the same address space, and a folder has no stack either.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab plain --show /stack/70
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /stack/70 -C plain
 show: /stack/70
 route: /stack/70
 object: pull-stack 70
@@ -1255,7 +1255,7 @@ is not JSON. Each asks the failing `gh` once, falls back to the default branch, 
 route says why it has nothing to show.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/14 --api '/api/plugin/github/pull?number=14'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=14' -C https://github.com/octo/demo/pull/14
 selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 14 (not opened: pull request 14 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
@@ -1301,7 +1301,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/12 --api '/api/plugin/github/pull?number=12'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=12' -C https://github.com/octo/demo/pull/12
 selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 12 (not opened: pull request 12 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
@@ -1347,7 +1347,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/13 --api '/api/plugin/github/pull?number=13'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pull?number=13' -C https://github.com/octo/demo/pull/13
 selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 13 (not opened: pull request 13 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
@@ -1401,7 +1401,7 @@ Its fetch time is the fixture’s wall clock, the one value below that is a patt
 A one-shot command reports this and fetches nothing.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/source/status
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/status -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1443,7 +1443,7 @@ With `--format json`, stdout is that envelope alone, for a tool to parse; the li
 above report the selection on stderr.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/source/status --format json 2>/dev/null
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/source/status -C https://github.com/octo/demo/pull/7 --json 2>/dev/null
 {
   "subject": "git_revision",
   "generation": 1,
@@ -1485,7 +1485,7 @@ called `demo #7` and its full name is `github.com/octo/demo#7`. Nothing names wh
 mirror is kept.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/identity
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/identity -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1506,7 +1506,7 @@ status: 200
 The repository’s own URL serves its default branch, and a branch’s URL that branch.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/identity
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/identity -C https://github.com/octo/demo
 api: /api/identity
 status: 200
 {
@@ -1522,7 +1522,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/tree/wip --api /api/identity
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/identity -C https://github.com/octo/demo/tree/wip
 selection: folder
 pin: 7a7d6596e515735d244dc1d942463c95851e139c (branch wip)
 api: /api/identity
@@ -1543,7 +1543,7 @@ A commit’s URL serves that commit, named by its first twelve hex digits.
 `topic moves` is no ref’s tip, so nothing names it but its ID.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/commit/07b55f07793d9ed4e9f3e130c4414d979137bc53 --api /api/identity
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/identity -C https://github.com/octo/demo/commit/07b55f07793d9ed4e9f3e130c4414d979137bc53
 selection: commit
 pin: 07b55f07793d9ed4e9f3e130c4414d979137bc53 (commit)
 api: /api/identity
@@ -1573,7 +1573,7 @@ A refresh that completes, of a pull request whose record is cached, is in
 `tests/golden/cli-github-pull-refresh.txt`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/14 --api /api/plugin/github/pull-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo/pull/14 --data refresh.json
 selection: pull-request
 pin: c691256511d05858850bc7684ae062fea0d41132 (default branch topic)
 pull_request: 14 (not opened: pull request 14 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
@@ -1665,7 +1665,7 @@ A repository URL refreshes any number, when a reader asks with `"retry": true`. 
 `gh` fails, so the command exits 1, as it does above.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data refresh.json
 api: /api/plugin/github/pull-refresh
 status: 202
 {
@@ -1755,7 +1755,7 @@ it answers `200` with `not_cached`, starts nothing, and exits 0, since no refres
 fail.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data automatic.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data automatic.json
 api: /api/plugin/github/pull-refresh
 status: 200
 {
@@ -1804,7 +1804,7 @@ status: 200
 The number is required here too, and a GET cannot start a refresh.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data no-number.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data no-number.json
 api: /api/plugin/github/pull-refresh
 status: 400
 {
@@ -1816,7 +1816,7 @@ Error: /api/plugin/github/pull-refresh returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api /api/plugin/github/pull-refresh
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1834,7 +1834,7 @@ opens Checks. `--show` reports the kind and view the shell mounts there and summ
 the record the page renders.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --show /pull/7
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7 -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1848,7 +1848,7 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/9 --show /pull/9/files
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/9/files -C https://github.com/octo/demo/pull/9
 selection: pull-request
 pin: 0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd (pull request 9 head)
 pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1862,7 +1862,7 @@ model: pull envelope; state=stale pull_state=closed fetched_at=2026-09-17T12:00:
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab 'https://github.com/octo/demo/pull/7/checks?check_run_id=987' --show /pull/7/checks
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7/checks -C 'https://github.com/octo/demo/pull/7/checks?check_run_id=987'
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 tab: checks
@@ -1880,7 +1880,7 @@ The page for another number is that number’s, whichever URL opened the server,
 with no record says so.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --show /pull/8
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/8 -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1894,7 +1894,7 @@ model: pull envelope; state=stale pull_state=merged fetched_at=2026-09-17T12:00:
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/7
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/7 -C https://github.com/octo/demo
 show: /pull/7
 route: /pull/7
 object: pull-request 7
@@ -1905,7 +1905,7 @@ model: pull envelope; state=stale pull_state=open fetched_at=2026-09-17T12:00:00
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pull/14
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pull/14 -C https://github.com/octo/demo
 show: /pull/14
 route: /pull/14
 object: pull-request 14

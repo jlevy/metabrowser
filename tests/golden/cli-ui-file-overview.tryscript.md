@@ -467,8 +467,8 @@ $ node tests/dom/file-overview-session.js
     }
   },
   "the file list's note on a capped index": {
-    "3 files": "File list capped at 3 files. Run metab --settings --set inventory_max_files <count> and restart.",
-    "1 file": "File list capped at 1 file. Run metab --settings --set inventory_max_files <count> and restart.",
+    "3 files": "File list capped at 3 files. Run metab config set inventory_max_files <count> and restart.",
+    "1 file": "File list capped at 1 file. Run metab config set inventory_max_files <count> and restart.",
     "no limit named": "File list incomplete."
   }
 }

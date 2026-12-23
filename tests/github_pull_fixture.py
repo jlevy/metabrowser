@@ -2299,7 +2299,7 @@ def build_home(
     from metabrowser.builtin_plugins.github import pull_list, pulls
     from metabrowser.cache import acquire
     from metabrowser.cache.urls import GitSource
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
     from metabrowser.git.process import detect_git_version
 
     kept = ("config/settings.yaml", "docs/large.md") if large else ("config/settings.yaml",)
@@ -2329,7 +2329,7 @@ def build_home(
     ):
         for number in (7, 8, 9, 10):
             try:
-                _run_cli([f"{CANONICAL}/pull/{number}", "--no-serve"])
+                _run_cli(["fetch", f"{CANONICAL}/pull/{number}"])
             except SystemExit as exc:
                 if exc.code not in (0, None):
                     raise
@@ -2715,7 +2715,7 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
     from uuid import UUID
 
     from metabrowser.builtin_plugins.github import pull_files_refresh
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
 
     halted = CAPPED_PULL - 1
     limited = {
@@ -2750,7 +2750,7 @@ def build_file_lists(directory: Path, answers: Mapping[str, Any]) -> None:
             with _patched(
                 pull_files_refresh, "uuid4", lambda generation=generation: UUID(int=generation)
             ):
-                _run_cli([CANONICAL, "--api", refresh, "--data", str(request)])
+                _run_cli(["api", refresh, "-C", CANONICAL, "--data", str(request)])
         except SystemExit as exc:
             if (exc.code in (0, None)) != succeeds:
                 raise
@@ -2785,7 +2785,7 @@ def serve_stand_in(
 
     from metabrowser.cache import acquire
     from metabrowser.cache.urls import GitSource
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
     from metabrowser.git.process import detect_git_version
 
     answers = json.loads((directory / "fake-gh-scenario.json").read_text(encoding="utf-8"))
@@ -2806,7 +2806,8 @@ def serve_stand_in(
         _patched(acquire, "require_acquisition_git", lambda: version),
     ):
         _run_cli(
-            [served, "--no-open", "--port", str(port)] + (["--exit-on-eof"] if exit_on_eof else [])
+            ["serve", served, "--no-open", "--port", str(port)]
+            + (["--exit-on-eof"] if exit_on_eof else [])
         )
 
 
@@ -2834,7 +2835,7 @@ def build_checkout_home(directory: Path) -> None:
 
     from metabrowser.builtin_plugins.github import pull_list, pulls
     from metabrowser.cache import acquire
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
 
     origin = build_origin(directory)
     for name, (remote, more) in CHECKOUTS.items():
@@ -2865,7 +2866,7 @@ def build_checkout_home(directory: Path) -> None:
         for route, body in asked:
             request.write_text(json.dumps(body) + "\n", encoding="utf-8")
             try:
-                _run_cli([str(directory / "checkout"), "--api", route, "--data", str(request)])
+                _run_cli(["api", route, "-C", str(directory / "checkout"), "--data", str(request)])
             except SystemExit as exc:
                 if exc.code not in (0, None):
                     raise
@@ -2879,7 +2880,7 @@ def run_files_refresh(args: list[str]) -> None:
     from uuid import UUID
 
     from metabrowser.builtin_plugins.github import pull_files_refresh
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
 
     with _patched(pull_files_refresh, "uuid4", lambda: UUID(int=15)):
         _run_cli(args)

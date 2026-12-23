@@ -941,7 +941,7 @@
   const FILE_ERROR_SUMMARY = "Could not open this file.";
   const OPEN_ERROR_MESSAGE = "Could not open this file. Try again.";
   const UNREACHABLE_SUMMARY = "Metabrowser is not reachable.";
-  const UNREACHABLE_DETAIL = "Start it again with metab <folder>, and this page reconnects.";
+  const UNREACHABLE_DETAIL = "Start it again with metab serve <folder>, and this page reconnects.";
   const UNEXPECTED_DETAIL = "Reload the page to try again.";
 
   /** @typedef {"starting" | "idle" | "loading" | "content" | "error" | "unreachable" | "external"} PreviewPanePhase */

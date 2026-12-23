@@ -230,7 +230,7 @@ def answer(result: Invocation) -> Any:
 def _post(directory: Path, route: str, body: dict[str, Any]) -> Invocation:
     request = directory / "request.json"
     request.write_text(json.dumps(body) + "\n", encoding="utf-8")
-    result = run_metab([CANONICAL, "--api", route, "--data", str(request)])
+    result = run_metab(["api", route, "-C", CANONICAL, "--data", str(request)])
     assert result.exit_code == 0, (route, result.stdout[-2000:], result.stderr[-2000:])
     return result
 
@@ -352,7 +352,7 @@ def _build(root: Path, origin: Origin) -> Built:
     with pytest.MonkeyPatch.context() as patch:
         _online(patch, root, origin, answers)
         for number in (7, LONE_PULL):
-            fetched = run_metab([f"{CANONICAL}/pull/{number}", "--no-serve"])
+            fetched = run_metab(["fetch", f"{CANONICAL}/pull/{number}"])
             assert fetched.exit_code == 0, fetched.stderr
         repository = ListedRepository(
             root / "home", origin_identity(CANONICAL).slug, "octo", "demo"
@@ -363,7 +363,7 @@ def _build(root: Path, origin: Origin) -> Built:
         _post(root, f"{ROUTES}/stacks-refresh", {})
         # The lone stack's page, read once as a reader opening it would, lists its combined
         # comparison and keeps that manifest beside the store.
-        lone = run_metab([CANONICAL, "--api", f"{ROUTES}/stack?number={LONE_STACK}"]).payload()
+        lone = run_metab(["api", f"{ROUTES}/stack?number={LONE_STACK}", "-C", CANONICAL]).payload()
         assert lone["state"] == "current", lone
         _post(root, f"{ROUTES}/labels-refresh", {})
         _post(root, f"{ROUTES}/repo-metadata-refresh", {})
@@ -372,14 +372,14 @@ def _build(root: Path, origin: Origin) -> Built:
             f"{ROUTES}/contributors-refresh",
             {"sample_oids": [origin["topic"]], "logins": ["maintainer"]},
         )
-        envelope = run_metab([CANONICAL, "--api", f"{ROUTES}/pull?number=7"]).payload()
+        envelope = run_metab(["api", f"{ROUTES}/pull?number=7", "-C", CANONICAL]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
         for key, value in install_fake_gh(root, answers).items():
             patch.setenv(key, value)
         ask = {"number": 7, "record_revision": envelope["record_revision"]}
         assert answer(_post(root, f"{ROUTES}/pull-timeline", ask))["state"] == "complete"
-        window = run_metab([CANONICAL, "--api", f"{ROUTES}/pulls?state=all&limit=0"]).payload()
+        window = run_metab(["api", f"{ROUTES}/pulls?state=all&limit=0", "-C", CANONICAL]).payload()
         prepared = _post(
             root,
             f"{ROUTES}/pull-cores-prepare",
@@ -434,10 +434,10 @@ def run_offline(spawns: Spawns, args: Sequence[str]) -> Run:
     mirror, which reads the local store and nothing else.
     """
 
-    baseline = run_metab([CANONICAL, "--api", "/api/identity"])
+    baseline = run_metab(["api", "/api/identity", "-C", CANONICAL])
     assert baseline.exit_code == 0, baseline.stderr
     opened = spawns.take()
-    result = run_metab([CANONICAL, *args])
+    result = run_metab([*args, "-C", CANONICAL])
     seen = spawns.take()
     sockets, spawns.sockets = spawns.sockets, []
     every = [*opened, *seen]
@@ -472,8 +472,8 @@ class Drawn:
     def args(self, built: Built) -> list[str]:
         query = self.query(built)
         if self.route == "pull-timeline":
-            return ["--api", f"{ROUTES}/{self.route}", "--data", str(built.timeline_request)]
-        return ["--api", query if query.startswith("/") else f"{ROUTES}/{self.route}?{query}"]
+            return ["api", f"{ROUTES}/{self.route}", "--data", str(built.timeline_request)]
+        return ["api", query if query.startswith("/") else f"{ROUTES}/{self.route}?{query}"]
 
 
 def _fixed(query: str) -> Callable[[Built], str]:
@@ -859,10 +859,10 @@ def test_a_diff_summary_answers_from_disk_after_the_build_changed(
         if getattr(module, "BUILD_TAG", None) == tag:
             monkeypatch.setattr(module, "BUILD_TAG", "0" * 12)
     spawns = _offline(monkeypatch, built.root)
-    envelope = answer(run_offline(spawns, ["--api", f"{ROUTES}/pull?number=7"]).result)
+    envelope = answer(run_offline(spawns, ["api", f"{ROUTES}/pull?number=7"]).result)
     route = envelope["comparison_route"]
     assert "build=000000000000" in route and route != built.comparison_route
-    ran = run_offline(spawns, ["--api", route])
+    ran = run_offline(spawns, ["api", route])
     assert (ran.result.exit_code, ran.network, ran.gh, ran.sockets) == (0, [], [], [])
     assert ran.git == _COMPARES, sorted(ran.git)
     assert not any("--raw" in argv for argv in ran.git_args), "the manifest was listed again"
@@ -883,10 +883,10 @@ def test_every_pull_requests_diff_summary_answers_from_disk(
     with pytest.MonkeyPatch.context() as online:
         _online(online, tmp_path, origin, files_scenario(origin))
         for number in numbers:
-            fetched = run_metab([f"{CANONICAL}/pull/{number}", "--no-serve"])
+            fetched = run_metab(["fetch", f"{CANONICAL}/pull/{number}"])
             assert fetched.exit_code == 0, fetched.stderr
         routes = {
-            number: run_metab([CANONICAL, "--api", f"{ROUTES}/pull?number={number}"]).payload()[
+            number: run_metab(["api", f"{ROUTES}/pull?number={number}", "-C", CANONICAL]).payload()[
                 "comparison_route"
             ]
             for number in numbers
@@ -897,7 +897,7 @@ def test_every_pull_requests_diff_summary_answers_from_disk(
     for number, route in routes.items():
         # A fresh process for each, so no comparison answers from another's memory.
         monkeypatch.setattr(diff_sidekick, "_COMPARISONS", ComparisonCache())
-        ran = run_offline(spawns, ["--api", route])
+        ran = run_offline(spawns, ["api", route])
         assert (ran.result.exit_code, ran.network, ran.gh, ran.sockets) == (0, [], [], []), number
         assert answer(ran.result)["manifest"]["files"], number
         assert not any("--raw" in argv for argv in ran.git_args), f"{number} was listed again"
@@ -908,9 +908,9 @@ def test_every_pull_requests_diff_summary_answers_from_disk(
 
 def _avatar_gap(built: Built, patch: pytest.MonkeyPatch, _tmp: Path) -> None:
     spawns = _offline(patch, built.root)
-    ran = run_offline(spawns, ["--api", f"{ROUTES}/pull?number=7"])
+    ran = run_offline(spawns, ["api", f"{ROUTES}/pull?number=7"])
     url = answer(ran.result)["record"]["pull"]["author_avatar_url"]
-    rows = answer(run_offline(spawns, ["--api", f"{ROUTES}/pulls?state=open"]).result)["rows"]
+    rows = answer(run_offline(spawns, ["api", f"{ROUTES}/pulls?state=open"]).result)["rows"]
     urls = [
         url,
         *(
@@ -968,7 +968,7 @@ def test_the_guard_sees_and_refuses_the_network(
 
     spawns = _offline(monkeypatch, tmp_path)
     _allow_installed_git(monkeypatch)
-    result = run_metab([CANONICAL, "--api", "/api/identity"])
+    result = run_metab(["api", "/api/identity", "-C", CANONICAL])
     seen = spawns.take()
     assert result.exit_code != 0, result.stdout
     assert any(_is(argv, "gh") for argv in seen), seen

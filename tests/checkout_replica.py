@@ -244,7 +244,7 @@ def _seams(replica: Replica) -> Generator[None]:
 
 
 def _cli(arguments: list[str]) -> None:
-    from metabrowser.cli.main import _run_cli  # pyright: ignore[reportPrivateUsage]
+    from metabrowser.cli.app import run_cli as _run_cli
 
     try:
         _run_cli(arguments)
@@ -270,12 +270,12 @@ def build_homes(directory: Path) -> None:
     other = clone_checkout(replica, directory / "other")
     with _seams(replica):
         os.environ["METABROWSER_CACHE_DIR"] = str(directory / "home")
-        _cli([pull, "--checkout", str(worktree), "--no-serve"])
+        _cli(["fetch", pull, "--checkout", str(worktree)])
         os.environ["METABROWSER_CACHE_DIR"] = str(directory / "home-moved")
-        _cli([pull, "--checkout", str(other), "--no-serve"])
+        _cli(["fetch", pull, "--checkout", str(other)])
         shutil.move(other, directory / "moved")
         os.environ["METABROWSER_CACHE_DIR"] = str(directory / "home-damaged")
-        _cli([pull, "--checkout", str(checkout), "--no-serve"])
+        _cli(["fetch", pull, "--checkout", str(checkout)])
     for store in (directory / "home-damaged" / "repos").iterdir():
         (store / "repository.git" / "objects" / "info" / "alternates").write_text(
             f"{directory}/elsewhere/objects\n", encoding="utf-8"
@@ -291,7 +291,7 @@ def build_homes(directory: Path) -> None:
     try:
         with _seams(heavy):
             os.environ["METABROWSER_CACHE_DIR"] = str(directory / "home-shallow")
-            _cli([pull, "--checkout", str(shallow), "--no-serve"])
+            _cli(["fetch", pull, "--checkout", str(shallow)])
     finally:
         pull_refs.DEEPEN_ROUNDS = rounds  # pyright: ignore[reportAttributeAccessIssue]
     (directory / "root").mkdir(exist_ok=True)

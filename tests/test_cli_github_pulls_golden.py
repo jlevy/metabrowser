@@ -148,7 +148,7 @@ class _Session:
     def get(
         self, query: str = "", *, project: Callable[[Invocation], str] | None = None
     ) -> Invocation:
-        return self._run(CANONICAL, "--api", f"{PULLS}{query}", project=project)
+        return self._run("api", f"{PULLS}{query}", "-C", CANONICAL, project=project)
 
     def post(
         self, body: dict[str, Any], *, route: str = REFRESH, summarize: bool = False
@@ -157,9 +157,10 @@ class _Session:
         text = json.dumps(body)
         path.write_text(text + "\n", encoding="utf-8")
         return self._run(
-            CANONICAL,
-            "--api",
+            "api",
             route,
+            "-C",
+            CANONICAL,
             "--data",
             str(path),
             project=_watch_summary if summarize else None,
@@ -171,14 +172,14 @@ class _Session:
 
         with self.monkeypatch.context() as patched:
             patched.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"{}\n")))
-            return self._run(CANONICAL, "--api", CLEAR, "--data", "-", body=["{}"])
+            return self._run("api", CLEAR, "-C", CANONICAL, "--data", "-", body=["{}"])
 
     def local(self, route: str) -> Invocation:
         """A route read from a local root, which opens no source and asks gh nothing."""
 
         root = self.tmp_path / "root"
         root.mkdir(exist_ok=True)
-        return self._run(str(root), "--api", route)
+        return self._run("api", route, "-C", str(root))
 
 
 def _after(result: Invocation) -> dict[str, Any]:
@@ -425,7 +426,7 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
 
     session.advance(61)
     session.say("A new command reopens the prepared description from disk without GitHub.")
-    reopened = session._run(CANONICAL, "--api", "/api/plugin/github/pull?number=7")
+    reopened = session._run("api", "/api/plugin/github/pull?number=7", "-C", CANONICAL)
     assert reopened.exit_code == 0, reopened.stderr
     assert reopened.payload()["core_preview"] == preview
     assert session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines() == []
@@ -435,9 +436,10 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
         "a page shows a preview's description rendered while its record is fetched (mb-d59o)."
     )
     described = session._run(
-        CANONICAL,
-        "--api",
+        "api",
         "/api/plugin/github/pull-markdown?number=7&part=body",
+        "-C",
+        CANONICAL,
         project=_without_assets,
     )
     assert described.exit_code == 0, described.stderr
@@ -451,7 +453,7 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
     assert session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines() == []
     session.say("A core holds the description alone, so any other part waits for the record.")
     other = session._run(
-        CANONICAL, "--api", "/api/plugin/github/pull-markdown?number=7&part=review/1"
+        "api", "/api/plugin/github/pull-markdown?number=7&part=review/1", "-C", CANONICAL
     )
     assert other.exit_code == 1
     assert other.payload()["code"] == "not_cached"
@@ -536,9 +538,10 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
     )
     visible = {"state": "all", "window": window, "numbers": [8], "lane": "visible"}
     on_screen = session._run(  # pyright: ignore[reportPrivateUsage]
-        CANONICAL,
-        "--api",
+        "api",
         PREPARE,
+        "-C",
+        CANONICAL,
         "--data",
         _request(tmp_path, visible),
         project=_acknowledged,
@@ -649,7 +652,7 @@ def test_golden_pull_list_failures(
 
     slug = origin_identity(CANONICAL).slug
     pulls_directory = session.home / "sources" / slug / "pulls"
-    command = f"`echo '{{}}' | metab {CANONICAL} --api {CLEAR} --data -`"
+    command = f"`echo '{{}}' | metab api {CLEAR} -C {CANONICAL} --data -`"
     session.say("A cache that refuses a write says why, and the command that clears it.")
     pulls_directory.chmod(0o500)
     try:
@@ -952,7 +955,7 @@ def test_a_long_invalid_version_keeps_the_clear_command_in_the_persisted_refusal
     assert refused.exit_code == 1
     assert session.blocks[-1].rsplit("--- gh ---\n", 1)[1].strip() == ""
     assert catalog.read_bytes() == kept
-    command = f"`echo '{{}}' | metab {CANONICAL} --api {CLEAR} --data -`"
+    command = f"`echo '{{}}' | metab api {CLEAR} -C {CANONICAL} --data -`"
     for answer in (_after(refused), session.get("?limit=0").payload()):
         last = answer["last_refresh"]
         assert last["outcome"] == "unknown_cache"

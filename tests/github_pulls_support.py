@@ -14,12 +14,12 @@ from dataclasses import field as dataclass_field
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 from unittest.mock import patch
 
 import pytest
+from click.testing import CliRunner
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from metabrowser.builtin_plugins.github import gh_lists, pulls
 from metabrowser.builtin_plugins.github.gh import (
@@ -44,7 +44,7 @@ from metabrowser.cache.acquire import PublishedSource, acquire_source
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, RepositorySelection
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.git import repo as git_repo
 from metabrowser.git.tree_source import GitRevisionSubject
 from metabrowser.mirror_refresh import (
@@ -267,7 +267,7 @@ def _serve(url: str) -> Any:
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = CliRunner().invoke(_app, [url, "--no-open"])
+        result = CliRunner().invoke(cast(Any, create_cli()), ["serve", url, "--no-open"])
     if result.exit_code == 0:
         assert server_class.call_args.args[0].app is app
     return result

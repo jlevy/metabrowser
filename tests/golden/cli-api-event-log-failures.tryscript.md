@@ -32,7 +32,7 @@ counted.
 ## Test: the failures in the window, by cause, most frequent first
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z' -C root
 api: /api/event-log/failures?since=2026-11-19T21:00:00Z
 status: 200
 {
@@ -228,7 +228,7 @@ status: 200
 ## Test: only processes, one record per failed gh or git call
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess' -C root
 api: /api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess
 status: 200
 {
@@ -367,7 +367,7 @@ status: 200
 ## Test: a window that closes before the later failures
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z&until=2026-11-19T21:41:00Z&kind=job'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z&until=2026-11-19T21:41:00Z&kind=job' -C root
 api: /api/event-log/failures?since=2026-11-19T21:00:00Z&until=2026-11-19T21:41:00Z&kind=job
 status: 200
 {
@@ -462,7 +462,7 @@ status: 200
 ## Test: the records of one cause, newest first
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?cause=connect_timeout&event=end'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?cause=connect_timeout&event=end' -C root
 api: /api/event-log?cause=connect_timeout&event=end
 status: 200
 {
@@ -627,7 +627,7 @@ status: 200
 ## Test: a moment the route cannot read is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=yesterday'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=yesterday' -C root
 api: /api/event-log/failures?since=yesterday
 status: 400
 {

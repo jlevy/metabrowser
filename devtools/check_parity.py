@@ -52,20 +52,20 @@ _INTERACTION_SYMBOL = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 # reason: they reach their models through the library and issue no request at
 # all, which is the model-versus-wire gap this check exists to close.
 _INDIRECT_MODES: dict[str, tuple[str, ...]] = {
-    "--check-api": ("/api/tree", "/api/recent", "/api/index/progress"),
+    "check": ("/api/tree", "/api/recent", "/api/index/progress"),
 }
-# Modes that answer from a model no route serves, mapped to the module that owns it. A
+# Subcommands that answer from a model no route serves, mapped to the module that owns it. A
 # data row may name that module as its owner, with `owned-model` as its input, when its
-# command runs the mode: the model is then reached through `metab` and pinned by a golden
-# as a route is, though `--api` cannot issue it. AGENTS.md prefers a route, so a mode
-# enters this table only where a route would be dishonest: `--present` reads ROOT in a
-# client process that must start no server, and `--doctor` checks the setup a server
+# command runs the subcommand: the model is then reached through `metab` and pinned by a golden
+# as a route is, though `api` cannot issue it. AGENTS.md prefers a route, so a subcommand
+# enters this table only where a route would be dishonest: `open` reads TARGET in a
+# client process that must start no server, and `doctor` checks the setup a server
 # needs, which the app runs when no server can start.
 _MODEL_MODES: dict[str, str] = {
-    "--present": "cli/present.py",
-    "--doctor": "cli/doctor.py",
+    "open": "cli/present.py",
+    "doctor": "cli/doctor.py",
     # Operator configuration exists before any server; a request must not raise its budget.
-    "--settings": "cli/settings_cli.py",
+    "config": "cli/commands/config_cmd.py",
 }
 
 
@@ -161,14 +161,54 @@ def _route_token_matches(token: str, surface: str) -> bool:
     return token.startswith(surface) and len(token) > len(surface) and token[len(surface)] in "/?"
 
 
-def _option_value(parts: list[str], option: str) -> str | None:
-    """Return the value attached to one CLI option, if it has one."""
+_ROOT_VALUE_OPTIONS = frozenset({"--color", "--cache-dir", "--config-dir", "--log-level"})
+_SUBCOMMAND_VALUE_OPTIONS = frozenset(
+    {
+        "-C",
+        "--root",
+        "-X",
+        "--method",
+        "--data",
+        "--format",
+        "--ref",
+        "--checkout",
+        "--index-timeout",
+        "--plugins-dir",
+        "--color",
+        "--cache-dir",
+        "--config-dir",
+        "--log-level",
+    }
+)
 
-    try:
-        index = parts.index(option)
-    except ValueError:
-        return None
-    return parts[index + 1] if index + 1 < len(parts) else None
+
+def _subcommand_and_arg(parts: list[str]) -> tuple[str | None, str | None]:
+    """Return ``(subcommand, first_positional_arg)`` for a tokenized ``metab`` command."""
+
+    index = 1
+    while index < len(parts):
+        token = parts[index]
+        if token in _ROOT_VALUE_OPTIONS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        subcommand = token
+        index += 1
+        while index < len(parts):
+            arg = parts[index]
+            if arg == "--":
+                return subcommand, parts[index + 1] if index + 1 < len(parts) else None
+            if arg in _SUBCOMMAND_VALUE_OPTIONS:
+                index += 2
+                continue
+            if arg.startswith("-"):
+                index += 1
+                continue
+            return subcommand, arg
+        return subcommand, None
+    return None, None
 
 
 def _command_exercises(command: str, surface: str, cli: str) -> bool:
@@ -177,21 +217,27 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
     parts = _metab_parts(command)
     if not parts:
         return False
-    api_value = _option_value(parts, "--api")
-    if "--api" in cli and api_value is not None and _route_token_matches(api_value, surface):
+    subcommand, primary_arg = _subcommand_and_arg(parts)
+    if (
+        subcommand == "api"
+        and "api" in cli
+        and primary_arg is not None
+        and _route_token_matches(primary_arg, surface)
+    ):
         return True
-    show_value = _option_value(parts, "--show")
-    if "--show" in cli and show_value is not None:
-        if surface == "/api/file" and not _route_token_matches(show_value, "/commit"):
+    if subcommand == "show" and "show" in cli and primary_arg is not None:
+        if surface == "/api/file" and not _route_token_matches(primary_arg, "/commit"):
             return True
-        if surface == "/api/plugin/diff/comparison" and _route_token_matches(show_value, "/commit"):
+        if surface == "/api/plugin/diff/comparison" and _route_token_matches(
+            primary_arg, "/commit"
+        ):
             return True
         if surface in {"/view", "/commit", "/pull", "/pulls", "/stack"} and _route_token_matches(
-            show_value, surface
+            primary_arg, surface
         ):
             return True
     for mode, surfaces in _INDIRECT_MODES.items():
-        if mode in parts and mode in cli and surface in surfaces:
+        if subcommand == mode and mode in cli and surface in surfaces:
             return True
     return False
 
@@ -275,13 +321,14 @@ def registered_kinds() -> set[str]:
 
 
 def golden_kinds() -> set[str]:
-    """Kind ids emitted by a successful ``metab --show`` transcript command."""
+    """Kind ids emitted by a successful ``metab show`` transcript command."""
 
     kinds: set[str] = set()
     for path in sorted(GOLDEN_DIR.glob("*.tryscript.md")):
         for command in _console_commands(path.read_text(encoding="utf-8")):
             parts = _metab_parts(command.command)
-            if command.status != 0 or not parts or "--show" not in parts:
+            subcommand, _arg = _subcommand_and_arg(parts)
+            if command.status != 0 or subcommand != "show":
                 continue
             for line in command.output:
                 match = re.fullmatch(r"kind: ([a-z0-9][a-z0-9-]*)", line)
@@ -742,17 +789,24 @@ def _check_functional_parity(doc: str) -> list[str]:
             problems.append(f"{row.aspect}: data semantics must run through metab")
         if model_owned:
             modes = [mode for mode, module in _MODEL_MODES.items() if owners == [module]]
-            if any(part == "--api" or part.startswith("--api=") for part in command_parts):
-                problems.append(f"{row.aspect}: a model owned by a mode cannot be shown by --api")
-            if not modes or modes[0] not in command_parts:
+            subcommand, _arg = _subcommand_and_arg(command_parts)
+            if subcommand == "api":
                 problems.append(
-                    f"{row.aspect}: data command does not run the mode that owns "
+                    f"{row.aspect}: a model owned by a subcommand cannot be shown by `api`"
+                )
+            if not modes or subcommand not in modes:
+                problems.append(
+                    f"{row.aspect}: data command does not run the subcommand that owns "
                     f"{', '.join(owners)!r}"
                 )
         elif row.tier == "data":
+            subcommand, api_value = _subcommand_and_arg(command_parts)
             for owner in (value for value in owners if value.startswith("/")):
-                api_value = _option_value(command_parts, "--api")
-                if api_value is None or not _route_token_matches(api_value, owner):
+                if (
+                    subcommand != "api"
+                    or api_value is None
+                    or not _route_token_matches(api_value, owner)
+                ):
                     problems.append(
                         f"{row.aspect}: data command does not name route owner {owner!r}"
                     )

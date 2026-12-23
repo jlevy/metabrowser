@@ -83,10 +83,10 @@ make golden-update
 make golden-update ONLY='tests/golden/cli-doctor.tryscript.md tests/test_cli_golden.py'
 
 # Exercise the full navigation API scenario in process.
-uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --check-api
+uv --config-file uv.toml run --frozen metab check ./tests/manual-fixtures
 
 # Start the development server with the manual browser corpus.
-uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --no-open
+uv --config-file uv.toml run --frozen metab serve ./tests/manual-fixtures --no-open
 ```
 
 [End-to-End Testing](dev-e2e-testing.md) covers the test layers, the four parts of
@@ -96,7 +96,7 @@ uv --config-file uv.toml run --frozen metab ./tests/manual-fixtures --no-open
 [Transient Output](dev-e2e-testing.md#transient-output) says where a run’s temporary
 files live and when they are removed.
 `tests/golden/cli-check-api.tryscript.md` pins a normalized transcript of the
-`--check-api` sequence against a small fixture.
+`metab check` sequence against a small fixture.
 
 The quality, test, audit, and build targets depend on a file-backed environment stamp
 (`.venv/.metab-env.stamp`) that runs `uv sync --all-groups --locked` and `npm ci` when a
@@ -132,7 +132,7 @@ Confirm the affected page loads from the restarted server before handing it over
 The build step inspects the wheel and rejects local environments, build trees, and
 repository-only metadata, then runs an isolated installed-wheel smoke test of the
 `metab` command and the `metabrowser` alias, packaged assets, built-in plugin discovery,
-KPress rendering, the in-process navigation API check, and `metab --doctor`. The last
+KPress rendering, the in-process navigation API check, and `metab doctor`. The last
 makes the release gate validate the plugin diagnostics a user sees rather than only
 importing plugin internals.
 
@@ -495,17 +495,16 @@ Three of those are data and need no screen.
 The view is not one indivisible exemption either: view code mixes deterministic product
 behavior with paint and platform behavior, and only the latter needs a browser.
 
-**Model parity is not wire parity.** `--walk` and `--diff` reach their models through
-the library, so they prove the model and not the route: a route can accept a parameter
-the library never sees, or drop an envelope key, with those transcripts still green.
-`--api` closes that gap by issuing the request the browser would issue.
+**Model parity is not wire parity.** `metab walk` and `metab diff` reach their models
+through the library, so they prove the model and not the route: a route can accept a
+parameter the library never sees, or drop an envelope key, with those transcripts still
+green. `metab api` closes that gap by issuing the request the browser would issue.
 So a golden counts as evidence for a route only when a `$ metab` command names it, or
-names a mode that resolves it internally, as `--show` resolves `/api/file` and
-`--check-api` resolves `/api/tree`. `--api` is never such a mode, because it always
-names its route.
-The same check requires each kind a built-in manifest declares to appear
-as exact `kind: <id>` output in a golden’s console block; a prose mention does not
-count.
+names a command that resolves it internally, as `metab show` resolves `/api/file` and
+`metab check` resolves `/api/tree`. `metab api` is never such a command, because it
+always names its route.
+The same check requires each kind a built-in manifest declares to appear as exact
+`kind: <id>` output in a golden’s console block; a prose mention does not count.
 
 **What counts as evidence.** A command is evidence for a route when it exits 0, in a
 tryscript transcript or in an in-process `.txt` golden, whose `# command` and `exit:`
@@ -524,14 +523,14 @@ Those are read through `/api/cache/*` like any other model rather than through a
 inspection command, which is the practical reason to prefer a route to a CLI mode.
 `tests/golden/cli-api-cache.tryscript.md` pins them against homes that
 `tests/cache_home_fixture.py` builds with the production writers.
-`--no-serve`, the one command that writes the cache, runs in process with the
+`metab fetch`, the one command that writes the cache, runs in process with the
 acquisition floor substituted and the clock fixed, because a transcript must pass on
 whatever Git the machine has.
 
 **The exempt rows are the honest boundary.** A server-sent-event response has no
-terminating envelope, so `--api` bounds the request and fails rather than hanging; that
-is behavior worth having, not a model a transcript can assert, and `tests/dom/` and the
-event tests cover the content instead.
+terminating envelope, so `metab api` bounds the request and fails rather than hanging;
+that is behavior worth having, not a model a transcript can assert, and `tests/dom/` and
+the event tests cover the content instead.
 A covered row can also pin less than the others: `/api/activity` marks a file active
 only after two polls, which a one-shot process never reaches, so its transcript pins the
 envelope and `tests/test_browser_active_tracker.py` asserts the nonempty case.
@@ -553,12 +552,12 @@ For an interaction row it runs the session under V8 coverage and credits an owne
 when the session executed that production file and one named function in it, so a
 transitive import, a stdout claim, or a relabeled snippet is not evidence.
 The **Data inputs** column states provenance: a data row declares `owned-route`, or
-`owned-model` for the model of a mode no route can honestly serve, such as `--present`,
-which must start no server; a paint-exempt row `local-only`, and an interaction row
-names registered, parity-covered routes, `local-only`, or `transport-exempt:/api/events`
-for the event stream whose snapshot its data routes already own.
-The check cannot infer an undeclared behavior from source code, so review requires a row
-whenever a change adds or alters an observable contract.
+`owned-model` for the model of a command no route can honestly serve, such as
+`metab open`, which must start no server; a paint-exempt row `local-only`, and an
+interaction row names registered, parity-covered routes, `local-only`, or
+`transport-exempt:/api/events` for the event stream whose snapshot its data routes
+already own. The check cannot infer an undeclared behavior from source code, so review
+requires a row whenever a change adds or alters an observable contract.
 
 **Why goldens.** `tbd guidelines golden-testing-guidelines` makes the case: capture a
 broad, stable slice of what the system does, keep it in the repository, and read the

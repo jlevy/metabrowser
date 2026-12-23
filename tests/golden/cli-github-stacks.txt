@@ -1,5 +1,5 @@
 ## A cache-only read; explicit optional acquisition fetches two repository pages.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks
+# metab api /api/plugin/github/stacks -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks
@@ -22,7 +22,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -121,7 +121,7 @@ gh api user
 gh api repos/octo/demo/stacks?per_page=100&page=1
 gh api repos/octo/demo/stacks?per_page=100&page=2
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks
+# metab api /api/plugin/github/stacks -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks
@@ -196,7 +196,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## Cached catalog titles and authors enrich membership without a provider request.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks
+# metab api /api/plugin/github/stacks -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks
@@ -331,7 +331,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -473,7 +473,7 @@ status: 200
 {}
 --- gh ---
 ## A due refresh asks conditionally; a 304 without Link retains page two.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -750,7 +750,7 @@ gh api repos/octo/demo/stacks?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/stacks?per_page=100&page=2 (If-None-Match)
 gh api user (If-None-Match)
 ## Removing optional tooling retains known membership and backs off.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -1023,7 +1023,7 @@ Error: the refresh ended with gh_stack_missing
 {"retry": true}
 --- gh ---
 gh stack --version
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -1164,7 +1164,7 @@ status: 200
 --- body ---
 {}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks
+# metab api /api/plugin/github/stacks -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks

@@ -174,7 +174,7 @@ def test_show_takes_only_the_allowlist_from_a_hostile_dotenv(
     for key in (*hostile, "METABROWSER_LOG_LEVEL"):
         monkeypatch.delenv(key, raising=False)
 
-    result = run_metab([str(root), "--show", "README.md"])
+    result = run_metab(["show", "README.md", "-C", str(root)])
 
     # By value: the command itself writes the plugin directories it resolved.
     assert [key for key in hostile if os.environ.get(key) == "/tmp/attacker"] == []

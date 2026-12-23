@@ -23,7 +23,7 @@ before: >-
 ## Test: Markdown frontmatter keeps comments and original line endings
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=flow.md'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=flow.md' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=flow.md
 status: 200
 {
@@ -70,7 +70,7 @@ status: 200
 ## Test: JSON frontmatter Values and Source use the same grammar
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&source=1&path=json.md&node=%5B%22speaker%22%5D&presentation=values
 status: 200
 {
@@ -148,7 +148,7 @@ status: 200
 ## Test: JSON yields ordered children with original source ranges
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=block.json&node=%5B%22speaker%22%5D'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=block.json&node=%5B%22speaker%22%5D' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=block.json&node=%5B%22speaker%22%5D
 status: 200
 {
@@ -201,7 +201,7 @@ status: 200
 ## Test: block YAML yields the same ordered children with its own source ranges
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=block.yaml&node=%5B%22speaker%22%5D'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=block.yaml&node=%5B%22speaker%22%5D' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=block.yaml&node=%5B%22speaker%22%5D
 status: 200
 {
@@ -254,7 +254,7 @@ status: 200
 ## Test: flow YAML yields the same ordered children with its own source ranges
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%5D'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%5D' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%5D
 status: 200
 {
@@ -307,7 +307,7 @@ status: 200
 ## Test: Values previews include collapsed descendants and preserve YAML string types
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=values.yaml&presentation=values&limit=2
 status: 200
 {
@@ -519,7 +519,7 @@ status: 200
 ## Test: a sequence page preserves index and explicit null
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%2C%22roles%22%5D&offset=1&limit=1'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%2C%22roles%22%5D&offset=1&limit=1' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%2C%22roles%22%5D&offset=1&limit=1
 status: 200
 {
@@ -561,7 +561,7 @@ status: 200
 ## Test: an inline page keeps nested values and their original source ranges
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=flow.md&frontmatter=1&depth=3'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=flow.md&frontmatter=1&depth=3' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=flow.md&frontmatter=1&depth=3
 status: 200
 {
@@ -620,7 +620,7 @@ status: 200
 ## Test: a page from a stale file version asks for refresh
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&mtime_hash=old'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&mtime_hash=old' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=flow.yaml&mtime_hash=old
 status: 409
 {
@@ -638,7 +638,7 @@ Error: /api/plugin/structured/parsed?projection=nodes&path=flow.yaml&mtime_hash=
 ## Test: copy a nested field with its key and the complete value
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%2C%22roles%22%5D&copy=row&limit=1'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%2C%22roles%22%5D&copy=row&limit=1' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=flow.yaml&node=%5B%22speaker%22%2C%22roles%22%5D&copy=row&limit=1
 status: 200
 {
@@ -681,7 +681,7 @@ status: 200
 ## Test: a fenced field keeps its original lines, parsed children, and complete copy
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=fences.md&fence_line=3&node=%5B%22who%22%5D&source=1&tree=1&copy=row&limit=1'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=fences.md&fence_line=3&node=%5B%22who%22%5D&source=1&tree=1&copy=row&limit=1' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=fences.md&fence_line=3&node=%5B%22who%22%5D&source=1&tree=1&copy=row&limit=1
 status: 200
 {
@@ -738,7 +738,7 @@ $ (printf 'inventory: demo\nentries:\n'; awk 'BEGIN {for(i=1;i<=1200;i++) printf
 ```
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2' --format json > oversized-preview.json
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2' -C corpus --json > oversized-preview.json
 ? 0
 ```
 
@@ -749,7 +749,7 @@ $ jq -c '{status,preview,can_load_more,partial:.node.partial,child_preview:(.chi
 ```
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&node=%5B%22entries%22,%22entry_0001%22%5D&copy=row' --format json > oversized-copy.json
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&node=%5B%22entries%22,%22entry_0001%22%5D&copy=row' -C corpus --json > oversized-copy.json
 ? 0
 ```
 
@@ -760,7 +760,7 @@ $ jq -c '{status,copy_text}' oversized-copy.json
 ```
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2&values_window=expanded' --format json > expanded-values.json
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2&values_window=expanded' -C corpus --json > expanded-values.json
 ? 0
 ```
 
@@ -773,7 +773,7 @@ $ jq -c '{status,preview:(.preview // false),can_load_more:(.can_load_more // fa
 ## Test: YAML timestamps are display strings with exact frontmatter source and standalone copy
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&path=timestamps.md&node=%5B%22when%22%5D&presentation=values&source=1&tree=1&copy=row'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&frontmatter=1&path=timestamps.md&node=%5B%22when%22%5D&presentation=values&source=1&tree=1&copy=row' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&frontmatter=1&path=timestamps.md&node=%5B%22when%22%5D&presentation=values&source=1&tree=1&copy=row
 status: 200
 {
@@ -812,7 +812,7 @@ status: 200
 ```
 
 ```console
-$ metab corpus --api '/api/plugin/structured/parsed?projection=nodes&path=timestamps.yaml&node=%5B%22day%22%5D&presentation=values&tree=1&copy=row'
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=timestamps.yaml&node=%5B%22day%22%5D&presentation=values&tree=1&copy=row' -C corpus
 api: /api/plugin/structured/parsed?projection=nodes&path=timestamps.yaml&node=%5B%22day%22%5D&presentation=values&tree=1&copy=row
 status: 200
 {

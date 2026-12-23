@@ -33,7 +33,7 @@ does, so the block renders centered and nothing is removed.
 The footer comment is stripped without a report.
 
 ```console
-$ metab docs --api '/api/kpress/render?path=README.md' > README.txt
+$ metab api '/api/kpress/render?path=README.md' -C docs > README.txt
 ? 0
 ```
 
@@ -56,7 +56,7 @@ $ grep '^  "html":' README.txt | grep -oE '<(p|h1) [^>]*align=\\"center\\"'
 KPress strips the comment without reporting it: a comment is not content.
 
 ```console
-$ metab docs --api '/api/kpress/render?path=guide.md' > guide.txt
+$ metab api '/api/kpress/render?path=guide.md' -C docs > guide.txt
 ? 0
 ```
 
@@ -73,7 +73,7 @@ The script and the `javascript:` link are gone from the HTML, and each removal i
 in `sanitizer_diagnostics`.
 
 ```console
-$ metab docs --api '/api/kpress/render?path=unsafe.md' > unsafe.txt
+$ metab api '/api/kpress/render?path=unsafe.md' -C docs > unsafe.txt
 ? 0
 ```
 
@@ -100,7 +100,7 @@ A link to a heading that does not exist stays in `diagnostics`, and the script b
 stays out.
 
 ```console
-$ metab docs --api '/api/kpress/render?path=broken.md' > broken.txt
+$ metab api '/api/kpress/render?path=broken.md' -C docs > broken.txt
 ? 0
 ```
 

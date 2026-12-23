@@ -142,7 +142,7 @@ def run_remote(
     # before the list ignores the variable.
     inner_cmd = (
         'export PATH="$HOME/.local/bin:$PATH" METABROWSER_RECORD_RECENT=0 && '
-        f"metab {shlex.quote(path)}"
+        f"metab serve {shlex.quote(path)}"
         f" --port {remote_port} --host 127.0.0.1 --no-open"
     )
     # Wrap so the remote server dies when the SSH channel closes; this

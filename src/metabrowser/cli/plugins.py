@@ -504,7 +504,7 @@ def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = Fal
     # prints the other checks after the provider sections.
     setup = checks[2:]
     if problems:
-        typer.echo(f"metab --doctor: {len(problems)} problem(s):", err=True)
+        typer.echo(f"metab doctor: {len(problems)} problem(s):", err=True)
         for problem in problems:
             typer.echo(f"  • {problem}", err=True)
         _echo_requirements(requirements, err=True)
@@ -514,7 +514,7 @@ def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = Fal
     # A run with a problem writes nothing to stdout, so the preference's line is part of
     # the answer of a clean one.
     typer.echo(open_in.line)
-    typer.echo(f"metab --doctor: {len(result.plugins)} plugin(s) OK")
+    typer.echo(f"metab doctor: {len(result.plugins)} plugin(s) OK")
     _echo_requirements(requirements, err=False)
     _echo_sections(providers, setup, err=False)
 

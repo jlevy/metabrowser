@@ -117,7 +117,15 @@ def test_the_agents_views_in_chrome(tmp_path: Path, chrome_profile: Path) -> Non
     log = tmp_path / "server.log"
     with log.open("w", encoding="utf-8") as output:
         server = subprocess.Popen(
-            [str(_METAB), str(root), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            [
+                str(_METAB),
+                "serve",
+                str(root),
+                "--no-open",
+                "--port",
+                str(_free_port()),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,

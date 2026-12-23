@@ -38,7 +38,7 @@ Every folder that remains reports the bytes and the count of its own matches —
 is 7 bytes here, not the size of the directory.
 
 ```console
-$ metab filterroot --walk --type .md
+$ metab walk filterroot --type .md
 walk: filterroot
 status: done
 filter: types=.md
@@ -60,7 +60,7 @@ entries:
 those has to take the folder with it.
 
 ```console
-$ metab filterroot --walk --type .md --no-ignored
+$ metab walk filterroot --type .md --no-ignored
 walk: filterroot
 status: done
 filter: types=.md ignored=excluded
@@ -77,7 +77,7 @@ entries:
 ## Test: a size floor keeps only the folders holding something that large
 
 ```console
-$ metab filterroot --walk --min-size 18
+$ metab walk filterroot --min-size 18
 walk: filterroot
 status: done
 filter: size>=18
@@ -93,7 +93,7 @@ entries:
 ## Test: the summary detail level reports the totals without the entries
 
 ```console
-$ metab filterroot --walk --type .md --detail summary
+$ metab walk filterroot --type .md --detail summary
 walk: filterroot
 status: done
 filter: types=.md
@@ -104,12 +104,10 @@ matched: files=3 size=35
 ## Test: filtering is a property of the tree, not of the walker’s record stream
 
 ```console
-$ metab filterroot --walk --format json --stream --type .md 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ Invalid value for --type/--age/--min-size/--no-ignored: requires             │
-│ --all-at-once; the streaming surface is unfiltered                           │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk filterroot --format json --stream --type .md 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: Invalid value for --type/--age/--min-size/--no-ignored: requires --all-at-once; the streaming surface is unfiltered
 ? 2
 ```

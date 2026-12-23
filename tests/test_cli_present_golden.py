@@ -342,7 +342,7 @@ def _doctor_open_in(result: Invocation, *, json_output: bool) -> Invocation:
     stdout = "".join(
         f"{line}\n"
         for line in result.stdout.splitlines()
-        if line.startswith("metab --doctor: open_in")
+        if line.startswith("metab doctor: open_in")
     )
     stderr = "".join(f"{line}\n" for line in result.stderr.splitlines() if "open_in" in line)
     return Invocation(result.exit_code, stdout, stderr)
@@ -364,59 +364,59 @@ def test_golden_present_hands_targets_to_the_app(
 ) -> None:
     sandbox = _Sandbox(tmp_path, monkeypatch)
     blocks: list[str] = []
-    as_json = ["--format", "json"]
+    as_json = ["--json"]
     app_only = ["--open-in", "app"]
 
     # A current app: every kind of target goes, as `open -b` with the folder, the root
     # and then the file, or the canonical github.com URL.
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes/README.md", "--present"]))
-    blocks.append(sandbox.run(["notes", "--path", "docs/guide.md", "--present", *as_json]))
-    blocks.append(sandbox.run(["https://github.com/octo/demo/pull/7/files", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes/README.md"]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs/guide.md", *as_json]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo/pull/7/files", *as_json]))
     blocks.append(
         sandbox.run(
             [
+                "open",
                 "https://raw.githubusercontent.com/Octo/Demo/main/docs/guide.md",
-                "--present",
                 *as_json,
             ]
         )
     )
-    blocks.append(sandbox.run(["git@github.com:octo/demo.git", "--present"]))
+    blocks.append(sandbox.run(["open", "git@github.com:octo/demo.git"]))
 
     # A folder inside the root is not sent: the app opens every folder as its own window.
     # Under `auto` it opens in a browser instead, on a server started for it.
-    blocks.append(sandbox.run(["notes", "--path", "docs", "--present", *app_only, *as_json]))
-    blocks.append(sandbox.run(["notes", "--path", "docs", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs", *app_only, *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs", *as_json]))
 
     # A development build where `make macos-app` leaves it is not installed, and is sent
     # nothing unless a developer says so with METABROWSER_ALLOW_UNINSTALLED_APP=1.
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.build}
-    blocks.append(sandbox.run(["notes", "--present", *app_only, *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", *app_only]))
+    blocks.append(sandbox.run(["open", "notes", *app_only, *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *app_only]))
     blocks.append(
-        sandbox.run(["notes", "--present", *app_only], env={present.ANY_APP_LOCATION_ENV: "1"})
+        sandbox.run(["open", "notes", *app_only], env={present.ANY_APP_LOCATION_ENV: "1"})
     )
 
     # An older build without the marker, installed, would drop a URL, and is sent nothing.
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.older}
     blocks.append(
         sandbox.run(
-            ["https://github.com/octo/demo", "--present", *app_only, *as_json],
+            ["open", "https://github.com/octo/demo", *app_only, *as_json],
             home=sandbox.older_home,
         )
     )
-    blocks.append(sandbox.run(["notes", "--present", *app_only], home=sandbox.older_home))
+    blocks.append(sandbox.run(["open", "notes", *app_only], home=sandbox.older_home))
 
     # The release build wins over the development build when both are registered.
     sandbox.apps = {RELEASE_BUNDLE_ID: sandbox.current, DEV_BUNDLE_ID: sandbox.build}
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
 
     # A stray registration of the release identifier, where it was built, does not hide
     # an installed development build: each identifier's bundle is checked in turn.
     sandbox.apps = {RELEASE_BUNDLE_ID: sandbox.build, DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
 
     # The flag, then the environment, names the one app to look for, which must still be
     # the installed Metabrowser app: an override naming Terminal is not handed a file it
@@ -426,80 +426,78 @@ def test_golden_present_hands_targets_to_the_app(
         DEV_BUNDLE_ID: sandbox.build,
         TERMINAL_BUNDLE_ID: sandbox.terminal,
     }
-    blocks.append(sandbox.run(["notes", "--present", "--app-bundle-id", OTHER_BUNDLE_ID, *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--app-bundle-id", OTHER_BUNDLE_ID, *as_json]))
     blocks.append(
         sandbox.run(
-            ["https://github.com/octo/demo", "--present", *as_json],
+            ["open", "https://github.com/octo/demo", *as_json],
             env={present.BUNDLE_ID_ENV: OTHER_BUNDLE_ID},
         )
     )
     blocks.append(
         sandbox.run(
-            ["notes/run-me.command", "--present", *app_only, *as_json],
+            ["open", "notes/run-me.command", *app_only, *as_json],
             env={present.BUNDLE_ID_ENV: TERMINAL_BUNDLE_ID},
         )
     )
     sandbox.apps = {TERMINAL_BUNDLE_ID: sandbox.copy_home / "Applications" / "Metabrowser.app"}
     blocks.append(
         sandbox.run(
-            ["notes/run-me.command", "--present", "--app-bundle-id", TERMINAL_BUNDLE_ID, *app_only],
+            ["open", "notes/run-me.command", "--app-bundle-id", TERMINAL_BUNDLE_ID, *app_only],
             home=sandbox.copy_home,
         )
     )
 
     # No app: under `app` nothing is sent, and the reason names both variants looked for.
     sandbox.apps = {}
-    blocks.append(sandbox.run(["notes", "--present", *app_only, *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", *app_only]))
+    blocks.append(sandbox.run(["open", "notes", *app_only, *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *app_only]))
 
     # Blocked, with its own status: LaunchServices cannot be asked, as under a sandbox
     # that denies its database, or `open` fails. Under `auto` too: a sandbox that keeps
     # `metab` from LaunchServices would keep a browser it started from the screen.
     sandbox.unreachable = True
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
     sandbox.unreachable = False
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["notes", "--present", *as_json], env={"OPEN_STAND_IN_FAIL": "1"}))
+    blocks.append(sandbox.run(["open", "notes", *as_json], env={"OPEN_STAND_IN_FAIL": "1"}))
 
     # A target that cannot be presented looks up nothing and starts nothing.
-    blocks.append(sandbox.run(["missing", "--present", *as_json]))
-    blocks.append(sandbox.run(["https://github.com/octo/demo/issues/5", "--present"]))
+    blocks.append(sandbox.run(["open", "missing", *as_json]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo/issues/5"]))
 
     # A dry run decides where the target would go and says why, sending nothing and
     # starting nothing; its status says only whether ROOT resolved.
-    blocks.append(sandbox.run(["notes", "--present", "--dry-run", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", "--dry-run"]))
-    blocks.append(
-        sandbox.run(["notes", "--present", "--dry-run", "--open-in", "browser", *as_json])
-    )
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run"]))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", "--open-in", "browser", *as_json]))
     sandbox.apps = {}
-    blocks.append(sandbox.run(["notes", "--present", "--dry-run", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", "--dry-run", *app_only, *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", *app_only, *as_json]))
     sandbox.unreachable = True
-    blocks.append(sandbox.run(["notes", "--present", "--dry-run", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", *as_json]))
     sandbox.unreachable = False
     blocks.append(
-        sandbox.run(["notes", "--present", "--dry-run", *as_json], env={OPEN_IN_ENV: "sometimes"})
+        sandbox.run(["open", "notes", "--dry-run", *as_json], env={OPEN_IN_ENV: "sometimes"})
     )
-    blocks.append(sandbox.run(["missing", "--present", "--dry-run", *as_json]))
+    blocks.append(sandbox.run(["open", "missing", "--dry-run", *as_json]))
 
-    # The agent skill's two recipes, as `skills/metabrowser/SKILL.md` writes them, with
-    # `--present` first so that a sandbox rule for that prefix matches them, once for
+    # The agent skill's recipes, as `docs/agent-presenting-targets.md` writes them, with
+    # `open` first so that a sandbox rule for that prefix matches them, once for
     # each status the skill tells apart; `tests/test_skill_commands.py` holds the skill
     # to these commands and to the fields their reports carry.
-    skill = ["--present", "notes", *as_json]
+    skill = ["open", "notes", *as_json]
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
     blocks.append(sandbox.run(skill))
-    blocks.append(sandbox.run(["--present", "notes", "--path", "docs/guide.md", *as_json]))
-    blocks.append(sandbox.run(["--present", "missing", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs/guide.md", *as_json]))
+    blocks.append(sandbox.run(["open", "missing", *as_json]))
     blocks.append(sandbox.run(skill, env={"OPEN_STAND_IN_FAIL": "1"}))
     sandbox.unreachable = True
     blocks.append(sandbox.run(skill))
     sandbox.unreachable = False
     sandbox.apps = {}
     blocks.append(sandbox.run(skill))
-    blocks.append(sandbox.run(["--present", "notes", "--open-in", "app", *as_json]))
-    blocks.append(sandbox.run(["--present", "notes", "--open-in", "browser", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
     sandbox.server_mode = "slow"
     blocks.append(sandbox.run(skill))
     sandbox.server_mode = "fail"
@@ -508,8 +506,8 @@ def test_golden_present_hands_targets_to_the_app(
 
     # Off macOS there is no LaunchServices to ask: `auto` serves for a browser.
     sandbox.platform = False
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", *app_only, *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *app_only, *as_json]))
     blocks.append(sandbox.run(skill))
 
     rendered = "".join(blocks)
@@ -521,29 +519,29 @@ def test_golden_present_hands_targets_to_the_app(
 def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sandbox = _Sandbox(tmp_path, monkeypatch)
     blocks: list[str] = []
-    as_json = ["--format", "json"]
+    as_json = ["--json"]
     sandbox.apps = {}
 
-    # Under `auto`, the default, a target no app takes opens in a browser: `--present`
-    # starts `metab ROOT` detached, with its --path, and reports its address, process,
+    # Under `auto`, the default, a target no app takes opens in a browser: `open`
+    # starts `metab serve ROOT` detached, with its --path, and reports its address, process,
     # and log; the server opens the page in a browser once it answers. A development
     # build that is not installed is passed over as well.
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes", "--path", "docs/guide.md", "--present"]))
-    blocks.append(sandbox.run(["https://github.com/octo/demo/pull/7", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs/guide.md"]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo/pull/7", *as_json]))
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.build}
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
 
     # A server that exits before it says where it serves fails the command, naming its
     # last line and its log; one that has not said by the deadline, as a first clone
     # may not, is still starting, and opens the page once it answers.
     sandbox.apps = {}
     sandbox.server_mode = "fail"
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present"]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes"]))
     sandbox.server_mode = "slow"
-    blocks.append(sandbox.run(["https://github.com/octo/demo", "--present", *as_json]))
-    blocks.append(sandbox.run(["https://github.com/octo/demo", "--present"]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo", *as_json]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo"]))
     sandbox.server_mode = ""
 
     # Two servers started together can find the same port free and both say they serve
@@ -560,7 +558,7 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
         assert taken is not None
         blocks.append(
             sandbox.run(
-                ["notes", "--present", "--open-in", "browser", *as_json],
+                ["open", "notes", "--open-in", "browser", *as_json],
                 env={"SERVER_STAND_IN_TAKEN_URL": taken},
             )
         )
@@ -571,17 +569,15 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
     # `browser` looks for no app, from the flag, the environment, or config.yml, in that
     # order; `--app-bundle-id` names an app it would never look for.
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "browser", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", *as_json], env={OPEN_IN_ENV: "browser"}))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "browser"}))
     sandbox.configure("  open_in: browser")
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", *as_json], env={OPEN_IN_ENV: "auto"}))
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "app", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "auto"}))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
     sandbox.configure(None)
     blocks.append(
-        sandbox.run(
-            ["notes", "--present", "--open-in", "browser", "--app-bundle-id", OTHER_BUNDLE_ID]
-        )
+        sandbox.run(["open", "notes", "--open-in", "browser", "--app-bundle-id", OTHER_BUNDLE_ID])
     )
 
     # `present_browser: false` in config.yml starts no server, whatever open_in says and
@@ -590,47 +586,45 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
     # A config.yml that cannot be read then starts no server either.
     sandbox.apps = {}
     sandbox.configure("  present_browser: false")
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "browser"]))
-    blocks.append(sandbox.run(["notes", "--present", *as_json], env={OPEN_IN_ENV: "browser"}))
-    blocks.append(
-        sandbox.run(["notes", "--present", "--dry-run", "--open-in", "browser", *as_json])
-    )
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser"]))
+    blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "browser"}))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", "--open-in", "browser", *as_json]))
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
     sandbox.configure("  present_browser: maybe")
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "browser", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "app", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
     sandbox.configure(None)
 
     # A preference that is not a choice is refused where it was read, before anything
     # is looked up or started; the flag and the environment still choose while
     # config.yml is broken.
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "sometimes"]))
-    blocks.append(sandbox.run(["notes", "--present", *as_json], env={OPEN_IN_ENV: "sometimes"}))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "sometimes"]))
+    blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "sometimes"}))
     sandbox.configure("  open_in: sometimes")
-    blocks.append(sandbox.run(["notes", "--present", *as_json]))
-    blocks.append(sandbox.run(["notes", "--present", "--open-in", "app", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
     sandbox.configure(None)
 
-    # `--doctor` reports the preference, where it was read, and what looking for the app
+    # `doctor` reports the preference, where it was read, and what looking for the app
     # found, sending nothing; a preference it cannot read, or `app` with no app to take a
     # target, is a problem.
     sandbox.platform = True
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["--doctor"], doctor=True))
-    blocks.append(sandbox.run(["--doctor", "--json"], doctor=True))
-    blocks.append(sandbox.run(["--doctor"], env={OPEN_IN_ENV: "browser"}, doctor=True))
+    blocks.append(sandbox.run(["doctor"], doctor=True))
+    blocks.append(sandbox.run(["doctor", "--json"], doctor=True))
+    blocks.append(sandbox.run(["doctor"], env={OPEN_IN_ENV: "browser"}, doctor=True))
     sandbox.apps = {}
-    blocks.append(sandbox.run(["--doctor", "--json"], doctor=True))
+    blocks.append(sandbox.run(["doctor", "--json"], doctor=True))
     sandbox.configure("  open_in: app")
-    blocks.append(sandbox.run(["--doctor"], doctor=True))
-    blocks.append(sandbox.run(["--doctor", "--json"], doctor=True))
+    blocks.append(sandbox.run(["doctor"], doctor=True))
+    blocks.append(sandbox.run(["doctor", "--json"], doctor=True))
     sandbox.configure("  present_browser: false")
-    blocks.append(sandbox.run(["--doctor"], env={OPEN_IN_ENV: "browser"}, doctor=True))
-    blocks.append(sandbox.run(["--doctor", "--json"], doctor=True))
+    blocks.append(sandbox.run(["doctor"], env={OPEN_IN_ENV: "browser"}, doctor=True))
+    blocks.append(sandbox.run(["doctor", "--json"], doctor=True))
     sandbox.configure(None)
-    blocks.append(sandbox.run(["--doctor", "--json"], env={OPEN_IN_ENV: "sometimes"}, doctor=True))
+    blocks.append(sandbox.run(["doctor", "--json"], env={OPEN_IN_ENV: "sometimes"}, doctor=True))
 
     rendered = "".join(blocks)
     assert str(tmp_path) not in rendered

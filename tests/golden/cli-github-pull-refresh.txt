@@ -1,5 +1,5 @@
 ## <RECORD n> is the record of pull request n, equal to the last one printed in full above; a record that differs is printed in full. <STATUS n>, <READINESS head>, and <CHECKS n> are its status, verdict, and checks, the same way.
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -308,7 +308,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -328,7 +328,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7 --api /api/plugin/github/pull-refresh --data reader.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo/pull/7 --data reader.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -437,7 +437,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7/commits/f7c5a99 --show src/app.txt
+# metab show src/app.txt -C https://github.com/octo/demo/pull/7/commits/f7c5a99
 exit: 0
 --- stdout ---
 show: src/app.txt
@@ -452,7 +452,7 @@ pin: f7c5a9918657080d6aeb455902615b6e17df760a (commit)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
 ## GitHub refuses the status query alone: the record is read and published as ever, the status an earlier read kept is still answered, and status_unavailable says why. The Checks tab's model line prints the verdict and each requirement.
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -472,7 +472,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo/pull/7 --show /pull/7/checks
+# metab show /pull/7/checks -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 show: /pull/7/checks
@@ -486,7 +486,7 @@ selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -539,7 +539,7 @@ selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -556,7 +556,7 @@ gh api user
 gh auth status
 gh api repos/octo/demo/pulls/7 (If-None-Match)
 ## A repository URL, and a pull request no URL named: asked for by a request that is not a reader's, nothing starts; asked for by a reader's, it is fetched.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=10'
+# metab api '/api/plugin/github/pull?number=10' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=10
@@ -594,7 +594,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data automatic.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data automatic.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -636,7 +636,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data reader.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data reader.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -846,7 +846,7 @@ gh api repos/octo/demo/pulls/10/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data automatic.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data automatic.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -902,7 +902,7 @@ status: 200
 --- gh ---
 gh api repos/octo/demo/issues/10
 ## held.json names that record_revision as the record the asker holds: the answer says record_held in place of the record.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data held.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data held.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -957,7 +957,7 @@ status: 200
 --- stderr ---
 --- gh ---
 gh api repos/octo/demo/issues/10
-# metab https://github.com/octo/demo --api /api/source/status
+# metab api /api/source/status -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -993,7 +993,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo/pull/8 --no-serve
+# metab fetch https://github.com/octo/demo/pull/8
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1013,7 +1013,7 @@ gh api repos/octo/demo/pulls/8/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/8/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=8 cursor=start
-# metab https://github.com/octo/demo/pull/9 --no-serve
+# metab fetch https://github.com/octo/demo/pull/9
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1033,7 +1033,7 @@ gh api repos/octo/demo/pulls/9/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/9/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=9 cursor=start
-# metab https://github.com/octo/demo/pull/8 --api '/api/plugin/github/pull?number=8'
+# metab api '/api/plugin/github/pull?number=8' -C https://github.com/octo/demo/pull/8
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=8
@@ -1212,7 +1212,7 @@ selection: pull-request
 pin: 8ae27617c9c475851b67ee69433d008836d112ba (pull request 8 head)
 pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1228,7 +1228,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 gh api user
 gh api repos/octo/demo/pulls/11
 gh auth status
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1241,7 +1241,7 @@ Error: pull request 11 of https://github.com/octo/demo: GitHub CLI is not signed
 --- gh ---
 gh api user
 gh auth status
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1254,7 +1254,7 @@ Error: pull request 11 of https://github.com/octo/demo: This GitHub CLI cannot r
 --- gh ---
 gh api user
 gh auth status
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1269,7 +1269,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1284,7 +1284,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1299,7 +1299,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --no-serve
+# metab fetch https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1315,7 +1315,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 gh api user
 gh auth status
 gh api repos/octo/demo/pulls/11
-# metab https://github.com/octo/demo/pull/11 --api '/api/plugin/github/pull?number=11'
+# metab api '/api/plugin/github/pull?number=11' -C https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=11
@@ -1364,7 +1364,7 @@ pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: G
 gh api user
 gh api repos/octo/demo/pulls/11
 ## Git's fetch of refs/pull/7/head is answered here with the text Git printed for a repository GitHub does not show.
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1383,7 +1383,7 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1402,7 +1402,7 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -1427,13 +1427,13 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo/pull/11 --api '/api/plugin/github/pull?number=11'
+# metab api '/api/plugin/github/pull?number=11' -C https://github.com/octo/demo/pull/11
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: pull request 11 of https://github.com/octo/demo: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing)
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -1486,7 +1486,7 @@ selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab root --api /api/cache/source/github-com-octo-demo-9vhngza0oa1
+# metab api /api/cache/source/github-com-octo-demo-9vhngza0oa1 -C root
 exit: 0
 --- stdout ---
 api: /api/cache/source/github-com-octo-demo-9vhngza0oa1

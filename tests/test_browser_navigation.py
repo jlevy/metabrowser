@@ -5,14 +5,15 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
+from click.testing import CliRunner
 from starlette.testclient import TestClient
-from typer.testing import CliRunner
 
 from metabrowser import server
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.view_routes import (
     decode_safe_view_path,
     format_commit_href,
@@ -25,6 +26,7 @@ from tests.required_tools import require_node
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ROUTE_SHIM = Path(__file__).resolve().parent / "dom" / "navigation-route-behavior.js"
 runner = CliRunner()
+_cli: Any = create_cli()
 
 
 def test_navigation_target_url_codec() -> None:
@@ -266,8 +268,8 @@ def test_serve_cli_emits_segment_encoded_direct_view_url(tmp_path: Path) -> None
         ),
     ):
         result = runner.invoke(
-            _app,
-            [str(tmp_path), "--path", "docs/雪 #1%.md", "--no-open"],
+            _cli,
+            ["serve", str(tmp_path), "--path", "docs/雪 #1%.md", "--no-open"],
         )
 
     assert result.exit_code == 0, result.exception
@@ -302,7 +304,7 @@ def test_serve_cli_emits_the_canonical_root_url_without_a_selected_path(
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, [str(tmp_path), "--no-open"])
+        result = runner.invoke(_cli, ["serve", str(tmp_path), "--no-open"])
 
     assert result.exit_code == 0, result.exception
     # The URL is read as a token rather than by what follows it: a checkout

@@ -27,7 +27,7 @@ checkout to the next and the transcripts elide it.
 ## Test: a delimited file is its own single table
 
 ```console
-$ metab tableroot --show people.csv
+$ metab show people.csv -C tableroot
 show: people.csv
 route: /view/people.csv
 object: file people.csv
@@ -38,7 +38,7 @@ model: text envelope; size=228 content_bytes=228 content_truncated=False
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/tables?path=people.csv'
+$ metab api '/api/plugin/table/tables?path=people.csv' -C tableroot
 api: /api/plugin/table/tables?path=people.csv
 status: 200
 {
@@ -67,7 +67,7 @@ Rows longer than the header add one `extra` field, a list, which neither sorts n
 filters. No field is a key, so rows are named by position.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/schema?path=people.csv' > schema.txt
+$ metab api '/api/plugin/table/schema?path=people.csv' -C tableroot > schema.txt
 ? 0
 ```
 
@@ -125,7 +125,7 @@ A source fills in what it knows and leaves the rest null; a delimited file decla
 types, keys, or references, so those are null or empty.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/schema?path=cities.tsv'
+$ metab api '/api/plugin/table/schema?path=cities.tsv' -C tableroot
 api: /api/plugin/table/schema?path=cities.tsv
 status: 200
 {
@@ -192,7 +192,7 @@ The next page continues from `next_after`, a cursor naming a position and the so
 and order it was made for, and `limit` is the number of rows the page allowed.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&cols=name&cols=score&cols=note&cols=extra&limit=4'
+$ metab api '/api/plugin/table/rows?path=people.csv&cols=name&cols=score&cols=note&cols=extra&limit=4' -C tableroot
 api: /api/plugin/table/rows?path=people.csv&cols=name&cols=score&cols=note&cols=extra&limit=4
 status: 200
 {
@@ -258,7 +258,7 @@ status: 200
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&cols=name&cols=extra&after=c.W251bGwsImFzYyIsNF0' > page.txt
+$ metab api '/api/plugin/table/rows?path=people.csv&cols=name&cols=extra&after=c.W251bGwsImFzYyIsNF0' -C tableroot > page.txt
 ? 0
 ```
 
@@ -288,7 +288,7 @@ A filter compares typed values (`f.<field>=<op>:<value>`), and a search reads te
 fields only and names them.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&sort=score&cols=name&cols=score' > sorted.txt
+$ metab api '/api/plugin/table/rows?path=people.csv&sort=score&cols=name&cols=score' -C tableroot > sorted.txt
 ? 0
 ```
 
@@ -313,7 +313,7 @@ $ grep -E '"(key|name|score)":' sorted.txt
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&sort=score&order=desc&cols=name&limit=2' > descending.txt
+$ metab api '/api/plugin/table/rows?path=people.csv&sort=score&order=desc&cols=name&limit=2' -C tableroot > descending.txt
 ? 0
 ```
 
@@ -326,7 +326,7 @@ $ grep -E '"(key|next_after)"' descending.txt
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&f.active=eq:true&f.score=lt:3&cols=name' > filtered.txt
+$ metab api '/api/plugin/table/rows?path=people.csv&f.active=eq:true&f.score=lt:3&cols=name' -C tableroot > filtered.txt
 ? 0
 ```
 
@@ -338,7 +338,7 @@ $ grep -E '"(key|count)"' filtered.txt
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&q=COMMA&cols=name' > searched.txt
+$ metab api '/api/plugin/table/rows?path=people.csv&q=COMMA&cols=name' -C tableroot > searched.txt
 ? 0
 ```
 
@@ -362,7 +362,7 @@ A record named by position says so, and with the generation it was read under, w
 the content has changed since, so the row there may be another.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/record?path=people.csv&key=@4&generation=stale'
+$ metab api '/api/plugin/table/record?path=people.csv&key=@4&generation=stale' -C tableroot
 api: /api/plugin/table/record?path=people.csv&key=@4&generation=stale
 status: 200
 {
@@ -386,7 +386,7 @@ status: 200
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/card?path=cities.tsv&key=@2'
+$ metab api '/api/plugin/table/card?path=cities.tsv&key=@2' -C tableroot
 api: /api/plugin/table/card?path=cities.tsv&key=@2
 status: 200
 {
@@ -406,7 +406,7 @@ status: 200
 ## Test: refusals name their cause
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&sort=extra'
+$ metab api '/api/plugin/table/rows?path=people.csv&sort=extra' -C tableroot
 api: /api/plugin/table/rows?path=people.csv&sort=extra
 status: 400
 {
@@ -422,7 +422,7 @@ Error: /api/plugin/table/rows?path=people.csv&sort=extra returned HTTP 400
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&f.score=gt:high'
+$ metab api '/api/plugin/table/rows?path=people.csv&f.score=gt:high' -C tableroot
 api: /api/plugin/table/rows?path=people.csv&f.score=gt:high
 status: 400
 {
@@ -437,7 +437,7 @@ Error: /api/plugin/table/rows?path=people.csv&f.score=gt:high returned HTTP 400
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/record?path=people.csv&key=@9'
+$ metab api '/api/plugin/table/record?path=people.csv&key=@9' -C tableroot
 api: /api/plugin/table/record?path=people.csv&key=@9
 status: 404
 {
@@ -455,7 +455,7 @@ A cursor made for one sort is refused under another, by name, rather than read a
 position it does not name.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&sort=score&after=c.W251bGwsImFzYyIsNF0'
+$ metab api '/api/plugin/table/rows?path=people.csv&sort=score&after=c.W251bGwsImFzYyIsNF0' -C tableroot
 api: /api/plugin/table/rows?path=people.csv&sort=score&after=c.W251bGwsImFzYyIsNF0
 status: 400
 {
@@ -473,7 +473,7 @@ A cursor past the token bound names the rows already served under one generation
 under another it continues nowhere: the page has no rows and says why.
 
 ```console
-$ metab tableroot --api '/api/plugin/table/rows?path=people.csv&sort=score&after=@2.0000' > expired.txt
+$ metab api '/api/plugin/table/rows?path=people.csv&sort=score&after=@2.0000' -C tableroot > expired.txt
 ? 0
 ```
 
@@ -488,7 +488,7 @@ $ grep -E '"(rows|next_after|complete|reason|count)"' expired.txt
 ```
 
 ```console
-$ metab tableroot --api '/api/plugin/table/schema?path=notes.txt'
+$ metab api '/api/plugin/table/schema?path=notes.txt' -C tableroot
 api: /api/plugin/table/schema?path=notes.txt
 status: 404
 {

@@ -1,6 +1,6 @@
 ## The mirror is cached by this first command, and no pull request is: the listing
 ## says the catalog is absent, and no row has a pull request.
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=branch'
+# metab api '/api/source/refs?kind=branch' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=branch
@@ -60,7 +60,7 @@ cloned https://github.com/octo/demo in 0.0 s
 ## With the catalog cached, a branch lists the pull requests it heads: `wip`'s open
 ## draft first and then its earlier closed one, `topic`'s merged one. The fork's
 ## `wip` is another branch, and `elsewhere` is no branch of the mirror.
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=branch'
+# metab api '/api/source/refs?kind=branch' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=branch
@@ -138,7 +138,7 @@ status: 200
 --- stderr ---
 ## The filter finds a branch by a pull request's number, the start of it after `#`,
 ## and lists the pull request that matched first.
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=%2328'
+# metab api '/api/source/refs?kind=branch&q=%2328' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=branch&q=%2328
@@ -198,7 +198,7 @@ status: 200
 }
 --- stderr ---
 ## Or by every word of a title, in any case, whatever the branch is named.
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=START+topic'
+# metab api '/api/source/refs?kind=branch&q=START+topic' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=branch&q=START+topic
@@ -253,7 +253,7 @@ status: 200
 }
 --- stderr ---
 ## A fork's pull request, and one whose branch the mirror lacks, find nothing.
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=fork'
+# metab api '/api/source/refs?kind=branch&q=fork' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=branch&q=fork
@@ -290,7 +290,7 @@ status: 200
 }
 --- stderr ---
 ## A list of tags has no pull requests.
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=tag'
+# metab api '/api/source/refs?kind=tag' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=tag

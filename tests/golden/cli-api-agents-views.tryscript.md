@@ -33,7 +33,7 @@ folder’s.
 ## Test: the session list as it opens
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation' -C root
 api: /api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation
 status: 200
 {
@@ -473,7 +473,7 @@ view asks for its thread by the file’s own path, and the events come from the 
 history store.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&path=.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&path=.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&path=.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 status: 200
 {
@@ -570,7 +570,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/records?sync=1&now=1800000000&limit=4&path=.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/records?sync=1&now=1800000000&limit=4&path=.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst' -C root
 api: /api/plugin/agents/records?sync=1&now=1800000000&limit=4&path=.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 status: 200
 {
@@ -655,7 +655,7 @@ view falls back to the Log it always had.
 The route says why, in a typed refusal.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --api '/api/plugin/agents/session?sync=1&now=1800000000&path=loose/export.jsonl'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&path=loose/export.jsonl' -C root
 api: /api/plugin/agents/session?sync=1&now=1800000000&path=loose/export.jsonl
 status: 404
 {
@@ -674,7 +674,7 @@ views, and Agents is then its default.
 A folder inside a home that is not itself one has neither.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --show .
+$ METABROWSER_CACHE_DIR=$PWD/cache metab show . -C root
 show: .
 route: /view/
 object: folder
@@ -685,7 +685,7 @@ model: folder envelope; readme_path=
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --show .claude/projects
+$ METABROWSER_CACHE_DIR=$PWD/cache metab show .claude/projects -C root
 show: .claude/projects
 route: /view/.claude/projects
 object: folder .claude/projects
@@ -701,7 +701,7 @@ Metabrowser reads no zstd, so the file’s kind is claimed by its path, and it o
 its Session view.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab root --show .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
+$ METABROWSER_CACHE_DIR=$PWD/cache metab show .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst -C root
 show: .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 route: /view/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 object: file .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
