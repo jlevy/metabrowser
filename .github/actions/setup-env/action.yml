@@ -1,0 +1,65 @@
+name: Set up Metabrowser CI environment
+description: >-
+  Installs checksum-pinned uv, Node, and Python with optional dependency caching.
+  Set cache-mode to "none" in release artifact jobs for clean, cache-free builds.
+
+inputs:
+  python-version:
+    description: Python interpreter version to install through uv.
+    required: false
+    default: "3.13"
+  include-uv:
+    description: Whether to install uv and the selected Python interpreter.
+    required: false
+    default: "true"
+  include-node:
+    description: Whether to install the pinned Node toolchain.
+    required: false
+    default: "true"
+  cache-mode:
+    description: >-
+      Cache policy: "auto" restores and saves workflow caches; "none" disables
+      dependency caches completely for release artifact builds.
+    required: false
+    default: "auto"
+
+runs:
+  using: composite
+  steps:
+    # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
+    # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
+    # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
+    - name: Install uv
+      if: inputs.include-uv == 'true'
+      shell: bash
+      run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+
+    - name: Set up uv
+      if: inputs.include-uv == 'true'
+      uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+      with:
+        version: "0.11.26"
+        checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+        enable-cache: ${{ inputs.cache-mode != 'none' }}
+        python-version: ${{ inputs.python-version }}
+
+    # setup-node downloads a Node the runner image lacks and copies it into the tool cache
+    # file by file, and each has stalled for over a minute; it does neither when the
+    # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
+    # download fetched with retries (devtools/install_node.sh).
+    - name: Install Node
+      if: inputs.include-node == 'true'
+      shell: bash
+      run: bash devtools/install_node.sh 24.18.0
+
+    - name: Set up Node
+      if: inputs.include-node == 'true'
+      uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      with:
+        node-version: "24.18.0"
+        cache: ${{ inputs.cache-mode != 'none' && 'npm' || '' }}
+
+    - name: Set up Python
+      if: inputs.include-uv == 'true'
+      shell: bash
+      run: uv python install

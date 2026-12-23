@@ -247,22 +247,32 @@ def _check_macos_release_workflow(
                 )
 
 
+def _check_action_shas(label: str, text: str, errors: list[str]) -> None:
+    uses = re.findall(r"^\s*-?\s*uses:\s+([^\s#]+)", text, re.MULTILINE)
+    mutable: list[str] = []
+    for use in uses:
+        if use.startswith("./"):
+            continue
+        if use.startswith("docker://"):
+            if DOCKER_DIGEST.fullmatch(use) is None:
+                mutable.append(use)
+            continue
+        if "@" not in use or FULL_SHA.fullmatch(use.rsplit("@", 1)[1]) is None:
+            mutable.append(use)
+    if mutable:
+        errors.append(f"{label}: GitHub Actions must use full commit SHAs: {mutable}")
+
+
 def _check_workflows(root: Path, errors: list[str]) -> None:
+    actions_dir = root / ".github" / "actions"
+    if actions_dir.is_dir():
+        for action_path in sorted(actions_dir.glob("*/action.y*ml")):
+            label = action_path.relative_to(root).as_posix()
+            _check_action_shas(label, action_path.read_text(encoding="utf-8"), errors)
+
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         text = path.read_text(encoding="utf-8")
-        uses = re.findall(r"^\s*-?\s*uses:\s+([^\s#]+)", text, re.MULTILINE)
-        mutable: list[str] = []
-        for use in uses:
-            if use.startswith("./"):
-                continue
-            if use.startswith("docker://"):
-                if DOCKER_DIGEST.fullmatch(use) is None:
-                    mutable.append(use)
-                continue
-            if "@" not in use or FULL_SHA.fullmatch(use.rsplit("@", 1)[1]) is None:
-                mutable.append(use)
-        if mutable:
-            errors.append(f"{path.name}: GitHub Actions must use full commit SHAs: {mutable}")
+        _check_action_shas(path.name, text, errors)
 
         workflow_data = _obj_dict(yaml.safe_load(text))
         if workflow_data is not None:

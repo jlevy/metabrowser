@@ -319,12 +319,11 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 
 ## CI Workflows
 
-`ci.yml` and `nightly.yml` give every job `contents: read`, and two jobs one permission
-more, reviewed on November 17, 2026:
+`ci.yml` gives every job `contents: read` only, and `nightly.yml` and
+`macos-release.yml` grant narrow extra scopes only to the jobs listed below:
 
 | Workflow | Job | Permission | What it reads or writes |
 | --- | --- | --- | --- |
-| `ci.yml` | `plan` | `actions: read` | One page of `ci.yml`’s push runs on `main`, and the earlier attempt of a rerun, to learn whether `main` is red (`devtools/ci_plan.sh`) |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
 | `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
 
@@ -353,19 +352,19 @@ permissions are `contents: read`, the single job naming the `macos-release` envi
   No job may write issues, pull requests, or contents.
 - **Triggers.** `ci.yml` runs on a push to `main` and on `pull_request`, never on
   `pull_request_target` or `workflow_run`. A pull request’s run therefore gets a
-  read-only token, and its workflow and the `devtools/ci_plan.sh` and
-  `devtools/ci_verdict.sh` it runs come from the pull request’s own merge commit, so a
-  change to the gate is reviewed as a change.
+  read-only token, and its workflow and the `devtools/ci_gate.py` planner and verdict it
+  runs come from the pull request’s own merge commit, so a change to the gate is
+  reviewed as a change.
   `nightly.yml` runs on a schedule and by hand.
 - **Untrusted input.** A branch name or a pull request’s title or body reaches a step
   only through `env:`, quoted in the shell; no `run:` line or step input interpolates
-  the event. The `plan` job refuses a run id or head from the API that is not one, and
-  counts that answer as red, like a failed read.
+  the event.
 - **Nightly report.** The `time-limits` job installs its locked environment in a step
   without the token, so the step that holds the token runs only `ci-report`.
-- **Actions.** No new action: the jobs use the pinned checkout, uv, Node, and cache
-  actions already reviewed, and the runner image’s own `gh` and `jq`. Every checkout
-  sets `persist-credentials: false`.
+- **Actions.** Jobs share `.github/actions/setup-env` (a local composite action wrapping
+  the pinned uv and Node actions already reviewed, verified by `devtools/check_ci.py`
+  and `devtools/check_supply_chain.py`). Every checkout sets
+  `persist-credentials: false`.
 - **uv.** Before each setup-uv step, `devtools/install_uv.sh` fetches the same pinned uv
   release archive from GitHub Releases over HTTPS, refuses it unless its SHA-256 is the
   one that step pins, and puts it in the runner’s tool cache, so setup-uv neither

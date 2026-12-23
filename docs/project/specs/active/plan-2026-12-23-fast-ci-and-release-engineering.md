@@ -237,17 +237,17 @@ formats change.
 
 ### Phase 2: Unified Python CI Gate, Composite Action, and Fast Tier 1/2 `ci.yml`
 
-- [ ] Create `.github/actions/setup-env/action.yml` with PR read-only cache restore,
+- [x] Create `.github/actions/setup-env/action.yml` with PR read-only cache restore,
   `main`-only cache save, and `cache-mode: none` support for release jobs.
-- [ ] Build `devtools/ci_gate.py` (with full unit test suite `tests/test_ci_gate.py`)
+- [x] Build `devtools/ci_gate.py` (with full unit test suite `tests/test_ci_gate.py`)
   and refactor `devtools/pre_push.py` to import its shared classifier (including
   `pyproject.toml` wheel-doc awareness); delete `devtools/ci_plan.sh` and
   `devtools/ci_verdict.sh`.
-- [ ] Restructure `.github/workflows/ci.yml` per D1, D2, and D3 (path-aware PR classes,
+- [x] Restructure `.github/workflows/ci.yml` per D1, D2, and D3 (path-aware PR classes,
   dedicated `serial` job, conditional `admitted-git`, balanced shards, fast ~24-job
   `main` push path, `merge-tree` conflict check without `stack-integration`, fixed
   concurrency namespace, shallow checkouts where full history is unnecessary).
-- [ ] Update `devtools/check_ci.py`, `tests/test_check_ci.py`, `AGENTS.md`,
+- [x] Update `devtools/check_ci.py`, `tests/test_check_ci.py`, `AGENTS.md`,
   `docs/dev-e2e-testing.md`, and `docs/dev-workflow.md` to enforce and document the new
   contracts.
 

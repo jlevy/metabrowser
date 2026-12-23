@@ -16,6 +16,7 @@ from devtools import refresh_shard_weights, shard_weights
 from devtools.check_goldens import makefile_list, recipe
 from devtools.refresh_shard_weights import (
     CHROME_JOB,
+    GOLDENS_JOB,
     JOBS,
     SERIAL_JOB,
     UNIT_JOB,
@@ -211,7 +212,8 @@ def test_a_tests_seconds_are_its_phases_summed_within_the_durations_section() ->
 def test_each_kind_of_job_fills_only_the_tables_it_measures() -> None:
     samples = Samples()
     samples.add("chrome (3.13, 1/4)", _log("chrome (3.13, 1/4)", *CHROME_LINES))
-    samples.add("goldens and serial (3.14t, 2/2)", _log("goldens", *SERIAL_LINES))
+    samples.add("goldens (3.14t, 2/2)", _log("goldens (3.14t, 2/2)", *SERIAL_LINES))
+    samples.add("serial (3.14t)", _log("serial (3.14t)", *SERIAL_LINES))
     samples.add("unit (3.12, 1/2)", _log("unit (3.12, 1/2)", *UNIT_LINES))
     samples.add("lint", _log("lint", *UNIT_LINES, *CHROME_LINES, *SERIAL_LINES))
 
@@ -290,7 +292,8 @@ def _gh(conclusions: dict[str, str], logs: dict[str, str], event: str = "push"):
 
 JOB_LOGS = {
     "chrome (3.13, 1/4)": _log("chrome (3.13, 1/4)", *CHROME_LINES),
-    "goldens and serial (3.13, 1/2)": _log("goldens and serial (3.13, 1/2)", *SERIAL_LINES),
+    "goldens (3.13, 1/2)": _log("goldens (3.13, 1/2)", *SERIAL_LINES),
+    "serial (3.13)": _log("serial (3.13)", *SERIAL_LINES),
     "unit (3.13, 1/2)": _log("unit (3.13, 1/2)", *UNIT_LINES),
 }
 
@@ -352,7 +355,12 @@ def test_the_jobs_read_are_ci_ymls_sharded_jobs() -> None:
 
     assert {
         prefix: [key for key, name in names.items() if name.startswith(prefix)] for prefix in JOBS
-    } == {CHROME_JOB: ["chrome"], SERIAL_JOB: ["goldens"], UNIT_JOB: ["unit"]}
+    } == {
+        CHROME_JOB: ["chrome"],
+        GOLDENS_JOB: ["goldens"],
+        SERIAL_JOB: ["serial"],
+        UNIT_JOB: ["unit"],
+    }
 
 
 def test_the_tiers_print_the_times_a_refresh_reads() -> None:
