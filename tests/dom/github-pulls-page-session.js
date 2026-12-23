@@ -1856,7 +1856,7 @@ async function main() {
     });
   }
 
-  // Operational status (Details + Retry) mounts on `/pulls` from a real `newer_cache` envelope.
+  // Operational status (Details + Reset saved data) mounts on `/pulls` from a real `newer_cache` envelope.
   {
     const assert = require("node:assert/strict");
     const doc = createDom();
@@ -1871,14 +1871,41 @@ async function main() {
       ),
     );
     const newerCacheBody = { ...recordedPanel["failed newer_cache"].body, list: "open" };
-    const payload = JSON.stringify(newerCacheBody);
-    const mockFetch = async () => ({
-      ok: true,
-      status: 200,
+    const absentBody = { ...recordedPanel.absent.body, list: "open" };
+    const calls = [];
+    let clearStatus = 409;
+    const jsonReply = (status, body) => ({
+      ok: status >= 200 && status < 300,
+      status,
       headers: { get: () => null },
-      text: async () => payload,
-      json: async () => JSON.parse(payload),
+      text: async () => JSON.stringify(body),
+      json: async () => body,
     });
+    const mockFetch = async (url, init = {}) => {
+      calls.push({
+        url,
+        method: init.method ?? "GET",
+        headers: init.headers ?? {},
+        body: init.body,
+      });
+      if (url === "/api/plugin/github/cache-clear") {
+        if (clearStatus === 409) {
+          return jsonReply(409, {
+            error: "SECRET_CACHE_CLEAR_ERROR",
+            detail: "permission denied",
+            code: "cache_unwritable",
+          });
+        }
+        return jsonReply(200, { cleared: 1, source: "https://github.com/octo/demo" });
+      }
+      if (url === "/api/plugin/github/pulls-refresh") {
+        return jsonReply(202, {
+          refresh: "started",
+          pulls: clearStatus === 200 ? { ...absentBody, refreshing: true } : newerCacheBody,
+        });
+      }
+      return jsonReply(200, newerCacheBody);
+    };
     globalThis.fetch = mockFetch;
     const statusMb = {
       ...sandbox.metabrowser,
@@ -1905,13 +1932,38 @@ async function main() {
       const advisory = collectByClass(container, "github-pulls-advisory")[0];
       const detailsBtn = collectByClass(container, "operational-status-details-toggle")[0];
       const statusText = collectByClass(container, "mb-refreshing-muted")[0];
+      const buttons = collectByClass(container, "btn");
+      const resetBtn = buttons.find((btn) => btn.textContent === "Reset saved data");
       assert(statusHost && !statusHost.hidden, "/pulls shows operational status host on failure");
       assert(detailsBtn && !detailsBtn.hidden, "/pulls shows Details toggle on failure");
+      assert(resetBtn && !resetBtn.hidden, "/pulls shows Reset saved data on newer_cache");
       assert.equal(
         statusText?.textContent,
-        "Saved GitHub data was written by a newer version of Metabrowser.",
+        "Saved GitHub data was written by a newer version of Metabrowser. Update Metabrowser or reset saved data to load it again.",
       );
       assert(advisory?.hidden, "/pulls hides advisory when none is present");
+      resetBtn.dispatch("click");
+      await settle(20);
+      const firstClear = calls.find((c) => c.url === "/api/plugin/github/cache-clear");
+      assert(firstClear, "/pulls reset calls cache-clear");
+      assert.equal(firstClear.method, "POST");
+      assert.equal(firstClear.body, "{}");
+      assert.equal(firstClear.headers["content-type"], "application/json");
+      assert(
+        !String(statusText?.textContent).includes("SECRET_CACHE_CLEAR_ERROR"),
+        "/pulls ignores 409 server error text",
+      );
+      assert(
+        !/\bcache\b/i.test(String(statusText?.textContent)),
+        "/pulls reset error copy avoids 'cache'",
+      );
+      assert.equal(statusText?.textContent, "Could not reset saved GitHub data.");
+      assert.equal(resetBtn.textContent, "Reset saved data");
+      clearStatus = 200;
+      resetBtn.dispatch("click");
+      await settle(20);
+      const refreshCall = calls.find((c) => c.url === "/api/plugin/github/pulls-refresh");
+      assert(refreshCall, "/pulls triggers fresh fetch after 200 cache-clear");
     } finally {
       handle?.dispose();
       globalThis.fetch = prevFetch;

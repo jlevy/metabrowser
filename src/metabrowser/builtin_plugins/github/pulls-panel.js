@@ -46,6 +46,7 @@ import { createComparisonWarmer, diffComparisonLoader } from "./comparison-prefe
 import {
   rateLimitText,
   refreshFailureText,
+  refreshOutcomePolicy,
   refreshRefusedText,
   setupHelp,
   shouldPauseRefreshWatch,
@@ -109,6 +110,7 @@ import { PULLS_RUN, stackMemberRow } from "./stack-member-row.js";
 
 const PULLS_ROUTE = "/api/plugin/github/pulls";
 const REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
+const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
 const PULL_ROUTE = "/api/plugin/github/pull";
 // The pull route's catalog verdict, which the page reads from its own first read.
 const VERIFIED_HEADER = "x-metabrowser-verified";
@@ -261,6 +263,8 @@ const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
 });
 const REFRESH_FAILED = "Could not refresh the list.";
+const RESET_FAILED = "Could not reset saved GitHub data.";
+const RESET_ACTION_LABEL = "Reset saved data";
 const WATCH_SETUP_RETRY_MS = 120_000;
 
 const NO_GITHUB = "This server serves no GitHub repository.";
@@ -332,7 +336,7 @@ const CHECKOUT_NOT_LISTED =
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
  *     canRefresh: boolean, retrying?: true, refreshing?: true, help: "install" | "update" | null,
- *     failureAt: string | null} | null,
+ *     action?: RefreshOutcomePolicy["action"], failureAt: string | null} | null,
  *   operation: MetabrowserOperationalStatus | null,
  *   advisory: string | null,
  *   refreshingRows?: number[],
@@ -422,7 +426,7 @@ function pullsCount(count, formatCount) {
  * @param {PullsEnvelope} envelope
  * @param {(iso: string) => string} formatTime
  * @param {{includeWhileRefreshing?: boolean}} [options]
- * @returns {{text: string, help: "install" | "update" | null, at: string | null} | null}
+ * @returns {{text: string, help: "install" | "update" | null, action: RefreshOutcomePolicy["action"], outcome: string, at: string | null} | null}
  */
 export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = false } = {}) {
   const last = envelope.last_refresh;
@@ -437,12 +441,15 @@ export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = 
     return {
       text: rateLimitText(last.reset_at == null ? null : formatTime(last.reset_at)),
       help: null,
+      action: refreshOutcomePolicy(last.outcome)?.action ?? "retry",
+      outcome: last.outcome,
       at: last.at ?? null,
     };
   }
   const text = refreshFailureText(last.outcome, FAILURES, REFRESH_FAILED);
   const help = setupHelp(last.outcome) ?? null;
-  return { text, help, at: last.at ?? null };
+  const action = refreshOutcomePolicy(last.outcome)?.action ?? "none";
+  return { text, help, action, outcome: last.outcome, at: last.at ?? null };
 }
 
 /** @param {PullsEnvelope | null} envelope @param {number} nowMs */
@@ -482,6 +489,7 @@ export function describeOperationalStatus(connection, holding) {
   }
   const busy = connection.retrying === true || connection.refreshing === true;
   const help = connection.help;
+  const reset = connection.action === "reset_data";
   return {
     state: holding
       ? "degraded"
@@ -498,13 +506,19 @@ export function describeOperationalStatus(connection, holding) {
             label: help === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
             href: "https://cli.github.com/",
           }
-        : connection.canRefresh || busy
+        : reset
           ? {
               kind: "activate",
-              label: "Retry",
-              disabled: !connection.canRefresh,
+              label: RESET_ACTION_LABEL,
+              disabled: busy,
             }
-          : null,
+          : connection.canRefresh || busy
+            ? {
+                kind: "activate",
+                label: "Retry",
+                disabled: !connection.canRefresh,
+              }
+            : null,
     details: { at: connection.failureAt },
   };
 }
@@ -644,7 +658,8 @@ export function describePulls(envelope, page) {
       text: page.error + cached,
       canRefresh: !heldByRate && !asking,
       help: null,
-      failureAt: null,
+      failureAt: failure?.at ?? null,
+      ...(failure?.action === "reset_data" ? { action: failure.action } : {}),
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if (failure !== null) {
@@ -653,6 +668,7 @@ export function describePulls(envelope, page) {
       text: failure.text + cached,
       canRefresh: !heldByRate && !asking,
       help: failure.help,
+      action: failure.action,
       failureAt: failure.at,
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
@@ -2921,6 +2937,68 @@ export function createPullsController(deps, options = {}) {
     return true;
   }
 
+  function resetHeldLists() {
+    for (const [name, list] of lists) {
+      const next = emptyList();
+      next.version = list.version + 1;
+      lists.set(name, next);
+    }
+    filterTotals = null;
+    arrivalBaseline = null;
+    warmIdentity = null;
+    warmGeneration = null;
+    restartCorePass(true);
+    objectsByNumber.clear();
+  }
+
+  /**
+   * Reset saved repository GitHub data via `cache-clear`, then trigger a fresh fetch.
+   * Ignores server error body text on failure and renders fixed reader copy.
+   */
+  async function resetSavedData() {
+    if (disposed || refreshReads.size > 0) {
+      return;
+    }
+    const name = filter;
+    const list = /** @type {HeldList} */ (lists.get(name));
+    const epoch = requestEpoch;
+    const controller = new AbortController();
+    refreshReads.add(controller);
+    list.error = null;
+    render();
+    let cleared = false;
+    try {
+      const response = await requests.acknowledge((signal) =>
+        deps.request("POST", CACHE_CLEAR_ROUTE, {
+          body: {},
+          signal,
+        }),
+      );
+      if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
+        return;
+      }
+      if (response.status === 200) {
+        cleared = true;
+        resetHeldLists();
+      } else {
+        list.error = RESET_FAILED;
+      }
+    } catch {
+      if (!disposed && epoch === requestEpoch && !controller.signal.aborted) {
+        list.error = RESET_FAILED;
+      }
+    } finally {
+      refreshReads.delete(controller);
+    }
+    if (cleared) {
+      await ask({ state: name, target: held().displayLimit, retry: true });
+      return;
+    }
+    if (!disposed && name === filter && epoch === requestEpoch) {
+      render();
+    }
+  }
+
   /**
    * Send a refresh and take the envelope it answers with. The answer has no rows.
    *
@@ -4488,6 +4566,8 @@ export function createPullsController(deps, options = {}) {
       held().error = null;
       return ask({ state: filter, target: held().displayLimit, retry: true });
     },
+    /** Reset saved repository GitHub data via `cache-clear` and start a fresh fetch. */
+    resetSavedData,
     refreshDetail() {
       const envelope = held().envelope;
       const identity = envelope === null ? null : coreCatalogIdentity(envelope);
@@ -4892,7 +4972,11 @@ export function mountPullsPanel(container, ctx, mb) {
   const operational = mb.mountOperationalStatus(nav.operationalStatus ?? null, {
     scope: "github.pulls",
     activate: () => {
-      void controller.refresh();
+      if (controller.model().connection?.action === "reset_data") {
+        void controller.resetSavedData();
+      } else {
+        void controller.refresh();
+      }
     },
     restoreFocus() {
       if (!panelShown || windowDisposed) {

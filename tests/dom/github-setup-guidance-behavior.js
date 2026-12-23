@@ -182,6 +182,18 @@ globalThis.window = {
         `pulls-panel must surface reset_at for rate_limited, got: ${panelModel.operation.text}`,
       );
     }
+    if (policy.action === "reset_data") {
+      assert.deepEqual(
+        panelModel.operation.action,
+        { kind: "activate", label: "Reset saved data", disabled: false },
+        `pulls-panel reset action for ${outcome}`,
+      );
+      assert.equal(
+        panelModel.connection.action,
+        "reset_data",
+        `pulls-panel conn action: ${outcome}`,
+      );
+    }
 
     const fileFailure = tree.fileListFailure(
       { ...files["failed network_error"], last_refresh: last },
@@ -211,6 +223,11 @@ globalThis.window = {
         `pull-page must surface reset_at for rate_limited, got: ${detail.failure}`,
       );
     }
+    assert.equal(
+      detail.failureAction,
+      policy.action === "reset_data" ? "reset_data" : undefined,
+      `pull-page failureAction for ${outcome}`,
+    );
 
     const metaSnap = {
       state: "absent",

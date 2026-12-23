@@ -49,6 +49,7 @@ import {
 import {
   rateLimitText,
   refreshFailureText,
+  refreshOutcomePolicy,
   refreshRefusedText,
   setupHelp,
   unavailableText,
@@ -318,6 +319,7 @@ export function textRouteOpening(route) {
 
 const PULL_ROUTE = "/api/plugin/github/pull";
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
+const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
 // A 26 KiB local record took 7.8 ms; decoding a synthetic 16 MiB response took
 // 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
 // time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
@@ -528,6 +530,8 @@ const REFRESH_FAILURES = Object.freeze({
   lender_missing: "The checkout cannot supply these changes.",
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
+const RESET_FAILED = "Could not reset saved GitHub data.";
+const RESET_ACTION_LABEL = "Reset saved data";
 const REFRESH_PROGRESS = "Refreshing…";
 
 /**
@@ -735,7 +739,9 @@ const TRUNCATED = Object.freeze({
  *   failure: string | null,
  *   failureAt?: string | null,
  *   failureHelp?: "install" | "update",
+ *   failureAction?: "reset_data",
  *   failureHold?: true,
+ *   resetting?: true,
  *   refreshFailed: boolean,
  *   pull: null | {
  *     title: string, number: number, state: import("./pull-state.js").PullState, stateLabel: string, author: string,
@@ -1937,7 +1943,7 @@ export function rateLimitLifts(envelope) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -2025,6 +2031,12 @@ export function describePull(envelope, page) {
     if (help !== undefined) {
       model.failureHelp = help;
     }
+    if (refreshOutcomePolicy(last.outcome)?.action === "reset_data") {
+      model.failureAction = "reset_data";
+    }
+  }
+  if (page.resetting === true) {
+    model.resetting = true;
   }
   // What Retry on the status row asks again for (mb-ablv): a refresh that failed, but not a
   // rate limit's hold, which lifts by itself, or a reader's refresh that was refused or
@@ -2600,6 +2612,7 @@ export function renderedTextsHeld() {
 export function createPullController(deps, options) {
   const pullRoute = `${PULL_ROUTE}?number=${options.number}`;
   const owner = new AbortController();
+  const requests = createOperationalRequests(deps.errors);
   /** @param {string} route @param {Record<string, unknown>} body */
   function acknowledge(route, body) {
     const reply = deps.errors.withRequestDeadline(
@@ -2716,6 +2729,7 @@ export function createPullController(deps, options) {
   /** Asked for by a reader's selection, and the ask is on its way. */
   let fetching = false;
   let refreshPending = false;
+  let resetting = false;
   // A refresh the reader asked for started, and no answer has said it ended: it is said
   // while it runs whatever it brings (`describePull`).
   let readerRefresh = false;
@@ -3003,6 +3017,7 @@ export function createPullController(deps, options) {
       fetching: fetching || refreshPending,
       fetchQueued: fetchQueued(),
       refreshPending,
+      resetting,
       readerRefresh,
       refreshDue: autoAsk !== "none" && autoAskStale,
       online: online(),
@@ -3038,6 +3053,12 @@ export function createPullController(deps, options) {
       next.canRefresh = false;
       next.canRetryComparison = false;
       next.canFetchComparison = false;
+    }
+    if (resetting) {
+      next.canRefresh = false;
+      next.canRetryComparison = false;
+      next.canFetchComparison = false;
+      next.resetting = true;
     }
     return next;
   }
@@ -3708,6 +3729,67 @@ export function createPullController(deps, options) {
     }
   }
 
+  /**
+   * Reset saved repository GitHub data via `cache-clear`, then trigger a fresh fetch.
+   * Ignores server error body text on failure and renders fixed reader copy.
+   */
+  async function resetSavedData() {
+    if (disposed || resetting || !model().canRefresh) {
+      return;
+    }
+    resetting = true;
+    error = null;
+    errorFromComparison = false;
+    errorFromRefresh = false;
+    render();
+    cancelAsk();
+    let cleared = false;
+    try {
+      const response = await deps.errors.waitForSignal(
+        requests.acknowledge((signal) =>
+          deps.request("POST", CACHE_CLEAR_ROUTE, {
+            body: {},
+            signal,
+          }),
+        ),
+        owner.signal,
+      );
+      if (disposed) {
+        return;
+      }
+      if (response.status === 200) {
+        cleared = true;
+        envelope = null;
+        etag = null;
+        failedRead = 0;
+        error = null;
+        errorFromComparison = false;
+        errorFromRefresh = false;
+      } else {
+        error = RESET_FAILED;
+        errorFromComparison = false;
+        errorFromRefresh = true;
+      }
+    } catch {
+      if (!disposed && !owner.signal.aborted) {
+        error = RESET_FAILED;
+        errorFromComparison = false;
+        errorFromRefresh = true;
+      }
+    } finally {
+      resetting = false;
+    }
+    if (cleared) {
+      if (!disposed) {
+        await askForRefresh({ number: options.number, retry: true, wait_core: true });
+      }
+      return;
+    }
+    if (!disposed) {
+      render();
+    }
+  }
+
   function fetchComparison() {
     comparisonAttempted = true;
     comparisonRefusal = null;
@@ -4157,6 +4239,7 @@ export function createPullController(deps, options) {
       (envelope?.refreshing === false || envelope?.preparing_comparison === true),
     fetchIdleChanges,
     requestRefresh,
+    resetSavedData,
     refreshDetail,
     requestComparison,
     browseCode,
@@ -7400,6 +7483,18 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   /**
+   * Reset saved repository GitHub data when the current failure policy asks for it.
+   *
+   * @returns {Promise<void>}
+   */
+  async function resetSaved() {
+    if (listening.signal.aborted || shown?.failureAction !== "reset_data") {
+      return;
+    }
+    await controller.resetSavedData();
+  }
+
+  /**
    * Whether the cold page is held: null before the header's first paint, true from a first
    * paint with no record or core in hand until the header first paints one, false after.
    *
@@ -7716,20 +7811,34 @@ export function mountPullPage(container, ctx, mb) {
       (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
         : model.refreshFailed);
-    const remedyLabel = model.status === "absent" && !model.retryRead ? "Fetch" : "Retry";
+    const resetData = model.failureAction === "reset_data";
+    const remedyLabel = resetData
+      ? RESET_ACTION_LABEL
+      : model.status === "absent" && !model.retryRead
+        ? "Fetch"
+        : "Retry";
+    const runRemedy = resetData ? resetSaved : refreshShown;
     const remedy = headerPart("remedy", remedyLabel, () => {
       const button = statusLine.action(remedyLabel);
       // Held until a paint offers it, so a refresh already running as the page mounts shows
       // no waiting Retry that nothing had offered.
       button.hidden = true;
-      button.addEventListener("click", refreshShown);
+      button.addEventListener("click", () => {
+        if (shown?.failureAction === "reset_data") {
+          void resetSaved();
+        } else {
+          void refreshShown();
+        }
+      });
       return button;
     });
     // A Retry that shows waits while the refresh it asked for has not yet started: its
     // failure stays until one runs, and a press does nothing, as its click does
     // (`refreshShown`). Shown and muted, `aria-disabled`, it keeps its number, so the offer
     // after it keeps its own (B2 of review B on #506).
-    const waiting = asks && !model.canRefresh && !remedy.hidden && model.revalidating;
+    const waiting =
+      asks &&
+      ((!model.canRefresh && !remedy.hidden && model.revalidating) || model.resetting === true);
     const remedyShown = asks && (model.canRefresh || waiting);
     if (remedy.hidden !== !remedyShown) {
       remedy.hidden = !remedyShown;
@@ -7740,7 +7849,7 @@ export function mountPullPage(container, ctx, mb) {
       remedy.removeAttribute("aria-disabled");
     }
     if (remedyShown) {
-      numbered.set("remedy", { element: remedy, run: refreshShown });
+      numbered.set("remedy", { element: remedy, run: runRemedy });
       ending.push(remedy);
     }
     const checkoutAtHead = model.checkoutAtHead;

@@ -1069,7 +1069,15 @@ export function mountPullsPage(container, _ctx, mb) {
       ? mb.mountOperationalStatus(statusHost, {
           scope: "pulls.page",
           activate: () => {
-            void currentController()?.refresh();
+            const ctrl = currentController();
+            if (!ctrl) {
+              return;
+            }
+            if (ctrl.model().connection?.action === "reset_data") {
+              void ctrl.resetSavedData();
+            } else {
+              void ctrl.refresh();
+            }
           },
           restoreFocus() {
             root.focus?.({ preventScroll: true });

@@ -5966,7 +5966,7 @@ declare global {
   type RefreshOutcomePolicy = Readonly<{
     text: string | null;
     autoPause: boolean;
-    action: "retry" | "install_gh" | "update_gh" | "none";
+    action: "retry" | "reset_data" | "install_gh" | "update_gh" | "none";
     noticeVisible: boolean;
     severity: "warning" | "error";
   }>;
