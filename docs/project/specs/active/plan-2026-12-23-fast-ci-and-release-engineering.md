@@ -211,6 +211,11 @@ formats change.
   namespace, measured `timeout-minutes: 20`) and deduplicate
   `tests/test_check_parity.py::test_the_real_table_passes` (retaining all parity checker
   negative tests and adding a test pinning `devtools/lint.py`’s parity invocation).
+- [x] Lighten feature-branch `devtools/pre_push.py` to run `make lint-check` plus any
+  directly changed unit test modules and tryscript goldens (keeping full local
+  `make lint-check test` for direct pushes to `main`, release tags, and fail-closed
+  cases), so concurrent local agents do not each spend 20 to 44 minutes repeating the
+  full test suite before CI.
 
 ### Phase 1: Pre-Collection Sharding, Shared Warm Chrome, and Outlier Tests
 
