@@ -101,6 +101,12 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Holistic redesign of the `metab` CLI](specs/active/plan-2026-12-23-metab-cli-redesign.md):
+  approved research audit and subcommand-redesign plan (`mb-p573`) diagnosing the
+  current flat CLI’s 20 modes (default serve plus 19 mode flags), output-format schisms,
+  option collisions, and startup tax, and specifying a composable, `tbd`-inspired
+  subcommand architecture with explicit `<target>`, top-level `fetch`, unified `--json`,
+  `config`, `cache`, `recent`, `plugins`, `logs`, `docs`, and `help`
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
