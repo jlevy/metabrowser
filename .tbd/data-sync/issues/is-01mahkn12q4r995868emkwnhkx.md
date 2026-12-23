@@ -3,15 +3,19 @@ type: is
 id: is-01mahkn12q4r995868emkwnhkx
 title: Pause Pulls tab background refresh polling on newer_cache, unknown_cache, and cache_unwritable
 kind: bug
-status: open
+status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m7wys8y3epj61gncgjakhsd0
+hold: null
+hold_until: null
 created_at: 2026-12-23T14:07:30.902Z
-updated_at: 2026-12-23T16:46:29.963Z
+updated_at: 2026-12-23T17:09:30.641Z
+started_at: 2026-12-23T17:09:30.641Z
 ---
 Gap 3 from the 2026-12-23 Pulls newer_cache investigation.
 

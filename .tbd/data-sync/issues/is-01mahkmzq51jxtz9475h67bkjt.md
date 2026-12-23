@@ -3,15 +3,19 @@ type: is
 id: is-01mahkmzq51jxtz9475h67bkjt
 title: Map newer_cache, unknown_cache, and account_changed in shared GitHub refresh copy and align /pulls, Pulse, and Contributors
 kind: bug
-status: open
+status: in_progress
 priority: 1
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
+hold: null
+hold_until: null
 created_at: 2026-12-23T14:07:29.507Z
-updated_at: 2026-12-23T16:46:28.941Z
+updated_at: 2026-12-23T17:09:30.613Z
+started_at: 2026-12-23T17:09:30.613Z
 ---
 Gap 1 from the 2026-12-23 Pulls newer_cache investigation.
 
