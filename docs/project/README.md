@@ -101,19 +101,25 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
+  approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
+  release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
+  (`devtools/ci_gate.py`), pre-collection file sharding, shared warm headless Chrome per
+  shard, and split outlier tests; ~3 minute non-queueing `main` pushes; a Nightly deep
+  matrix including `make test-macos` on `macos-26`; and isolated, cache-free,
+  rehearsable Python (`v*` tag-triggered, zero `contents: write`) and macOS release
+  pipelines
+- [Status messages, error surfacing, and compatibility rigor](specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
+  roll-up stability and cleanup pass (`mb-wsly`, `mb-i070`, `mb-i2i1`, `mb-3u8i`)
+  covering complete reader-safe GitHub refresh copy, `Details` in
+  `mountOperationalStatus`, pausing non-transient retries, in-UI `cache-clear` reset,
+  truthful event-log writer health (`mb-71qm`), and cache-wide CLI-vs-data compatibility
+  checks in `metab --doctor`, macOS **Help > Check Setup…**, and `metab --cache-list`
 - [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/active/plan-2026-12-14-repository-pulse-and-overview.md):
-  approved plan (`mb-6xlj`; `RP-1`–`RP-5` settled) for GitHub-parity repository standing
-  (stars, forks, watchers, license, latest release, default-branch CI in root
-  `.view-header`), an expanded `Repository Pulse` overview above `File Overview` and
-  `README`, two root detail tabs (`Activity` and `Contributors` with cached/refreshed
-  GitHub profiles), and phased read-only GitHub Issues (`Issues` `I` beside `Pulls`
-  reusing Pull Request Conversation), building natively on Object Model Phase 1 (Track
-  Order A) and the shipped WAL + `ProviderBlobStore` cache (`CATALOG_SCHEMA = 6` ->
-  `7+`)
-- [Automatic live updates by construction](specs/active/plan-2026-12-14-automatic-live-updates.md):
-  shared SDK primitives, structural vocabulary guardrails, and automatic in-place
-  updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
-  Table
+  in progress (`mb-6xlj`; `RP-1`–`RP-5` settled); Object Model Phase 1 (`mb-ihv9`) and
+  Repository Pulse Phases 1–2 (`mb-8e71`, `mb-is25`, `CATALOG_SCHEMA = 8`) are merged on
+  `main`, with Phase 3 (`mb-e54t`, advancing to `CATALOG_SCHEMA = 9`), Phase 3.5
+  (`mb-8rd0`), and Phases 4–5 (`mb-07ky`, `mb-vwkd`) remaining
 - [The demo video as a release artifact](specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md):
   a draft for leading the README with the scripted demo video of the macOS app’s window,
   a 60 fps animated WebP with a GIF fallback and a reduced-motion still, the MP4 linked
@@ -143,16 +149,16 @@ Implementation, review, and measurement work currently tracked.
 - [Guided reviews in the agent skill](specs/active/plan-2026-11-24-guided-reviews-skill.md):
   the skill section that writes, publishes, and refreshes a pull request’s guided
   review, now shipped, and a `metab` check of a draft guide, still to build
-- [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): one
-  JSON line for every request, background job, and `git` or `gh` process, with latency,
-  outcome, and what started it; the causes of GitHub failures in the page; browser
-  reports of waits that never ended; then views of the log in Metabrowser
+- [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): Phase
+  1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
+  `metab --event-log`, macOS **Help > Open Event Log**, and Pulls operational status
+  (`mb-fos2`) shipped; remaining `Details` rollout, writer-health, and measurement
+  follow-ups stay under `mb-i2i1` and
+  [status messages, error surfacing, and compatibility rigor](specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
-  approved single-spec plan unifying objects, collections, shared aggregate projections,
-  server-composed activity feeds, plugin declarations, and CLI-complete agent view state
-  (Track Order A ahead of Repository Pulse and Issues, over the shipped
-  `CATALOG_SCHEMA = 6` SQLite WAL and hybrid blob cache; Host Mode decoupled under
-  `mb-ycjx`)
+  in progress (`mb-g5d8`, `mb-aumr`); Phase 1 (`mb-ihv9`) is merged on `main`
+  (`CATALOG_SCHEMA = 8` after Repository Pulse Phases 1–2), with Phases 2–4 (`mb-w4wu`,
+  `mb-zdeq`, `mb-i2xz`) open and Host Mode decoupled under `mb-ycjx`
 - [Operational views of Claude Code and Codex](specs/active/plan-2026-11-19-agent-operations-views.md):
   agent homes, sessions, logs, and charts shipped; later usage and latency views remain
   planned.
@@ -210,6 +216,11 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Automatic live updates by construction](specs/done/plan-2026-12-14-automatic-live-updates.md):
+  shared SDK primitives, structural vocabulary guardrails, and automatic in-place
+  updates across the PR changed-files tree, Stack Overview, Commits tab, and Live Data
+  Table (`mb-595b` closed).
 
 - [Local SQLite WAL and hybrid blob provider cache](specs/done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md):
   Phases 1–3 merged to `main` in #1126, #1127, and #1129 (`mb-vzw0` closed,

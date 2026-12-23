@@ -11,9 +11,11 @@ Classes:
   the documentation-validating pytest modules.
 - ``code-non-browser`` / ``code-browser``: any non-doc path on a non-``main``
   branch. Browser-path detection is single-sourced from ``BROWSER_PATHS`` in
-  ``devtools/ci_plan.sh``. Runs ``make lint-check test-parallel test-serial
-  test-goldens``, leaving the long serial Chrome tier to CI's sharded Chrome
-  jobs and explicit ``make verify`` / ``make test-chrome``.
+  ``devtools/ci_plan.sh``. Runs ``make lint-check`` plus any directly changed
+  non-Chrome/non-serial pytest modules and changed tryscript goldens, letting
+  CI's sharded parallel matrix run the full suite instead of every local agent
+  repeating a multi-minute full-suite run before CI. Explicit full local runs
+  remain available through ``make test`` and ``make verify``.
 - ``full`` (fail-closed): pushes to ``refs/heads/main``, non-branch refs (such
   as release tags), ref deletions, malformed hook input, or git diff failures.
   Runs ``make lint-check test``.
@@ -423,6 +425,55 @@ def _docs_only_commands(
     return tuple(commands)
 
 
+def _code_branch_commands(
+    root: Path,
+    changed_files: Sequence[str],
+) -> tuple[tuple[str, ...], ...]:
+    """Fast feature-branch gate: lint-check plus any directly changed unit tests and goldens."""
+    python = sys.executable
+    commands: list[tuple[str, ...]] = [("make", "lint-check")]
+
+    changed_tests = [
+        path
+        for path in changed_files
+        if fnmatch.fnmatchcase(path, "tests/test_*.py") and (root / path).is_file()
+    ]
+    if changed_tests:
+        commands.append(
+            (
+                python,
+                "-m",
+                "pytest",
+                "-q",
+                "-m",
+                "not serial and not chrome",
+                *changed_tests,
+            )
+        )
+
+    changed_goldens = [
+        path
+        for path in changed_files
+        if fnmatch.fnmatchcase(path, "tests/golden/*.tryscript.md") and (root / path).is_file()
+    ]
+    if changed_goldens:
+        commands.append(
+            (
+                python,
+                "-m",
+                "devtools.run_goldens",
+                "--jobs",
+                "4",
+                *changed_goldens,
+                "--",
+                str(root / "devtools" / "tryscript.sh"),
+                "run",
+            )
+        )
+
+    return tuple(commands)
+
+
 def _full_plan(reason: str) -> GatePlan:
     return GatePlan(
         gate_class="full",
@@ -477,23 +528,27 @@ def plan_gate(
         for path in sorted_changed
         if (reason := browser_reason(path, root=root, patterns=patterns)) is not None
     )
+    commands = _code_branch_commands(root, sorted_changed)
     if matches:
         return GatePlan(
             gate_class="code-browser",
             reason=(
                 f"{len(matches)} browser path(s) changed "
-                "(Chrome tier runs in CI and `make verify` / `make test-chrome`)"
+                "(full test and Chrome tiers run in CI; use `make test` / `make verify` locally)"
             ),
             changed_files=sorted_changed,
             browser_matches=matches,
-            commands=(("make", "lint-check", "test-parallel", "test-serial", "test-goldens"),),
+            commands=commands,
         )
     return GatePlan(
         gate_class="code-non-browser",
-        reason=f"{len(sorted_changed)} non-browser code path(s) changed",
+        reason=(
+            f"{len(sorted_changed)} non-browser code path(s) changed "
+            "(full test suite runs in CI; use `make test` / `make verify` locally)"
+        ),
         changed_files=sorted_changed,
         browser_matches=(),
-        commands=(("make", "lint-check", "test-parallel", "test-serial", "test-goldens"),),
+        commands=commands,
     )
 
 

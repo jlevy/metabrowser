@@ -300,7 +300,7 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
     _git(repo, "commit", "-qam", "commit doc")
     head = _git(repo, "rev-parse", "HEAD")
 
-    # Dirty non-browser Python file escalates to code-non-browser.
+    # Dirty non-browser Python file escalates to code-non-browser (lint-check; full suite runs in CI).
     _write(repo, {"src/metabrowser/cli/main.py": "def main() -> None:\n    return None\n"})
     plan = plan_gate(
         repo,
@@ -308,9 +308,7 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
         changelog_base="main",
     )
     assert plan.gate_class == "code-non-browser"
-    assert plan.commands == (
-        ("make", "lint-check", "test-parallel", "test-serial", "test-goldens"),
-    )
+    assert plan.commands == (("make", "lint-check"),)
 
     # Dirty browser asset escalates further to code-browser.
     _write(repo, {"src/metabrowser/static/app.js": "console.log('changed');\n"})
@@ -321,9 +319,7 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
     )
     assert plan.gate_class == "code-browser"
     assert any(path == "src/metabrowser/static/app.js" for path, _ in plan.browser_matches)
-    assert plan.commands == (
-        ("make", "lint-check", "test-parallel", "test-serial", "test-goldens"),
-    )
+    assert plan.commands == (("make", "lint-check"),)
 
 
 def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
@@ -341,12 +337,22 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
         changelog_base="main",
     )
     assert plan1.gate_class == "code-non-browser"
+    rendered1 = _command_strings(plan1)
+    assert rendered1[0] == "make lint-check"
+    assert any(
+        "pytest -q -m not serial and not chrome tests/test_plain_unit.py" in cmd
+        for cmd in rendered1
+    )
 
     _write(
-        repo, {"tests/test_nav_chrome.py": f"def test_ui({CHROME_FIXTURE}) -> None:\n    pass\n"}
+        repo,
+        {
+            "tests/test_nav_chrome.py": f"def test_ui({CHROME_FIXTURE}) -> None:\n    pass\n",
+            "tests/golden/cli-demo.tryscript.md": "```console\n$ true\n```\n",
+        },
     )
-    _git(repo, "add", "tests/test_nav_chrome.py")
-    _git(repo, "commit", "-qm", "add chrome test")
+    _git(repo, "add", "tests/test_nav_chrome.py", "tests/golden/cli-demo.tryscript.md")
+    _git(repo, "commit", "-qm", "add chrome test and golden")
     head2 = _git(repo, "rev-parse", "HEAD")
 
     plan2 = plan_gate(
@@ -357,6 +363,13 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     assert plan2.gate_class == "code-browser"
     assert plan2.browser_matches == (
         ("tests/test_nav_chrome.py", "a test module that asks for Chrome"),
+    )
+    rendered2 = _command_strings(plan2)
+    assert rendered2[0] == "make lint-check"
+    assert any("tests/test_nav_chrome.py" in cmd for cmd in rendered2)
+    assert any(
+        "devtools.run_goldens" in cmd and "tests/golden/cli-demo.tryscript.md" in cmd
+        for cmd in rendered2
     )
 
 

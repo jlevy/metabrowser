@@ -4,23 +4,25 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved for implementation (2026-12-19; epic `mb-g5d8`, task `mb-aumr`).
-Verified against `main` at `5f6b81064` (CLI `0.18.0`). This specification replaces the
-seven-document draft in pull request
-[#570](https://github.com/jlevy/metabrowser/pull/570) with one self-contained plan
-reflecting current `main`, decoupling Host Mode (`mb-ycjx`), and aligning natively with
+**Status:** In progress (2026-12-19; revised 2026-12-23; epic `mb-g5d8`, task
+`mb-aumr`). Phase 1 (`mb-ihv9`) is merged on `main`, establishing `mb.objects`,
+`mb.objects.projection`, `mb.objects.mountList`, `src/metabrowser/objects/common.py`,
+`builtin_plugins/github/pulls-page.js`, and
+[Object Data Model Architecture](../../architecture/arch-object-model.md).
+Phases 2–4 (`mb-w4wu`, `mb-zdeq`, `mb-i2xz`) remain open.
+This specification replaced the seven-document draft in pull request
+[#570](https://github.com/jlevy/metabrowser/pull/570) with one self-contained plan,
+decoupling Host Mode (`mb-ycjx`), and aligning natively with
 [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md).
 All eight decisions under
 [Settled Decisions (2026-12-19)](#settled-decisions-2026-12-19) (`OD-1`–`OD-8`) are
 settled as Option A (with `OD-8` assigning `I` globally to `Issues`, `D` to
 `sqlite`/`fsqlite` `Info`, and `L` to folder `Files`), and **Track Order A** is
-confirmed: Object Model Phase 1 lands first so Repository Pulse Phases 1–3 build
-natively on `mb.objects`, `mb.objects.projection`, and `mb.objects.mountList` with zero
-transitional `pulse-store.js`. The prerequisite SQLite WAL and Hybrid Blob provider
-cache (`CATALOG_SCHEMA = 6`, `cache/local_sqlite.py`, `cache/provider_blobs.py`) is
-already live on `main` (pull requests #1126, #1127, and #1129; `mb-vzw0` closed,
-optional Phase 4 tracked as `mb-9jfz`). Implementation of the object model phases below
-has not yet started.
+confirmed. The prerequisite SQLite WAL and Hybrid Blob provider cache
+(`cache/local_sqlite.py`, `cache/provider_blobs.py`) landed at `CATALOG_SCHEMA = 6`
+(pull requests #1126, #1127, and #1129; `mb-vzw0` closed, optional Phase 4 tracked as
+`mb-9jfz`); `catalog.sqlite3` on `main` has since advanced to `CATALOG_SCHEMA = 8` via
+Repository Pulse Phases 1–2.
 
 ## Overview
 

@@ -4,10 +4,13 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** The structured event log, request reporting, and timeline foundations landed
-in #618, #629, #633, and #634. Event-loop telemetry, remaining UI behavior, and
-measurements remain active under `mb-i2i1`. Bead `mb-wr5e` tracked the original log,
-server-side records, and `/api/event-log`.
+**Status:** Phase 1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
+`metab --event-log`, macOS **Help > Open Event Log**, and Pulls operational status
+(`mb-fos2`) have landed on `main` (including #618, #629, #633, #634, and #1022).
+Remaining `Details` rollout, writer-health, and measurement follow-ups remain open under
+`mb-i2i1` and are rolled up into
+[Status Messages, Error Surfacing, and Compatibility Rigor](plan-2026-12-23-status-errors-and-compatibility-rigor.md).
+Bead `mb-wr5e` tracked the original log, server-side records, and `/api/event-log`.
 
 ## Overview
 
@@ -47,6 +50,13 @@ A failed refresh belongs to the operation that failed.
 The Pulls navigation footer is the first status surface.
 It keeps the last list visible, explains the failure in reader terms, and offers Retry
 when another request is available.
+
+Status of the Pulls operational-status integration: `mountOperationalStatus`,
+`#nav-operational-status`, `pulls-panel.js`, and structured `action=refresh` /
+`scope=github.pulls` log records landed in #1022 (`mb-fos2`). Wiring `Details` into
+`mountOperationalStatus` and the remaining surfaces is tracked in
+[Status Messages, Error Surfacing, and Compatibility Rigor](plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+(`mb-9yfn`).
 
 Project the existing typed Pulls refresh outcome into the shared status surface
 (`mb-fos2`). Record the completed operation in the current JSON Lines log with its
@@ -354,8 +364,9 @@ One stack of pull requests.
   and the work that never ended.
   Each is a route (`event_log_views.py`) that `metab` reads, with filters of
   `/api/event-log`’s.
-- [ ] A way to open the log from the app and the shell (a menu command or a link from
-  the failure line), and a `metab` equivalent for each view’s query, with goldens.
+- [x] A way to open the log from the app and the shell (`metab --event-log` and macOS
+  **Help > Open Event Log**), and a `metab` equivalent for each view’s query, with
+  goldens.
 
 ## Testing Strategy
 
