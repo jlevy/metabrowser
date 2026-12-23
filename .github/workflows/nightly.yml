@@ -1,21 +1,17 @@
-name: Nightly soak
+name: Nightly deep matrix and soak
 
-# Runs the serial and Chrome tiers five times over, on Python 3.13, the interpreter a pull
-# request draws the Chrome tier on (PR_CHROME_PYTHON in ci.yml), so that a flake is found
-# away from a pull request. Any failure fails the run, and pytest names the test. It
-# finds flakes; the ci.yml runs on each commit of main are the coverage. A schedule runs
-# on main, and a dispatch on the ref it names, main by default.
-#
-# Then `make ci-report` reads ci.yml's push runs on main and fails when a job's 90th
-# percentile passes CHECK_FRACTION of its timeout-minutes (devtools/ci_report.py): the
-# early warning of the fast CI plan's Time Limits, before a limit trips.
-# docs/project/specs/active/plan-2026-11-16-fast-ci.md has the design; who reads a red
-# nightly is its open question Q9.
+# Tier 3 verification (docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
+# - 3x serial and Chrome soak on PR_CHROME_PYTHON (3.13) to catch timing flakes off-peak;
+# - 4-Python Chrome compatibility matrix (3.12, 3.14, 3.14t complementing 3.13 above);
+# - all three pinned admitted-Git releases (2.43.7, 2.50.1, and 2.56.1 for git last-modified);
+# - macOS tier (`make test-macos`) on macos-26;
+# - read-only live GitHub smoke tests (`make test-live-github`);
+# - resilient `make ci-report --check` with shard-skew and unweighted-module diagnostics;
+# - automated `[Nightly] CI failure` GitHub issue alert when any Nightly job fails.
 
 on:
   schedule:
-    # 12:37 UTC: no run of this repository started in the 12:00 UTC hour among the 500
-    # before 2026-11-17, so the soak's jobs queue behind few others.
+    # 12:37 UTC: off-peak schedule so the deep matrix does not contend with dev PRs.
     - cron: "37 12 * * *"
   workflow_dispatch:
 
@@ -23,27 +19,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}
+  group: nightly-yml
   cancel-in-progress: false
 
 env:
   UV_EXCLUDE_NEWER: "14 days"
-  # As in ci.yml: a cache restore whose download has not arrived within a minute, a
-  # wall-clock deadline per 128 MiB segment, goes on as a miss, not after the default 10,
-  # which outlasts every job's limit here too.
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
 
 jobs:
   serial:
-    name: serial (${{ matrix.repetition }})
+    name: serial soak (3.13, #${{ matrix.repetition }})
     strategy:
       fail-fast: false
       matrix:
-        repetition: [1, 2, 3, 4, 5]
+        repetition: [1, 2, 3]
     runs-on: ubuntu-latest
-    # The serial tier took 66 to 70 seconds in each goldens job of ci.yml run
-    # 44038762653, with about 0.4 minutes of setup.
-    timeout-minutes: 3
+    timeout-minutes: 4
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -51,48 +42,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
-      # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
-      # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
-      - name: Install uv
-        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+      - name: Set up environment
+        uses: ./.github/actions/setup-env
         with:
-          version: "0.11.26"
-          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
-          enable-cache: true
           python-version: "3.13"
-
-      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
-      # file by file, and each has stalled for over a minute; it does neither when the
-      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
-      # download fetched with retries (devtools/install_node.sh).
-      - name: Install Node
-        run: bash devtools/install_node.sh 24.18.0
-
-      - name: Set up Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "24.18.0"
-          cache: "npm"
-
-      - name: Set up Python
-        run: uv python install
 
       - name: Run the serial tier
         run: make test-serial
 
   chrome:
-    name: chrome (${{ matrix.repetition }}, ${{ matrix.shard }}/4)
+    name: chrome soak (3.13, #${{ matrix.repetition }}, ${{ matrix.shard }}/5)
     strategy:
       fail-fast: false
       matrix:
-        repetition: [1, 2, 3, 4, 5]
-        shard: [1, 2, 3, 4]
+        repetition: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
-    # As for ci.yml's chrome job; check_ci.py holds the two equal.
+    # Held equal to ci.yml's chrome timeout-minutes by devtools/check_ci.py.
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -101,24 +67,126 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
-      # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
-      # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
+      - name: Set up environment
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: "3.13"
+
+      - name: Run the Chrome tier
+        run: make test-chrome SHARD=${{ matrix.shard }}/5
+
+  chrome-matrix:
+    name: chrome matrix (${{ matrix.python-version }}, ${{ matrix.shard }}/5)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Complements the 3.13 Chrome soak above so every supported Python + 3.14t runs
+        # the full Chrome tier every night (D1).
+        python-version: ["3.12", "3.14", "3.14t"]
+        shard: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up environment
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run the Chrome tier
+        run: make test-chrome SHARD=${{ matrix.shard }}/5
+
+  admitted-git:
+    name: admitted-git (${{ matrix.git }}, ${{ matrix.shard }}/2)
+    strategy:
+      fail-fast: false
+      matrix:
+        # All three pinned Git releases: both acquisition floors plus 2.56.1 (git last-modified).
+        git: ["2.43.7", "2.50.1", "2.56.1"]
+        shard: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Locate the admitted Git build
+        id: admitted-git
+        run: |
+          echo "prefix=$HOME/.cache/admitted-git/${{ matrix.git }}" >> "$GITHUB_OUTPUT"
+          echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the admitted Git build
+        id: restore-git
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.admitted-git.outputs.prefix }}
+          key: admitted-git-${{ runner.os }}-${{ steps.admitted-git.outputs.image }}-${{ matrix.git }}-${{ hashFiles('devtools/build_admitted_git.sh') }}
+
+      - name: Build Git from checksum-verified source
+        if: steps.restore-git.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libcurl4-openssl-dev zlib1g-dev
+          bash devtools/build_admitted_git.sh "${{ matrix.git }}" "${{ steps.admitted-git.outputs.prefix }}"
+
+      - name: Save the admitted Git build
+        if: steps.restore-git.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.admitted-git.outputs.prefix }}
+          key: ${{ steps.restore-git.outputs.cache-primary-key }}
+
+      - name: Put the admitted Git first on PATH
+        run: echo "${{ steps.admitted-git.outputs.prefix }}/bin" >> "$GITHUB_PATH"
+
+      - name: Confirm which Git answers
+        run: |
+          command -v git
+          git --version
+          test "$(git --version)" = "git version ${{ matrix.git }}"
+
+      - name: Set up environment
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: "3.13"
+
+      - name: Run acquisition and full-clone acceptance on the admitted Git
+        env:
+          METABROWSER_REQUIRE_ADMITTED_GIT: ${{ matrix.git }}
+        run: make test-admitted-git SHARD=${{ matrix.shard }}/2
+
+  macos-tier:
+    name: macOS tier (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # uv-aarch64-apple-darwin.tar.gz checksum for 0.11.26 on Apple silicon.
       - name: Install uv
-        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
+        run: bash devtools/install_uv.sh 0.11.26 8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6
 
       - name: Set up uv
         uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
         with:
           version: "0.11.26"
-          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+          checksum: "8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
           enable-cache: true
           python-version: "3.13"
 
-      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
-      # file by file, and each has stalled for over a minute; it does neither when the
-      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
-      # download fetched with retries (devtools/install_node.sh).
       - name: Install Node
         run: bash devtools/install_node.sh 24.18.0
 
@@ -131,56 +199,90 @@ jobs:
       - name: Set up Python
         run: uv python install
 
-      - name: Run the Chrome tier
-        run: make test-chrome SHARD=${{ matrix.shard }}/4
+      - name: Run the macOS tier
+        run: make test-macos
 
-  time-limits:
-    # After the soak, so that it reports whatever the soak found.
-    needs: [serial, chrome]
-    if: ${{ !cancelled() }}
+  live-github:
+    name: live GitHub smoke (read-only)
     runs-on: ubuntu-latest
-    # Estimated at 1.5 minutes: the environment, and one read per run and per attempt.
-    timeout-minutes: 5
-    # Reads ci.yml's runs. Recorded in SUPPLY-CHAIN-SECURITY.md.
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 15
     steps:
-      # Full history, to tell which runs of main contain the workflow as it is.
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
-      # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
-      # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
-      - name: Install uv
-        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+      - name: Set up environment
+        uses: ./.github/actions/setup-env
         with:
-          version: "0.11.26"
-          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
-          enable-cache: true
           python-version: "3.13"
 
-      - name: Set up Python
-        run: uv python install
-
-      # The locked environment, installed before the step that holds the token, so no
-      # install code runs beside it.
       - name: Install the locked environment
         run: uv --config-file uv.toml sync --frozen
 
-      # Only the runs since ci.yml last changed: an older run may have done other work
-      # under a job's name, and would be judged against a limit set for the new.
-      - name: Report each ci.yml job's time against its limit
+      - name: Run read-only live GitHub smoke tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make test-live-github
+
+  time-limits:
+    needs: [serial, chrome, chrome-matrix, admitted-git, macos-tier, live-github]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Reads ci.yml's runs. Recorded in SUPPLY-CHAIN-SECURITY.md.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up environment
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: "3.13"
+          include-node: "false"
+
+      # Installed before the step that holds the token, so no install code runs beside it.
+      - name: Install the locked environment
+        run: uv --config-file uv.toml sync --frozen
+
+      - name: Report each ci.yml job's time against its limit and check shard weights
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           changed=$(git log -1 --format=%H -- .github/workflows/ci.yml)
-          make ci-report CI_REPORT_FLAGS="--branch main --event push --containing $changed --check"
+          make ci-report CI_REPORT_FLAGS="--branch main --event push --containing $changed --check --weights-report"
+
+  alert:
+    # Opens or updates a single tracked `[Nightly] CI failure` GitHub issue when any
+    # Nightly job fails. Only this job holds `issues: write`. Recorded in
+    # SUPPLY-CHAIN-SECURITY.md and allowlisted in devtools/check_ci.py.
+    needs: [serial, chrome, chrome-matrix, admitted-git, macos-tier, live-github, time-limits]
+    if: ${{ !cancelled() && failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Open or update Nightly failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: python3 -m devtools.nightly_alert

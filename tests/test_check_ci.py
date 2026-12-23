@@ -324,10 +324,13 @@ def test_a_static_shard_matrix_elsewhere_still_has_to_be_1_through_n(tmp_path: P
     """The nightly soak deals its parts in its own file, where the count is written."""
 
     nightly = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
-    assert "shard: [1, 2, 3, 4]" in nightly
-    root = _repository(tmp_path, nightly=nightly.replace("shard: [1, 2, 3, 4]", "shard: [1, 2, 3]"))
+    assert "shard: [1, 2, 3, 4, 5]" in nightly
+    root = _repository(
+        tmp_path,
+        nightly=nightly.replace("shard: [1, 2, 3, 4, 5]", "shard: [1, 2, 3]", 1),
+    )
 
-    assert "SHARD=…/4, so its shard matrix must be" in "\n".join(verify(root))
+    assert "SHARD=…/5, so its shard matrix must be" in "\n".join(verify(root))
 
 
 # ── The plan job, permissions, and the verdict ─────────────────────────────────────
@@ -744,6 +747,28 @@ def test_a_trusted_expression_in_a_run_line_is_fine(tmp_path: Path) -> None:
 
 
 NIGHTLY_TEXT = (ROOT / ".github" / "workflows" / "nightly.yml").read_text(encoding="utf-8")
+
+
+def test_the_nightly_deep_matrix_requires_all_interpreters_and_outer_tiers(tmp_path: Path) -> None:
+    missing_interp = NIGHTLY_TEXT.replace('["3.12", "3.14", "3.14t"]', '["3.12", "3.14"]')
+    assert "missing ['3.14t']" in "\n".join(
+        verify(_repository(tmp_path / "interp", nightly=missing_interp))
+    )
+
+    missing_macos = NIGHTLY_TEXT.replace("run: make test-macos", "run: true")
+    assert "nightly.yml job macos-tier runs no `make test-macos`" in "\n".join(
+        verify(_repository(tmp_path / "macos", nightly=missing_macos))
+    )
+
+    missing_live = NIGHTLY_TEXT.replace("run: make test-live-github", "run: true")
+    assert "nightly.yml job live-github runs no `make test-live-github`" in "\n".join(
+        verify(_repository(tmp_path / "live", nightly=missing_live))
+    )
+
+    bad_alert = NIGHTLY_TEXT.replace("      issues: write\n", "      contents: write\n")
+    assert "nightly.yml job alert must not have write permission for contents" in "\n".join(
+        verify(_repository(tmp_path / "alert", nightly=bad_alert))
+    )
 
 
 def test_the_nightly_report_alone_may_read_runs(tmp_path: Path) -> None:

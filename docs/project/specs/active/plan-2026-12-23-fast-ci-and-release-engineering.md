@@ -253,11 +253,11 @@ formats change.
 
 ### Phase 3: Deep Nightly Matrix, macOS Tier in CI, and Failure Ownership
 
-- [ ] Upgrade `.github/workflows/nightly.yml` to run 4-Python Chrome, all three
+- [x] Upgrade `.github/workflows/nightly.yml` to run 4-Python Chrome, all three
   `admitted-git` builds, `make test-macos` on `macos-26`, read-only
   `make test-live-github`, 3x serial and Chrome soak, and resilient `ci-report --check`
   with shard-skew and unweighted-file checks.
-- [ ] Add automated failure alerting (opening or commenting on a tracked Nightly failure
+- [x] Add automated failure alerting (opening or commenting on a tracked Nightly failure
   issue) and verify via `workflow_dispatch`.
 
 ### Phase 4: Release Engineering Overhaul, Rehearsal Workflows, and Live Safe Test

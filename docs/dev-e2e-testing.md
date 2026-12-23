@@ -260,9 +260,9 @@ Each has one command, one way its tests are selected, and a stated time when it 
 | Tier | Command | Selected by | When it runs |
 | --- | --- | --- | --- |
 | Default | `make test` | everything that does not skip | Every pull request in CI, as the [CI Jobs](#ci-jobs) on Ubuntu; `make verify`, and `main` or fail-closed pushes (branch code pushes run the parallel, serial, and golden tiers) |
-| Admitted Git | `make test-admitted-git` | `ADMITTED_GIT_TESTS` in the `Makefile` | Every pull request in CI, on the lowest admitted Git release, the newest patched one, and the release that reads file ages |
-| macOS | `make test-macos` | the `macos_tier` marker | Never in CI. Part of `make test` on a Mac; run it there before a release |
-| Live GitHub | `make test-live-github` | the `live_github` marker | Never in CI. By hand, before a release and after a change to GitHub URL or pull request reading |
+| Admitted Git | `make test-admitted-git` | `ADMITTED_GIT_TESTS` in the `Makefile` | Conditional on pull requests (`2.43.7`), every code push to `main` (`2.43.7`, `2.50.1`), and Nightly / release gate (all three releases including `2.56.1`) |
+| macOS | `make test-macos` | the `macos_tier` marker | Automated in Nightly (`nightly.yml`, `macos-26`) and the release gate (`_release-gate.yml`); also part of `make test` on a Mac |
+| Live GitHub | `make test-live-github` | the `live_github` marker | Automated in Nightly (`nightly.yml`, read-only with `GITHUB_TOKEN`); also runnable by hand before a release |
 
 **Admitted Git** runs acquisition, refresh, and store reads on Git releases the
 production floor admits.
@@ -434,11 +434,13 @@ differs from `pyproject.toml`’s classifiers and the free-threaded build, and a
 trigger. It also fails a permission, trigger, or expression that widens what a pull
 request can reach. Its docstring lists every rule.
 
-**The nightly soak.** `.github/workflows/nightly.yml` repeats the serial and Chrome
-tiers on the interpreter a pull request draws the Chrome tier on, so that a flake is
-found away from a pull request, then runs `make ci-report` with `--check`
-([Measuring CI](#measuring-ci)). It finds flakes; the runs on each commit of `main` are
-the coverage.
+**The nightly deep matrix and soak.** `.github/workflows/nightly.yml` runs off-peak
+every day (and on `workflow_dispatch`): 3x serial and Chrome soak on `3.13`, 4-Python
+Chrome across `3.12`/`3.14`/`3.14t`, all three pinned `admitted-git` releases (`2.43.7`,
+`2.50.1`, `2.56.1`), `make test-macos` on `macos-26`, read-only `make test-live-github`,
+`make ci-report --check --weights-report` ([Measuring CI](#measuring-ci)), and an
+automated `[Nightly] CI failure` GitHub issue alert (`devtools/nightly_alert.py`) if any
+Nightly job fails.
 
 ### Skips
 

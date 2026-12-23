@@ -325,6 +325,7 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 | Workflow | Job | Permission | What it reads or writes |
 | --- | --- | --- | --- |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
+| `nightly.yml` | `alert` | `issues: write` | Opens or comments on the single tracked `[Nightly] CI failure` issue when a Nightly job fails (`devtools/nightly_alert.py`) |
 | `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
 
 ### macOS Release Workflow Actions (December 8, 2026)
@@ -349,7 +350,9 @@ permissions are `contents: read`, the single job naming the `macos-release` envi
   artifacts, and writes nothing.
   The repository is public, so it reads nothing an anonymous reader cannot; it is
   declared so that the token’s scope is stated, not inherited.
-  No job may write issues, pull requests, or contents.
+  In `nightly.yml`, `issues: write` is isolated to the terminal `alert` job
+  (`devtools/nightly_alert.py`), which runs only on failure and touches no code or
+  artifacts. No job in `ci.yml` holds any write permission.
 - **Triggers.** `ci.yml` runs on a push to `main` and on `pull_request`, never on
   `pull_request_target` or `workflow_run`. A pull request’s run therefore gets a
   read-only token, and its workflow and the `devtools/ci_gate.py` planner and verdict it
