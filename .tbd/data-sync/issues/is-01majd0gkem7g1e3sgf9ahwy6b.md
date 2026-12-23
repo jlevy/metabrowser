@@ -3,9 +3,9 @@ type: is
 id: is-01majd0gkem7g1e3sgf9ahwy6b
 title: "Address PR #1153 Review B findings (B1-B3)"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
@@ -17,7 +17,12 @@ child_order_hints:
   - is-01majd0jg02c1jmnqrzxq2d6j1
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-23T21:30:41.645Z
-updated_at: 2026-12-23T21:30:44.612Z
+updated_at: 2026-12-23T21:32:43.078Z
 started_at: 2026-12-23T21:30:44.611Z
+closed_at: 2026-12-23T21:32:43.078Z
+close_reason: Fixed in 16d128542 on docs/cli-redesign-plan-spec
+resolution: null
+duplicate_of: null
 ---
