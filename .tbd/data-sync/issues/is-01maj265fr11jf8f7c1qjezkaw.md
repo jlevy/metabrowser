@@ -5,7 +5,7 @@ title: Holistic redesign of the metab CLI
 kind: epic
 status: in_progress
 priority: 1
-version: 13
+version: 14
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
 refs:
   - kind: pr
@@ -24,8 +24,9 @@ child_order_hints:
   - is-01maj27a0xdtsb0bkb8f1wrv5y
   - is-01maj27akjmqekvek45qef2836
   - is-01maj27b5w021pkej6wrncthvz
+  - is-01majcf1z8qgw1pcv6g7hydsrv
 created_at: 2026-12-23T18:21:32.534Z
-updated_at: 2026-12-23T20:17:54.869Z
+updated_at: 2026-12-23T21:21:09.607Z
 extensions:
   linear:
     id: 835eb138-5b43-493e-8921-58ed1a3ecd6d
