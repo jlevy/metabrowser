@@ -3,15 +3,19 @@ type: is
 id: is-01mahkn0f25ae25sjrjtw83365
 title: Wire event-log Details disclosure into shared mountOperationalStatus and Pulls refresh failures
 kind: feature
-status: open
+status: in_progress
 priority: 1
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
+hold: null
+hold_until: null
 created_at: 2026-12-23T14:07:30.273Z
-updated_at: 2026-12-23T16:49:42.789Z
+updated_at: 2026-12-23T17:34:43.674Z
+started_at: 2026-12-23T17:34:43.673Z
 ---
 Gap 2 from the 2026-12-23 Pulls newer_cache investigation.
 
