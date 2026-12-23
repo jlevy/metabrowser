@@ -1,0 +1,17 @@
+base:
+  assignee: null
+  description_hash: sha256v7:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  labels:
+    - linear
+    - Improvement
+  priority: 1
+  status: in_progress
+  title: Holistic redesign of the metab CLI
+bead_id: is-01maj265fr11jf8f7c1qjezkaw
+external_id: 835eb138-5b43-493e-8921-58ed1a3ecd6d
+external_key: OS-642
+external_url: https://linear.app/finterm-ai/issue/OS-642/holistic-redesign-of-the-metab-cli
+remote_updated_at: 2026-12-23T18:22:41.104Z
+state: linked
+synced_at: 2026-12-23T18:22:41.416Z
+type: lk
