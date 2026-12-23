@@ -324,6 +324,29 @@ async def _default_branch_first_parent_oids(
     )
 
 
+def _trace_first_parent_oids(
+    tip_oid: str,
+    commits: Sequence[tuple[str, tuple[str, ...], int, int, str, str, str]],
+) -> tuple[frozenset[str], bool]:
+    """Trace the first-parent spine from *tip_oid* through *commits* in memory.
+
+    Returns ``(oids, tip_found)``. When *tip_oid* is absent from *commits* (for example
+    because ``--until`` excluded the tip on a historical bucket or item lookup),
+    ``tip_found`` is ``False`` so the caller falls back to ``git rev-list --first-parent``.
+    """
+    first_parent_by_oid: dict[str, str | None] = {
+        oid: (parents[0] if parents else None) for oid, parents, *_rest in commits
+    }
+    if tip_oid not in first_parent_by_oid:
+        return frozenset(), False
+    spine: set[str] = set()
+    cursor: str | None = tip_oid
+    while cursor is not None and cursor not in spine and cursor in first_parent_by_oid:
+        spine.add(cursor)
+        cursor = first_parent_by_oid[cursor]
+    return frozenset(spine), True
+
+
 class CommitsUpdateSource:
     """Core Git commit source backed by streaming ``git log -z``."""
 
@@ -353,42 +376,85 @@ class CommitsUpdateSource:
                 token="unborn",
             )
 
-        scope = await current_history_scope(location, wants_all=wants_all, state=query.ref_state)
-        if not scope.arguments:
-            return UpdateSourceResult(
-                coverage=SourceCoverage(id=self.id, state="ready"),
-                token="empty",
+        default_tip = query.default_branch_tip
+        if default_tip is None and query.default_branch is None:
+            _branch_name, default_tip = await resolve_default_branch(
+                location, served_ref=query.served_ref
             )
+
+        walk_tip: str | None = None
+        if wants_all:
+            scope = await current_history_scope(location, wants_all=True, state=query.ref_state)
+            if not scope.arguments:
+                return UpdateSourceResult(
+                    coverage=SourceCoverage(id=self.id, state="ready"),
+                    token="empty",
+                )
+            stdin_revisions: Sequence[str] = scope.arguments
+            source_token = scope.fingerprint
+        else:
+            head_rev = context.head.get("revision")
+            walk_tip = (
+                default_tip
+                if default_tip is not None
+                else (
+                    head_rev if isinstance(head_rev, str) and is_full_revision(head_rev) else None
+                )
+            )
+            if walk_tip is None:
+                return UpdateSourceResult(
+                    coverage=SourceCoverage(id=self.id, state="ready"),
+                    token="empty",
+                )
+            stdin_revisions = (walk_tip,)
+            source_token = f"default:{walk_tip}"
 
         common_dir = await _resolve_common_git_dir(location)
         boundary = await asyncio.to_thread(read_boundary, common_dir) if common_dir else frozenset()
         is_shallow = boundary is None or bool(boundary)
 
         default_oids_task: asyncio.Task[frozenset[str]] | None = None
-        if wants_all:
-            _branch_name, default_tip = await resolve_default_branch(
-                location, served_ref=query.served_ref
+        if wants_all and default_tip is not None:
+            default_oids_task = asyncio.create_task(
+                _default_branch_first_parent_oids(
+                    location,
+                    tip_oid=default_tip,
+                    query=query,
+                    cap=self._commits_cap,
+                )
             )
-            if default_tip is not None:
-                default_oids_task = asyncio.create_task(
-                    _default_branch_first_parent_oids(
+
+        try:
+            commits, truncated, oldest_kept_ts, min_boundary_ts = await self._stream_commits(
+                location,
+                stdin_revisions=stdin_revisions,
+                query=query,
+                boundary=boundary,
+            )
+            if wants_all:
+                default_oids: frozenset[str] = (
+                    await default_oids_task if default_oids_task is not None else frozenset()
+                )
+            elif default_tip is not None and walk_tip == default_tip:
+                spine_oids, tip_found = _trace_first_parent_oids(default_tip, commits)
+                if tip_found or not commits:
+                    default_oids = spine_oids
+                else:
+                    default_oids = await _default_branch_first_parent_oids(
                         location,
                         tip_oid=default_tip,
                         query=query,
                         cap=self._commits_cap,
                     )
+            elif default_tip is not None and commits:
+                default_oids = await _default_branch_first_parent_oids(
+                    location,
+                    tip_oid=default_tip,
+                    query=query,
+                    cap=self._commits_cap,
                 )
-
-        try:
-            commits, truncated, oldest_kept_ts, min_boundary_ts = await self._stream_commits(
-                location,
-                stdin_revisions=scope.arguments,
-                query=query,
-                boundary=boundary,
-            )
-            default_oids: frozenset[str] = (
-                await default_oids_task if default_oids_task is not None else frozenset()
-            )
+            else:
+                default_oids = frozenset()
         except BaseException:
             if default_oids_task is not None and not default_oids_task.done():
                 default_oids_task.cancel()
@@ -410,7 +476,7 @@ class CommitsUpdateSource:
 
         changes: list[UpdateChange] = []
         for oid, parents, authored_at, committed_at, author_name, author_email, subject in commits:
-            on_default = (not wants_all) or (oid in default_oids)
+            on_default = oid in default_oids
             actor = _make_git_actor(author_name, author_email)
             changes.append(
                 UpdateChange(
@@ -445,7 +511,7 @@ class CommitsUpdateSource:
             ),
             changes=tuple(changes),
             truncated=truncated,
-            token=scope.fingerprint,
+            token=source_token,
         )
 
     async def _stream_commits(
@@ -568,11 +634,11 @@ class CommitsUpdateSource:
         except TimeoutError:
             raise GitTimeoutError("git log timed out and was terminated") from None
         finally:
-            await terminate_git_process(proc)
+            await terminate_git_process(proc, preserve_error=True)
             for task in (stdin_task, stderr_task):
                 if not task.done():
                     task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
 
         if not stopped_early and returncode != 0:
@@ -614,9 +680,9 @@ class RefsUpdateSource:
         )
 
         tags: list[tuple[str, str, bool, int, Actor | None]] = []
-        local_branches: list[tuple[str, str, int, Actor | None]] = []
-        origin_branches: list[tuple[str, str, int, Actor | None]] = []
-        other_remote_branches: list[tuple[str, str, int, Actor | None]] = []
+        local_branches: list[tuple[str, str, str, int, Actor | None]] = []
+        origin_branches: list[tuple[str, str, str, int, Actor | None]] = []
+        other_remote_branches: list[tuple[str, str, str, int, Actor | None]] = []
         origin_head_target: str | None = None
         ref_fingerprints: list[tuple[str, str, int]] = []
 
@@ -670,15 +736,19 @@ class RefsUpdateSource:
             elif full_name.startswith("refs/heads/"):
                 branch_name = full_name.removeprefix("refs/heads/")
                 if branch_name:
-                    local_branches.append((branch_name, revision, creator_ts, actor))
+                    local_branches.append((branch_name, full_name, revision, creator_ts, actor))
             elif full_name.startswith("refs/remotes/origin/"):
                 branch_name = full_name.removeprefix("refs/remotes/origin/")
                 if branch_name:
-                    origin_branches.append((branch_name, revision, creator_ts, actor))
+                    origin_branches.append(
+                        (branch_name, f"refs/heads/{branch_name}", revision, creator_ts, actor)
+                    )
             elif full_name.startswith("refs/remotes/"):
                 branch_name = full_name.removeprefix("refs/remotes/")
                 if branch_name:
-                    other_remote_branches.append((branch_name, revision, creator_ts, actor))
+                    other_remote_branches.append(
+                        (branch_name, full_name, revision, creator_ts, actor)
+                    )
 
         chosen_branches = (
             local_branches
@@ -687,7 +757,7 @@ class RefsUpdateSource:
             if origin_branches
             else other_remote_branches
         )
-        branch_names = {name for name, _oid, _ts, _actor in chosen_branches}
+        branch_names = {name for name, _ref_id, _oid, _ts, _actor in chosen_branches}
 
         default_branch = query.default_branch
         if default_branch is None:
@@ -728,12 +798,11 @@ class RefsUpdateSource:
                 )
             )
 
-        for branch_name, revision, creator_ts, actor in chosen_branches:
+        for branch_name, ref_id, revision, creator_ts, actor in chosen_branches:
             if branch_name == default_branch:
                 continue
             if not _in_time_bounds(creator_ts, query):
                 continue
-            ref_id = f"refs/heads/{branch_name}"
             candidates.append(
                 UpdateChange(
                     source_id=self.id,

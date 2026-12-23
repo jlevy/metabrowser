@@ -12,11 +12,20 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Final
 
 from metabrowser.git.process import GitError, GitTimeoutError, failure_detail
-from metabrowser.objects.common import Actor, ObjectHeader, format_utc_timestamp
+from metabrowser.objects.common import (
+    Actor,
+    ChangeTotals,
+    ObjectHeader,
+    Reference,
+    format_utc_timestamp,
+    parse_utc_timestamp,
+)
 from metabrowser.settings import UPDATES_DEFAULT_LIMIT, UPDATES_MAX_MEMBERS, UPDATES_SPAN_S
 from metabrowser.updates.clump import (
     ComposedUpdates,
@@ -43,6 +52,7 @@ from metabrowser.updates.registry import (
 )
 
 log = logging.getLogger(__name__)
+_KIND_TOKEN_RE: Final = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 
 
 class InvalidUpdatesParamError(ValueError):
@@ -95,12 +105,81 @@ def _failure_reason(exc: Exception) -> str:
     return "source_failed"
 
 
+def _require_type[T](value: object, expected: type[T], label: str) -> T:
+    if not isinstance(value, expected):
+        raise TypeError(f"{label} must be {expected.__name__}")
+    return value
+
+
+def _require_int(value: object, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{label} must be int")
+    return value
+
+
+def _validate_source_result(raw_result: object) -> UpdateSourceResult:
+    """Verify plugin-returned results/changes before composition so one bad source degrades alone."""
+    result = _require_type(raw_result, UpdateSourceResult, "source.read result")
+    _require_type(result.coverage, SourceCoverage, "UpdateSourceResult.coverage")
+    _require_type(result.token, str, "UpdateSourceResult.token")
+    for raw_pair in result.supersedes_kinds:
+        pair = _require_type(raw_pair, tuple, "supersedes_kinds entry")
+        if len(pair) != 2:
+            raise ValueError("supersedes_kinds entries must be (source_id, kind) tuples")
+        _require_type(pair[0], str, "supersedes_kinds source_id")
+        _require_type(pair[1], str, "supersedes_kinds kind")
+    for raw_local_id, raw_enriched in result.actor_map.items():
+        _require_type(raw_local_id, str, "actor_map key")
+        _require_type(raw_enriched, Actor, "actor_map value")
+    for raw_gh_id, raw_local_ids in result.actor_aliases.items():
+        _require_type(raw_gh_id, str, "actor_aliases key")
+        for raw_lid in raw_local_ids:
+            _require_type(raw_lid, str, "actor_aliases value")
+    for raw_change in result.changes:
+        change = _require_type(raw_change, UpdateChange, "UpdateSourceResult.changes item")
+        source_id = _require_type(change.source_id, str, "UpdateChange.source_id")
+        if not source_id:
+            raise ValueError("UpdateChange.source_id must be a non-empty string")
+        _require_type(change.subject, Reference, "UpdateChange.subject")
+        at = _require_int(change.at, "UpdateChange.at")
+        parse_utc_timestamp(format_utc_timestamp(at))
+        kind = _require_type(change.kind, str, "UpdateChange.kind")
+        if not kind or len(kind) > 64 or _KIND_TOKEN_RE.fullmatch(kind) is None:
+            raise ValueError(f"invalid UpdateChange.kind: {kind!r}")
+        _require_type(change.title, str, "UpdateChange.title")
+        href = _require_type(change.href, str, "UpdateChange.href")
+        if not href:
+            raise ValueError("UpdateChange.href must be non-empty str")
+        if change.update_title is not None:
+            _require_type(change.update_title, str, "UpdateChange.update_title")
+        if change.update_href is not None:
+            update_href = _require_type(change.update_href, str, "UpdateChange.update_href")
+            if not update_href:
+                raise ValueError("UpdateChange.update_href must be non-empty str or None")
+        if change.actor is not None:
+            _require_type(change.actor, Actor, "UpdateChange.actor")
+        _require_int(change.gap_s, "UpdateChange.gap_s")
+        if change.count_key is not None:
+            _require_type(change.count_key, str, "UpdateChange.count_key")
+        if change.member is not None:
+            _require_type(change.member, Reference, "UpdateChange.member")
+        if change.member_summary is not None:
+            _require_type(change.member_summary, ObjectHeader, "UpdateChange.member_summary")
+        detail = _require_type(change.detail, Mapping, "UpdateChange.detail")
+        for key in detail:
+            _require_type(key, str, "UpdateChange.detail key")
+        if change.changes is not None:
+            _require_type(change.changes, ChangeTotals, "UpdateChange.changes")
+        _require_type(change.tie_key, str, "UpdateChange.tie_key")
+    return result
+
+
 async def _run_single_source(
     source: UpdateSource,
     query: UpdateSourceRequest,
 ) -> UpdateSourceResult:
     try:
-        return await source.read(query)
+        return _validate_source_result(await source.read(query))
     except asyncio.CancelledError:
         raise
     except GitError as exc:
@@ -220,6 +299,7 @@ def _compute_generation(
     selected_kinds: Sequence[str],
     results: Sequence[UpdateSourceResult],
     rows: Sequence[EventRow | UpdateRow],
+    counts_by_kind: Mapping[str, int] | None = None,
 ) -> str:
     digest = hashlib.sha256()
     digest.update(b"updates-v1")
@@ -231,6 +311,9 @@ def _compute_generation(
         (actor or "").strip().lower(),
         ",".join(sorted(selected_sources)),
         ",".join(sorted(selected_kinds)),
+        ""
+        if counts_by_kind is None
+        else ",".join(f"{k}={v}" for k, v in sorted(counts_by_kind.items())),
     ]
     for result in results:
         parts.append(
@@ -238,8 +321,18 @@ def _compute_generation(
             f"{result.coverage.covers_since or ''}:{result.coverage.reason or ''}:"
             f"{'1' if result.truncated else '0'}"
         )
+    # Intentionally omit UpdateRow.open from generation so a live burst closing across a
+    # minute boundary refreshes HTTP ETag without causing spurious 409 updates_stale errors
+    # during keyset pagination.
     for row in rows:
-        parts.append(f"{row.type}:{row.id}:{row.updated_at}")
+        if isinstance(row, UpdateRow):
+            counts_sig = ",".join(f"{k}={v}" for k, v in sorted(row.counts.items()))
+            parts.append(
+                f"{row.type}:{row.id}:{row.updated_at}:{counts_sig}:"
+                f"{len(row.members)}:{'1' if row.members_truncated else '0'}"
+            )
+        else:
+            parts.append(f"{row.type}:{row.id}:{row.updated_at}")
     for part in parts:
         digest.update(b"\0")
         digest.update(part.encode("utf-8"))
@@ -300,9 +393,6 @@ async def _collect_composed(
     for result in results:
         if result.coverage.state == "ready":
             suppressed_pairs.update(result.supersedes_kinds)
-            # Authoritative GitHub activity supersedes local fallback non-default branch moves.
-            if result.coverage.id == "github-activity":
-                suppressed_pairs.add(("refs", "ref-moved"))
 
     actor_map, gh_to_git, git_to_gh = _build_actor_lookup(results)
     all_changes: list[UpdateChange] = []
@@ -397,6 +487,7 @@ async def compose_updates(
         selected_kinds=tuple(sorted(selected_kinds)),
         results=results,
         rows=filtered_rows,
+        counts_by_kind=counts_by_kind,
     )
     page_rows, next_after = slice_updates_page(
         filtered_rows,

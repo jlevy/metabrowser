@@ -27,6 +27,8 @@ from metabrowser.home import METABROWSER_CACHE_DIR_ENV
 from metabrowser.objects.common import Actor, ObjectHeader, Reference, format_utc_timestamp
 from metabrowser.server import app
 from metabrowser.source import attach_subject, reset_source_session
+from metabrowser.updates import routes as updates_routes
+from metabrowser.updates import sources as updates_sources
 from metabrowser.updates.composer import compose_updates
 from metabrowser.updates.models import SourceCoverage, UpdatesScope, UpdatesWindow
 from metabrowser.updates.registry import (
@@ -38,6 +40,7 @@ from metabrowser.updates.registry import (
     register_update_source,
     register_update_source_provider,
 )
+from metabrowser.updates.sources import CommitsUpdateSource, RefsUpdateSource
 from tests.required_tools import needs_git
 
 pytestmark = needs_git
@@ -512,6 +515,9 @@ def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> Non
         ("/api/updates", {"after": "not-a-cursor"}, "after"),
         ("/api/updates", {"sync": "maybe"}, "sync"),
         ("/api/updates", {"now": "abc"}, "now"),
+        ("/api/updates", {"now": "\u00b2"}, "now"),
+        ("/api/updates", {"bucket_start": "\u00b2", "bucket_end": "1735689600"}, "bucket_start"),
+        ("/api/updates", {"bucket_start": "1735689600", "bucket_end": "\u00b2"}, "bucket_end"),
         ("/api/updates", {"bucket_start": "2024-12-10T00:00:00Z"}, "bucket_end"),
         ("/api/updates", {"bucket_end": "2024-12-10T00:00:00Z"}, "bucket_start"),
         (
@@ -521,6 +527,11 @@ def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> Non
         ),
         ("/api/updates/item", {"type": "commit", "id": "x"}, "type"),
         ("/api/updates/item", {"type": "event", "id": ""}, "id"),
+        (
+            "/api/updates/item",
+            {"type": "event", "id": "x", "bucket_start": "\u00b2", "bucket_end": "1735689600"},
+            "bucket_start",
+        ),
     ],
 )
 def test_invalid_query_parameters_return_400_invalid_param(
@@ -630,6 +641,7 @@ def test_plugin_source_enrichment_pairing_superseding_and_item_summaries(tmp_pat
                 coverage=SourceCoverage(id=self.id, state="ready"),
                 changes=changes,
                 token="act-v1",
+                supersedes_kinds=frozenset({("refs", "ref-moved")}),
             )
 
     class _SyntheticProvider:
@@ -761,3 +773,532 @@ def test_taskgroup_cancellation_cancels_running_sources_cleanly() -> None:
 
     asyncio.run(_run())
     assert cancelled is True
+
+
+# ── Review A regression coverage (A1, A2, A4, A5, A7, A8, A12, A13) ─────────
+
+
+def test_etag_invalidates_when_update_row_closes_or_counts_by_kind_mutates(
+    tmp_path: Path,
+) -> None:
+    """A1: Closing an open burst or mutating counts_by_kind must return 200 with a new ETag."""
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+    burst_ts = 1_735_689_900  # 2025-01-01T00:05:00Z
+    extra_events: list[UpdateChange] = []
+
+    class _LiveBurstSource:
+        @property
+        def id(self) -> str:
+            return "live-burst"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"push", "release"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            burst_oid = "a" * 40
+            changes = [
+                UpdateChange(
+                    source_id=self.id,
+                    subject=Reference(type="ref", id="refs/heads/feature"),
+                    at=burst_ts,
+                    kind="push",
+                    count_key="pushes",
+                    title="Pushed to feature",
+                    href=f"/commit/{burst_oid}",
+                    clumping=True,
+                    gap_s=900,
+                    member=Reference(type="commit", id=burst_oid),
+                    tie_key=burst_oid,
+                ),
+                *extra_events,
+            ]
+            # Deliberately return a constant empty token to verify body-digest ETag honesty.
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=tuple(changes),
+                token="",
+            )
+
+    register_update_source(_LiveBurstSource())
+    client = TestClient(app)
+
+    open_now = burst_ts + 60  # 00:06:00Z (within 900s gap -> open: true)
+    closed_now = burst_ts + 1200  # 00:25:00Z (past 900s gap -> open: false)
+
+    open_res = client.get("/api/updates", params={"window": "30d", "now": str(open_now)})
+    assert open_res.status_code == 200
+    open_body = open_res.json()
+    open_etag = open_res.headers["ETag"]
+    open_update = next(r for r in open_body["rows"] if r["type"] == "update")
+    assert open_update["open"] is True
+
+    # Conditional request once the burst closes MUST return 200 with a fresh ETag (not 304)
+    # while keeping generation stable so pagination does not falsely 409.
+    closed_res = client.get(
+        "/api/updates",
+        params={"window": "30d", "now": str(closed_now)},
+        headers={"If-None-Match": open_etag},
+    )
+    assert closed_res.status_code == 200
+    assert closed_res.headers["ETag"] != open_etag
+    closed_body = closed_res.json()
+    assert closed_body["generation"] == open_body["generation"]
+    closed_update = next(r for r in closed_body["rows"] if r["type"] == "update")
+    assert closed_update["open"] is False
+
+    # Same guarantee on /api/updates/item when UpdateRow.open flips.
+    item_open = client.get(
+        "/api/updates/item",
+        params={"type": "update", "id": open_update["id"], "now": str(open_now)},
+    )
+    assert item_open.status_code == 200
+    assert item_open.json()["item"]["open"] is True
+    item_closed = client.get(
+        "/api/updates/item",
+        params={"type": "update", "id": open_update["id"], "now": str(closed_now)},
+        headers={"If-None-Match": item_open.headers["ETag"]},
+    )
+    assert item_closed.status_code == 200
+    assert item_closed.headers["ETag"] != item_open.headers["ETag"]
+    assert item_closed.json()["item"]["open"] is False
+
+    # When ?kinds=tag-created is active and counts_by_kind mutates under a blank token, ETag changes.
+    tag_before = client.get(
+        "/api/updates",
+        params={"window": "30d", "kinds": "tag-created", "now": str(closed_now)},
+    )
+    assert tag_before.status_code == 200
+    extra_events.append(
+        UpdateChange(
+            source_id="live-burst",
+            subject=Reference(type="release", id="v2.0"),
+            at=burst_ts + 30,
+            kind="release",
+            title="Release v2.0",
+            href="/view/",
+            tie_key="rel-2",
+        )
+    )
+    tag_after = client.get(
+        "/api/updates",
+        params={"window": "30d", "kinds": "tag-created", "now": str(closed_now)},
+        headers={"If-None-Match": tag_before.headers["ETag"]},
+    )
+    assert tag_after.status_code == 200
+    assert tag_after.headers["ETag"] != tag_before.headers["ETag"]
+    assert tag_after.json()["counts_by_kind"]["release"] == 1
+
+
+def test_scope_default_on_feature_branch_excludes_feature_and_side_branch_first_parent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A2: scope=default walks only the default branch; on_default_branch uses first-parent."""
+    repo = tmp_path / "repo"
+    oids = _make_sample_repo(repo)
+    # Create a side branch merged into main via --no-ff (2-parent merge) whose side commit
+    # carries a ` (#98)` suffix, and a feature-branch commit carrying ` (#99)`.
+    _git(repo, "checkout", "-q", "-b", "side-merged", "main")
+    c_side = _commit(
+        repo,
+        "side_merged.txt",
+        "from side\n",
+        "side branch commit (#98)",
+        when="2024-12-28T10:00:00Z",
+    )
+    _git(repo, "checkout", "-q", "main")
+    _git(
+        repo,
+        "merge",
+        "--no-ff",
+        "-q",
+        "-m",
+        "Merge branch 'side-merged'",
+        "side-merged",
+        when="2024-12-28T10:05:00Z",
+    )
+    _git(repo, "checkout", "-q", "feature")
+    c_feat_squash = _commit(
+        repo,
+        "feature_squash.txt",
+        "off-default\n",
+        "feature squash lookalike (#99)",
+        when="2024-12-28T11:00:00Z",
+    )
+    paths_safe._set_root_dir(repo)
+
+    class _PrProbeSource:
+        @property
+        def id(self) -> str:
+            return "pr-probe"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"merged"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="pull-request", id="98"),
+                        at=1_735_380_010,  # 2024-12-28T10:00:10Z (+10s after c_side)
+                        kind="merged",
+                        title="Pull 98",
+                        href="/pull/98",
+                        pull_number=98,
+                        pull_base_ref="main",
+                    ),
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="pull-request", id="99"),
+                        at=1_735_383_610,  # 2024-12-28T11:00:10Z (+10s after c_feat_squash)
+                        kind="merged",
+                        title="Pull 99",
+                        href="/pull/99",
+                        pull_number=99,
+                        pull_base_ref="main",
+                    ),
+                ),
+                token="probe-1",
+            )
+
+    register_update_source(_PrProbeSource())
+
+    # Spy on resolve_default_branch to prove it is NOT invoked twice per request.
+    calls = 0
+    real_resolve = updates_sources.resolve_default_branch
+
+    async def _counted_resolve(*args: Any, **kwargs: Any) -> tuple[str | None, str | None]:
+        nonlocal calls
+        calls += 1
+        return await real_resolve(*args, **kwargs)
+
+    monkeypatch.setattr(updates_routes, "resolve_default_branch", _counted_resolve)
+    monkeypatch.setattr(updates_sources, "resolve_default_branch", _counted_resolve)
+
+    client = TestClient(app)
+
+    # Checked out on `feature`: scope=default MUST exclude c_feat and c_feat_squash,
+    # AND c_side (2nd-parent commit on main) MUST NOT pair via Tier 2b squash-merge!
+    default_res = client.get(
+        "/api/updates", params={"window": "all", "scope": "default", "now": str(NOW_S)}
+    )
+    assert default_res.status_code == 200
+    assert calls == 1
+    default_rows = default_res.json()["rows"]
+    default_commit_ids = {
+        r["subject"]["id"] for r in default_rows if r["type"] == "event" and r["kind"] == "commit"
+    }
+    assert oids["c_feat"] not in default_commit_ids
+    assert c_feat_squash not in default_commit_ids
+    assert c_side in default_commit_ids  # NOT collapsed into pull 98!
+    pull98_default = next(r for r in default_rows if r["subject"]["id"] == "98")
+    assert "merge_commit" not in pull98_default["detail"]
+
+    # In scope=all, NEITHER c_feat_squash NOR c_side pairs via Tier 2b, and resolve runs once.
+    calls = 0
+    all_res = client.get(
+        "/api/updates", params={"window": "all", "scope": "all", "now": str(NOW_S)}
+    )
+    assert all_res.status_code == 200
+    assert calls == 1
+    all_rows = all_res.json()["rows"]
+    all_commit_ids = {
+        r["subject"]["id"] for r in all_rows if r["type"] == "event" and r["kind"] == "commit"
+    }
+    assert c_feat_squash in all_commit_ids
+    assert c_side in all_commit_ids
+    pr98_all = next(r for r in all_rows if r["subject"]["id"] == "98")
+    pr99_all = next(r for r in all_rows if r["subject"]["id"] == "99")
+    assert "merge_commit" not in pr98_all["detail"]
+    assert "merge_commit" not in pr99_all["detail"]
+
+
+def test_updates_item_resolves_older_commit_past_commits_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A4: /api/updates/item narrows by item_id timestamp and resolves items past commits_cap."""
+    repo = tmp_path / "repo"
+    oids = _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(
+        updates_routes,
+        "core_update_sources",
+        lambda: (CommitsUpdateSource(commits_cap=1), RefsUpdateSource()),
+    )
+    client = TestClient(app)
+
+    # Full feed with cap=1 truncates and omits c1 (the oldest commit, 2024-11-15T10:00:00Z).
+    feed = client.get(
+        "/api/updates", params={"window": "all", "scope": "all", "now": str(NOW_S)}
+    ).json()
+    assert feed["truncated"] is True
+    assert all(r["subject"]["id"] != oids["c1"] for r in feed["rows"])
+
+    # Single-item lookup STILL resolves c1 via embedded timestamp narrowing!
+    c1_id = f"commit/{oids['c1']}/commit@2024-11-15T10:00:00Z"
+    item_res = client.get(
+        "/api/updates/item",
+        params={"type": "event", "id": c1_id, "now": str(NOW_S)},
+    )
+    assert item_res.status_code == 200
+    assert item_res.json()["item"]["id"] == c1_id
+    assert item_res.json()["item"]["title"] == "initial commit"
+
+
+def test_route_paginates_long_utf8_ids_without_http_500(tmp_path: Path) -> None:
+    """A5: End-to-end route pagination succeeds for rows with 500-char UTF-8 IDs."""
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    paths_safe._set_root_dir(folder)
+
+    class _LongIdSource:
+        @property
+        def id(self) -> str:
+            return "long-ids"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"ref-moved"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="ref", id=f"refs/heads/{'雪' * 450}"),
+                        at=NOW_S - 60,
+                        kind="ref-moved",
+                        title="Long unicode branch",
+                        href="/view/",
+                        tie_key="1",
+                    ),
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="ref", id="refs/heads/short"),
+                        at=NOW_S - 120,
+                        kind="ref-moved",
+                        title="Short branch",
+                        href="/view/",
+                        tie_key="2",
+                    ),
+                ),
+                token="long-v1",
+            )
+
+    register_update_source(_LongIdSource())
+    client = TestClient(app)
+
+    page1 = client.get("/api/updates", params={"limit": "1", "now": str(NOW_S)})
+    assert page1.status_code == 200
+    cursor = page1.json()["next_after"]
+    assert cursor is not None
+    page2 = client.get("/api/updates", params={"limit": "1", "after": cursor, "now": str(NOW_S)})
+    assert page2.status_code == 200
+    assert len(page2.json()["rows"]) == 1
+    assert page2.json()["rows"][0]["title"] == "Short branch"
+
+
+def test_core_supersedes_is_consumer_agnostic_and_fault_isolates_bad_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A7: No hardcoded github-activity check; bad provider discovery and bad changes degrade."""
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+
+    # 1. Source literally named "github-activity" WITHOUT supersedes_kinds must NOT suppress refs.
+    class _NoSupersedeGithubActivity:
+        @property
+        def id(self) -> str:
+            return "github-activity"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"push"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(),
+                token="empty",
+            )
+
+    # 2. Malformed plugin returning invalid kind / empty href / out-of-range timestamp degrades
+    #    only itself to state="failed" without HTTP 500ing core commits/refs.
+    class _MalformedChangeSource:
+        @property
+        def id(self) -> str:
+            return "malformed-plugin"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"release"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="release", id="bad"),
+                        at=NOW_S - 10,
+                        kind="INVALID KIND",
+                        title="Bad",
+                        href="",
+                    ),
+                ),
+                token="bad",
+            )
+
+    register_update_source(_NoSupersedeGithubActivity())
+    register_update_source(_MalformedChangeSource())
+
+    # 3. Failing cache.providers.update_sources_for must not HTTP 500 /api/updates.
+    from metabrowser.cache import providers as cache_providers
+
+    async def _boom_provider_discovery(_app: Any) -> tuple[UpdateSource, ...]:
+        raise RuntimeError("provider discovery boom")
+
+    monkeypatch.setattr(cache_providers, "update_sources_for", _boom_provider_discovery)
+
+    client = TestClient(app)
+    res = client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)})
+    assert res.status_code == 200
+    body = res.json()
+    # refs/ref-moved is STILL present because "github-activity" did not declare supersedes_kinds.
+    assert body["counts_by_kind"]["ref-moved"] == 1
+    assert body["counts_by_kind"]["commit"] == 2
+    # Malformed source degraded cleanly to failed; core sources remained ready.
+    by_src = {s["id"]: s for s in body["sources"]}
+    assert by_src["commits"]["state"] == "ready"
+    assert by_src["refs"]["state"] == "ready"
+    assert by_src["malformed-plugin"]["state"] == "failed"
+    assert by_src["malformed-plugin"]["reason"] == "source_failed"
+
+
+def test_resolve_now_and_clock_stays_in_utc_hour_at_minute_59_and_keys_live_buckets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A8: :59:xx quantization stays inside the current UTC hour and live buckets carry minute."""
+    # 2025-01-01T00:59:30Z -> quantized inclusive end-of-minute is 2025-01-01T00:59:59Z (same hour).
+    t_59_30 = NOW_S + 3570
+    monkeypatch.setattr(updates_routes.time, "time", lambda: float(t_59_30))
+
+    now_s, clock_key = updates_routes._resolve_now_and_clock(
+        window=UpdatesWindow.d30,
+        explicit_now=None,
+        has_bucket=False,
+    )
+    assert now_s == NOW_S + 3599  # 00:59:59Z, NOT 01:00:00Z!
+    assert (now_s // 3600) * 3600 == NOW_S
+    assert clock_key == f"min:{now_s // 60}"
+
+    # Live bucket (overlapping current hour 00) includes minute in clock_key.
+    _now_live, live_bucket_key = updates_routes._resolve_now_and_clock(
+        window=UpdatesWindow.d30,
+        explicit_now=None,
+        has_bucket=True,
+        bucket_end=NOW_S + 3600,
+    )
+    assert live_bucket_key == f"bucket:{now_s // 60}"
+
+    # Purely historical bucket strictly before current hour 00 stays clock-invariant.
+    _now_hist, hist_bucket_key = updates_routes._resolve_now_and_clock(
+        window=UpdatesWindow.d30,
+        explicit_now=None,
+        has_bucket=True,
+        bucket_end=NOW_S,
+    )
+    assert hist_bucket_key == "bucket"
+
+
+def test_refs_update_source_preserves_non_origin_remote_prefix(tmp_path: Path) -> None:
+    """A12: Fallback non-origin remote branches preserve refs/remotes/<remote>/ prefix."""
+    work = tmp_path / "work"
+    oids = _make_sample_repo(work)
+    bare = tmp_path / "upstream_only.git"
+    subprocess.run(["git", "clone", "--bare", "-q", str(work), str(bare)], check=True)
+    # Replace refs/heads/* with only refs/remotes/upstream/* to exercise the fallback tier.
+    _git(bare, "update-ref", "refs/remotes/upstream/main", oids["c3"])
+    _git(bare, "update-ref", "refs/remotes/upstream/dev", oids["c_feat"])
+    _git(bare, "update-ref", "-d", "refs/heads/main")
+    _git(bare, "update-ref", "-d", "refs/heads/feature")
+
+    target = repository_store_target(git_dir=bare)
+    location = updates_routes.GitLocation.revision(target, oids["c3"])
+
+    async def _read() -> UpdateSourceResult:
+        ctx, _info = await git_repo.repo_info(location)
+        assert ctx is not None
+        query = UpdateSourceRequest(
+            location=location,
+            repo_context=ctx,
+            window=UpdatesWindow.all,
+            scope=UpdatesScope.all,
+            since_s=None,
+            until_s=None,
+            now_s=NOW_S,
+            default_branch="upstream/main",
+        )
+        return await RefsUpdateSource().read(query)
+
+    result = asyncio.run(_read())
+    ref_moved = [c for c in result.changes if c.kind == "ref-moved"]
+    assert len(ref_moved) == 1
+    assert ref_moved[0].subject == Reference(type="ref", id="refs/remotes/upstream/dev")
+    assert ref_moved[0].detail["ref"] == "refs/remotes/upstream/dev"
+    assert ref_moved[0].detail["branch"] == "upstream/dev"
+
+
+def test_commits_and_refs_sources_enforce_caps_and_clean_early_stop(tmp_path: Path) -> None:
+    """A13/A10: Injectable caps set truncated=True, honest covers_since, and reap git log cleanly."""
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    location = updates_routes.GitLocation.filesystem(repo)
+
+    async def _run() -> tuple[UpdateSourceResult, UpdateSourceResult]:
+        ctx, _info = await git_repo.repo_info(location)
+        assert ctx is not None
+        default_branch, default_tip = await updates_sources.resolve_default_branch(
+            location, served_ref="main"
+        )
+        query = UpdateSourceRequest(
+            location=location,
+            repo_context=ctx,
+            window=UpdatesWindow.all,
+            scope=UpdatesScope.all,
+            since_s=None,
+            until_s=None,
+            now_s=NOW_S,
+            default_branch=default_branch,
+            served_ref="main",
+            default_branch_tip=default_tip,
+        )
+        commits_res = await CommitsUpdateSource(commits_cap=2).read(query)
+        refs_res = await RefsUpdateSource(refs_cap=1).read(query)
+        return commits_res, refs_res
+
+    commits_res, refs_res = asyncio.run(_run())
+
+    assert commits_res.coverage.state == "ready"
+    assert commits_res.truncated is True
+    assert len(commits_res.changes) == 2
+    assert commits_res.coverage.covers_since == format_utc_timestamp(
+        min(c.at for c in commits_res.changes)
+    )
+
+    assert refs_res.coverage.state == "ready"
+    assert refs_res.truncated is True
+    assert len(refs_res.changes) == 1
+    assert refs_res.coverage.covers_since == format_utc_timestamp(refs_res.changes[0].at)

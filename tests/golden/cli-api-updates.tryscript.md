@@ -53,7 +53,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "525f08fc16f32b18",
+  "generation": "8e6f7d3e0869edb0",
   "is_repo": false,
   "window": "30d",
   "scope": "default",
@@ -88,7 +88,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "9b1eb9c776780aab",
+  "generation": "0883a772440b63ac",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -226,7 +226,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "35f6ae1a60102a57",
+  "generation": "9e1a63c15f55ed6a",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -292,7 +292,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "646242603b9e208d",
+  "generation": "e5d706bd3a6ae39c",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -357,7 +357,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "41551eaf6ce2a577",
+  "generation": "c0de251e2692d8c5",
   "is_repo": true,
   "window": "all",
   "scope": "all",
@@ -420,7 +420,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "192da472565d227d",
+  "generation": "25acf3330d82b300",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -509,10 +509,10 @@ status: 200
       }
     }
   ],
-  "next_after": "v1:35f6ae1a60102a57:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiY29tbWl0LzBiOWQ5YTBhZDI2MmQwMTljMTNmMmZlODZiYmQ1OWE5YmM4ZjU3ODcvY29tbWl0QDIwMjQtMTItMjhUMDk6MDA6MDBaIl0",
+  "next_after": "v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ",
   "complete": true,
   "truncated": false,
-  "generation": "35f6ae1a60102a57",
+  "generation": "9e1a63c15f55ed6a",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -541,8 +541,8 @@ status: 200
 ```
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&limit=2&after=v1:35f6ae1a60102a57:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiY29tbWl0LzBiOWQ5YTBhZDI2MmQwMTljMTNmMmZlODZiYmQ1OWE5YmM4ZjU3ODcvY29tbWl0QDIwMjQtMTItMjhUMDk6MDA6MDBaIl0&sync=1&now=1735689600'
-api: /api/updates?window=30d&scope=default&limit=2&after=v1:35f6ae1a60102a57:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiY29tbWl0LzBiOWQ5YTBhZDI2MmQwMTljMTNmMmZlODZiYmQ1OWE5YmM4ZjU3ODcvY29tbWl0QDIwMjQtMTItMjhUMDk6MDA6MDBaIl0&sync=1&now=1735689600
+$ metab gitroot --api '/api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600'
+api: /api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600
 status: 200
 {
   "rows": [
@@ -601,7 +601,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "35f6ae1a60102a57",
+  "generation": "9e1a63c15f55ed6a",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -637,7 +637,7 @@ api: /api/updates/item?type=event&id=ref/refs/tags/v1.0.0/tag-created@2024-12-28
 status: 200
 {
   "is_repo": true,
-  "generation": "44d8609489422d04",
+  "generation": "a6b2267926da3adf",
   "item": {
     "type": "event",
     "id": "ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z",
@@ -699,13 +699,13 @@ Error: /api/updates?after=not-a-valid-cursor&now=1735689600 returned HTTP 400
 ## Test: stale generation cursor returns 409 updates_stale
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiY29tbWl0LzBiOWQ5YTBhZDI2MmQwMTljMTNmMmZlODZiYmQ1OWE5YmM4ZjU3ODcvY29tbWl0QDIwMjQtMTItMjhUMDk6MDA6MDBaIl0&now=1735689600'
-api: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiY29tbWl0LzBiOWQ5YTBhZDI2MmQwMTljMTNmMmZlODZiYmQ1OWE5YmM4ZjU3ODcvY29tbWl0QDIwMjQtMTItMjhUMDk6MDA6MDBaIl0&now=1735689600
+$ metab gitroot --api '/api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600'
+api: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600
 status: 409
 {
   "error": "updates changed; refresh required",
   "code": "updates_stale"
 }
-Error: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiY29tbWl0LzBiOWQ5YTBhZDI2MmQwMTljMTNmMmZlODZiYmQ1OWE5YmM4ZjU3ODcvY29tbWl0QDIwMjQtMTItMjhUMDk6MDA6MDBaIl0&now=1735689600 returned HTTP 409
+Error: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600 returned HTTP 409
 ? 1
 ```

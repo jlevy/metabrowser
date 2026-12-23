@@ -80,6 +80,7 @@ class UpdateSourceRequest:
     served_ref: str | None = None
     sync: bool = False
     ref_state: str | None = None
+    default_branch_tip: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,11 +94,6 @@ class UpdateSourceResult:
     actor_map: Mapping[str, Actor] = field(default_factory=dict)
     actor_aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
     supersedes_kinds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
-
-
-# Concise aliases matching the public seam vocabulary.
-UpdatesQuery = UpdateSourceRequest
-SourceResult = UpdateSourceResult
 
 
 class UpdateSource(Protocol):
@@ -176,13 +172,11 @@ def clear_registered_update_sources() -> None:
 
 
 __all__ = [
-    "SourceResult",
     "UpdateChange",
     "UpdateSource",
     "UpdateSourceProvider",
     "UpdateSourceRequest",
     "UpdateSourceResult",
-    "UpdatesQuery",
     "clear_registered_update_sources",
     "register_update_source",
     "register_update_source_provider",

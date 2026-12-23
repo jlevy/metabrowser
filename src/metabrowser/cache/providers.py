@@ -16,10 +16,13 @@ directories are; there is no public registration surface for the alpha.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -441,7 +444,16 @@ async def update_sources_for(app: Any) -> tuple[UpdateSource, ...]:
 
     collected: list[UpdateSource] = []
     for provider in installed_providers():
-        collected.extend(await provider.update_sources(app))
+        try:
+            collected.extend(await provider.update_sources(app))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning(
+                "repository provider %s update_sources failed: %s",
+                type(provider).__name__,
+                type(exc).__name__,
+            )
     return tuple(collected)
 
 

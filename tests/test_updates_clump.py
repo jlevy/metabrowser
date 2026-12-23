@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from typing import Any
 
@@ -469,6 +470,291 @@ def test_cross_source_tag_created_deduplication_prefers_authoritative_actor() ->
     assert composed.rows[0].actor.login == "alice"
 
 
+def test_stacked_pr_merges_pair_by_exact_evidence_before_activity_fallback() -> None:
+    """A3: Tier 2a/2b beat greedy /activity matching; Tier 3 uses global min delta + actor."""
+    # Case 1: Stacked squash merges within 120 s where pull 101 lacks an /activity row while
+    # pull 102 has an /activity row at t=114. Tier 2b exact ` (#N)` must pair both cleanly.
+    c101 = "1" * 40
+    c102 = "2" * 40
+    alice = _actor("Alice", login="alice")
+    bob = _actor("Bob", login="bob")
+    act102 = UpdateChange(
+        source_id="github-activity",
+        subject=Reference(type="ref", id="refs/heads/main"),
+        at=BASE_TS + 114,
+        kind="merged",
+        title="Merged pull request onto main",
+        href=f"/commit/{c102}",
+        actor=alice,
+        clumping=False,
+        merge_commit_oid=c102,
+        pull_base_ref="main",
+        is_activity_merge=True,
+        tie_key=f"act:{c102}",
+    )
+    stacked = compose_rows(
+        [
+            _commit_change(BASE_TS + 100, c101, "Fix A (#101)", on_default=True),
+            _commit_change(BASE_TS + 114, c102, "Fix B (#102)", on_default=True),
+            _pull_merged_change(BASE_TS + 100, 101, "Fix A", actor=alice),
+            _pull_merged_change(BASE_TS + 115, 102, "Fix B", actor=alice),
+            act102,
+        ],
+        now_s=BASE_TS + 500,
+        default_branch="main",
+    )
+    assert len(stacked.rows) == 2
+    by_pr = {r.subject.id: r for r in stacked.rows if isinstance(r, EventRow)}
+    assert by_pr["101"].detail["merge_commit"] == {"type": "commit", "id": c101}
+    assert by_pr["102"].detail["merge_commit"] == {"type": "commit", "id": c102}
+
+    # Case 2: Cryptographic Tier 2a (parent_ids[1] == pull_head_oid) beats /activity fallback.
+    base_oid = "0" * 40
+    head201 = "a" * 40
+    merge201 = "3" * 40
+    c202 = "4" * 40
+    act202 = UpdateChange(
+        source_id="github-activity",
+        subject=Reference(type="ref", id="refs/heads/main"),
+        at=BASE_TS + 108,
+        kind="merged",
+        title="Merged pull request onto main",
+        href=f"/commit/{c202}",
+        actor=alice,
+        clumping=False,
+        merge_commit_oid=c202,
+        pull_base_ref="main",
+        is_activity_merge=True,
+        tie_key=f"act:{c202}",
+    )
+    crypto = compose_rows(
+        [
+            _commit_change(
+                BASE_TS + 100,
+                merge201,
+                "Merge branch 'stack-1' into main",
+                parents=(base_oid, head201),
+                on_default=True,
+            ),
+            _commit_change(BASE_TS + 108, c202, "Edited squash title", on_default=True),
+            _pull_merged_change(BASE_TS + 100, 201, "Stack 1", pull_head_oid=head201, actor=alice),
+            _pull_merged_change(BASE_TS + 110, 202, "Stack 2", actor=alice),
+            act202,
+        ],
+        now_s=BASE_TS + 500,
+        default_branch="main",
+    )
+    assert len(crypto.rows) == 2
+    by_crypto = {r.subject.id: r for r in crypto.rows if isinstance(r, EventRow)}
+    assert by_crypto["201"].detail["merge_commit"] == {"type": "commit", "id": merge201}
+    assert by_crypto["202"].detail["merge_commit"] == {"type": "commit", "id": c202}
+
+    # Case 3: Tier 3 global minimum delta pairs pull 302 (delta=1s) over pull 301 (delta=14s)
+    # when both subjects lack ` (#N)`, and refuses any /activity commit naming another pull.
+    c302 = "5" * 40
+    c999 = "6" * 40
+    act302 = UpdateChange(
+        source_id="github-activity",
+        subject=Reference(type="ref", id="refs/heads/main"),
+        at=BASE_TS + 114,
+        kind="merged",
+        title="Merged pull request onto main",
+        href=f"/commit/{c302}",
+        actor=alice,
+        clumping=False,
+        merge_commit_oid=c302,
+        pull_base_ref="main",
+        is_activity_merge=True,
+        tie_key=f"act:{c302}",
+    )
+    act999 = UpdateChange(
+        source_id="github-activity",
+        subject=Reference(type="ref", id="refs/heads/main"),
+        at=BASE_TS + 101,
+        kind="merged",
+        title="Merged pull request onto main",
+        href=f"/commit/{c999}",
+        actor=alice,
+        clumping=False,
+        merge_commit_oid=c999,
+        pull_base_ref="main",
+        is_activity_merge=True,
+        tie_key=f"act:{c999}",
+    )
+    global_min = compose_rows(
+        [
+            _commit_change(BASE_TS + 114, c302, "Edited title", on_default=True),
+            _commit_change(BASE_TS + 101, c999, "Unrelated PR (#999)", on_default=True),
+            _pull_merged_change(BASE_TS + 100, 301, "First PR", actor=alice),
+            _pull_merged_change(BASE_TS + 115, 302, "Second PR", actor=alice),
+            act302,
+            act999,
+        ],
+        now_s=BASE_TS + 500,
+        default_branch="main",
+    )
+    by_subj = {
+        (r.subject.type, r.subject.id): r for r in global_min.rows if isinstance(r, EventRow)
+    }
+    assert by_subj[("pull-request", "302")].detail["merge_commit"] == {"type": "commit", "id": c302}
+    # Pull 301 must NOT steal c302 (delta=14 > 1) or c999 (explicitly names #999 != 301).
+    assert "merge_commit" not in by_subj[("pull-request", "301")].detail
+    # Unmatched act999 survives as fallback merge for c999.
+    assert by_subj[("ref", "refs/heads/main")].detail["merge_commit"] == {
+        "type": "commit",
+        "id": c999,
+    }
+
+    # Case 4: Tier 3 prefers matching actor over a closer mismatched-actor /activity row.
+    c_alice = "7" * 40
+    c_bob = "8" * 40
+    actor_pref = compose_rows(
+        [
+            _commit_change(BASE_TS + 101, c_bob, "Bob squash", on_default=True),
+            _commit_change(BASE_TS + 105, c_alice, "Alice squash", on_default=True),
+            _pull_merged_change(BASE_TS + 100, 501, "Alice PR", actor=alice),
+            UpdateChange(
+                source_id="github-activity",
+                subject=Reference(type="ref", id="refs/heads/main"),
+                at=BASE_TS + 101,
+                kind="merged",
+                title="Merged pull request onto main",
+                href=f"/commit/{c_bob}",
+                actor=bob,
+                clumping=False,
+                merge_commit_oid=c_bob,
+                pull_base_ref="main",
+                is_activity_merge=True,
+                tie_key=f"act:{c_bob}",
+            ),
+            UpdateChange(
+                source_id="github-activity",
+                subject=Reference(type="ref", id="refs/heads/main"),
+                at=BASE_TS + 105,
+                kind="merged",
+                title="Merged pull request onto main",
+                href=f"/commit/{c_alice}",
+                actor=alice,
+                clumping=False,
+                merge_commit_oid=c_alice,
+                pull_base_ref="main",
+                is_activity_merge=True,
+                tie_key=f"act:{c_alice}",
+            ),
+        ],
+        now_s=BASE_TS + 500,
+        default_branch="main",
+    )
+    pull_501 = next(r for r in actor_pref.rows if isinstance(r, EventRow) and r.subject.id == "501")
+    assert pull_501.detail["merge_commit"] == {"type": "commit", "id": c_alice}
+
+
+def test_standalone_same_second_events_preserve_distinct_actors_and_tie_keys() -> None:
+    """A9: Same-second generic events from different actors or tie_keys are not dropped."""
+    alice = _actor("Alice", login="alice")
+    bob = _actor("Bob", login="bob")
+    changes = [
+        # Different actors, identical subject/kind/at/title/href -> both kept with ~2.
+        UpdateChange(
+            source_id="pull-requests",
+            subject=Reference(type="pull-request", id="42"),
+            at=BASE_TS + 100,
+            kind="approved",
+            title="Approved #42",
+            href="/pull/42",
+            actor=alice,
+            tie_key="rev:1",
+        ),
+        UpdateChange(
+            source_id="pull-requests",
+            subject=Reference(type="pull-request", id="42"),
+            at=BASE_TS + 100,
+            kind="approved",
+            title="Approved #42",
+            href="/pull/42",
+            actor=bob,
+            tie_key="rev:2",
+        ),
+        # Same actor & source, distinct tie_keys -> both kept with ~2.
+        UpdateChange(
+            source_id="pull-requests",
+            subject=Reference(type="pull-request", id="42"),
+            at=BASE_TS + 200,
+            kind="comment",
+            title="Commented on #42",
+            href="/pull/42",
+            actor=alice,
+            tie_key="comment:1001",
+        ),
+        UpdateChange(
+            source_id="pull-requests",
+            subject=Reference(type="pull-request", id="42"),
+            at=BASE_TS + 200,
+            kind="comment",
+            title="Commented on #42",
+            href="/pull/42",
+            actor=alice,
+            tie_key="comment:1002",
+        ),
+        # Cross-source exact duplicate with matching actor -> deduplicates to 1 row.
+        UpdateChange(
+            source_id="source-a",
+            subject=Reference(type="release", id="v3.0"),
+            at=BASE_TS + 300,
+            kind="release",
+            title="Release v3.0",
+            href="/view/",
+            actor=alice,
+            tie_key="a:1",
+        ),
+        UpdateChange(
+            source_id="source-b",
+            subject=Reference(type="release", id="v3.0"),
+            at=BASE_TS + 300,
+            kind="release",
+            title="Release v3.0",
+            href="/view/",
+            actor=alice,
+            tie_key="b:1",
+        ),
+    ]
+
+    composed = compose_rows(changes, now_s=BASE_TS + 500)
+
+    approvals = [r for r in composed.rows if isinstance(r, EventRow) and r.kind == "approved"]
+    assert len(approvals) == 2
+    assert {r.actor.login for r in approvals if r.actor is not None} == {"alice", "bob"}
+    assert sorted(r.id for r in approvals) == [
+        "pull-request/42/approved@2025-01-01T00:01:40Z",
+        "pull-request/42/approved@2025-01-01T00:01:40Z~2",
+    ]
+
+    comments = [r for r in composed.rows if isinstance(r, EventRow) and r.kind == "comment"]
+    assert len(comments) == 2
+    assert sorted(r.id for r in comments) == [
+        "pull-request/42/comment@2025-01-01T00:03:20Z",
+        "pull-request/42/comment@2025-01-01T00:03:20Z~2",
+    ]
+
+    releases = [r for r in composed.rows if isinstance(r, EventRow) and r.kind == "release"]
+    assert len(releases) == 1
+
+
+def test_pull_number_ignores_unicode_superscript_digits() -> None:
+    """A6: Unicode superscript digits in pull-request subject.id must not raise ValueError."""
+    change = UpdateChange(
+        source_id="pull-requests",
+        subject=Reference(type="pull-request", id="\u00b2"),
+        at=BASE_TS + 100,
+        kind="merged",
+        title="Weird id",
+        href="/pull/2",
+        pull_number=None,
+    )
+    composed = compose_rows([change], now_s=BASE_TS + 500, default_branch="main")
+    assert len(composed.rows) == 1
+
+
 # ── Strict total order & exhaustive page-cut invariance ─────────────────────
 
 
@@ -568,30 +854,91 @@ def test_cursor_codec_round_trip_and_strict_rejection() -> None:
     assert decoded.generation == gen
     assert decoded.updated_at == row.updated_at
     assert decoded.type == "event"
-    assert decoded.id == row.id
+    assert decoded.id_hash == hashlib.sha256(row.id.encode("utf-8")).hexdigest()[:32]
 
     # Stale generation raises StaleUpdatesCursorError.
     with pytest.raises(StaleUpdatesCursorError):
         slice_updates_page([row], "1111111111111111", after=token, limit=10)
 
+    # Matching generation with a tampered id_hash raises InvalidUpdatesCursorError.
+    tampered = (
+        "v1:"
+        + gen
+        + ":"
+        + base64.urlsafe_b64encode(
+            json.dumps([row.updated_at, "event", "f" * 32], separators=(",", ":")).encode("ascii")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    with pytest.raises(InvalidUpdatesCursorError):
+        slice_updates_page([row], gen, after=tampered, limit=10)
+
     def _b64(obj: Any) -> str:
         raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
+    valid_hash = "0" * 32
     malformed = [
         "",
-        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", "x"]),
-        "v1:nothex:" + _b64(["2025-01-01T00:00:00Z", "event", "x"]),
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash]),
+        "v1:nothex:" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash]),
         "v1:" + gen + ":not==padded",
         "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event"]),  # wrong arity
-        "v1:" + gen + ":" + _b64(["2025-99-99T00:00:00Z", "event", "x"]),  # invalid timestamp
-        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "commit", "x"]),  # invalid type
-        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", ""]),  # empty id
+        "v1:" + gen + ":" + _b64(["2025-99-99T00:00:00Z", "event", valid_hash]),  # bad timestamp
+        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "commit", valid_hash]),  # invalid type
+        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", ""]),  # empty hash
+        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", "not-32-hex"]),  # non-hex hash
         "v1:" + gen + ":" + ("a" * (CURSOR_MAX_CHARS + 10)),
     ]
     for bad in malformed:
         with pytest.raises(InvalidUpdatesCursorError, match="invalid"):
             decode_updates_cursor(bad)
+
+
+def test_cursor_codec_handles_long_and_multibyte_utf8_ids_without_overflow() -> None:
+    """A5: Fixed-size keyset cursors never overflow even on 512-char UTF-8 or long ref IDs."""
+    long_rows = [
+        EventRow(
+            type="event",
+            id=f"ref/refs/heads/{'雪' * 480}/ref-moved@2025-01-01T00:03:00Z",
+            href="/view/",
+            title="Unicode ref",
+            updated_at="2025-01-01T00:03:00Z",
+            kind="ref-moved",
+            subject=Reference(type="ref", id=f"refs/heads/{'雪' * 480}"),
+        ),
+        EventRow(
+            type="event",
+            id=f"ref/refs/heads/{'nested/' * 120}leaf/ref-moved@2025-01-01T00:02:00Z",
+            href="/view/",
+            title="Deep nested ref",
+            updated_at="2025-01-01T00:02:00Z",
+            kind="ref-moved",
+            subject=Reference(type="ref", id=f"refs/heads/{'nested/' * 120}leaf"),
+        ),
+        EventRow(
+            type="event",
+            id="commit/" + ("a" * 40) + "/commit@2025-01-01T00:01:00Z",
+            href="/commit/" + ("a" * 40),
+            title="Normal commit",
+            updated_at="2025-01-01T00:01:00Z",
+            kind="commit",
+            subject=Reference(type="commit", id="a" * 40),
+        ),
+    ]
+    gen = "fedcba9876543210"
+    collected: list[EventRow | UpdateRow] = []
+    cursor: str | None = None
+    while True:
+        page, next_after = slice_updates_page(long_rows, gen, after=cursor, limit=1)
+        collected.extend(page)
+        if next_after is None:
+            break
+        assert len(next_after) <= CURSOR_MAX_CHARS
+        assert len(next_after) < 120
+        cursor = next_after
+    assert collected == long_rows
 
 
 def test_closed_wire_models_forbid_extra_fields_and_omit_none_changes() -> None:

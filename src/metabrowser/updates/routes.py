@@ -18,6 +18,7 @@ Follows four shared server invariants:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import time
@@ -39,9 +40,11 @@ from metabrowser.objects.common import parse_utc_timestamp
 from metabrowser.settings import (
     UPDATES_DEFAULT_LIMIT,
     UPDATES_MAX_LIMIT,
+    UPDATES_SPAN_S,
 )
 from metabrowser.source import as_git_revision_subject, get_source_session
 from metabrowser.updates.clump import (
+    SQUASH_PAIR_WINDOW_S,
     InvalidUpdatesCursorError,
     StaleUpdatesCursorError,
     decode_updates_cursor,
@@ -72,6 +75,9 @@ _MAX_NOW_EPOCH: Final[int] = 253_402_300_799
 _MAX_ACTOR_LEN: Final[int] = 128
 _MAX_ITEM_ID_LEN: Final[int] = 512
 _TOKEN_RE: Final = re.compile(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+_ITEM_ID_TS_RE: Final = re.compile(
+    r"@([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)(?:~[1-9][0-9]*)?\Z"
+)
 
 
 def _invalid_param(param: str, message: str) -> JSONResponse:
@@ -115,12 +121,21 @@ def _parse_scope(request: Request, *, default: UpdatesScope) -> UpdatesScope | J
         return _invalid_param("scope", f"scope must be one of: {allowed}")
 
 
+def _is_ascii_int(value: str) -> bool:
+    if not value or not value.isascii():
+        return False
+    return value.isdigit() or (value.startswith("-") and len(value) > 1 and value[1:].isdigit())
+
+
 def _parse_now(request: Request) -> int | None | JSONResponse:
     raw = request.query_params.get("now")
     if raw is None or raw == "":
         return None
+    stripped = raw.strip()
+    if not _is_ascii_int(stripped):
+        return _invalid_param("now", "now must be an integer Unix timestamp in seconds")
     try:
-        parsed = int(raw)
+        parsed = int(stripped)
     except ValueError:
         return _invalid_param("now", "now must be an integer Unix timestamp in seconds")
     if parsed < 0 or parsed > _MAX_NOW_EPOCH:
@@ -132,8 +147,13 @@ def _parse_timestamp_param(raw: str, param: str) -> int | JSONResponse:
     stripped = raw.strip()
     if not stripped:
         return _invalid_param(param, f"{param} must be a Unix timestamp or UTC ISO-8601 string")
-    if stripped.isdigit() or (stripped.startswith("-") and stripped[1:].isdigit()):
-        parsed = int(stripped)
+    if _is_ascii_int(stripped):
+        try:
+            parsed = int(stripped)
+        except ValueError:
+            return _invalid_param(
+                param, f"{param} must be Unix seconds or UTC ISO-8601 YYYY-MM-DDTHH:MM:SSZ"
+            )
         if parsed < 0 or parsed > _MAX_NOW_EPOCH:
             return _invalid_param(param, f"{param} is outside the supported UTC timestamp range")
         return parsed
@@ -200,11 +220,29 @@ def _parse_actor(request: Request) -> str | None | JSONResponse:
 
 
 def _clamped_limit(raw: str) -> int:
+    stripped = raw.strip()
+    if not _is_ascii_int(stripped):
+        return UPDATES_DEFAULT_LIMIT
     try:
-        value = int(raw)
+        value = int(stripped)
     except ValueError:
         return UPDATES_DEFAULT_LIMIT
     return max(1, min(value, UPDATES_MAX_LIMIT))
+
+
+def _extract_item_timestamp(item_id: str) -> int | None:
+    """Extract the trailing UTC-second epoch from an event/update item ID, if present."""
+    match = _ITEM_ID_TS_RE.search(item_id)
+    if match is None:
+        return None
+    try:
+        dt = parse_utc_timestamp(match.group(1))
+    except ValueError:
+        return None
+    epoch = int(dt.timestamp())
+    if epoch < 0 or epoch > _MAX_NOW_EPOCH:
+        return None
+    return epoch
 
 
 def _resolve_now_and_clock(
@@ -212,17 +250,22 @@ def _resolve_now_and_clock(
     window: UpdatesWindow,
     explicit_now: int | None,
     has_bucket: bool,
+    bucket_end: int | None = None,
 ) -> tuple[int, str]:
     if explicit_now is not None:
         return explicit_now, f"now:{explicit_now}"
-    # Ceiling-quantize to the end of the current UTC minute so ETag identity and body match
-    # while commits/events made earlier in the same minute remain included.
-    now_s = min(_MAX_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+    # Quantize to the inclusive last second of the current UTC minute so same-minute
+    # commits/events stay included without crossing into the next UTC hour span at :59:xx.
+    now_s = min(_MAX_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60 - 1)
+    minute_bucket = now_s // 60
     if has_bucket:
+        live_span_start = (now_s // UPDATES_SPAN_S) * UPDATES_SPAN_S
+        if bucket_end is None or bucket_end > live_span_start:
+            return now_s, f"bucket:{minute_bucket}"
         return now_s, "bucket"
     if window is UpdatesWindow.all:
-        return now_s, f"all:{now_s // 60}"
-    return now_s, f"min:{now_s // 60}"
+        return now_s, f"all:{minute_bucket}"
+    return now_s, f"min:{minute_bucket}"
 
 
 async def _resolve_repo(
@@ -304,15 +347,25 @@ async def _gather_extra_sources(request: Request, *, is_repo: bool) -> tuple[Upd
         # metabrowser.cache.providers or builtin_plugins.github.* (test_plugin_public_api.py).
         from metabrowser.cache.providers import update_sources_for
 
-        collected.extend(await update_sources_for(request.app))
+        try:
+            collected.extend(await update_sources_for(request.app))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("provider update source discovery failed: %s", type(exc).__name__)
     return tuple(collected)
 
 
-def _etag_json_response(request: Request, identity: str, payload: dict[str, object]) -> Response:
-    headers = etag_headers(build_scoped_etag(identity))
+def _etag_json_response(
+    request: Request, scope_prefix: str, payload: dict[str, object]
+) -> Response:
+    """Serialize *payload* once and derive a strong scoped ETag from the exact response bytes."""
+    body = bytes(JSONResponse(payload).body)
+    body_digest = hashlib.sha256(body).hexdigest()
+    headers = etag_headers(build_scoped_etag(f"{scope_prefix}\0{body_digest}"))
     if matches_if_none_match(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
-    return JSONResponse(payload, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
 
 
 async def api_updates(request: Request) -> Response:
@@ -357,6 +410,7 @@ async def api_updates(request: Request) -> Response:
         window=window,
         explicit_now=explicit_now,
         has_bucket=(bucket_start is not None),
+        bucket_end=bucket_end,
     )
     since_s, until_s, bucket_model = window_bounds(
         window=window,
@@ -403,14 +457,15 @@ async def api_updates(request: Request) -> Response:
             )
         except InvalidUpdatesParamError as exc:
             return _invalid_param(exc.param, str(exc))
+        except InvalidUpdatesCursorError:
+            return _invalid_param("after", "invalid cursor")
         except StaleUpdatesCursorError:
             return JSONResponse(
                 {"error": "updates changed; refresh required", "code": "updates_stale"},
                 status_code=409,
             )
         payload = outcome.response.to_wire()
-        etag_id = f"updates\0plain\0{outcome.response.generation}\0{after or ''}\0{limit}"
-        return _etag_json_response(request, etag_id, payload)
+        return _etag_json_response(request, "updates\0plain", payload)
 
     extra_sources = await _gather_extra_sources(request, is_repo=True)
     # Pure local-Git fast path memoizes settled responses under ref_state in route_memo.
@@ -436,7 +491,7 @@ async def api_updates(request: Request) -> Response:
         if kept is not None:
             return kept
 
-    default_branch, _default_tip = await resolve_default_branch(location, served_ref=served_ref)
+    default_branch, default_tip = await resolve_default_branch(location, served_ref=served_ref)
     query = UpdateSourceRequest(
         location=location,
         repo_context=context,
@@ -449,6 +504,7 @@ async def api_updates(request: Request) -> Response:
         served_ref=served_ref,
         sync=sync,
         ref_state=state,
+        default_branch_tip=default_tip,
     )
     try:
         outcome = await compose_updates(
@@ -464,6 +520,8 @@ async def api_updates(request: Request) -> Response:
         )
     except InvalidUpdatesParamError as exc:
         return _invalid_param(exc.param, str(exc))
+    except InvalidUpdatesCursorError:
+        return _invalid_param("after", "invalid cursor")
     except StaleUpdatesCursorError:
         return JSONResponse(
             {"error": "updates changed; refresh required", "code": "updates_stale"},
@@ -474,11 +532,7 @@ async def api_updates(request: Request) -> Response:
     if memo_key is not None and outcome.response.complete and await ref_state(location) == state:
         return keep_answer(request, memo_key, payload)
 
-    etag_id = (
-        f"updates\0{location.identity}\0{outcome.response.generation}\0"
-        f"{after or ''}\0{limit}\0{'|'.join(outcome.source_tokens)}"
-    )
-    return _etag_json_response(request, etag_id, payload)
+    return _etag_json_response(request, f"updates\0{location.identity}", payload)
 
 
 async def api_updates_item(request: Request) -> Response:
@@ -515,6 +569,7 @@ async def api_updates_item(request: Request) -> Response:
         window=window,
         explicit_now=explicit_now,
         has_bucket=(bucket_start is not None),
+        bucket_end=bucket_end,
     )
     since_s, until_s, bucket_model = window_bounds(
         window=window,
@@ -522,6 +577,18 @@ async def api_updates_item(request: Request) -> Response:
         bucket_start=bucket_start,
         bucket_end=bucket_end,
     )
+    # Narrow default unbounded item lookups using the UTC timestamp embedded in item_id so
+    # older valid items past UPDATES_COMMITS_CAP still resolve without a full all-branch walk.
+    if not request.query_params.get("window") and bucket_start is None:
+        item_ts = _extract_item_timestamp(item_id)
+        if item_ts is not None:
+            if item_type == "update":
+                span_bucket = (item_ts // UPDATES_SPAN_S) * UPDATES_SPAN_S
+                since_s = span_bucket
+                until_s = min(_MAX_NOW_EPOCH + 1, span_bucket + UPDATES_SPAN_S)
+            else:
+                since_s = max(0, item_ts - SQUASH_PAIR_WINDOW_S)
+                until_s = min(_MAX_NOW_EPOCH + 1, item_ts + SQUASH_PAIR_WINDOW_S + 1)
 
     location = session_git_location()
     context, info, state, served_ref = await _resolve_repo(location)
@@ -561,7 +628,7 @@ async def api_updates_item(request: Request) -> Response:
             return _invalid_param(exc.param, str(exc))
     else:
         extra_sources = await _gather_extra_sources(request, is_repo=True)
-        default_branch, _default_tip = await resolve_default_branch(location, served_ref=served_ref)
+        default_branch, default_tip = await resolve_default_branch(location, served_ref=served_ref)
         query = UpdateSourceRequest(
             location=location,
             repo_context=context,
@@ -574,6 +641,7 @@ async def api_updates_item(request: Request) -> Response:
             served_ref=served_ref,
             sync=sync,
             ref_state=state,
+            default_branch_tip=default_tip,
         )
         try:
             item_response = await resolve_update_item(
@@ -595,8 +663,8 @@ async def api_updates_item(request: Request) -> Response:
         )
 
     payload = item_response.model_dump(mode="json")
-    etag_id = f"updates-item\0{item_response.generation}\0{item_type}\0{item_id}"
-    return _etag_json_response(request, etag_id, payload)
+    scope_prefix = f"updates-item\0{location.identity if is_repo else 'plain'}"
+    return _etag_json_response(request, scope_prefix, payload)
 
 
 UPDATES_ROUTES: Final[list[Route]] = [

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import re
 from collections.abc import Sequence
@@ -49,7 +50,14 @@ CURSOR_MAX_CHARS: Final[int] = 512
 _MAX_RETAINED_SUMMARIES: Final[int] = 1_000
 
 _GENERATION_RE: Final = re.compile(r"\A[0-9a-f]{16}\Z")
+_ID_HASH_RE: Final = re.compile(r"\A[0-9a-f]{32}\Z")
 _CURSOR_RE: Final = re.compile(r"\Av1:([0-9a-f]{16}):([A-Za-z0-9_-]{4,492})\Z")
+_PR_SUFFIX_RE: Final = re.compile(r" \(#([1-9][0-9]*)\)\Z")
+
+
+def _cursor_id_hash(row_id: str) -> str:
+    """Fixed-width 128-bit digest of *row_id* so cursors stay bounded for any ID length."""
+    return hashlib.sha256(row_id.encode("utf-8")).hexdigest()[:32]
 
 
 class InvalidUpdatesCursorError(ValueError):
@@ -67,7 +75,7 @@ class UpdatesCursor:
     generation: str
     updated_at: str
     type: Literal["event", "update"]
-    id: str
+    id_hash: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,16 +91,17 @@ class ComposedUpdates:
 def encode_updates_cursor(generation: str, row: EventRow | UpdateRow) -> str:
     """Encode an opaque generation-pinned keyset cursor for *row*.
 
-    Format: ``v1:<16-hex-generation>:<base64url(json([updated_at, type, id]))>`` without
-    ``=`` padding.
+    Format: ``v1:<16-hex-generation>:<base64url(json([updated_at, type, id_hash]))>``
+    without ``=`` padding, where ``id_hash`` is the 32-hex SHA-256 prefix of ``row.id``.
+    Fixed-width encoding guarantees cursors stay ~110 chars regardless of ref/ID length.
     """
     if _GENERATION_RE.fullmatch(generation) is None:
         raise ValueError(f"generation must be 16 lowercase hex chars, got {generation!r}")
     raw = json.dumps(
-        [row.updated_at, row.type, row.id],
+        [row.updated_at, row.type, _cursor_id_hash(row.id)],
         separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
+        ensure_ascii=True,
+    ).encode("ascii")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     token = f"v1:{generation}:{encoded}"
     if len(token) > CURSOR_MAX_CHARS:
@@ -128,7 +137,7 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         raise InvalidUpdatesCursorError("invalid updates cursor") from exc
     if not isinstance(parsed, list) or len(parsed) != 3:
         raise InvalidUpdatesCursorError("invalid updates cursor")
-    updated_at, row_type, row_id = parsed
+    updated_at, row_type, id_hash = parsed
     if not isinstance(updated_at, str):
         raise InvalidUpdatesCursorError("invalid updates cursor")
     try:
@@ -137,13 +146,13 @@ def decode_updates_cursor(raw: str) -> UpdatesCursor:
         raise InvalidUpdatesCursorError("invalid updates cursor") from exc
     if row_type not in ("event", "update"):
         raise InvalidUpdatesCursorError("invalid updates cursor")
-    if not isinstance(row_id, str) or not row_id:
+    if not isinstance(id_hash, str) or _ID_HASH_RE.fullmatch(id_hash) is None:
         raise InvalidUpdatesCursorError("invalid updates cursor")
     return UpdatesCursor(
         generation=generation,
         updated_at=updated_at,
         type=row_type,
-        id=row_id,
+        id_hash=id_hash,
     )
 
 
@@ -161,8 +170,18 @@ def slice_updates_page(
         cursor = decode_updates_cursor(after)
         if cursor.generation != generation:
             raise StaleUpdatesCursorError("updates changed; refresh required")
-        boundary = (cursor.updated_at, cursor.type, cursor.id)
-        remaining = [row for row in rows if (row.updated_at, row.type, row.id) < boundary]
+        match_idx: int | None = None
+        for idx, row in enumerate(rows):
+            if (
+                row.updated_at == cursor.updated_at
+                and row.type == cursor.type
+                and _cursor_id_hash(row.id) == cursor.id_hash
+            ):
+                match_idx = idx
+                break
+        if match_idx is None:
+            raise InvalidUpdatesCursorError("invalid updates cursor")
+        remaining = list(rows[match_idx + 1 :])
     else:
         remaining = list(rows)
     page = tuple(remaining[:limit])
@@ -182,9 +201,43 @@ def _effective_commit_oid(change: UpdateChange) -> str | None:
 def _effective_pull_number(change: UpdateChange) -> int | None:
     if change.pull_number is not None:
         return change.pull_number
-    if change.subject.type == "pull-request" and change.subject.id.isdigit():
+    if (
+        change.subject.type == "pull-request"
+        and change.subject.id.isascii()
+        and change.subject.id.isdigit()
+    ):
         return int(change.subject.id)
     return None
+
+
+def _normalized_actor_key(actor: Actor | None) -> tuple[str, str, str]:
+    if actor is None:
+        return ("", "", "")
+    return (
+        (actor.contributor_id or "").lower(),
+        (actor.login or "").lower(),
+        actor.name.strip().lower(),
+    )
+
+
+def _actor_match_rank(first: Actor | None, second: Actor | None) -> int:
+    """Rank actor agreement for heuristic pairing: 0 = match, 1 = unknown, 2 = mismatch."""
+    if first is None or second is None:
+        return 1
+    if (
+        first.contributor_id
+        and second.contributor_id
+        and first.contributor_id.lower() == second.contributor_id.lower()
+    ):
+        return 0
+    if first.login and second.login and first.login.lower() == second.login.lower():
+        return 0
+    return 2
+
+
+def _subject_pr_number(title: str) -> int | None:
+    match = _PR_SUFFIX_RE.search(title.rstrip())
+    return int(match.group(1)) if match is not None else None
 
 
 def _attach_merge_commit(change: UpdateChange, commit_oid: str) -> UpdateChange:
@@ -199,52 +252,143 @@ def _pair_and_deduplicate(
     *,
     default_branch: str | None,
 ) -> list[UpdateChange]:
-    """Apply two-tier squash-merge pairing and cross-source tag deduplication."""
+    """Apply strongest-to-weakest squash-merge pairing and cross-source tag deduplication.
+
+    Pairing precedence:
+    1. Tier 1: explicit ``merge_commit_oid`` on a pull-request merge event.
+    2. Tier 2a: cryptographic 2-parent merge commit (``parent_ids[1] == pull_head_oid``).
+    3. Tier 2b: exact default-branch squash-merge subject `` (#<N>)`` within ``+/-120 s``.
+    4. Tier 3: global minimum-delta matching against remaining unclaimed ``/activity``
+       merge rows (preferring matching actor and refusing commits ending in another PR's
+       `` (#<other_N>)`` suffix).
+    5. Surviving unmatched ``/activity`` merges still collapse their commit row when no
+       pull-request catalog entry claimed them.
+    """
     items = list(changes)
     suppressed: set[int] = set()
 
-    # Step 1: Collect pull-request merged events and GitHub /activity merge rows.
+    # Collect standalone commits, pull-request merged events, and GitHub /activity merge rows.
+    commit_by_oid: dict[str, int] = {}
+    commit_indices: list[int] = []
     pr_merged_indices: list[int] = []
     activity_merge_indices: list[int] = []
     for idx, change in enumerate(items):
         if change.clumping:
             continue
-        if change.is_activity_merge and change.kind == "merged":
+        if change.kind == "commit":
+            oid = _effective_commit_oid(change)
+            if oid is not None and oid not in commit_by_oid:
+                commit_by_oid[oid] = idx
+                commit_indices.append(idx)
+        elif change.is_activity_merge and change.kind == "merged":
             activity_merge_indices.append(idx)
         elif change.subject.type == "pull-request" and change.kind == "merged":
             pr_merged_indices.append(idx)
 
-    # First suppress /activity merge rows whose OID is already explicitly on a pull-request merge.
-    explicit_pr_oids = {
-        items[idx].merge_commit_oid
-        for idx in pr_merged_indices
-        if items[idx].merge_commit_oid is not None
-    }
-    claimed_activity_indices: set[int] = set()
-    for act_idx in activity_merge_indices:
-        act = items[act_idx]
-        if act.merge_commit_oid is not None and act.merge_commit_oid in explicit_pr_oids:
-            suppressed.add(act_idx)
-            claimed_activity_indices.add(act_idx)
-
-    # Match pull-request merged rows lacking merge_commit_oid to /activity merge rows within +/-120 s.
-    pr_without_oid = sorted(
-        (idx for idx in pr_merged_indices if items[idx].merge_commit_oid is None),
+    pr_merged_indices.sort(
         key=lambda idx: (
             items[idx].at,
             _effective_pull_number(items[idx]) or 0,
             items[idx].subject.id,
             items[idx].tie_key,
-        ),
+        )
     )
-    for pr_idx in pr_without_oid:
+    activity_by_oid: dict[str, list[int]] = {}
+    for act_idx in activity_merge_indices:
+        act_oid = items[act_idx].merge_commit_oid
+        if act_oid:
+            activity_by_oid.setdefault(act_oid, []).append(act_idx)
+
+    claimed_commit_oids: set[str] = set()
+    claimed_activity_indices: set[int] = set()
+    paired_pr_indices: set[int] = set()
+
+    def _claim_oid_for_pr(pr_idx: int, target_oid: str) -> None:
+        commit_idx = commit_by_oid.get(target_oid)
+        if commit_idx is not None and target_oid not in claimed_commit_oids:
+            claimed_commit_oids.add(target_oid)
+            suppressed.add(commit_idx)
+        else:
+            claimed_commit_oids.add(target_oid)
+        for act_idx in activity_by_oid.get(target_oid, ()):
+            claimed_activity_indices.add(act_idx)
+            suppressed.add(act_idx)
+        items[pr_idx] = _attach_merge_commit(items[pr_idx], target_oid)
+        paired_pr_indices.add(pr_idx)
+
+    # Tier 1: Explicit merge_commit_oid on pull-request merged events.
+    for pr_idx in pr_merged_indices:
+        target_oid = items[pr_idx].merge_commit_oid
+        if target_oid:
+            _claim_oid_for_pr(pr_idx, target_oid)
+
+    # Tier 2a: Cryptographic 2-parent merge match (parent_ids[1] == pull_head_oid).
+    for pr_idx in pr_merged_indices:
+        if pr_idx in paired_pr_indices:
+            continue
         pr = items[pr_idx]
-        candidates: list[tuple[int, str, int]] = []
+        if not pr.pull_head_oid:
+            continue
+        parent_candidates: list[tuple[int, str, int]] = []
+        for c_idx in commit_indices:
+            commit_change = items[c_idx]
+            oid = _effective_commit_oid(commit_change)
+            if oid is None or oid in claimed_commit_oids:
+                continue
+            if (
+                len(commit_change.parent_ids) >= 2
+                and commit_change.parent_ids[1] == pr.pull_head_oid
+            ):
+                parent_candidates.append((abs(commit_change.at - pr.at), oid, c_idx))
+        if parent_candidates:
+            parent_candidates.sort()
+            _delta, matched_oid, _c_idx = parent_candidates[0]
+            _claim_oid_for_pr(pr_idx, matched_oid)
+
+    # Tier 2b: Exact default-branch squash-merge subject ` (#<N>)` within +/-120 s.
+    for pr_idx in pr_merged_indices:
+        if pr_idx in paired_pr_indices:
+            continue
+        pr = items[pr_idx]
+        pull_num = _effective_pull_number(pr)
+        base_matches_default = (
+            default_branch is None or pr.pull_base_ref is None or pr.pull_base_ref == default_branch
+        )
+        if pull_num is None or not base_matches_default:
+            continue
+        suffix = f" (#{pull_num})"
+        squash_candidates: list[tuple[int, str, int]] = []
+        for c_idx in commit_indices:
+            commit_change = items[c_idx]
+            oid = _effective_commit_oid(commit_change)
+            if oid is None or oid in claimed_commit_oids:
+                continue
+            if not commit_change.on_default_branch:
+                continue
+            if not commit_change.title.rstrip().endswith(suffix):
+                continue
+            delta = abs(commit_change.at - pr.at)
+            if delta <= SQUASH_PAIR_WINDOW_S:
+                squash_candidates.append((delta, oid, c_idx))
+        if squash_candidates:
+            squash_candidates.sort()
+            _delta, matched_oid, _c_idx = squash_candidates[0]
+            _claim_oid_for_pr(pr_idx, matched_oid)
+
+    # Tier 3: Global minimum-delta matching for remaining unpaired PRs against unclaimed
+    # /activity merge rows (preferring matching actor, refusing conflicting ` (#<other_N>)`).
+    activity_pairs: list[tuple[int, int, str, int, str, str, int, int]] = []
+    for pr_idx in pr_merged_indices:
+        if pr_idx in paired_pr_indices:
+            continue
+        pr = items[pr_idx]
+        pr_num = _effective_pull_number(pr)
         for act_idx in activity_merge_indices:
             if act_idx in claimed_activity_indices:
                 continue
             act = items[act_idx]
-            if not act.merge_commit_oid:
+            act_oid = act.merge_commit_oid
+            if not act_oid or act_oid in claimed_commit_oids:
                 continue
             if (
                 pr.pull_base_ref is not None
@@ -253,118 +397,51 @@ def _pair_and_deduplicate(
             ):
                 continue
             delta = abs(act.at - pr.at)
-            if delta <= SQUASH_PAIR_WINDOW_S:
-                candidates.append((delta, act.merge_commit_oid, act_idx))
-        if candidates:
-            candidates.sort()
-            _delta, matched_oid, act_idx = candidates[0]
-            items[pr_idx] = replace(pr, merge_commit_oid=matched_oid)
-            claimed_activity_indices.add(act_idx)
-            suppressed.add(act_idx)
-
-    # Step 2: Index standalone commits by full OID.
-    commit_by_oid: dict[str, int] = {}
-    commit_indices: list[int] = []
-    for idx, change in enumerate(items):
-        if change.clumping or change.kind != "commit":
+            if delta > SQUASH_PAIR_WINDOW_S:
+                continue
+            commit_idx = commit_by_oid.get(act_oid)
+            if commit_idx is not None and pr_num is not None:
+                subject_num = _subject_pr_number(items[commit_idx].title)
+                if subject_num is not None and subject_num != pr_num:
+                    continue
+            actor_rank = _actor_match_rank(pr.actor, act.actor)
+            activity_pairs.append(
+                (
+                    actor_rank,
+                    delta,
+                    act_oid,
+                    pr_num or 0,
+                    pr.subject.id,
+                    pr.tie_key,
+                    pr_idx,
+                    act_idx,
+                )
+            )
+    activity_pairs.sort()
+    for _rank, _delta, act_oid, _pnum, _sid, _tkey, pr_idx, act_idx in activity_pairs:
+        if (
+            pr_idx in paired_pr_indices
+            or act_idx in claimed_activity_indices
+            or act_oid in claimed_commit_oids
+        ):
             continue
-        oid = _effective_commit_oid(change)
-        if oid is None:
+        claimed_activity_indices.add(act_idx)
+        suppressed.add(act_idx)
+        _claim_oid_for_pr(pr_idx, act_oid)
+
+    # Surviving unmatched fallback /activity merges still pair with and collapse their commit row.
+    for act_idx in activity_merge_indices:
+        if act_idx in suppressed or act_idx in claimed_activity_indices:
             continue
-        if oid not in commit_by_oid:
-            commit_by_oid[oid] = idx
-            commit_indices.append(idx)
-
-    # All surviving primary merge events (pull-request merges + unmatched fallback /activity merges).
-    primary_merge_indices = [
-        idx for idx in (*pr_merged_indices, *activity_merge_indices) if idx not in suppressed
-    ]
-    primary_merge_indices.sort(
-        key=lambda idx: (
-            0 if items[idx].merge_commit_oid else 1,
-            items[idx].at,
-            _effective_pull_number(items[idx]) or 0,
-            items[idx].subject.id,
-            items[idx].tie_key,
-        )
-    )
-
-    claimed_commit_oids: set[str] = set()
-    paired_merge_indices: set[int] = set()
-
-    # Tier 1: Exact merge_commit_oid match.
-    for m_idx in primary_merge_indices:
-        merge_change = items[m_idx]
-        target_oid = merge_change.merge_commit_oid
+        act = items[act_idx]
+        target_oid = act.merge_commit_oid
         if not target_oid:
             continue
         commit_idx = commit_by_oid.get(target_oid)
         if commit_idx is not None and target_oid not in claimed_commit_oids:
             claimed_commit_oids.add(target_oid)
             suppressed.add(commit_idx)
-        items[m_idx] = _attach_merge_commit(merge_change, target_oid)
-        paired_merge_indices.add(m_idx)
-
-    # Tier 2: Deterministic fallback for pull-request merges without an explicit OID.
-    for m_idx in primary_merge_indices:
-        if m_idx in paired_merge_indices:
-            continue
-        merge_change = items[m_idx]
-        if merge_change.subject.type != "pull-request":
-            continue
-
-        # Tier 2a: Cryptographic 2-parent merge match (parent_ids[1] == pull_head_oid).
-        matched_oid: str | None = None
-        if merge_change.pull_head_oid:
-            parent_candidates: list[tuple[int, str, int]] = []
-            for c_idx in commit_indices:
-                commit_change = items[c_idx]
-                oid = _effective_commit_oid(commit_change)
-                if oid is None or oid in claimed_commit_oids:
-                    continue
-                if (
-                    len(commit_change.parent_ids) >= 2
-                    and commit_change.parent_ids[1] == merge_change.pull_head_oid
-                ):
-                    parent_candidates.append((abs(commit_change.at - merge_change.at), oid, c_idx))
-            if parent_candidates:
-                parent_candidates.sort()
-                _delta, matched_oid, c_idx = parent_candidates[0]
-                claimed_commit_oids.add(matched_oid)
-                suppressed.add(c_idx)
-
-        # Tier 2b: Default-branch squash-merge subject ` (#<N>)` within +/-120 s of merged_at.
-        if matched_oid is None:
-            pull_num = _effective_pull_number(merge_change)
-            base_matches_default = (
-                default_branch is None
-                or merge_change.pull_base_ref is None
-                or merge_change.pull_base_ref == default_branch
-            )
-            if pull_num is not None and base_matches_default:
-                suffix = f" (#{pull_num})"
-                squash_candidates: list[tuple[int, str, int]] = []
-                for c_idx in commit_indices:
-                    commit_change = items[c_idx]
-                    oid = _effective_commit_oid(commit_change)
-                    if oid is None or oid in claimed_commit_oids:
-                        continue
-                    if not commit_change.on_default_branch:
-                        continue
-                    if not commit_change.title.rstrip().endswith(suffix):
-                        continue
-                    delta = abs(commit_change.at - merge_change.at)
-                    if delta <= SQUASH_PAIR_WINDOW_S:
-                        squash_candidates.append((delta, oid, c_idx))
-                if squash_candidates:
-                    squash_candidates.sort()
-                    _delta, matched_oid, c_idx = squash_candidates[0]
-                    claimed_commit_oids.add(matched_oid)
-                    suppressed.add(c_idx)
-
-        if matched_oid is not None:
-            items[m_idx] = _attach_merge_commit(merge_change, matched_oid)
-            paired_merge_indices.add(m_idx)
+        items[act_idx] = _attach_merge_commit(act, target_oid)
 
     # Step 3: Deduplicate cross-source tag-created events by subject.id.
     tag_groups: dict[str, list[int]] = {}
@@ -585,24 +662,32 @@ def compose_rows(
             c.kind,
             c.source_id,
             c.tie_key,
+            _normalized_actor_key(c.actor),
             c.title,
             c.href,
         )
     )
-    seen_exact_events: set[tuple[str, str, str, int, str, str]] = set()
+    seen_same_source: set[tuple[Any, ...]] = set()
+    seen_cross_source: dict[tuple[Any, ...], str] = {}
     used_event_ids: dict[str, int] = {}
     for change in standalone:
-        exact_sig = (
+        base_sig = (
             change.subject.type,
             change.subject.id,
             change.kind,
             change.at,
             change.title,
             change.href,
+            _normalized_actor_key(change.actor),
         )
-        if exact_sig in seen_exact_events:
+        same_source_sig = (*base_sig, change.source_id, change.tie_key)
+        if same_source_sig in seen_same_source:
             continue
-        seen_exact_events.add(exact_sig)
+        first_source = seen_cross_source.get(base_sig)
+        if first_source is not None and first_source != change.source_id:
+            continue
+        seen_same_source.add(same_source_sig)
+        seen_cross_source.setdefault(base_sig, change.source_id)
 
         updated_ts = format_utc_timestamp(change.at)
         base_id = f"{change.subject.type}/{change.subject.id}/{change.kind}@{updated_ts}"
