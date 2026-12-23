@@ -5,13 +5,15 @@ governor), pull-request records with their commits fetched into the store, the
 repository catalog and its search, lightweight cores, changed-file lists, checks in the
 record, a pull request’s operational status and merge verdict beside its record, the
 Conversation timeline, native stack metadata, the repository’s label set, revision
-snapshots, rendered Markdown diffs, background prefetch, the page’s comparison keep, and
-pull requests beside a served checkout.
+snapshots, rendered Markdown diffs, background prefetch, the page’s comparison keep,
+repository metadata and releases (`repo_metadata.py`), contributors (`contributors.py`),
+unified refresh outcome policies (`REFRESH_OUTCOME_POLICIES` in `gh_lists.py` and the
+shared browser SDK), `newer_cache` compatibility refusal and **Reset saved data**
+recovery, and pull requests beside a served checkout.
 Pulls, pull-request pages, and stack rows show readiness from the same operational
 status model. Real-browsing request measurements and tuning remain in the
 [merge readiness plan](../specs/active/plan-2026-11-26-pull-request-merge-readiness.md).
-Opening timeline commits locally, hosted releases, and other providers remain
-follow-ups.
+Opening timeline commits locally and other providers remain follow-ups.
 
 GitHub support is the built-in `github` plugin under `builtin_plugins/github/`. It keeps
 a pull request’s **data**, which `gh api` reads into files beside the source, apart from

@@ -81,7 +81,11 @@ another `METABROWSER_CACHE_DIR`, and never a path, because it can reach a job st
 an API envelope; the path stays on the exception for the CLI to print.
 A malformed environment override and a layout from a newer release are refused with
 remedies of their own.
-A root other users can read refuses cache hits as well as new acquisitions.
+`cache/compatibility.py` registers versioned stores (`VersionedStore`) so
+`metab doctor` and `metab cache list` report incompatible stores without mutating
+them, and plugin data hooks surface `FutureLayoutFormatError` as HTTP 409 with code
+`future_format` (`plugin_loader/static_assets.py`). A root other users can read refuses
+cache hits as well as new acquisitions.
 A root the current user cannot write can still serve cached sources by opening the
 existing use lease without writing.
 It refuses acquisitions that need to write.
