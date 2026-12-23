@@ -64,6 +64,16 @@ const MEASURE_ACTIVITY = `(() => {
     el.textContent?.replace(/\\s+/g, " ").trim() ?? "",
   );
   const cadenceSlots = view.querySelectorAll(".folder-activity-cadence-slot").length;
+  const stackedCommitBars = view.querySelectorAll(".pulse-commit-bar-slot").length;
+  const stackedAddSegs = view.querySelectorAll(".pulse-commit-seg-add").length;
+  const stackedDelSegs = view.querySelectorAll(".pulse-commit-seg-del").length;
+  const prBrackets = [...view.querySelectorAll(".pulse-commit-bracket--pr")].map((el) => ({
+    href: el.getAttribute("href"),
+    text: el.textContent?.trim() ?? "",
+    tip: el.getAttribute("data-tip-text") ?? "",
+  }));
+  const timelineMode =
+    view.querySelector(".folder-activity-timeline")?.getAttribute("data-timeline-mode") ?? null;
   const cadenceCaption =
     view.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null;
   const weekdayCaption =
@@ -77,7 +87,9 @@ const MEASURE_ACTIVITY = `(() => {
       return { text: el.textContent?.trim() ?? "", left: r.left, right: r.right };
     });
   const weekdayCols = view.querySelectorAll(".folder-activity-weekday-col").length;
-  const firstCadenceBar = view.querySelector(".folder-activity-cadence-slot .folder-activity-bar-active");
+  const firstCadenceBar =
+    view.querySelector(".pulse-commit-seg-add") ??
+    view.querySelector(".folder-activity-cadence-slot .folder-activity-bar-active");
   const releaseTags = [
     ...view.querySelectorAll(".folder-activity-releases button.git-ref.git-ref-tag[data-ref-menu]"),
   ].map((el) => el.textContent?.trim() ?? "");
@@ -157,6 +169,11 @@ const MEASURE_ACTIVITY = `(() => {
     kpiCount: kpiCards.length,
     kpiCards,
     cadenceSlots,
+    stackedCommitBars,
+    stackedAddSegs,
+    stackedDelSegs,
+    prBrackets,
+    timelineMode,
     cadenceCaption,
     weekdayCaption,
     visibleAxisTicks,
@@ -359,6 +376,7 @@ try {
         m &&
           m.counterpartHref === "https://github.com/octo/demo/pulse" &&
           m.releaseTags.includes("v1.2.0") &&
+          m.releaseTags.length === 5 &&
           m.releasesShowAllVisible &&
           m.branchNames.includes("trunk") &&
           m.tagNames.includes("v1.0.0") &&
@@ -366,7 +384,8 @@ try {
           m.feedRowCount >= 10 &&
           m.visibleDisclosures >= 1 &&
           m.weekdayCols === 7 &&
-          m.cadenceSlots > 0,
+          m.stackedCommitBars > 0 &&
+          m.prBrackets.some((b) => b.href === "/pull/41"),
       );
     })()`,
   );
@@ -417,9 +436,22 @@ try {
   assert.equal(light.nestedScrollboxes, 0, "Band 3 feed must not create a nested scrollbox");
   assert.ok(light.paneOverflowPx <= 1, `wide viewport overflowed by ${light.paneOverflowPx}px`);
   assert.equal(light.weekdayCols, 7, "expected 7 Mon-Sun weekday columns");
+  assert.equal(
+    light.timelineMode,
+    "commits",
+    "bounded 30d window must upgrade to stacked commit bars",
+  );
   assert.ok(
-    light.cadenceCaption?.startsWith("Commits per "),
-    `expected explicit Activity cadence caption, got: ${light.cadenceCaption}`,
+    light.stackedCommitBars > 0 && light.stackedAddSegs > 0 && light.stackedDelSegs > 0,
+    `expected stacked commit add and del segments, got bars=${light.stackedCommitBars} add=${light.stackedAddSegs} del=${light.stackedDelSegs}`,
+  );
+  assert.ok(
+    light.prBrackets.some((b) => b.href === "/pull/41"),
+    `expected pull request #41 grouping bracket under commit bars, got: ${JSON.stringify(light.prBrackets)}`,
+  );
+  assert.ok(
+    light.cadenceCaption?.includes("commits · additions / deletions / merges"),
+    `expected explicit Activity stacked commit caption, got: ${light.cadenceCaption}`,
   );
   assert.ok(
     light.weekdayCaption?.startsWith("Commits by weekday"),
@@ -603,7 +635,21 @@ try {
     `Load more did not append rows (${beforeLoadMore} -> ${afterLoadMore})`,
   );
 
-  // Band 1: Click a non-zero cadence histogram bar -> narrows Band 3 & shows clearable chip; clear restores!
+  // Band 1: Switch Commit Cadence to `By period` -> click a non-zero cadence histogram bar -> narrows Band 4 & shows clearable chip; clear restores & switch back to `Per commit`!
+  await d.evaluate(
+    `document.querySelector('.folder-activity-chart-controls [data-chip-value="cadence"]').click()`,
+  );
+  await reach(
+    "interact",
+    `document.querySelectorAll(".folder-activity-cadence-slot .folder-activity-bar-active").length > 0`,
+  );
+  const periodCaption = await d.evaluate(
+    `document.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null`,
+  );
+  assert.ok(
+    periodCaption?.startsWith("Commits per "),
+    `expected explicit By period caption after toggling mode, got: ${periodCaption}`,
+  );
   await d.evaluate(`(() => {
     const slot = [...document.querySelectorAll(".folder-activity-cadence-slot")].find((s) =>
       s.querySelector(".folder-activity-bar-active"),
@@ -621,6 +667,10 @@ try {
   );
   await d.evaluate(`document.querySelector(".folder-activity-bucket-chip").click()`);
   await reach("interact", `!document.querySelector(".folder-activity-bucket-chip")`);
+  await d.evaluate(
+    `document.querySelector('.folder-activity-chart-controls [data-chip-value="commits"]').click()`,
+  );
+  await reach("interact", `document.querySelectorAll(".pulse-commit-bar-slot").length > 0`);
 
   // Shell Refresh (`1`): preserves decoded avatar `<img>` identity!
   await d.evaluate(`(() => {

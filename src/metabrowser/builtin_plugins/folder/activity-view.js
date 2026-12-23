@@ -45,8 +45,10 @@ import {
 } from "./pulse-digest-rows.js";
 import { paintPulseKpiStrip } from "./pulse-kpi-strip.js";
 import {
+  canRequestCommitBars,
   describeBucketUnitPlural,
   paintTimelineBars,
+  renderStackedCommitChart,
   renderTimelineAxis,
   renderTimelineCaption,
 } from "./pulse-timeline-chart.js";
@@ -553,6 +555,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   let actorFilter = initialFragment.actor;
   /** @type {import("./activity-model.js").ActivityBucketFilter | null} */
   let activeBucket = null;
+  /** @type {"auto" | "commits" | "cadence"} */
+  let cadenceMode = "auto";
 
   let releasesExpanded = true;
   let releasesShowAll = false;
@@ -656,7 +660,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             }
             activeWindow = value;
             activeBucket = null;
+            cadenceMode = "auto";
             acquirePulse();
+            syncCommitBarsForPulse();
             if (ghActivityHandle) {
               acquireGhActivity();
             } else {
@@ -670,7 +676,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             }
             activeScope = value;
             activeBucket = null;
+            cadenceMode = "auto";
             acquirePulse();
+            syncCommitBarsForPulse();
             acquireUpdates();
             repaint();
           }
@@ -701,6 +709,26 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   velocityWrap.hidden = true;
   const chartsGrid = doc.createElement("div");
   chartsGrid.className = "folder-activity-charts-grid";
+  const unbindChartsControls = filterControls
+    ? filterControls.bind(chartsGrid, {
+        onChange(key, value, select) {
+          if (select !== "one" || key !== "activity-cadence-mode") {
+            return;
+          }
+          if (value === "commits") {
+            cadenceMode = "commits";
+            if (activeBucket !== null) {
+              activeBucket = null;
+              acquireUpdates();
+            }
+            repaint();
+          } else if (value === "cadence") {
+            cadenceMode = "cadence";
+            repaint();
+          }
+        },
+      })
+    : () => {};
   summaryBand.append(kpiGrid, velocityWrap, chartsGrid);
 
   // Band 2: Standalone Collapsible Releases (GitHub releases ONLY; never plain Git tags)
@@ -855,6 +883,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   /** @type {() => void} */
   let unsubPulse = () => {};
   let pulseKey = "";
+
+  /** @type {MetabrowserProjectionHandle | null} */
+  let commitBarsHandle = null;
+  /** @type {() => void} */
+  let unsubCommitBars = () => {};
+  let commitBarsKey = "";
 
   /** @type {MetabrowserProjectionHandle | null} */
   let updatesHandle = null;
@@ -1208,9 +1242,49 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     pulseKey = nextKey;
     pulseHandle = mb.objects.projection({ name: "git-pulse", params });
     unsubPulse = pulseHandle.subscribe(() => {
+      syncCommitBarsForPulse();
       syncBranchesForGhActivity();
       repaint();
     });
+  }
+
+  function releaseCommitBars() {
+    unsubCommitBars();
+    unsubCommitBars = () => {};
+    commitBarsHandle?.release();
+    commitBarsHandle = null;
+    commitBarsKey = "";
+  }
+
+  function syncCommitBarsForPulse() {
+    if (disposed || pinChangedEventSeen) {
+      return;
+    }
+    const pulseSnap = pulseHandle?.get() ?? null;
+    if (!canRequestCommitBars(pulseSnap)) {
+      if (commitBarsHandle) {
+        releaseCommitBars();
+      }
+      return;
+    }
+    const params = {
+      window: activeWindow,
+      scope: activeScope,
+      sync: "0",
+    };
+    const nextKey = JSON.stringify(params);
+    if (commitBarsHandle && nextKey === commitBarsKey) {
+      return;
+    }
+    releaseCommitBars();
+    commitBarsKey = nextKey;
+    try {
+      commitBarsHandle = mb.objects.projection({ name: "git-pulse-commits", params });
+      unsubCommitBars = commitBarsHandle.subscribe(() => repaint());
+    } catch {
+      commitBarsHandle = null;
+      commitBarsKey = "";
+    }
   }
 
   function acquireUpdates() {
@@ -2066,7 +2140,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     velocityWrap.replaceChildren(...velRows);
     velocityWrap.hidden = velRows.length === 0;
 
-    // Charts row: Commit Cadence Histogram (clickable bars) + 7-bar Mon–Sun Weekday Chart
+    // Charts row: Commit Cadence Histogram / Stacked Commit Bars + 7-bar Mon–Sun Weekday Chart
     const cadenceCard = doc.createElement("div");
     cadenceCard.className = "folder-activity-chart-card folder-activity-cadence-card";
     const cadenceHead = doc.createElement("div");
@@ -2077,78 +2151,113 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       "Commit Cadence",
       summary.cadence.totalCommits > 0 ? mb.formatInteger(summary.cadence.totalCommits) : null,
     );
-    const cadenceHint = doc.createElement("span");
-    cadenceHint.className = "folder-activity-chart-hint";
-    cadenceHint.textContent = "Click a bar to narrow feed";
-    cadenceHead.append(cadenceTitle, cadenceHint);
-    cadenceCard.append(
-      cadenceHead,
-      renderTimelineCaption(doc, summary.cadence.caption, {
-        className: "folder-activity-cadence-caption",
-      }),
-    );
+    cadenceHead.append(cadenceTitle);
 
-    if (summary.cadence.buckets.length > 0) {
-      const timelineWrap = doc.createElement("div");
-      timelineWrap.className = "pulse-timeline folder-activity-timeline";
+    const showingStackedCommits = summary.cadenceMode === "commits" && summary.commitBars.available;
+    if (summary.commitBars.available && filterControls) {
+      const controlsWrap = doc.createElement("div");
+      controlsWrap.className = "folder-activity-chart-controls";
+      controlsWrap.innerHTML = filterControls.groupHtml({
+        key: "activity-cadence-mode",
+        select: "one",
+        layout: "joined",
+        label: "Commit timeline style",
+        options: [
+          { value: "commits", label: "Per commit" },
+          { value: "cadence", label: "By period" },
+        ],
+        value: summary.cadenceMode,
+      });
+      cadenceHead.append(controlsWrap);
+    } else if (!showingStackedCommits) {
+      const cadenceHint = doc.createElement("span");
+      cadenceHint.className = "folder-activity-chart-hint";
+      cadenceHint.textContent = "Click a bar to narrow feed";
+      cadenceHead.append(cadenceHint);
+    }
+    cadenceCard.append(cadenceHead);
 
-      const chart = doc.createElement("div");
-      chart.className = "folder-activity-cadence-chart";
-      chart.style.setProperty("--cadence-buckets", String(summary.cadence.buckets.length));
-      chart.setAttribute("role", "group");
-      const unitPlural = describeBucketUnitPlural(
-        summary.cadence.unit,
-        summary.cadence.buckets.length,
-        summary.cadence.bucketStep,
-        summary.cadence.buckets,
+    if (showingStackedCommits) {
+      cadenceCard.append(
+        renderStackedCommitChart(doc, summary.commitBars, {
+          compact: false,
+          mb,
+          className: "folder-activity-timeline",
+          chartClassName: "folder-activity-commit-bars",
+          captionClassName: "folder-activity-cadence-caption",
+          axisClassName: "folder-activity-axis-labels",
+        }),
       );
-      chart.setAttribute(
-        "aria-label",
-        `${summary.cadence.caption} across ${mb.formatInteger(summary.cadence.buckets.length)} ${unitPlural}`,
+    } else {
+      cadenceCard.append(
+        renderTimelineCaption(doc, summary.cadence.caption, {
+          className: "folder-activity-cadence-caption",
+        }),
       );
-      paintTimelineBars(doc, chart, summary.cadence.buckets, {
-        slotClass: "folder-activity-cadence-slot",
-        barClass: "folder-activity-bar",
-        activeBarClass: "folder-activity-bar-active",
-        zeroBarClass: "folder-activity-bar-zero",
-        createSlot: (targetDoc, bucket) => {
-          const slot = targetDoc.createElement("button");
-          slot.type = "button";
-          slot.className = bucket.selected
-            ? "folder-activity-cadence-slot selected"
-            : "folder-activity-cadence-slot";
-          slot.setAttribute("data-bucket-start", bucket.start);
-          slot.setAttribute("data-bucket-end", bucket.end);
-          if (bucket.selected) {
-            slot.setAttribute("aria-current", "true");
-            slot.setAttribute("data-selected", "true");
-          }
-          slot.setAttribute("aria-label", bucket.tooltip);
-          slot.addEventListener("click", () => {
-            if (
-              activeBucket &&
-              activeBucket.start === bucket.start &&
-              activeBucket.end === bucket.end
-            ) {
-              activeBucket = null;
-            } else {
-              activeBucket = Object.freeze({
-                start: bucket.start,
-                end: bucket.end,
-                label: bucket.label,
-              });
+
+      if (summary.cadence.buckets.length > 0) {
+        const timelineWrap = doc.createElement("div");
+        timelineWrap.className = "pulse-timeline folder-activity-timeline";
+        timelineWrap.setAttribute("data-timeline-mode", "bucketed");
+
+        const chart = doc.createElement("div");
+        chart.className = "folder-activity-cadence-chart";
+        chart.style.setProperty("--cadence-buckets", String(summary.cadence.buckets.length));
+        chart.setAttribute("role", "group");
+        const unitPlural = describeBucketUnitPlural(
+          summary.cadence.unit,
+          summary.cadence.buckets.length,
+          summary.cadence.bucketStep,
+          summary.cadence.buckets,
+        );
+        chart.setAttribute(
+          "aria-label",
+          `${summary.cadence.caption} across ${mb.formatInteger(summary.cadence.buckets.length)} ${unitPlural}`,
+        );
+        paintTimelineBars(doc, chart, summary.cadence.buckets, {
+          slotClass: "folder-activity-cadence-slot",
+          barClass: "folder-activity-bar",
+          activeBarClass: "folder-activity-bar-active",
+          zeroBarClass: "folder-activity-bar-zero",
+          createSlot: (targetDoc, bucket) => {
+            const slot = targetDoc.createElement("button");
+            slot.type = "button";
+            slot.className = bucket.selected
+              ? "folder-activity-cadence-slot selected"
+              : "folder-activity-cadence-slot";
+            slot.setAttribute("data-bucket-start", bucket.start);
+            slot.setAttribute("data-bucket-end", bucket.end);
+            if (bucket.selected) {
+              slot.setAttribute("aria-current", "true");
+              slot.setAttribute("data-selected", "true");
             }
-            acquireUpdates();
-            repaint();
-          });
-          return slot;
-        },
-      });
-      const axis = renderTimelineAxis(doc, summary.cadence.ticks, {
-        className: "folder-activity-axis-labels",
-      });
-      timelineWrap.append(chart, axis);
-      cadenceCard.append(timelineWrap);
+            slot.setAttribute("aria-label", bucket.tooltip);
+            slot.addEventListener("click", () => {
+              if (
+                activeBucket &&
+                activeBucket.start === bucket.start &&
+                activeBucket.end === bucket.end
+              ) {
+                activeBucket = null;
+              } else {
+                activeBucket = Object.freeze({
+                  start: bucket.start,
+                  end: bucket.end,
+                  label: bucket.label,
+                });
+              }
+              acquireUpdates();
+              repaint();
+            });
+            return slot;
+          },
+        });
+        const axis = renderTimelineAxis(doc, summary.cadence.ticks, {
+          className: "folder-activity-axis-labels",
+        });
+        timelineWrap.append(chart, axis);
+        cadenceCard.append(timelineWrap);
+      }
     }
 
     const weekdayCard = doc.createElement("div");
@@ -3033,6 +3142,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       pinChangedEventSeen ||
       (typeof window !== "undefined" && window.MetabrowserSourcePinGuard?.hasChanged?.() === true);
     const pulseSnap = pulseHandle?.get() ?? null;
+    const commitBarsSnap = commitBarsHandle?.get() ?? null;
     const updatesSnap = updatesHandle?.get() ?? null;
     const ghSnap = ghActivityHandle?.get() ?? null;
     const releasesSnap = releasesHandle?.get() ?? null;
@@ -3065,11 +3175,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         kindGroup: activeKindGroup,
         actorFilter,
         activeBucket,
+        cadenceMode,
       },
       {
         isGithub,
         isMirror,
         releasesSnapshot: releasesSnap,
+        commitBarsSnapshot: commitBarsSnap,
         githubContributorsSnapshot: ghContributorsSnap,
         repoContext:
           typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : undefined,
@@ -3247,6 +3359,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
 
   acquirePulse();
+  syncCommitBarsForPulse();
   syncBranchesForGhActivity();
   acquireUpdates();
   void loadRefs();
@@ -3277,6 +3390,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     refsController = null;
     resolveInitial();
     unbindToolbarControls();
+    unbindChartsControls();
     unbindKindControls();
     unsubActive();
     if (claimedCounterpart) {
@@ -3306,6 +3420,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     unsubPulse();
     pulseHandle?.release();
     pulseHandle = null;
+    releaseCommitBars();
     unsubUpdates();
     updatesHandle?.release();
     updatesHandle = null;
@@ -3345,6 +3460,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         const jobs = [];
         if (pulseHandle) {
           jobs.push(pulseHandle.refresh().catch(() => undefined));
+        }
+        if (commitBarsHandle) {
+          jobs.push(commitBarsHandle.refresh().catch(() => undefined));
         }
         if (ghActivityHandle) {
           jobs.push(ghActivityHandle.refresh({ retry: true }).catch(() => undefined));
