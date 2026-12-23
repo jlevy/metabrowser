@@ -78,16 +78,36 @@ const MEASURE_ACTIVITY = `(() => {
     });
   const weekdayCols = view.querySelectorAll(".folder-activity-weekday-col").length;
   const firstCadenceBar = view.querySelector(".folder-activity-cadence-slot .folder-activity-bar-active");
-  const releaseTags = [...view.querySelectorAll(".folder-activity-tag-chip")].map((el) =>
-    el.textContent?.trim() ?? "",
-  );
-  const branchNames = [...view.querySelectorAll(".folder-activity-branch-name")].map((el) =>
-    el.textContent?.trim() ?? "",
-  );
-  const branchPrChips = [...view.querySelectorAll(".folder-activity-pr-chip")].map((el) => ({
-    text: el.textContent?.trim() ?? "",
+  const releaseTags = [
+    ...view.querySelectorAll(".folder-activity-releases button.git-ref.git-ref-tag[data-ref-menu]"),
+  ].map((el) => el.textContent?.trim() ?? "");
+  const branchNames = [
+    ...view.querySelectorAll(".folder-activity-branches-list button.git-ref[data-ref-menu]"),
+  ].map((el) => el.textContent?.trim() ?? "");
+  const tagNames = [
+    ...view.querySelectorAll(".folder-activity-tags-list button.git-ref.git-ref-tag[data-ref-menu]"),
+  ].map((el) => el.textContent?.trim() ?? "");
+  const branchPrLines = [...view.querySelectorAll(".folder-activity-ref-pull")].map((el) => ({
+    text: el.textContent?.replace(/\\s+/g, " ").trim() ?? "",
     href: el.getAttribute("href"),
+    state: el.getAttribute("data-pull-state"),
   }));
+  const adHocPinBtnCount = [...view.querySelectorAll("button")].filter((b) =>
+    /^View (?:branch|tag)$/i.test(b.textContent?.trim() ?? ""),
+  ).length;
+  const branchesColEl = view.querySelector('[data-refs-column="branches"]');
+  const tagsColEl = view.querySelector('[data-refs-column="tags"]');
+  const branchesColRect = branchesColEl?.getBoundingClientRect() ?? null;
+  const tagsColRect = tagsColEl?.getBoundingClientRect() ?? null;
+  const refsLayout =
+    branchesColRect && tagsColRect
+      ? {
+          sideBySide:
+            tagsColRect.left >= branchesColRect.right - 1 &&
+            Math.abs(tagsColRect.top - branchesColRect.top) <= 4,
+          stacked: tagsColRect.top >= branchesColRect.bottom - 1,
+        }
+      : null;
   const sectionHeadings = [...view.querySelectorAll(".mb-object-section-heading")].map((el) =>
     el.textContent?.trim() ?? "",
   );
@@ -128,6 +148,7 @@ const MEASURE_ACTIVITY = `(() => {
   );
   const releasesToggleStyle = releasesToggle ? getComputedStyle(releasesToggle) : null;
   const releasesSec = view.querySelector(".folder-activity-releases");
+  const refsSec = view.querySelector(".folder-activity-refs");
   const noticeCount = view.querySelectorAll(".notice").length;
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
@@ -141,8 +162,14 @@ const MEASURE_ACTIVITY = `(() => {
     visibleAxisTicks,
     weekdayCols,
     releaseTags,
+    releasesHidden: releasesSec ? releasesSec.hidden : true,
+    releasesShowAllVisible: Boolean(view.querySelector(".folder-activity-releases-show-all")),
     branchNames,
-    branchPrChips,
+    tagNames,
+    branchPrLines,
+    adHocPinBtnCount,
+    refsDataSection: refsSec?.getAttribute("data-section") ?? null,
+    refsLayout,
     sectionHeadings,
     feedRowCount,
     visibleDisclosures,
@@ -233,7 +260,8 @@ function reach(name, expression) {
           tabs: [...document.querySelectorAll(".preview-pane > .tab-bar > .tab-btn")].map((b) => b.dataset.tab),
           counterpart: document.querySelector(".preview-pane > .view-header .counterpart-open")?.getAttribute("href") ?? null,
           feedRows: document.querySelectorAll(".mb-object-item").length,
-          releases: [...document.querySelectorAll(".folder-activity-tag-chip")].map((e) => e.textContent),
+          releases: [...document.querySelectorAll(".folder-activity-releases button.git-ref")].map((e) => e.textContent),
+          tags: [...document.querySelectorAll(".folder-activity-tags-list button.git-ref")].map((e) => e.textContent),
           notices: [...document.querySelectorAll(".notice")].map((n) => n.textContent?.trim()),
         }))()`)
         .catch((err) => ({ evalError: String(err) }));
@@ -305,6 +333,8 @@ try {
       recentHeadingHasTally: (subheadings[1]?.innerHTML ?? "").includes("heading-tally"),
       recentTitles: [...shown.view.querySelectorAll(".repo-pulse-activity-title")].map((e) => e.textContent?.trim()),
       headerReleaseHref: shown.pane.querySelector('a[href="/view/#activity-releases"]')?.getAttribute("href"),
+      overviewReleasesCountHref: shown.view.querySelector(".repo-pulse-count-releases")?.getAttribute("href"),
+      overviewRailReleaseHref: shown.view.querySelector(".repo-pulse-rail-release-link")?.getAttribute("href"),
     };
   })()`);
   assert.deepEqual(
@@ -315,6 +345,8 @@ try {
   assert.equal(overviewCheck.fullActivityHref, "/view/#activity");
   assert.equal(overviewCheck.recentHeadingHasTally, false);
   assert.equal(overviewCheck.headerReleaseHref, "/view/#activity-releases");
+  assert.equal(overviewCheck.overviewReleasesCountHref, "/view/#activity-releases");
+  assert.equal(overviewCheck.overviewRailReleaseHref, "/view/#activity-releases");
   report.overview = overviewCheck;
 
   // Click root `.view-header` latest release chip -> opens Activity at `#activity-releases`.
@@ -327,7 +359,10 @@ try {
         m &&
           m.counterpartHref === "https://github.com/octo/demo/pulse" &&
           m.releaseTags.includes("v1.2.0") &&
-          m.branchPrChips.some((c) => c.href === "/pull/42") &&
+          m.releasesShowAllVisible &&
+          m.branchNames.includes("trunk") &&
+          m.tagNames.includes("v1.0.0") &&
+          m.branchPrLines.some((c) => c.href === "/pull/42") &&
           m.feedRowCount >= 10 &&
           m.visibleDisclosures >= 1 &&
           m.weekdayCols === 7 &&
@@ -339,9 +374,24 @@ try {
   const light = await d.evaluate(MEASURE_ACTIVITY);
   assert.equal(light.toolbarHasRefresh, false, "Activity toolbar must not render a Refresh button");
   assert.equal(
+    light.adHocPinBtnCount,
+    0,
+    "Activity must never render ad-hoc 'View branch' or 'View tag' buttons",
+  );
+  assert.equal(
     light.releasesDataSection,
     "activity-releases",
     "Releases section must use data-section='activity-releases'",
+  );
+  assert.equal(
+    light.refsDataSection,
+    "activity-refs",
+    "Branches and Tags section must use data-section='activity-refs'",
+  );
+  assert.equal(
+    light.refsLayout?.sideBySide,
+    true,
+    `Wide viewport must render Branches | Tags side by side: ${JSON.stringify(light.refsLayout)}`,
   );
   assert.equal(
     light.releasesStaticIdCount,
@@ -397,12 +447,52 @@ try {
     cadenceSlots: light.cadenceSlots,
     weekdayCols: light.weekdayCols,
     releaseTags: light.releaseTags,
-    branchPrChips: light.branchPrChips,
+    branchNames: light.branchNames,
+    tagNames: light.tagNames,
+    branchPrLines: light.branchPrLines,
+    refsLayout: light.refsLayout,
     sectionHeadings: light.sectionHeadings.slice(0, 4),
     feedRowCount: light.feedRowCount,
     nestedScrollboxes: light.nestedScrollboxes,
     paneOverflowPx: light.paneOverflowPx,
   };
+
+  // Band 2: Click inline "Show all" -> expands all 7 cached releases from `/api/plugin/github/releases`!
+  const releasesBeforeShowAll = await d.evaluate(
+    `document.querySelectorAll(".folder-activity-release-item").length`,
+  );
+  assert.equal(releasesBeforeShowAll, 5, "expected 5 preview releases before Show all");
+  await d.evaluate(`document.querySelector(".folder-activity-releases-show-all").click()`);
+  await reach(
+    "interact",
+    `document.querySelectorAll(".folder-activity-release-item").length === 7`,
+  );
+  const releasesAfterShowAll = await d.evaluate(
+    `document.querySelectorAll(".folder-activity-release-item").length`,
+  );
+  assert.equal(releasesAfterShowAll, 7, "Show all must display all 7 cached GitHub releases");
+
+  // Band 3: Clicking a standalone `mb.refChip(..., { menu: "inline" })` opens `.git-ref-menu`!
+  await d.evaluate(
+    `document.querySelector(".folder-activity-branches-list button.git-ref[data-ref-menu]").click()`,
+  );
+  await reach("interact", `Boolean(document.querySelector(".git-ref-menu"))`);
+  const refMenuLabels = await d.evaluate(
+    `[...document.querySelectorAll(".git-ref-menu .menu-item")].map((el) => el.textContent?.trim() ?? "")`,
+  );
+  assert.ok(
+    refMenuLabels.some((t) => t.includes("Copy Branch Name")),
+    `inline ref menu missing Copy Branch Name: ${JSON.stringify(refMenuLabels)}`,
+  );
+  assert.ok(
+    refMenuLabels.some((t) => t.includes("View This Branch")),
+    `inline ref menu missing View This Branch: ${JSON.stringify(refMenuLabels)}`,
+  );
+  // Dismiss ref menu cleanly.
+  await d.evaluate(
+    `document.querySelector(".folder-activity-branches-list button.git-ref[data-ref-menu]").click()`,
+  );
+  await reach("interact", `!document.querySelector(".git-ref-menu")`);
 
   // Band 2: Expand inert KPress release notes on v1.2.0 & toggle Releases collapse/expand.
   await d.evaluate(`document.querySelector(".folder-activity-release-notes-toggle").click()`);
@@ -558,6 +648,11 @@ try {
     narrowDark.paneOverflowPx <= 1,
     `narrow dark viewport overflowed by ${narrowDark.paneOverflowPx}px`,
   );
+  assert.equal(
+    narrowDark.refsLayout?.stacked,
+    true,
+    `narrow viewport must stack Branches | Tags vertically: ${JSON.stringify(narrowDark.refsLayout)}`,
+  );
   for (let i = 1; i < narrowDark.visibleAxisTicks.length; i += 1) {
     assert.ok(
       narrowDark.visibleAxisTicks[i].left >= narrowDark.visibleAxisTicks[i - 1].right - 0.5,
@@ -657,7 +752,7 @@ try {
   );
   report.subfolder = { tabs: subCheck.tabs, activityRequests: subActivityReqs.length };
 
-  // ── 4. Local-only Git repo: Activity renders offline with tag fallback and 0 GitHub calls ──
+  // ── 4. Local-only Git repo: Activity renders offline with Releases hidden, Branches|Tags populated, and 0 GitHub calls ──
   await resetToBlank();
   const localStartIdx = recordedUrls.length;
   await within("nav", budgets.nav, () => navigate(`${localGitBase}/view/#activity`));
@@ -665,7 +760,14 @@ try {
     "local_activity_ready",
     `(() => {
       const m = ${MEASURE_ACTIVITY};
-      return Boolean(m && m.releaseTags.includes("v1.0.0") && m.feedRowCount > 0 && m.weekdayCols === 7);
+      return Boolean(
+        m &&
+          m.releasesHidden === true &&
+          m.branchNames.includes("trunk") &&
+          m.tagNames.includes("v1.0.0") &&
+          m.feedRowCount > 0 &&
+          m.weekdayCols === 7,
+      );
     })()`,
   );
   const localMeasured = await d.evaluate(MEASURE_ACTIVITY);
@@ -681,12 +783,19 @@ try {
     0,
     `local-only repo showed notices: ${localMeasured.noticeCount}`,
   );
+  assert.equal(
+    localMeasured.releasesHidden,
+    true,
+    "local-only repo must NEVER let plain Git tags impersonate GitHub releases",
+  );
   assert.ok(
-    localMeasured.releaseTags.includes("v1.0.0"),
-    "local-only repo must show offline tag fallback",
+    localMeasured.tagNames.includes("v1.0.0"),
+    "local-only repo must render v1.0.0 inside Band 3 Tags column",
   );
   report.localOnly = {
-    releaseTags: localMeasured.releaseTags,
+    releasesHidden: localMeasured.releasesHidden,
+    branchNames: localMeasured.branchNames,
+    tagNames: localMeasured.tagNames,
     feedRowCount: localMeasured.feedRowCount,
     githubCalls: localGhReqs.length,
     noticeCount: localMeasured.noticeCount,

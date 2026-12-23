@@ -55,6 +55,11 @@ function createMiniDocument() {
     body: null,
     head: null,
     activeElement: null,
+    documentElement: {
+      clientWidth: 1200,
+      clientHeight: 900,
+      getAttribute: () => null,
+    },
     createTextNode(text) {
       return {
         nodeType: 3,
@@ -116,6 +121,8 @@ function createMiniDocument() {
         scrollTop: 0,
         clientHeight: 600,
         scrollHeight: 600,
+        offsetWidth: 200,
+        offsetHeight: 120,
         scrollIntoViewCalls: 0,
         isConnected: true,
         dataset,
@@ -229,6 +236,12 @@ function createMiniDocument() {
               break;
             }
             cur = cur.parentNode;
+          }
+          if (!ev.cancelBubble && ev.bubbles) {
+            ev.currentTarget = doc;
+            for (const fn of [...(docListeners.get(ev.type) ?? [])]) {
+              fn(ev);
+            }
           }
           return !ev.defaultPrevented;
         },
@@ -467,9 +480,6 @@ function createMiniDocument() {
     },
     removeEventListener(type, fn) {
       docListeners.get(type)?.delete(fn);
-    },
-    _getListeners(type) {
-      return docListeners.get(type) ?? [];
     },
   };
   doc.head = doc.createElement("head");
@@ -895,6 +905,11 @@ async function main() {
 
   const sandbox = createSdkSandbox({
     document: doc,
+    Node: Object,
+    MutationObserver: class MutationObserver {
+      observe() {}
+      disconnect() {}
+    },
     location: {
       origin: "http://localhost",
       pathname: "/view/",
@@ -935,12 +950,22 @@ async function main() {
         return `<div class="kpress-prose-inert">${String(raw)}</div>`;
       },
     },
-    addEventListener(type, fn) {
+    addEventListener(type, fn, opts) {
       windowAddCount += 1;
       if (!windowListeners.has(type)) {
         windowListeners.set(type, new Set());
       }
       windowListeners.get(type).add(fn);
+      if (opts && typeof opts === "object" && opts.signal) {
+        opts.signal.addEventListener(
+          "abort",
+          () => {
+            windowRemoveCount += 1;
+            windowListeners.get(type)?.delete(fn);
+          },
+          { once: true },
+        );
+      }
     },
     removeEventListener(type, fn) {
       windowRemoveCount += 1;
@@ -1003,6 +1028,7 @@ async function main() {
     const parsedFragments = {
       plain: activityModel.parseActivityFragment("activity"),
       releases: activityModel.parseActivityFragment("#activity-releases"),
+      refs: activityModel.parseActivityFragment("#activity-refs"),
       actorAmp: activityModel.parseActivityFragment("activity&actor=gh%3AOctoAlice&window=7d"),
       actorQuery: activityModel.parseActivityFragment("activity?actor=git:aaaaaaaaaaaa&scope=all"),
       unrelated: activityModel.parseActivityFragment("contributor=gh:OctoAlice"),
@@ -1010,6 +1036,7 @@ async function main() {
     const formattedFragments = {
       base: activityModel.formatActivityFragment({}),
       releases: activityModel.formatActivityFragment({ section: "releases" }),
+      refs: activityModel.formatActivityFragment({ section: "refs" }),
       actor: activityModel.formatActivityFragment({ actor: "gh:OctoAlice" }),
     };
 
@@ -1032,6 +1059,16 @@ async function main() {
     const updateCountsText = activityModel.formatUpdateCounts({ pushes: 3, comments: 2 });
     const updateCountsSingular = activityModel.formatUpdateCounts({ pushes: 1, comments: 1 });
     const clumpedRow = activityModel.describeFeedRow(sampleUpdatesPage1().rows[1]);
+    const commitRow = activityModel.describeFeedRow({
+      type: "event",
+      id: "ev-commit-1",
+      href: `/commit/${COMMIT_1}`,
+      title: "feat(activity): add feed pagination",
+      updated_at: "2026-12-20T16:30:00Z",
+      kind: "commit",
+      subject: { type: "commit", id: COMMIT_1 },
+    });
+    const releaseEventRow = activityModel.describeFeedRow(sampleUpdatesPage1().rows[2]);
     const unsafeRow = activityModel.describeFeedRow({
       type: "event",
       id: "ev-unsafe",
@@ -1292,9 +1329,14 @@ async function main() {
         kind: clumpedRow.kind,
         badge: clumpedRow.badge,
         pill: clumpedRow.pill,
+        refPill: clumpedRow.refPill,
         detailText: clumpedRow.detailText,
         expandable: clumpedRow.expandable,
         memberCount: clumpedRow.memberCount,
+      },
+      feedRefAndShaPills: {
+        commitSha: commitRow.commitSha,
+        releaseTagPill: releaseEventRow.refPill,
       },
       activeBranchNames,
       overviewClumpedKinds,
@@ -1326,15 +1368,16 @@ async function main() {
         hasMore: ghDesc.feed.hasMore,
       },
       offlineSignedOut: {
-        releaseSource: offlineTagsDesc.releases.source,
-        fallbackTag: offlineTagsDesc.releases.items[0]?.tagName ?? null,
-        fallbackPublishedAt: offlineTagsDesc.releases.items[0]?.publishedAt ?? null,
-        fallbackPublishedEpoch: offlineTagsDesc.releases.items[0]?.publishedEpoch ?? null,
-        fallbackCommitHref: offlineTagsDesc.releases.items[0]?.commitHref ?? null,
+        releaseBacking: offlineTagsDesc.releases.backing,
+        releaseCount: offlineTagsDesc.releases.items.length,
+        tagColumnCount: offlineTagsDesc.tags.items.length,
+        tagItem: offlineTagsDesc.tags.items[0] ?? null,
         showNotice: offlineTagsDesc.githubNotice.show,
         coverageSummary: offlineTagsDesc.feed.coverageSummary,
       },
       localNonGithub: {
+        releaseCount: localNonGithubDesc.releases.items.length,
+        tagColumnCount: localNonGithubDesc.tags.items.length,
         coverageSummary: localNonGithubDesc.feed.coverageSummary,
         showNotice: localNonGithubDesc.githubNotice.show,
       },
@@ -1353,6 +1396,11 @@ async function main() {
       rootReleases: sandbox.MetabrowserSourceLineAnchors.preferredView({
         path: "",
         fragment: "activity-releases",
+        kind: "folder",
+      }),
+      rootRefs: sandbox.MetabrowserSourceLineAnchors.preferredView({
+        path: "",
+        fragment: "activity-refs",
         kind: "folder",
       }),
       rootActorAmp: sandbox.MetabrowserSourceLineAnchors.preferredView({
@@ -1684,6 +1732,208 @@ async function main() {
     };
     ghH.release();
 
+    // `"github-releases"` projection: incomplete `repo_metadata` preview -> speculative auto-POST ->
+    // full paginated cache, 409 `releases_stale` cursor restart, and page-2 append!
+    const releasesProjReqs = [];
+    let relGetCount = 0;
+    let relStaleOnce = true;
+    const relStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-rel-1", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(relStore, {
+      fetch: async (url, init = {}) => {
+        const u = String(url);
+        const method = init.method ?? "GET";
+        releasesProjReqs.push(`${method} ${u}`);
+        if (u.startsWith("/api/plugin/github/releases-refresh") && method === "POST") {
+          return makeResponse(202, {
+            refresh: "started",
+            releases: {
+              state: "stale",
+              reason: null,
+              freshness: "stale",
+              backing: "repo_metadata",
+              revision: "rel-rev-preview",
+              generation: "0123456789abcdef",
+              refreshing: true,
+              latest_release_id: "RE_v2",
+              rows: sampleGhActivity().releases,
+              next_after: null,
+              complete: false,
+              truncated: true,
+              cached_count: 2,
+              total_count: 3,
+              limit: 2,
+            },
+          });
+        }
+        if (u.startsWith("/api/plugin/github/releases") && method === "GET") {
+          if (
+            u.includes("after=v1%3A0123456789abcdef%3A2") ||
+            u.includes("after=v1:0123456789abcdef:2")
+          ) {
+            if (relStaleOnce) {
+              relStaleOnce = false;
+              return makeResponse(409, { code: "releases_stale", error: "Cursor expired." });
+            }
+            return makeResponse(200, {
+              state: "current",
+              reason: null,
+              freshness: "current",
+              backing: "releases",
+              revision: "rel-rev-full-2",
+              generation: "fedcba9876543210",
+              refreshing: false,
+              latest_release_id: "RE_v2",
+              rows: [
+                {
+                  type: "release",
+                  id: "RE_v1",
+                  href: "https://github.com/octo/demo/releases/tag/v1.0.0",
+                  tag_name: "v1.0.0",
+                  title: "Version 1.0",
+                  published_at: "2026-12-01T10:00:00Z",
+                  updated_at: "2026-12-01T10:00:00Z",
+                  is_prerelease: false,
+                  is_draft: false,
+                  has_notes: false,
+                  url: "https://github.com/octo/demo/releases/tag/v1.0.0",
+                  actor: null,
+                },
+              ],
+              next_after: null,
+              complete: true,
+              truncated: false,
+              cached_count: 3,
+              total_count: 3,
+              limit: 2,
+            });
+          }
+          if (
+            u.includes("after=v1%3Afedcba9876543210%3A2") ||
+            u.includes("after=v1:fedcba9876543210:2")
+          ) {
+            return makeResponse(200, {
+              state: "current",
+              reason: null,
+              freshness: "current",
+              backing: "releases",
+              revision: "rel-rev-full-2",
+              generation: "fedcba9876543210",
+              refreshing: false,
+              latest_release_id: "RE_v2",
+              rows: [
+                {
+                  type: "release",
+                  id: "RE_v1",
+                  href: "https://github.com/octo/demo/releases/tag/v1.0.0",
+                  tag_name: "v1.0.0",
+                  title: "Version 1.0",
+                  published_at: "2026-12-01T10:00:00Z",
+                  updated_at: "2026-12-01T10:00:00Z",
+                  is_prerelease: false,
+                  is_draft: false,
+                  has_notes: false,
+                  url: "https://github.com/octo/demo/releases/tag/v1.0.0",
+                  actor: null,
+                },
+              ],
+              next_after: null,
+              complete: true,
+              truncated: false,
+              cached_count: 3,
+              total_count: 3,
+              limit: 2,
+            });
+          }
+          relGetCount += 1;
+          if (relGetCount === 1) {
+            return makeResponse(200, {
+              state: "stale",
+              reason: null,
+              freshness: "stale",
+              backing: "repo_metadata",
+              revision: "rel-rev-preview",
+              generation: "0123456789abcdef",
+              refreshing: false,
+              latest_release_id: "RE_v2",
+              rows: sampleGhActivity().releases,
+              next_after: null,
+              complete: false,
+              truncated: true,
+              cached_count: 2,
+              total_count: 3,
+              limit: 2,
+            });
+          }
+          if (relGetCount === 2) {
+            return makeResponse(200, {
+              state: "current",
+              reason: null,
+              freshness: "current",
+              backing: "releases",
+              revision: "rel-rev-full-1",
+              generation: "0123456789abcdef",
+              refreshing: false,
+              latest_release_id: "RE_v2",
+              rows: sampleGhActivity().releases,
+              next_after: "v1:0123456789abcdef:2",
+              complete: true,
+              truncated: false,
+              cached_count: 3,
+              total_count: 3,
+              limit: 2,
+            });
+          }
+          return makeResponse(200, {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            backing: "releases",
+            revision: "rel-rev-full-2",
+            generation: "fedcba9876543210",
+            refreshing: false,
+            latest_release_id: "RE_v2",
+            rows: sampleGhActivity().releases,
+            next_after: "v1:fedcba9876543210:2",
+            complete: true,
+            truncated: false,
+            cached_count: 3,
+            total_count: 3,
+            limit: 2,
+          });
+        }
+        throw new Error(`Unexpected releases projection fetch ${method} ${u}`);
+      },
+      metadataPollIntervalMs: 5,
+      maxPolls: 5,
+    });
+    const relH = relStore.projection({ name: "github-releases", params: { limit: "2" } });
+    await new Promise((r) => setTimeout(r, 40));
+    await turn();
+    const afterRelAuto = {
+      backing: relH.get()?.backing ?? null,
+      rowCount: relH.get()?.rows?.length ?? 0,
+      totalCount: relH.get()?.total_count ?? null,
+      nextAfter: relH.get()?.next_after ?? null,
+      seededTitle: relStore.get({ type: "release", id: "RE_v2" })?.title ?? null,
+      autoPostIssued: releasesProjReqs.some((r) =>
+        r.startsWith("POST /api/plugin/github/releases-refresh"),
+      ),
+    };
+    await relH.refresh({ more: true });
+    const afterRelStale = {
+      generation: relH.get()?.generation ?? null,
+      rowCount: relH.get()?.rows?.length ?? 0,
+    };
+    await relH.refresh({ more: true });
+    const afterRelPage2 = {
+      rowCount: relH.get()?.rows?.length ?? 0,
+      nextAfter: relH.get()?.next_after ?? null,
+      seededPage2Title: relStore.get({ type: "release", id: "RE_v1" })?.title ?? null,
+    };
+    relH.release();
+
     // `mountCounterpart` with `{ view: "activity" }` -> `/pulse` and restore.
     const counterpartFetches = [];
     const prevFetch = sandbox.fetch;
@@ -1737,6 +1987,11 @@ async function main() {
         bareRefreshSupersededLoadMore,
       },
       ghActivityProjection: ghActResult,
+      ghReleasesProjection: {
+        afterRelAuto,
+        afterRelStale,
+        afterRelPage2,
+      },
       counterpart: {
         defaultHref,
         activityHref,
@@ -1769,6 +2024,40 @@ async function main() {
     let releaseNotesFetchesForV2 = 0;
     let delayNextPulseRefresh = false;
     let nextPulseEmptyBranches = false;
+
+    const samplePaginatedReleasesPage1 = [
+      ...sampleGhActivity().releases,
+      ...Array.from({ length: 4 }, (_, idx) => ({
+        type: "release",
+        id: `RE_v1_${idx + 3}`,
+        href: `https://github.com/octo/demo/releases/tag/v1.${idx + 3}.0`,
+        tag_name: `v1.${idx + 3}.0`,
+        title: `Version 1.${idx + 3}`,
+        published_at: `2026-12-0${idx + 3}T10:00:00Z`,
+        updated_at: `2026-12-0${idx + 3}T10:00:00Z`,
+        is_prerelease: false,
+        is_draft: false,
+        has_notes: false,
+        url: `https://github.com/octo/demo/releases/tag/v1.${idx + 3}.0`,
+        actor: null,
+      })),
+    ];
+    const samplePaginatedReleasesPage2 = [
+      {
+        type: "release",
+        id: "RE_v1_0",
+        href: "https://github.com/octo/demo/releases/tag/v1.0.0",
+        tag_name: "v1.0.0",
+        title: "Version 1.0",
+        published_at: "2026-11-28T10:00:00Z",
+        updated_at: "2026-11-28T10:00:00Z",
+        is_prerelease: false,
+        is_draft: false,
+        has_notes: false,
+        url: "https://github.com/octo/demo/releases/tag/v1.0.0",
+        actor: null,
+      },
+    ];
 
     const mockFetch = async (url, init = {}) => {
       const u = String(url);
@@ -1833,6 +2122,66 @@ async function main() {
         }
         return makeResponse(200, sampleUpdatesPage1());
       }
+      if (u.startsWith("/api/plugin/github/releases-refresh") && method === "POST") {
+        return makeResponse(200, {
+          refresh: "not_due",
+          releases: {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            backing: "releases",
+            revision: ghRevision,
+            generation: "0123456789abcdef",
+            refreshing: false,
+            latest_release_id: "RE_v2",
+            rows: samplePaginatedReleasesPage1,
+            next_after: "v1:0123456789abcdef:6",
+            complete: true,
+            truncated: false,
+            cached_count: 7,
+            total_count: 7,
+            limit: 6,
+          },
+        });
+      }
+      if (u.startsWith("/api/plugin/github/releases") && method === "GET") {
+        if (u.includes("after=")) {
+          return makeResponse(200, {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            backing: "releases",
+            revision: ghRevision,
+            generation: "0123456789abcdef",
+            refreshing: false,
+            latest_release_id: "RE_v2",
+            rows: samplePaginatedReleasesPage2,
+            next_after: null,
+            complete: true,
+            truncated: false,
+            cached_count: 7,
+            total_count: 7,
+            limit: 6,
+          });
+        }
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          backing: "releases",
+          revision: ghRevision,
+          generation: "0123456789abcdef",
+          refreshing: false,
+          latest_release_id: "RE_v2",
+          rows: samplePaginatedReleasesPage1,
+          next_after: "v1:0123456789abcdef:6",
+          complete: true,
+          truncated: false,
+          cached_count: 7,
+          total_count: 7,
+          limit: 6,
+        });
+      }
       if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
         ghRevision = "gh-act-rev-2";
         return makeResponse(200, {
@@ -1868,8 +2217,53 @@ async function main() {
         pinBodies.push(JSON.parse(init.body));
         return makeResponse(200, { changed: true });
       }
-      if (u.startsWith("/api/source/refs")) {
-        return makeResponse(200, { refs: [] });
+      if (u.startsWith("/api/source/refs?kind=branch")) {
+        return makeResponse(200, {
+          kind: "branch",
+          query: "",
+          refs: [
+            {
+              name: "main",
+              ref: "refs/heads/main",
+              commit: COMMIT_1,
+              committed_at: 1797784200.0,
+              default: true,
+              checked_out: true,
+              current: false,
+            },
+            {
+              name: "feat/activity",
+              ref: "refs/heads/feat/activity",
+              commit: COMMIT_2,
+              committed_at: 1797775200.0,
+              default: false,
+              checked_out: false,
+              current: false,
+              pulls: [
+                { number: 52, title: "feat: Add Activity tab", state: "open" },
+                { number: 49, title: "fix: Older draft PR", state: "merged" },
+              ],
+              pulls_total: 2,
+            },
+          ],
+        });
+      }
+      if (u.startsWith("/api/source/refs?kind=tag")) {
+        return makeResponse(200, {
+          kind: "tag",
+          query: "",
+          refs: [
+            {
+              name: "v2.0.0",
+              ref: "refs/tags/v2.0.0",
+              commit: COMMIT_1,
+              committed_at: 1797768000.0,
+              default: false,
+              checked_out: false,
+              current: false,
+            },
+          ],
+        });
       }
       throw new Error(`Unexpected Step 3 fetch ${method} ${u}`);
     };
@@ -1956,16 +2350,27 @@ async function main() {
         relToggle.getAttribute("aria-controls") === relBody?.id,
       "releases disclosure trigger must wire aria-controls to its body id",
     );
-    const brToggle = viewContainer.querySelector(
-      ".folder-activity-branches .folder-activity-section-toggle",
+    const refsSec = viewContainer.querySelector(".folder-activity-refs");
+    assert.equal(
+      refsSec?.getAttribute("data-section"),
+      "activity-refs",
+      "expected dedicated data-section='activity-refs' section",
     );
-    const brBody = viewContainer.querySelector(
-      ".folder-activity-branches .folder-activity-section-body",
+    const refsToggle = viewContainer.querySelector(
+      ".folder-activity-refs .folder-activity-section-toggle",
+    );
+    const refsBody = viewContainer.querySelector(
+      ".folder-activity-refs .folder-activity-section-body",
     );
     assert.ok(
-      brToggle?.getAttribute("aria-controls") &&
-        brToggle.getAttribute("aria-controls") === brBody?.id,
-      "branches disclosure trigger must wire aria-controls to its body id",
+      refsToggle?.getAttribute("aria-controls") &&
+        refsToggle.getAttribute("aria-controls") === refsBody?.id,
+      "branches & tags disclosure trigger must wire aria-controls to its body id",
+    );
+    assert.equal(
+      viewContainer.querySelectorAll(".folder-activity-pin-btn").length,
+      0,
+      "ad-hoc View branch / View tag pin buttons must be deleted",
     );
     assert.equal(
       activityModel.describeActivityKind("merged").tone,
@@ -1977,6 +2382,26 @@ async function main() {
     const initialSectionHeadings = viewContainer
       .querySelectorAll(".mb-object-section-heading")
       .map((el) => el.textContent.trim());
+
+    // Band 2 Releases inline "Show all" + "Load more" pagination backed by `"github-releases"`.
+    const releasesPreviewCount = viewContainer.querySelectorAll(
+      ".folder-activity-release-item",
+    ).length;
+    const showAllReleasesBtn = viewContainer.querySelector(".folder-activity-releases-show-all");
+    assert.ok(showAllReleasesBtn, "expected inline Show all releases button");
+    showAllReleasesBtn.click();
+    await turn();
+    const releasesAfterShowAll = viewContainer.querySelectorAll(
+      ".folder-activity-release-item",
+    ).length;
+    const loadMoreReleasesBtn = viewContainer.querySelector(".folder-activity-releases-load-more");
+    assert.ok(loadMoreReleasesBtn, "expected inline Load more releases button");
+    loadMoreReleasesBtn.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const releasesAfterLoadMore = viewContainer.querySelectorAll(
+      ".folder-activity-release-item",
+    ).length;
 
     // Expand KPress release notes on v2.0.0 (inert HTML) and v2.0.0-rc.1 (plain fallback).
     const notesToggles = viewContainer.querySelectorAll(".folder-activity-release-notes-toggle");
@@ -1990,15 +2415,77 @@ async function main() {
     const releaseNotesText1 =
       viewContainer.querySelectorAll(".folder-activity-release-notes")[1]?.textContent.trim() ?? "";
 
-    // Pin to branch button triggers POST /api/source/pin under MetabrowserSourcePinGuard.hold.
+    // Band 3 standalone `mb.refChip(..., { menu: "inline" })` opens `.git-ref-menu` via
+    // `plugin-sdk-views.js` delegation and posts `POST /api/source/pin` under `MetabrowserSourcePinGuard.hold`.
+    const prevSandboxFetch = sandbox.fetch;
+    sandbox.fetch = mockFetch;
     const holdBefore = sandbox.MetabrowserSourcePinGuard.holdCalls;
-    const branchPinBtn = viewContainer.querySelector(
-      ".folder-activity-branches-list .folder-activity-pin-btn",
+    const branchRefChipBtn = viewContainer.querySelector(
+      ".folder-activity-branches-list button.git-ref[data-ref-menu]",
     );
-    assert.ok(branchPinBtn, "expected branch pin button");
-    branchPinBtn.click();
+    assert.ok(branchRefChipBtn, "expected standalone inline mb.refChip trigger on branch row");
+    const addBeforeMenu = windowAddCount;
+    const removeBeforeMenu = windowRemoveCount;
+    branchRefChipBtn.click();
     await turn();
+    const refMenuItems = doc.body
+      .querySelectorAll(".git-ref-menu .menu-item")
+      .map((el) => el.textContent.trim());
+    const viewBranchItem = doc.body
+      .querySelectorAll(".git-ref-menu .menu-item")
+      .find((el) => el.textContent.includes("View This Branch"));
+    assert.ok(viewBranchItem, "expected View This Branch inside inline ref dropdown menu");
+    viewBranchItem.click();
+    await turn();
+    // Toggle the chip trigger again to close the inline ref menu cleanly so its AbortSignal tears down.
+    branchRefChipBtn.click();
+    await turn();
+    const menuListenersAdded = windowAddCount - addBeforeMenu;
+    const menuListenersRemoved = windowRemoveCount - removeBeforeMenu;
+    assert.equal(
+      menuListenersAdded,
+      menuListenersRemoved,
+      "inline ref menu must clean up all window listeners on close",
+    );
+    // Keep the view's own window listener accounting scoped strictly to `renderActivityView`.
+    windowAddCount -= menuListenersAdded;
+    windowRemoveCount -= menuListenersRemoved;
+    sandbox.fetch = prevSandboxFetch;
     const pinHoldDelta = sandbox.MetabrowserSourcePinGuard.holdCalls - holdBefore;
+
+    const branchPullLine = viewContainer.querySelector(".folder-activity-ref-pull");
+    const branchPullSummary = branchPullLine
+      ? {
+          href: branchPullLine.getAttribute("href"),
+          title:
+            branchPullLine.querySelector(".folder-activity-ref-pull-title")?.textContent.trim() ??
+            null,
+          number:
+            branchPullLine.querySelector(".folder-activity-ref-pull-number")?.textContent.trim() ??
+            null,
+          more:
+            branchPullLine.querySelector(".folder-activity-ref-pull-more")?.textContent.trim() ??
+            null,
+        }
+      : null;
+    const refsSectionSummary = {
+      branchChips: viewContainer
+        .querySelectorAll(".folder-activity-branches-list button.git-ref")
+        .map((el) => el.textContent.trim()),
+      tagChips: viewContainer
+        .querySelectorAll(".folder-activity-tags-list button.git-ref.git-ref-tag")
+        .map((el) => el.textContent.trim()),
+      badges: viewContainer
+        .querySelectorAll(".folder-activity-refs .source-ref-selector-badge")
+        .map((el) => el.textContent.trim()),
+      refMenuItems,
+      branchPullSummary,
+    };
+    const feedPillSummary = {
+      refChips: viewContainer
+        .querySelectorAll(".folder-activity-feed .mb-object-item span.git-ref")
+        .map((el) => el.textContent.trim()),
+    };
 
     // Click clumped update disclosure button -> fetches `/api/updates/item` and reveals members.
     const disclosureBtn = viewContainer
@@ -2122,8 +2609,27 @@ async function main() {
           }),
         );
       }
+      if (u.startsWith("/api/source/refs?kind=branch")) {
+        return makeResponse(200, {
+          kind: "branch",
+          query: "",
+          refs: [
+            {
+              name: "main",
+              ref: "refs/heads/main",
+              commit: COMMIT_1,
+              committed_at: 1797784200.0,
+              default: true,
+              checked_out: true,
+              current: false,
+            },
+          ],
+        });
+      }
       if (u.startsWith("/api/source/refs?kind=tag")) {
         return makeResponse(200, {
+          kind: "tag",
+          query: "",
           refs: [
             {
               name: "v0.9.0",
@@ -2163,20 +2669,26 @@ async function main() {
     await turn();
     const localOnly = {
       githubCalls: localRequests.filter((u) => u.includes("/api/plugin/github/")).length,
-      branchRefCalls: localRequests.filter((u) => u.includes("kind=branch")).length,
-      tagFallbackTag:
-        localContainer.querySelector(".folder-activity-tag-chip")?.textContent.trim() ?? null,
-      tagFallbackHasAgeLabel: localContainer
-        .querySelectorAll(".folder-activity-release-actions span.folder-activity-release-age")
+      releasesHidden: localContainer.querySelector(".folder-activity-releases")?.hidden === true,
+      branchChip:
+        localContainer
+          .querySelector(".folder-activity-branches-list button.git-ref")
+          ?.textContent.trim() ?? null,
+      tagChip:
+        localContainer
+          .querySelector(".folder-activity-tags-list button.git-ref.git-ref-tag")
+          ?.textContent.trim() ?? null,
+      tagHasAgeLabel: localContainer
+        .querySelectorAll(".folder-activity-tags-list span.folder-activity-ref-age")
         .some(
           (el) =>
             /\bage-\w+/.test(el.className) &&
             Boolean(el.textContent.trim()) &&
             Boolean(el.getAttribute("data-tip-text")),
         ),
-      tagFallbackCommitHref:
+      tagCommitHref:
         localContainer
-          .querySelector(".folder-activity-release-actions a.folder-activity-action-link")
+          .querySelector(".folder-activity-tags-list a.folder-activity-ref-sha")
           ?.getAttribute("href") ?? null,
       coverageSummary:
         localContainer.querySelector(".folder-activity-coverage")?.textContent.trim() ?? null,
@@ -2186,10 +2698,15 @@ async function main() {
     sandbox.METABROWSER_REPOSITORY_CONTEXT = prevCtx;
 
     steps.push({
-      step: "mounted activity view: 3 bands, inert release notes, pin guard, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only",
+      step: "mounted activity view: 4 bands, paginated releases, two-column refs with inline menus, inert release notes, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only",
       sheetInjected,
       toolbarHasRefreshBtn,
       releasesScrolled,
+      releasesPagination: {
+        previewCount: releasesPreviewCount,
+        afterShowAll: releasesAfterShowAll,
+        afterLoadMore: releasesAfterLoadMore,
+      },
       weekdayBarsCount,
       initialSectionHeadings,
       releaseNotes: {
@@ -2202,6 +2719,8 @@ async function main() {
         holdDelta: pinHoldDelta,
         postedRef: pinBodies[0]?.ref ?? null,
       },
+      refsSectionSummary,
+      feedPillSummary,
       clumpedDisclosure: {
         revealedMembers,
       },
@@ -2232,7 +2751,6 @@ async function main() {
       counterpartCalls,
       listenersAdded,
       listenersLeaked,
-      zeroBranchRefsOnGithubMount: !apiRequests.some((r) => r.includes("kind=branch")),
       ghActivityCalled: ghActivityCalls >= 1,
       localOnly,
     });
@@ -2275,6 +2793,28 @@ async function main() {
       }
       if (u.startsWith("/api/plugin/github/activity")) {
         return makeResponse(200, sampleGhActivity());
+      }
+      if (u.startsWith("/api/plugin/github/releases")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          backing: "releases",
+          revision: "gh-rel-s4",
+          generation: "0123456789abcdef",
+          refreshing: false,
+          latest_release_id: "RE_v2",
+          rows: sampleGhActivity().releases,
+          next_after: null,
+          complete: true,
+          truncated: false,
+          cached_count: 2,
+          total_count: 2,
+          limit: 20,
+        });
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
       }
       if (u.startsWith("/api/git/contributors")) {
         return makeResponse(200, {
@@ -2385,13 +2925,30 @@ async function main() {
     await turn();
 
     const fullActivityEl = overviewEl.querySelector(".repo-pulse-full-activity");
+    const overviewReleasesCountLink = overviewEl.querySelector(".repo-pulse-count-releases");
+    const overviewRailReleaseLink = overviewEl.querySelector(".repo-pulse-rail-release-link");
     const subheadings = overviewEl.querySelectorAll(".repo-pulse-col-heading");
     const recentHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
     const recentTitles = overviewEl
       .querySelectorAll(".repo-pulse-activity-title")
       .map((el) => el.textContent.trim());
+    const recentRefChips = overviewEl
+      .querySelectorAll(".repo-pulse-activity-row span.git-ref")
+      .map((el) => el.textContent.trim());
     const sparklineEl = overviewEl.querySelector(".repo-pulse-sparkline");
     assert.ok(fullActivityEl && sparklineEl, "expected Full activity link and clickable sparkline");
+    assert.equal(
+      overviewReleasesCountLink?.getAttribute("href"),
+      "/view/#activity-releases",
+      "Overview Releases tally link must point to /view/#activity-releases",
+    );
+    assert.equal(
+      overviewRailReleaseLink?.getAttribute("href"),
+      "/view/#activity-releases",
+      "Overview rail latest release link must point to /view/#activity-releases",
+    );
+    overviewReleasesCountLink?.click();
+    overviewRailReleaseLink?.click();
     fullActivityEl.click();
     sparklineEl.click();
 
@@ -2436,8 +2993,11 @@ async function main() {
       step: "overview shared updates upgrade, clickable sparkline, zero-duplicate switch, and contributors -> activity handoff",
       overview: {
         fullActivityHref: fullActivityEl.getAttribute("href"),
+        releasesCountHref: overviewReleasesCountLink?.getAttribute("href") ?? null,
+        railReleaseHref: overviewRailReleaseLink?.getAttribute("href") ?? null,
         recentHeadingHasTally,
         recentTitles,
+        recentRefChips,
         updatesGetsBeforeActivity,
         updatesGetsAfterActivity,
         zeroExtraUpdatesFetchOnSwitch: updatesGetsAfterActivity === updatesGetsBeforeActivity,

@@ -49,6 +49,7 @@ function createMiniDocument(rootKind = "git") {
     const classes = new Set();
     const listeners = new Map();
     const styleProps = new Map();
+    const dataset = {};
     /** @type {any} */
     const node = {
       nodeType: 1,
@@ -58,6 +59,7 @@ function createMiniDocument(rootKind = "git") {
       childNodes: [],
       hidden: false,
       isConnected: true,
+      dataset,
       _innerHTML: "",
       _textContent: "",
       get className() {
@@ -101,6 +103,10 @@ function createMiniDocument(rootKind = "git") {
       },
       setAttribute(name, value) {
         attrs.set(name, String(value));
+        if (name.startsWith("data-")) {
+          const prop = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          dataset[prop] = String(value);
+        }
       },
       getAttribute(name) {
         return attrs.has(name) ? attrs.get(name) : null;

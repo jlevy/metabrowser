@@ -5534,3 +5534,42 @@ def test_plugin_stylesheets_never_read_another_plugins_custom_properties() -> No
                         f"{_sheet_name(sheet)} reads cross-plugin token {name} from another plugin"
                     )
     assert not problems, "\n".join(problems)
+
+
+def test_folder_views_use_ref_chips_and_inline_ref_menus() -> None:
+    """Folder views draw branches and tags with `mb.refChip` and inline ref menus, never
+    oversized custom tag/branch boxes or ad-hoc 'View branch'/'View tag' pin buttons."""
+
+    folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
+    banned_css = (
+        ".folder-activity-tag-chip",
+        ".folder-activity-branch-name",
+        ".folder-activity-pin-btn",
+    )
+    banned_js = re.compile(
+        r"""["']View (?:branch|tag)["']|/api/source/pin\b|folder-activity-(?:tag-chip|branch-name|pin-btn)""",
+    )
+    offenders: list[str] = []
+    for sheet in sorted(folder_dir.glob("*.css")):
+        text = sheet.read_text(encoding="utf-8")
+        for selector in banned_css:
+            if selector in text:
+                offenders.append(f"folder/{sheet.name} defines banned {selector}")
+    for script in sorted(folder_dir.glob("*.js")):
+        stripped = _strip_js_comments(script.read_text(encoding="utf-8"))
+        for match in banned_js.finditer(stripped):
+            offenders.append(f"folder/{script.name}: {match.group(0)}")
+    assert not offenders, (
+        "Use mb.refChip(..., { menu: 'inline' }) instead of ad-hoc branch/tag buttons or custom "
+        "ref chip markup:\n  " + "\n  ".join(offenders)
+    )
+    activity_view = _strip_js_comments(
+        (folder_dir / "activity-view.js").read_text(encoding="utf-8")
+    )
+    assert "mb.refChip" in activity_view, "activity-view.js must build ref chips via mb.refChip"
+    assert 'menu: "inline"' in activity_view, (
+        "activity-view.js must use standalone inline ref menus on non-clickable rows"
+    )
+    assert "mountRefMenus" not in activity_view, (
+        "standalone non-clickable rows delegate inline ref menus via plugin-sdk-views.js without mountRefMenus"
+    )

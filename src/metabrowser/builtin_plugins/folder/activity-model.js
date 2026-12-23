@@ -1,9 +1,10 @@
 // Pure DOM-free model for the `Activity` (`Y`) root folder view.
 //
 // Projects the shared `mb.objects` snapshots (`"git-pulse"`, `"updates"`, and on GitHub
-// roots `"github-activity"` + `"repo-metadata"`) alongside optional `/api/source/refs`
-// listings into one frozen view description covering Band 1 (Pulse Summary), Band 2
-// (Collapsible Releases & Active Branches), and Band 3 (Unified News Feed).
+// roots `"github-activity"`, `"github-releases"`, and `"repo-metadata"`) alongside
+// `/api/source/refs` branch/tag listings into one frozen view description covering Band 1
+// (Pulse Summary), Band 2 (Standalone Releases), Band 3 (Two-Column Branches and Tags),
+// and Band 4 (Unified News Feed).
 
 import {
   buildResponsiveAxisTicks,
@@ -34,6 +35,10 @@ export const ACTIVITY_FEED_PAGE_LIMIT = 50;
 export const ACTIVITY_MAX_BRANCHES_QUERY = 20;
 // Matches `_MAX_BRANCH_LEN` in `src/metabrowser/builtin_plugins/github/activity.py`.
 export const ACTIVITY_MAX_BRANCH_NAME_CHARS = 256;
+// Concise inline preview cap for Band 2 Releases before expanding with "Show all" / "Load more".
+export const ACTIVITY_RELEASES_PREVIEW_LIMIT = 5;
+// Initial visible items per column in Band 3 Branches | Tags before expanding inline.
+export const ACTIVITY_REFS_COLUMN_INITIAL_LIMIT = 15;
 
 export const WEEKDAY_LABELS = Object.freeze(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
 
@@ -129,9 +134,16 @@ function refreshOutcomeSdk() {
  *
  * @typedef {Readonly<{
  *   matched: boolean,
- *   section: "releases" | null,
+ *   section: "releases" | "refs" | null,
  *   actor: string | null,
  * }>} ParsedActivityFragment
+ *
+ * @typedef {Readonly<{
+ *   name: string,
+ *   label: string,
+ *   kind: "local" | "remote" | "tag",
+ *   ref?: string,
+ * }>} ActivityRefPill
  *
  * @typedef {Readonly<{
  *   start: string,
@@ -159,12 +171,14 @@ function refreshOutcomeSdk() {
  *   publishedAt: string | null,
  *   publishedEpoch: number | null,
  *   isPrerelease: boolean,
+ *   isDraft: boolean,
  *   isLatest: boolean,
  *   hasNotes: boolean,
  *   notesExcerpt: string | null,
  *   actor: Readonly<{name: string, login: string | null, avatarUrl: string | null}> | null,
  *   externalUrl: string | null,
- *   pinnableRef: string | null,
+ *   pinnableRef: string,
+ *   isCurrentTag: boolean,
  *   oid: string | null,
  *   commitHref: string | null,
  * }>} ActivityReleaseItem
@@ -172,21 +186,36 @@ function refreshOutcomeSdk() {
  * @typedef {Readonly<{
  *   number: number,
  *   title: string,
- *   state: string,
+ *   state: "open" | "draft" | "merged" | "closed",
  *   href: string,
  * }>} ActivityBranchPullChip
  *
  * @typedef {Readonly<{
  *   name: string,
+ *   ref: string,
+ *   chip: "local" | "remote",
  *   oid: string,
  *   shortOid: string,
  *   commitHref: string,
  *   updatedAt: string | null,
  *   updatedEpoch: number | null,
  *   isDefault: boolean,
- *   pinnableRef: string | null,
+ *   checkedOut: boolean,
+ *   current: boolean,
  *   pulls: readonly ActivityBranchPullChip[],
+ *   pullsTotal: number,
  * }>} ActivityBranchItem
+ *
+ * @typedef {Readonly<{
+ *   name: string,
+ *   ref: string,
+ *   oid: string | null,
+ *   shortOid: string | null,
+ *   commitHref: string | null,
+ *   updatedAt: string | null,
+ *   updatedEpoch: number | null,
+ *   current: boolean,
+ * }>} ActivityTagItem
  *
  * @typedef {Readonly<{
  *   id: ActivityKindGroupId,
@@ -214,6 +243,9 @@ function refreshOutcomeSdk() {
  *   tone: ActivityTone,
  *   title: string,
  *   pill: string | null,
+ *   refPill: ActivityRefPill | null,
+ *   baseRef: ActivityRefPill | null,
+ *   commitSha: string | null,
  *   detailText: string | null,
  *   actorName: string | null,
  *   actorLogin: string | null,
@@ -332,13 +364,24 @@ function refreshOutcomeSdk() {
  *     }>,
  *   }>,
  *   releases: Readonly<{
- *     source: "github" | "tags" | "none",
+ *     backing: "releases" | "repo_metadata" | "none",
  *     total: number,
+ *     totalCount: number | null,
+ *     cachedCount: number,
+ *     complete: boolean,
+ *     truncated: boolean,
+ *     refreshing: boolean,
+ *     hasMore: boolean,
+ *     nextAfter: string | null,
  *     items: readonly ActivityReleaseItem[],
  *   }>,
  *   branches: Readonly<{
  *     total: number,
  *     items: readonly ActivityBranchItem[],
+ *   }>,
+ *   tags: Readonly<{
+ *     total: number,
+ *     items: readonly ActivityTagItem[],
  *   }>,
  *   feed: Readonly<{
  *     kindChips: readonly ActivityKindChip[],
@@ -472,7 +515,8 @@ export function isActivityWindow(value) {
 }
 
 /**
- * Parse `#activity`, `#activity-releases`, `#activity&actor=...`, or `#activity?actor=...`.
+ * Parse `#activity`, `#activity-releases`, `#activity-refs`, `#activity&actor=...`, or
+ * `#activity?actor=...`.
  *
  * @param {string | null | undefined} fragment
  * @returns {ParsedActivityFragment}
@@ -495,11 +539,15 @@ export function parseActivityFragment(fragment) {
   if (raw === "activity-releases") {
     return Object.freeze({ matched: true, section: "releases", actor: null });
   }
+  if (raw === "activity-refs") {
+    return Object.freeze({ matched: true, section: "refs", actor: null });
+  }
   if (/^activity[?&]/.test(raw)) {
     const params = new URLSearchParams(raw.slice("activity".length + 1));
     const rawActor = params.get("actor")?.trim() ?? "";
     const actor = rawActor && rawActor.length <= 128 && !/\p{Cc}/u.test(rawActor) ? rawActor : null;
-    const section = params.get("section") === "releases" ? "releases" : null;
+    const rawSection = params.get("section");
+    const section = rawSection === "releases" || rawSection === "refs" ? rawSection : null;
     return Object.freeze({ matched: true, section, actor });
   }
   return Object.freeze({ matched: false, section: null, actor: null });
@@ -508,14 +556,18 @@ export function parseActivityFragment(fragment) {
 /**
  * Format a canonical Activity URL fragment for `mb.navigation.open`.
  *
- * @param {{section?: "releases" | null, actor?: string | null}} [options]
+ * @param {{section?: "releases" | "refs" | null, actor?: string | null}} [options]
  * @returns {string}
  */
 export function formatActivityFragment(options = {}) {
   const actor = typeof options.actor === "string" ? options.actor.trim() : "";
-  const section = options.section === "releases" ? "releases" : null;
+  const section =
+    options.section === "releases" || options.section === "refs" ? options.section : null;
   if (section === "releases" && !actor) {
     return "activity-releases";
+  }
+  if (section === "refs" && !actor) {
+    return "activity-refs";
   }
   if (actor) {
     const tail = section ? `&section=${section}` : "";
@@ -683,6 +735,42 @@ export function formatUpdateCounts(counts, fmt = fallbackFormatInteger) {
 }
 
 /**
+ * Classify a raw ref string or short ref name into a typed `ActivityRefPill` for `.git-ref`
+ * rendering inside News Feed rows.
+ *
+ * @param {string} raw
+ * @param {"local" | "remote" | "tag"} [defaultKind]
+ * @returns {ActivityRefPill | null}
+ */
+function buildRefPill(raw, defaultKind = "local") {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith("refs/tags/")) {
+    const label = trimmed.slice("refs/tags/".length);
+    return label ? Object.freeze({ name: label, label, kind: "tag", ref: trimmed }) : null;
+  }
+  if (trimmed.startsWith("refs/remotes/")) {
+    const label = trimmed.slice("refs/remotes/".length);
+    return label ? Object.freeze({ name: label, label, kind: "remote", ref: trimmed }) : null;
+  }
+  if (trimmed.startsWith("refs/heads/")) {
+    const label = trimmed.slice("refs/heads/".length);
+    return label ? Object.freeze({ name: label, label, kind: "local", ref: trimmed }) : null;
+  }
+  const kind =
+    defaultKind === "tag" ? "tag" : trimmed.startsWith("origin/") ? "remote" : defaultKind;
+  const fullRef =
+    kind === "tag"
+      ? `refs/tags/${trimmed}`
+      : kind === "remote"
+        ? `refs/remotes/${trimmed}`
+        : `refs/heads/${trimmed}`;
+  return Object.freeze({ name: trimmed, label: trimmed, kind, ref: fullRef });
+}
+
+/**
  * Pure row description for `mb.objects.mountList` views of `"event"` and `"update"` objects.
  *
  * @param {MetabrowserObjectRecord} object
@@ -745,6 +833,12 @@ export function describeFeedRow(object, options = {}) {
 
   /** @type {string | null} */
   let pill = null;
+  /** @type {ActivityRefPill | null} */
+  let refPill = null;
+  /** @type {ActivityRefPill | null} */
+  let baseRef = null;
+  /** @type {string | null} */
+  let commitSha = null;
   /** @type {string | null} */
   let detailText = null;
 
@@ -754,7 +848,9 @@ export function describeFeedRow(object, options = {}) {
       pill = countsLabel;
     }
     if (subject?.type === "ref" && typeof subject.id === "string") {
-      detailText = subject.id.replace(/^refs\/heads\//, "").replace(/^refs\/tags\//, "");
+      refPill = buildRefPill(subject.id, "local");
+      detailText =
+        refPill?.label ?? subject.id.replace(/^refs\/heads\//, "").replace(/^refs\/tags\//, "");
     } else if (subject?.type === "pull-request" && typeof subject.id === "string") {
       detailText = `#${subject.id}`;
     } else if (subject?.type === "issue" && typeof subject.id === "string") {
@@ -764,15 +860,24 @@ export function describeFeedRow(object, options = {}) {
     if (typeof detail.number === "number" && Number.isFinite(detail.number)) {
       pill = `#${fmt(detail.number)}`;
     } else if (typeof detail.tag_name === "string" && detail.tag_name.trim()) {
-      pill = detail.tag_name.trim();
+      refPill = buildRefPill(detail.tag_name.trim(), "tag");
+      pill = refPill?.label ?? detail.tag_name.trim();
     } else if (typeof detail.branch === "string" && detail.branch.trim()) {
-      pill = detail.branch.trim();
+      refPill = buildRefPill(detail.branch.trim(), "local");
+      pill = refPill?.label ?? detail.branch.trim();
     } else if (subject?.type === "commit" && typeof subject.id === "string" && subject.id) {
-      pill = fmtCommit(subject.id);
+      commitSha = fmtCommit(subject.id);
+      pill = commitSha;
+    }
+    if (!commitSha && typeof detail.sha === "string" && detail.sha.trim()) {
+      commitSha = fmtCommit(detail.sha.trim());
+    } else if (!commitSha && typeof detail.commit === "string" && detail.commit.trim()) {
+      commitSha = fmtCommit(detail.commit.trim());
     }
 
     if (typeof detail.base_ref === "string" && detail.base_ref.trim()) {
-      detailText = `into ${detail.base_ref.trim()}`;
+      baseRef = buildRefPill(detail.base_ref.trim(), "local");
+      detailText = `into ${baseRef?.label ?? detail.base_ref.trim()}`;
     } else if (detail.is_prerelease === true) {
       detailText = "Pre-release";
     } else if (detail.is_merge === true) {
@@ -792,6 +897,9 @@ export function describeFeedRow(object, options = {}) {
     tone: kindMeta.tone,
     title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : kindMeta.badge,
     pill,
+    refPill,
+    baseRef,
+    commitSha,
     detailText,
     actorName,
     actorLogin,
@@ -866,6 +974,14 @@ function sourceDisplayLabel(id) {
   }
 }
 
+/** @param {unknown} raw @returns {"open" | "draft" | "merged" | "closed"} */
+function normalizePullState(raw) {
+  if (raw === "draft" || raw === "merged" || raw === "closed") {
+    return raw;
+  }
+  return "open";
+}
+
 /** @param {unknown} raw @returns {readonly ActivityBranchPullChip[]} */
 function parseBranchPullChips(raw) {
   if (!Array.isArray(raw)) {
@@ -886,7 +1002,7 @@ function parseBranchPullChips(raw) {
     }
     seen.add(num);
     const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : `#${num}`;
-    const state = typeof rec.state === "string" && rec.state.trim() ? rec.state.trim() : "open";
+    const state = normalizePullState(typeof rec.state === "string" ? rec.state.trim() : "open");
     out.push(
       Object.freeze({
         number: num,
@@ -900,7 +1016,9 @@ function parseBranchPullChips(raw) {
 }
 
 /**
- * Pure model describing all three bands of the `Activity` (`Y`) folder view.
+ * Pure model describing all four bands of the `Activity` (`Y`) folder view:
+ * Band 1 (Pulse Summary), Band 2 (Standalone Releases), Band 3 (Two-Column Branches and Tags),
+ * and Band 4 (Unified News Feed).
  *
  * @param {unknown} pulseSnapshot
  * @param {unknown} updatesSnapshot
@@ -910,6 +1028,8 @@ function parseBranchPullChips(raw) {
  * @param {ActivityUiState} uiState
  * @param {{
  *   isGithub?: boolean,
+ *   isMirror?: boolean,
+ *   releasesSnapshot?: unknown,
  *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
  *   formatInteger?: (n: number) => string,
  *   shortCommit?: (oid: string) => string,
@@ -934,6 +1054,7 @@ export function describeActivityView(
   const fmt = options.formatInteger ?? fallbackFormatInteger;
   const fmtCommit = options.shortCommit ?? fallbackShortCommit;
   const isGithub = options.isGithub === true;
+  const isMirror = options.isMirror === true;
   const pinStale = options.pinStale === true;
   const repoContext = options.repoContext ?? null;
 
@@ -952,6 +1073,10 @@ export function describeActivityView(
   const meta =
     metaSnapshot && typeof metaSnapshot === "object"
       ? /** @type {Record<string, unknown>} */ (metaSnapshot)
+      : null;
+  const releasesEnv =
+    options.releasesSnapshot && typeof options.releasesSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (options.releasesSnapshot)
       : null;
 
   /** @type {Record<string, unknown> | null} */
@@ -1200,11 +1325,19 @@ export function describeActivityView(
     }),
   });
   const emptyReleases = Object.freeze({
-    source: /** @type {const} */ ("none"),
+    backing: /** @type {const} */ ("none"),
     total: 0,
+    totalCount: null,
+    cachedCount: 0,
+    complete: true,
+    truncated: false,
+    refreshing: false,
+    hasMore: false,
+    nextAfter: null,
     items: Object.freeze([]),
   });
   const emptyBranches = Object.freeze({ total: 0, items: Object.freeze([]) });
+  const emptyTags = Object.freeze({ total: 0, items: Object.freeze([]) });
   const emptyFeed = Object.freeze({
     kindChips: Object.freeze([]),
     coverage: Object.freeze([]),
@@ -1238,6 +1371,7 @@ export function describeActivityView(
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
+      tags: emptyTags,
       feed: emptyFeed,
     });
   }
@@ -1263,6 +1397,7 @@ export function describeActivityView(
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
+      tags: emptyTags,
       feed: emptyFeed,
     });
   }
@@ -1288,6 +1423,7 @@ export function describeActivityView(
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
+      tags: emptyTags,
       feed: emptyFeed,
     });
   }
@@ -1313,6 +1449,7 @@ export function describeActivityView(
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
+      tags: emptyTags,
       feed: emptyFeed,
     });
   }
@@ -1338,6 +1475,7 @@ export function describeActivityView(
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
+      tags: emptyTags,
       feed: emptyFeed,
     });
   }
@@ -1626,9 +1764,37 @@ export function describeActivityView(
     days: Object.freeze(weekdayBars),
   });
 
-  // ── Band 2: Collapsible Releases & Active Branches ─────────────────────
-  /** @type {Map<string, {ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null, pulls: readonly ActivityBranchPullChip[]}>} */
+  // ── Band 2 (Standalone Releases) & Band 3 (Two-Column Branches and Tags) ─
+  /**
+   * @type {Map<string, {
+   *   name: string,
+   *   ref: string,
+   *   chip: "local" | "remote",
+   *   oid: string | null,
+   *   committedAt: string | null,
+   *   committedEpoch: number | null,
+   *   isDefault: boolean,
+   *   checkedOut: boolean,
+   *   current: boolean,
+   *   pulls: readonly ActivityBranchPullChip[],
+   *   pullsTotal: number,
+   * }>}
+   */
   const branchRefMap = new Map();
+  /** @type {Array<{
+   *   name: string,
+   *   ref: string,
+   *   chip: "local" | "remote",
+   *   oid: string | null,
+   *   committedAt: string | null,
+   *   committedEpoch: number | null,
+   *   isDefault: boolean,
+   *   checkedOut: boolean,
+   *   current: boolean,
+   *   pulls: readonly ActivityBranchPullChip[],
+   *   pullsTotal: number,
+   * }>} */
+  const orderedBranchRefs = [];
   if (Array.isArray(refsSnapshot?.branches)) {
     for (const raw of refsSnapshot.branches) {
       if (!raw || typeof raw !== "object") {
@@ -1652,24 +1818,45 @@ export function describeActivityView(
             ? rec.oid.trim()
             : null;
       const refTs = parseRefTimestamp(rec.committed_at);
+      const parsedPulls = parseBranchPullChips(rec.pulls);
+      const rawTotal =
+        typeof rec.pulls_total === "number" && Number.isFinite(rec.pulls_total)
+          ? Math.max(parsedPulls.length, Math.trunc(rec.pulls_total))
+          : parsedPulls.length;
+      /** @type {"local" | "remote"} */
+      const chip = refName.startsWith("refs/remotes/") ? "remote" : "local";
       const entry = {
+        name: shortName,
         ref: refName,
+        chip,
         oid: refCommit,
         committedAt: refTs.iso,
         committedEpoch: refTs.epoch,
-        pulls: parseBranchPullChips(rec.pulls),
+        isDefault: rec.default === true,
+        checkedOut: rec.checked_out === true,
+        current: rec.current === true,
+        pulls: parsedPulls,
+        pullsTotal: rawTotal,
       };
       // Prefer local refs/heads/<name> over remote tracking refs when both share short_name.
-      if (!branchRefMap.has(shortName) || refName.startsWith("refs/heads/")) {
+      const existing = branchRefMap.get(shortName);
+      if (!existing) {
         branchRefMap.set(shortName, entry);
+        orderedBranchRefs.push(entry);
+      } else if (refName.startsWith("refs/heads/") && !existing.ref.startsWith("refs/heads/")) {
+        branchRefMap.set(shortName, entry);
+        const idx = orderedBranchRefs.indexOf(existing);
+        if (idx >= 0) {
+          orderedBranchRefs[idx] = entry;
+        }
       }
     }
   }
 
-  /** @type {Map<string, {ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null}>} */
+  /** @type {Map<string, {name: string, ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null, current: boolean}>} */
   const tagRefMap = new Map();
-  /** @type {Array<{name: string, ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null}>} */
-  const orderedTagRefs = [];
+  /** @type {ActivityTagItem[]} */
+  const tagItems = [];
   if (Array.isArray(refsSnapshot?.tags)) {
     for (const raw of refsSnapshot.tags) {
       if (!raw || typeof raw !== "object") {
@@ -1693,56 +1880,82 @@ export function describeActivityView(
             ? rec.oid.trim()
             : null;
       const tagTs = parseRefTimestamp(rec.committed_at);
+      const current = rec.current === true;
       const entry = {
         name: shortName,
         ref: refName,
         oid: tagCommit,
         committedAt: tagTs.iso,
         committedEpoch: tagTs.epoch,
+        current,
       };
       tagRefMap.set(shortName, entry);
-      orderedTagRefs.push(entry);
+      tagItems.push(
+        Object.freeze({
+          name: shortName,
+          ref: refName,
+          oid: tagCommit,
+          shortOid: tagCommit ? fmtCommit(tagCommit) : null,
+          commitHref: tagCommit ? `/commit/${encodeURIComponent(tagCommit)}` : null,
+          updatedAt: tagTs.iso,
+          updatedEpoch: tagTs.epoch,
+          current,
+        }),
+      );
     }
   }
 
-  // Releases: prefer GitHub releases from github-activity or repo-metadata; fall back to local Git tags.
-  const rawGhReleases =
-    Array.isArray(ghAct?.releases) && ghAct.releases.length > 0
-      ? ghAct.releases
-      : Array.isArray(meta?.releases)
-        ? meta.releases
-        : [];
+  // Band 2: Standalone GitHub Releases ONLY — plain Git tags NEVER impersonate releases;
+  // they belong exclusively in Band 3's Tags column.
+  const hasReleasesProjection = Boolean(
+    isGithub &&
+      releasesEnv &&
+      (releasesEnv.backing === "releases" ||
+        (Array.isArray(releasesEnv.rows) && releasesEnv.rows.length > 0) ||
+        releasesEnv.backing === "repo_metadata"),
+  );
+  const rawGhReleases = !isGithub
+    ? []
+    : hasReleasesProjection && Array.isArray(releasesEnv?.rows)
+      ? releasesEnv.rows
+      : Array.isArray(ghAct?.releases) && ghAct.releases.length > 0
+        ? ghAct.releases
+        : Array.isArray(meta?.releases)
+          ? meta.releases
+          : [];
+
   const latestReleaseId =
-    standing?.latest_release &&
-    typeof standing.latest_release === "object" &&
-    typeof (/** @type {Record<string, unknown>} */ (standing.latest_release).id) === "string"
-      ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (standing.latest_release).id)
-      : null;
+    hasReleasesProjection &&
+    typeof releasesEnv?.latest_release_id === "string" &&
+    releasesEnv.latest_release_id
+      ? releasesEnv.latest_release_id
+      : standing?.latest_release &&
+          typeof standing.latest_release === "object" &&
+          typeof (/** @type {Record<string, unknown>} */ (standing.latest_release).id) === "string"
+        ? /** @type {string} */ (
+            /** @type {Record<string, unknown>} */ (standing.latest_release).id
+          )
+        : null;
 
   /** @type {ActivityReleaseItem[]} */
   const releaseItems = [];
-  /** @type {"github" | "tags" | "none"} */
-  let releaseSource = "none";
-
-  if (rawGhReleases.length > 0) {
-    releaseSource = "github";
+  if (isGithub && rawGhReleases.length > 0) {
     let markedLatest = false;
     for (const raw of rawGhReleases) {
       if (!raw || typeof raw !== "object") {
         continue;
       }
       const rec = /** @type {Record<string, unknown>} */ (raw);
-      if (rec.is_draft === true) {
-        continue;
-      }
       const tagName = typeof rec.tag_name === "string" ? rec.tag_name.trim() : "";
       const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : tagName;
       if (!tagName || !id) {
         continue;
       }
+      const isDraft = rec.is_draft === true;
       const isPrerelease = rec.is_prerelease === true;
       const isLatest =
-        latestReleaseId !== null ? id === latestReleaseId : !markedLatest && !isPrerelease;
+        !isDraft &&
+        (latestReleaseId !== null ? id === latestReleaseId : !markedLatest && !isPrerelease);
       if (isLatest) {
         markedLatest = true;
       }
@@ -1784,57 +1997,74 @@ export function describeActivityView(
           publishedAt,
           publishedEpoch: parseUtcEpochSeconds(publishedAt),
           isPrerelease,
+          isDraft,
           isLatest,
           hasNotes,
           notesExcerpt,
           actor,
           externalUrl: safeHttpUrl(rec.url ?? rec.href),
-          pinnableRef: tagInfo?.ref ?? tagName,
+          pinnableRef: tagInfo?.ref ?? `refs/tags/${tagName}`,
+          isCurrentTag: tagInfo?.current === true,
           oid: tagInfo?.oid ?? null,
           commitHref: tagInfo?.oid ? `/commit/${encodeURIComponent(tagInfo.oid)}` : null,
         }),
       );
     }
-  } else if (orderedTagRefs.length > 0) {
-    releaseSource = "tags";
-    for (let i = 0; i < Math.min(20, orderedTagRefs.length); i += 1) {
-      const tag = orderedTagRefs[i];
-      releaseItems.push(
-        Object.freeze({
-          id: `tag:${tag.name}`,
-          tagName: tag.name,
-          title: tag.name,
-          publishedAt: tag.committedAt,
-          publishedEpoch: tag.committedEpoch,
-          isPrerelease: false,
-          isLatest: i === 0,
-          hasNotes: false,
-          notesExcerpt: null,
-          actor: null,
-          externalUrl: null,
-          pinnableRef: tag.ref,
-          oid: tag.oid,
-          commitHref: tag.oid ? `/commit/${encodeURIComponent(tag.oid)}` : null,
-        }),
-      );
-    }
   }
 
-  const releasesTotal =
+  /** @type {"releases" | "repo_metadata" | "none"} */
+  const releasesBacking = !isGithub
+    ? "none"
+    : hasReleasesProjection &&
+        (releasesEnv?.backing === "releases" || releasesEnv?.backing === "repo_metadata")
+      ? releasesEnv.backing
+      : releaseItems.length > 0
+        ? "repo_metadata"
+        : "none";
+
+  const rawProjTotal =
+    hasReleasesProjection &&
+    typeof releasesEnv?.total_count === "number" &&
+    Number.isFinite(releasesEnv.total_count)
+      ? Math.max(releaseItems.length, Math.trunc(releasesEnv.total_count))
+      : null;
+  const rawProjCached =
+    hasReleasesProjection &&
+    typeof releasesEnv?.cached_count === "number" &&
+    Number.isFinite(releasesEnv.cached_count)
+      ? Math.max(releaseItems.length, Math.trunc(releasesEnv.cached_count))
+      : releaseItems.length;
+  const fallbackTotal =
     typeof ghAct?.releases_total === "number" && Number.isFinite(ghAct.releases_total)
       ? Math.max(releaseItems.length, Math.trunc(ghAct.releases_total))
       : typeof standing?.releases_total === "number" && Number.isFinite(standing.releases_total)
         ? Math.max(releaseItems.length, Math.trunc(standing.releases_total))
-        : releaseItems.length;
+        : null;
+  const releasesTotalCount = isGithub ? (rawProjTotal ?? fallbackTotal) : null;
+  const releasesCachedCount = isGithub ? rawProjCached : 0;
+  const releasesTotal = releasesTotalCount ?? releasesCachedCount;
+  const releasesNextAfter =
+    hasReleasesProjection &&
+    typeof releasesEnv?.next_after === "string" &&
+    releasesEnv.next_after.length > 0
+      ? releasesEnv.next_after
+      : null;
+  const releasesComplete = hasReleasesProjection
+    ? releasesEnv?.complete === true
+    : releasesTotalCount === null || releaseItems.length >= releasesTotalCount;
+  const releasesTruncated = hasReleasesProjection ? releasesEnv?.truncated === true : false;
+  const releasesRefreshing = isGithub && releasesEnv?.refreshing === true;
 
-  // Active Branches enriched with linked PR chips (`github-activity.branch_pulls` + `/api/source/refs`).
+  // Band 3: Branches column (prefers `/api/source/refs?kind=branch` chooser rows with exact
+  // `local`/`remote` chip kind, `default`/`checked_out`/`current` badges, and `pulls`/`pulls_total`;
+  // seamlessly enriches from `github-activity.branch_pulls` and falls back to `pulse.active_branches`).
   const ghBranchPulls =
     ghAct?.branch_pulls && typeof ghAct.branch_pulls === "object"
       ? /** @type {Record<string, unknown>} */ (ghAct.branch_pulls)
       : {};
   const rawActiveBranches = Array.isArray(pulse.active_branches) ? pulse.active_branches : [];
-  /** @type {ActivityBranchItem[]} */
-  const branchItems = [];
+  /** @type {Map<string, {oid: string, updatedAt: string | null, isDefault: boolean}>} */
+  const pulseBranchMap = new Map();
   for (const raw of rawActiveBranches) {
     if (!raw || typeof raw !== "object") {
       continue;
@@ -1842,24 +2072,86 @@ export function describeActivityView(
     const rec = /** @type {Record<string, unknown>} */ (raw);
     const name = typeof rec.name === "string" ? rec.name.trim() : "";
     const oid = typeof rec.oid === "string" ? rec.oid.trim() : "";
-    if (!name || !oid) {
+    if (!name || !oid || pulseBranchMap.has(name)) {
       continue;
     }
-    const refInfo = branchRefMap.get(name) ?? null;
-    const ghChips = parseBranchPullChips(ghBranchPulls[name]);
-    const pulls = ghChips.length > 0 ? ghChips : (refInfo?.pulls ?? Object.freeze([]));
+    pulseBranchMap.set(name, {
+      oid,
+      updatedAt: typeof rec.updated_at === "string" ? rec.updated_at : null,
+      isDefault: rec.is_default === true,
+    });
+  }
+
+  /** @type {ActivityBranchItem[]} */
+  const branchItems = [];
+  /** @type {Set<string>} */
+  const seenBranchNames = new Set();
+
+  for (const refInfo of orderedBranchRefs) {
+    const pulseEntry = pulseBranchMap.get(refInfo.name) ?? null;
+    const oid = refInfo.oid ?? pulseEntry?.oid ?? "";
+    if (!oid) {
+      continue;
+    }
+    seenBranchNames.add(refInfo.name);
+    const ghChips = parseBranchPullChips(ghBranchPulls[refInfo.name]);
+    const pulls = refInfo.pulls.length > 0 ? refInfo.pulls : ghChips;
+    const pullsTotal = Math.max(refInfo.pullsTotal, pulls.length);
+    const updatedAt = refInfo.committedAt ?? pulseEntry?.updatedAt ?? null;
+    const updatedEpoch = refInfo.committedEpoch ?? parseUtcEpochSeconds(updatedAt);
+    branchItems.push(
+      Object.freeze({
+        name: refInfo.name,
+        ref: refInfo.ref,
+        chip: refInfo.chip,
+        oid,
+        shortOid: fmtCommit(oid),
+        commitHref: `/commit/${encodeURIComponent(oid)}`,
+        updatedAt,
+        updatedEpoch,
+        isDefault:
+          refInfo.isDefault ||
+          pulseEntry?.isDefault === true ||
+          (defaultBranch !== null && refInfo.name === defaultBranch),
+        checkedOut: refInfo.checkedOut,
+        current: refInfo.current,
+        pulls,
+        pullsTotal,
+      }),
+    );
+  }
+
+  for (const raw of rawActiveBranches) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    const oid = typeof rec.oid === "string" ? rec.oid.trim() : "";
+    if (!name || !oid || seenBranchNames.has(name)) {
+      continue;
+    }
+    seenBranchNames.add(name);
+    const pulls = parseBranchPullChips(ghBranchPulls[name]);
     const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    /** @type {"local" | "remote"} */
+    const chip = isMirror ? "remote" : "local";
+    const fullRef = isMirror ? `refs/remotes/origin/${name}` : `refs/heads/${name}`;
     branchItems.push(
       Object.freeze({
         name,
+        ref: fullRef,
+        chip,
         oid,
         shortOid: fmtCommit(oid),
         commitHref: `/commit/${encodeURIComponent(oid)}`,
         updatedAt,
         updatedEpoch: parseUtcEpochSeconds(updatedAt),
         isDefault: rec.is_default === true || (defaultBranch !== null && name === defaultBranch),
-        pinnableRef: refInfo?.ref ?? name,
+        checkedOut: false,
+        current: false,
         pulls,
+        pullsTotal: pulls.length,
       }),
     );
   }
@@ -1988,6 +2280,7 @@ export function describeActivityView(
     commitsAll === 0 &&
     feedRows.length === 0 &&
     branchItems.length === 0 &&
+    tagItems.length === 0 &&
     releaseItems.length === 0;
 
   return Object.freeze({
@@ -2043,22 +2336,37 @@ export function describeActivityView(
         bars: issueBars,
       }),
       refs: Object.freeze({
-        branchesCount,
-        tagsCount,
-        releasesCount: isGithub ? releasesTotal : null,
+        branchesCount:
+          branchesCount > 0 ? Math.max(branchesCount, branchItems.length) : branchItems.length,
+        tagsCount: tagsCount > 0 ? Math.max(tagsCount, tagItems.length) : tagItems.length,
+        releasesCount:
+          isGithub && (releasesTotalCount !== null || releaseItems.length > 0)
+            ? releasesTotal
+            : null,
       }),
       churn,
       cadence,
       weekdays,
     }),
     releases: Object.freeze({
-      source: releaseSource,
+      backing: releasesBacking,
       total: releasesTotal,
+      totalCount: releasesTotalCount,
+      cachedCount: releasesCachedCount,
+      complete: releasesComplete,
+      truncated: releasesTruncated,
+      refreshing: releasesRefreshing,
+      hasMore: releasesNextAfter !== null,
+      nextAfter: releasesNextAfter,
       items: Object.freeze(releaseItems),
     }),
     branches: Object.freeze({
       total: branchesCount > 0 ? Math.max(branchesCount, branchItems.length) : branchItems.length,
       items: Object.freeze(branchItems),
+    }),
+    tags: Object.freeze({
+      total: tagsCount > 0 ? Math.max(tagsCount, tagItems.length) : tagItems.length,
+      items: Object.freeze(tagItems),
     }),
     feed: Object.freeze({
       kindChips: Object.freeze(kindChips),

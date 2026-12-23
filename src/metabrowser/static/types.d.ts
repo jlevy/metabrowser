@@ -4260,6 +4260,35 @@ declare global {
     readonly name: string;
     readonly params?: Record<string, string | readonly string[]> | null;
   }
+  interface MetabrowserReleasesRefreshOptions {
+    after?: string;
+    more?: boolean;
+    retry?: boolean;
+    speculative?: boolean;
+  }
+  interface MetabrowserReleasesEnvelope {
+    state: "current" | "stale" | "absent" | "not_github";
+    reason: string | null;
+    freshness: "current" | "stale" | "absent";
+    backing: "releases" | "repo_metadata" | "none";
+    source: string | null;
+    reader: string | null;
+    fetched_at: string | null;
+    fresh_for_s: number;
+    revision: string | null;
+    generation: string | null;
+    refreshing: boolean;
+    last_refresh: Record<string, unknown> | null;
+    rate_limit_reset_at: string | null;
+    latest_release_id: string | null;
+    rows: ReadonlyArray<Record<string, unknown>>;
+    next_after: string | null;
+    complete: boolean;
+    truncated: boolean;
+    cached_count: number;
+    total_count: number | null;
+    limit: number;
+  }
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
     fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;

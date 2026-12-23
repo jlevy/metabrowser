@@ -1,4 +1,5 @@
-/* Activity (`Y`) root folder view: 3-band repository pulse, releases/branches, and unified feed.
+/* Activity (`Y`) root folder view: 4-band repository pulse, standalone Releases,
+   two-column Branches & Tags, and unified News Feed.
    Loaded lazily on demand via `ensureActivityStyles` in `activity-view.js`
    (zero bytes on startup or on folders/tabs that never open Activity). */
 
@@ -58,10 +59,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-}
-
-.folder-activity-pin-status {
-  color: var(--muted);
 }
 
 .folder-activity-loading > .recent-loading {
@@ -385,26 +382,12 @@ button.folder-activity-kpi:focus-visible {
   margin: 0;
 }
 
-/* ── Band 2: Collapsible Releases & Active Branches ──────────────────── */
+/* ── Band 2 (Standalone Releases) & Band 3 (Two-Column Branches and Tags) ─ */
 
-.folder-activity-highlights {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  min-width: 0;
-}
-
-@container activity-pane (width >= 60rem) {
-  .folder-activity-highlights:has(> .folder-activity-releases:not([hidden])):has(
-    > .folder-activity-branches:not([hidden])
-  ) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-  }
-}
-
-/* Collapsible sections sit directly on `--bg` under standard `.section-heading` headings
-   with transparent `.section-disclosure-trigger` buttons (`docs/design-system.md`, "Section Headings"). */
+/* Borderless collapsible sections sit directly on `--bg` under standard small-caps
+   `.section-heading` titles with transparent `.section-disclosure-trigger` buttons so
+   Releases and Branches & Tags read as calm peers above the feed (`docs/design-system.md`,
+   "Section Headings"). */
 .folder-activity-section {
   display: flex;
   flex-direction: column;
@@ -428,8 +411,11 @@ button.folder-activity-kpi:focus-visible {
   min-width: 0;
 }
 
+/* Band 2 — Standalone Releases list and inline "Show all" / "Load more" pagination footer.
+   Each release row carries a standalone notched `mb.refChip(..., { kind: "tag", menu: "inline" })`
+   so Copy / View This Tag / Open on GitHub live uniformly in the ref menu with zero ad-hoc buttons. */
 .folder-activity-releases-list,
-.folder-activity-branches-list {
+.folder-activity-refs-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -439,14 +425,14 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-release-item,
-.folder-activity-branch-item {
+.folder-activity-ref-item {
   border-top: 1px solid var(--viz-border-subtle);
-  padding-block: 8px;
+  padding-block: 7px;
   min-width: 0;
 }
 
 .folder-activity-release-item:first-child,
-.folder-activity-branch-item:first-child {
+.folder-activity-ref-item:first-child {
   border-top: 0;
   padding-block-start: 2px;
 }
@@ -468,20 +454,6 @@ button.folder-activity-kpi:focus-visible {
   min-width: 0;
 }
 
-.folder-activity-tag-chip,
-.folder-activity-branch-name {
-  display: inline-block;
-  padding: 1px 6px;
-  border: 1px solid var(--viz-border);
-  border-radius: var(--radius-tag);
-  background: var(--viz-surface);
-  color: var(--text);
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .folder-activity-release-title {
   color: var(--text);
   overflow-wrap: anywhere;
@@ -498,7 +470,7 @@ button.folder-activity-kpi:focus-visible {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 6px 10px;
   margin-inline-start: auto;
 }
 
@@ -528,15 +500,76 @@ button.folder-activity-kpi:focus-visible {
   margin-block-start: 8px;
 }
 
-.folder-activity-branch-item {
+.folder-activity-releases-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 8px 12px;
+  padding-block-start: 6px;
+  border-top: 1px solid var(--viz-border-subtle);
+  color: var(--muted);
 }
 
-.folder-activity-branch-lead {
+/* Band 3 — Container-responsive two-column `Branches | Tags` spread: stacks vertically in
+   narrow panes (< 52rem) and spreads 50/50 side by side at `width >= 52rem` so branch and
+   tag rows keep generous room for ref chips, commit SHAs, right-aligned ages, and line-2 PRs. */
+.folder-activity-refs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px 24px;
+  min-width: 0;
+}
+
+@container activity-pane (width >= 52rem) {
+  .folder-activity-refs-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.folder-activity-refs-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-activity-refs-col-heading {
+  margin: 0;
+  padding-block-end: var(--section-heading-divider-gap);
+  border-bottom: 1px solid var(--viz-border-subtle);
+}
+
+.folder-activity-refs-col-footer {
+  padding-block-start: 4px;
+}
+
+.folder-activity-refs-empty {
+  margin: 0;
+  padding-block: 4px;
+  color: var(--muted);
+}
+
+/* Ref-row anatomy mirrors `source-ref-selector.js`: line 1 holds the standalone inline
+   `mb.refChip` + `.source-ref-selector-badge` on the left and `.git-commit-sha` + right-aligned
+   age on the right; line 2 (when a branch heads a PR) shows state icon + bold title + `#N` + `+K`. */
+.folder-activity-ref-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.folder-activity-ref-main {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.folder-activity-ref-lead {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -544,9 +577,17 @@ button.folder-activity-kpi:focus-visible {
   min-width: 0;
 }
 
+.folder-activity-ref-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
 /* Commit SHA links keep `.git-commit-sha`'s muted gray ink at rest and on hover; only the
-   underline signals interactivity (docs/design-system.md, "Short Commit IDs"). */
-.folder-activity-branch-sha {
+   underline signals interactivity (`docs/design-system.md`, "Short Commit IDs"). */
+.folder-activity-ref-sha {
   color: var(--muted);
   text-decoration: none;
   white-space: nowrap;
@@ -558,50 +599,92 @@ button.folder-activity-kpi:focus-visible {
   white-space: nowrap;
 }
 
-.folder-activity-branch-sha:hover,
+.folder-activity-ref-sha:hover,
 .folder-activity-action-link:hover {
   text-decoration: underline;
 }
 
-.folder-activity-branch-sha:focus-visible,
+.folder-activity-ref-sha:focus-visible,
 .folder-activity-action-link:focus-visible,
-.folder-activity-pr-chip:focus-visible {
+.folder-activity-ref-pull:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
 
-.folder-activity-branch-end {
-  display: inline-flex;
-  flex-wrap: wrap;
+/* Line-2 linked pull request row matching `source-ref-selector.js` (`pullLine`): state glyph
+   slot, bold title truncated with ellipsis, pull number in `--pull-number-weight`, and `+K`
+   muted remainder count. Fallback icon colors read strictly host semantic tokens (including
+   `--status-merged-text` hue 296) so Activity never depends on the lazy GitHub stylesheet. */
+.folder-activity-ref-pull {
+  display: flex;
   align-items: center;
   gap: 6px;
-  margin-inline-start: auto;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
 }
 
-/* Ages end each release, branch, and clumped child row, right-aligned ("Ages End the Row"). */
+.folder-activity-ref-pull:hover {
+  text-decoration: underline;
+}
+
+.folder-activity-ref-pull-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--tree-icon-slot);
+  color: var(--muted);
+}
+
+.folder-activity-ref-pull-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.folder-activity-ref-pull-icon[data-pull-state="open"] {
+  color: var(--status-success-text);
+}
+
+.folder-activity-ref-pull-icon[data-pull-state="merged"] {
+  color: var(--status-merged-text);
+}
+
+.folder-activity-ref-pull-icon[data-pull-state="closed"] {
+  color: var(--status-error-text);
+}
+
+.folder-activity-ref-pull-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+/* Pull numbers reuse `.source-ref-selector-pull-number` for `--pull-number-weight`. */
+.folder-activity-ref-pull-number {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-activity-ref-pull-more {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Ages end each release, ref, and clumped child row, right-aligned ("Ages End the Row"). */
 .folder-activity-release-age,
-.folder-activity-branch-age,
+.folder-activity-ref-age,
 .folder-activity-child-age {
   flex: none;
   white-space: nowrap;
   text-align: end;
-}
-
-.folder-activity-pr-chip {
-  text-decoration: none;
-  color: var(--text);
-}
-
-.folder-activity-pr-chip-open {
-  color: var(--status-success-text);
-}
-
-.folder-activity-pr-chip-merged {
-  color: var(--status-merged-text);
-}
-
-.folder-activity-pr-chip-closed {
-  color: var(--status-error-text);
 }
 
 .folder-activity-inline-icon,
@@ -717,6 +800,13 @@ button.folder-activity-kpi:focus-visible {
   white-space: nowrap;
 }
 
+.folder-activity-feed-ref,
+.folder-activity-feed-sha {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
 .folder-activity-feed-pill {
   flex: none;
   display: inline-block;
@@ -736,6 +826,9 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-feed-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--muted);
   white-space: nowrap;
 }

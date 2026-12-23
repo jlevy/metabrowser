@@ -85,9 +85,11 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     assert local["metadataNotice"] is False
     github = step["github"]
     assert github["hasRail"] is True
+    assert "releases:3:/view/#activity-releases" in github["counts"]
     assert "pulls:2:/pulls" in github["counts"]
     assert "issues:5:https://github.com/octo/demo/issues" in github["counts"]
     assert github["recentKinds"][0] == "pull:/pull/41"
+    assert "release:/view/#activity-releases" in github["recentKinds"]
     assert step["failureNotice"] == {
         "showNotice": True,
         "severity": "error",
