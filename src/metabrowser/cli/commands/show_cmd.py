@@ -136,6 +136,14 @@ def _show_action(
             target_root = root
             target_selection = selection
     else:
+        expanded = root_in_full(selection)
+        if not (is_plain_local_root(expanded) or names_existing_path(expanded)):
+            classified_sel = classify_target(ctx, selection, param_name="selection")
+            if not isinstance(classified_sel, Path):
+                ctx.fail(
+                    "SELECTION is a Git/GitHub URL that already names its repository; "
+                    "do not pass -C/--root beside it"
+                )
         target_root = root
         target_selection = selection
 

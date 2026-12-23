@@ -1,4 +1,4 @@
-"""Tests for the redesigned `metab` subcommand CLI (`cli/app.py`, `cli/lib/`, `cli/commands/`)."""
+"""Tests for the redesigned `metab` subcommand CLI (`cli/app.py`, `cli/core/`, `cli/commands/`)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -287,7 +288,96 @@ def test_logs_list_and_path_work_without_server(tmp_path: Path) -> None:
     assert list_res.exit_code == 0
     payload = json.loads(list_res.output)
     assert payload["directory"] == str(events_dir)
+    assert payload["state"] == "present"
+    assert payload["exists"] is True
     assert [f["name"] for f in payload["files"]] == [seg2.name]
+
+
+def test_logs_list_and_path_when_directory_absent(tmp_path: Path) -> None:
+    state_dir = tmp_path / "empty_state"
+    env = {"METABROWSER_STATE_DIR": str(state_dir)}
+
+    path_res = _invoke(["logs", "path"], env=env)
+    assert path_res.exit_code == 0
+    assert path_res.output.strip() == str(state_dir / "events")
+
+    list_res = _invoke(["logs", "list", "--json"], env=env)
+    assert list_res.exit_code == 0
+    payload = json.loads(list_res.output)
+    assert payload == {
+        "directory": str(state_dir / "events"),
+        "state": "absent",
+        "exists": False,
+        "files": [],
+    }
+
+
+def test_version_probe_with_color_flag_and_invalid_color() -> None:
+    ok = _invoke(["--color", "never", "--version"])
+    assert ok.exit_code == 0
+    assert "metab " in ok.output
+
+    bad = _invoke(["--color", "bogus", "--version"])
+    assert bad.exit_code == 2
+    assert "--color" in bad.stderr
+
+
+def test_json_mode_errors_stay_plain_stderr(tmp_path: Path) -> None:
+    res = _invoke(
+        ["config", "get", "nonexistent_key", "--json"],
+        env={"METABROWSER_CONFIG_DIR": str(tmp_path)},
+    )
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert res.stderr.startswith("Error: ")
+    assert not res.stderr.lstrip().startswith("{")
+
+
+def test_show_rejects_url_selection_with_explicit_root(tmp_path: Path) -> None:
+    res = _invoke(["show", "https://github.com/owner/repo/pull/1", "-C", str(tmp_path)])
+    assert res.exit_code == 2
+    assert "-C/--root" in res.stderr
+
+
+def test_remote_host_path_conflict_and_ipv6_parsing() -> None:
+    from metabrowser.cli.commands.remote_cmd import _split_host_path
+
+    class _DummyCtx:
+        def fail(self, message: str) -> None:
+            raise ValueError(message)
+
+    dummy: Any = _DummyCtx()
+    assert _split_host_path(dummy, "devbox:/srv/app", None) == ("devbox", "/srv/app")
+    assert _split_host_path(dummy, "devbox", "/srv/app") == ("devbox", "/srv/app")
+    assert _split_host_path(dummy, "[::1]:/srv/app", None) == ("::1", "/srv/app")
+    assert _split_host_path(dummy, "[::1]", "/srv/app") == ("::1", "/srv/app")
+    assert _split_host_path(dummy, "::1", "/srv/app") == ("::1", "/srv/app")
+
+    with pytest.raises(ValueError, match="not both"):
+        _split_host_path(dummy, "devbox:/srv/app", "/other")
+    with pytest.raises(ValueError, match="not both"):
+        _split_host_path(dummy, "[::1]:/srv/app", "/other")
+    with pytest.raises(ValueError, match="bracketed"):
+        _split_host_path(dummy, "::1", None)
+
+    conflict = _invoke(["remote", "devbox:/srv/app", "/other"])
+    assert conflict.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--config-dir", "/tmp/cfg", "open", "."],
+        ["--config-dir", "/tmp/cfg", "logs", "open"],
+        ["docs", "--cache-dir", "/tmp/cache"],
+        ["docs", "--config-dir", "/tmp/cfg"],
+        ["help", "--cache-dir", "/tmp/cache"],
+        ["help", "--config-dir", "/tmp/cfg"],
+    ],
+)
+def test_disallowed_storage_overrides_exit_2(argv: list[str]) -> None:
+    res = _invoke(argv)
+    assert res.exit_code == 2
 
 
 # ── End-to-end subcommand smoke tests ────────────────────────────

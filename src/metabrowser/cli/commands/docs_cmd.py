@@ -21,7 +21,12 @@ def _docs_action(
     ),
 ) -> None:
     """List or read bundled manuals."""
-    context = prepare_command_context(ctx)
+    context = prepare_command_context(
+        ctx,
+        allow_cache_dir=False,
+        allow_config_dir=False,
+        config_dir_error="--config-dir is not valid with `metab docs`",
+    )
     if topic is None:
         from metabrowser.cli.help_topics import TOPICS, _docs_root, _read_topic, _size
 

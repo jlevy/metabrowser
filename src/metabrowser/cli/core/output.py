@@ -113,25 +113,16 @@ class OutputManager:
         typer.echo(rendered, nl=nl)
 
     def warn(self, message: str) -> None:
-        """Write a warning diagnostic to stderr."""
-        if self._ctx.as_json:
-            typer.echo(json.dumps({"warning": message}, ensure_ascii=False), err=True)
-        else:
-            typer.echo(f"{self.stderr_palette.warn('Warning:')} {message}", err=True)
+        """Write a plain warning diagnostic to stderr (never JSON, preserving `json-framing`)."""
+        typer.echo(f"{self.stderr_palette.warn('Warning:')} {message}", err=True)
 
     def error(self, message: str) -> None:
-        """Write an error diagnostic to stderr."""
-        if self._ctx.as_json:
-            typer.echo(json.dumps({"error": message}, ensure_ascii=False), err=True)
-        else:
-            typer.echo(f"{self.stderr_palette.error('Error:')} {message}", err=True)
+        """Write a plain error diagnostic to stderr (never JSON, preserving `json-framing`)."""
+        typer.echo(f"{self.stderr_palette.error('Error:')} {message}", err=True)
 
 
 def emit_error(message: str, *, as_json: bool = False, color: ColorChoice = "auto") -> None:
-    """Emit a top-level CLI error when no :class:`OutputManager` was constructed yet."""
-    if as_json:
-        typer.echo(json.dumps({"error": message}, ensure_ascii=False), err=True)
-        return
+    """Emit a top-level plain CLI error on stderr when no :class:`OutputManager` exists yet."""
     stderr_tty = bool(getattr(sys.stderr, "isatty", lambda: False)())
-    palette = create_palette(color, is_tty=stderr_tty, as_json=False)
+    palette = create_palette(color, is_tty=stderr_tty, as_json=as_json)
     typer.echo(f"{palette.error('Error:')} {message}", err=True)

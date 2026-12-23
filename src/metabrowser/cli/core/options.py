@@ -87,6 +87,7 @@ def attach_global_options(command: Any) -> Any:
                 param_decls=["--color"],
                 metavar="<when>",
                 default=None,
+                is_eager=True,
                 expose_value=False,
                 callback=_color_callback,
                 help=f"Colorize output: auto, always, never (default: {DEFAULT_COLOR}).",
@@ -134,13 +135,20 @@ def attach_global_options(command: Any) -> Any:
 def prepare_command_context(
     ctx: typer.Context,
     *,
+    allow_cache_dir: bool = True,
     allow_config_dir: bool = True,
+    config_dir_error: str | None = None,
     use_cache_lease: bool = False,
 ) -> CommandContext:
     """Finalize storage overrides and optional cache-use lease for a subcommand."""
     context = get_command_context(ctx)
+    if not allow_cache_dir and context.cache_dir is not None:
+        ctx.fail(f"--cache-dir is not valid with `{ctx.command_path}`")
     if not allow_config_dir and context.explicit_config_dir:
-        ctx.fail("--config-dir is not valid with `metab open`, so no option lifts present_browser")
+        message = config_dir_error or (
+            "--config-dir is not valid with `metab open`, so no option lifts present_browser"
+        )
+        ctx.fail(message)
     context.apply_storage_overrides(ctx)
     if use_cache_lease:
         from metabrowser.storage_lease import cache_use_scope

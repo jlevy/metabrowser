@@ -57,6 +57,7 @@ def event_log_listing(
         files = files[:limit]
     return {
         "directory": str(directory),
+        "state": "present" if exists else "absent",
         "exists": exists,
         "files": [
             {

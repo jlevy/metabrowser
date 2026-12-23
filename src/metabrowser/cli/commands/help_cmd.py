@@ -7,7 +7,7 @@ from typing import Any
 import typer
 
 from metabrowser.cli.core.help import MetabCommand
-from metabrowser.cli.core.options import attach_global_options
+from metabrowser.cli.core.options import attach_global_options, prepare_command_context
 
 
 def _help_action(
@@ -20,6 +20,12 @@ def _help_action(
     ),
 ) -> None:
     """Display help for any command."""
+    prepare_command_context(
+        ctx,
+        allow_cache_dir=False,
+        allow_config_dir=False,
+        config_dir_error="--config-dir is not valid with `metab help`",
+    )
     root_ctx = ctx.find_root()
     if not command_path:
         typer.echo(root_ctx.get_help())

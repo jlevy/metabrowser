@@ -99,7 +99,7 @@ def _walk_action(
         help="Walk Metabrowser's own event log directory instead of a path.",
     ),
 ) -> None:
-    """Walk a local directory inventory (text, JSON, YAML, stream)."""
+    """Walk a local directory inventory (text, JSON, YAML)."""
     context = prepare_command_context(ctx)
     resolved_target, _log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="walk"

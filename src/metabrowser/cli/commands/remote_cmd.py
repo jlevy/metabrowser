@@ -22,12 +22,48 @@ def _is_explicit(ctx: typer.Context, param_name: str) -> bool:
 
 
 def _split_host_path(ctx: typer.Context, host: str, path: str | None) -> tuple[str, str]:
-    if path is not None:
-        return host, path
-    if ":" in host:
+    if host.startswith("["):
+        close = host.find("]")
+        if close <= 1:
+            ctx.fail("Malformed bracketed host. Pass `[::1]:/path` or `::1 /path`.")
+        bracketed_host = host[1:close]
+        rest = host[close + 1 :]
+        if rest == "":
+            if path is not None:
+                return bracketed_host, path
+            ctx.fail(
+                "Missing remote directory PATH. Pass `metab remote <host> <path>` or "
+                "`metab remote <host>:<path>`."
+            )
+        if rest.startswith(":"):
+            if path is not None:
+                ctx.fail("Pass either `HOST:PATH` or `HOST PATH`, not both.")
+            remote_path = rest[1:]
+            if remote_path:
+                return bracketed_host, remote_path
+            ctx.fail("Missing remote directory PATH after `:` in `HOST:PATH`.")
+        ctx.fail("Malformed bracketed host. Pass `[::1]:/path` or `::1 /path`.")
+
+    colon_count = host.count(":")
+    if colon_count == 1:
+        if path is not None:
+            ctx.fail("Pass either `HOST:PATH` or `HOST PATH`, not both.")
         remote_host, remote_path = host.split(":", 1)
         if remote_host and remote_path:
             return remote_host, remote_path
+        ctx.fail(
+            "Missing remote directory PATH. Pass `metab remote <host> <path>` or "
+            "`metab remote <host>:<path>`."
+        )
+    if colon_count > 1:
+        if path is not None:
+            return host, path
+        ctx.fail(
+            "IPv6 addresses in `HOST:PATH` form must be bracketed (e.g. `[::1]:/path`), "
+            "or pass `HOST PATH` as separate arguments."
+        )
+    if path is not None:
+        return host, path
     ctx.fail(
         "Missing remote directory PATH. Pass `metab remote <host> <path>` or "
         "`metab remote <host>:<path>`."
