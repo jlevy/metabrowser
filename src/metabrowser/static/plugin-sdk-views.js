@@ -8931,6 +8931,7 @@
           cancelWork();
           autoRefreshAttempted = true;
           const token = runToken;
+          const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
           const body = {};
           if (opts) {
@@ -8943,71 +8944,124 @@
           } else {
             body.retry = true;
           }
-          const started = await postRefresh(token, body);
-          if (disposed || token !== runToken) {
-            return started?.releases ?? lastSnapshot;
-          }
-          if (!started?.releases) {
-            const fallback = await fetchPage(token, null);
-            if (!disposed && token === runToken && fallback && typeof fallback === "object") {
-              lastSnapshot = /** @type {Record<string, unknown>} */ (fallback);
-            }
-            return fallback;
-          }
-          const env = /** @type {Record<string, unknown>} */ (started.releases);
-          if (env.refreshing !== true) {
-            if (hasCustomLimit) {
-              const exact = await fetchPage(token, null);
-              if (!disposed && token === runToken && exact && typeof exact === "object") {
-                lastSnapshot = /** @type {Record<string, unknown>} */ (exact);
+          /**
+           * Commit a terminal snapshot when cursor pagination (`pageToken !== startPageToken`)
+           * superseded `runProjection`'s epoch while this explicit refresh remained authoritative.
+           *
+           * @param {unknown} snapshot
+           * @returns {unknown}
+           */
+          const finalizeExplicit = (snapshot) => {
+            const effective = mergePreservingPaginated(lastSnapshot, snapshot);
+            if (!disposed && token === runToken) {
+              if (effective && typeof effective === "object") {
+                lastSnapshot = /** @type {Record<string, unknown>} */ (effective);
               }
-              return exact;
+              if (pageToken !== startPageToken) {
+                const refreshing =
+                  effective &&
+                  typeof effective === "object" &&
+                  /** @type {Record<string, unknown>} */ (effective).refreshing === true;
+                controls?.update(effective, { freshness: refreshing ? "refreshing" : "current" });
+              }
             }
-            lastSnapshot = env;
-            return env;
-          }
-          if (!hasCustomLimit) {
-            lastSnapshot = env;
-            controls?.update(env, { freshness: "refreshing" });
-          } else if (lastSnapshot && typeof lastSnapshot === "object") {
-            const marked = { ...lastSnapshot, refreshing: true };
-            lastSnapshot = marked;
-            controls?.update(marked, { freshness: "refreshing" });
-          }
-          let latest = env;
-          while (!disposed && token === runToken && pollCount < maxPolls) {
-            pollCount += 1;
-            await new Promise((resolve) => {
-              const done = () => {
-                if (pollWaiterResolve === done) {
-                  pollWaiterResolve = null;
+            return effective;
+          };
+          try {
+            const started = await postRefresh(token, body);
+            if (disposed || token !== runToken) {
+              return started?.releases ?? lastSnapshot;
+            }
+            if (!started?.releases) {
+              const fallback = await fetchPage(token, null);
+              if (disposed || token !== runToken) {
+                return fallback;
+              }
+              const effectiveFallback = finalizeExplicit(fallback);
+              if (
+                effectiveFallback &&
+                typeof effectiveFallback === "object" &&
+                /** @type {Record<string, unknown>} */ (effectiveFallback).refreshing === true
+              ) {
+                schedulePoll(token);
+              }
+              return effectiveFallback;
+            }
+            const env = /** @type {Record<string, unknown>} */ (started.releases);
+            if (env.refreshing !== true) {
+              if (hasCustomLimit) {
+                const exact = await fetchPage(token, null);
+                if (disposed || token !== runToken) {
+                  return exact;
                 }
-                resolve(undefined);
-              };
-              pollWaiterResolve = done;
-              pollTimer = setTimer(() => {
-                pollTimer = null;
-                done();
-              }, metadataPollMs);
-            });
-            if (disposed || token !== runToken) {
-              return latest;
+                return finalizeExplicit(exact);
+              }
+              return finalizeExplicit(env);
             }
-            const next = await fetchPage(token, null);
-            if (disposed || token !== runToken) {
-              return latest;
+            /** @type {Record<string, unknown>} */
+            let latest = env;
+            if (!hasCustomLimit) {
+              const effectiveEnv = /** @type {Record<string, unknown>} */ (
+                mergePreservingPaginated(lastSnapshot, env)
+              );
+              latest = effectiveEnv;
+              lastSnapshot = effectiveEnv;
+              controls?.update(effectiveEnv, { freshness: "refreshing" });
+            } else if (lastSnapshot && typeof lastSnapshot === "object") {
+              const marked = { ...lastSnapshot, refreshing: true };
+              latest = marked;
+              lastSnapshot = marked;
+              controls?.update(marked, { freshness: "refreshing" });
             }
-            latest = /** @type {Record<string, unknown>} */ (next);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
+            while (!disposed && token === runToken && pollCount < maxPolls) {
+              pollCount += 1;
+              await new Promise((resolve) => {
+                const done = () => {
+                  if (pollWaiterResolve === done) {
+                    pollWaiterResolve = null;
+                  }
+                  resolve(undefined);
+                };
+                pollWaiterResolve = done;
+                pollTimer = setTimer(() => {
+                  pollTimer = null;
+                  done();
+                }, metadataPollMs);
+              });
+              if (disposed || token !== runToken) {
+                return latest;
+              }
+              const next = await fetchPage(token, null);
+              if (disposed || token !== runToken) {
+                return latest;
+              }
+              latest = /** @type {Record<string, unknown>} */ (
+                mergePreservingPaginated(lastSnapshot, next)
+              );
+              lastSnapshot = latest;
+              if (latest.refreshing !== true) {
+                if (pageToken !== startPageToken) {
+                  controls?.update(latest, { freshness: "current" });
+                }
+                return latest;
+              }
+              controls?.update(latest, { freshness: "refreshing" });
             }
-            controls?.update(latest, { freshness: "refreshing" });
+            if (!disposed && token === runToken && latest.refreshing === true) {
+              throw new Error("GitHub releases refresh timed out.");
+            }
+            if (!disposed && token === runToken && pageToken !== startPageToken) {
+              controls?.update(latest, { freshness: "current" });
+            }
+            return latest;
+          } catch (error) {
+            if (!disposed && token === runToken && pageToken !== startPageToken) {
+              controls?.fail?.(error, {
+                freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+              });
+            }
+            throw error;
           }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("GitHub releases refresh timed out.");
-          }
-          return latest;
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {

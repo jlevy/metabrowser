@@ -2186,6 +2186,289 @@ async function main() {
       postH.release();
     }
 
+    // B1: Explicit `refresh({ retry: true })` overlapped by cursor pagination `refresh({ after })`
+    // (during polling AND while POST is in flight) must preserve paginated rows across same-gen
+    // polls and commit the terminal settled snapshot even though `runProjection` bumped `proj.epoch`.
+    {
+      const genA = "aaaa1111aaaa1111";
+      const genB = "bbbb2222bbbb2222";
+      const genC = "cccc3333cccc3333";
+      const makeRel = (id, tag) => ({
+        type: "release",
+        id,
+        href: `https://github.com/octo/demo/releases/tag/${tag}`,
+        tag_name: tag,
+        title: `Release ${tag}`,
+        published_at: "2026-12-04T10:00:00Z",
+        updated_at: "2026-12-04T10:00:00Z",
+        is_prerelease: false,
+        is_draft: false,
+        has_notes: false,
+        url: `https://github.com/octo/demo/releases/tag/${tag}`,
+        actor: null,
+      });
+      const sampleRows = [
+        makeRel("RE_b1_1", "v4.0.0"),
+        makeRel("RE_b1_2", "v3.0.0"),
+        makeRel("RE_b1_3", "v2.0.0"),
+        makeRel("RE_b1_4", "v1.0.0"),
+      ];
+      const page1Rows = sampleRows.slice(0, 2);
+      const page2Rows = sampleRows.slice(2, 4);
+      let explicitPollStep = 0;
+      let sawIntermediateRows = null;
+      let resolvePostInFlight = null;
+      let explicitPhase = "poll";
+
+      const expStore = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-rel-b1", repository: "github.com/octo/demo" }),
+      });
+      storeApi.registerPulseProjections(expStore, {
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.includes("/api/plugin/github/releases-refresh")) {
+            if (explicitPhase === "post_settle") {
+              await new Promise((resolve) => {
+                resolvePostInFlight = resolve;
+              });
+              return makeResponse(200, {
+                refresh: "fresh",
+                releases: {
+                  state: "current",
+                  reason: null,
+                  freshness: "current",
+                  backing: "releases",
+                  revision: "rel-b1-settled-post",
+                  generation: genC,
+                  refreshing: false,
+                  latest_release_id: "RE_v2",
+                  rows: sampleRows.slice(0, 2),
+                  next_after: `v1:${genC}:2`,
+                  complete: true,
+                  truncated: false,
+                  cached_count: 5,
+                  total_count: 5,
+                  limit: 2,
+                },
+              });
+            }
+            if (explicitPhase === "post_fail") {
+              await new Promise((resolve) => {
+                resolvePostInFlight = resolve;
+              });
+              return makeResponse(503, { error: "upstream unavailable", code: "refresh_failed" });
+            }
+            return makeResponse(202, {
+              refresh: "started",
+              releases: {
+                state: "stale",
+                reason: null,
+                freshness: "refreshing",
+                backing: "releases",
+                revision: "rel-b1-a",
+                generation: genA,
+                refreshing: true,
+                latest_release_id: "RE_v2",
+                rows: page1Rows,
+                next_after: `v1:${genA}:2`,
+                complete: false,
+                truncated: false,
+                cached_count: 4,
+                total_count: 5,
+                limit: 2,
+              },
+            });
+          }
+          if (u.includes("after=")) {
+            const activeGen =
+              explicitPhase === "poll" ? genA : explicitPhase === "post_settle" ? genB : genC;
+            return makeResponse(200, {
+              state: "stale",
+              reason: null,
+              freshness: "refreshing",
+              backing: "releases",
+              revision: `rel-b1-${activeGen}`,
+              generation: activeGen,
+              refreshing: true,
+              latest_release_id: "RE_v2",
+              rows: page2Rows,
+              next_after: null,
+              complete: false,
+              truncated: false,
+              cached_count: 4,
+              total_count: 5,
+              limit: 2,
+            });
+          }
+          // Initial GET or explicit poll GET
+          if (explicitPhase === "poll") {
+            explicitPollStep += 1;
+            if (explicitPollStep === 1) {
+              // Initial page-1 read
+              return makeResponse(200, {
+                state: "current",
+                reason: null,
+                freshness: "current",
+                backing: "releases",
+                revision: "rel-b1-a",
+                generation: genA,
+                refreshing: false,
+                latest_release_id: "RE_v2",
+                rows: page1Rows,
+                next_after: `v1:${genA}:2`,
+                complete: true,
+                truncated: false,
+                cached_count: 4,
+                total_count: 4,
+                limit: 2,
+              });
+            }
+            if (explicitPollStep === 2) {
+              // First intermediate poll while refresh still running (same generation)
+              return makeResponse(200, {
+                state: "stale",
+                reason: null,
+                freshness: "refreshing",
+                backing: "releases",
+                revision: "rel-b1-a",
+                generation: genA,
+                refreshing: true,
+                latest_release_id: "RE_v2",
+                rows: page1Rows,
+                next_after: `v1:${genA}:2`,
+                complete: false,
+                truncated: false,
+                cached_count: 4,
+                total_count: 5,
+                limit: 2,
+              });
+            }
+            // Final settled poll (new generation genB)
+            return makeResponse(200, {
+              state: "current",
+              reason: null,
+              freshness: "current",
+              backing: "releases",
+              revision: "rel-b1-b",
+              generation: genB,
+              refreshing: false,
+              latest_release_id: "RE_v2",
+              rows: sampleRows.slice(0, 2),
+              next_after: `v1:${genB}:2`,
+              complete: true,
+              truncated: false,
+              cached_count: 5,
+              total_count: 5,
+              limit: 2,
+            });
+          }
+          return makeResponse(200, {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            backing: "releases",
+            revision: "rel-b1-a",
+            generation: genA,
+            refreshing: false,
+            latest_release_id: "RE_v2",
+            rows: page1Rows,
+            next_after: `v1:${genA}:2`,
+            complete: true,
+            truncated: false,
+            cached_count: 4,
+            total_count: 4,
+            limit: 2,
+          });
+        },
+        metadataPollIntervalMs: 25,
+        maxPolls: 8,
+      });
+
+      const expH = expStore.projection({ name: "github-releases" });
+      await turn();
+      await turn();
+      assert.equal(expH.get()?.generation, genA);
+      assert.equal(expH.get()?.rows?.length, 2);
+
+      const unsubExp = expH.subscribe(() => {
+        const snap = expH.get();
+        if (explicitPollStep === 2 && snap?.refreshing === true) {
+          sawIntermediateRows = snap?.rows?.length ?? null;
+        }
+      });
+
+      // Start explicit manual refresh (enters poll loop), then paginate mid-poll.
+      const manualFlight = expH.refresh({ retry: true });
+      await turn();
+      await turn();
+      assert.equal(expH.get()?.refreshing, true, "B1 manual refresh should mark refreshing: true");
+      await expH.refresh({ after: `v1:${genA}:2` });
+      assert.equal(
+        expH.get()?.rows?.length,
+        4,
+        "B1 cursor pagination mid-manual-refresh must append page 2",
+      );
+      await manualFlight;
+      await turn();
+      unsubExp();
+      assert.equal(
+        sawIntermediateRows,
+        4,
+        "B1 intermediate same-generation poll must preserve paginated rows",
+      );
+      assert.equal(
+        expH.get()?.refreshing,
+        false,
+        "B1 terminal settled snapshot must commit even after cursor pagination bumped proj.epoch",
+      );
+      assert.equal(
+        expH.get()?.generation,
+        genB,
+        "B1 terminal settled snapshot must advance to the new generation",
+      );
+
+      // Overlap cursor pagination while explicit POST is in flight and settles directly (200).
+      explicitPhase = "post_settle";
+      resolvePostInFlight = null;
+      const postManualFlight = expH.refresh({ retry: true });
+      await turn();
+      await turn();
+      assert.ok(resolvePostInFlight, "B1 expected explicit POST to be in flight");
+      await expH.refresh({ after: `v1:${genB}:2` });
+      assert.equal(expH.get()?.rows?.length, 4, "B1 page 2 appends while explicit POST in flight");
+      resolvePostInFlight();
+      await postManualFlight;
+      await turn();
+      assert.equal(expH.get()?.refreshing, false, "B1 in-flight POST settle must clear refreshing");
+      assert.equal(expH.get()?.generation, genC, "B1 in-flight POST settle must commit genC");
+
+      // Overlap cursor pagination while explicit POST fails (503) -> error must surface via controls.fail.
+      explicitPhase = "post_fail";
+      resolvePostInFlight = null;
+      const failFlight = expH.refresh({ retry: true }).catch((err) => err);
+      await turn();
+      await turn();
+      assert.ok(resolvePostInFlight, "B1 expected failing explicit POST to be in flight");
+      await expH.refresh({ after: `v1:${genC}:2` });
+      resolvePostInFlight();
+      const caughtErr = await failFlight;
+      await turn();
+      assert.ok(
+        caughtErr && typeof caughtErr.message === "string",
+        "B1 failing explicit refresh still rejects its caller",
+      );
+      assert.equal(
+        expH.freshness(),
+        "stale",
+        "B1 failing explicit refresh after pagination must transition freshness to stale",
+      );
+      assert.ok(
+        expH.error(),
+        "B1 failing explicit refresh after pagination must record the error via controls.fail",
+      );
+      expH.release();
+    }
+
     // `mountCounterpart` with `{ view: "activity" }` -> `/pulse` and restore.
     const counterpartFetches = [];
     const prevFetch = sandbox.fetch;
