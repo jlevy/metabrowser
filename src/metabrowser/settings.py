@@ -749,10 +749,11 @@ UPDATES_REFS_CAP: Final[int] = 200
 UPDATES_COMMENT_GAP_S: Final[int] = 1_800
 
 # Automatic freshness TTL (seconds) for cached GitHub ``/activity`` and ``/events``
-# snapshots in ``repo_activity`` (``builtin_plugins/github/activity.py``). Three minutes
-# comfortably exceeds GitHub's default 60 s ``X-Poll-Interval`` while respecting any
-# larger ``X-Poll-Interval`` header GitHub returns; revisits use conditional ETags
-# (``304 Not Modified`` = 0 rate-limit points).
+# snapshots in ``repo_ops`` (``repo_activity:<reader>``;
+# ``builtin_plugins/github/activity.py``). Three minutes comfortably exceeds GitHub's
+# default 60 s ``X-Poll-Interval`` while respecting any larger ``X-Poll-Interval``
+# header GitHub returns; revisits use conditional ETags (``304 Not Modified`` = 0
+# rate-limit points).
 REPO_ACTIVITY_TTL_S: Final[float] = 180.0
 
 # Rolling cap for normalized ``/repos/{o}/{r}/activity`` rows retained per reader in

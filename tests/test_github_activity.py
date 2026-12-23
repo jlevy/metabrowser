@@ -742,6 +742,68 @@ def test_rolling_merge_caps_and_byte_budget_trimming(
     assert second.revision != first.revision
 
 
+def test_non_ascii_near_cap_payload_persists_and_decodes_in_repo_ops(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """UTF-8 payloads fitted near REPO_ACTIVITY_MAX_PAYLOAD_BYTES persist without ASCII-escape blowup."""
+    non_ascii_events = [
+        EventItem(
+            id=f"utf8-{i:04d}",
+            event_type="IssuesEvent",
+            action="opened",
+            number=i,
+            title="Кириллица 日本語 🚀 " * 14,
+            url=f"https://github.com/octo/demo/issues/{i}",
+            timestamp=f"2026-09-02T00:{i // 60:02d}:{i % 60:02d}Z",
+            actor=Actor(name="Октокат", login="octocat", contributor_id="gh:octocat"),
+        )
+        for i in range(1, REPO_ACTIVITY_EVENTS_MAX_ITEMS + 1)
+    ]
+    non_ascii_act = [
+        ActivityItem(
+            id=i,
+            activity_type="push",
+            ref="refs/heads/релиз-日本語-" + ("é" * 80),
+            before=OID_1,
+            after=OID_2,
+            timestamp=f"2026-09-02T01:{i // 60:02d}:{i % 60:02d}Z",
+            actor=Actor(name="Октокат", login="octocat", contributor_id="gh:octocat"),
+        )
+        for i in range(1, REPO_ACTIVITY_MAX_ITEMS + 1)
+    ]
+    fitted, encoded = activity._fit_payload(  # pyright: ignore[reportPrivateUsage]
+        fetched_at=STAMP,
+        activity_checked_at=STAMP,
+        events_checked_at=STAMP,
+        events_poll_interval_s=60,
+        activity_items=non_ascii_act,
+        event_items=non_ascii_events,
+    )
+    utf8_bytes = len(encoded.encode("utf-8"))
+    assert 100_000 < utf8_bytes <= REPO_ACTIVITY_MAX_PAYLOAD_BYTES
+    # Prove ensure_ascii=True WOULD have blown past the 152 KiB row cap on this payload.
+    assert len(json.dumps(fitted.model_dump(mode="json"), separators=(",", ":"))) > 152 * 1024
+
+    rev = compute_activity_revision(fitted.activity_items, fitted.event_items)
+    assert publish_repo_activity(
+        repository,
+        reader=f"gh:{READER}",
+        payload=fitted,
+        revision=rev,
+        activity_etag='W/"utf8-a"',
+        events_etag='W/"utf8-e"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+    )
+    rec = read_repo_activity(
+        repository.home, repository.slug, repository.source, reader=f"gh:{READER}"
+    )
+    assert rec is not None and rec.payload is not None
+    assert rec.revision == rev
+    assert rec.payload.event_items[0].title == non_ascii_events[0].title
+    assert rec.payload.activity_items[0].ref == non_ascii_act[0].ref
+
+
 def test_x_poll_interval_clamped_and_honored_for_freshness(
     repository: ListedRepository,
     tmp_path: Path,
@@ -848,6 +910,67 @@ def test_cross_key_active_rate_hold_blocks_concurrent_writes_and_never_shortens_
     assert not refresh_wanted(repository, retry=True)
     asyncio.run(refresh_repo_activity(repository, retry=True))
     assert logged_gh_calls(log_path) == []
+
+
+def test_authenticated_rate_limit_failure_preserves_longer_bare_row_rate_hold(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """An authenticated failure write preserving a cached payload must never delete a bare rate hold."""
+    cached_rev = _seed_sample_activity(repository)
+    reset_later = utc_stamp(FETCHED_AT + timedelta(minutes=30))
+    reset_sooner = utc_stamp(FETCHED_AT + timedelta(minutes=5))
+    later_at = utc_stamp(FETCHED_AT + timedelta(seconds=10))
+
+    assert publish_repo_activity(
+        repository,
+        reader=None,
+        payload=None,
+        revision="",
+        activity_etag=None,
+        events_etag=None,
+        stamp=PullRefreshStamp(
+            outcome="rate_limited",
+            message="primary rate limit during active_account",
+            reset_at=reset_later,
+            at=STAMP,
+            reader=None,
+        ),
+    )
+
+    # Cached reader writes a shorter authenticated rate_limited failure (preserving its payload).
+    assert publish_repo_activity(
+        repository,
+        reader=f"gh:{READER}",
+        payload=None,
+        revision="",
+        activity_etag=None,
+        events_etag=None,
+        stamp=PullRefreshStamp(
+            outcome="rate_limited",
+            message="shorter reader rate limit",
+            reset_at=reset_sooner,
+            at=later_at,
+            reader=f"gh:{READER}",
+        ),
+    )
+
+    # Bare "" row MUST remain in repo_ops and keep the longer reset_at active!
+    db_path = repository.home / source_pulls_directory(repository.slug) / "catalog.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        keys = {row[0] for row in conn.execute("SELECT key FROM repo_ops")}
+    assert "repo_activity:" in keys
+    assert f"repo_activity:gh:{READER}" in keys
+
+    snap = read_activity_snapshot(repository, reader=f"gh:{READER}")
+    assert snap.active_hold is not None
+    assert snap.active_hold.reset_at == reset_later
+    assert snap.activity_row is not None and snap.activity_row.payload is not None
+    assert snap.activity_row.revision == cached_rev
+
+    # Even after reset_sooner elapses, the longer bare hold still blocks refresh_wanted(retry=True).
+    fixed_clock[0] = FETCHED_AT + timedelta(minutes=10)
+    assert not refresh_wanted(repository, retry=True)
 
 
 def test_monotonic_observed_at_rejects_older_write_and_failure_preserves_last_known_good(

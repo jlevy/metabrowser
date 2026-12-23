@@ -340,8 +340,9 @@ class ActivityRefreshRequest:
 
 @dataclass(frozen=True, slots=True)
 class ActivitySnapshot:
-    """Consistent read-only snapshot across ``repo_activity``, ``pulls``, ``repo_metadata``,
-    ``pull_status``, and (optionally) contributor tables in one SQLite transaction."""
+    """Consistent read-only snapshot across ``repo_ops`` (``repo_activity:<reader>``), ``pulls``,
+    ``repo_metadata``, ``pull_status``, and (optionally) contributor tables in one SQLite
+    transaction."""
 
     active_reader: str | None
     activity_row: RepoActivityRecord | None
@@ -1011,8 +1012,8 @@ def _active_rate_hold(
     now: datetime,
     catalog_stamp: PullRefreshStamp | None = None,
 ) -> PullRefreshStamp | None:
-    """Check active rate-limit holds across ALL ``repo_activity`` rows (including bare ``""``),
-    ``_UNWRITTEN``, and optionally the ``pulls`` catalog hold."""
+    """Check active rate-limit holds across ALL ``repo_activity:<reader>`` rows in ``repo_ops``
+    (including bare ``""``), ``_UNWRITTEN``, and optionally the ``pulls`` catalog hold."""
     candidates = [row.last_refresh for row in rows]
     unwritten = _UNWRITTEN.last_refresh(home, source, None)
     if unwritten is not None:
@@ -1336,7 +1337,7 @@ def _read_snapshot_in_tx(
         except sqlite3.OperationalError as exc:
             if "interrupted" not in str(exc).lower():
                 raise
-            # Degrade pulls stats gracefully rather than discarding cached repo_activity / metadata.
+            # Degrade pulls stats gracefully rather than discarding cached repo_ops activity / metadata.
             pulls_available = False
             pulls_degraded = True
             pulls_limited = True
@@ -1604,12 +1605,13 @@ def publish_repo_activity(
                 "seq": next_seq,
             },
             separators=(",", ":"),
+            ensure_ascii=False,
         )
         if len(encoded_body.encode("utf-8")) > _REPO_ACTIVITY_ROW_MAX_BYTES:
             raise ValueError("repository activity exceeds its cache bound")
 
         upsert_repo_op(db, _activity_op_key(target_reader), encoded_body, updated_at=observed_at)
-        if target_reader and final_payload_dict is not None:
+        if target_reader and payload_dict is not None and not active_rate_hold:
             # Prune non-rate-limiting bare "" failure rows once an authenticated payload commits
             # (active holds were already checked above).
             db.execute("DELETE FROM repo_ops WHERE key = ?", (_activity_op_key(""),))
@@ -2529,7 +2531,8 @@ class PullRequestsUpdateSource:
 
 
 class GithubActivityUpdateSource:
-    """``github-activity`` source for ``GET /api/updates`` backed by ``repo_activity`` + ``repo_metadata``."""
+    """``github-activity`` source for ``GET /api/updates`` backed by ``repo_ops``
+    (``repo_activity:<reader>``) + ``repo_metadata``."""
 
     def __init__(self, shared: _SharedUpdatesSnapshot) -> None:
         self._shared = shared
@@ -2604,7 +2607,7 @@ class GithubActivityUpdateSource:
                 )
             )
 
-        # 2. Activity and event items from repo_activity.
+        # 2. Activity and event items from cached repo_activity:<reader> in repo_ops.
         if payload is not None:
             for item in payload.activity_items:
                 try:
