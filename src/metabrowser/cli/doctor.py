@@ -640,6 +640,7 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
     whose servers get an override only as :func:`_servers_directory` says.
     """
 
+    from metabrowser.cache.compatibility import stores_at, versioned_store
     from metabrowser.cache.layout import (
         ConfigurationError,
         ConfigurationIOError,
@@ -723,11 +724,7 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
             "problem",
             str(exc),
             tuple(details),
-            Remedy(
-                "Upgrade Metabrowser to a release that reads this configuration format, "
-                "or set METABROWSER_CONFIG_DIR to a different private absolute directory. "
-                "Keep the newer configuration intact."
-            ),
+            Remedy(versioned_store("config").remedy),
         )
     except ConfigurationIOError as exc:
         details.append((CONFIG_RECORD, "unreadable"))
@@ -754,6 +751,20 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
         # Extra user fields are permissive and can hold private notes. Only validated
         # storage metadata belongs in a report intended for an agent handoff.
         details.extend((("format", config.format), ("written by", config.written_by)))
+    for store in stores_at("config"):
+        if store.id == "config":
+            continue
+        verdict = store.check(directory, None)
+        if verdict is not None and verdict.status == "newer":
+            details.append((store.relative_path, verdict.found_version or "newer"))
+            return Check(
+                "config",
+                heading,
+                "problem",
+                verdict.message,
+                tuple(details),
+                Remedy(store.remedy),
+            )
     return _overridden(
         Check("config", heading, "ok", "the configuration directory is private", tuple(details)),
         _servers_directory(directory, source, app_path, cache=False, from_app=from_app),
@@ -777,12 +788,42 @@ def _overridden(check: Check, servers: str | None) -> Check:
     )
 
 
+def _incompatible_cache_sources(directory: Path) -> list[tuple[str, str, str, str]]:
+    """Read-only compatibility scan of ``<directory>/sources/*`` stores."""
+
+    from metabrowser.cache.compatibility import stores_at
+    from metabrowser.cache.identity import is_slug
+    from metabrowser.cache.listing import ListingLimitError, list_private_directory
+    from metabrowser.cache.paths import SOURCES, source_directory
+    from metabrowser.home import PrivateStorageError
+
+    source_stores = stores_at("cache_source")
+    if not source_stores:
+        return []
+    try:
+        names = list_private_directory(directory, SOURCES, max_entries=1024, shared="keep")
+    except (FileNotFoundError, ListingLimitError, PrivateStorageError, OSError):
+        return []
+    found: list[tuple[str, str, str, str]] = []
+    for slug in sorted(names):
+        if not is_slug(slug):
+            continue
+        for store in source_stores:
+            if not os.path.lexists(directory / source_directory(slug) / store.relative_path):
+                continue
+            verdict = store.check(directory, slug)
+            if verdict is not None and verdict.status in ("newer", "unknown"):
+                found.append((slug, store.relative_path, verdict.status, verdict.message))
+    return found
+
+
 def cache_check(*, app_path: str | None = None) -> Check:
     """The cache directory's privacy, write access, format, and free space.
 
     *app_path* is the app ``open_in`` found, whose servers get none of the overrides.
     """
 
+    from metabrowser.cache.compatibility import versioned_store
     from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, check_layout_format
     from metabrowser.home import (
         PrivateStorageError,
@@ -829,8 +870,16 @@ def cache_check(*, app_path: str | None = None) -> Check:
             ),
             free,
         )
+    except FutureLayoutFormatError as exc:
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            str(exc),
+            tuple(details),
+            Remedy(versioned_store("layout").remedy),
+        )
     except (
-        FutureLayoutFormatError,
         LayoutError,
         PrivateStorageError,
         StorageDirectoryError,
@@ -864,6 +913,26 @@ def cache_check(*, app_path: str | None = None) -> Check:
             Remedy(
                 "Make it writable by you, or set METABROWSER_CACHE_DIR to a private "
                 "directory you own."
+            ),
+        )
+    incompatible = _incompatible_cache_sources(directory)
+    if incompatible:
+        details.extend(
+            (f"{slug}/{rel}", f"{status}: {message}") for slug, rel, status, message in incompatible
+        )
+        slugs = sorted({slug for slug, _, _, _ in incompatible})
+        target = slugs[0] if len(slugs) == 1 else "<slug>"
+        summary = f"{len(incompatible)} cached source store(s) cannot be read by this release"
+        return Check(
+            "cache",
+            heading,
+            "problem",
+            summary,
+            tuple(details),
+            Remedy(
+                "Upgrade Metabrowser to read the affected catalog(s), or clear an affected "
+                f"source with 'metab cache clean --source {target} --apply' and refresh it. "
+                f"Affected: {', '.join(slugs)}."
             ),
         )
     summary = "the cache directory is private and writable"

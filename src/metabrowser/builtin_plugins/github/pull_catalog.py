@@ -855,6 +855,18 @@ def _upgrade(db: sqlite3.Connection) -> bool:
     return True
 
 
+def _finish_upgrade(home: Path, slug: str) -> None:
+    """Best-effort passive WAL checkpoint and legacy JSON sweep after an in-place upgrade."""
+    with contextlib.suppress(DirLockTimeoutError, PrivateStorageError, OSError, sqlite3.Error):
+        LOCAL_SQLITE_POOL.passive_checkpoint(
+            home,
+            _relative(slug),
+            value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
+            cache_kib=_CATALOG_CACHE_KIB,
+        )
+    _sweep_legacy_pulls_json(home, slug)
+
+
 def _sweep_legacy_pulls_json(home: Path, slug: str) -> None:
     """Best-effort post-upgrade sweep of superseded legacy flat/sidecar JSON files.
 
@@ -1057,7 +1069,7 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
     except (FileNotFoundError, CatalogUnusableError):
         return False
     if upgraded:
-        _sweep_legacy_pulls_json(repository.home, repository.slug)
+        _finish_upgrade(repository.home, repository.slug)
     return migrated
 
 
@@ -1962,7 +1974,7 @@ def catalog_write_tx[T](
         _replace_path(home, slug)
         result, upgraded = run_once()
     if upgraded:
-        _sweep_legacy_pulls_json(home, slug)
+        _finish_upgrade(home, slug)
     return result
 
 
@@ -2370,7 +2382,7 @@ def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) 
 
     newest, upgraded = _write_tx(repository.home, repository.slug, apply)
     if upgraded:
-        _sweep_legacy_pulls_json(repository.home, repository.slug)
+        _finish_upgrade(repository.home, repository.slug)
     return newest
 
 
@@ -2717,5 +2729,5 @@ def _commit(
 
     accepted, upgraded = _write_tx(repository.home, repository.slug, apply)
     if upgraded:
-        _sweep_legacy_pulls_json(repository.home, repository.slug)
+        _finish_upgrade(repository.home, repository.slug)
     return accepted

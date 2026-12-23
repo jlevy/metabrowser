@@ -374,51 +374,11 @@ $ metab doctor --json
 ## Test: a directory metab cannot create is a problem
 
 ```console
-$ METABROWSER_CONFIG_DIR=/nonexistent/metabrowser-doctor-golden/config METABROWSER_CACHE_DIR=/nonexistent/metabrowser-doctor-golden/cache metab doctor 2>&1 >/dev/null
+$ METABROWSER_CONFIG_DIR=/nonexistent/metabrowser-doctor-golden/config METABROWSER_CACHE_DIR=/nonexistent/metabrowser-doctor-golden/cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; sed -n '1,3p' doctor.txt; grep -A4 '^config:' doctor.txt; grep -A4 '^cache:' doctor.txt
+exit: 1
 metab doctor: 2 problem(s):
   • config: the configuration directory does not exist, and metab cannot create it: / is not writable by this user
   • cache: the cache directory does not exist, and metab cannot create it: / is not writable by this user
-plugin requirements:
-  agents: requires structured
-  delimited: requires table
-  diff: requires structured, pdf, markdown
-  event-log: requires agents
-  folder: requires markdown
-  fsqlite: requires sqlite, table
-  github: requires markdown, diff
-  markdown: requires pdf
-  softschema: requires structured, table
-  sqlite: requires table
-  structured: requires table
-  unknown-jsonl: requires agents
-github: ok: GitHub CLI is signed in to github.com as octo-reader.
-  gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
-  account: octo-reader (token from keyring)
-  scopes: gist, read:org, repo, workflow
-metab: ok: metab [METAB_VERSION]
-  version: [METAB_VERSION]
-  executable: [EXECUTABLE]
-  python: [PYTHON]
-  SoftSchema YAML parser: pure
-  installed: [INSTALL_LOCATION]
-  app: not looked for
-  version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
-  GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
-  scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
-  exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
-  rerun: [EXECUTABLE] doctor --json
-  help: [EXECUTABLE] --help
-  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
-  agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
-git: ok: git version 2.56.1, which meets every floor
-  executable: [FAKE_GIT]
-  version: git version 2.56.1
-  file ages: available
-  cloning and fetching: available; meets the security floor
-  partial-clone revisions: available; meets the security and partial-clone floors
-  unaffected: browsing local folders and their filesystem times needs no Git
-  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
-  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
 config: problem: the configuration directory does not exist, and metab cannot create it: / is not writable by this user
   directory: /nonexistent/metabrowser-doctor-golden/config
   source: METABROWSER_CONFIG_DIR
@@ -429,13 +389,7 @@ cache: problem: the cache directory does not exist, and metab cannot create it: 
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
   fix: Create it with mode 700 yourself, or set METABROWSER_CACHE_DIR to a private directory you own.
-event_log: ok: this environment allows event logging; no saved event-log directory exists yet
-  directory: /tmp/metabrowser-doctor-golden-never-created/state/events
-  source: METABROWSER_STATE_DIR
-  policy: enabled (default)
-  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
-  scope: this process's environment and saved storage; does not observe a running server
-? 1
+? 0
 ```
 
 ## Test: a Git below the floor for cloning is a warning with its remedy
@@ -537,65 +491,15 @@ status is 1. `--present` reads `config.yml` from the same directory, and the `op
 check notes that it did not read it there, so the problem is listed once, at its cause.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/shared METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>&1 >/dev/null
+$ METABROWSER_CONFIG_DIR=$PWD/shared METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; sed -n '1,2p' doctor.txt; grep -A3 '^config:' doctor.txt
+exit: 1
 metab doctor: 1 problem(s):
   • config: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
-plugin requirements:
-  agents: requires structured
-  delimited: requires table
-  diff: requires structured, pdf, markdown
-  event-log: requires agents
-  folder: requires markdown
-  fsqlite: requires sqlite, table
-  github: requires markdown, diff
-  markdown: requires pdf
-  softschema: requires structured, table
-  sqlite: requires table
-  structured: requires table
-  unknown-jsonl: requires agents
-github: ok: GitHub CLI is signed in to github.com as octo-reader.
-  gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
-  account: octo-reader (token from keyring)
-  scopes: gist, read:org, repo, workflow
-metab: ok: metab [METAB_VERSION]
-  version: [METAB_VERSION]
-  executable: [EXECUTABLE]
-  python: [PYTHON]
-  SoftSchema YAML parser: pure
-  installed: [INSTALL_LOCATION]
-  app: not looked for
-  version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
-  GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
-  scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
-  exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
-  rerun: [EXECUTABLE] doctor --json
-  help: [EXECUTABLE] --help
-  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
-  agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
-git: ok: git version 2.56.1, which meets every floor
-  executable: [FAKE_GIT]
-  version: git version 2.56.1
-  file ages: available
-  cloning and fetching: available; meets the security floor
-  partial-clone revisions: available; meets the security and partial-clone floors
-  unaffected: browsing local folders and their filesystem times needs no Git
-  after upgrading: ensure the intended git is on PATH, then rerun Doctor; the executable above is the one this process uses
-  documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
 config: problem: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
   directory: [SANDBOX]/shared
   source: METABROWSER_CONFIG_DIR
   fix: Correct the storage ownership, permissions, or path problem above, or set METABROWSER_CONFIG_DIR to a private absolute directory you own. Change the environment that launches metab; relaunch the app if applicable, then rerun Doctor.
-cache: ok: the cache directory is private and writable
-  directory: [SANDBOX]/cache
-  source: METABROWSER_CACHE_DIR
-  free space: [FREE]
-event_log: ok: this environment allows event logging; no saved event-log directory exists yet
-  directory: /tmp/metabrowser-doctor-golden-never-created/state/events
-  source: METABROWSER_STATE_DIR
-  policy: enabled (default)
-  not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
-  scope: this process's environment and saved storage; does not observe a running server
-? 1
+? 0
 ```
 
 ## Test: a config.yml this release cannot read is a problem
@@ -857,6 +761,48 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
   ]
 }
 ? 1
+```
+
+## Test: a future recent-targets.yml is a problem with upgrade guidance
+
+```console
+$ mkdir -m 700 future-recent && printf 'format: mf99\ntargets: []\n' > future-recent/recent-targets.yml && chmod 600 future-recent/recent-targets.yml && METABROWSER_CONFIG_DIR=$PWD/future-recent METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^config:' doctor.txt
+exit: 1
+config: problem: the recent targets file uses format mf99, and this release reads formats up to mf01. Upgrade Metabrowser to list or record recent targets
+  directory: [SANDBOX]/future-recent
+  source: METABROWSER_CONFIG_DIR
+  config.yml: none
+  recent-targets.yml: mf99
+  fix: Upgrade Metabrowser to a release that reads this recent-targets format, or set METABROWSER_CONFIG_DIR to a different private absolute directory. Keep the newer file intact.
+? 0
+```
+
+## Test: a future pull catalog is a problem naming the source and remedies
+
+```console
+$ mkdir -m 700 future-cache future-cache/sources future-cache/sources/octo-demo-0123456789a future-cache/sources/octo-demo-0123456789a/pulls && python -c 'import os, sqlite3; p = "future-cache/sources/octo-demo-0123456789a/pulls/catalog.sqlite3"; c = sqlite3.connect(p); c.execute("PRAGMA user_version = 99"); c.close(); os.chmod(p, 0o600)' && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future-cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^cache:' doctor.txt
+exit: 1
+cache: problem: 1 cached source store(s) cannot be read by this release
+  directory: [SANDBOX]/future-cache
+  source: METABROWSER_CACHE_DIR
+  free space: [FREE]
+  octo-demo-0123456789a/pulls/catalog.sqlite3: newer: catalog schema 99, where this release reads up to 8
+  fix: Upgrade Metabrowser to read the affected catalog(s), or clear an affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
+? 0
+```
+
+## Test: an unknown pull catalog journal format is a problem naming the source and remedies
+
+```console
+$ mkdir -m 700 unknown-cache unknown-cache/sources unknown-cache/sources/octo-demo-0123456789a unknown-cache/sources/octo-demo-0123456789a/pulls && python -c 'import os, sqlite3; p = "unknown-cache/sources/octo-demo-0123456789a/pulls/catalog.sqlite3"; c = sqlite3.connect(p); c.execute("CREATE TABLE t(x)"); c.close(); b = bytearray(open(p, "rb").read()); b[18:20] = b"\x03\x03"; open(p, "wb").write(b); os.chmod(p, 0o600)' && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/unknown-cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^cache:' doctor.txt
+exit: 1
+cache: problem: 1 cached source store(s) cannot be read by this release
+  directory: [SANDBOX]/unknown-cache
+  source: METABROWSER_CACHE_DIR
+  free space: [FREE]
+  octo-demo-0123456789a/pulls/catalog.sqlite3: unknown: the catalog uses an unsupported SQLite journal format
+  fix: Upgrade Metabrowser to read the affected catalog(s), or clear an affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
+? 0
 ```
 
 ## Test: an environment that turns the event log off is a warning

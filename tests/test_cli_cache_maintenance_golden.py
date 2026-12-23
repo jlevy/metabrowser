@@ -563,3 +563,61 @@ def test_finder_metadata_keeps_cleanup_inventory_complete(
         "allocated_bytes": info.st_blocks * POSIX_BLOCK_BYTES if area == "" else 0,
     }
     check_golden("cli-cache-cleanup-finder.txt", _finish(session))
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected_snippet"),
+    [
+        ("future", "catalog schema 99"),
+        ("unknown", "unsupported SQLite journal format"),
+    ],
+)
+def test_cache_list_reports_incompatible_pull_catalog_without_blocking_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str, expected_snippet: str
+) -> None:
+    _, home = open_session(tmp_path, monkeypatch)
+    stable_console(monkeypatch)
+    with cache_use_scope():
+        build_populated_home(home)
+    pulls = ensure_private_directory(home, f"{source_directory(FLASK_HTTPS.slug)}/pulls")
+    catalog = pulls / "catalog.sqlite3"
+    with closing(sqlite3.connect(catalog)) as db, db:
+        if variant == "future":
+            db.execute("PRAGMA user_version = 99")
+        else:
+            db.execute("CREATE TABLE t(x)")
+    if variant == "unknown":
+        data = bytearray(catalog.read_bytes())
+        data[18:20] = b"\x03\x03"
+        catalog.write_bytes(data)
+    catalog.chmod(0o600)
+    before = catalog.read_bytes()
+
+    listed = run_metab(["cache", "list", "--json"])
+    assert listed.exit_code == 0, listed.stderr
+    report = json.loads(listed.stdout)
+    assert report["incomplete"] is False
+    row = next(
+        entry
+        for entry in report["entries"]
+        if entry["kind"] == "source" and entry["key"] == FLASK_HTTPS.slug
+    )
+    assert row["health"] == "damaged"
+    assert any(
+        "pulls/catalog.sqlite3" in diagnostic and expected_snippet in diagnostic
+        for diagnostic in row["diagnostics"]
+    )
+    assert any(
+        FLASK_HTTPS.slug in diagnostic and expected_snippet in diagnostic
+        for diagnostic in report["diagnostics"]
+    )
+    assert catalog.read_bytes() == before
+    assert not (pulls / "catalog.sqlite3-wal").exists()
+    assert not (pulls / "catalog.sqlite3-shm").exists()
+
+    cleaned = run_metab(["cache", "clean", "--source", FLASK_HTTPS.slug, "--apply", "--json"])
+    assert cleaned.exit_code == 0, cleaned.stderr
+    clean_report = json.loads(cleaned.stdout)
+    assert clean_report["status"] == "applied"
+    assert _rows(clean_report["removed"]) == [("source", FLASK_HTTPS.slug)]
+    assert not (home / source_directory(FLASK_HTTPS.slug)).exists()

@@ -14,6 +14,7 @@ from typing import Final, Literal, TypedDict
 from pydantic import BaseModel
 
 from metabrowser.cache.atomic import MAX_RECORD_BYTES, RecordError, parse_record
+from metabrowser.cache.compatibility import stores_at
 from metabrowser.cache.identity import (
     identity_digest,
     is_slug,
@@ -669,6 +670,15 @@ def _source(tree: CacheTree, scan: _Scan, name: str) -> _Source:
         reader=reader,
     )
     target = scan.measure(tree, _Target(path, _SOURCE, name))
+    diagnostics = _diagnose_records(scan, path, problems)
+    for store in stores_at("cache_source"):
+        if not os.path.lexists(tree.home / SOURCES / name / store.relative_path):
+            continue
+        verdict = store.check(tree.home, name)
+        if verdict is not None and verdict.status in ("newer", "unknown"):
+            diagnostic = f"{store.relative_path}: {verdict.message}"
+            diagnostics.append(diagnostic)
+            scan.diagnostics.append(f"{'/'.join(path)!r}: {diagnostic}")
     return _Source(
         target,
         source,
@@ -676,7 +686,7 @@ def _source(tree: CacheTree, scan: _Scan, name: str) -> _Source:
         alias_known,
         state.last_opened_at if state else None,
         before == len(problems),
-        _diagnose_records(scan, path, problems),
+        diagnostics,
     )
 
 
