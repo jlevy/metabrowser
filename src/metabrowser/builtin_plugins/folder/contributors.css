@@ -106,14 +106,6 @@
     grid-template-columns: minmax(0, 1fr) 22rem;
     align-items: start;
   }
-
-  /* Wide panes sit the profile beside the directory across a calm vertical hairline on `--bg`. */
-  .folder-contributors-profile {
-    padding-block-start: 0;
-    padding-inline-start: 20px;
-    border-top: 0;
-    border-inline-start: 1px solid var(--viz-border-subtle);
-  }
 }
 
 .folder-contributors-main {
@@ -370,7 +362,7 @@
 
 /* ── In-App Contributor Profile Detail Panel ─────────────────────────── */
 /* Sits directly on `--bg` separated by a calm hairline (horizontal when stacked narrow,
-   vertical at wide container widths above) rather than a shaded bordered card. */
+   vertical at wide container widths below) rather than a shaded bordered card. */
 .folder-contributors-profile {
   display: flex;
   flex-direction: column;
@@ -378,6 +370,17 @@
   padding-block-start: 16px;
   border-top: 1px solid var(--viz-border-subtle);
   min-width: 0;
+}
+
+/* Source order matters: `@container` adds no specificity, so this wide-pane reset must
+   follow the base `.folder-contributors-profile` rule above. */
+@container contributors-pane (width >= 56rem) {
+  .folder-contributors-profile {
+    padding-block-start: 0;
+    padding-inline-start: 20px;
+    border-top: 0;
+    border-inline-start: 1px solid var(--viz-border-subtle);
+  }
 }
 
 .folder-contributors-profile-heading,
@@ -577,7 +580,7 @@
   display: block;
   height: 4px;
   width: 100%;
-  background: var(--viz-surface);
+  background: var(--viz-surface-sunken);
   border-radius: var(--radius-chrome);
   overflow: hidden;
 }

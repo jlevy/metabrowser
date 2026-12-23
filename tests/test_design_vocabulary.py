@@ -5282,15 +5282,36 @@ def test_merged_status_tokens_match_github_merged_hue_and_contrast() -> None:
     github_light = next(body for selector, body in github_rules if selector == ":root")
     github_dark = next(body for selector, body in github_rules if selector == '[data-theme="dark"]')
     for theme, plugin_block in (("light", github_light), ("dark", github_dark)):
+        tokens = host[theme]
         expected_hue = _oklch_channels(plugin_block["--github-pull-merged"])[2]
-        for token in ("--status-merged", "--status-merged-bg", "--status-merged-text"):
-            actual_hue = _oklch_channels(_resolved(host[theme], token))[2]
+        for token in (
+            "--status-merged",
+            "--status-merged-bg",
+            "--status-merged-text",
+            "--chart-series-merge",
+            "--badge-merged-bg",
+            "--badge-merged-text",
+        ):
+            actual_hue = _oklch_channels(_resolved(tokens, token))[2]
             assert actual_hue == expected_hue, (
                 f"{token} ({theme}) hue {actual_hue} drifted from --github-pull-merged ({expected_hue})"
             )
-    assert host["light"]["--chart-series-merge"] == "var(--status-merged)"
-    assert host["light"]["--badge-merged-bg"] == "var(--status-merged-bg)"
-    assert host["light"]["--badge-merged-text"] == "var(--status-merged-text)"
+        assert tokens["--chart-series-merge"] == "var(--status-merged)", theme
+        assert tokens["--badge-merged-bg"] == "var(--status-merged-bg)", theme
+        assert tokens["--badge-merged-text"] == "var(--status-merged-text)", theme
+        merged_ink = _resolved(tokens, "--status-merged-text")
+        for ground_token in ("--bg", "--hover-bg"):
+            ground = _resolved(tokens, ground_token)
+            ratio = _contrast(merged_ink, ground)
+            assert ratio >= _AA_TEXT, (
+                f"--status-merged-text ({theme}) reads at {ratio:.2f}:1 on {ground_token}"
+            )
+        badge_ink = _resolved(tokens, "--badge-merged-text")
+        badge_fill = _resolved(tokens, "--badge-merged-bg")
+        badge_ratio = _contrast(badge_ink, badge_fill)
+        assert badge_ratio >= _AA_TEXT, (
+            f"--badge-merged-text ({theme}) reads at {badge_ratio:.2f}:1 on --badge-merged-bg"
+        )
 
 
 def test_folder_plugin_views_never_use_native_select() -> None:
@@ -5340,21 +5361,24 @@ def test_folder_chart_bars_never_scale_value_axis_on_hover() -> None:
         + "\n  ".join(offenders)
     )
     # Standardize bar transitions and hover lift on the shared viz tokens.
-    for filename, bar_sel, hover_sel in (
+    for filename, bar_sel, hover_sels in (
         (
             "pulse.css",
             ".repo-pulse-spark-bar",
-            ".repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active",
+            (".repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active",),
         ),
         (
             "activity.css",
             ".folder-activity-bar",
-            ".folder-activity-cadence-slot:hover > .folder-activity-bar-active",
+            (
+                ".folder-activity-cadence-slot:hover > .folder-activity-bar-active",
+                ".folder-activity-weekday-col:hover .folder-activity-bar-active",
+            ),
         ),
         (
             "contributors.css",
             ".folder-contributors-bar",
-            ".folder-contributors-bucket-slot:hover > .folder-contributors-bar-active",
+            (".folder-contributors-bucket-slot:hover > .folder-contributors-bar-active",),
         ),
     ):
         first_rules: dict[str, dict[str, str]] = {}
@@ -5365,9 +5389,31 @@ def test_folder_chart_bars_never_scale_value_axis_on_hover() -> None:
             "var(--viz-hover-grow-duration)" in transition
             and "var(--viz-hover-grow-ease)" in transition
         ), f"folder/{filename} {bar_sel} must transition on --viz-hover-grow-*"
-        assert first_rules[hover_sel].get("filter") == "var(--viz-data-mark-hover-filter)", (
-            f"folder/{filename} {hover_sel} must lift via var(--viz-data-mark-hover-filter)"
-        )
+        for hover_sel in hover_sels:
+            assert first_rules[hover_sel].get("filter") == "var(--viz-data-mark-hover-filter)", (
+                f"folder/{filename} {hover_sel} must lift via var(--viz-data-mark-hover-filter)"
+            )
+    # Any `:hover` rule in `builtin_plugins/folder/*.css` targeting a vertical chart bar must
+    # use the shared hover filter token rather than ad-hoc transforms or opacity dimming.
+    chart_bar_subject = re.compile(r"\.[\w-]*-bar(?:-[\w-]+)?\b")
+    hover_offenders: list[str] = []
+    for sheet in sorted(folder_dir.glob("*.css")):
+        name = _sheet_name(sheet)
+        if name == "folder/file_type_summary.css":
+            continue
+        for selector, declarations in _rules_of(sheet):
+            if ":hover" not in selector:
+                continue
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if chart_bar_subject.search(subject) and (
+                declarations.get("filter") != "var(--viz-data-mark-hover-filter)"
+            ):
+                hover_offenders.append(f"{name} {selector}: {declarations}")
+    assert not hover_offenders, (
+        "Every vertical chart bar :hover rule in folder/*.css must lift via var(--viz-data-mark-hover-filter):\n  "
+        + "\n  ".join(hover_offenders)
+    )
 
 
 def test_folder_views_keep_borderless_section_headings_and_calm_grounds() -> None:
@@ -5379,19 +5425,27 @@ def test_folder_views_keep_borderless_section_headings_and_calm_grounds() -> Non
     raised_offenders: list[str] = []
     subheading_offenders: list[str] = []
     white_badge_offenders: list[str] = []
+    raised_token = re.compile(r"var\(\s*--viz-surface-raised\s*\)")
+    surface_token = re.compile(r"var\(\s*--viz-surface\s*\)")
+
+    def _ground_matches(declarations: dict[str, str], pattern: re.Pattern[str]) -> bool:
+        return any(
+            pattern.search(declarations.get(prop, ""))
+            for prop in ("background", "background-color")
+        )
+
     for filename in pulse_sheets:
         sheet = folder_dir / filename
         for selector, declarations in _rules_of(sheet):
-            if declarations.get("background") == "var(--viz-surface-raised)":
+            if _ground_matches(declarations, raised_token):
                 raised_offenders.append(f"folder/{filename} {selector}")
             if "-subheading" in selector:
                 subheading_offenders.append(f"folder/{filename} {selector}")
-            if "badge" in selector and declarations.get("background") == "var(--viz-surface)":
+            if "badge" in selector and _ground_matches(declarations, surface_token):
                 white_badge_offenders.append(f"folder/{filename} {selector}")
     for selector, declarations in _rules_of(STATIC / "styles.css"):
-        if (
-            "view-header-standing-badge" in selector
-            and declarations.get("background") == "var(--viz-surface)"
+        if "view-header-standing-badge" in selector and _ground_matches(
+            declarations, surface_token
         ):
             white_badge_offenders.append(f"styles.css {selector}")
     assert not raised_offenders, (

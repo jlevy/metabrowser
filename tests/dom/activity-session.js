@@ -44,7 +44,10 @@ const filterControlsFile = path.join(repoRoot, "src/metabrowser/static/filter-co
 const NOW_MS = Date.parse("2026-12-20T18:00:00Z");
 
 function createMiniDocument() {
+  const docListeners = new Map();
   const doc = {
+    nodeType: 9,
+    parentNode: null,
     body: null,
     head: null,
     activeElement: null,
@@ -53,6 +56,9 @@ function createMiniDocument() {
         nodeType: 3,
         data: String(text),
         parentNode: null,
+        get parentElement() {
+          return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+        },
         get textContent() {
           return this.data;
         },
@@ -316,6 +322,17 @@ function createMiniDocument() {
               }
               node.appendChild(span);
             }
+          } else if (node._innerHTML.includes("view-header-standing-link")) {
+            const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+            const linkRe = /<a([^>]*)>([^<]*)<\/a>/g;
+            for (const lm of node._innerHTML.matchAll(linkRe)) {
+              const link = doc.createElement("a");
+              for (const am of lm[1].matchAll(attrRe)) {
+                link.setAttribute(am[1], am[2]);
+              }
+              link.appendChild(doc.createTextNode(lm[2]));
+              node.appendChild(link);
+            }
           }
         },
         appendChild(child) {
@@ -438,11 +455,23 @@ function createMiniDocument() {
         ...(doc.body?.querySelectorAll(selector) ?? []),
       ];
     },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) {
+        docListeners.set(type, new Set());
+      }
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    _getListeners(type) {
+      return docListeners.get(type) ?? [];
+    },
   };
   doc.head = doc.createElement("head");
+  doc.head.parentNode = doc;
   doc.body = doc.createElement("body");
+  doc.body.parentNode = doc;
   return doc;
 }
 
@@ -1338,11 +1367,22 @@ async function main() {
       }),
     };
 
-    // `.view-header` latest release chip: keeps sanitized external href on desc, renders in-app `/view/#activity-releases`.
+    // `.view-header` standing links: frame-0 synchronous HTML delegates via `onStandingLinkClick`
+    // before `mountRepoStanding` repaints live DOM nodes, and live `mountRepoStanding` never
+    // double-fires (`navOpens.length === 1`).
+    const standingMetadata = sampleRepoMetadata({
+      repository: {
+        ...sampleRepoMetadata().repository,
+        standing: {
+          ...sampleRepoMetadata().repository.standing,
+          license: { spdx_id: "MIT", name: "MIT License" },
+        },
+      },
+    });
     const standingDesc = vh.describeRepoStanding(
-      sampleRepoMetadata(),
+      standingMetadata,
       sandbox.METABROWSER_REPOSITORY_CONTEXT,
-      { formatInteger: mb.formatInteger },
+      { formatInteger: mb.formatInteger, licensePath: "LICENSE" },
     );
     const standingHtml = vh.renderRepoStandingHtml(standingDesc, {
       pulseGlyph: mb.pulseGlyph,
@@ -1353,19 +1393,11 @@ async function main() {
       standingHtml.includes('data-standing-action="releases"'),
       "expected synchronous view-header standing HTML to mark latest-release click delegation",
     );
+    assert.ok(
+      standingHtml.includes('data-standing-license-path="LICENSE"'),
+      "expected synchronous view-header standing HTML to mark license click delegation",
+    );
     const navOpens = [];
-    const standingEl = doc.createElement("div");
-    const standingStore = storeApi.createObjectStore({
-      getScope: () => ({ revision: "rev-s1", repository: "github.com/octo/demo" }),
-    });
-    storeApi.registerPulseProjections(standingStore, {
-      fetch: async (url) => {
-        if (String(url).startsWith("/api/plugin/github/repo-metadata")) {
-          return makeResponse(200, sampleRepoMetadata());
-        }
-        return makeResponse(200, {});
-      },
-    });
     sandbox.MetabrowserNavigationRoute.attachController({
       current() {
         return { path: "", fragment: "" };
@@ -1375,20 +1407,105 @@ async function main() {
         return Promise.resolve();
       },
     });
+
+    const standingEl = doc.createElement("div");
+    standingEl.className = "view-header-standing page-header-line";
+    standingEl.setAttribute("data-repo-standing", "");
+    doc.body.appendChild(standingEl);
+
+    // Frame-0 delegated clicks (before `mountRepoStanding` runs).
+    standingEl.innerHTML = standingHtml;
+    const frame0ReleaseLink = standingEl.querySelector('a[data-standing-action="releases"]');
+    const frame0LicenseLink = standingEl.querySelector("a[data-standing-license-path]");
+    assert.ok(frame0ReleaseLink, "expected frame-0 latest release link");
+    assert.ok(frame0LicenseLink, "expected frame-0 license link");
+    const cloneOpen = (entry) => ({
+      target: entry?.target ? { ...entry.target } : null,
+      opts: entry?.opts ? { ...entry.opts } : undefined,
+    });
+    frame0ReleaseLink.click();
+    assert.equal(navOpens.length, 1, "frame-0 delegated release click must open once");
+    assert.deepEqual(cloneOpen(navOpens[0]), {
+      target: { path: "", fragment: "activity-releases" },
+      opts: { viewId: "activity" },
+    });
+    // Text-node click target inside frame-0 license link also delegates via `parentElement`.
+    frame0LicenseLink.dispatchEvent({
+      type: "click",
+      bubbles: true,
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: frame0LicenseLink.firstChild,
+    });
+    assert.equal(navOpens.length, 2, "frame-0 delegated license click must open once");
+    assert.deepEqual(cloneOpen(navOpens[1]), {
+      target: { path: "LICENSE" },
+      opts: undefined,
+    });
+    // Modified click (`metaKey: true`) must not intercept.
+    frame0ReleaseLink.dispatchEvent({
+      type: "click",
+      bubbles: true,
+      button: 0,
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+    });
+    assert.equal(navOpens.length, 2, "modified frame-0 click must not call nav.open");
+
+    // Live `mountRepoStanding` clicks: direct listener prevents default so document-level
+    // `onStandingLinkClick` does NOT double-fire.
+    navOpens.length = 0;
+    const standingStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-s1", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(standingStore, {
+      fetch: async (url) => {
+        if (String(url).startsWith("/api/plugin/github/repo-metadata")) {
+          return makeResponse(200, standingMetadata);
+        }
+        return makeResponse(200, {});
+      },
+    });
     const standingHandle = storeApi.mountRepoStanding(standingEl, {
       store: standingStore,
       repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
-      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      fileCatalog: {
+        snapshot: () => ({ complete: true, files: [{ path: "LICENSE" }] }),
+        subscribe: () => () => {},
+      },
     });
     await turn();
     await turn();
     const headerReleaseLink = standingEl.querySelector('a[href="/view/#activity-releases"]');
+    const headerLicenseLink = standingEl.querySelector('a[href="/view/LICENSE"]');
     assert.ok(
       headerReleaseLink,
       "expected header latest release link to point to /view/#activity-releases",
     );
+    assert.ok(headerLicenseLink, "expected live header license link to point to /view/LICENSE");
     headerReleaseLink.click();
+    assert.equal(
+      navOpens.length,
+      1,
+      "live mountRepoStanding release click must not double-fire with document delegate",
+    );
+    headerLicenseLink.click();
+    assert.equal(
+      navOpens.length,
+      2,
+      "live mountRepoStanding license click must open once without double-fire",
+    );
+    assert.deepEqual(cloneOpen(navOpens[1]), {
+      target: { path: "LICENSE" },
+      opts: undefined,
+    });
     standingHandle.dispose();
+    standingEl.remove();
 
     // `"updates"` projection: pending core source poll -> ready, pagination, 409 updates_stale restart.
     const updatesRequests = [];

@@ -157,6 +157,8 @@ const MEASURE_CONTRIBUTORS = `(() => {
     identitiesBg: idToggleStyle?.backgroundColor ?? null,
     identitiesBorderTopWidth: idToggleStyle?.borderTopWidth ?? null,
     profileBg: profileStyle?.backgroundColor ?? null,
+    profileBorderTopWidth: profileStyle?.borderTopWidth ?? null,
+    profilePaddingTop: profileStyle?.paddingTop ?? null,
     nativeSelectCount: view.querySelectorAll("select").length,
     sortTriggerText:
       view.querySelector('.folder-contributors-sort [data-chip-menu-toggle="contributors-sort"]')?.textContent?.trim() ??
@@ -454,6 +456,16 @@ try {
     light.profileBg,
     "rgba(0, 0, 0, 0)",
     "Contributor profile panel must sit on --bg rather than a shaded box",
+  );
+  assert.equal(
+    light.profileBorderTopWidth,
+    "0px",
+    "Wide-pane Contributor profile must reset top border to 0px beside the directory",
+  );
+  assert.equal(
+    light.profilePaddingTop,
+    "0px",
+    "Wide-pane Contributor profile must reset top padding to 0px beside the directory",
   );
   assert.equal(light.nativeSelectCount, 0, "Contributors toolbar must not use a native <select>");
   assert.equal(
