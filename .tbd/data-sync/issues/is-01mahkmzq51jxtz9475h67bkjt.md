@@ -5,13 +5,13 @@ title: Map newer_cache, unknown_cache, and account_changed in shared GitHub refr
 kind: bug
 status: open
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 created_at: 2026-12-23T14:07:29.507Z
-updated_at: 2026-12-23T14:18:04.698Z
+updated_at: 2026-12-23T16:46:28.941Z
 ---
 Gap 1 from the 2026-12-23 Pulls newer_cache investigation.
 
@@ -21,3 +21,7 @@ Gap 1 from the 2026-12-23 Pulls newer_cache investigation.
 - Align three inconsistent surfaces found on origin/main (aa8bd0726):
   1. src/metabrowser/builtin_plugins/github/pulls-page.js (/pulls wide-row page) currently drops model.operation, model.connection.text, and model.advisory completely.
   2. src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js and contributors-model.js check a mismatched NOTICE_FAILURE_OUTCOMES (failed, offline, timed_out, rate_limited) instead of GitHub real PullRefreshStamp.outcome codes, and leak raw last_refresh.message into .notice boxes instead of using shared fixed copy + Details.
+
+## Notes
+
+Updated per 2026-12-23 rigor review: narrow PullRefreshStamp.outcome to a closed Literal[...] (lenient only on historical on-disk read), replace refreshFailureText + the 4 ad hoc JS sets (NOTICE_FAILURE_OUTCOMES x2, AUTO_HOLD_OUTCOMES, REPO_METADATA_AUTO_HOLD, CONTRIBUTORS_AUTO_HOLD) with one total Record<RefreshFailureOutcome, OutcomePolicy> ({text, autoPause, action, offerDetails}, zero optionals), add Python<->JS outcome parity gate, add AST ban on last_refresh.message in reader-message-literals.mjs / test_reader_messages.py (with planted probe), and make test_notice_style.py scan builtin_plugins/**/*.css and auto-discover .notice use sites.

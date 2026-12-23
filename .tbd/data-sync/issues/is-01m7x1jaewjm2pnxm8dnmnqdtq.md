@@ -5,7 +5,7 @@ title: "Cache layout and contract: repos/ and sources/ with short readable names
 kind: epic
 status: in_progress
 priority: 1
-version: 18
+version: 22
 spec_path: docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md
 refs:
   - kind: pr
@@ -34,8 +34,12 @@ child_order_hints:
   - is-01m7x8ag6z4efv8z79hajaa1ak
   - is-01m98syagbpxg1tsf1z0m1tqh4
   - is-01mahkn2h11y6tsv5aqgdp0zty
+  - is-01mahwxsp5sht4ee7gyakx8rt5
+  - is-01mahwxtvhdkzr1zbvrtwwpase
+  - is-01mahwxvzdjm0ztg4vfj2x9c6a
+  - is-01mahwxy1qngj9xvggayekwcn1
 created_at: 2026-11-20T17:55:15.547Z
-updated_at: 2026-12-23T14:07:32.384Z
+updated_at: 2026-12-23T16:49:39.893Z
 extensions:
   linear:
     id: 1910be4b-70e6-4d39-ad72-341b9d3c22ce
