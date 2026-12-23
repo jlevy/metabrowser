@@ -571,8 +571,31 @@ async function run() {
     });
     const op = model.operation;
     assert(op !== null, `${name}: expected operational status`);
+    assert(op.busy === false, `${name}: failure operational status must not stay busy`);
+    assert(op.retrying === false, `${name}: failure operational status must not claim retrying`);
     assert(op.text === model.connection.text, `${name}: operation text must match connection text`);
     assert(op.details !== null, `${name}: failure operational status must carry Details`);
+    assert(
+      op.details.at === answer.body.last_refresh.at,
+      `${name}: op.details.at must match last_refresh.at`,
+    );
+    assert(
+      model.connection.failureAt === answer.body.last_refresh.at,
+      `${name}: connection.failureAt must match last_refresh.at`,
+    );
+    if (op.action?.kind === "activate") {
+      assert(op.action.disabled === false, `${name}: activate action must be enabled`);
+    } else if (op.action?.kind === "link") {
+      assert(
+        op.action.href === "https://cli.github.com/",
+        `${name}: link action must point to cli.github.com`,
+      );
+    }
+    const outcome = answer.body.last_refresh.outcome;
+    assert(
+      model.connection.canRefresh === (outcome !== "rate_limited"),
+      `${name}: connection.canRefresh mismatch for ${outcome}`,
+    );
     assert(model.advisory === null, `${name}: failure must stay separate from content advisories`);
     const action = op.action === null ? "none" : `${op.action.kind}:${op.action.label}`;
     failures[name.slice("failed ".length)] =
@@ -1085,7 +1108,6 @@ async function readerStory() {
 
 const { FakeNode, FakeElement } = require("./pulls-test-dom.js");
 
-/** One element as a line: its tag, classes, and attributes. */
 const { createPaintStories } = require("./github-pulls-panel-paint-story.js");
 const { operationalStory, paintStory } = createPaintStories({
   assert,

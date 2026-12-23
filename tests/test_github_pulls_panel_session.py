@@ -670,17 +670,52 @@ def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
     assert recovery["contentAdvisorySeparate"]
 
 
-def _assert_all_true_booleans(result: dict[str, Any], *, min_flags: int) -> None:
-    """Assert every boolean invariant flag in *result* is True, with a floor on flag count."""
-    bool_flags = [key for key, value in result.items() if isinstance(value, bool)]
-    assert len(bool_flags) >= min_flags, f"expected >= {min_flags} boolean flags, got {bool_flags}"
-    failed = [key for key in bool_flags if result[key] is not True]
+def _assert_all_true_booleans(result: dict[str, Any], *, expected_flags: set[str]) -> None:
+    """Assert the exact set of boolean invariant flags in *result* are all True."""
+    bool_flags = {key for key, value in result.items() if isinstance(value, bool)}
+    assert bool_flags == expected_flags, (
+        f"unexpected boolean flags: missing={sorted(expected_flags - bool_flags)}, "
+        f"extra={sorted(bool_flags - expected_flags)}"
+    )
+    failed = sorted(key for key in bool_flags if result[key] is not True)
     assert not failed, f"expected all invariant flags True, failed: {failed}"
 
 
 def test_catalog_windows_and_late_request_ownership() -> None:
     result = run_session("github-pulls-catalog-behavior.js")
-    _assert_all_true_booleans(result, min_flags=28)
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "abortedTailKeepsWake",
+            "acceptedTopArrivalsAreOneShot",
+            "cachedGrowthKeepsEveryRow",
+            "directAndHistoryFiltersKeepPriority",
+            "failedProviderUsesCacheOnly",
+            "failedWindowDoesNotSpin",
+            "focusCoalesces",
+            "freshPartialCatalogResumes",
+            "hiddenTailIsIdle",
+            "hiddenWarmupYieldsToVisibleDemand",
+            "interactiveFilterKeepsPriority",
+            "keepsSelection",
+            "lateFilterRejected",
+            "lateWindowRejected",
+            "localReadFailureDoesNotPost",
+            "mixedGenerationRejected",
+            "newerRefreshKeepsOwnership",
+            "offlineKeepsCache",
+            "ownerTransferred",
+            "parkAndResume",
+            "rateResetWake",
+            "reconnectUsesBackgroundHint",
+            "reloadCoalesces",
+            "repeatedScrollSharesRequest",
+            "retryKeepsPriorFailure",
+            "setupUsesQuietProbe",
+            "staleTailCannotChangeFilter",
+            "transientRetriesAutomatically",
+        },
+    )
     assert result["defaultFilter"] == "open"
     assert result["initialRows"] == 500
     assert result["rateHeldScrollRows"] == 1000
@@ -736,16 +771,42 @@ def test_viewport_resize_and_distant_focus_keep_the_mounted_window_complete() ->
 
 def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> None:
     result = run_session("github-setup-guidance-behavior.js")
-    _assert_all_true_booleans(result, min_flags=6)
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "authUsesNormalizedGuidance",
+            "backendTextWithheld",
+            "cachedRecordPreserved",
+            "nullMessageFallbacks",
+            "otherFailureKindsPreserved",
+            "policyParityHeld",
+        },
+    )
     assert result["setupStates"] == 3
     assert result["views"] == 3
     assert result["surfaces"] == 5
-    assert result["matrixOutcomes"] == 11
+    assert result["matrixOutcomes"] == 24
+    assert result["staleCacheOutcomesChecked"] == 3
 
 
 def test_optional_native_stack_state_is_shared_and_owned() -> None:
     result = run_session("github-pull-stacks-behavior.js")
-    _assert_all_true_booleans(result, min_flags=10)
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "authoritativeMembership",
+            "disposal",
+            "failureRetention",
+            "hiddenReadAhead",
+            "identityGuard",
+            "initialFailureRetry",
+            "lateOwnerGuard",
+            "multipleStacks",
+            "retryWindow",
+            "sharedRead",
+            "tabAndReaderIntent",
+        },
+    )
     assert result["rowCaptions"]["single"]["text"] == "2/3"
     assert result["rowCaptions"]["foreign"] is None
     assert len(result["rowCaptions"]["shared"]["parts"]) == 2
@@ -768,7 +829,23 @@ def test_a_pull_requests_absent_field_draws_neither_itself_nor_its_dot() -> None
 
 def test_native_stack_navigation_and_cold_page_skeleton_preserve_cached_content() -> None:
     result = run_session("github-pull-stack-mount-behavior.js")
-    _assert_all_true_booleans(result, min_flags=12)
+    _assert_all_true_booleans(
+        result,
+        expected_flags={
+            "authoritativeStack",
+            "cachedRefreshRetained",
+            "coldSkeleton",
+            "disposedWorkReleased",
+            "explicitReaderIntent",
+            "fileCleared",
+            "memberStateTakenBack",
+            "orderedNeighbors",
+            "pendingSkeleton",
+            "recordNotedBack",
+            "stackActivationFocus",
+            "tabPreserved",
+        },
+    )
 
 
 def test_recording_optional_stack_metadata_answers_real_routes(

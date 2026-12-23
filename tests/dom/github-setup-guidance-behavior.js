@@ -109,23 +109,13 @@ globalThis.window = {
         import(pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/folder", name)).href),
     ),
   );
-  // Cross-surface error-contract matrix: 11 canonical outcomes × 5 UI surfaces.
-  const MATRIX_OUTCOMES = [
-    "gh_missing",
-    "gh_too_old",
-    "not_logged_in",
-    "newer_cache",
-    "unknown_cache",
-    "cache_unwritable",
-    "account_changed",
-    "network_error",
-    "github_unavailable",
-    "rate_limited",
-    "not_found_or_private",
-  ];
+  // Cross-surface error-contract matrix: every canonical outcome in REFRESH_OUTCOME_POLICIES × 5 UI surfaces.
   const RAW_SECRET = "SECRET_RAW_SERVER_DETAIL";
   const mb = globalThis.window.metabrowser;
+  const MATRIX_OUTCOMES = Object.keys(mb.REFRESH_OUTCOME_POLICIES);
+  assert(MATRIX_OUTCOMES.length >= 20, `expected full policy map, got ${MATRIX_OUTCOMES.length}`);
   const stampAt = "2026-09-17T12:01:01Z";
+  const resetAt = "2026-09-17T13:00:00Z";
   for (const outcome of MATRIX_OUTCOMES) {
     const policy = mb.REFRESH_OUTCOME_POLICIES[outcome];
     assert(policy !== undefined, `missing policy for ${outcome}`);
@@ -133,7 +123,7 @@ globalThis.window = {
     const last = {
       outcome,
       message: RAW_SECRET,
-      reset_at: outcome === "rate_limited" ? "2026-09-17T13:00:00Z" : null,
+      reset_at: outcome === "rate_limited" ? resetAt : null,
       at: stampAt,
     };
     const expectedHelp =
@@ -186,6 +176,12 @@ globalThis.window = {
       !panelModel.operation.text.includes(RAW_SECRET),
       `pulls-panel leaked raw msg: ${outcome}`,
     );
+    if (outcome === "rate_limited") {
+      assert(
+        panelModel.operation.text.includes(resetAt),
+        `pulls-panel must surface reset_at for rate_limited, got: ${panelModel.operation.text}`,
+      );
+    }
 
     const fileFailure = tree.fileListFailure(
       { ...files["failed network_error"], last_refresh: last },
@@ -195,6 +191,12 @@ globalThis.window = {
     assert(fileFailure !== null, `pull-files-tree missing failure for ${outcome}`);
     assert.equal(fileFailure.help, expectedHelp ?? null, `pull-files-tree help for ${outcome}`);
     assert(!fileFailure.text.includes(RAW_SECRET), `pull-files-tree leaked raw msg: ${outcome}`);
+    if (outcome === "rate_limited") {
+      assert(
+        fileFailure.text.includes(resetAt),
+        `pull-files-tree must surface reset_at for rate_limited, got: ${fileFailure.text}`,
+      );
+    }
 
     const detail = page.describePull(
       { ...pages.current.body, last_refresh: last },
@@ -203,6 +205,12 @@ globalThis.window = {
     assert(detail.pull !== null, `pull-page must retain cached PR for ${outcome}`);
     assert.equal(detail.failureHelp, expectedHelp, `pull-page help for ${outcome}`);
     assert(!String(detail.failure).includes(RAW_SECRET), `pull-page leaked raw msg: ${outcome}`);
+    if (outcome === "rate_limited") {
+      assert(
+        String(detail.failure).includes("Next attempt after "),
+        `pull-page must surface reset_at for rate_limited, got: ${detail.failure}`,
+      );
+    }
 
     const metaSnap = {
       state: "absent",
@@ -236,6 +244,12 @@ globalThis.window = {
         policy.action === "retry" ? "Retry" : null,
         `repo-pulse actionLabel for ${outcome}`,
       );
+      if (outcome === "rate_limited") {
+        assert(
+          String(pulseDesc.metadataStatus.noticeText).includes(resetAt),
+          `repo-pulse must surface reset_at for rate_limited, got: ${pulseDesc.metadataStatus.noticeText}`,
+        );
+      }
     }
 
     const contribDesc = contributors.describeContributorsView(
@@ -278,7 +292,73 @@ globalThis.window = {
         policy.action === "retry" ? "Retry" : null,
         `contributors actionLabel for ${outcome}`,
       );
+      if (outcome === "rate_limited") {
+        assert(
+          String(contribDesc.githubNotice.message).includes(resetAt),
+          `contributors must surface reset_at for rate_limited, got: ${contribDesc.githubNotice.message}`,
+        );
+      }
     }
+  }
+  // Stale-standing pass: cached metadata survives cache compatibility failures with visible notices.
+  for (const outcome of ["newer_cache", "unknown_cache", "cache_unwritable"]) {
+    const policy = mb.REFRESH_OUTCOME_POLICIES[outcome];
+    const staleSnap = {
+      state: "stale",
+      reason: outcome,
+      refreshing: false,
+      last_refresh: { outcome, message: RAW_SECRET, reset_at: null, at: stampAt },
+    };
+    const pulseStale = repoPulse.describeRepoPulse(
+      { is_repo: true, default_branch: "main", counts: { branches: 1, tags: 0 }, commits: [] },
+      staleSnap,
+      null,
+      { isGithub: true, formatInteger: String },
+    );
+    assert.equal(pulseStale.metadataStatus.showNotice, true, `stale repo-pulse notice ${outcome}`);
+    assert.equal(
+      pulseStale.metadataStatus.severity,
+      policy.severity,
+      `stale repo-pulse severity ${outcome}`,
+    );
+    assert.equal(
+      pulseStale.metadataStatus.actionLabel,
+      policy.action === "retry" ? "Retry" : null,
+      `stale repo-pulse action ${outcome}`,
+    );
+    assert(!String(pulseStale.metadataStatus.noticeText).includes(RAW_SECRET));
+    const contribStale = contributors.describeContributorsView(
+      {
+        state: "ready",
+        scope: "default",
+        window: "all",
+        default_branch: "main",
+        rows: [],
+        totals: {
+          contributors_total: 0,
+          contributors_matching: 0,
+          commits_default: 0,
+          commits_all: 0,
+        },
+        complete: true,
+        next_after: null,
+      },
+      staleSnap,
+      {},
+      { isGithub: true },
+    );
+    assert.equal(contribStale.githubNotice.show, true, `stale contributors notice ${outcome}`);
+    assert.equal(
+      contribStale.githubNotice.severity,
+      policy.severity,
+      `stale contributors severity ${outcome}`,
+    );
+    assert.equal(
+      contribStale.githubNotice.actionLabel,
+      policy.action === "retry" ? "Retry" : null,
+      `stale contributors action ${outcome}`,
+    );
+    assert(!String(contribStale.githubNotice.message).includes(RAW_SECRET));
   }
   console.log(
     JSON.stringify({
@@ -286,6 +366,7 @@ globalThis.window = {
       views: 3,
       surfaces: 5,
       matrixOutcomes: MATRIX_OUTCOMES.length,
+      staleCacheOutcomesChecked: 3,
       nullMessageFallbacks: true,
       backendTextWithheld: true,
       cachedRecordPreserved: true,

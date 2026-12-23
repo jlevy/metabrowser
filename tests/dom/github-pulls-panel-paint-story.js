@@ -1268,7 +1268,7 @@ function createPaintStories({
     }
   }
 
-  return { described, operationalStory, paintStory };
+  return { operationalStory, paintStory };
 }
 
 module.exports = { createPaintStories };
