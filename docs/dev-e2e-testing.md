@@ -199,8 +199,7 @@ requires a person at a Mac, such as opening from Finder or restoring windows.
 ## Running Tests
 
 [Everyday Commands](dev-workflow.md#everyday-commands) lists the commands.
-Node, Git, and jq are prerequisites; jq runs the CI workflow’s `plan` and `ci-ok`
-scripts, which their tests run too.
+Node, Git, and jq are prerequisites (the tryscript skill-recipe goldens use jq).
 The first test that needs one and finds it missing stops the run, with one message that
 names the tool and the way to opt out.
 It does so in CI and locally alike: a run that skipped those tests would pass without
@@ -363,54 +362,45 @@ says nothing by that about the interpreters it has to pass on.
 
 `.github/workflows/ci.yml` runs the default tier’s four targets as separate jobs side by
 side, so a run takes as long as its slowest job rather than their sum.
-[Plan for Fast CI](project/specs/active/plan-2026-11-16-fast-ci.md) is the design and
-says why each check runs where it does.
+[Plan: Fast Two-Minute CI and Release Engineering Overhaul](project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md)
+defines the four-tier cadence and where each check runs.
 
 | Job | Runs | On |
 | --- | --- | --- |
-| `plan` | `devtools/ci_plan.sh`: reads `main`’s state, and decides the run’s path, each tier’s interpreters and parts, whether the Chrome tier runs, the admitted Gits, and whether `stack-integration` has anything to check | every run; its summary says what it decided and from what |
-| `unit` | `make test-parallel`, in parts by `SHARD` | the plan’s interpreters and parts |
-| `goldens and serial` | `make test-goldens`, then `make test-serial`, each in parts by `SHARD` | the same |
-| `chrome` | `make test-chrome`, in parts by `SHARD`; on the pull-request path, nothing when the change touches no browser path | the same |
-| `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | the plan’s Git releases: all three on the main path, the lowest on the pull-request path |
-| `demo` | `make demo-check`: every demo scenario and the README declaration checked offline through the locked vidtk CLI ([Demo Videos](dev-workflow.md#demo-videos)) | every run |
-| `stack-integration` | `make lint-check` and the four tiers, on the head merged with `main` | a stacked pull request whose tested commit lacks `main`’s head and whose merge with `main` changes the tree: in practice an informal chain, since a formal GitHub stack’s merge commit already holds `main` |
-| `ci-ok` | `devtools/ci_verdict.sh`: fails unless every other job succeeded, and says why it accepted a skipped `stack-integration` | every uncancelled run |
+| `plan` | `python3 -m devtools.ci_gate plan`: classifies the change (`docs-only`, `macos-only`, `pull-request`, or `main`), chooses each tier’s interpreters and shard counts, and checks stacked PRs for conflicts with `main` via `git merge-tree` | every run; its summary says what it decided and from what |
+| `lint` | `make lint-check audit` | every run |
+| `distribution` | `make build` | code changes, and `docs-only` changes that touch a wheel-bundled doc in `pyproject.toml` |
+| `demo` | `make demo-check`: every demo scenario and the README declaration checked offline through the locked vidtk CLI ([Demo Videos](dev-workflow.md#demo-videos)) | code changes, and `docs-only` changes touching `README.md` or `docs/demos/` |
+| `unit` | `make test-parallel`, in parts by `SHARD` | code changes, on the plan’s interpreters and shards |
+| `goldens` | `make test-goldens`, in parts by `SHARD` | code changes, on the plan’s interpreters and shards |
+| `serial` | `make test-serial` | code changes, on the plan’s interpreters |
+| `chrome` | `make test-chrome`, in parts by `SHARD` | code pushes to `main` (on `PR_CHROME_PYTHON`), and pull requests that touch a path in `BROWSER_PATHS` (`devtools/ci_gate.py`) |
+| `admitted-git` | `make test-admitted-git`, in parts by `SHARD` | code pushes to `main` (both acquisition floors `2.43.7` and `2.50.1`), and pull requests touching Git/cache/acquisition paths (`2.43.7`) |
+| `ci-ok` | `python3 -m devtools.ci_gate verdict`: fails unless every planned job succeeded and no stacked branch conflicts with `main` | every uncancelled run |
 
-**The two paths.** A push to `main`, and a pull request while `main` is red, take the
-*main path*: every tier whole, on each supported Python and the free-threaded build, and
-`admitted-git` on all three releases.
-A pull request while `main` is green takes the *pull-request path*, which the owner
-asked on 2026-11-22 to finish in about three minutes:
+**Fast paths and the four-tier cadence.** Pull requests and `main` pushes share one path
+classifier in `devtools/ci_gate.py` (also imported by `devtools/pre_push.py`):
 
-- one interpreter, `PR_CHROME_PYTHON`, for every tier, in more and shorter parts;
-- the whole Chrome tier, slow tests included, when the change touches a path a Chrome
-  test can observe, and no Chrome job at all when it touches none.
-  Until 2026-11-25 a pull request left out the slowest Chrome tests, and three pull
-  requests in one week merged green and broke one of them on `main`, which blocked every
-  merge until it was fixed.
-  No narrower choice was safe: one of the three changed a key in the shell’s scripts and
-  broke a test of another view that pressed it.
-  `BROWSER_PATHS` in `devtools/ci_plan.sh` is the list, each entry with its reason, and
-  the `plan` job’s summary names the paths that decided it.
-  A change to the backend alone can still break a Chrome test, since each drives a real
-  server: the push to `main` that follows runs the whole tier and is where that shows;
-- `admitted-git` on the lowest admitted release, which is the security floor.
-
-Every Chrome test also runs on every push to `main`, in the nightly soak, and in
-`make test` and `make verify`. `devtools/ci_plan.sh` holds the parts each path deals a
-tier into, with the measurements that set them, and `tests/test_ci_plan.py` holds that
-the main path narrows nothing.
+- Pure documentation changes (`docs-only`) run `lint` (plus `distribution` if any
+  wheel-bundled doc in `pyproject.toml` changed, and `demo` if `README.md` or
+  `docs/demos/` changed).
+- Pure native macOS changes (`macos-only`, strictly under `apps/macos/`) run `lint` in
+  `ci.yml` while `macos-app.yml` runs the Swift and packaging checks.
+- Code pull requests run `unit`, `goldens`, and `serial` on `PR_CHROME_PYTHON`, plus the
+  whole `chrome` tier when a path matches `BROWSER_PATHS` and `admitted-git` on the
+  minimum floor when a path matches `ADMITTED_GIT_PATHS`.
+- Code pushes to `main` run `unit`, `goldens`, and `serial` on all four Python
+  interpreters, `chrome` on `PR_CHROME_PYTHON`, and `admitted-git` on both acquisition
+  floors. Deeper compatibility matrices (4-Python `chrome`, Git `2.56.1`,
+  `make test-macos`, and `make test-live-github`) run in `nightly.yml` and
+  `_release-gate.yml`.
 
 `ci-ok` is the one check to require.
-It accepts a skipped `chrome` only when the `plan` job decided `chrome=none`, and says
-so. While `main` is red it also writes a `main-red` verdict line, which
-[Git](../AGENTS.md#git) merges by, read from the `ci-ok` job’s own log.
-The `plan` job reads `main`’s state for a pull request to `main` and for any pull
-request whose tested commit contains `main`’s head, a formal stack’s layers among them.
-A newer push to a pull request cancels its running jobs, and a push to `main` is never
-cancelled. No leg cancels its siblings, so “Re-run failed jobs” reruns only the one that
-failed, and the legs that passed stay as evidence.
+It accepts a skipped conditional job only when `plan` explicitly set its `run-*` output
+to `false`, and fails on any merge conflict with `main` reported by `plan`. A newer push
+to a pull request cancels its running jobs, and a push to `main` is never cancelled.
+No leg cancels its siblings, so “Re-run failed jobs” reruns only the one that failed,
+and the legs that passed stay as evidence.
 
 **Time limits and shards.** Each job’s `timeout-minutes` is about 1.5 times its measured
 90th percentile, with the measurement in a comment beside it.
@@ -432,18 +422,17 @@ A test, file, or golden the file does not list is dealt as a typical one, so not
 to be refreshed for a new test to run.
 `devtools/refresh_shard_weights.py` says what it reads and how it combines interpreters.
 
-To add a shard, raise the tier’s count for its path in `devtools/ci_plan.sh`, and on the
-main path deal the matching `stack-integration` parts the same way.
-A job’s limit is set by its longer path, the main one.
+To add a shard, raise the tier’s count for its path in `devtools/ci_gate.py`. A job’s
+limit is set by its longer path, the main one.
 `devtools/check_ci.py`, part of `make lint-check`, fails an edit that drops a check and
 still goes green: a tier whose interpreters or parts are not the `plan` job’s, a fixed
 `SHARD`, a Chrome job with another target or condition, a matrix `include` or `exclude`,
 a tier or required job no step runs, a step or job skipped or allowed to fail, a `make`
-option or variable on a tier, a `ci-ok` step other than `devtools/ci_verdict.sh` on
-every job’s result, an interpreter list that differs from `pyproject.toml`’s classifiers
-and the free-threaded build, and a lost trigger.
-It also fails a permission, trigger, or expression that widens what a pull request can
-reach. Its docstring lists every rule.
+option or variable on a tier, a `ci-ok` step other than
+`python3 -m devtools.ci_gate verdict` on every job’s result, an interpreter list that
+differs from `pyproject.toml`’s classifiers and the free-threaded build, and a lost
+trigger. It also fails a permission, trigger, or expression that widens what a pull
+request can reach. Its docstring lists every rule.
 
 **The nightly soak.** `.github/workflows/nightly.yml` repeats the serial and Chrome
 tiers on the interpreter a pull request draws the Chrome tier on, so that a flake is

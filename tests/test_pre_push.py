@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from devtools import pre_push
+from devtools.ci_gate import BROWSER_PATHS
 from devtools.pre_push import (
     DOC_PYTEST_MODULES,
     GIT_PINNING_VARS,
@@ -18,7 +19,6 @@ from devtools.pre_push import (
     flowmark_command,
     is_docs_only_path,
     load_browser_paths,
-    parse_browser_paths,
     parse_porcelain_z,
     parse_push_refs,
     plan_gate,
@@ -62,12 +62,10 @@ def _write(repo: Path, files: dict[str, str]) -> None:
 
 def _init_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
-    repo.mkdir()
+    repo.mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
-    # Copy real Makefile and devtools/ci_plan.sh so single-sourced parsers run on real files.
-    (repo / "devtools").mkdir(parents=True, exist_ok=True)
+    # Copy real Makefile so single-sourced Flowmark version parsing runs on the real file.
     shutil.copyfile(ROOT / "Makefile", repo / "Makefile")
-    shutil.copyfile(ROOT / "devtools" / "ci_plan.sh", repo / "devtools" / "ci_plan.sh")
     _write(
         repo,
         {
@@ -105,8 +103,9 @@ def test_flowmark_command_parses_makefile() -> None:
     assert cmd[-3:] == ("--auto", "--check", ".")
 
 
-def test_browser_paths_parse_real_ci_plan_and_agree_with_bash() -> None:
+def test_browser_paths_are_single_sourced_from_ci_gate() -> None:
     patterns = load_browser_paths(ROOT)
+    assert patterns == BROWSER_PATHS
     pattern_names = [pattern for pattern, _reason in patterns]
     assert "src/metabrowser/static/*" in pattern_names
     assert "src/metabrowser/builtin_plugins/*" in pattern_names
@@ -114,58 +113,11 @@ def test_browser_paths_parse_real_ci_plan_and_agree_with_bash() -> None:
     assert "pyproject.toml" in pattern_names
     assert "tests/*" in pattern_names
 
-    # Cross-check Python's browser_reason() against devtools/ci_plan.sh's bash browser_reason().
-    # Source only the array + function definition from ci_plan.sh to avoid running main body.
-    ci_plan_text = (ROOT / "devtools" / "ci_plan.sh").read_text(encoding="utf-8")
-    start = ci_plan_text.index("BROWSER_PATHS=(")
-    end = ci_plan_text.index('# Prints "<green|red>')
-    snippet = ci_plan_text[start:end]
-
-    probe_paths = [
-        "src/metabrowser/static/app.js",
-        "src/metabrowser/builtin_plugins/diff/static/index.js",
-        "src/metabrowser/server.py",
-        "src/metabrowser/cli/entrypoint.py",
-        "Makefile",
-        "pyproject.toml",
-        "devtools/ci_plan.sh",
-        "devtools/check_goldens.py",
-        "docs/dev-workflow.md",
-        "README.md",
-        "tests/golden/cli-doctor.tryscript.md",
-        "tests/conftest.py",
-        "tests/dom/filter-session.js",
-        "tests/test_check_goldens.py",
-        "tests/test_view_header_chrome.py",
-        "tests/test_docs_discipline.py",
-    ]
-    bash_script = (
-        snippet + '\nfor p in "$@"; do printf "%s\\t%s\\n" "$p" "$(browser_reason "$p")"; done\n'
-    )
-    completed = subprocess.run(
-        ["bash", "-c", bash_script, "_", *probe_paths],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    bash_results: dict[str, str | None] = {}
-    for line in completed.stdout.splitlines():
-        path, _, reason = line.partition("\t")
-        bash_results[path] = reason or None
-
-    for path in probe_paths:
-        py_reason = browser_reason(path, root=ROOT, patterns=patterns)
-        assert bool(py_reason) == bool(bash_results[path]), (
-            f"mismatch for {path}: python={py_reason!r}, bash={bash_results[path]!r}"
-        )
-
-
-def test_parse_browser_paths_rejects_missing_or_empty_block() -> None:
-    with pytest.raises(ValueError, match="not found"):
-        parse_browser_paths("#!/usr/bin/env bash\necho hi\n")
-    with pytest.raises(ValueError, match="empty"):
-        parse_browser_paths("BROWSER_PATHS=(\n)\n")
+    assert browser_reason("src/metabrowser/static/app.js", root=ROOT) is not None
+    assert browser_reason("src/metabrowser/cli/entrypoint.py", root=ROOT) is None
+    assert browser_reason("tests/golden/cli-doctor.tryscript.md", root=ROOT) is None
+    assert browser_reason("tests/test_view_header_chrome.py", root=ROOT) is not None
+    assert browser_reason("tests/test_docs_discipline.py", root=ROOT) is None
 
 
 # ── Pure parsers and classifiers ─────────────────────────────────────
@@ -367,10 +319,26 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     rendered2 = _command_strings(plan2)
     assert rendered2[0] == "make lint-check"
     assert any("tests/test_nav_chrome.py" in cmd for cmd in rendered2)
-    assert any(
-        "devtools.run_goldens" in cmd and "tests/golden/cli-demo.tryscript.md" in cmd
-        for cmd in rendered2
+    # Multiple changed unit test modules run under xdist to avoid long serial pushes.
+    _write(
+        repo,
+        {
+            "tests/test_plain_unit_a.py": "def test_a() -> None:\n    assert True\n",
+            "tests/test_plain_unit_b.py": "def test_b() -> None:\n    assert True\n",
+        },
     )
+    _git(repo, "add", "tests/test_plain_unit_a.py", "tests/test_plain_unit_b.py")
+    _git(repo, "commit", "-qm", "add two plain tests")
+    head3 = _git(repo, "rev-parse", "HEAD")
+
+    plan3 = plan_gate(
+        repo,
+        [PushRef("refs/heads/feat/tests", head3, "refs/heads/feat/tests", head2)],
+        changelog_base="main",
+    )
+    assert plan3.gate_class == "code-non-browser"
+    rendered3 = _command_strings(plan3)
+    assert any("-n 4 --dist loadfile --max-worker-restart=0" in cmd for cmd in rendered3)
 
 
 def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
@@ -425,13 +393,18 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     )
     assert missing_sha.gate_class == "full"
 
-    # 7. Unparseable BROWSER_PATHS on a code change -> full.
-    _write(repo, {"src/metabrowser/cli/main.py": "def main() -> None:\n    return\n"})
-    _write(repo, {"devtools/ci_plan.sh": "#!/usr/bin/env bash\n"})
+    # 7. Missing Flowmark version on a docs-only change -> full.
+    repo_broken = _init_repo(tmp_path / "broken-makefile")
+    _write(repo_broken, {"Makefile": "# empty\n"})
+    _git(repo_broken, "commit", "-qam", "break makefile")
+    _git(repo_broken, "checkout", "-qb", "docs/broken")
+    _write(repo_broken, {"docs/guide.md": "# Changed\n"})
+    _git(repo_broken, "commit", "-qam", "doc change")
+    broken_head = _git(repo_broken, "rev-parse", "HEAD")
     broken_plan = plan_gate(
-        repo,
-        [PushRef("refs/heads/docs/only", feat_head, "refs/heads/docs/only", ZERO_SHA)],
+        repo_broken,
+        [PushRef("refs/heads/docs/broken", broken_head, "refs/heads/docs/broken", ZERO_SHA)],
         changelog_base="main",
     )
     assert broken_plan.gate_class == "full"
-    assert "BROWSER_PATHS" in broken_plan.reason
+    assert "docs-only gate" in broken_plan.reason

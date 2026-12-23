@@ -11,11 +11,12 @@ Classes:
   the documentation-validating pytest modules.
 - ``code-non-browser`` / ``code-browser``: any non-doc path on a non-``main``
   branch. Browser-path detection is single-sourced from ``BROWSER_PATHS`` in
-  ``devtools/ci_plan.sh``. Runs ``make lint-check`` plus any directly changed
-  non-Chrome/non-serial pytest modules and changed tryscript goldens, letting
-  CI's sharded parallel matrix run the full suite instead of every local agent
-  repeating a multi-minute full-suite run before CI. Explicit full local runs
-  remain available through ``make test`` and ``make verify``.
+  ``devtools/ci_gate.py``. Runs ``make lint-check`` plus any directly changed
+  non-Chrome/non-serial pytest modules (in parallel via xdist when multiple
+  modules changed) and changed tryscript goldens, letting CI's sharded parallel
+  matrix run the full suite instead of every local agent repeating a
+  multi-minute full-suite run before CI. Explicit full local runs remain
+  available through ``make test`` and ``make verify``.
 - ``full`` (fail-closed): pushes to ``refs/heads/main``, non-branch refs (such
   as release tags), ref deletions, malformed hook input, or git diff failures.
   Runs ``make lint-check test``.
@@ -35,6 +36,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
+from devtools.ci_gate import (
+    BROWSER_PATHS,
+    DOCS_ONLY_EXACT,
+    DOCS_ONLY_EXCLUDED_EXACT,
+    DOCS_ONLY_EXCLUDED_PREFIXES,
+    DOCS_ONLY_PREFIXES,
+    browser_reason,
+    is_docs_only_path,
+)
 from devtools.lint import DOC_SKIP_PARTS, repository_markdown
 
 ROOT: Final = Path(__file__).resolve().parent.parent
@@ -52,30 +62,18 @@ GIT_PINNING_VARS: Final[frozenset[str]] = frozenset(
         "GIT_CEILING_DIRECTORIES",
     }
 )
-CI_PLAN_RELATIVE: Final = "devtools/ci_plan.sh"
 MAKEFILE_RELATIVE: Final = "Makefile"
 GIT_TIMEOUT_S: Final = 30
 DEFAULT_CHANGELOG_BASE: Final = "origin/main"
 
-DOCS_ONLY_EXACT: Final[frozenset[str]] = frozenset(
-    {
-        "README.md",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "TODO.md",
-        "CHANGELOG.md",
-        "SUPPLY-CHAIN-SECURITY.md",
-    }
+# Re-exported from devtools.ci_gate so local pre-push and CI share one source of truth.
+_SHARED_DOC_RULES: Final = (
+    DOCS_ONLY_EXACT,
+    DOCS_ONLY_PREFIXES,
+    DOCS_ONLY_EXCLUDED_EXACT,
+    DOCS_ONLY_EXCLUDED_PREFIXES,
+    BROWSER_PATHS,
 )
-DOCS_ONLY_PREFIXES: Final[tuple[str, ...]] = (
-    "docs/",
-    "changelog.d/",
-    "apps/macos/changelog.d/",
-    ".tbd/",
-)
-# Explicit exclusions checked even before the positive allowlist.
-DOCS_ONLY_EXCLUDED_EXACT: Final[frozenset[str]] = frozenset({"pyproject.toml"})
-DOCS_ONLY_EXCLUDED_PREFIXES: Final[tuple[str, ...]] = ("tests/golden/",)
 
 # Documentation-validating pytest modules run under the docs-only gate.
 DOC_PYTEST_MODULES: Final[tuple[str, ...]] = (
@@ -93,14 +91,6 @@ DOC_PYTEST_MODULES: Final[tuple[str, ...]] = (
     "tests/test_changelog.py",
 )
 
-_BROWSER_PATHS_BLOCK: Final = re.compile(
-    r"^BROWSER_PATHS=\(\n(?P<body>.*?)^\)",
-    re.MULTILINE | re.DOTALL,
-)
-_BROWSER_PATH_ENTRY: Final = re.compile(
-    r"^\s*\$'(?P<pattern>(?:\\.|[^'\\])*?)\\t(?P<reason>(?:\\.|[^'\\])*?)'\s*$"
-)
-_CHROME_TEST_MARKER: Final = re.compile(r"chrome_profile|require_chrome")
 _FLOWMARK_VERSION: Final = re.compile(r"^FLOWMARK_VERSION := (\S+)$", re.MULTILINE)
 _FLOWMARK_EXCEPTION: Final = re.compile(r"^FLOWMARK_EXCEPTION := (\S+)$", re.MULTILINE)
 
@@ -167,77 +157,9 @@ def parse_push_refs(stdin_text: str) -> tuple[list[PushRef], str | None]:
     return refs, None
 
 
-def parse_browser_paths(ci_plan_text: str) -> tuple[tuple[str, str], ...]:
-    """Extract ``(pattern, reason)`` entries from ``BROWSER_PATHS`` in ``devtools/ci_plan.sh``."""
-    block = _BROWSER_PATHS_BLOCK.search(ci_plan_text)
-    if block is None:
-        raise ValueError("BROWSER_PATHS array not found in devtools/ci_plan.sh")
-    entries: list[tuple[str, str]] = []
-    for line in block.group("body").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        match = _BROWSER_PATH_ENTRY.match(line)
-        if match is None:
-            raise ValueError(f"unrecognized BROWSER_PATHS entry: {line!r}")
-        pattern = match.group("pattern").replace("\\'", "'")
-        reason = match.group("reason").replace("\\'", "'")
-        entries.append((pattern, reason))
-    if not entries:
-        raise ValueError("BROWSER_PATHS array in devtools/ci_plan.sh is empty")
-    return tuple(entries)
-
-
-def load_browser_paths(root: Path = ROOT) -> tuple[tuple[str, str], ...]:
-    ci_plan_path = root / CI_PLAN_RELATIVE
-    return parse_browser_paths(ci_plan_path.read_text(encoding="utf-8"))
-
-
-def browser_reason(
-    path: str,
-    *,
-    root: Path = ROOT,
-    patterns: Sequence[tuple[str, str]] | None = None,
-) -> str | None:
-    """Mirror ``browser_reason`` in ``devtools/ci_plan.sh`` for one repository-relative path."""
-    normalized = _normalize_path(path)
-    if normalized.startswith("tests/golden/"):
-        return None
-    if fnmatch.fnmatchcase(normalized, "tests/test_*.py"):
-        candidate = root / normalized
-        text: str | None = None
-        if candidate.is_file():
-            try:
-                text = candidate.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                return "a test module that could not be read"
-        else:
-            shown = _run_git(root, "show", f"HEAD:{normalized}")
-            if shown is not None and shown.returncode == 0:
-                text = shown.stdout
-        if text is not None and _CHROME_TEST_MARKER.search(text) is not None:
-            return "a test module that asks for Chrome"
-        return None
-    browser_patterns = load_browser_paths(root) if patterns is None else patterns
-    for pattern, reason in browser_patterns:
-        if fnmatch.fnmatchcase(normalized, pattern):
-            return reason
-    return None
-
-
-def is_docs_only_path(path: str) -> bool:
-    """Whether *path* belongs to the ``docs-only`` pre-push class."""
-    normalized = _normalize_path(path)
-    if not normalized:
-        return True
-    if normalized in DOCS_ONLY_EXCLUDED_EXACT or normalized.startswith(DOCS_ONLY_EXCLUDED_PREFIXES):
-        return False
-    if normalized in DOCS_ONLY_EXACT:
-        return True
-    if normalized.startswith(DOCS_ONLY_PREFIXES):
-        return True
-    posix = PurePosixPath(normalized)
-    return len(posix.parts) >= 2 and posix.parts[0] == "explorations" and posix.name == "README.md"
+def load_browser_paths(_root: Path = ROOT) -> tuple[tuple[str, str], ...]:
+    """Return the single-sourced ``BROWSER_PATHS`` table from ``devtools.ci_gate``."""
+    return BROWSER_PATHS
 
 
 def parse_porcelain_z(output: str) -> set[str]:
@@ -439,6 +361,11 @@ def _code_branch_commands(
         if fnmatch.fnmatchcase(path, "tests/test_*.py") and (root / path).is_file()
     ]
     if changed_tests:
+        xdist = (
+            ("-n", "4", "--dist", "loadfile", "--max-worker-restart=0")
+            if len(changed_tests) >= 2
+            else ()
+        )
         commands.append(
             (
                 python,
@@ -447,6 +374,7 @@ def _code_branch_commands(
                 "-q",
                 "-m",
                 "not serial and not chrome",
+                *xdist,
                 *changed_tests,
             )
         )

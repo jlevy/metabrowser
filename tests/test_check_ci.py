@@ -23,13 +23,26 @@ from devtools.check_ci import (
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_TEXT = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+SETUP_ENV_TEXT = (ROOT / ".github" / "actions" / "setup-env" / "action.yml").read_text(
+    encoding="utf-8"
+)
 EVERY = '["3.12", "3.13", "3.14", "3.14t"]'
 
 
-def _repository(tmp_path: Path, ci: str = CI_TEXT, **workflows: str) -> Path:
+def _repository(
+    tmp_path: Path,
+    ci: str = CI_TEXT,
+    *,
+    setup_env: str = SETUP_ENV_TEXT,
+    **workflows: str,
+) -> Path:
     root = tmp_path / "repository"
     (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "actions" / "setup-env").mkdir(parents=True)
     (root / ".github" / "workflows" / "ci.yml").write_text(ci, encoding="utf-8")
+    (root / ".github" / "actions" / "setup-env" / "action.yml").write_text(
+        setup_env, encoding="utf-8"
+    )
     for name, text in workflows.items():
         (root / ".github" / "workflows" / f"{name}.yml").write_text(text, encoding="utf-8")
     shutil.copy(ROOT / "pyproject.toml", root / "pyproject.toml")
@@ -81,18 +94,20 @@ def test_make_targets(command: str, targets: set[str]) -> None:
 
 
 PLAN_PYTHONS = "python-version: ${{ fromJSON(needs.plan.outputs.pythons) }}"
+PLAN_CHROME_PYTHONS = "python-version: ${{ fromJSON(needs.plan.outputs.chrome-pythons) }}"
 
 
 @pytest.mark.parametrize(
-    ("occurrence", "job", "targets"),
+    ("occurrence", "job", "target", "old_line"),
     [
-        (1, "unit", ["test-parallel"]),
-        (2, "goldens", ["test-goldens", "test-serial"]),
-        (3, "chrome", ["test-chrome"]),
+        (1, "unit", "test-parallel", PLAN_PYTHONS),
+        (2, "goldens", "test-goldens", PLAN_PYTHONS),
+        (3, "serial", "test-serial", PLAN_PYTHONS),
+        (1, "chrome", "test-chrome", PLAN_CHROME_PYTHONS),
     ],
 )
 def test_a_tier_whose_interpreters_are_not_the_plan_s_fails(
-    tmp_path: Path, occurrence: int, job: str, targets: list[str]
+    tmp_path: Path, occurrence: int, job: str, target: str, old_line: str
 ) -> None:
     """Every interpreter written out would pass on main and cost a pull request its
     short path; one short of them would drop coverage. Only the plan job decides."""
@@ -100,19 +115,24 @@ def test_a_tier_whose_interpreters_are_not_the_plan_s_fails(
     for written in (EVERY, '["3.12", "3.13", "3.14"]'):
         errors = _errors(
             tmp_path / written,
-            PLAN_PYTHONS,
+            old_line,
             f"python-version: {written}",
             occurrence=occurrence,
         )
 
-        for target in targets:
-            assert f"job {job} runs {target} on [" in errors
-            assert "not on the plan job's interpreters" in errors
+        assert f"job {job} runs {target} on [" in errors
+        assert "not on the plan job's interpreters" in errors
 
 
-@pytest.mark.parametrize("target", ["test-serial", "test-goldens", "test-parallel"])
-def test_a_tier_no_job_runs_fails(tmp_path: Path, target: str) -> None:
-    old = f"make {target} SHARD=${{{{ matrix.shard }}}}"
+@pytest.mark.parametrize(
+    ("target", "old"),
+    [
+        ("test-serial", "make test-serial"),
+        ("test-goldens", "make test-goldens SHARD=${{ matrix.shard }}"),
+        ("test-parallel", "make test-parallel SHARD=${{ matrix.shard }}"),
+    ],
+)
+def test_a_tier_no_job_runs_fails(tmp_path: Path, target: str, old: str) -> None:
     errors = _errors(tmp_path, old, "make build", occurrence=1)
 
     assert f"ci.yml runs no `make {target}`" in errors
@@ -166,9 +186,10 @@ def test_a_pull_request_chrome_python_outside_pythons_fails(tmp_path: Path) -> N
 @pytest.mark.parametrize(
     ("job", "after"),
     [
-        ("unit", "name: unit ("),
-        ("goldens", "name: goldens and serial ("),
-        ("chrome", "if: needs.plan.outputs.chrome != 'none'"),
+        ("unit", "if: needs.plan.outputs.run-unit == 'true'"),
+        ("goldens", "if: needs.plan.outputs.run-goldens == 'true'"),
+        ("serial", "if: needs.plan.outputs.run-serial == 'true'"),
+        ("chrome", "if: needs.plan.outputs.run-chrome == 'true'"),
     ],
 )
 def test_a_tier_job_that_does_not_need_the_plan_fails(tmp_path: Path, job: str, after: str) -> None:
@@ -179,7 +200,15 @@ def test_a_tier_job_that_does_not_need_the_plan_fails(tmp_path: Path, job: str, 
 
 @pytest.mark.parametrize(
     "output",
-    ["pythons", "chrome", "admitted-gits", "unit-shards", "chrome-shards"],
+    [
+        "pythons",
+        "chrome-pythons",
+        "admitted-gits",
+        "unit-shards",
+        "chrome-shards",
+        "run-chrome",
+        "conflict",
+    ],
 )
 def test_a_plan_output_that_is_not_the_step_s_own_fails(tmp_path: Path, output: str) -> None:
     errors = _errors(
@@ -210,14 +239,14 @@ CHROME_ALONE = "job chrome must run `make test-chrome SHARD=${{ matrix.shard }}`
         (CHROME_STEP, "run: make test-chrome", CHROME_ALONE),
         # Any condition but the plan's own could skip the tier on main.
         (
-            "    if: needs.plan.outputs.chrome != 'none'\n",
+            "    if: needs.plan.outputs.run-chrome == 'true'\n",
             "    if: github.event_name == 'push'\n",
             "job chrome must not run under if: github.event_name == 'push'",
         ),
         (
-            "    if: needs.plan.outputs.chrome != 'none'\n",
-            "    if: needs.plan.outputs.chrome == 'whole'\n",
-            "job chrome must not run under if: needs.plan.outputs.chrome == 'whole'",
+            "    if: needs.plan.outputs.run-chrome == 'true'\n",
+            "    if: needs.plan.outputs.path == 'main'\n",
+            "job chrome must not run under if: needs.plan.outputs.path == 'main'",
         ),
     ],
     ids=[
@@ -225,7 +254,7 @@ CHROME_ALONE = "job chrome must run `make test-chrome SHARD=${{ matrix.shard }}`
         "a target the plan names",
         "no part",
         "another condition",
-        "only when whole",
+        "only on main",
     ],
 )
 def test_the_chrome_job_runs_the_whole_tier_under_the_plan_s_condition(
@@ -276,17 +305,15 @@ def test_no_other_job_may_take_its_make_target_from_an_expression(tmp_path: Path
         # A step without its part runs the whole tier in every part, or, with the
         # matrix gone too, hides that the parts are no longer dealt.
         (
-            "run: make test-serial SHARD=${{ matrix.shard }}",
-            "run: make test-serial",
-            "job goldens runs `make test-serial` without its part",
+            "run: make test-goldens SHARD=${{ matrix.shard }}",
+            "run: make test-goldens",
+            "job goldens runs `make test-goldens` without its part",
         ),
         (
             "run: make test-admitted-git SHARD=${{ matrix.shard }}",
             "run: make test-admitted-git",
             "job admitted-git runs `make test-admitted-git` without its part",
         ),
-        ("          - test-chrome SHARD=4/4\n", "", "deals test-chrome into shards"),
-        ("test-parallel SHARD=2/2", "test-parallel SHARD=2/3", "deals test-parallel into shards"),
     ],
 )
 def test_a_missing_shard_fails(tmp_path: Path, old: str, new: str, message: str) -> None:
@@ -303,14 +330,6 @@ def test_a_static_shard_matrix_elsewhere_still_has_to_be_1_through_n(tmp_path: P
     assert "SHARD=…/4, so its shard matrix must be" in "\n".join(verify(root))
 
 
-def test_the_stack_parts_must_run_lint_and_every_tier(tmp_path: Path) -> None:
-    errors = _errors(tmp_path / "goldens", "          - -k test-goldens test-serial\n", "")
-    lint = _errors(tmp_path / "lint", "          - lint-check\n", "")
-
-    assert "stack-integration parts run no test-goldens, test-serial" in errors
-    assert "stack-integration parts run no lint-check" in lint
-
-
 # ── The plan job, permissions, and the verdict ─────────────────────────────────────
 
 
@@ -323,7 +342,11 @@ def test_the_plan_job_needs_its_whole_history(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ("      actions: read\n", "      actions: write\n", "ci.yml job plan's permissions"),
+        (
+            "  plan:\n",
+            "  plan:\n    permissions:\n      actions: read\n",
+            "ci.yml job plan's permissions",
+        ),
         (
             "  lint:\n    runs-on: ubuntu-latest\n",
             "  lint:\n    permissions:\n      actions: read\n    runs-on: ubuntu-latest\n",
@@ -336,19 +359,16 @@ def test_the_plan_job_needs_its_whole_history(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_a_permission_beyond_the_plan_jobs_read_fails(
+def test_no_ci_job_may_exceed_contents_read(
     tmp_path: Path, old: str, new: str, message: str
 ) -> None:
     assert message in _errors(tmp_path, old, new)
 
 
 def test_the_verdict_must_need_every_job(tmp_path: Path) -> None:
-    errors = _errors(tmp_path, "chrome, admitted-git, stack-integration]", "chrome]")
+    errors = _errors(tmp_path, "serial, chrome, admitted-git]", "chrome]")
 
-    assert (
-        "ci-ok must need every other job; it leaves out ['admitted-git', 'stack-integration']"
-        in (errors)
-    )
+    assert "ci-ok must need every other job; it leaves out ['admitted-git', 'serial']" in (errors)
 
 
 @pytest.mark.parametrize(
@@ -377,14 +397,20 @@ def test_every_job_needs_a_time_limit(tmp_path: Path) -> None:
     assert "must set timeout-minutes" in errors
 
 
-def test_main_runs_are_never_cancelled(tmp_path: Path) -> None:
+def test_main_runs_are_never_cancelled_and_use_fixed_namespace(tmp_path: Path) -> None:
     errors = _errors(
-        tmp_path,
+        tmp_path / "cancel",
         "cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
         "cancel-in-progress: true",
     )
-
     assert "concurrency must cancel in progress only" in errors
+
+    ns_errors = _errors(
+        tmp_path / "ns",
+        "group: ci-yml-",
+        "group: ${{ github.workflow }}-",
+    )
+    assert "must start with fixed namespace 'ci-yml-'" in ns_errors
 
 
 # ── A1 of review A on #504: each edit that drops coverage ──────────────────────────
@@ -447,19 +473,11 @@ DROPS = {
         "ci.yml has no lint job",
     ),
     "the distribution job deleted": (
-        _without_job(CI_TEXT, "distribution", "unit").replace("lint, distribution, ", "lint, "),
+        _without_job(CI_TEXT, "distribution", "demo").replace("lint, distribution, ", "lint, "),
         "ci.yml has no distribution job",
     ),
-    "the stack-integration job deleted": (
-        _without_job(CI_TEXT, "stack-integration", "ci-ok").replace(
-            "admitted-git, stack-integration]", "admitted-git]"
-        ),
-        "ci.yml has no stack-integration job",
-    ),
     "the demo job deleted": (
-        _without_job(CI_TEXT, "demo", "stack-integration").replace(
-            "distribution, demo, ", "distribution, "
-        ),
+        _without_job(CI_TEXT, "demo", "unit").replace("distribution, demo, ", "distribution, "),
         "ci.yml has no demo job",
     ),
     "the audits dropped": (
@@ -469,18 +487,6 @@ DROPS = {
     "demo scenario check dropped": (
         CI_TEXT.replace("run: make demo-check", "run: true"),
         "ci.yml job demo runs no `make demo-check`",
-    ),
-    "a stack that runs only lint": (
-        CI_TEXT.replace("run: make ${{ matrix.part }}", "run: make lint-check"),
-        "ci.yml stack-integration must run `make ${{ matrix.part }}` and no other make",
-    ),
-    "a stack checked on the merge ref": (
-        CI_TEXT.replace("          ref: ${{ github.event.pull_request.head.sha }}\n", ""),
-        "ci.yml stack-integration must check out",
-    ),
-    "a stack never run": (
-        CI_TEXT.replace("if: needs.plan.outputs.integration == 'needed'", "if: false"),
-        "ci.yml job stack-integration must not run under if: False",
     ),
     "the push trigger dropped": (
         CI_TEXT.replace('  push:\n    branches: ["main"]\n', ""),
@@ -531,34 +537,24 @@ DROPS = {
     ),
     "a tier whose pytest a make variable replaces": (
         CI_TEXT.replace("run: make test-serial", "run: make test-serial PYTEST=true"),
-        "ci.yml job goldens runs `make test-serial PYTEST=true SHARD=${{ matrix.shard }}`; a make step's words are",
-    ),
-    "a stack part make only prints": (
-        CI_TEXT.replace(
-            "          - test-chrome SHARD=2/4\n", "          - -n test-chrome SHARD=2/4\n"
-        ),
-        "ci.yml stack-integration part `-n test-chrome SHARD=2/4`: a part's words are -k,",
-    ),
-    "a stack part whose failure is swallowed": (
-        CI_TEXT.replace("          - lint-check\n", "          - lint-check || true\n"),
-        "ci.yml stack-integration part `lint-check || true`: a part's words are -k,",
+        "ci.yml job serial runs `make test-serial PYTEST=true`; a make step's words are",
     ),
     "the verdict replaced": (
-        CI_TEXT.replace("run: bash devtools/ci_verdict.sh", "run: echo ok"),
-        "ci.yml ci-ok must run `bash devtools/ci_verdict.sh` and no other command",
+        CI_TEXT.replace("run: python3 -m devtools.ci_gate verdict", "run: echo ok"),
+        "ci.yml ci-ok must run `python3 -m devtools.ci_gate verdict` and no other command",
     ),
     "the verdict's failure swallowed": (
         CI_TEXT.replace(
-            "run: bash devtools/ci_verdict.sh", "run: bash devtools/ci_verdict.sh || true"
+            "run: python3 -m devtools.ci_gate verdict",
+            "run: python3 -m devtools.ci_gate verdict || true",
         ),
-        "ci.yml ci-ok must run `bash devtools/ci_verdict.sh` and no other command",
+        "ci.yml ci-ok must run `python3 -m devtools.ci_gate verdict` and no other command",
     ),
     "the verdict given one job's result": (
         CI_TEXT.replace(
             "RESULTS: ${{ toJSON(needs) }}", """RESULTS: '{"plan": {"result": "success"}}'"""
         ),
-        "ci.yml ci-ok must run `bash devtools/ci_verdict.sh` and no other command, with "
-        "RESULTS: ${{ toJSON(needs) }}",
+        "ci.yml ci-ok must run `python3 -m devtools.ci_gate verdict` and no other command",
     ),
 }
 
@@ -615,7 +611,12 @@ def test_every_checkout_drops_its_credentials(tmp_path: Path) -> None:
 
 
 LINUX_UV_SHA256 = "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
-INSTALL_UV_STEP = f"      - name: Install uv\n        run: bash devtools/install_uv.sh 0.11.26 {LINUX_UV_SHA256}\n"
+INSTALL_UV_STEP = (
+    "    - name: Install uv\n"
+    "      if: inputs.include-uv == 'true'\n"
+    "      shell: bash\n"
+    f"      run: bash devtools/install_uv.sh 0.11.26 {LINUX_UV_SHA256}\n"
+)
 
 
 @pytest.mark.parametrize(
@@ -624,14 +625,13 @@ INSTALL_UV_STEP = f"      - name: Install uv\n        run: bash devtools/install
         pytest.param(INSTALL_UV_STEP + "\n", "", "0.11.26", id="dropped"),
         pytest.param(
             INSTALL_UV_STEP + "\n",
-            INSTALL_UV_STEP + "\n      - name: Between\n        run: true\n\n",
+            INSTALL_UV_STEP + "\n    - name: Between\n      shell: bash\n      run: true\n\n",
             "0.11.26",
             id="not-just-before",
         ),
-        # setup-uv moved on to a release the step before it does not install.
         pytest.param(
-            '          version: "0.11.26"\n',
-            '          version: "0.11.27"\n',
+            '        version: "0.11.26"\n',
+            '        version: "0.11.27"\n',
             "0.11.27",
             id="another-version",
         ),
@@ -643,14 +643,19 @@ def test_every_setup_uv_follows_the_install_of_its_own_uv(
     """Without it setup-uv fetches its manifest once, with a fixed 5 s limit, and can fail."""
 
     wanted = f"bash devtools/install_uv.sh {version} {LINUX_UV_SHA256}"
+    edited = SETUP_ENV_TEXT.replace(old, new, 1)
+    assert edited != SETUP_ENV_TEXT
 
-    assert _errors(tmp_path, old, new) == (
-        f"ci.yml job lint must run `{wanted}` just before setup-uv"
+    assert "\n".join(verify(_repository(tmp_path, setup_env=edited))) == (
+        f"action setup-env must run `{wanted}` just before setup-uv"
     )
 
 
 INSTALL_NODE_STEP = (
-    "      - name: Install Node\n        run: bash devtools/install_node.sh 24.18.0\n"
+    "    - name: Install Node\n"
+    "      if: inputs.include-node == 'true'\n"
+    "      shell: bash\n"
+    "      run: bash devtools/install_node.sh 24.18.0\n"
 )
 
 
@@ -660,14 +665,13 @@ INSTALL_NODE_STEP = (
         pytest.param(INSTALL_NODE_STEP + "\n", "", "24.18.0", id="dropped"),
         pytest.param(
             INSTALL_NODE_STEP + "\n",
-            INSTALL_NODE_STEP + "\n      - name: Between\n        run: true\n\n",
+            INSTALL_NODE_STEP + "\n    - name: Between\n      shell: bash\n      run: true\n\n",
             "24.18.0",
             id="not-just-before",
         ),
-        # setup-node moved on to a release the step before it does not install.
         pytest.param(
-            '          node-version: "24.18.0"\n',
-            '          node-version: "24.19.0"\n',
+            '        node-version: "24.18.0"\n',
+            '        node-version: "24.19.0"\n',
             "24.19.0",
             id="another-version",
         ),
@@ -679,9 +683,11 @@ def test_every_setup_node_follows_the_install_of_its_own_node(
     """Without it setup-node downloads and copies Node itself, and either can stall."""
 
     wanted = f"bash devtools/install_node.sh {version}"
+    edited = SETUP_ENV_TEXT.replace(old, new, 1)
+    assert edited != SETUP_ENV_TEXT
 
-    assert _errors(tmp_path, old, new) == (
-        f"ci.yml job lint must run `{wanted}` just before setup-node"
+    assert "\n".join(verify(_repository(tmp_path, setup_env=edited))) == (
+        f"action setup-env must run `{wanted}` just before setup-node"
     )
 
 
@@ -689,15 +695,17 @@ def test_every_setup_node_follows_the_install_of_its_own_node(
     ("old", "new", "wanted", "action"),
     [
         pytest.param(
-            INSTALL_UV_STEP + "\n      - name: Set up uv\n        uses: astral-sh/setup-uv@",
-            "      - name: Set up uv\n        uses: Astral-SH/Setup-UV@",
+            INSTALL_UV_STEP
+            + "\n    - name: Set up uv\n      if: inputs.include-uv == 'true'\n      uses: astral-sh/setup-uv@",
+            "    - name: Set up uv\n      if: inputs.include-uv == 'true'\n      uses: Astral-SH/Setup-UV@",
             f"bash devtools/install_uv.sh 0.11.26 {LINUX_UV_SHA256}",
             "setup-uv",
             id="setup-uv",
         ),
         pytest.param(
-            INSTALL_NODE_STEP + "\n      - name: Set up Node\n        uses: actions/setup-node@",
-            "      - name: Set up Node\n        uses: Actions/Setup-Node@",
+            INSTALL_NODE_STEP
+            + "\n    - name: Set up Node\n      if: inputs.include-node == 'true'\n      uses: actions/setup-node@",
+            "    - name: Set up Node\n      if: inputs.include-node == 'true'\n      uses: Actions/Setup-Node@",
             "bash devtools/install_node.sh 24.18.0",
             "setup-node",
             id="setup-node",
@@ -709,8 +717,11 @@ def test_a_setup_action_named_in_another_case_still_follows_its_install(
 ) -> None:
     """GitHub runs ``Actions/Setup-Node@`` as ``actions/setup-node@``, so the rule does too."""
 
-    assert _errors(tmp_path, old, new) == (
-        f"ci.yml job lint must run `{wanted}` just before {action}"
+    edited = SETUP_ENV_TEXT.replace(old, new, 1)
+    assert edited != SETUP_ENV_TEXT
+
+    assert "\n".join(verify(_repository(tmp_path, setup_env=edited))) == (
+        f"action setup-env must run `{wanted}` just before {action}"
     )
 
 
