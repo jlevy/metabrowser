@@ -3,10 +3,11 @@ type: is
 id: is-01maj273jnf8svjxnp1crj8wk4
 title: Cut over entrypoint.py, remove legacy cli/main.py, and update internal CLI callers
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies:
   - type: blocks
@@ -16,6 +17,9 @@ dependencies:
   - type: blocks
     target: is-01maj27b5w021pkej6wrncthvz
 parent_id: is-01maj265fr11jf8f7c1qjezkaw
+hold: null
+hold_until: null
 created_at: 2026-12-23T18:22:03.348Z
-updated_at: 2026-12-23T18:22:11.131Z
+updated_at: 2026-12-23T21:46:35.288Z
+started_at: 2026-12-23T21:46:35.285Z
 ---
