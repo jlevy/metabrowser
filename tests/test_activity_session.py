@@ -68,12 +68,36 @@ def test_pure_activity_model_fragments_day_sections_kpis_and_notices(
         "yesterday": {"id": "2026-12-19", "label": "Yesterday", "collapsible": False},
         "older": {"id": "2026-12-09", "label": "Dec 9, 2026", "collapsible": False},
     }
-    assert step["updateCountsText"] == "3 commits, 2 comments"
-    assert step["clumpedRow"]["memberCount"] == 3
+    assert step["forcePushBadge"] == "History rewrite"
+    assert step["updateCountsText"] == "3 pushes, 2 comments"
+    assert step["updateCountsSingular"] == "1 push, 1 comment"
+    assert step["clumpedRow"] == {
+        "kind": "push",
+        "badge": "Push",
+        "pill": "3 pushes",
+        "detailText": "main",
+        "expandable": True,
+        "memberCount": 3,
+    }
+    assert step["activeBranchNames"] == ["main", "feat/activity", "release/1,2"]
+    assert step["overviewClumpedKinds"] == [
+        {"id": "update:pull-request/52@2026-12-20T15:00:00Z", "kind": "pull", "icon": "pull"},
+        {"id": "update:issue/9@2026-12-20T14:00:00Z", "kind": "issue", "icon": "issue"},
+        {
+            "id": "update:ref/refs/heads/main@2026-12-20T13:00:00Z",
+            "kind": "commit",
+            "icon": "gitCommitHorizontal",
+        },
+    ]
+    assert step["enrichedGitActorLabels"] == {
+        "withName": "Alice Octocat (@OctoAlice)",
+        "loginOnly": "@OctoAlice",
+    }
     assert step["unsafeRowHref"] == "#"
 
     gh = step["ghSummary"]
     assert gh["status"] == "ready"
+    assert gh["commitsTotal"] == 14
     assert gh["nonMergeWindow"] == 11
     assert gh["churnRequested30d"] is True
     assert gh["churnState30d"] == "ready"
@@ -90,8 +114,17 @@ def test_pure_activity_model_fragments_day_sections_kpis_and_notices(
 
     assert step["offlineSignedOut"]["releaseSource"] == "tags"
     assert step["offlineSignedOut"]["fallbackTag"] == "v1.0.0"
+    assert step["offlineSignedOut"]["fallbackPublishedAt"] == "2026-12-01T00:00:00Z"
+    assert step["offlineSignedOut"]["fallbackPublishedEpoch"] == 1796083200
+    assert step["offlineSignedOut"]["fallbackCommitHref"] == (
+        "/commit/3333333333333333333333333333333333333333"
+    )
     assert step["offlineSignedOut"]["showNotice"] is False
     assert "sign in with gh" in step["offlineSignedOut"]["coverageSummary"]
+    assert step["localNonGithub"] == {
+        "coverageSummary": "Local Git only",
+        "showNotice": False,
+    }
     assert step["rateLimitedNotice"]["show"] is True
     assert step["rateLimitedNotice"]["actionLabel"] == "Retry"
 
@@ -119,9 +152,16 @@ def test_shared_projections_preferred_view_header_release_and_counterpart(
     upd = step["updatesProjection"]
     assert upd["afterInitialPoll"]["rowCount"] == 3
     assert upd["afterInitialPoll"]["seededEventTitle"] == "Merge pull request #52: Add Activity tab"
-    assert upd["afterInitialPoll"]["seededUpdateTitle"] == "3 commits on main"
+    assert upd["afterInitialPoll"]["seededUpdateTitle"] == "Pushes to main"
     assert upd["afterStaleRestart"] == {"generation": "upd-gen-2", "rowCount": 3}
     assert upd["afterPage2"] == {"rowCount": 4, "nextAfter": None}
+    assert upd["bareRefreshSupersededLoadMore"] == {
+        "issuedFreshPage1WhileLoadMoreInFlight": True,
+        "genAfterBareRefresh": "upd-gen-superseded-p1",
+        "rowsAfterBareRefresh": 3,
+        "genAfterLateLoadMoreResolved": "upd-gen-superseded-p1",
+        "rowsAfterLateLoadMoreResolved": 3,
+    }
 
     gh = step["ghActivityProjection"]
     assert gh["state"] == "current"
@@ -130,6 +170,7 @@ def test_shared_projections_preferred_view_header_release_and_counterpart(
     assert gh["seededReleaseTitle"] == "Version 2.0"
     assert gh["autoPostIssued"] is True
     assert gh["customQueryIssued"] is True
+    assert gh["legacyBranchesParamNeverSent"] is True
 
     assert step["counterpart"] == {
         "defaultHref": "https://github.com/octo/demo",
@@ -153,6 +194,8 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
     assert step["releaseNotes"] == {
         "inertKpressRendered": True,
         "plainExcerptFallback": "Plain fallback notes for RC1.",
+        "refreshedOnRev2": True,
+        "fetchesForV2": 2,
     }
     assert step["pin"] == {"holdDelta": 1, "postedRef": "main"}
     assert step["clumpedDisclosure"]["revealedMembers"] == [
@@ -165,7 +208,14 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
     assert step["refresh"] == {
         "returnedTrue": True,
         "avatarImgPreserved": True,
-        "refreshedUpdatesAfterGhRev": True,
+        "updatesCallsDeltaDuringRefresh": 1,
+    }
+    assert step["branchQueryLifecycle"] == {
+        "coldBranchlessGhActivityCalls": 0,
+        "firstGhActivityUrl": (
+            "GET /api/plugin/github/activity?window=30d&branch=main&branch=feat%2Factivity"
+        ),
+        "clearedBranchesQuery": "GET /api/plugin/github/activity?window=30d",
     }
     assert step["actorHandoff"]["actorFilteredRequest"] is True
     assert "OctoAlice" in (step["actorHandoff"]["actorChipText"] or "")
@@ -183,6 +233,9 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
         "githubCalls": 0,
         "branchRefCalls": 0,
         "tagFallbackTag": "v0.9.0",
+        "tagFallbackHasAgeLabel": True,
+        "tagFallbackCommitHref": "/commit/3333333333333333333333333333333333333333",
+        "coverageSummary": "Local Git only",
         "noticeCount": 0,
     }
 
@@ -198,7 +251,7 @@ def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(
     assert overview["recentHeadingHasTally"] is False
     assert overview["recentTitles"] == [
         "Merge pull request #52: Add Activity tab",
-        "3 commits on main",
+        "Pushes to main",
         "Published release v2.0.0",
     ]
     assert overview["zeroExtraUpdatesFetchOnSwitch"] is True

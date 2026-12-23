@@ -77,13 +77,47 @@ $ node tests/dom/activity-session.js
           "collapsible": false
         }
       },
-      "updateCountsText": "3 commits, 2 comments",
+      "forcePushBadge": "History rewrite",
+      "updateCountsText": "3 pushes, 2 comments",
+      "updateCountsSingular": "1 push, 1 comment",
       "clumpedRow": {
+        "kind": "push",
+        "badge": "Push",
+        "pill": "3 pushes",
+        "detailText": "main",
+        "expandable": true,
         "memberCount": 3
+      },
+      "activeBranchNames": [
+        "main",
+        "feat/activity",
+        "release/1,2"
+      ],
+      "overviewClumpedKinds": [
+        {
+          "id": "update:pull-request/52@2026-12-20T15:00:00Z",
+          "kind": "pull",
+          "icon": "pull"
+        },
+        {
+          "id": "update:issue/9@2026-12-20T14:00:00Z",
+          "kind": "issue",
+          "icon": "issue"
+        },
+        {
+          "id": "update:ref/refs/heads/main@2026-12-20T13:00:00Z",
+          "kind": "commit",
+          "icon": "gitCommitHorizontal"
+        }
+      ],
+      "enrichedGitActorLabels": {
+        "withName": "Alice Octocat (@OctoAlice)",
+        "loginOnly": "@OctoAlice"
       },
       "unsafeRowHref": "#",
       "ghSummary": {
         "status": "ready",
+        "commitsTotal": 14,
         "nonMergeWindow": 11,
         "churnRequested30d": true,
         "churnState30d": "ready",
@@ -115,8 +149,15 @@ $ node tests/dom/activity-session.js
       "offlineSignedOut": {
         "releaseSource": "tags",
         "fallbackTag": "v1.0.0",
+        "fallbackPublishedAt": "2026-12-01T00:00:00Z",
+        "fallbackPublishedEpoch": 1796083200,
+        "fallbackCommitHref": "/commit/3333333333333333333333333333333333333333",
         "showNotice": false,
         "coverageSummary": "Local Git only — sign in with gh for PR and GitHub activity"
+      },
+      "localNonGithub": {
+        "coverageSummary": "Local Git only",
+        "showNotice": false
       },
       "rateLimitedNotice": {
         "show": true,
@@ -151,7 +192,7 @@ $ node tests/dom/activity-session.js
         "afterInitialPoll": {
           "rowCount": 3,
           "seededEventTitle": "Merge pull request #52: Add Activity tab",
-          "seededUpdateTitle": "3 commits on main"
+          "seededUpdateTitle": "Pushes to main"
         },
         "afterStaleRestart": {
           "generation": "upd-gen-2",
@@ -160,6 +201,13 @@ $ node tests/dom/activity-session.js
         "afterPage2": {
           "rowCount": 4,
           "nextAfter": null
+        },
+        "bareRefreshSupersededLoadMore": {
+          "issuedFreshPage1WhileLoadMoreInFlight": true,
+          "genAfterBareRefresh": "upd-gen-superseded-p1",
+          "rowsAfterBareRefresh": 3,
+          "genAfterLateLoadMoreResolved": "upd-gen-superseded-p1",
+          "rowsAfterLateLoadMoreResolved": 3
         }
       },
       "ghActivityProjection": {
@@ -168,7 +216,8 @@ $ node tests/dom/activity-session.js
         "revision": "gh-act-rev-7d",
         "seededReleaseTitle": "Version 2.0",
         "autoPostIssued": true,
-        "customQueryIssued": true
+        "customQueryIssued": true,
+        "legacyBranchesParamNeverSent": true
       },
       "counterpart": {
         "defaultHref": "https://github.com/octo/demo",
@@ -189,7 +238,9 @@ $ node tests/dom/activity-session.js
       ],
       "releaseNotes": {
         "inertKpressRendered": true,
-        "plainExcerptFallback": "Plain fallback notes for RC1."
+        "plainExcerptFallback": "Plain fallback notes for RC1.",
+        "refreshedOnRev2": true,
+        "fetchesForV2": 2
       },
       "pin": {
         "holdDelta": 1,
@@ -213,7 +264,12 @@ $ node tests/dom/activity-session.js
       "refresh": {
         "returnedTrue": true,
         "avatarImgPreserved": true,
-        "refreshedUpdatesAfterGhRev": true
+        "updatesCallsDeltaDuringRefresh": 1
+      },
+      "branchQueryLifecycle": {
+        "coldBranchlessGhActivityCalls": 0,
+        "firstGhActivityUrl": "GET /api/plugin/github/activity?window=30d&branch=main&branch=feat%2Factivity",
+        "clearedBranchesQuery": "GET /api/plugin/github/activity?window=30d"
       },
       "actorHandoff": {
         "actorChipText": "Contributor: Alice Octocat (@OctoAlice) ×",
@@ -245,6 +301,9 @@ $ node tests/dom/activity-session.js
         "githubCalls": 0,
         "branchRefCalls": 0,
         "tagFallbackTag": "v0.9.0",
+        "tagFallbackHasAgeLabel": true,
+        "tagFallbackCommitHref": "/commit/3333333333333333333333333333333333333333",
+        "coverageSummary": "Local Git only",
         "noticeCount": 0
       }
     },
@@ -255,7 +314,7 @@ $ node tests/dom/activity-session.js
         "recentHeadingHasTally": false,
         "recentTitles": [
           "Merge pull request #52: Add Activity tab",
-          "3 commits on main",
+          "Pushes to main",
           "Published release v2.0.0"
         ],
         "updatesGetsBeforeActivity": 1,

@@ -1056,13 +1056,38 @@ export function describeRepoPulse(
     if (!rowType || !id || !title) {
       continue;
     }
+    const subjectObj =
+      rec.subject && typeof rec.subject === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.subject)
+        : null;
+    const subjectType = typeof subjectObj?.type === "string" ? subjectObj.type : "";
     let primaryKind = "commit";
     if (rowType === "event" && typeof rec.kind === "string" && rec.kind) {
       primaryKind = rec.kind;
-    } else if (rowType === "update" && rec.counts && typeof rec.counts === "object") {
-      const firstKey = Object.keys(/** @type {Record<string, unknown>} */ (rec.counts))[0];
-      if (firstKey) {
-        primaryKind = firstKey;
+    } else if (rowType === "update") {
+      const countsObj =
+        rec.counts && typeof rec.counts === "object"
+          ? /** @type {Record<string, unknown>} */ (rec.counts)
+          : {};
+      if (typeof countsObj.pushes === "number" || typeof countsObj.commits === "number") {
+        primaryKind = typeof countsObj.pushes === "number" ? "push" : "commit";
+      } else if (typeof countsObj.comments === "number") {
+        primaryKind = subjectType === "issue" ? "issue-comment" : "comment";
+      } else if (typeof countsObj.reviews === "number") {
+        primaryKind = "approved";
+      } else if (subjectType === "pull-request") {
+        primaryKind = "comment";
+      } else if (subjectType === "issue") {
+        primaryKind = "issue-comment";
+      } else if (subjectType === "release") {
+        primaryKind = "release";
+      } else if (subjectType === "commit") {
+        primaryKind = "commit";
+      } else {
+        const firstKey = Object.keys(countsObj)[0];
+        if (firstKey) {
+          primaryKind = firstKey;
+        }
       }
     }
     /** @type {RecentActivityRow["kind"]} */

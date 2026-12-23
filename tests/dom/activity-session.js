@@ -630,7 +630,7 @@ function sampleGhActivity(overrides = {}) {
     fresh_for_s: 300,
     revision: "gh-act-rev-1",
     refreshing: false,
-    last_refresh: { outcome: "ok" },
+    last_refresh: { outcome: "succeeded" },
     covers_since: {
       activity: "2026-11-20T00:00:00Z",
       events: "2026-12-01T00:00:00Z",
@@ -704,7 +704,7 @@ function sampleRepoMetadata(overrides = {}) {
     source: "https://github.com/octo/demo",
     revision: "meta-rev-1",
     refreshing: false,
-    last_refresh: { outcome: "ok" },
+    last_refresh: { outcome: "succeeded" },
     repository: {
       type: "repository",
       id: "root",
@@ -783,24 +783,24 @@ function sampleUpdatesPage1(overrides = {}) {
       },
       {
         type: "update",
-        id: "upd-commits-main",
+        id: "ref/refs/heads/main@2026-12-20T13:00:00Z",
         href: `/commit/${COMMIT_1}`,
-        title: "3 commits on main",
+        title: "Pushes to main",
         updated_at: "2026-12-20T15:00:00Z",
         since: "2026-12-20T13:00:00Z",
         until: "2026-12-20T15:00:00Z",
         open: false,
-        subject: { type: "branch", id: "main" },
+        subject: { type: "ref", id: "refs/heads/main" },
         actor: {
           name: "Alice Octocat",
           login: "OctoAlice",
           avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
         },
-        counts: { commit: 3 },
+        counts: { pushes: 3 },
         members: [
-          { type: "event", id: `commit/${COMMIT_1}` },
-          { type: "event", id: `commit/${COMMIT_2}` },
-          { type: "event", id: `commit/${COMMIT_3}` },
+          { type: "commit", id: COMMIT_1 },
+          { type: "commit", id: COMMIT_2 },
+          { type: "commit", id: COMMIT_3 },
         ],
         members_truncated: false,
         changes: { files: 6, additions: 140, deletions: 25 },
@@ -995,7 +995,8 @@ async function main() {
     };
 
     const forcePushKind = activityModel.describeActivityKind("force-push");
-    const updateCountsText = activityModel.formatUpdateCounts({ commit: 3, comment: 2 });
+    const updateCountsText = activityModel.formatUpdateCounts({ pushes: 3, comments: 2 });
+    const updateCountsSingular = activityModel.formatUpdateCounts({ pushes: 1, comments: 1 });
     const clumpedRow = activityModel.describeFeedRow(sampleUpdatesPage1().rows[1]);
     const unsafeRow = activityModel.describeFeedRow({
       type: "event",
@@ -1005,6 +1006,115 @@ async function main() {
       updated_at: "2026-12-20T10:00:00Z",
       kind: "commit",
     });
+
+    // A5: active branch normalization keeps valid comma-containing names and drops invalid ones.
+    const activeBranchNames = activityModel.extractActiveBranchNames({
+      active_branches: [
+        { name: "main" },
+        { name: "feat/activity" },
+        { name: "release/1,2" },
+        { name: "bad\nbranch" },
+        { name: "x".repeat(257) },
+        { name: "main" },
+      ],
+    });
+
+    // A2: Overview Recent Activity classifies clumped UpdateRow records using plural `counts` + `subject.type`.
+    const overviewClumpedPulse = pulsePanel.describeRepoPulse(samplePulse(), null, null, {
+      isGithub: true,
+      updatesSnapshot: {
+        rows: [
+          {
+            type: "update",
+            id: "pull-request/52@2026-12-20T15:00:00Z",
+            href: "/pull/52",
+            title: "4 comments on #52",
+            updated_at: "2026-12-20T15:30:00Z",
+            since: "2026-12-20T15:00:00Z",
+            until: "2026-12-20T15:30:00Z",
+            open: false,
+            subject: { type: "pull-request", id: "52" },
+            counts: { comments: 4 },
+            members: [],
+          },
+          {
+            type: "update",
+            id: "issue/9@2026-12-20T14:00:00Z",
+            href: "https://github.com/octo/demo/issues/9",
+            title: "2 comments on issue #9",
+            updated_at: "2026-12-20T14:30:00Z",
+            since: "2026-12-20T14:00:00Z",
+            until: "2026-12-20T14:30:00Z",
+            open: false,
+            subject: { type: "issue", id: "9" },
+            counts: { comments: 2 },
+            members: [],
+          },
+          sampleUpdatesPage1().rows[1],
+        ],
+      },
+    });
+    const overviewClumpedKinds = overviewClumpedPulse.recentActivity.rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      icon: r.icon,
+    }));
+
+    // A10: bookmarked `#activity&actor=git:<hash>` preserves contributor label after gh enrichment.
+    const enrichedGitActorWithName = activityModel.describeActivityView(
+      samplePulse(),
+      sampleUpdatesPage1({
+        rows: [
+          {
+            ...sampleUpdatesPage1().rows[0],
+            actor: {
+              contributor_id: "gh:OctoAlice",
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+            },
+          },
+        ],
+      }),
+      sampleGhActivity(),
+      sampleRepoMetadata(),
+      null,
+      {
+        window: "30d",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: "git:aaaaaaaaaaaa",
+        activeBucket: null,
+      },
+      { isGithub: true },
+    );
+    const enrichedGitActorLoginOnly = activityModel.describeActivityView(
+      samplePulse(),
+      sampleUpdatesPage1({
+        rows: [
+          {
+            ...sampleUpdatesPage1().rows[0],
+            actor: {
+              contributor_id: "gh:OctoAlice",
+              login: "OctoAlice",
+              name: "",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+            },
+          },
+        ],
+      }),
+      sampleGhActivity(),
+      sampleRepoMetadata(),
+      null,
+      {
+        window: "30d",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: "git:aaaaaaaaaaaa",
+        activeBucket: null,
+      },
+      { isGithub: true },
+    );
 
     const ghDesc = activityModel.describeActivityView(
       samplePulse(),
@@ -1076,13 +1186,45 @@ async function main() {
           {
             name: "v1.0.0",
             ref: "refs/tags/v1.0.0",
-            oid: COMMIT_3,
-            committed_at: "2026-12-01T00:00:00Z",
+            commit: COMMIT_3,
+            committed_at: 1796083200.0,
+            default: false,
+            checked_out: false,
+            current: false,
           },
         ],
       },
       { window: "30d", scope: "default", kindGroup: "all", actorFilter: null, activeBucket: null },
       { isGithub: true, formatInteger: mb.formatInteger },
+    );
+
+    // A8: non-GitHub local repo omits any `gh` sign-in prompt.
+    const localNonGithubDesc = activityModel.describeActivityView(
+      samplePulse(),
+      sampleUpdatesPage1({
+        sources: [
+          { id: "commits", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+          { id: "refs", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+        ],
+      }),
+      null,
+      null,
+      {
+        branches: [],
+        tags: [
+          {
+            name: "v1.0.0",
+            ref: "refs/tags/v1.0.0",
+            commit: COMMIT_3,
+            committed_at: 1796083200.0,
+            default: false,
+            checked_out: false,
+            current: false,
+          },
+        ],
+      },
+      { window: "30d", scope: "default", kindGroup: "all", actorFilter: null, activeBucket: null },
+      { isGithub: false, formatInteger: mb.formatInteger },
     );
 
     const rateLimitedDesc = activityModel.describeActivityView(
@@ -1105,18 +1247,27 @@ async function main() {
       parsedFragments,
       formattedFragments,
       daySections,
-      forcePushLabel: forcePushKind.label,
+      forcePushBadge: forcePushKind.badge,
       updateCountsText,
+      updateCountsSingular,
       clumpedRow: {
-        isClumped: clumpedRow.isClumped,
+        kind: clumpedRow.kind,
+        badge: clumpedRow.badge,
+        pill: clumpedRow.pill,
+        detailText: clumpedRow.detailText,
+        expandable: clumpedRow.expandable,
         memberCount: clumpedRow.memberCount,
-        countsText: clumpedRow.countsText,
-        changes: clumpedRow.changes,
+      },
+      activeBranchNames,
+      overviewClumpedKinds,
+      enrichedGitActorLabels: {
+        withName: enrichedGitActorWithName.actorLabel,
+        loginOnly: enrichedGitActorLoginOnly.actorLabel,
       },
       unsafeRowHref: unsafeRow.href,
       ghSummary: {
         status: ghDesc.status,
-        commitsWindow: ghDesc.summary.commits.window,
+        commitsTotal: ghDesc.summary.commits.total,
         nonMergeWindow: ghDesc.summary.commits.nonMerge,
         churnRequested30d: ghDesc.summary.churn.requested,
         churnState30d: ghDesc.summary.churn.state,
@@ -1139,8 +1290,15 @@ async function main() {
       offlineSignedOut: {
         releaseSource: offlineTagsDesc.releases.source,
         fallbackTag: offlineTagsDesc.releases.items[0]?.tagName ?? null,
+        fallbackPublishedAt: offlineTagsDesc.releases.items[0]?.publishedAt ?? null,
+        fallbackPublishedEpoch: offlineTagsDesc.releases.items[0]?.publishedEpoch ?? null,
+        fallbackCommitHref: offlineTagsDesc.releases.items[0]?.commitHref ?? null,
         showNotice: offlineTagsDesc.githubNotice.show,
         coverageSummary: offlineTagsDesc.feed.coverageSummary,
+      },
+      localNonGithub: {
+        coverageSummary: localNonGithubDesc.feed.coverageSummary,
+        showNotice: localNonGithubDesc.githubNotice.show,
       },
       rateLimitedNotice: rateLimitedDesc.githubNotice,
     });
@@ -1304,7 +1462,9 @@ async function main() {
     const afterInitialPoll = {
       rowCount: updH.get()?.rows?.length ?? 0,
       seededEventTitle: projStore.get({ type: "event", id: "ev-pull-52" })?.title ?? null,
-      seededUpdateTitle: projStore.get({ type: "update", id: "upd-commits-main" })?.title ?? null,
+      seededUpdateTitle:
+        projStore.get({ type: "update", id: "ref/refs/heads/main@2026-12-20T13:00:00Z" })?.title ??
+        null,
     };
     // First `more: true` hits 409 updates_stale -> cleanly restarts from page 1 (`upd-gen-2`).
     await updH.refresh({ more: true });
@@ -1320,10 +1480,60 @@ async function main() {
     };
     updH.release();
 
-    // `"github-activity"` projection: cold absent -> auto POST -> poll -> custom window GET + seeded release.
+    // A6: Bare `updates.refresh()` must supersede an in-flight `Load more` (`refresh({ after })`)
+    // instead of coalescing onto it.
+    let resolveDelayedLoadMore = null;
+    let supPage1Count = 0;
+    const supStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-sup", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(supStore, {
+      fetch: async (url) => {
+        const u = String(url);
+        if (u.includes("after=cursor-p2")) {
+          await new Promise((resolve) => {
+            resolveDelayedLoadMore = resolve;
+          });
+          return makeResponse(200, sampleUpdatesPage2({ generation: "upd-gen-stale-p2" }));
+        }
+        supPage1Count += 1;
+        return makeResponse(
+          200,
+          sampleUpdatesPage1({
+            generation: supPage1Count === 1 ? "upd-gen-initial" : "upd-gen-superseded-p1",
+          }),
+        );
+      },
+    });
+    const supH = supStore.projection({
+      name: "updates",
+      params: { window: "30d", scope: "default" },
+    });
+    await turn();
+    await turn();
+    const loadMoreFlight = supH.refresh({ after: "cursor-p2" });
+    await turn();
+    const bareRefreshFlight = supH.refresh();
+    await bareRefreshFlight;
+    const genAfterBareRefresh = supH.get()?.generation ?? null;
+    const rowsAfterBareRefresh = supH.get()?.rows?.length ?? 0;
+    resolveDelayedLoadMore?.();
+    await loadMoreFlight.catch(() => {});
+    await turn();
+    const bareRefreshSupersededLoadMore = {
+      issuedFreshPage1WhileLoadMoreInFlight: supPage1Count === 2,
+      genAfterBareRefresh,
+      rowsAfterBareRefresh,
+      genAfterLateLoadMoreResolved: supH.get()?.generation ?? null,
+      rowsAfterLateLoadMoreResolved: supH.get()?.rows?.length ?? 0,
+    };
+    supH.release();
+
+    // A5: `"github-activity"` projection: repeatable `?branch=` (including comma-containing names),
+    // cold absent -> auto POST -> poll -> custom window GET + seeded release.
     const ghH = projStore.projection({
       name: "github-activity",
-      params: { window: "7d", branches: "main,feat/activity" },
+      params: { window: "7d", branch: ["main", "feat/activity", "release/1,2"] },
     });
     await new Promise((r) => setTimeout(r, 40));
     await turn();
@@ -1336,8 +1546,11 @@ async function main() {
         r.startsWith("POST /api/plugin/github/activity-refresh"),
       ),
       customQueryIssued: updatesRequests.some((r) =>
-        r.includes("/api/plugin/github/activity?window=7d&branches=main%2Cfeat%2Factivity"),
+        r.includes(
+          "/api/plugin/github/activity?window=7d&branch=main&branch=feat%2Factivity&branch=release%2F1%2C2",
+        ),
       ),
+      legacyBranchesParamNeverSent: !updatesRequests.some((r) => r.includes("branches=")),
     };
     ghH.release();
 
@@ -1391,6 +1604,7 @@ async function main() {
         afterInitialPoll,
         afterStaleRestart,
         afterPage2,
+        bareRefreshSupersededLoadMore,
       },
       ghActivityProjection: ghActResult,
       counterpart: {
@@ -1422,13 +1636,23 @@ async function main() {
     const pinBodies = [];
     let ghRevision = "gh-act-rev-1";
     let ghActivityCalls = 0;
+    let releaseNotesFetchesForV2 = 0;
+    let delayNextPulseRefresh = false;
+    let nextPulseEmptyBranches = false;
 
     const mockFetch = async (url, init = {}) => {
       const u = String(url);
       const method = init.method ?? "GET";
       apiRequests.push(`${method} ${u}`);
       if (u.startsWith("/api/git/pulse")) {
-        return makeResponse(200, samplePulse());
+        if (delayNextPulseRefresh) {
+          delayNextPulseRefresh = false;
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        return makeResponse(
+          200,
+          nextPulseEmptyBranches ? samplePulse({ active_branches: [] }) : samplePulse(),
+        );
       }
       if (u.startsWith("/api/updates/item")) {
         return makeResponse(200, {
@@ -1497,12 +1721,16 @@ async function main() {
         if (u.includes("id=RE_v2_rc1")) {
           return makeResponse(422, { code: "render_failed", error: "Could not render." });
         }
+        releaseNotesFetchesForV2 += 1;
         return makeResponse(200, {
           release_id: "RE_v2",
           tag_name: "v2.0.0",
-          revision: "meta-rev-1",
+          revision: ghRevision,
           truncated: false,
-          html: "<p><strong>Release 2.0</strong> is ready.</p>",
+          html:
+            ghRevision === "gh-act-rev-2"
+              ? "<p><strong>Release 2.0 (rev 2)</strong> refreshed.</p>"
+              : "<p><strong>Release 2.0</strong> is ready.</p>",
           assets: null,
         });
       }
@@ -1569,6 +1797,14 @@ async function main() {
           "/builtin_plugins/folder/activity.css",
         ),
       );
+    // A9 + A5: cold mount waits for git-pulse active_branches -> 0 branchless fetches, first GET uses repeatable ?branch=.
+    const initialGhActivityGets = apiRequests.filter((r) =>
+      r.startsWith("GET /api/plugin/github/activity"),
+    );
+    const coldBranchlessGhActivityCalls = initialGhActivityGets.filter(
+      (r) => !r.includes("branch="),
+    ).length;
+    const firstGhActivityUrl = initialGhActivityGets[0] ?? null;
     const toolbarHasRefreshBtn = viewContainer
       .querySelectorAll(".folder-activity-toolbar button")
       .some((b) => b.textContent.trim().toLowerCase() === "refresh");
@@ -1635,17 +1871,40 @@ async function main() {
     await new Promise((r) => setTimeout(r, 20));
     await turn();
 
-    // Shell refresh (`1`) returns `true`, preserves avatar `<img>` identity, and updates `"updates"`.
+    // A4 + A9: Shell refresh (`1`) returns `true`, preserves avatar `<img>` identity, refreshes
+    // `"updates"` exactly ONCE even when gh-activity settles before pulse, and reloads expanded
+    // release notes cleanly on revision advance without re-entrant `notesSig` clobbering.
     const avatarBeforeRefresh = viewContainer.querySelector(".mb-object-item img");
     const updatesCallsBeforeRefresh = apiRequests.filter((r) =>
       r.startsWith("GET /api/updates?"),
     ).length;
+    delayNextPulseRefresh = true;
     const refreshReturnedTrue = await handle.refresh();
+    await new Promise((r) => setTimeout(r, 20));
     await turn();
     const avatarAfterRefresh = viewContainer.querySelector(".mb-object-item img");
     const updatesCallsAfterRefresh = apiRequests.filter((r) =>
       r.startsWith("GET /api/updates?"),
     ).length;
+    const releaseNotesRefreshedOnRev2 =
+      viewContainer
+        .querySelectorAll(".folder-activity-release-notes")[0]
+        ?.textContent.includes("rev 2") ?? false;
+
+    // A5: When active_branches becomes empty on refresh, tracked branches reset and omit `?branch=`.
+    const ghGetsBeforeEmptyBranches = apiRequests.filter((r) =>
+      r.startsWith("GET /api/plugin/github/activity"),
+    ).length;
+    nextPulseEmptyBranches = true;
+    await handle.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    nextPulseEmptyBranches = false;
+    const ghGetsAfterEmptyBranches = apiRequests
+      .filter((r) => r.startsWith("GET /api/plugin/github/activity"))
+      .slice(ghGetsBeforeEmptyBranches);
+    const clearedBranchesQuery =
+      ghGetsAfterEmptyBranches[ghGetsAfterEmptyBranches.length - 1] ?? null;
 
     // Live fragment handoff (`#activity&actor=gh%3AOctoAlice`) filters feed & shows clearable actor chip.
     sandbox.dispatchEvent(
@@ -1696,8 +1955,11 @@ async function main() {
             {
               name: "v0.9.0",
               ref: "refs/tags/v0.9.0",
-              oid: COMMIT_3,
-              committed_at: "2026-12-01T00:00:00Z",
+              commit: COMMIT_3,
+              committed_at: 1796083200.0,
+              default: false,
+              checked_out: false,
+              current: false,
             },
           ],
         });
@@ -1718,6 +1980,7 @@ async function main() {
       localMb,
       {
         fetch: localFetch,
+        canPin: false,
         nowMs: NOW_MS,
         useUtcDaySections: true,
       },
@@ -1730,6 +1993,15 @@ async function main() {
       branchRefCalls: localRequests.filter((u) => u.includes("kind=branch")).length,
       tagFallbackTag:
         localContainer.querySelector(".folder-activity-tag-chip")?.textContent.trim() ?? null,
+      tagFallbackHasAgeLabel: localContainer
+        .querySelectorAll(".folder-activity-release-lead span")
+        .some((el) => /\bage-\w+/.test(el.className) && Boolean(el.textContent.trim())),
+      tagFallbackCommitHref:
+        localContainer
+          .querySelector(".folder-activity-release-actions a.folder-activity-action-link")
+          ?.getAttribute("href") ?? null,
+      coverageSummary:
+        localContainer.querySelector(".folder-activity-coverage")?.textContent.trim() ?? null,
       noticeCount: localContainer.querySelectorAll(".notice").length,
     };
     localHandle.dispose();
@@ -1745,6 +2017,8 @@ async function main() {
       releaseNotes: {
         inertKpressRendered: Boolean(releaseNotesArticle0),
         plainExcerptFallback: releaseNotesText1,
+        refreshedOnRev2: releaseNotesRefreshedOnRev2,
+        fetchesForV2: releaseNotesFetchesForV2,
       },
       pin: {
         holdDelta: pinHoldDelta,
@@ -1766,7 +2040,12 @@ async function main() {
         returnedTrue: refreshReturnedTrue,
         avatarImgPreserved:
           Boolean(avatarBeforeRefresh) && avatarBeforeRefresh === avatarAfterRefresh,
-        refreshedUpdatesAfterGhRev: updatesCallsAfterRefresh > updatesCallsBeforeRefresh,
+        updatesCallsDeltaDuringRefresh: updatesCallsAfterRefresh - updatesCallsBeforeRefresh,
+      },
+      branchQueryLifecycle: {
+        coldBranchlessGhActivityCalls,
+        firstGhActivityUrl,
+        clearedBranchesQuery,
       },
       actorHandoff: {
         actorChipText,

@@ -526,8 +526,14 @@ try {
   await d.evaluate(`document.querySelector(".repo-pulse-sparkline").click()`);
   await reach("interact", `Boolean(${MEASURE_ACTIVITY})`);
 
+  async function resetToBlank() {
+    await within("nav", budgets.nav, () => navigate("about:blank"));
+    await d.waitFor(`location.href === "about:blank"`, 2000);
+    await d.frames(2);
+  }
+
   // ── 2. Cold direct `/view/#activity` URL load ──
-  await within("nav", budgets.nav, () => navigate("about:blank"));
+  await resetToBlank();
   await within("nav", budgets.nav, () => navigate(`${githubBase}/view/#activity`));
   await reach(
     "github_direct_hash_ready",
@@ -539,6 +545,7 @@ try {
   report.directHash = { ok: true };
 
   // ── 3. GitHub repo subfolder (`/view/src/`): NO Activity tab & 0 activity requests ──
+  await resetToBlank();
   const subStartIdx = recordedUrls.length;
   await within("nav", budgets.nav, () => navigate(`${githubBase}/view/src/`));
   await reach(
@@ -554,7 +561,7 @@ try {
     const tabs = [...shown.pane.querySelectorAll(":scope > .tab-bar > .tab-btn")].map((b) => b.dataset.tab);
     return { tabs };
   })()`);
-  const subUrls = recordedUrls.slice(subStartIdx);
+  const subUrls = recordedUrls.slice(subStartIdx).filter((u) => u.startsWith(githubBase));
   const subActivityReqs = subUrls.filter(
     (u) =>
       u.includes("activity-view") ||
@@ -574,6 +581,7 @@ try {
   report.subfolder = { tabs: subCheck.tabs, activityRequests: subActivityReqs.length };
 
   // ── 4. Local-only Git repo: Activity renders offline with tag fallback and 0 GitHub calls ──
+  await resetToBlank();
   const localStartIdx = recordedUrls.length;
   await within("nav", budgets.nav, () => navigate(`${localGitBase}/view/#activity`));
   await reach(
@@ -584,7 +592,7 @@ try {
     })()`,
   );
   const localMeasured = await d.evaluate(MEASURE_ACTIVITY);
-  const localUrls = recordedUrls.slice(localStartIdx);
+  const localUrls = recordedUrls.slice(localStartIdx).filter((u) => u.startsWith(localGitBase));
   const localGhReqs = localUrls.filter((u) => u.includes("/api/plugin/github/"));
   assert.equal(
     localGhReqs.length,
@@ -608,6 +616,7 @@ try {
   };
 
   // ── 5. Plain folder: NO Activity tab & 0 activity requests ──
+  await resetToBlank();
   const plainStartIdx = recordedUrls.length;
   await within("nav", budgets.nav, () => navigate(`${plainFolderBase}/view/`));
   await reach(
@@ -623,7 +632,7 @@ try {
     const tabs = [...shown.pane.querySelectorAll(":scope > .tab-bar > .tab-btn")].map((b) => b.dataset.tab);
     return { tabs };
   })()`);
-  const plainUrls = recordedUrls.slice(plainStartIdx);
+  const plainUrls = recordedUrls.slice(plainStartIdx).filter((u) => u.startsWith(plainFolderBase));
   const plainActivityReqs = plainUrls.filter(
     (u) =>
       u.includes("activity-view") ||

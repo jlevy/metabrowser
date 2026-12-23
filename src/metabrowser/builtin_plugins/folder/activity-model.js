@@ -21,6 +21,8 @@ export const ACTIVITY_CHURN_WINDOWS = new Set(["24h", "7d", "30d", "90d"]);
 export const ACTIVITY_FEED_PAGE_LIMIT = 50;
 // Matches `REPO_ACTIVITY_BRANCHES_MAX` in `src/metabrowser/settings.py`.
 export const ACTIVITY_MAX_BRANCHES_QUERY = 20;
+// Matches `_MAX_BRANCH_LEN` in `src/metabrowser/builtin_plugins/github/activity.py`.
+export const ACTIVITY_MAX_BRANCH_NAME_CHARS = 256;
 
 export const WEEKDAY_LABELS = Object.freeze(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
 
@@ -389,6 +391,29 @@ export function parseUtcEpochSeconds(raw) {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
+/**
+ * Parse a `SourceRef` `committed_at` timestamp, which `/api/source/refs` emits as numeric UTC
+ * epoch seconds (`float | None`) and older fixtures may supply as an ISO-8601 string.
+ *
+ * @param {unknown} raw
+ * @returns {{iso: string | null, epoch: number | null}}
+ */
+function parseRefTimestamp(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const epoch = Math.floor(raw);
+    const date = new Date(epoch * 1000);
+    if (!Number.isFinite(date.getTime())) {
+      return { iso: null, epoch: null };
+    }
+    return { iso: date.toISOString().replace(/\.\d{3}Z$/, "Z"), epoch };
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const trimmed = raw.trim();
+    return { iso: trimmed, epoch: parseUtcEpochSeconds(trimmed) };
+  }
+  return { iso: null, epoch: null };
+}
+
 /** @param {number} epochSeconds @returns {string} */
 export function formatUtcDay(epochSeconds) {
   const date = new Date(epochSeconds * 1000);
@@ -668,6 +693,14 @@ export function describeFeedRow(object, options = {}) {
       kind = "push";
     } else if (typeof countsObj.comments === "number") {
       kind = subject?.type === "issue" ? "issue-comment" : "comment";
+    } else if (typeof countsObj.reviews === "number") {
+      kind = "approved";
+    } else if (subject?.type === "pull-request") {
+      kind = "comment";
+    } else if (subject?.type === "issue") {
+      kind = "issue-comment";
+    } else if (subject?.type === "release") {
+      kind = "release";
     } else {
       kind = "commit";
     }
@@ -754,7 +787,9 @@ export function describeFeedRow(object, options = {}) {
 }
 
 /**
- * Normalize branch names from `git-pulse` `active_branches` for `GET /api/plugin/github/activity?branches=...`.
+ * Normalize branch names from `git-pulse` `active_branches` for repeatable
+ * `GET /api/plugin/github/activity?branch=...` query parameters. Preserves valid comma-containing
+ * Git branch names (such as `release/1,2`) while dropping control characters and oversized names.
  *
  * @param {unknown} pulseSnapshot
  * @returns {readonly string[]}
@@ -774,12 +809,22 @@ export function extractActiveBranchNames(pulseSnapshot) {
       continue;
     }
     const name = /** @type {Record<string, unknown>} */ (item).name;
-    if (typeof name === "string" && name.trim() && !seen.has(name.trim())) {
-      seen.add(name.trim());
-      out.push(name.trim());
-      if (out.length >= ACTIVITY_MAX_BRANCHES_QUERY) {
-        break;
-      }
+    if (typeof name !== "string") {
+      continue;
+    }
+    const clean = name.trim();
+    if (
+      !clean ||
+      clean.length > ACTIVITY_MAX_BRANCH_NAME_CHARS ||
+      /\p{Cc}/u.test(clean) ||
+      seen.has(clean)
+    ) {
+      continue;
+    }
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= ACTIVITY_MAX_BRANCHES_QUERY) {
+      break;
     }
   }
   return Object.freeze(out);
@@ -1017,6 +1062,8 @@ export function describeActivityView(
   let resolvedActorName = options.actorNameHint ?? null;
   const rawFeedRows = Array.isArray(updates?.rows) ? updates.rows : [];
   if (uiState.actorFilter && !resolvedActorName) {
+    /** @type {string | null} */
+    let fallbackActorLabel = null;
     for (const raw of rawFeedRows) {
       if (!raw || typeof raw !== "object") {
         continue;
@@ -1027,16 +1074,26 @@ export function describeActivityView(
       }
       const actorRec = /** @type {Record<string, unknown>} */ (actor);
       const cid = typeof actorRec.contributor_id === "string" ? actorRec.contributor_id : "";
-      const login = typeof actorRec.login === "string" ? actorRec.login : "";
+      const login = typeof actorRec.login === "string" ? actorRec.login.trim() : "";
+      const name = typeof actorRec.name === "string" ? actorRec.name.trim() : "";
+      const formatted = name ? (login ? `${name} (@${login})` : name) : login ? `@${login}` : null;
+      if (!fallbackActorLabel && formatted) {
+        fallbackActorLabel = formatted;
+      }
       if (
         cid.toLowerCase() === uiState.actorFilter.toLowerCase() ||
         (login && login.toLowerCase() === uiState.actorFilter.replace(/^gh:/i, "").toLowerCase())
       ) {
-        if (typeof actorRec.name === "string" && actorRec.name.trim()) {
-          resolvedActorName = login ? `${actorRec.name.trim()} (@${login})` : actorRec.name.trim();
+        if (formatted) {
+          resolvedActorName = formatted;
           break;
         }
       }
+    }
+    // Preserve contributor display name or @login for bookmarked `#activity&actor=git:<hash>`
+    // deep links once Layer 2 attribution enriches feed rows from `git:<hash>` to `gh:<login>`.
+    if (!resolvedActorName && fallbackActorLabel && uiState.actorFilter.startsWith("git:")) {
+      resolvedActorName = fallbackActorLabel;
     }
   }
   const actorLabel = formatActorChipLabel(uiState.actorFilter, resolvedActorName);
@@ -1497,7 +1554,7 @@ export function describeActivityView(
   });
 
   // ── Band 2: Collapsible Releases & Active Branches ─────────────────────
-  /** @type {Map<string, {ref: string, oid: string | null, committedAt: string | null, pulls: readonly ActivityBranchPullChip[]}>} */
+  /** @type {Map<string, {ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null, pulls: readonly ActivityBranchPullChip[]}>} */
   const branchRefMap = new Map();
   if (Array.isArray(refsSnapshot?.branches)) {
     for (const raw of refsSnapshot.branches) {
@@ -1515,10 +1572,18 @@ export function describeActivityView(
       if (!refName || !shortName) {
         continue;
       }
+      const refCommit =
+        typeof rec.commit === "string" && rec.commit.trim()
+          ? rec.commit.trim()
+          : typeof rec.oid === "string" && rec.oid.trim()
+            ? rec.oid.trim()
+            : null;
+      const refTs = parseRefTimestamp(rec.committed_at);
       const entry = {
         ref: refName,
-        oid: typeof rec.oid === "string" ? rec.oid : null,
-        committedAt: typeof rec.committed_at === "string" ? rec.committed_at : null,
+        oid: refCommit,
+        committedAt: refTs.iso,
+        committedEpoch: refTs.epoch,
         pulls: parseBranchPullChips(rec.pulls),
       };
       // Prefer local refs/heads/<name> over remote tracking refs when both share short_name.
@@ -1528,9 +1593,9 @@ export function describeActivityView(
     }
   }
 
-  /** @type {Map<string, {ref: string, oid: string | null, committedAt: string | null}>} */
+  /** @type {Map<string, {ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null}>} */
   const tagRefMap = new Map();
-  /** @type {Array<{name: string, ref: string, oid: string | null, committedAt: string | null}>} */
+  /** @type {Array<{name: string, ref: string, oid: string | null, committedAt: string | null, committedEpoch: number | null}>} */
   const orderedTagRefs = [];
   if (Array.isArray(refsSnapshot?.tags)) {
     for (const raw of refsSnapshot.tags) {
@@ -1548,11 +1613,19 @@ export function describeActivityView(
       if (!refName || !shortName || tagRefMap.has(shortName)) {
         continue;
       }
+      const tagCommit =
+        typeof rec.commit === "string" && rec.commit.trim()
+          ? rec.commit.trim()
+          : typeof rec.oid === "string" && rec.oid.trim()
+            ? rec.oid.trim()
+            : null;
+      const tagTs = parseRefTimestamp(rec.committed_at);
       const entry = {
         name: shortName,
         ref: refName,
-        oid: typeof rec.oid === "string" ? rec.oid : null,
-        committedAt: typeof rec.committed_at === "string" ? rec.committed_at : null,
+        oid: tagCommit,
+        committedAt: tagTs.iso,
+        committedEpoch: tagTs.epoch,
       };
       tagRefMap.set(shortName, entry);
       orderedTagRefs.push(entry);
@@ -1659,7 +1732,7 @@ export function describeActivityView(
           tagName: tag.name,
           title: tag.name,
           publishedAt: tag.committedAt,
-          publishedEpoch: parseUtcEpochSeconds(tag.committedAt),
+          publishedEpoch: tag.committedEpoch,
           isPrerelease: false,
           isLatest: i === 0,
           hasNotes: false,
@@ -1796,7 +1869,7 @@ export function describeActivityView(
   /** @type {string | null} */
   let coverageSummary = null;
   if (!isGithub) {
-    coverageSummary = "Local Git only — sign in with gh for PR and GitHub activity";
+    coverageSummary = "Local Git only";
   } else if (ghSignedOut) {
     coverageSummary = "Local Git only — sign in with gh for PR and GitHub activity";
   } else {

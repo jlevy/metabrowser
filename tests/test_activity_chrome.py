@@ -73,7 +73,7 @@ _PHASE_BUDGETS_S: dict[str, float] = {
 _NODE_START_EXIT_S = 10.0
 _MEASUREMENT_BUDGET_S = (
     _PHASE_BUDGETS_S["chrome"]
-    + _PHASE_BUDGETS_S["nav"] * 6
+    + _PHASE_BUDGETS_S["nav"] * 9
     + _PHASE_BUDGETS_S["github_overview_ready"]
     + _PHASE_BUDGETS_S["github_activity_ready"]
     + _PHASE_BUDGETS_S["github_direct_hash_ready"]

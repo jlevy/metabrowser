@@ -4258,7 +4258,7 @@ declare global {
   ) => MetabrowserCollectionSource;
   interface MetabrowserProjectionRef {
     readonly name: string;
-    readonly params?: Record<string, string> | null;
+    readonly params?: Record<string, string | readonly string[]> | null;
   }
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;

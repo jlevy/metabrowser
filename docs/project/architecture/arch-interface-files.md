@@ -523,7 +523,7 @@ none of its scripts, styles, or activity routes.
   inert release notes via `github/release-markdown` and plain-text excerpt fallback,
   falling back to local Git tags from `/api/source/refs?kind=tag` when offline) and
   **Active Branches** (enriched with linked pull-request chips from
-  `github/activity?branches=`, plus `POST /api/source/pin` switching under
+  `github/activity?branch=`, plus `POST /api/source/pin` switching under
   `MetabrowserSourcePinGuard` when pinning is supported).
   Band 3 mounts the unified day-grouped news feed directly on `mb.objects.mountList`
   (`windowed: false`, single scroll owner `#preview-pane`), with pre-kind filter chips

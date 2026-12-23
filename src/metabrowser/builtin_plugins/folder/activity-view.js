@@ -498,7 +498,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             activeWindow = value;
             activeBucket = null;
             acquirePulse();
-            acquireGhActivity();
+            if (ghActivityHandle) {
+              acquireGhActivity();
+            } else {
+              syncBranchesForGhActivity();
+            }
             acquireUpdates();
             repaint();
           } else if (key === "activity-scope" && (value === "default" || value === "all")) {
@@ -664,13 +668,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   /** @type {() => void} */
   let unsubGhActivity = () => {};
   let ghActivityKey = "";
-  /** @type {string} */
-  let trackedBranchesParam = "";
+  /** @type {readonly string[]} */
+  let trackedBranches = Object.freeze([]);
+  let trackedBranchesSig = "";
   /** @type {string | null} */
   let lastSeenGhRevision = null;
   /** @type {string | null} */
   let lastRefreshedUpdatesForGhRev = null;
   let sawGhRefreshing = false;
+  let inManualRefresh = false;
 
   /** @type {MetabrowserProjectionHandle | null} */
   const metaHandle = isGithub ? mb.objects.projection({ name: "repo-metadata" }) : null;
@@ -1054,10 +1060,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (!isGithub) {
       return;
     }
-    /** @type {Record<string, string>} */
+    /** @type {Record<string, string | readonly string[]>} */
     const params = { window: activeWindow };
-    if (trackedBranchesParam) {
-      params.branches = trackedBranchesParam;
+    if (trackedBranches.length > 0) {
+      params.branch = trackedBranches;
     }
     const nextKey = JSON.stringify(params);
     if (ghActivityHandle && nextKey === ghActivityKey) {
@@ -1077,10 +1083,35 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (!isGithub || disposed) {
       return;
     }
-    const branchNames = extractActiveBranchNames(pulseHandle?.get() ?? null);
-    const nextBranches = branchNames.join(",");
-    if (nextBranches && nextBranches !== trackedBranchesParam) {
-      trackedBranchesParam = nextBranches;
+    const pulseSnap = pulseHandle?.get() ?? null;
+    const pulseFresh = pulseHandle?.freshness() ?? "absent";
+    if (!pulseSnap) {
+      // Wait for initial `git-pulse` settlement so cold mount does not fire a redundant
+      // branchless `github-activity` fetch before `active_branches` resolves; fall back to
+      // branchless if `git-pulse` fails.
+      if (pulseFresh === "error" || pulseHandle?.error()) {
+        acquireGhActivity();
+      }
+      return;
+    }
+    const pulseRec =
+      typeof pulseSnap === "object" ? /** @type {Record<string, unknown>} */ (pulseSnap) : null;
+    if (pulseRec?.is_repo === false) {
+      return;
+    }
+    const progress =
+      pulseRec?.progress && typeof pulseRec.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseRec.progress)
+        : null;
+    const progressState = typeof progress?.state === "string" ? progress.state : "";
+    const nextBranches = extractActiveBranchNames(pulseRec);
+    if (progressState === "indexing" && nextBranches.length === 0) {
+      return;
+    }
+    const nextSig = JSON.stringify(nextBranches);
+    if (nextSig !== trackedBranchesSig || !ghActivityHandle) {
+      trackedBranches = nextBranches;
+      trackedBranchesSig = nextSig;
       acquireGhActivity();
     }
   }
@@ -1109,6 +1140,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     }
     const prevRev = lastSeenGhRevision;
     lastSeenGhRevision = rev;
+    if (inManualRefresh) {
+      sawGhRefreshing = false;
+      return;
+    }
     const updatesSnap = updatesHandle?.get();
     const updatesHasPendingGh = Boolean(
       updatesSnap &&
@@ -1132,7 +1167,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   /**
    * Fetch `/api/source/refs?kind=tag` only for offline/local-Git tag fallback (never loads
-   * `/api/source/refs?kind=branch`; GitHub branch PR chips come from `github-activity?branches=`).
+   * `/api/source/refs?kind=branch`; GitHub branch PR chips come from `github-activity?branch=`).
    */
   async function loadTagRefs() {
     if (disposed || pinChangedEventSeen) {
@@ -1226,15 +1261,18 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
    *
    * @param {import("./activity-model.js").ActivityReleaseItem} rel
    * @param {string} revisionKey
+   * @param {{repaintOnStart?: boolean}} [opts]
    */
-  async function loadReleaseNotes(rel, revisionKey) {
+  async function loadReleaseNotes(rel, revisionKey, opts = {}) {
     const cacheKey = `${rel.id}\0${revisionKey}`;
     const existing = releaseNotesCache.get(cacheKey);
     if (existing && (existing.status === "loading" || existing.status === "ready")) {
       return;
     }
     releaseNotesCache.set(cacheKey, { status: "loading" });
-    repaint();
+    if (opts.repaintOnStart !== false) {
+      repaint();
+    }
     try {
       const res = await fetchImpl(
         `/api/plugin/github/release-markdown?id=${encodeURIComponent(rel.id)}`,
@@ -1244,15 +1282,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           cache: "no-store",
         },
       );
+      if (disposed || revisionKey !== currentReleaseRevisionKey) {
+        return;
+      }
       if (!res.ok) {
         releaseNotesCache.set(cacheKey, { status: rel.notesExcerpt ? "plain" : "error" });
-        if (!disposed) {
-          repaint();
-        }
+        repaint();
         return;
       }
       const body = await res.json();
-      if (disposed) {
+      if (disposed || revisionKey !== currentReleaseRevisionKey) {
         return;
       }
       const html = typeof body?.html === "string" ? body.html : "";
@@ -1273,7 +1312,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           // Fall back to plain text below when inert-html cannot load.
         }
       }
-      if (disposed) {
+      if (disposed || revisionKey !== currentReleaseRevisionKey) {
         return;
       }
       const hasInert = Boolean(
@@ -1297,9 +1336,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         });
       }
     } catch {
-      if (!disposed) {
-        releaseNotesCache.set(cacheKey, { status: rel.notesExcerpt ? "plain" : "error" });
+      if (disposed || revisionKey !== currentReleaseRevisionKey) {
+        return;
       }
+      releaseNotesCache.set(cacheKey, { status: rel.notesExcerpt ? "plain" : "error" });
     }
     if (!disposed) {
       repaint();
@@ -1990,7 +2030,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
    * @param {string} revisionKey
    */
   function paintReleases(releases, revisionKey) {
-    currentReleaseRevisionKey = revisionKey;
+    if (revisionKey !== currentReleaseRevisionKey) {
+      const suffix = `\0${revisionKey}`;
+      for (const key of [...releaseNotesCache.keys()]) {
+        if (!key.endsWith(suffix)) {
+          releaseNotesCache.delete(key);
+        }
+      }
+      currentReleaseRevisionKey = revisionKey;
+    }
     if (releases.items.length === 0) {
       releasesSection.hidden = true;
       for (const entry of releaseDomCache.values()) {
@@ -2196,12 +2244,14 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
       // Render expanded release notes body
       const cacheKey = `${rel.id}\0${currentReleaseRevisionKey}`;
-      const noteState = isNotesOpen ? (releaseNotesCache.get(cacheKey) ?? null) : null;
+      let noteState = isNotesOpen ? (releaseNotesCache.get(cacheKey) ?? null) : null;
       if (isNotesOpen && !noteState) {
-        void loadReleaseNotes(rel, currentReleaseRevisionKey);
+        void loadReleaseNotes(rel, currentReleaseRevisionKey, { repaintOnStart: false });
+        noteState = releaseNotesCache.get(cacheKey) ?? null;
       }
       const notesSig = JSON.stringify([
         isNotesOpen,
+        isNotesOpen ? currentReleaseRevisionKey : "",
         noteState?.status ?? null,
         noteState?.truncated ?? false,
         noteState?.html ? noteState.html.length : 0,
@@ -2521,7 +2571,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     // On GitHub repos that settle without GitHub releases (offline/signed-out/no releases),
     // fall back lazily to `/api/source/refs?kind=tag`.
     if (isGithub && !tagRefsLoaded && !pinStale && desc.releases.source === "none") {
-      const ghFresh = ghActivityHandle?.freshness() ?? "current";
+      const ghFresh = ghActivityHandle ? ghActivityHandle.freshness() : "pending";
       const metaFresh = metaHandle?.freshness() ?? "current";
       const ghSettled = ghFresh !== "absent" && ghFresh !== "pending" && !desc.freshness.refreshing;
       const metaSettled = metaFresh !== "absent" && metaFresh !== "pending";
@@ -2592,11 +2642,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       typeof ghSnap === "object" &&
       typeof (/** @type {Record<string, unknown>} */ (ghSnap).revision) === "string"
         ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (ghSnap).revision)
-        : metaSnap &&
-            typeof metaSnap === "object" &&
-            typeof (/** @type {Record<string, unknown>} */ (metaSnap).revision) === "string"
-          ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (metaSnap).revision)
-          : "initial";
+        : ghActivityHandle && ghActivityHandle.freshness() === "pending"
+          ? currentReleaseRevisionKey
+          : metaSnap &&
+              typeof metaSnap === "object" &&
+              typeof (/** @type {Record<string, unknown>} */ (metaSnap).revision) === "string"
+            ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (metaSnap).revision)
+            : "initial";
 
     paintBand1Summary(desc);
     paintReleases(desc.releases, ghRevKey);
@@ -2679,7 +2731,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   acquirePulse();
   syncBranchesForGhActivity();
-  acquireGhActivity();
   acquireUpdates();
   if (!isGithub) {
     void loadTagRefs();
@@ -2756,24 +2807,32 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       if (disposed) {
         return false;
       }
-      /** @type {Promise<unknown>[]} */
-      const jobs = [];
-      if (pulseHandle) {
-        jobs.push(pulseHandle.refresh().catch(() => undefined));
-      }
-      if (ghActivityHandle) {
-        jobs.push(ghActivityHandle.refresh({ retry: true }).catch(() => undefined));
-      }
-      if (metaHandle) {
-        jobs.push(metaHandle.refresh().catch(() => undefined));
-      }
-      if (!isGithub || tagRefsLoaded) {
-        jobs.push(loadTagRefs().catch(() => undefined));
-      }
-      await Promise.all(jobs);
-      // Refresh updates after GitHub activity settles so freshly fetched items appear immediately.
-      if (!disposed && updatesHandle) {
-        await updatesHandle.refresh().catch(() => undefined);
+      inManualRefresh = true;
+      try {
+        /** @type {Promise<unknown>[]} */
+        const jobs = [];
+        if (pulseHandle) {
+          jobs.push(pulseHandle.refresh().catch(() => undefined));
+        }
+        if (ghActivityHandle) {
+          jobs.push(ghActivityHandle.refresh({ retry: true }).catch(() => undefined));
+        }
+        if (metaHandle) {
+          jobs.push(metaHandle.refresh().catch(() => undefined));
+        }
+        if (!isGithub || tagRefsLoaded) {
+          jobs.push(loadTagRefs().catch(() => undefined));
+        }
+        await Promise.all(jobs);
+        // Refresh updates once after GitHub activity settles so freshly fetched items appear immediately.
+        if (!disposed && updatesHandle) {
+          if (lastSeenGhRevision) {
+            lastRefreshedUpdatesForGhRev = lastSeenGhRevision;
+          }
+          await updatesHandle.refresh().catch(() => undefined);
+        }
+      } finally {
+        inManualRefresh = false;
       }
       if (!disposed) {
         repaint();

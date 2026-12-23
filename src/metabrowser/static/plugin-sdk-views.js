@@ -4476,7 +4476,7 @@
    * Deterministic canonical key for `{name, params?, parent?}`. Refuses pagination cursor
    * `after` in `params`.
    *
-   * @param {{name: string, params?: Record<string, string> | null, parent?: {type: string, id: string} | null}} ref
+   * @param {{name: string, params?: Record<string, string | readonly string[]> | null, parent?: {type: string, id: string} | null}} ref
    * @returns {string}
    */
   function canonicalParameterizedKey(ref) {
@@ -4498,7 +4498,13 @@
         );
       }
       const value = params[key];
-      if (value !== undefined) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item !== undefined) {
+            parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+          }
+        }
+      } else if (value !== undefined) {
         parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
       }
     }
@@ -5425,10 +5431,10 @@
         } else if (
           forceRefresh &&
           proj.inFlightIsRefresh &&
-          optionsKey !== null &&
           optionsKey !== proj.inFlightOptionsKey
         ) {
-          // Supersede an in-flight refresh when explicit targeted refresh options differ.
+          // Supersede an in-flight refresh whenever options differ, including a bare page-1
+          // `refresh()` (`optionsKey === null`) superseding an in-flight `refresh({ after })`.
           proj.epoch += 1;
         } else {
           return proj.inFlight;
@@ -7647,6 +7653,8 @@
 
     const UPDATES_CORE_SOURCE_IDS = new Set(["commits", "refs"]);
     const ACTIVITY_BRANCHES_CAP = 20;
+    // Matches `_MAX_BRANCH_LEN` in `src/metabrowser/builtin_plugins/github/activity.py`.
+    const ACTIVITY_BRANCH_NAME_MAX_CHARS = 256;
 
     /** @param {unknown} snapshot @returns {boolean} */
     function hasCorePendingUpdateSource(snapshot) {
@@ -7946,29 +7954,35 @@
       const branchesList = [];
       /** @type {Set<string>} */
       const seenBranches = new Set();
-      const rawBranches = params.branches;
+      const rawBranches = params.branch;
       const branchCandidates = Array.isArray(rawBranches)
         ? rawBranches
         : typeof rawBranches === "string"
-          ? rawBranches.split(",")
+          ? [rawBranches]
           : [];
       for (const candidate of branchCandidates) {
         if (typeof candidate !== "string") {
           continue;
         }
         const clean = candidate.trim();
-        if (clean && !seenBranches.has(clean)) {
-          seenBranches.add(clean);
-          branchesList.push(clean);
-          if (branchesList.length >= ACTIVITY_BRANCHES_CAP) {
-            break;
-          }
+        if (
+          !clean ||
+          clean.length > ACTIVITY_BRANCH_NAME_MAX_CHARS ||
+          /\p{Cc}/u.test(clean) ||
+          seenBranches.has(clean)
+        ) {
+          continue;
+        }
+        seenBranches.add(clean);
+        branchesList.push(clean);
+        if (branchesList.length >= ACTIVITY_BRANCHES_CAP) {
+          break;
         }
       }
 
       const getQuery = new URLSearchParams({ window: windowParam });
-      if (branchesList.length > 0) {
-        getQuery.set("branches", branchesList.join(","));
+      for (const branchName of branchesList) {
+        getQuery.append("branch", branchName);
       }
       if (nowParam) {
         getQuery.set("now", nowParam);
