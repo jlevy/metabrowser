@@ -158,7 +158,7 @@ hyphenated flags:
 - **Settings (flag-on-a-flag):** `--settings --set NAME VALUE` and
   `--settings --reset NAME`.
 - **Diff (namespace-prefixed flags):** `--diff SPEC` with `--diff-patch PATH` and
-  `--diff-check`, prefixed solely because all 48 options share one flat namespace.
+  `--diff-check`, prefixed solely because all 67 parameters share one flat namespace.
 
 #### C. Overloaded, Contradictory, and Unintuitive Option Names
 
@@ -459,7 +459,7 @@ Viewing & Serving:
 Inspecting Data:
   show [options] <selection>   Show route, kind, views, and model for one selection
   api [options] <route>        Issue one /api/ route in-process without a listening port
-  walk [options] <target>      Walk a local directory inventory (text, JSON, YAML, stream)
+  walk [options] <target>      Walk a local directory inventory (text, JSON, YAML)
   diff [options] <spec>        Compute a change set, patch hunks, or apply check
 
 State & Extensions:
@@ -718,13 +718,14 @@ src/metabrowser/cli/
 
 All 15 `[[command]]` entries (12 `app_runs = true`, 3 `app_runs = false`) across 10
 Swift files in `apps/macos/metab-contract.toml` update cleanly in the same PR/release,
-alongside `devtools/check_app_contract.py` (`probe_commands` / `accepts`, which will
-probe subcommands using `--help` rather than appending root-only `--version`) and
+alongside `devtools/check_app_contract.py` (`probe_commands` / `accepts` probing
+subcommands via `--help` rather than appending root-only `--version`, plus
+`_probe_problems` validating `MetabRequirement.requiredFlags` + `--version`) and
 `apps/macos/Sources/ShellCore/Setup/MetabVersion.swift` (`MetabRequirement`):
 
 | Contract ID | Old `argv` | New `argv` |
 | --- | --- | --- |
-| `version-probe` | `["--exit-on-eof", "--present", "--recent", "--version"]` | `["serve", "--exit-on-eof", "--help"]` (distinguishes post-redesign builds from pre-redesign `.devN` builds of the same minor version; `RuntimeDiscovery` then runs `version`) |
+| `version-probe` | `["--exit-on-eof", "--present", "--recent", "--version"]` | `["--color", "never", "--version"]` (distinguishes post-redesign builds from pre-redesign `.devN` builds of the same minor version in one subprocess: pre-redesign `metab` exits `2` naming `--color`, while post-redesign `metab` prints its version and exits `0`; matches `_probe_problems` via `MetabRequirement.requiredFlags`) |
 | `version` | `["--version"]` | `["--version"]` |
 | `unknown-option` (`app_runs = false`) | `["--no-such-option-for-the-app-contract", "--version"]` | `["serve", "--no-such-option-for-the-app-contract"]` (exits `2`, naming the option) |
 | `serve` | `["{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]` | `["serve", "{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]` |
@@ -777,8 +778,8 @@ temporary dual-CLI shims.
 - [ ] Update `apps/macos/metab-contract.toml`, the 10 Swift callers in
   `apps/macos/Sources/ShellCore/` (including `Setup/MetabVersion.swift`),
   `apps/macos/Tests/ShellCoreTests/`, `apps/macos/Resources/Info.plist`
-  (`MetabrowserMinimumMetab`), `devtools/check_app_contract.py` (`probe_commands` /
-  `accepts`), and `tests/golden/app-contract.txt` in lockstep.
+  (`MetabrowserMinimumMetab`), `devtools/check_app_contract.py` (`probe_commands`,
+  `accepts`, and `_probe_problems`), and `tests/golden/app-contract.txt` in lockstep.
 - [ ] Update `devtools/check_parity.py`, `devtools/check_distribution.py`, and
   `src/metabrowser/static/app.js` (the inventory-cap hint).
 - [ ] Update `tests/test_cli*.py` and regenerate/verify all CLI golden transcripts under
