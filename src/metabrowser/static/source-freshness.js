@@ -224,7 +224,7 @@
         offer: null,
         error,
         follow: null,
-        details: { at: status.last_outcome?.at ?? null },
+        details: { at: null },
       };
     }
     const age = relativeAge(status.last_fetch_at, page.nowMs);
@@ -329,9 +329,7 @@
       return hidden;
     }
     const details =
-      tone === "warning" || error !== null
-        ? { at: tone === "warning" ? (outcome?.at ?? null) : null }
-        : null;
+      tone === "warning" || error !== null ? { at: failed ? (outcome?.at ?? null) : null } : null;
     return { visible: true, tone, label, detail, offer, error, follow: null, details };
   }
 
@@ -1251,6 +1249,9 @@
     element.dataset.tone = model.tone;
     if (!model.visible) {
       details?.close();
+      if (details !== undefined) {
+        details.toggle.hidden = true;
+      }
       element.replaceChildren(live);
       return;
     }
@@ -1326,6 +1327,8 @@
   function detailsNote(text) {
     const note = document.createElement("p");
     note.className = "event-log-details-note";
+    note.setAttribute("role", "status");
+    note.setAttribute("aria-live", "polite");
     note.textContent = text;
     return note;
   }
@@ -1347,7 +1350,7 @@
     const detailsId = `source-freshness-details-${++detailsSeq}`;
     const detailsToggle = document.createElement("button");
     detailsToggle.type = "button";
-    detailsToggle.className = "btn source-freshness-details-toggle";
+    detailsToggle.className = "btn source-freshness-details-toggle disclosure-toggle";
     detailsToggle.textContent = "Details";
     detailsToggle.setAttribute("aria-expanded", "false");
     detailsToggle.setAttribute("aria-controls", detailsId);
@@ -1366,11 +1369,14 @@
     let detailsReading = null;
     /** @type {{at: string | null} | null} */
     let detailsTarget = null;
+    /** @type {string | null} */
+    let detailsAt = null;
     function closeDetails() {
       if (detailsReading !== null) {
         detailsReading.abort();
         detailsReading = null;
       }
+      detailsAt = null;
       detailsToggle.setAttribute("aria-expanded", "false");
       detailsPanel.hidden = true;
       detailsPanel.replaceChildren();
@@ -1382,6 +1388,7 @@
       }
       const reading = new AbortController();
       detailsReading = reading;
+      detailsAt = target.at;
       detailsToggle.setAttribute("aria-expanded", "true");
       detailsPanel.hidden = false;
       const loading = window.metabrowser?.createLoadingProgress?.(
@@ -1395,7 +1402,7 @@
       if (typeof assets?.ensureAsset === "function") {
         loads.push(assets.ensureAsset("event-reports"));
         if (typeof window.metabrowser?.failureDetailsQuery !== "function") {
-          loads.push(assets.ensureAsset("sdk-views"));
+          loads.push(assets.ensureAsset("sdk-views").catch(() => {}));
         }
       }
       Promise.all(loads)
@@ -1445,6 +1452,19 @@
         lastModel.details ??
         (lastModel.tone === "refreshing" && refreshLate !== null ? { at: null } : null);
       detailsUi.show = detailsTarget !== null;
+      const targetChanged =
+        detailsReading !== null && detailsTarget !== null && detailsAt !== detailsTarget.at;
+      const refocusToggle =
+        targetChanged &&
+        document.activeElement instanceof HTMLElement &&
+        detailsPanel.contains(document.activeElement);
+      if (targetChanged) {
+        closeDetails();
+        openDetails();
+        if (refocusToggle) {
+          detailsToggle.focus();
+        }
+      }
       paint(element, lastModel, actions, live, detailsUi);
     }
     // A refresh the row shows running is a wait the event log hears of if it runs late, and
@@ -1558,6 +1578,18 @@
     window.addEventListener("metabrowser:pin-changed", () => void polled.poll(), {
       signal: listening.signal,
     });
+    window.addEventListener(
+      "pagehide",
+      (event) => {
+        closeDetails();
+        if (!(/** @type {PageTransitionEvent} */ (event).persisted) && refreshWait !== null) {
+          refreshWait.ended = true;
+          refreshWait.handle?.end("cancelled");
+          refreshWait = null;
+        }
+      },
+      { signal: listening.signal },
+    );
     void controller.start();
     const mounted = controller;
     return Object.freeze({

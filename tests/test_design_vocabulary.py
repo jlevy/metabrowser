@@ -2159,6 +2159,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
     "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
+    "source-freshness.js": ('"btn source-freshness-details-toggle disclosure-toggle"',),
     "source-ref-selector.js": (
         '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
     ),

@@ -887,6 +887,45 @@ async function checkMountedDetails() {
   release();
   holdDetails = null;
   await settle();
+  assert(
+    panel.hidden && panel.childNodes.length === 0,
+    "dispose did not hide and clear Details panel",
+  );
+
+  // 4b. Open Details re-queries when failure timestamp changes (C1) and warning without failed uses at: null (C2).
+  const warningOnly = browser.describe(
+    {
+      ...recorded.failed,
+      selection_state: "not_found",
+      last_outcome: { operation: "refresh", outcome: "succeeded", at: "2026-09-17T12:00:00Z" },
+    },
+    { shown, nowMs: Date.parse("2026-09-17T12:05:00Z") },
+  );
+  assert(
+    warningOnly.details?.at === null,
+    `warning without failed should use at: null, got ${JSON.stringify(warningOnly.details)}`,
+  );
+  next = {
+    ...recorded.failed,
+    last_outcome: { ...recorded.failed.last_outcome, at: "2026-09-17T12:01:00Z" },
+  };
+  const requery = browser.mount(footer);
+  await settle();
+  footer.querySelector(".source-freshness-details-toggle").click();
+  await settle();
+  const callsBefore = detailCalls.length;
+  next = {
+    ...recorded.failed,
+    last_outcome: { ...recorded.failed.last_outcome, at: "2026-09-17T12:09:00Z" },
+  };
+  await requery.poll();
+  await settle();
+  assert(detailCalls.length > callsBefore, "Details did not re-query when details.at changed");
+  assert(
+    detailCalls.at(-1).query.since === "since:2026-09-17T12:09:00Z",
+    `Details re-query used stale timestamp: ${JSON.stringify(detailCalls.at(-1).query)}`,
+  );
+  requery.dispose();
 
   // 5. Missing eventReports and rejected asset loads show readable notes.
   hasReports = false;

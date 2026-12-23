@@ -374,7 +374,7 @@ $ node tests/dom/source-freshness-session.js
         "offer": null,
         "error": null,
         "details": {
-          "at": "2026-09-23T12:00:00Z"
+          "at": null
         }
       }
     },
