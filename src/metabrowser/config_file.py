@@ -481,7 +481,13 @@ def configured_value(
             raise ConfigSettingError(
                 f"{display_segment(os.fsencode(path))} has no config mapping; {fix}"
             )
-        return path, cast(dict[object, object], values).get(setting)
+        typed_values = cast(dict[object, object], values)
+        if (fmt := typed_values.get("format")) is not None and fmt != CONFIG_FORMAT:
+            raise ConfigSettingError(
+                f"{display_segment(os.fsencode(path))} has an unsupported configuration format; "
+                "upgrade Metabrowser or repair its config format"
+            )
+        return path, typed_values.get(setting)
 
     # Decode a present override under portable YAML 1.2 rules without importing
     # softschema for standard configs. Measured on macOS arm64 / Python 3.14 (2026-12-06,

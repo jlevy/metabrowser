@@ -260,7 +260,7 @@ def read_log(query: Query, *, state: Path, directory: Path) -> tuple[int, dict[s
     chosen = query.file or current or (files[0].name if files else None)
     answer["file"] = chosen
     if chosen is None:
-        answer.update(scanned=0, matched=0, events=[])
+        answer.update(scanned=0, matched=0, skipped_other_version=0, foreign_versions={}, events=[])
     elif chosen not in listed:
         return 404, {"error": f"no segment named {chosen}", "code": "event_log_file_missing"}
     else:
@@ -278,13 +278,20 @@ def read_log(query: Query, *, state: Path, directory: Path) -> tuple[int, dict[s
                 "error": f"the segment cannot be read: {exc}",
                 "code": "event_log_unreadable",
             }
-        records = list(event_log.parse_lines(data))
+        parsed = event_log.parse_lines_with_stats(data)
+        records = parsed.records
         matched = [record for record in records if query.matches(record)]
         if query.sort == "duration":
             matched.sort(key=lambda r: r.get("dur_ms") or 0, reverse=True)
         else:
             matched.reverse()
-        answer.update(scanned=len(records), matched=len(matched), events=matched[: query.limit])
+        answer.update(
+            scanned=len(records),
+            matched=len(matched),
+            skipped_other_version=parsed.skipped_other_version,
+            foreign_versions=parsed.foreign_versions,
+            events=matched[: query.limit],
+        )
     answer["open"] = [
         {
             "span": s.span,
@@ -616,9 +623,15 @@ def summarize_failures(
     tally = FailureTally(kinds=kinds)
     read: list[str] = []
     scanned = 0
+    skipped_other_version = 0
+    foreign_versions: dict[str, int] = {}
     for name, data in window_segments(state=state, directory=directory, since=since):
         read.append(name)
-        for record in event_log.parse_lines(data):
+        parsed = event_log.parse_lines_with_stats(data)
+        skipped_other_version += parsed.skipped_other_version
+        for version, count in parsed.foreign_versions.items():
+            foreign_versions[version] = foreign_versions.get(version, 0) + count
+        for record in parsed.records:
             scanned += 1
             moment = record_time(record)
             if moment is None or moment < since or (until is not None and moment > until):
@@ -634,6 +647,8 @@ def summarize_failures(
         "kinds": list(kinds),
         "files": read,
         "scanned": scanned,
+        "skipped_other_version": skipped_other_version,
+        "foreign_versions": dict(sorted(foreign_versions.items())),
         "failures": tally.total,
         "causes": tally.causes(),
         "probe": tally.probe,

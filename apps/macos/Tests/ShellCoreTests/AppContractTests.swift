@@ -147,6 +147,7 @@ nonisolated enum ContractGolden {
         "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/commit",
         "present-dry-run/tree", "present-dry-run/file", "present-dry-run/refused",
         "cache-sources/none", "cache-sources/held", "cache-sources/first-page", "cache-sources/next-page",
+        "cache-sources-future-format",
         "event-log/found", "event-log/empty",
         "doctor/clean", "doctor/as-the-app", "acquire/in-terminal",
     ]
@@ -454,6 +455,17 @@ nonisolated enum ContractGolden {
         let next = try block("cache-sources/next-page")
         #expect(next.words == short(RepositoryCache.arguments(folder: folder, after: cursor)))
         #expect(RepositoryCache.read(next.result, looking: demo) == .found)
+
+        let future = try block("cache-sources-future-format")
+        #expect(future.words == RepositoryCache.arguments(folder: folder, after: nil))
+        #expect(future.exit == 1)
+        guard case .futureFormat(let found, let supported, let message) = RepositoryCache.read(future.result, looking: demo) else {
+            Issue.record("a future-format cache was not decoded as .futureFormat")
+            return
+        }
+        #expect(found != nil)
+        #expect(supported != nil)
+        #expect(!message.isEmpty)
     }
 
     // MARK: - The event log

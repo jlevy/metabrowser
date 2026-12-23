@@ -437,6 +437,38 @@ private nonisolated enum Fixture {
         #expect(RepositoryCache.read(Self.page([], next: "github-com--a--b--01"), looking: repository) == .next("github-com--a--b--01"))
         #expect(RepositoryCache.read(result(["Error: /api/cache/sources returned HTTP 409"], code: 1), looking: repository)
             == .unreadable("exit status 1: Error: /api/cache/sources returned HTTP 409"))
+        let futureResult = result([
+            #"api: /api/cache/sources?limit=100"#,
+            #"status: 409"#,
+            #"{"error": "This cache uses format f09.", "code": "future_format", "found": "f09", "supported": "f04"}"#,
+            #"Error: /api/cache/sources returned HTTP 409"#,
+        ], code: 1)
+        #expect(RepositoryCache.read(futureResult, looking: repository)
+            == .futureFormat(found: "f09", supported: "f04", message: "This cache uses format f09."))
+    }
+
+    @Test func futureCacheFormatCancelsLookupWithoutDecliningAndBuildsAlert() async {
+        let root = SessionRoot.repository(repository)
+        var questions = CloneQuestions()
+        #expect(questions.arrive(URL(string: "https://github.com/jlevy/tbd/pull/1")!, into: root) == .lookUp)
+        #expect(questions.arrive(URL(string: "https://github.com/jlevy/tbd/pull/2")!, into: root) == .waits)
+        #expect(questions.cancelLookup(root) == 2)
+        #expect(questions.isIdle)
+        #expect(questions.endBurst().isEmpty)
+        let alert = LinkAlert.futureCacheFormat(
+            "jlevy/tbd", found: "f09", supported: "f04", message: "Upgrade metab.", count: 2)
+        #expect(alert.detail.contains("f09"))
+        #expect(alert.detail.contains("f04"))
+        #expect(alert.detail.contains("Help > Check Setup"))
+        #expect(alert.links == .notOpened(2))
+
+        let future = await RepositoryCache.lookUp(repository, folder: "/tmp/support", with: setup, inherited: [:]) { _, _ in
+            result([
+                #"{"error": "Cache too new.", "code": "future_format", "found": "f09", "supported": "f04"}"#,
+                #"Error: /api/cache/sources returned HTTP 409"#,
+            ], code: 1)
+        }
+        #expect(future == .futureFormat(found: "f09", supported: "f04", message: "Cache too new."))
     }
 
     @Test func theLookUpReadsEveryPageAndAsksWhenItCannot() async {

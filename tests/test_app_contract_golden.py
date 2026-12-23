@@ -94,6 +94,7 @@ from tests.cache_home_fixture import (
     _stage_and_publish_source,
     _stage_and_publish_store,
     build_empty_home,
+    build_future_home,
 )
 from tests.golden_harness import (
     Invocation,
@@ -527,6 +528,9 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         )
     )
     assert cast("dict[str, object]", sandbox.answer)["next_after"] is None
+    future = sandbox.root / "future"
+    build_future_home(future)
+    blocks.append(run("cache-sources-future-format", page, cache=future, status=1))
     # Where Metabrowser's own event log is: a state directory with two segments, newest
     # first in the answer, and one with a log directory and no segment.
     state = sandbox.root / "events-state"

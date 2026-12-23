@@ -597,14 +597,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppLog.app.error(
                 "\(CloneQuestions.limit) repositories wait for an answer about cloning them; a link into \(name, privacy: .public) was dropped")
         case .lookUp:
-            let cached = await isCached(root, with: setup)
+            let answer = await lookUpCache(root, with: setup)
             // An explicit open can supersede this lookup while it is suspended.
             guard !isQuitting, sessions[root.key] == nil else { return }
-            if cached {
+            switch answer {
+            case .cached:
                 if let link = clones.found(root) { openRepository(root, on: link) }
-            } else {
+            case .notCached:
                 clones.ask(root)
                 showNextLinkModal()
+            case .unknown(let reason):
+                AppLog.app.error(
+                    "could not ask metab whether it has \(root.key, privacy: .public): \(reason, privacy: .public); asking before it clones")
+                clones.ask(root)
+                showNextLinkModal()
+            case .futureFormat(let found, let supported, let message):
+                let count = clones.cancelLookup(root)
+                guard count > 0 else { return }
+                AppLog.app.error(
+                    "metab refused \(root.key, privacy: .public) due to newer cache format (\(found ?? "unknown", privacy: .public) vs \(supported ?? "unknown", privacy: .public))")
+                noteLinkProblem(
+                    LinkAlert.futureCacheFormat(
+                        name, found: found, supported: supported, message: message, count: count))
             }
         }
     }
@@ -622,24 +636,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Whether `metab`'s cache holds `root` (`RepositoryCache`); an answer the app cannot
-    /// read is no, so the user is asked.
-    private func isCached(_ root: SessionRoot, with setup: RuntimeSetup) async -> Bool {
+    /// Whether `metab`'s cache holds `root` (`RepositoryCache`).
+    private func lookUpCache(_ root: SessionRoot, with setup: RuntimeSetup) async -> RepositoryCache.Answer {
         let folder = appIdentity.supportDirectory()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let answer = await RepositoryCache.lookUp(
+        return await RepositoryCache.lookUp(
             root.url, folder: folder.path(percentEncoded: false), with: setup,
             inherited: ProcessInfo.processInfo.environment)
-        switch answer {
-        case .cached:
-            return true
-        case .notCached:
-            return false
-        case .unknown(let reason):
-            AppLog.app.error(
-                "could not ask metab whether it has \(root.key, privacy: .public): \(reason, privacy: .public); asking before it clones")
-            return false
-        }
     }
 
     /// The repository's window, whose server opens `link`, or a new session whose first

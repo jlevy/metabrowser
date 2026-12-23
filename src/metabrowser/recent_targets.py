@@ -761,22 +761,28 @@ def clear(*, directory: Path | None = None) -> int:
 
 def record_quietly(
     mode: TargetMode, root: str, *, target: str | None = None, git: bool = False
-) -> None:
+) -> str | None:
     """Record a root a server is about to serve, where it opens, and whether it is a
     checkout (*git*), and never raise.
 
     A failure is logged once as a warning that says what to do, without the root or a
-    path, and the server starts regardless. The serve asks :func:`serve_records` first;
-    with :data:`RECORD_ENV` off, nothing is recorded and nothing is read or written.
+    path, and the server starts regardless. Returns a notice string when the store uses a
+    newer format so a caller can surface it on stderr; otherwise ``None``. The serve asks
+    :func:`serve_records` first; with :data:`RECORD_ENV` off, nothing is recorded and
+    nothing is read or written.
     """
 
     if not recording_enabled():
         log.debug("not recording a recent target: %s is off", RECORD_ENV)
-        return
+        return None
     try:
         record(mode, root, target=target, git=git)
     except UnrecordableRootError as error:
         log.info("this root is not recorded as a recent target: %s", error)
+    except NewerFormatError as error:
+        notice = f"this root is not recorded as a recent target: {error}."
+        log.warning("%s", notice)
+        return notice
     except RecentTargetsError as error:
         log.warning(
             "this root is not recorded as a recent target: %s. Set %s=0 to stop recording, "
@@ -786,6 +792,7 @@ def record_quietly(
         )
     except Exception:
         log.warning("this root is not recorded as a recent target", exc_info=True)
+    return None
 
 
 __all__ = [

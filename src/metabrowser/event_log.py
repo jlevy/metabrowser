@@ -1439,6 +1439,53 @@ def prune(directory: Path, max_total_bytes: int, *, keep: Path | None = None) ->
     return removed
 
 
+@dataclass(frozen=True, slots=True)
+class ParsedLines:
+    """Records parsed from a segment alongside counts of foreign-version lines."""
+
+    records: list[dict[str, Any]]
+    skipped_other_version: int
+    foreign_versions: dict[str, int]
+
+
+def parse_lines_with_stats(data: bytes) -> ParsedLines:
+    """Parse records in *data*, counting lines whose ``v`` differs from :data:`SCHEMA_VERSION`.
+
+    Malformed or torn lines are skipped silently, as a killed process leaves one. A valid
+    JSON object with a ``v`` field other than :data:`SCHEMA_VERSION` is counted in
+    ``skipped_other_version`` and tallied by version string in ``foreign_versions``.
+    """
+
+    records: list[dict[str, Any]] = []
+    skipped = 0
+    foreign: dict[str, int] = {}
+    for raw in data.splitlines():
+        if not raw.strip():
+            continue
+        try:
+            decoded = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(decoded, dict):
+            continue
+        version = decoded.get("v")
+        if isinstance(version, int) and not isinstance(version, bool) and version == SCHEMA_VERSION:
+            records.append(decoded)
+        elif "v" in decoded:
+            skipped += 1
+            key = (
+                str(version)[:32]
+                if isinstance(version, (int, float, str, bool)) or version is None
+                else type(version).__name__
+            )
+            foreign[key] = foreign.get(key, 0) + 1
+    return ParsedLines(
+        records=records,
+        skipped_other_version=skipped,
+        foreign_versions=dict(sorted(foreign.items())),
+    )
+
+
 def parse_lines(data: bytes) -> Iterable[dict[str, Any]]:
     """The records in *data*, skipping a torn last line and lines of another version.
 
@@ -1447,15 +1494,7 @@ def parse_lines(data: bytes) -> Iterable[dict[str, Any]]:
     the recursion limit (a ``RecursionError``), which a file the log did not write can hold.
     """
 
-    for raw in data.splitlines():
-        if not raw.strip():
-            continue
-        try:
-            decoded = json.loads(raw)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(decoded, dict) and decoded.get("v") == SCHEMA_VERSION:
-            yield decoded
+    return parse_lines_with_stats(data).records
 
 
 __all__ = [
@@ -1482,6 +1521,7 @@ __all__ = [
     "HealthSnapshot",
     "LogFile",
     "OpenSpan",
+    "ParsedLines",
     "Policy",
     "PolicySource",
     "ProcessRole",
@@ -1512,6 +1552,7 @@ __all__ = [
     "open_spans",
     "parse_file_name",
     "parse_lines",
+    "parse_lines_with_stats",
     "prune",
     "redact",
     "span",

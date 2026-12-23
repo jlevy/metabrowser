@@ -167,6 +167,30 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
             detail: "\(count) more \(count == 1 ? "link" : "links") into \(name) \(count == 1 ? "was" : "were") not opened, since you declined to clone it. Sending a link to it again asks again.",
             links: .notOpened(count))
     }
+
+    /// What the app says when `metab` refuses to read the cache because it uses a format
+    /// newer than the selected `metab` supports (`RepositoryCache.Answer.futureFormat`).
+    public static func futureCacheFormat(
+        _ name: String, found: String?, supported: String?, message: String, count: Int = 1
+    ) -> LinkAlert {
+        let versions: String
+        switch (found, supported) {
+        case (let found?, let supported?):
+            versions = "Your cache uses format \(found), and this metab supports up to \(supported)."
+        case (let found?, nil):
+            versions = "Your cache uses format \(found), which is newer than this metab supports."
+        default:
+            versions = "Your cache uses a format newer than this metab supports."
+        }
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let advice = trimmed.isEmpty
+            ? "Upgrade metab, then try again."
+            : trimmed
+        return LinkAlert(
+            message: "Upgrade metab to open \(name)",
+            detail: "\(versions) \(advice) Open Help > Check Setup… to inspect your metab installation.",
+            links: .notOpened(count))
+    }
 }
 
 /// What the links since the last alert could not open, said in one alert once the burst

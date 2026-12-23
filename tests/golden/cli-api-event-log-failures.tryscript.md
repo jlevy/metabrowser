@@ -56,6 +56,8 @@ status: 200
     "events-20261119T213500Z-p5151-000.jsonl"
   ],
   "scanned": 11,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "failures": 7,
   "causes": [
     {
@@ -254,6 +256,8 @@ status: 200
     "events-20261119T213500Z-p5151-000.jsonl"
   ],
   "scanned": 11,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "failures": 3,
   "causes": [
     {
@@ -393,6 +397,8 @@ status: 200
     "events-20261119T213500Z-p5151-000.jsonl"
   ],
   "scanned": 11,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "failures": 1,
   "causes": [
     {
@@ -514,6 +520,8 @@ status: 200
   "file": "events-20261119T213500Z-p5151-000.jsonl",
   "scanned": 11,
   "matched": 4,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "events": [
     {
       "v": 1,

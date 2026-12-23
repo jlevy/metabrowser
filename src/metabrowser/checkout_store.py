@@ -111,6 +111,7 @@ type AcquisitionFailure = Literal[
     "timed_out",
     "git_failed",
     "refreshing_elsewhere",
+    "newer_cache",
     "fetch_failed",
 ]
 type OriginAbsence = (
@@ -125,8 +126,9 @@ type OriginAbsence = (
 # the server runs. At the slowest rate measured for a first clone, 1,820 KB/s (beside
 # ``GIT_ACQUISITION_TIMEOUT_S`` in ``git/process.py``, 2026-09-23), that is about 1.5 GB
 # once; the acquisition measured at :func:`acquire_checkout_store` took 21 s and kept
-# 1.26 MB.
-_NOT_RETRIED_UNASKED: Final[frozenset[OriginAbsence]] = frozenset({"timed_out"})
+# 1.26 MB. ``newer_cache`` is not retried either because only upgrading Metabrowser makes
+# the store readable.
+_NOT_RETRIED_UNASKED: Final[frozenset[OriginAbsence]] = frozenset({"timed_out", "newer_cache"})
 
 # Why the store is absent, for an agent reading `metab --api`; the page says only that the
 # origin is not fetched (docs/design-system-messages.md). No path and no address: the
@@ -152,6 +154,10 @@ ABSENCE_DETAIL: Final[dict[OriginAbsence, str]] = {
     ),
     "git_failed": "Git could not prepare Metabrowser's store.",
     "refreshing_elsewhere": "Another Metabrowser process is preparing this store.",
+    "newer_cache": (
+        "Metabrowser's cache was written by a newer version of Metabrowser. "
+        "Upgrade Metabrowser to read it."
+    ),
     "fetch_failed": "Metabrowser's store could not be prepared.",
 }
 
@@ -279,13 +285,14 @@ async def acquire_checkout_store(
     except AcquiringElsewhereError as exc:
         # Its message names the reservation's lock file, for a reader to find the holder.
         raise CheckoutStoreError("refreshing_elsewhere", str(exc)) from exc
+    except FutureLayoutFormatError as exc:
+        raise CheckoutStoreError("newer_cache", str(exc)) from exc
     except (
         AcquisitionError,
         RecordError,
         SlugCollisionError,
         StoreKeyCollisionError,
         LayoutError,
-        FutureLayoutFormatError,
         PrivateStorageError,
         StorageDirectoryError,
         OSError,
@@ -351,7 +358,7 @@ def _cached(source: GitSource, home: Path) -> PublishedSource | None:
     from metabrowser.cache.acquire import AcquisitionError, cached_source
     from metabrowser.cache.atomic import RecordError
     from metabrowser.cache.identity import SlugCollisionError, StoreKeyCollisionError
-    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError
+    from metabrowser.cache.layout import LayoutError
     from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
     try:
@@ -362,7 +369,6 @@ def _cached(source: GitSource, home: Path) -> PublishedSource | None:
         SlugCollisionError,
         StoreKeyCollisionError,
         LayoutError,
-        FutureLayoutFormatError,
         PrivateStorageError,
         StorageDirectoryError,
         OSError,
@@ -486,13 +492,23 @@ class CheckoutStore:
             if origin is not None:
                 self._absent = origin.absent
             if origin is not None and origin.source is not None and origin.home is not None:
-                cached = await asyncio.to_thread(_cached, origin.source, origin.home)
-                if cached is not None:
-                    await self._adopt(cached)
+                from metabrowser.cache.layout import FutureLayoutFormatError
+
+                try:
+                    cached = await asyncio.to_thread(_cached, origin.source, origin.home)
+                except FutureLayoutFormatError as exc:
+                    log.warning("the checkout's store uses a newer cache format: %s", exc)
+                    self._failed(
+                        "newer_cache",
+                        f"format {exc.found} is newer than supported {exc.supported}",
+                    )
+                else:
+                    if cached is not None:
+                        await self._adopt(cached)
         finally:
             self._opened = True
         if self._serving and self._fetchable():
-            if self.session is None:
+            if self.session is None and self._absent not in _NOT_RETRIED_UNASKED:
                 self.request_acquisition()
             self._tasks.append(
                 asyncio.create_task(self._keep_fresh(), name="metabrowser-checkout-store-idle")
