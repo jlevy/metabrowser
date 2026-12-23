@@ -529,3 +529,52 @@ def test_a_refused_home_is_probed_again_next_time(
         with pytest.raises(PrivateStorageError):
             probe.probe_application_cache(home, force=True)
     assert probe.probe_application_cache(home).no_replace_rename in {True, False}
+
+
+def test_lock_open_retries_when_entry_is_replaced_during_verification(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A concurrent sweep unlinking a freshly created lock file during verification is retried."""
+    from metabrowser.home import PrivateStorageLocation
+
+    real_open = locks.open_private_file
+    attempts = 0
+
+    def racing_open(target_home: Path, relative_path: str, flags: int, **kwargs: Any) -> int:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PrivateStorageError(
+                PrivateStorageViolation.UNVERIFIABLE,
+                PrivateStorageLocation.ENTRY,
+                target_home / relative_path,
+                detail="it was replaced while it was being checked",
+                replaced=True,
+            )
+        return real_open(target_home, relative_path, flags, **kwargs)
+
+    monkeypatch.setattr(locks, "open_private_file", racing_open)
+    lock = staging_entry_lock(home, "acquire-raced")
+    try:
+        assert attempts == 2
+        assert os.fstat(_descriptor(lock)).st_ino == os.lstat(lock.path).st_ino
+    finally:
+        lock.remove_lock_file()
+
+
+def test_concurrent_cold_publish_unattached_source_succeeds(tmp_path: Path) -> None:
+    """Concurrent cold cache opens and unattached source claims never fail on sweep/tag races."""
+    import concurrent.futures
+
+    from metabrowser.cache.acquire import publish_unattached_source
+    from metabrowser.cache.urls import GitSource
+
+    source = GitSource("https", "url", "https://github.com/octo/demo")
+    for trial in range(5):
+        cold_home = tmp_path / f"cold-home-{trial}"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(publish_unattached_source, source, cold_home) for _ in range(4)]
+            results = [future.result() for future in futures]
+        assert len(set(results)) == 1
+        published_home, slug = results[0]
+        assert (published_home / f"sources/{slug}/source.yml").is_file()

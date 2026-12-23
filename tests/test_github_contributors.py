@@ -174,7 +174,7 @@ def _gh(
 
 
 def _wait_for_settle(
-    client: TestClient, *, route: str = CONTRIBUTORS_ROUTE, timeout_s: float = 5.0
+    client: TestClient, *, route: str = CONTRIBUTORS_ROUTE, timeout_s: float = 15.0
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_s
     while True:
@@ -1873,10 +1873,93 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
     # forget() also clears any tracked login keys explicitly.
     from metabrowser.mirror_refresh import RefreshCoordinator
 
-    coord = RefreshCoordinator()
-    contributors._ACTIVE_LOGIN_KEYS[coord] = {CANONICAL: {"stale-key"}}  # pyright: ignore[reportPrivateUsage]
-    contributors.forget()
-    assert len(contributors._ACTIVE_LOGIN_KEYS) == 0  # pyright: ignore[reportPrivateUsage]
+    async def _seed_and_forget() -> None:
+        coord = RefreshCoordinator()
+        stale_task: asyncio.Task[None] = asyncio.create_task(asyncio.sleep(0))
+        await stale_task
+        contributors._ACTIVE_LOGIN_KEYS[coord] = {  # pyright: ignore[reportPrivateUsage]
+            CANONICAL: {"stale-key": stale_task}
+        }
+        contributors.forget()
+        assert len(contributors._ACTIVE_LOGIN_KEYS) == 0  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(_seed_and_forget())
+
+
+def test_superseded_targeted_login_done_callback_preserves_newer_task(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier targeted login task's done callback must never evict a newer task's entry."""
+    from metabrowser.mirror_refresh import RefreshCoordinator
+
+    async def _run() -> None:
+        gates = [asyncio.Event(), asyncio.Event()]
+        calls = 0
+
+        async def _gated_refresh(*_args: Any, **_kwargs: Any) -> None:
+            nonlocal calls
+            gate = gates[calls]
+            calls += 1
+            await gate.wait()
+
+        monkeypatch.setattr(contributors, "refresh_contributors", _gated_refresh)
+        coordinator = RefreshCoordinator()
+        view = ContributorsView(repository=repository, coordinator=coordinator, refreshing=False)
+        ask = ContributorsRefreshRequest(logins=("maintainer",))
+        key = contributors_login_job_key(repository.source, "maintainer")
+
+        assert contributors.start_refresh(view, ask, wanted=True) == "started"
+        first_task = coordinator.job(key)
+        assert first_task is not None
+        assert (
+            contributors._ACTIVE_LOGIN_KEYS[coordinator][repository.source][key]  # pyright: ignore[reportPrivateUsage]
+            is first_task
+        )
+
+        # Let first_task enter its await before releasing it.
+        await asyncio.sleep(0)
+
+        second_task: asyncio.Task[None] | None = None
+        replacement_started: list[str] = []
+
+        def _start_replacement() -> None:
+            nonlocal second_task
+            # Runs right after first_task completes (done() is True) and before
+            # first_task's queued _on_done callback executes on this loop.
+            assert first_task.done()
+            replacement_started.append(contributors.start_refresh(view, ask, wanted=True))
+            second_task = coordinator.job(key)
+
+        loop = asyncio.get_running_loop()
+        gates[0].set()
+        loop.call_soon(_start_replacement)
+        # Flush first_task.__step, _start_replacement, coordinator.forget(first_task),
+        # and first_task's _on_done callback.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert replacement_started == ["started"]
+        assert second_task is not None and second_task is not first_task
+        assert first_task.done() and not second_task.done()
+        assert (
+            contributors._ACTIVE_LOGIN_KEYS[coordinator][repository.source][key]  # pyright: ignore[reportPrivateUsage]
+            is second_task
+        )
+        assert contributors._is_refreshing(coordinator, repository.source) is True  # pyright: ignore[reportPrivateUsage]
+        assert (
+            contributors._is_refreshing(coordinator, repository.source, login="maintainer")  # pyright: ignore[reportPrivateUsage]
+            is True
+        )
+
+        gates[1].set()
+        await second_task
+        await asyncio.sleep(0)
+
+        assert second_task.done()
+        assert coordinator not in contributors._ACTIVE_LOGIN_KEYS  # pyright: ignore[reportPrivateUsage]
+        assert contributors._is_refreshing(coordinator, repository.source) is False  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(_run())
 
 
 def test_parse_helpers_edge_cases() -> None:

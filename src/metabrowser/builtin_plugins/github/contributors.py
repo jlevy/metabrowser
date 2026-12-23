@@ -283,11 +283,12 @@ class ContributorsEnvelope(TypedDict):
 
 # A refused cache write still backs off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
-# Tracks live per-login coordinator keys started for each coordinator/source so
-# ``GET /api/plugin/github/contributors`` reports ``refreshing: true`` accurately.
-_ACTIVE_LOGIN_KEYS: Final[WeakKeyDictionary[RefreshCoordinator, dict[str, set[str]]]] = (
-    WeakKeyDictionary()
-)
+# Tracks live per-login coordinator keys and their owning tasks per coordinator/source
+# so ``GET /api/plugin/github/contributors`` reports ``refreshing: true`` accurately and
+# an older task's done callback never removes a newer task's entry.
+_ACTIVE_LOGIN_KEYS: Final[
+    WeakKeyDictionary[RefreshCoordinator, dict[str, dict[str, asyncio.Task[None]]]]
+] = WeakKeyDictionary()
 
 
 def _clear_caches_for_source(home: str, _slug: str) -> None:
@@ -1585,32 +1586,43 @@ def compute_contributors_revision(
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _prune_live_login_keys(coordinator: RefreshCoordinator, source: str) -> set[str]:
+def _prune_live_login_keys(
+    coordinator: RefreshCoordinator, source: str
+) -> dict[str, asyncio.Task[None]]:
     tracked = _ACTIVE_LOGIN_KEYS.get(coordinator)
     if not tracked:
-        return set()
-    keys = tracked.get(source)
-    if not keys:
-        return set()
-    live = {key for key in keys if coordinator.running(key)}
+        return {}
+    jobs = tracked.get(source)
+    if not jobs:
+        return {}
+    live = {
+        key: task for key, task in jobs.items() if not task.done() and coordinator.job(key) is task
+    }
     if live:
         tracked[source] = live
         return live
     tracked.pop(source, None)
     if not tracked:
         _ACTIVE_LOGIN_KEYS.pop(coordinator, None)
-    return set()
+    return {}
 
 
-def _release_login_key(coordinator: RefreshCoordinator, source: str, key: str) -> None:
+def _release_login_key(
+    coordinator: RefreshCoordinator,
+    source: str,
+    key: str,
+    done: asyncio.Task[None],
+) -> None:
     tracked = _ACTIVE_LOGIN_KEYS.get(coordinator)
     if not tracked:
         return
-    keys = tracked.get(source)
-    if not keys:
+    jobs = tracked.get(source)
+    if not jobs:
         return
-    keys.discard(key)
-    if not keys:
+    if jobs.get(key) is not done:
+        return
+    del jobs[key]
+    if not jobs:
         tracked.pop(source, None)
     if not tracked:
         _ACTIVE_LOGIN_KEYS.pop(coordinator, None)
@@ -1782,13 +1794,15 @@ def start_refresh(
         network=False,
     )
     if started == "started" and is_targeted:
-        _ACTIVE_LOGIN_KEYS.setdefault(coordinator, {}).setdefault(repository.source, set()).add(key)
         task = coordinator.job(key)
         if task is not None:
+            _ACTIVE_LOGIN_KEYS.setdefault(coordinator, {}).setdefault(repository.source, {})[
+                key
+            ] = task
             coord_ref = weakref.ref(coordinator)
 
             def _on_done(
-                _done: asyncio.Task[None],
+                done: asyncio.Task[None],
                 *,
                 ref: weakref.ReferenceType[RefreshCoordinator] = coord_ref,
                 src: str = repository.source,
@@ -1796,11 +1810,9 @@ def start_refresh(
             ) -> None:
                 live_coord = ref()
                 if live_coord is not None:
-                    _release_login_key(live_coord, src, job_key)
+                    _release_login_key(live_coord, src, job_key, done)
 
             task.add_done_callback(_on_done)
-        else:
-            _release_login_key(coordinator, repository.source, key)
     return started
 
 
