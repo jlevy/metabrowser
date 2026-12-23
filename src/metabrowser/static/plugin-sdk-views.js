@@ -3803,18 +3803,19 @@
     container.replaceChildren(spinner, text);
   }
 
-  /** @type {WeakMap<HTMLElement, Map<string, HTMLElement>>} */
+  /** @type {WeakMap<HTMLElement, Map<string, {element: HTMLElement, abort: () => void}>>} */
   const operationalOwners = new WeakMap();
   let operationalDetailsSeq = 0;
 
   /**
    * Build the non-optional event-log query for a failure that ended at *at*.
    *
+   * @this {Partial<MetabrowserPublicSdk> | undefined}
    * @param {string | null} at
    * @returns {MetabrowserEventDetailsQuery}
    */
   function failureDetailsQuery(at) {
-    return buildFailureDetailsQuery(at, mb.eventReports ?? null);
+    return buildFailureDetailsQuery(at, this?.eventReports ?? mb.eventReports ?? null);
   }
 
   /**
@@ -3881,18 +3882,29 @@
     let current = null;
     /** @type {AbortController | null} */
     let detailsReading = null;
-    if (host !== null) {
-      const owners = operationalOwners.get(host) ?? new Map();
-      owners.get(options.scope)?.remove();
-      owners.set(options.scope, element);
-      operationalOwners.set(host, owners);
-      host.append(element);
-    }
-    function closeDetails() {
+    /** @type {string | null} */
+    let detailsAt = null;
+    const abortDetails = () => {
       if (detailsReading !== null) {
         detailsReading.abort();
         detailsReading = null;
       }
+    };
+    const ownerEntry = { element, abort: abortDetails };
+    if (host !== null) {
+      const owners = operationalOwners.get(host) ?? new Map();
+      const prior = owners.get(options.scope);
+      if (prior !== undefined) {
+        prior.abort();
+        prior.element.remove();
+      }
+      owners.set(options.scope, ownerEntry);
+      operationalOwners.set(host, owners);
+      host.append(element);
+    }
+    function closeDetails() {
+      abortDetails();
+      detailsAt = null;
       detailsToggle.setAttribute("aria-expanded", "false");
       detailsPanel.hidden = true;
       detailsPanel.replaceChildren();
@@ -3904,6 +3916,7 @@
       }
       const reading = new AbortController();
       detailsReading = reading;
+      detailsAt = target.at;
       detailsToggle.setAttribute("aria-expanded", "true");
       detailsPanel.hidden = false;
       detailsPanel.replaceChildren(createLoadingProgress("missing", "Reading the event log"));
@@ -3924,7 +3937,7 @@
             detailsPanel.replaceChildren(note);
             return;
           }
-          return reports.showDetails(detailsPanel, failureDetailsQuery(target.at), {
+          return reports.showDetails(detailsPanel, buildFailureDetailsQuery(target.at, reports), {
             signal: reading.signal,
           });
         })
@@ -3955,21 +3968,23 @@
     /** @param {MetabrowserOperationalStatus | null} model */
     function update(model) {
       const owners = host === null ? null : operationalOwners.get(host);
-      if (disposed || (host !== null && owners?.get(options.scope) !== element)) {
+      if (disposed || (host !== null && owners?.get(options.scope)?.element !== element)) {
         return;
       }
       const focused = document.activeElement;
+      const focusInsideDetails =
+        focused !== null && !detailsPanel.hidden && detailsPanel.contains(focused);
       current = model;
-      element.hidden = model === null;
+      element.hidden = model == null;
       if (host !== null) {
-        if (model !== null) {
+        if (model != null) {
           for (const other of owners?.values() ?? []) {
-            if (other !== element) {
-              other.hidden = true;
+            if (other.element !== element) {
+              other.element.hidden = true;
             }
           }
         }
-        host.hidden = ![...(owners?.values() ?? [])].some((owner) => !owner.hidden);
+        host.hidden = ![...(owners?.values() ?? [])].some((owner) => !owner.element.hidden);
       }
       const busy = model?.busy === true;
       const working = model?.state === "working";
@@ -4013,15 +4028,19 @@
       } else {
         link.removeAttribute("href");
       }
-      const showDetails = !working && model !== null && model.details !== null;
+      const showDetails = !working && model != null && model.details != null;
       detailsToggle.hidden = !showDetails;
       if (!showDetails) {
         closeDetails();
+      } else if (detailsReading !== null && detailsAt !== model.details.at) {
+        closeDetails();
+        openDetails();
       }
       if (
         (focused === retry && retry.hidden) ||
         (focused === link && link.hidden) ||
-        (focused === detailsToggle && detailsToggle.hidden)
+        (focused === detailsToggle && detailsToggle.hidden) ||
+        (focusInsideDetails && detailsPanel.hidden)
       ) {
         options.restoreFocus();
       }
@@ -4036,7 +4055,7 @@
         disposed = true;
         if (host !== null) {
           const owners = operationalOwners.get(host);
-          if (owners?.get(options.scope) === element) {
+          if (owners?.get(options.scope)?.element === element) {
             owners.delete(options.scope);
           }
         }

@@ -2480,7 +2480,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /** Each notice keeps its node while it exists.
-   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice, detailsReading: AbortController | null, detailsPanel: HTMLElement | null}} NoticeRow
+   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice, detailsReading: AbortController | null, detailsPanel: HTMLElement | null, detailsToggle: HTMLElement | null, detailsPanelId: string | null}} NoticeRow
    * @type {Map<string, NoticeRow>}
    */
   const headerNotices = new Map();
@@ -2515,8 +2515,9 @@ export function mountStackPage(container, ctx, mb) {
 
   let stackDetailsSeq = 0;
 
-  /** @param {NoticeRow} held */
-  function closeNoticeDetails(held) {
+  /** @param {NoticeRow} held @param {boolean} [restoreFocus] */
+  function closeNoticeDetails(held, restoreFocus = false) {
+    const focusedInside = held.detailsPanel?.contains(document.activeElement) === true;
     if (held.detailsReading !== null) {
       held.detailsReading.abort();
       held.detailsReading = null;
@@ -2525,7 +2526,14 @@ export function mountStackPage(container, ctx, mb) {
       held.detailsPanel.remove();
       held.detailsPanel = null;
     }
-    held.row.querySelector?.(".github-pull-details-toggle")?.setAttribute("aria-expanded", "false");
+    held.detailsPanelId = null;
+    if (held.detailsToggle !== null) {
+      held.detailsToggle.setAttribute("aria-expanded", "false");
+      held.detailsToggle.removeAttribute("aria-controls");
+      if (restoreFocus && focusedInside) {
+        held.detailsToggle.focus?.({ preventScroll: true });
+      }
+    }
   }
 
   /** @param {NoticeRow} held @param {HTMLElement} button */
@@ -2537,6 +2545,7 @@ export function mountStackPage(container, ctx, mb) {
     ]);
     held.detailsReading = reading;
     held.detailsPanel = panel;
+    held.detailsPanelId = panelId;
     button.setAttribute("aria-expanded", "true");
     button.setAttribute("aria-controls", panelId);
     held.row.append(panel);
@@ -2607,6 +2616,8 @@ export function mountStackPage(container, ctx, mb) {
           notice,
           detailsReading: null,
           detailsPanel: null,
+          detailsToggle: null,
+          detailsPanelId: null,
         };
         kept.set(notice.kind, held);
       }
@@ -2641,24 +2652,38 @@ export function mountStackPage(container, ctx, mb) {
         const detailsNodes = [];
         if (showDetails) {
           const target = held;
-          const toggle = h(
-            "button",
-            {
-              type: "button",
-              class: "github-pull-text-action github-pull-details-toggle",
-              "aria-expanded": "false",
-              "data-details": `stack-${notice.kind}`,
-            },
-            ["Details"],
-          );
-          toggle.addEventListener("click", () => {
-            const opening = target.detailsReading === null;
-            closeNoticeDetails(target);
-            if (opening) {
-              openNoticeDetails(target, toggle);
-            }
-          });
-          detailsNodes.push(toggle);
+          if (target.detailsToggle === null) {
+            const toggle = h(
+              "button",
+              {
+                type: "button",
+                class: "github-pull-text-action github-pull-details-toggle",
+                "aria-expanded": "false",
+                "data-details": `stack-${notice.kind}`,
+              },
+              ["Details"],
+            );
+            toggle.addEventListener("click", () => {
+              const opening = target.detailsReading === null;
+              closeNoticeDetails(target, !opening);
+              if (opening) {
+                openNoticeDetails(target, toggle);
+              }
+            });
+            target.detailsToggle = toggle;
+          } else {
+            target.detailsToggle.setAttribute("data-details", `stack-${notice.kind}`);
+          }
+          const isOpen = target.detailsPanel !== null && target.detailsPanelId !== null;
+          target.detailsToggle.setAttribute("aria-expanded", String(isOpen));
+          if (isOpen && target.detailsPanelId !== null) {
+            target.detailsToggle.setAttribute("aria-controls", target.detailsPanelId);
+          } else {
+            target.detailsToggle.removeAttribute("aria-controls");
+          }
+          detailsNodes.push(target.detailsToggle);
+        } else {
+          closeNoticeDetails(held);
         }
         place(held.row, [
           held.message,

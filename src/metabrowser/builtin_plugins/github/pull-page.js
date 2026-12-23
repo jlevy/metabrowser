@@ -8796,9 +8796,6 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /** @param {number} ms */
-  const utcSecond = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
-
   /**
    * The records behind the failure shown: the failures in the window before the refresh
    * ended, to a minute after it, for the records written as it ended (its job's end, and the
@@ -8807,14 +8804,7 @@ export function mountPullPage(container, ctx, mb) {
    * @returns {MetabrowserEventDetailsQuery}
    */
   function failureQuery() {
-    const at = Date.parse(shown?.failureAt ?? "");
-    const reports = mb.eventReports;
-    const windowMs = (reports?.failureWindowS ?? 3600) * 1000;
-    return {
-      client: reports?.page ?? null,
-      since: Number.isFinite(at) ? utcSecond(at - windowMs) : null,
-      until: Number.isFinite(at) ? utcSecond(at + 60_000) : null,
-    };
+    return mb.failureDetailsQuery(shown?.failureAt ?? null);
   }
 
   /**

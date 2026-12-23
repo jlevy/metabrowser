@@ -835,6 +835,7 @@ export function mountPullsPage(container, _ctx, mb) {
   const doc = container.ownerDocument;
   const root = doc.createElement("div");
   root.className = "github-pulls-page";
+  root.tabIndex = -1;
   const headerHost = doc.createElement("div");
   headerHost.className = "github-pulls-page-header";
   const statusHost = doc.createElement("div");

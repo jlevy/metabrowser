@@ -507,11 +507,12 @@ export function mountFileTree(host) {
       if (next.notice === null) {
         notice.replaceChildren();
       } else {
+        const isError = next.notice.severity === "error";
         const box = h(
           "div",
           {
             class: "notice github-pull-files-notice",
-            role: next.notice.severity === "error" ? "alert" : "status",
+            ...(isError ? { role: "alert" } : {}),
             ...(next.notice.severity === null ? {} : { "data-severity": next.notice.severity }),
           },
           [h("span", {}, [next.notice.text])],
@@ -535,8 +536,10 @@ export function mountFileTree(host) {
         }
         notice.replaceChildren(box);
       }
-      if (live.textContent !== next.live) {
-        live.textContent = next.live;
+      // Error notices announce via `role="alert"`; exclude them from the polite live span.
+      const politeLive = next.notice?.severity === "error" ? "" : next.live;
+      if (live.textContent !== politeLive) {
+        live.textContent = politeLive;
       }
       paintWindow(previousIds, scrollAnchorId);
     };

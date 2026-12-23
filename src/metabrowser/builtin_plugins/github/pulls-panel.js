@@ -435,14 +435,14 @@ export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = 
   }
   if (last.outcome === "rate_limited") {
     return {
-      text: rateLimitText(last.reset_at === null ? null : formatTime(last.reset_at)),
+      text: rateLimitText(last.reset_at == null ? null : formatTime(last.reset_at)),
       help: null,
-      at: last.at,
+      at: last.at ?? null,
     };
   }
   const text = refreshFailureText(last.outcome, FAILURES, REFRESH_FAILED);
   const help = setupHelp(last.outcome) ?? null;
-  return { text, help, at: last.at };
+  return { text, help, at: last.at ?? null };
 }
 
 /** @param {PullsEnvelope | null} envelope @param {number} nowMs */
@@ -492,7 +492,7 @@ export function describeOperationalStatus(connection, holding) {
     busy,
     retrying: connection.retrying === true,
     action:
-      help !== null
+      help === "install" || help === "update"
         ? {
             kind: "link",
             label: help === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
