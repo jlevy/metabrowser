@@ -1,0 +1,25 @@
+---
+type: is
+id: is-01maj265fr11jf8f7c1qjezkaw
+title: Holistic redesign of the metab CLI
+kind: epic
+status: in_progress
+priority: 1
+version: 10
+spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+labels:
+  - linear
+  - Improvement
+dependencies: []
+child_order_hints:
+  - is-01maj26fq2n3aaxkj67hb7g13n
+  - is-01maj26g9fz3aqxkqmss4t47q1
+  - is-01maj26gtn0hhhd621bpm9dfx2
+  - is-01maj26sy5087anwt2javt9fgw
+  - is-01maj273jnf8svjxnp1crj8wk4
+  - is-01maj27a0xdtsb0bkb8f1wrv5y
+  - is-01maj27akjmqekvek45qef2836
+  - is-01maj27b5w021pkej6wrncthvz
+created_at: 2026-12-23T18:21:32.534Z
+updated_at: 2026-12-23T18:22:11.131Z
+---
