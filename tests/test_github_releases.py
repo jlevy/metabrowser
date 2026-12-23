@@ -28,6 +28,7 @@ from metabrowser.builtin_plugins.github import (
     pull_catalog,
     pull_list,
     releases,
+    repo_metadata,
 )
 from metabrowser.builtin_plugins.github.gh_lists import PageTooLargeError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import (
@@ -872,6 +873,70 @@ def test_page_too_large_steps_down_and_overflow_records_backoff_preserving_lkg(
     assert not refresh_wanted(repository)
 
 
+def test_stepdown_from_per_page_25_at_offsets_25_and_75_keeps_exact_alignment(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    """A1: stepping down from ``per_page=25`` at ``offset=25`` / ``75`` must skip ``10`` (misaligned)."""
+    items = _sample_rest_releases(105, spilled_indices=frozenset())
+    _install_gh(tmp_path, monkeypatch, releases_entries(items))
+    seen_queries: list[tuple[int, int]] = []
+
+    async def aligned_stepdown_get_response(path: str, *, etag: str | None, now: Any) -> Any:
+        from urllib.parse import parse_qs, urlsplit
+
+        qs = parse_qs(urlsplit(path).query)
+        per_page = int(qs["per_page"][0])
+        page = int(qs["page"][0])
+        seen_queries.append((per_page, page))
+
+        # Force step-down on page 1 at offset=0 (100, 50), offset=25 (25), offset=50 (50),
+        # and offset=75 (25) — exercising every non-10-divisible boundary!
+        if (per_page, page) in {(100, 1), (50, 1), (25, 2), (50, 2), (25, 4)}:
+            raise PageTooLargeError("exceeded GH_API_MAX_BYTES")
+
+        start = (page - 1) * per_page
+        chunk = items[start : start + per_page]
+        has_more = start + per_page < len(items)
+        headers: dict[str, str] = {}
+        if has_more:
+            headers["link"] = (
+                f'<https://api.github.com/repos/octo/demo/releases?per_page={per_page}&page={page + 1}>; rel="next"'
+            )
+        return gh.GhResponse(
+            status=200,
+            headers=headers,
+            body=json.dumps(chunk).encode("utf-8"),
+        )
+
+    monkeypatch.setattr(releases, "get_response", aligned_stepdown_get_response)
+    asyncio.run(refresh_repo_releases(repository))
+
+    # Misaligned per_page=10 at offset=25 (page=3) or offset=75 (page=8) must NEVER be requested!
+    assert (10, 3) not in seen_queries
+    assert (10, 8) not in seen_queries
+    # Must step directly from per_page=25 to per_page=5 at offset=25 (page=6) and offset=75 (page=16).
+    assert (5, 6) in seen_queries
+    assert (5, 16) in seen_queries
+
+    row, blob = read_repo_releases(repository.home, repository.slug, repository.source)
+    assert row is not None and blob is not None
+    assert row.last_refresh.outcome == "succeeded"
+    assert row.complete is True
+    assert row.truncated is False
+    assert row.cached_count == 105
+    assert row.total_count == 105
+    assert len(blob.pages) == 2
+    assert len(blob.pages[0].releases) == 100
+    assert len(blob.pages[1].releases) == 5
+    fetched_ids = [rel.id for rel in blob.all_releases()]
+    expected_ids = [item["node_id"] for item in items]
+    assert fetched_ids == expected_ids
+    assert len(fetched_ids) == len(set(fetched_ids)) == 105
+
+
 def test_max_pages_cap_marks_incomplete_and_truncated_with_metadata_total_count(
     repository: ListedRepository,
     tmp_path: Path,
@@ -1329,3 +1394,147 @@ def test_parse_helpers_and_utf8_storage() -> None:
     assert parsed.title == "Релиз 🚀 2.0"
     assert parsed.is_prerelease is True
     assert parsed.actor is not None and parsed.actor.is_bot is True
+
+
+def test_unwritten_metadata_failure_for_another_account_never_leaks_preview_releases(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    """A4: Account B's unwritten failure on a read-only cache never leaks Account A's preview."""
+    sample = _sample_rest_releases(15, spilled_indices=frozenset())
+    _seed_metadata_preview(
+        repository,
+        reader=f"gh:{READER}",
+        total_count=15,
+        preview_items=sample[:10],
+    )
+    view = ReleasesView(repository, None, False)
+    before = releases_envelope(view)
+    assert before["backing"] == "repo_metadata"
+    assert before["reader"] == f"gh:{READER}"
+    assert len(before["rows"]) == 10
+
+    try:
+        # Simulate Account B recording an unwritten failure on a read-only cache (both same-second
+        # and later timestamps) while Account A's persisted repo_metadata row still has a non-None
+        # durable stamp.
+        for delta_s in (0, 30):
+            fail_at = utc_stamp(FETCHED_AT + timedelta(seconds=delta_s))
+            repo_metadata._UNWRITTEN.remember(  # pyright: ignore[reportPrivateUsage]
+                repository,
+                PullRefreshStamp(
+                    outcome="not_found_or_private",
+                    message="private",
+                    at=fail_at,
+                    reader=f"gh:{ANOTHER_READER}",
+                ),
+            )
+            env = releases_envelope(view)
+            assert env["state"] == "absent"
+            assert env["backing"] == "none"
+            assert env["rows"] == []
+            assert env["reader"] is None
+
+            md_env = repo_metadata.repo_metadata_envelope(
+                repo_metadata.RepoMetadataView(repository, None, False)
+            )
+            assert md_env["state"] == "absent"
+            assert md_env["releases"] == []
+
+            status_code, _md_body, _md_etag = asyncio.run(
+                activity.render_release_markdown(repository, sample[0]["node_id"])
+            )
+            assert status_code == 404
+    finally:
+        repo_metadata.forget()
+
+    # Also exercise the full POSIX read-only cache refresh_repo_metadata path end-to-end.
+    if os.name == "posix":
+        pulls_dir = repository.home / source_pulls_directory(repository.slug)
+        db_path = _catalog_db_path(repository)
+        LOCAL_SQLITE_POOL.close_database(
+            repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
+        )
+        pull_catalog.clear_warm_overlay()
+        _install_gh(
+            tmp_path,
+            monkeypatch,
+            {
+                "graphql:repo-metadata": ok(
+                    "graphql:repo-metadata",
+                    {"data": {"viewer": {"login": ANOTHER_READER}, "repository": None}},
+                )
+            },
+            login=ANOTHER_READER,
+        )
+        fixed_clock[0] = FETCHED_AT + timedelta(seconds=60)
+        db_path.chmod(0o400)
+        pulls_dir.chmod(0o500)
+        try:
+            asyncio.run(repo_metadata.refresh_repo_metadata(repository, retry=True))
+            env_ro = releases_envelope(view)
+            assert env_ro["state"] == "absent"
+            assert env_ro["backing"] == "none"
+            assert env_ro["rows"] == []
+            assert env_ro["reader"] is None
+        finally:
+            repo_metadata.forget()
+            pulls_dir.chmod(stat.S_IRWXU)
+            db_path.chmod(0o600)
+
+
+def test_repo_metadata_publish_skips_redundant_updates_for_releases_only_spilled_notes(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    """A6: ``publish_repo_metadata`` must not rewrite ``blob_meta`` for ``repo_releases``-only notes."""
+    items = _sample_rest_releases(15, spilled_indices=frozenset({1}))
+    _seed_releases(repository, items)
+    # Seed repo_metadata once with top-10 preview (none spilled); release #1 is owned ONLY by repo_releases.
+    _seed_metadata_preview(repository, total_count=15, preview_items=items[:10])
+
+    scoped_rel1 = release_notes_entity_key(f"gh:{READER}", "release-RE_kwDOrel0001")
+    executed_sql: list[str] = []
+    real_write_tx = repo_metadata.catalog_write_tx
+
+    def traced_write_tx(home: Path, slug: str, fn: Any, **kwargs: Any) -> Any:
+        def wrapped(db: sqlite3.Connection) -> Any:
+            db.set_trace_callback(executed_sql.append)
+            try:
+                return fn(db)
+            finally:
+                db.set_trace_callback(None)
+
+        return real_write_tx(home, slug, wrapped, **kwargs)
+
+    monkeypatch.setattr(repo_metadata, "catalog_write_tx", traced_write_tx)
+
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=60)
+    data = repo_metadata_data()
+    data["repository"]["releases"] = {"totalCount": 15, "nodes": []}
+    data["repository"]["latestRelease"] = None
+    payload, rev, spilled = parse_repo_pulse_meta(
+        data, expected_login=READER, fetched_at=utc_stamp(fixed_clock[0])
+    )
+    assert publish_repo_metadata(
+        repository,
+        reader=f"gh:{READER}",
+        payload=payload,
+        revision=rev,
+        stamp=PullRefreshStamp(
+            outcome="succeeded", at=utc_stamp(fixed_clock[0]), reader=f"gh:{READER}"
+        ),
+        spilled_notes=spilled,
+    )
+
+    blob_meta_updates = [
+        sql for sql in executed_sql if "UPDATE blob_meta" in sql and scoped_rel1 in sql
+    ]
+    assert blob_meta_updates == []
+    still_there = read_release_notes(
+        repository.home, repository.slug, "release-RE_kwDOrel0001", reader=f"gh:{READER}"
+    )
+    assert still_there is not None and "Spilled release detail line." in still_there.description

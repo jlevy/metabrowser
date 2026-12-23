@@ -2315,6 +2315,8 @@ type MetabrowserSdk = {
   loadKpressAssets(manifest: KpressAssetManifest): Promise<void>;
   /** The shared changed-files tree model, loaded once on demand (static/changed-files-tree.js). */
   loadChangedFilesTree(): Promise<MetabrowserChangedFilesTree>;
+  /** Lazily load the GitHub plugin's `pullStateIcon` helper on demand (static/plugin-sdk-views.js). */
+  loadPullStateIcon?: () => Promise<MetabrowserGithubPullStateIcon | null>;
   /**
    * What a link in authored text opens (static/repository-links.js). Resolves to null off
    * GitHub repository pages or when the load fails or exceeds its shared deadline.

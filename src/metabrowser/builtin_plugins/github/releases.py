@@ -86,6 +86,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     ReleaseNotesBlob,
     ReleaseSummary,
     RepoMetadataPayload,
+    RepoMetadataRecord,
     encode_release_notes_owners,
     read_release_notes,
     release_notes_entity_key,
@@ -767,31 +768,41 @@ def _read_list_refresh_in_tx(db: sqlite3.Connection) -> PullRefreshStamp | None:
 
 def _read_repo_metadata_in_tx(
     db: sqlite3.Connection, *, reader: str, source: str
-) -> tuple[RepoMetadataPayload | None, str, PullRefreshStamp | None]:
+) -> RepoMetadataRecord | None:
     row = db.execute(
-        "SELECT revision, payload_json, stamp_json "
+        "SELECT reader, source, revision, payload_json, stamp_json, observed_at "
         "FROM repo_metadata WHERE reader = ? AND source = ?",
         (reader, source),
     ).fetchone()
     if row is None:
-        return None, "", None
-    rev, payload_json, stamp_json = row
+        return None
+    row_reader, row_source, rev, payload_json, stamp_json, observed_at = row
     if (
-        not isinstance(rev, str)
+        not isinstance(row_reader, str)
+        or not isinstance(row_source, str)
+        or row_source != source
+        or not isinstance(rev, str)
         or not isinstance(payload_json, str)
         or not isinstance(stamp_json, str)
+        or not isinstance(observed_at, str)
     ):
-        return None, "", None
-    stamp: PullRefreshStamp | None = None
-    with contextlib.suppress(ValueError):
-        stamp = PullRefreshStamp.model_validate_json(stamp_json)
-    if not payload_json or len(payload_json.encode("utf-8")) > REPO_METADATA_MAX_PAYLOAD_BYTES:
-        return None, "", stamp
+        return None
     try:
-        payload = RepoMetadataPayload.model_validate_json(payload_json)
+        stamp = PullRefreshStamp.model_validate_json(stamp_json)
     except (ValueError, ValidationError):
-        return None, "", stamp
-    return payload, rev, stamp
+        return None
+    payload: RepoMetadataPayload | None = None
+    if payload_json and len(payload_json.encode("utf-8")) <= REPO_METADATA_MAX_PAYLOAD_BYTES:
+        with contextlib.suppress(ValueError, ValidationError):
+            payload = RepoMetadataPayload.model_validate_json(payload_json)
+    return RepoMetadataRecord(
+        reader=row_reader,
+        source=row_source,
+        revision=rev if payload is not None else "",
+        payload=payload,
+        last_refresh=stamp,
+        observed_at=observed_at,
+    )
 
 
 def _empty_snapshot() -> ReleasesSnapshot:
@@ -881,20 +892,16 @@ def _read_releases_snapshot_parts(
         metadata_revision = ""
         metadata_reader: str | None = None
         if version >= 7 and active_reader:
-            md_payload, md_rev, md_stamp = _read_repo_metadata_in_tx(
-                db, reader=active_reader, source=source
-            )
-            effective_md_stamp = (
-                repo_metadata_last_refresh(home, source, None) if md_stamp is None else md_stamp
-            )
+            md_record = _read_repo_metadata_in_tx(db, reader=active_reader, source=source)
+            effective_md_stamp = repo_metadata_last_refresh(home, source, md_record)
             md_mismatch = (
                 effective_md_stamp is not None
                 and effective_md_stamp.reader is not None
                 and effective_md_stamp.reader != active_reader
             )
-            if md_payload is not None and not md_mismatch:
-                metadata_payload = md_payload
-                metadata_revision = md_rev
+            if md_record is not None and md_record.payload is not None and not md_mismatch:
+                metadata_payload = md_record.payload
+                metadata_revision = md_record.revision
                 metadata_reader = active_reader
 
         return (
@@ -1601,7 +1608,10 @@ async def _fetch_stepped_down_page(
         try:
             response = await get_response(path, etag=None, now=pull_list.utc_now())
         except PageTooLargeError as exc:
-            smaller = next((cand for cand in _RELEASES_PAGE_SIZES if cand < size), None)
+            smaller = next(
+                (cand for cand in _RELEASES_PAGE_SIZES if cand < size and offset % cand == 0),
+                None,
+            )
             if smaller is None:
                 raise PullDataError(
                     "record_too_large",
@@ -1937,7 +1947,8 @@ def build_releases_envelope(
             limit=effective_query.limit,
         )
 
-    generation = revision[:16]
+    catalog_digest = revision
+    generation = catalog_digest[:16]
     offset = 0
     if effective_query.after is not None:
         cursor_gen, cursor_offset = parse_releases_cursor(effective_query.after)

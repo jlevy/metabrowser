@@ -1053,11 +1053,14 @@ def publish_repo_metadata(
                 for stale_key, stale_sha, stale_meta_json in stale_rows:
                     if not isinstance(stale_key, str) or stale_key in active_keys:
                         continue
-                    remaining_owners = (
+                    existing_owners = (
                         release_notes_owners(stale_meta_json)
                         if isinstance(stale_meta_json, str)
                         else {RELEASE_NOTES_OWNER_METADATA}
-                    ) - {RELEASE_NOTES_OWNER_METADATA}
+                    )
+                    if RELEASE_NOTES_OWNER_METADATA not in existing_owners:
+                        continue
+                    remaining_owners = existing_owners - {RELEASE_NOTES_OWNER_METADATA}
                     if remaining_owners:
                         db.execute(
                             "UPDATE blob_meta SET meta_json = ? WHERE kind = ? AND entity_key = ?",

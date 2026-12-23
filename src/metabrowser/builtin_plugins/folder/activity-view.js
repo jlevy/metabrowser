@@ -49,7 +49,7 @@ const PULL_MORE_TIP_LIMIT = 5;
 let activityInstanceSequence = 0;
 let releaseNotesIdSequence = 0;
 /**
- * GitHub plugin's `pullStateIcon` once lazily loaded via `mb.plugins.load("github")`, shared
+ * Shared `pullStateIcon` helper once lazily loaded via `mb.loadPullStateIcon()`, reused
  * across Activity mounts so Band 3 branch linked-PR lines use the exact Pulls state glyphs.
  *
  * @type {MetabrowserGithubPullStateIcon | null}
@@ -59,7 +59,8 @@ let loadedPullStateIcon = null;
 let loadingPullStateIcon = null;
 
 /**
- * Lazily load the GitHub plugin's `pullStateIcon` without importing plugin internals.
+ * Lazily load the shared `pullStateIcon` helper through the SDK so `folder` stays decoupled
+ * from optional provider plugins.
  *
  * @param {MetabrowserPublicSdk} mb
  * @returns {Promise<MetabrowserGithubPullStateIcon | null>}
@@ -71,24 +72,16 @@ function ensurePullStateIcon(mb) {
   if (loadingPullStateIcon) {
     return loadingPullStateIcon;
   }
-  const loader = mb.plugins?.load;
-  if (typeof loader !== "function") {
+  if (typeof mb.loadPullStateIcon !== "function") {
     return Promise.resolve(null);
   }
-  loadingPullStateIcon = Promise.resolve(loader("github"))
-    .then((exports) => {
-      const fn =
-        exports &&
-        typeof exports === "object" &&
-        typeof (/** @type {{pullStateIcon?: unknown}} */ (exports).pullStateIcon) === "function"
-          ? /** @type {MetabrowserGithubPullStateIcon} */ (
-              /** @type {{pullStateIcon: unknown}} */ (exports).pullStateIcon
-            )
-          : null;
-      if (fn) {
+  loadingPullStateIcon = Promise.resolve(mb.loadPullStateIcon())
+    .then((fn) => {
+      if (typeof fn === "function") {
         loadedPullStateIcon = fn;
+        return fn;
       }
-      return fn;
+      return null;
     })
     .catch(() => null)
     .finally(() => {
@@ -379,7 +372,7 @@ function ensureFeedObjectViews(mb) {
         lastRefSig = titleRefSig;
         if (titleRef) {
           refSlot.replaceChildren(
-            createRefChipElement(mb, doc, titleRef.ref ?? titleRef.name, {
+            createRefChipElement(mb, doc, titleRef.name, {
               label: titleRef.label,
               kind: titleRef.kind,
               menu: false,
@@ -445,7 +438,7 @@ function ensureFeedObjectViews(mb) {
       if (detailSig !== lastDetailSig) {
         lastDetailSig = detailSig;
         if (metaRef) {
-          const chip = createRefChipElement(mb, doc, metaRef.ref ?? metaRef.name, {
+          const chip = createRefChipElement(mb, doc, metaRef.name, {
             label: metaRef.label,
             kind: metaRef.kind,
             menu: false,
@@ -1482,6 +1475,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       snap && typeof snap === "object" ? /** @type {Record<string, unknown>} */ (snap) : null;
     const nextAfter =
       typeof rec?.next_after === "string" && rec.next_after.length > 0 ? rec.next_after : null;
+    if (rec?.backing === "releases" && rec?.truncated === true && nextAfter === null) {
+      return;
+    }
     releasesLoadingMore = true;
     repaint();
     try {
@@ -2607,21 +2603,28 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
     // Inline "Show all" / "Load more" footer backed by GET/POST /api/plugin/github/releases{-refresh}
     const hiddenPreviewCount = releases.items.length - visibleItems.length;
+    const atCacheCap = releases.backing === "releases" && releases.truncated && !releases.hasMore;
     const needsShowAll =
-      !releasesShowAll && (hiddenPreviewCount > 0 || releases.hasMore || !releases.complete);
+      !releasesShowAll &&
+      (hiddenPreviewCount > 0 || releases.hasMore || (!releases.complete && !atCacheCap));
     const needsLoadMore =
       releasesShowAll &&
+      !atCacheCap &&
       (releases.hasMore || (!releases.complete && releasesHandle !== null && !releases.refreshing));
-    const showFooter = needsShowAll || needsLoadMore || releases.refreshing;
+    const showCapCaption = atCacheCap && !needsShowAll;
+    const showFooter = needsShowAll || needsLoadMore || showCapCaption || releases.refreshing;
     const footerSig = JSON.stringify([
       showFooter,
       needsShowAll,
       needsLoadMore,
+      showCapCaption,
       visibleItems.length,
+      releases.backing,
       releases.totalCount,
       releases.cachedCount,
       releases.hasMore,
       releases.complete,
+      releases.truncated,
       releases.refreshing,
       releasesLoadingMore,
     ]);
@@ -2633,16 +2636,27 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       } else {
         /** @type {Node[]} */
         const footerNodes = [];
-        const countSpan = doc.createElement("span");
-        countSpan.className = "folder-activity-releases-count";
-        if (releases.totalCount !== null && releases.totalCount > visibleItems.length) {
+        if (showCapCaption && !releases.refreshing) {
+          const countSpan = doc.createElement("span");
+          countSpan.className = "folder-activity-releases-count";
+          const word = visibleItems.length === 1 ? "release" : "releases";
+          countSpan.textContent = `Showing the latest ${mb.formatInteger(visibleItems.length)} cached ${word}`;
+          footerNodes.push(countSpan);
+        } else if (releases.totalCount !== null && releases.totalCount > visibleItems.length) {
+          const countSpan = doc.createElement("span");
+          countSpan.className = "folder-activity-releases-count";
           countSpan.textContent = `Showing ${mb.formatInteger(visibleItems.length)} of ${mb.formatInteger(releases.totalCount)} releases`;
-        } else if (releases.refreshing) {
-          countSpan.textContent = "Loading full release history…";
-        } else {
+          footerNodes.push(countSpan);
+        } else if (!releases.refreshing) {
+          const countSpan = doc.createElement("span");
+          countSpan.className = "folder-activity-releases-count";
           countSpan.textContent = `Showing ${mb.formatInteger(visibleItems.length)} releases`;
+          footerNodes.push(countSpan);
         }
-        footerNodes.push(countSpan);
+
+        if (releases.refreshing) {
+          footerNodes.push(mb.createLoadingProgress("updating", "Loading full release history"));
+        }
 
         if (needsShowAll) {
           const showAllBtn = doc.createElement("button");
@@ -2664,12 +2678,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           const moreBtn = doc.createElement("button");
           moreBtn.type = "button";
           moreBtn.className = "btn folder-activity-releases-load-more";
-          moreBtn.textContent = releasesLoadingMore ? "Loading…" : "Load more";
+          moreBtn.textContent = "Load more";
           moreBtn.disabled = releasesLoadingMore;
           moreBtn.addEventListener("click", () => {
             void loadNextReleasesPage();
           });
           footerNodes.push(moreBtn);
+          if (releasesLoadingMore) {
+            footerNodes.push(mb.createLoadingProgress("updating", "Loading more releases"));
+          }
         }
 
         releasesFooter.replaceChildren(...footerNodes);
@@ -2838,7 +2855,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       const lead = doc.createElement("div");
       lead.className = "folder-activity-ref-lead";
       lead.append(
-        createRefChipElement(mb, doc, br.ref, {
+        createRefChipElement(mb, doc, br.name, {
           label: br.name,
           kind: br.chip,
           ref: br.ref,
@@ -2954,7 +2971,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       const lead = doc.createElement("div");
       lead.className = "folder-activity-ref-lead";
       lead.append(
-        createRefChipElement(mb, doc, tag.ref, {
+        createRefChipElement(mb, doc, tag.name, {
           label: tag.name,
           kind: "tag",
           ref: tag.ref,

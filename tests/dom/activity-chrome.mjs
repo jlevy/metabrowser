@@ -473,13 +473,56 @@ try {
   assert.equal(releasesAfterShowAll, 7, "Show all must display all 7 cached GitHub releases");
 
   // Band 3: Clicking a standalone `mb.refChip(..., { menu: "inline" })` opens `.git-ref-menu`!
+  // Review A (A2): verify chip payloads pass bare branch/tag names (never `refs/heads/...` or `refs/tags/...`).
+  const refChipMeta = await d.evaluate(`(() => ({
+    branches: [...document.querySelectorAll(".folder-activity-branches-list button.git-ref[data-ref-menu]")].map(
+      (el) => JSON.parse(el.getAttribute("data-ref-menu") || "{}"),
+    ),
+    tags: [...document.querySelectorAll(".folder-activity-tags-list button.git-ref.git-ref-tag[data-ref-menu]")].map(
+      (el) => JSON.parse(el.getAttribute("data-ref-menu") || "{}"),
+    ),
+  }))()`);
+  assert.ok(
+    refChipMeta.branches.length >= 2,
+    `expected >= 2 branch chips: ${JSON.stringify(refChipMeta.branches)}`,
+  );
+  for (const br of refChipMeta.branches) {
+    assert.ok(
+      !String(br.name).startsWith("refs/"),
+      `branch refChip.name must be bare: ${JSON.stringify(br)}`,
+    );
+    assert.equal(br.name, br.label, `branch refChip.name must match label: ${JSON.stringify(br)}`);
+    assert.ok(
+      String(br.ref).endsWith(`/${br.name}`),
+      `branch refChip.ref must end with /name: ${JSON.stringify(br)}`,
+    );
+  }
+  assert.ok(
+    refChipMeta.tags.length >= 1,
+    `expected >= 1 tag chip: ${JSON.stringify(refChipMeta.tags)}`,
+  );
+  for (const tag of refChipMeta.tags) {
+    assert.ok(
+      !String(tag.name).startsWith("refs/"),
+      `tag refChip.name must be bare: ${JSON.stringify(tag)}`,
+    );
+    assert.equal(tag.name, tag.label, `tag refChip.name must match label: ${JSON.stringify(tag)}`);
+    assert.equal(
+      tag.ref,
+      `refs/tags/${tag.name}`,
+      `tag refChip.ref must be refs/tags/<name>: ${JSON.stringify(tag)}`,
+    );
+  }
+
   await d.evaluate(
     `document.querySelector(".folder-activity-branches-list button.git-ref[data-ref-menu]").click()`,
   );
   await reach("interact", `Boolean(document.querySelector(".git-ref-menu"))`);
-  const refMenuLabels = await d.evaluate(
-    `[...document.querySelectorAll(".git-ref-menu .menu-item")].map((el) => el.textContent?.trim() ?? "")`,
-  );
+  const refMenuInfo = await d.evaluate(`(() => ({
+    labels: [...document.querySelectorAll(".git-ref-menu .menu-item")].map((el) => el.textContent?.trim() ?? ""),
+    hrefs: [...document.querySelectorAll(".git-ref-menu a.menu-item[href]")].map((el) => el.getAttribute("href") ?? ""),
+  }))()`);
+  const refMenuLabels = refMenuInfo.labels;
   assert.ok(
     refMenuLabels.some((t) => t.includes("Copy Branch Name")),
     `inline ref menu missing Copy Branch Name: ${JSON.stringify(refMenuLabels)}`,
@@ -488,6 +531,12 @@ try {
     refMenuLabels.some((t) => t.includes("View This Branch")),
     `inline ref menu missing View This Branch: ${JSON.stringify(refMenuLabels)}`,
   );
+  for (const href of refMenuInfo.hrefs) {
+    assert.ok(
+      !href.includes("refs/heads/refs/heads/") && !href.includes("refs/tags/refs/tags/"),
+      `Open on GitHub URL must not double ref prefix: ${href}`,
+    );
+  }
   // Dismiss ref menu cleanly.
   await d.evaluate(
     `document.querySelector(".folder-activity-branches-list button.git-ref[data-ref-menu]").click()`,

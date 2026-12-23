@@ -2430,6 +2430,50 @@
     }
     return "";
   }
+  /** @type {MetabrowserGithubPullStateIcon | null} */
+  let cachedPullStateIcon = null;
+  /** @type {Promise<MetabrowserGithubPullStateIcon | null> | null} */
+  let pendingPullStateIcon = null;
+
+  /**
+   * Lazily load the GitHub plugin's `pullStateIcon` helper on demand, resolving to `null`
+   * when the GitHub plugin is disabled or unavailable.
+   *
+   * @returns {Promise<MetabrowserGithubPullStateIcon | null>}
+   */
+  function loadPullStateIcon() {
+    if (cachedPullStateIcon) {
+      return Promise.resolve(cachedPullStateIcon);
+    }
+    if (pendingPullStateIcon) {
+      return pendingPullStateIcon;
+    }
+    const loader = mb.plugins?.load;
+    if (typeof loader !== "function") {
+      return Promise.resolve(null);
+    }
+    pendingPullStateIcon = Promise.resolve(loader("github"))
+      .then((exports) => {
+        const fn =
+          exports &&
+          typeof exports === "object" &&
+          typeof (/** @type {{pullStateIcon?: unknown}} */ (exports).pullStateIcon) === "function"
+            ? /** @type {MetabrowserGithubPullStateIcon} */ (
+                /** @type {{pullStateIcon: unknown}} */ (exports).pullStateIcon
+              )
+            : null;
+        if (fn) {
+          cachedPullStateIcon = fn;
+        }
+        return fn;
+      })
+      .catch(() => null)
+      .finally(() => {
+        pendingPullStateIcon = null;
+      });
+    return pendingPullStateIcon;
+  }
+
   /** @typedef {"github" | "issue" | "pull" | "file"} LinkMarkKind */
   /** @typedef {{node: HTMLElement, pair?: HTMLSpanElement, leading?: boolean, kind?: LinkMarkKind, svg?: string, supplied?: Element, href?: string | null}} LinkMark */
   /** @type {WeakMap<HTMLElement, LinkMark>} */
@@ -8439,8 +8483,11 @@
       let activeController = null;
       /** @type {AbortController | null} */
       let activePostController = null;
+      /** @type {AbortController | null} */
+      let activePageController = null;
       let pollCount = 0;
       let runToken = 0;
+      let pageToken = 0;
       let disposed = false;
       let autoRefreshAttempted = false;
       /** @type {Record<string, unknown> | null} */
@@ -8502,8 +8549,42 @@
         return {};
       }
 
+      /**
+       * Preserve already-paginated rows and `next_after` when a page-1 refresh/poll envelope
+       * describes the exact same `(generation, backing)` snapshot.
+       *
+       * @param {Record<string, unknown> | null} prev
+       * @param {unknown} next
+       * @returns {unknown}
+       */
+      function mergePreservingPaginated(prev, next) {
+        if (!prev || !next || typeof next !== "object") {
+          return next;
+        }
+        const nextRec = /** @type {Record<string, unknown>} */ (next);
+        const sameGen =
+          typeof prev.generation === "string" &&
+          prev.generation.length > 0 &&
+          prev.generation === nextRec.generation &&
+          prev.backing === nextRec.backing;
+        if (
+          sameGen &&
+          Array.isArray(prev.rows) &&
+          Array.isArray(nextRec.rows) &&
+          prev.rows.length > nextRec.rows.length
+        ) {
+          return {
+            ...nextRec,
+            rows: prev.rows,
+            next_after: prev.next_after,
+          };
+        }
+        return nextRec;
+      }
+
       function cancelWork() {
         runToken += 1;
+        pageToken += 1;
         if (pollTimer !== null) {
           clearTimer(pollTimer);
           pollTimer = null;
@@ -8516,6 +8597,14 @@
         if (activeController !== null) {
           activeController.abort();
           activeController = null;
+        }
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
+        }
+        if (activePageController !== null) {
+          activePageController.abort();
+          activePageController = null;
         }
         pollCount = 0;
       }
@@ -8548,13 +8637,40 @@
         }
       }
 
+      /** @param {string} after */
+      async function fetchCursorPage(after) {
+        const route = routeFor(after);
+        if (activePageController !== null) {
+          activePageController.abort();
+          activePageController = null;
+        }
+        const controller = new AbortController();
+        activePageController = controller;
+        try {
+          const response = await fetchImpl(route, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("GET", route, response.status, code);
+          }
+          return await response.json();
+        } finally {
+          if (activePageController === controller) {
+            activePageController = null;
+          }
+        }
+      }
+
       /**
        * @param {number} token
        * @param {{retry?: boolean, speculative?: boolean}} body
        */
       async function postRefresh(token, body) {
         const controller = new AbortController();
-        activeController = controller;
         activePostController = controller;
         try {
           const response = await fetchImpl(POST_ROUTE, {
@@ -8589,15 +8705,12 @@
           if (activePostController === controller) {
             activePostController = null;
           }
-          if (activeController === controller) {
-            activeController = null;
-          }
         }
       }
 
       /** @param {number} token */
       function schedulePoll(token) {
-        if (disposed || token !== runToken) {
+        if (disposed || token !== runToken || pollTimer !== null) {
           return;
         }
         if (pollCount >= maxPolls) {
@@ -8617,14 +8730,15 @@
             if (disposed || token !== runToken) {
               return;
             }
-            if (next && typeof next === "object") {
-              lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+            const effectiveNext = mergePreservingPaginated(lastSnapshot, next);
+            if (effectiveNext && typeof effectiveNext === "object") {
+              lastSnapshot = /** @type {Record<string, unknown>} */ (effectiveNext);
             }
             const refreshing =
-              next &&
-              typeof next === "object" &&
-              /** @type {Record<string, unknown>} */ (next).refreshing === true;
-            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+              effectiveNext &&
+              typeof effectiveNext === "object" &&
+              /** @type {Record<string, unknown>} */ (effectiveNext).refreshing === true;
+            controls?.update(effectiveNext, { freshness: refreshing ? "refreshing" : "current" });
             if (refreshing) {
               schedulePoll(token);
             }
@@ -8646,7 +8760,13 @@
       async function startBackgroundRefresh(token, body) {
         try {
           const started = await postRefresh(token, body);
-          if (disposed || token !== runToken || !started?.releases) {
+          if (disposed || token !== runToken) {
+            return;
+          }
+          if (!started?.releases) {
+            if (lastSnapshot?.refreshing === true) {
+              schedulePoll(token);
+            }
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.releases);
@@ -8662,16 +8782,20 @@
             } else {
               const exact = await fetchPage(token, null);
               if (!disposed && token === runToken) {
-                if (exact && typeof exact === "object") {
-                  lastSnapshot = /** @type {Record<string, unknown>} */ (exact);
+                const effectiveExact = mergePreservingPaginated(lastSnapshot, exact);
+                if (effectiveExact && typeof effectiveExact === "object") {
+                  lastSnapshot = /** @type {Record<string, unknown>} */ (effectiveExact);
                 }
-                controls?.update(exact, { freshness: "current" });
+                controls?.update(effectiveExact, { freshness: "current" });
               }
             }
             return;
           }
-          lastSnapshot = env;
-          controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
+          const effectiveEnv = /** @type {Record<string, unknown>} */ (
+            mergePreservingPaginated(lastSnapshot, env)
+          );
+          lastSnapshot = effectiveEnv;
+          controls?.update(effectiveEnv, { freshness: refreshing ? "refreshing" : "current" });
           if (refreshing) {
             schedulePoll(token);
           }
@@ -8730,17 +8854,32 @@
               : null);
 
           if (cursor) {
-            cancelWork();
             const token = runToken;
+            pageToken += 1;
+            const pToken = pageToken;
             try {
-              const nextPage = await fetchPage(token, cursor);
-              if (disposed || token !== runToken) {
+              const nextPage = await fetchCursorPage(cursor);
+              if (disposed || token !== runToken || pToken !== pageToken) {
                 return lastSnapshot ?? nextPage;
               }
               if (!nextPage || typeof nextPage !== "object") {
                 return lastSnapshot ?? nextPage;
               }
               const pageRec = /** @type {Record<string, unknown>} */ (nextPage);
+              const prevGen =
+                typeof lastSnapshot?.generation === "string" && lastSnapshot.generation
+                  ? lastSnapshot.generation
+                  : null;
+              const pageGen =
+                typeof pageRec.generation === "string" && pageRec.generation
+                  ? pageRec.generation
+                  : null;
+              if (
+                (prevGen !== null && pageGen !== null && prevGen !== pageGen) ||
+                (lastSnapshot?.backing === "releases" && pageRec.backing !== "releases")
+              ) {
+                return lastSnapshot;
+              }
               const prevRows = Array.isArray(lastSnapshot?.rows) ? lastSnapshot.rows : [];
               const addedRows = Array.isArray(pageRec.rows) ? pageRec.rows : [];
               /** @type {Set<string>} */
@@ -8760,12 +8899,21 @@
                 }
                 combined.push(row);
               }
+              /** @type {Record<string, unknown>} */
               const merged = {
                 ...(lastSnapshot ?? {}),
                 ...pageRec,
                 rows: combined,
               };
               lastSnapshot = merged;
+              if (
+                merged.refreshing === true &&
+                pollTimer === null &&
+                activePostController === null &&
+                activeController === null
+              ) {
+                schedulePoll(token);
+              }
               return merged;
             } catch (error) {
               const errCode =
@@ -8881,7 +9029,6 @@
         onIdle() {
           if (activePostController !== null) {
             autoRefreshAttempted = false;
-            activePostController = null;
           }
           cancelWork();
         },
@@ -9396,6 +9543,7 @@
     forgetPreview,
     giveAuthorTitlesBack,
     loadChangedFilesTree,
+    loadPullStateIcon,
     loadRepositoryLinks,
     mountCounterpart,
     prefetchCounterpart,
