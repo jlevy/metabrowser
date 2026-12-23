@@ -3,10 +3,11 @@ type: is
 id: is-01maj1m6k0bd3gx8p8g0yz8rhb
 title: "CI overhaul Phase 2: unified Python ci_gate, setup-env composite action, and fast Tier 1/2 ci.yml"
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md
+delegate: antigravity-4554c475@spud10.local
 labels: []
 dependencies:
   - type: blocks
@@ -14,6 +15,9 @@ dependencies:
   - type: blocks
     target: is-01maj1m80w0q2festd3h120q80
 parent_id: is-01m7wysgm9rg3fdch55nst1wrn
+hold: null
+hold_until: null
 created_at: 2026-12-23T18:11:43.839Z
-updated_at: 2026-12-23T18:12:16.390Z
+updated_at: 2026-12-23T22:15:26.548Z
+started_at: 2026-12-23T22:15:26.547Z
 ---
