@@ -4107,6 +4107,14 @@ primitive. Overview’s panels and a pull request’s sections carry it, and
 A heading that counts its section sets the count beside its name
 ([Heading Tallies](#heading-tallies)), as Review comments does.
 
+Separate unrelated concepts into distinct titled `.section-heading` sections rather than
+grouping them inside one box—for example, `Releases` sits in its own collapsible section
+with a `.heading-tally` and full list, separate from a two-column `Branches` and `Tags`
+ref section. Everywhere branches and tags appear outside the navigation chooser, reuse
+`mb.refChip`
+([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) and
+its uniform ref menu rather than ad-hoc “View branch” or “View tag” buttons.
+
 ### Overview Summarizes Peer Tabs
 
 Every summary section on `Overview` (`O`) is a briefer, collapsible projection of a peer
@@ -4115,15 +4123,6 @@ detail tab (`Activity`, `Contributors`, `Commits`, `Pulls`, `Issues`, and `Treem
 separate simplified component.
 That keeps key facts concise above the fold while the `README` starts immediately below,
 and ensures drilling into any peer tab feels like expanding the same surface.
-
-Separate unrelated concepts into distinct titled sections rather than grouping them
-inside one box. For example, `Releases` sits in its own collapsible `.section-heading`
-section with a `.heading-tally` and full list, separate from the two-column `Branches`
-and `Tags` ref section.
-Everywhere branches and tags appear outside the navigation chooser, reuse `mb.refChip`
-(`.git-ref`, `.git-ref-local`, `.git-ref-remote`, `.git-ref-tag`, `--git-ref-font-size`)
-and its uniform inline ref menu rather than ad-hoc `"View branch"` or `"View tag"`
-buttons.
 
 ### Spread Complementary Information Across Wide Panes
 

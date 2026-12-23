@@ -82,9 +82,10 @@ immediately visible:
   (`mb.objects`, `mb.objects.projection`, `mb.objects.mountList`) and the shipped
   flock-free WAL + hybrid blob storage layer
   ([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)):
-  extending `sources/<slug>/pulls/catalog.sqlite3` from live `CATALOG_SCHEMA = 6` to
-  `CATALOG_SCHEMA = 7+` via `cache/local_sqlite.py` paired with Model 3
-  `ProviderBlobStore` (`cache/provider_blobs.py`) for `>= 4–16 KiB` detail payloads.
+  extending `sources/<slug>/pulls/catalog.sqlite3` from Phase 0’s `CATALOG_SCHEMA = 6`
+  through `CATALOG_SCHEMA = 8` on `main` (Phases 1–2) to `CATALOG_SCHEMA = 9+` via
+  `cache/local_sqlite.py` paired with Model 3 `ProviderBlobStore`
+  (`cache/provider_blobs.py`) for `>= 4–16 KiB` detail payloads.
   Every `GET` draws from cache first with zero side effects on quiescent or read-only
   caches, and every background `POST` refresh performs an idempotent atomic update that
   re-renders mounted surfaces in place without layout shift or blanking images.
@@ -183,7 +184,7 @@ Metabrowser already builds, and where each piece belongs in this design.
 | **Code → Branches** (`.../branches`) | Which branches exist, which are active, and which have PRs? | Ref chooser (`GET /api/source/refs`) with cached PR badges (`ref_pulls.py`), sorted newest first | Branch count in `Overview`, **Active Branches** strip in `Activity`, and branch creation/deletion events in the Activity News Feed; local `for-each-ref` + `ref_pulls.py` + GitHub `/activity` |
 | **Code → Releases and Tags** (`.../releases`, `.../tags`) | What is the latest release, what is the release cadence, and what shipped? | Local Git tags in ref chooser only; no GitHub Releases (`arch-plugin-github.md`) | Latest release and total count in root header / About; **Recent Releases** strip (with expandable KPress release notes) and `Releases` filter in `Activity` tab; GraphQL `releases` snapshot with local `refs/tags/*` fallback |
 | **Code → Activity** (`.../activity`) | What ref-level mutations occurred recently: pushes, force-pushes, PR merges, branch creations/deletions? | None | Authoritative GitHub source (`GET repos/{o}/{r}/activity`) feeding the **`Activity` (`Y`)** News Feed and `Overview`’s Recent Activity digest |
-| **Pull requests** (`.../pulls`) | What PRs are open, ready to merge, stacked, or recently merged? | `Pulls` (`P`) main tab, `/pulls`, `/pull/<n>`, `/stack/<n>`, merge readiness (`pull_status`), guided reviews, flock-free WAL SQLite catalog (`CATALOG_SCHEMA = 6` with `pulls_fts`, indexed columns, `pull_ops`/`repo_ops`, warm RAM overlay, and `ProviderBlobStore`) | Open/ready/merged summary counts on `Overview` and PR velocity + PR events in `Activity`, all drilling directly into **existing `Pulls` (`P`) / `/pull/<n>` / `/stack/<n>`**; read from cached `catalog.sqlite3` at zero extra API cost |
+| **Pull requests** (`.../pulls`) | What PRs are open, ready to merge, stacked, or recently merged? | `Pulls` (`P`) main tab, `/pulls`, `/pull/<n>`, `/stack/<n>`, merge readiness (`pull_status`), guided reviews, flock-free WAL SQLite catalog (live on `main` at `CATALOG_SCHEMA = 8` with `pulls_fts`, indexed columns, `pull_ops`/`repo_ops`, `repo_metadata`, `commit_attributions`, `contributor_profiles`, warm RAM overlay, and `ProviderBlobStore`) | Open/ready/merged summary counts on `Overview` and PR velocity and PR events in `Activity`, all drilling directly into **existing `Pulls` (`P`) / `/pull/<n>` / `/stack/<n>`**; read from cached `catalog.sqlite3` at zero extra API cost |
 | **Issues** (`.../issues`) | How large is the issue backlog, what issues are open, and what is the discussion? | None (`mb-9rrc` deferred prior provider-store plan) | **Phases 1–3:** exact non-PR open-issue count from GraphQL `issues(states: OPEN)` (fixing REST’s misleading `open_issues_count`, which mixes PRs and issues) in `Overview` and `Activity` Pulse, plus bounded `/events` issue events linking to GitHub. **Phases 4–5:** full read-only **`Issues`** main tab next to `Pulls`, `/issues` list, `/issue/<n>` page reusing PR’s Conversation view, `issues` and `issues_fts` tables inside unified WAL `catalog.sqlite3` paired with `ProviderBlobStore` `issue-<n>.json` blobs, Quick Search, and bi-directional PR↔Issue links |
 | **Actions** (`.../actions`) | Is the default branch green? | PR head checks and readiness only | Default-branch latest commit `statusCheckRollup.state` badge in root header / `Overview` (included free in the 1-point `RepoPulseMeta` GraphQL query); full runs stay on GitHub |
 | **Insights → Pulse** (`.../pulse`) | What happened in the last 24h / 7d / 30d: PRs merged vs opened, issues closed vs opened, commits pushed, active authors, net files/lines changed? | None | **Pulse Header Band** at the top of the **`Activity` (`Y`)** tab (with flexible `24h` / `7d` / `30d` / `90d` / `1y` / `All` windows) + compact KPIs on `Overview`; local Git + cached `catalog.sqlite3` + GitHub snapshots |
@@ -207,16 +208,17 @@ than merely imitate it:
    histograms, and uncapped contributor rankings locally from Git, offline, for every
    Git repository.
 2. **An indexed local WAL catalog with hybrid blob storage.** `catalog.sqlite3` (live on
-   `main` at `CATALOG_SCHEMA = 6` via `cache/local_sqlite.py` and `pull_catalog.py`)
+   `main` at `CATALOG_SCHEMA = 8` via `cache/local_sqlite.py` and `pull_catalog.py`)
    indexes pull requests by `(updated_at DESC, number DESC)`,
    `(state, updated_at DESC, number DESC)`, `head_repository`, `author`, and
    `pulls_fts`, holds operational readiness in `pull_status` and consolidated sidecars
-   in `pull_ops`/`repo_ops`, serves hot queries through a warm RAM overlay, and pairs
-   with lock-free Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) for
-   `>= 4–16 KiB` detail blobs.
-   PR pulse counts, recent PR events, per-contributor PR counts, Pulse tables, and Phase
-   4–5 Issues all share one fast per-source WAL database (`CATALOG_SCHEMA = 7+`) with
-   zero extra GitHub API calls.
+   in `pull_ops`/`repo_ops`, stores Phase 1–2 Pulse tables (`repo_metadata`,
+   `commit_attributions`, `contributor_profiles`), serves hot queries through a warm RAM
+   overlay, and pairs with lock-free Model 3 `ProviderBlobStore`
+   (`cache/provider_blobs.py`) for `>= 4–16 KiB` detail blobs.
+   PR pulse counts, recent PR events, per-contributor PR counts, Phase 3+ Pulse tables,
+   and Phase 4–5 Issues all share one fast per-source WAL database
+   (`CATALOG_SCHEMA = 9+`) with zero extra GitHub API calls.
 3. **One-point GraphQL enrichment.** Verified on 2026-12-14 against `api.github.com`
    (`jlevy/metabrowser`):
    - One GraphQL query (`RepoPulseMeta`, reported `rateLimit.cost = 1`) fetches
@@ -234,8 +236,8 @@ than merely imitate it:
 
 ### Constraints From Current `main`
 
-Codebase inspection against `main` (`9be96cd39`) establishes six hard constraints that
-shape the design:
+Codebase inspection against `main` (`59c153841`; initially measured against `9be96cd39`)
+establishes six hard constraints that shape the design:
 
 - **Git process and mailmap policy.** Every Git subprocess must go through
   `src/metabrowser/git/process.py` (`tests/test_git_arch_doc.py`). Store targets allow
@@ -568,13 +570,13 @@ Git repository or mirror.
     Beside or below it, a 7-bar day-of-week distribution (Mon–Sun, UTC).
 - **Band 2 — Releases (Standalone Collapsible Section, `mb-5dwb`):**
   - Own borderless collapsible `<section data-section="activity-releases">` using
-    standard small-caps `<h2 class="section-heading">` + reset
-    `.section-disclosure-trigger` (with `aria-controls`) + `.heading-tally` (never
+    standard small-caps `<h2 class="section-heading">`, reset
+    `.section-disclosure-trigger` (with `aria-controls`), and `.heading-tally` (never
     bundled inside one box with Branches, and never impersonated by plain Git tags).
   - Backed by cached paginated GitHub releases
     (`GET/POST /api/plugin/github/releases{-refresh}` extending past `RepoPulseMeta`’s
-    top-10 preview) with inline `"Show all / Load more"` so the full release history is
-    browsable in-app.
+    top-10 preview) with inline “Show all” / “Load more” controls so the full release
+    history is browsable in-app.
   - Each row renders a notched `mb.refChip(tag, { kind: "tag", menu: "inline" })`,
     release title, semantic `Latest` / `Pre-release` / `Draft` `--badge-*` chip,
     normalized `mb.actorIdentity`, right-aligned `mb.ageLabel` (with exact-timestamp
@@ -584,17 +586,20 @@ Git repository or mirror.
     place and expands `Releases`.
 - **Band 3 — Branches and Tags (Dedicated Two-Column Ref Section, `mb-eas5`):**
   - Own borderless collapsible `<section data-section="activity-branches">` using
-    standard `<h2 class="section-heading">` + `.heading-tally`, laid out cleanly in
+    standard `<h2 class="section-heading">` and `.heading-tally`, laid out cleanly in
     **two columns** (`Branches` | `Tags`, 50/50 at `width >= 52rem`, stacked narrow)
     populated for both local Git and GitHub repositories.
-  - Reuses Metabrowser’s existing ref-chooser visual grammar (`mb.refChip` +
-    `mb.mountRefMenus`, `.git-ref-local`, `.git-ref-remote`, `.git-ref-tag`,
-    `--git-ref-font-size`, `--compact-chip-height`, `.source-ref-selector-badge`,
-    right-aligned `.git-commit-sha` and `mb.ageLabel`, and `source-ref-selector.js`’s
-    second-line linked-PR anatomy).
+  - Reuses Metabrowser’s existing ref-chooser visual grammar
+    (`mb.refChip(..., { menu: "inline" })` standalone on non-clickable rows—delegated
+    automatically by `plugin-sdk-views.js`, never paired with `mb.mountRefMenus`—or
+    non-button overlay chips `menu: true` paired with `mb.mountRefMenus(primary, host)`
+    and its unmount cleanup only when nested inside a clickable row; `.git-ref-local`,
+    `.git-ref-remote`, `.git-ref-tag`, `--git-ref-font-size`, `--compact-chip-height`,
+    `.source-ref-selector-badge`, right-aligned `.git-commit-sha` and `mb.ageLabel`, and
+    `source-ref-selector.js`’s second-line linked-PR anatomy).
     All branch and tag actions (`Copy`, `View This Branch` / `View This Tag`,
-    `Open on GitHub`) live uniformly in the ref dropdown menu—no ad-hoc `"View branch"`
-    or `"View tag"` buttons.
+    `Open on GitHub`) live uniformly in the ref dropdown menu—no ad-hoc “View branch” or
+    “View tag” buttons.
 - **Band 4 — Full News Feed:**
   - **Kind filter chips** (with exact counts): `All`, `Commits`, `Pull Requests`,
     `Branches and Tags`, `Releases`, `Issues` (GitHub only), and `Working tree` (once
@@ -762,11 +767,11 @@ machinery:
 | Layer | New / updated modules | Responsibility |
 | --- | --- | --- |
 | Prerequisite storage foundation (Phase 0 — Shipped) | `src/metabrowser/cache/local_sqlite.py`, `src/metabrowser/cache/provider_blobs.py`, `src/metabrowser/home.py`, `src/metabrowser/builtin_plugins/github/pull_catalog.py` (`CATALOG_SCHEMA = 6`), `pull_record.py` | Live on `main` (pull requests #1126, #1127, and #1129): flock-free local SQLite WAL pool (`BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered retry, four-case RO/zero-side-effect `GET` matrix, FD-free `PrivateDirectory.verify_entry`, `pulls_fts`, warm RAM overlay, post-backfill `VACUUM`), Model 3 `ProviderBlobStore` (`blob_meta`), consolidated `pull_ops`/`repo_ops`, and zero GitHub `source_alias_lock` or `PROCESS_HANDLES` ([Local SQLite WAL and Hybrid Blob Provider Cache](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md), `mb-vzw0` closed) |
-| Core Git analytics | `src/metabrowser/git/pulse.py` (new), `src/metabrowser/git/routes.py`, `src/metabrowser/git/wire.py` | Bounded single-flight background history indexer (`PulseIndexService`), single-pass `git log` header aggregation, net window `git diff --shortstat`, contributor ranking and shared-axis sparklines, bounded per-contributor recent commits and touched directories, `ref_state` memoization, and `/api/git/{pulse,contributors,contributor}` routes |
+| Core Git analytics and configuration | `src/metabrowser/git/pulse.py` (new), `src/metabrowser/git/routes.py`, `src/metabrowser/git/wire.py`, `src/metabrowser/git/history.py`, `src/metabrowser/git/detail.py`, `src/metabrowser/config_file.py` | Bounded single-flight background history indexer (`PulseIndexService`), single-pass `git log` header aggregation, net window `git diff --shortstat`, measured bounded `--numstat` stacked commit bars (`mb-62nb`), contributor ranking and shared-axis sparklines, bounded per-contributor recent commits and touched directories, opaque `contributor_id` on history/detail rows for `Commits` normalization, validated `contributor_aliases` (`config.yml`, hashed in memory), `ref_state` memoization, and `/api/git/{pulse,contributors,contributor}` routes |
 | Core activity composer | `src/metabrowser/updates/` (new: `clump.py`, `composer.py`, `sources.py`, `routes.py`) | Pure deterministic UTC-span clumping function, squash-merge pairing, core `commits` and `refs` sources, plugin source registration seam (forward-compatible with `[[collection_source]]`), and `GET /api/updates` plus `GET /api/updates/item` |
-| GitHub plugin snapshots (Phases 1–3) | `src/metabrowser/builtin_plugins/github/repo_metadata.py`, `contributors.py`, `activity.py` (new), `avatars.py`, `sidekick.py`, `manifest.toml`, `urls.py`, `src/metabrowser/cache/paths.py` | Offline-read / async-refresh tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (`CATALOG_SCHEMA = 7+`: `repo_metadata`, append-only `commit_attributions`, `contributor_profiles`, `repo_activity`) plus `ProviderBlobStore` for large release notes, over `cache/local_sqlite.py` and `gh_budget.py`: `RepoPulseMeta` 1-point GraphQL snapshot, batched commit→user GraphQL contributor resolver + `pulls` join, conditional-ETag `/activity` + bounded `/events` snapshot, avatar size support (`40` and `80`), `cache-clear` (`clear_pulls`) wiring, and optional GitHub URL routing for `/pulse`, `/activity`, `/graphs/contributors` |
+| GitHub plugin snapshots (Phases 1–3.5) | `src/metabrowser/builtin_plugins/github/repo_metadata.py`, `contributors.py`, `activity.py` (new), `avatars.py`, `sidekick.py`, `pull_catalog.py`, `pull_list.py`, `manifest.toml`, `urls.py`, `src/metabrowser/cache/paths.py` | Offline-read / async-refresh tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (`CATALOG_SCHEMA = 7–9`: `repo_metadata`, append-only `commit_attributions`, `contributor_profiles`, `repo_activity`; optional `CATALOG_SCHEMA = 10` for `PullListRow.merge_commit_sha` in `mb-62nb`) plus `ProviderBlobStore` for release notes and paginated releases, over `cache/local_sqlite.py` and `gh_budget.py`: `RepoPulseMeta` 1-point GraphQL snapshot, batched commit→user GraphQL contributor resolver and `pulls` join, conditional-ETag `/activity` and bounded `/events` snapshot, offline `release-markdown` rendering, paginated `releases` refresh (`mb-5dwb`), avatar size support (`40` and `80`), `cache-clear` (`clear_pulls`) wiring, and GitHub URL routing for `/pulse`, `/activity`, and `/graphs/contributors` |
 | GitHub plugin Issues and shared Conversation (Phases 4–5) | `src/metabrowser/builtin_plugins/github/issue_catalog.py`, `issue_record.py`, `issue_list_refresh.py`, `issue_route.py`, `issue_markdown.py`, `conversation-view.js`, `issue-page.js`, `issues-panel.js` (new), `pull-page.js`, `urls.py`, `manifest.toml`; `src/metabrowser/static/issues-nav.js`, `issue-route.js`, `main-tabs.js`, `refresh-plan.js`; `src/metabrowser/view_routes.py`, `keymap.py`, `counterpart.py` | `issue_checkpoint`, `issues`, `issues_fts`, and `issue_refresh_stamps` tables inside unified WAL `sources/<slug>/pulls/catalog.sqlite3` (via `cache/local_sqlite.py`), per-issue `ProviderBlobStore` records (`issue-<n>.json` reusing `pull_record.py` models and `pull_text_render.py` with zero per-issue `.refresh.json` sidecars), extracted shared `conversation-view.js` used by both PRs and Issues, `Issues` (`I`) main tab beside `Pulls`, `/issues` and `/issue/<n>` address space, Quick Search provider, `updates` `issues` source, and bi-directional `#N` link resolution |
-| Folder and repo UI | `src/metabrowser/builtin_plugins/folder/` (`repo-pulse-panel.js`, `activity-view.js`, `activity-model.js`, `contributors-view.js`, `contributors-model.js`, `pulse.css`), `src/metabrowser/static/view-header.js`, `src/metabrowser/static/refresh-plan.js`, `src/metabrowser/counterpart.py` | Root header standing line, native consumption of `mb.objects`, `mb.objects.projection`, and `mb.objects.mountList` (Track Order A — zero duplicate fetches or transitional store), `repo.pulse` Overview panel above expanded `File Overview` (RP-1), lazy-loaded `Activity` (`Y`) and `Contributors` (`C`) folder views, single navigation Refresh integration, pure DOM-free `*-model.js` modules, and counterpart URLs |
+| Folder and repo UI | `src/metabrowser/builtin_plugins/folder/` (`repo-pulse-panel.js`, `activity-view.js`, `activity-model.js`, `activity.css`, `contributors-view.js`, `contributors-model.js`, `contributors.css`, `pulse-timeline-chart.js`, `pulse-kpi-strip.js`, `pulse-digest-rows.js`, `pulse.css`), `src/metabrowser/static/view-header.js`, `src/metabrowser/static/git-panel.js`, `src/metabrowser/static/refresh-plan.js`, `src/metabrowser/counterpart.py` | Root header standing line, native consumption of `mb.objects`, `mb.objects.projection`, and `mb.objects.mountList` (Track Order A — zero duplicate fetches or transitional store), `repo.pulse` Overview panel above expanded `File Overview` (RP-1), shared Phase 3.5 timeline, KPI-strip, and digest-row components reused across `Overview`, `Activity`, and `Contributors`, lazy-loaded `Activity` (`Y`) and `Contributors` (`C`) folder views, normalized author display in `Commits` (`git-panel.js`), single navigation Refresh integration, pure DOM-free `*-model.js` modules, and counterpart URLs |
 
 ### API Changes and Wire Contracts
 
@@ -798,20 +803,23 @@ registered in `tests/test_github_route_table.py` and
 | `contributors-refresh` | `POST` | `catalog.sqlite3` (`commit_attributions`, `contributor_profiles`) | Accepts optional `{logins?: [...], sample_oids?: [...]}` (explicit click uses `readers_own()`; initial top-batch uses automatic/speculative budget). Batches only unresolved commit OIDs and stale user profiles at 1 GraphQL point per batch, writing via short `BEGIN IMMEDIATE` upserts. |
 | `activity` | `GET` | `catalog.sqlite3` (`repo_activity`, `pulls`, `repo_metadata`) | Returns cached GitHub ref activity (`/activity`), bounded repo events (`/events`), release events, and indexed PR lifecycle events from `pulls`. Serves both direct `--api` inspection and the core `/api/updates` composer’s GitHub source. |
 | `activity-refresh` | `POST` | `catalog.sqlite3` (`repo_activity`) | Conditional-ETag (`If-None-Match`) refresh of `GET repos/{o}/{r}/activity` and bounded `GET repos/{o}/{r}/events` under `gh_budget`. `304` answers spend 0 rate-limit points and preserve the existing `revision`. |
+| `release-markdown` (Phase 3) | `GET` | `catalog.sqlite3` (`repo_metadata`) and `ProviderBlobStore` (`release-<id>.json`) | Renders cached release notes as inert HTML through shared `pull_text_render.render_inert_markdown` in the `markdown_projection_worker` child. Never calls `gh`. |
+| `releases` (Phase 3.5, `mb-5dwb`) | `GET` | `catalog.sqlite3` (`repo_metadata`) and `ProviderBlobStore` (`releases-*.json`) | Returns cached paginated GitHub releases extending past `RepoPulseMeta`’s 10-release preview in `{rows, next_after, complete, total_count, generation}` without impersonating plain Git tags. Never calls `gh`. |
+| `releases-refresh` (Phase 3.5, `mb-5dwb`) | `POST` | `catalog.sqlite3` (`repo_metadata`) and `ProviderBlobStore` (`releases-*.json`) | Single-flight async paginated GraphQL/REST release fetch behind `RefreshCoordinator` and `gh_budget`, publishing via Model 3 `ProviderBlobStore` and short `BEGIN IMMEDIATE` metadata commits (keeping `CATALOG_SCHEMA = 9`). Returns `202` immediately. |
 | `issues` (Phase 4) | `GET` | `catalog.sqlite3` (`issue_checkpoint`, `issues`, `issues_fts`) | Offline catalog window and Quick Search (`?state=`, `label=`, `assignee=`, `author=`, `milestone=`, `sort=`, `q=`, `after=`, `limit=`) returning canonical `issue` summaries in `{rows, next_after, complete, truncated, generation}`. Never calls `gh`. |
 | `issues-refresh` (Phase 4) | `POST` | `catalog.sqlite3` (`issue_checkpoint`, `issues`, `issues_fts`, `issue_refresh_stamps`) | Single-flight incremental async catalog refresh (GraphQL `repository.issues` or REST `repos/{o}/{r}/issues?since=` filtering out PRs) behind `RefreshCoordinator`, `gh_budget`, and shared `rate_hold`, committing via WAL `BEGIN IMMEDIATE` (with post-backfill `VACUUM` above threshold). Returns `202` immediately. |
-| `issue` (Phase 5) | `GET` | `ProviderBlobStore` (`issue-<n>.json`) + `catalog.sqlite3` (`issue_refresh_stamps`, `issues`) | Returns cached `issue` object with `description` and `conversation` facets (comments, reactions, timeline events, `linked_pulls`), freshness verdict (closed issues vouched fresh by `issues` when `updated_at` matches), and content-derived `record_revision`. Never calls `gh`. |
-| `issue-refresh` (Phase 5) | `POST` | `ProviderBlobStore` (`issue-<n>.json`) + `catalog.sqlite3` (`issue_refresh_stamps`) | Single-flight conditional `If-None-Match` refresh of issue details, comments, and timeline events under `gh_budget`, published via Model 3 `ProviderBlobStore` (lock-free atomic blob write + short `BEGIN IMMEDIATE` pointer/CAS stamp commit). Preserves last-known-good record on failure; returns `202` immediately. |
+| `issue` (Phase 5) | `GET` | `ProviderBlobStore` (`issue-<n>.json`) and `catalog.sqlite3` (`issue_refresh_stamps`, `issues`) | Returns cached `issue` object with `description` and `conversation` facets (comments, reactions, timeline events, `linked_pulls`), freshness verdict (closed issues vouched fresh by `issues` when `updated_at` matches), and content-derived `record_revision`. Never calls `gh`. |
+| `issue-refresh` (Phase 5) | `POST` | `ProviderBlobStore` (`issue-<n>.json`) and `catalog.sqlite3` (`issue_refresh_stamps`) | Single-flight conditional `If-None-Match` refresh of issue details, comments, and timeline events under `gh_budget`, published via Model 3 `ProviderBlobStore` (lock-free atomic blob write and short `BEGIN IMMEDIATE` pointer/CAS stamp commit). Preserves last-known-good record on failure; returns `202` immediately. |
 | `issue-markdown` (Phase 5) | `GET` | `ProviderBlobStore` (`issue-<n>.json`) | Renders `body` or `issue_comment/<id>` as inert HTML through `pull_text_render.render_text` in the shared `markdown_projection_worker` child (content-keyed cache, never calling `gh`). |
 
 All GitHub provider state lives inside the unified per-source WAL database
-(`sources/<slug>/pulls/catalog.sqlite3`, already live on `main` at `CATALOG_SCHEMA = 6`
-and extended at **`CATALOG_SCHEMA = 7+`** via `cache/local_sqlite.py` with zero `flock`,
-zero `PROCESS_HANDLES`, `BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered retry,
-FD-free `PrivateDirectory.verify_entry`, and the four-case RO/zero-side-effect `GET`
-reader matrix) paired with Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) under
-`sources/<slug>/pulls/` for `>= 4–16 KiB` detail payloads (`<n>.json`, `issue-<n>.json`,
-and oversized release notes).
+(`sources/<slug>/pulls/catalog.sqlite3`, live on `main` at `CATALOG_SCHEMA = 8` after
+Phases 0–2 and extended at **`CATALOG_SCHEMA = 9+`** via `cache/local_sqlite.py` with
+zero `flock`, zero `PROCESS_HANDLES`, `BEGIN IMMEDIATE`, `busy_timeout = 5000`, jittered
+retry, FD-free `PrivateDirectory.verify_entry`, and the four-case RO/zero-side-effect
+`GET` reader matrix) paired with Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`)
+under `sources/<slug>/pulls/` for `>= 4–16 KiB` detail payloads (`<n>.json`,
+`issue-<n>.json`, paginated release payloads, and oversized release notes).
 Every table and blob is scoped to `reader = "gh:<login>"`, bounded by measured caps, and
 deleted automatically by `POST /api/plugin/github/cache-clear` (`clear_pulls`),
 preserving `layout.yml` (`f04`) and fail-closed `user_version` cross-release safety.
@@ -916,7 +924,7 @@ documentation updates each implementation phase makes when it lands:
 | --- | --- |
 | [Metabrowser Concepts](../../../metabrowser-concepts.md) and [System Design](../../../metabrowser-system-design.md) | Consistent: reinforces separate lifetimes for immutable Git revisions vs. separately refreshed GitHub data, shortening the path from overview to evidence, and preserving the reader’s place during async updates. |
 | [Repository Cache](../../architecture/arch-repository-cache.md) and [Mirror Acquisition and Refresh](../../architecture/arch-mirror-acquisition-and-refresh.md) | Consistent: local folders never touch the cache; GitHub provider tables and blobs stay inside `sources/<slug>/pulls/`; store-derived caches stay under `repos/<store key>/`; Phase 0 moves GitHub provider writes off `source_alias_lock` and `PROCESS_HANDLES` onto `cache/local_sqlite.py` WAL + `ProviderBlobStore` while keeping core Git-cache `flock` (`store_fetch_lock`, `staging_entry_lock`, `use.lock`) and `LockOrder` intact. Phase 0 updates `arch-repository-cache.md`; Phase 1/2 updates it if `repos/<store key>/pulse-cache/` is enabled. |
-| [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) | Consistent: all new GitHub routes follow offline `GET` / async `POST`, `cache/local_sqlite.py` WAL (`CATALOG_SCHEMA = 6` live -> `7+`), `ProviderBlobStore`, `gh_budget.py`, `clear_pulls`, `tests/test_github_route_table.py`, and `tests/test_github_drawn_from_disk.py`. Phases 1–3 add the `repo_metadata`, `commit_attributions`, `contributor_profiles`, and `repo_activity` tables plus six routes; Phases 4–5 add `issue_checkpoint`, `issues`, `issues_fts`, `issue_refresh_stamps`, `ProviderBlobStore` `issue-<n>.json` blobs, the five Issues routes, and the shared Conversation architecture. |
+| [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md) | Consistent: all new GitHub routes follow offline `GET` / async `POST`, `cache/local_sqlite.py` WAL (`CATALOG_SCHEMA = 8` on `main` -> `9+`), `ProviderBlobStore`, `gh_budget.py`, `clear_pulls`, `tests/test_github_route_table.py`, and `tests/test_github_drawn_from_disk.py`. Phases 1–3 add the `repo_metadata`, `commit_attributions`, `contributor_profiles`, and `repo_activity` tables plus seven routes (`repo-metadata`, `repo-metadata-refresh`, `contributors`, `contributors-refresh`, `activity`, `activity-refresh`, and `release-markdown`); Phase 3.5 adds `releases` and `releases-refresh` (`mb-5dwb`, stored via `ProviderBlobStore` without bumping `CATALOG_SCHEMA` past `9`) and optionally extends `pulls` with `merge_commit_sha` (`mb-62nb`, `CATALOG_SCHEMA = 10` if persisted in SQLite); Phases 4–5 add `issue_checkpoint`, `issues`, `issues_fts`, `issue_refresh_stamps`, `ProviderBlobStore` `issue-<n>.json` blobs, the five Issues routes, and the shared Conversation architecture. |
 | [Git Reading and History](../../architecture/arch-git.md) | Consistent: all Git commands run via `git/process.py` (`_STORE_READ_COMMANDS`, `GIT_DISABLE_MAILMAP_ARGS`); `PulseIndexService` mirrors `FileAgesService` and `git/route_memo.py`. Phases 1–2 add `/api/git/{pulse,contributors,contributor}` to `GIT_ROUTES` and its table (`tests/test_git_arch_doc.py`). |
 | [Live Delivery](../../architecture/arch-live-delivery.md) and [Server and Content](../../architecture/arch-server-and-content.md) | Consistent: provisional states remain explicitly typed (never zero-filled); every HTTP validator uses `http_caching.build_scoped_etag`; untrusted Markdown rules apply to rendered release notes (`inert_html.py`). |
 | [Source Sessions and Pins](../../architecture/arch-source-sessions-and-pins.md) and [Open Modes](../../architecture/arch-open-modes.md) | Consistent: respects exact-root gate, `SourcePinGuard` (`409 pin_changed`), and read-only checkout rules across local folders, checkout revisions, and mirrors. |
@@ -1005,11 +1013,13 @@ once `_mb_` query keys land.
 ## Implementation Plan
 
 Work begins with **Phase 0 (Prerequisite Foundation)** to put flock-free local SQLite
-WAL and hybrid blob storage in place first, followed by **five independently shippable
+WAL and hybrid blob storage in place first, followed by **six independently shippable
 feature phases**: **Phases 1–3** deliver core Repository Pulse, Contributors, and
-Activity Feed incrementally, and **Phases 4–5** layer on full read-only GitHub Issue
-tracking (superseding deferred bead `mb-9rrc`) by reusing Pull Request viewing, unified
-WAL caching, and Conversation infrastructure.
+Activity Feed incrementally, **Phase 3.5** consolidates design-system alignment, shared
+Overview and peer-tab widgets, ref and release views, systematic identity normalization,
+and measured stacked commit timelines, and **Phases 4–5** layer on full read-only GitHub
+Issue tracking (superseding deferred bead `mb-9rrc`) by reusing Pull Request viewing,
+unified WAL caching, and Conversation infrastructure.
 Each phase is bounded to one reviewable stack (at most eight pull requests) and ends
 with full CLI parity, goldens, documentation updates, and measured performance gates.
 
@@ -1062,7 +1072,7 @@ and hotfix [#1138](https://github.com/jlevy/metabrowser/pull/1138) (`mb-5w6l`,
   buckets, top-N preview) and mounted `GET /api/git/pulse` with `sync=1` and `--api`
   goldens.
 - [x] **GitHub repository metadata snapshot:** shipped `repo_metadata.py`
-  (`repo_metadata` table in WAL `catalog.sqlite3` + `ProviderBlobStore` release notes,
+  (`repo_metadata` table in WAL `catalog.sqlite3` and `ProviderBlobStore` release notes,
   1-point `RepoPulseMeta` GraphQL refresh, `GET`/`POST repo-metadata{-refresh}`,
   `clear_pulls`, `test_github_drawn_from_disk.py`).
 - [x] **Root View Header, `mb.objects.projection`, and Overview `repo.pulse`:** shipped
@@ -1078,10 +1088,11 @@ Merged on `main` (`59c153841`) in pull requests
 (`CATALOG_SCHEMA = 8`).
 
 - [x] **Core Git contributors backend (`mb-hcve`, `mb-rioo`):** shipped packed SHA-1 and
-  SHA-256 `first_parent_oids` + `first_parent_timestamps`, single-pass `Co-authored-by:`
-  extraction, `GET /api/git/contributors`, and `GET /api/git/contributor` with bounded
-  streaming `spawn_git_at`, `asyncio.TaskGroup` cancellation, `LC_ALL=C` non-ASCII
-  safety, opt-in `include_identities=1`, and `--api` goldens.
+  SHA-256 `first_parent_oids` and `first_parent_timestamps`, single-pass
+  `Co-authored-by:` extraction, `GET /api/git/contributors`, and
+  `GET /api/git/contributor` with bounded streaming `spawn_git_at`, `asyncio.TaskGroup`
+  cancellation, `LC_ALL=C` non-ASCII safety, opt-in `include_identities=1`, and `--api`
+  goldens.
 - [x] **GitHub contributor enrichment and profiles (`mb-dkn0`):** shipped
   `builtin_plugins/github/contributors.py` (`commit_attributions`,
   `contributor_profiles` with TTL negative-cache tombstones, `CATALOG_SCHEMA = 8`,
@@ -1090,14 +1101,14 @@ Merged on `main` (`59c153841`) in pull requests
 - [x] **`Contributors` (`C`) folder tab and Overview drill-down (`mb-dih0`):** shipped
   `offers_git_repo_root` `directory_offer`, lazy `contributors-view.js` and
   `contributors-model.js`, Contributor Profile panel, Overview Top Contributors
-  drill-down, `/graphs/contributors` counterpart routing, browserless + Chrome suites,
+  drill-down, `/graphs/contributors` counterpart routing, browserless and Chrome suites,
   and 0 eager startup bytes added.
 
 ### Phase 3 (In Progress): Activity Tab (Pulse and Full News Feed) and Object-Model Convergence (`mb-e54t`)
 
 Delivers the baseline repository Pulse dashboard, unified `GET /api/updates` composer
 (`OD-3`), `CATALOG_SCHEMA = 9` `repo_activity` WAL table, `Activity` (`Y`) root tab,
-Overview Recent Activity feed upgrade, and `/pulse` + `/activity` +
+Overview Recent Activity feed upgrade, and `/pulse`, `/activity`, and
 `/graphs/contributors` GitHub URL routing.
 
 - [ ] **Unified Activity composer and `GET /api/updates` (`mb-zrtx`):**
@@ -1110,7 +1121,7 @@ Overview Recent Activity feed upgrade, and `/pulse` + `/activity` +
   `CATALOG_SCHEMA = 9` (`repo_activity`), `builtin_plugins/github/activity.py`
   (`GET`/`POST activity{-refresh}` conditional-ETag `/activity` and bounded `/events`,
   indexed `pulls` velocity, `?branches=` PR chips via `ref_pulls`, offline
-  `release-markdown` via shared `render_inert_markdown`, and lazy `pull-requests` +
+  `release-markdown` via shared `render_inert_markdown`, and lazy `pull-requests` and
   `github-activity` `/api/updates` sources).
 - [ ] **`Activity` (`Y`) folder tab, Overview feed upgrade, and URL counterparts
   (`mb-qmvs`):** lazy `activity-view.js` and `activity-model.js`, shared `"updates"` and
@@ -1132,8 +1143,11 @@ review of Phases 1–3, executed in strict dependency order ahead of Phases 4–
   `FilterControls` `menuGroupHtml` (`select: "one"`) and align search field sizing;
   remove forbidden `scaleY(1.08)` vertical-bar hover and standardize on
   `--viz-data-mark-hover-filter` and `--viz-hover-grow-*`; fix light-mode
-  `.file-header-badge` contrast (`--badge-*`), merged-PR purple (`--github-pull-merged`
-  and `pullStateIcon`), `.git-commit-sha` ink (`--muted`), unstyled `.chip.active`,
+  `.file-header-badge` contrast (`--badge-*`), merged-PR purple (exposing a host
+  merged-state token in `static/styles.css` matching `--github-pull-merged` hue `296`
+  and shared with `mb-62nb`’s `--chart-series-merge`, or loading the `github` stylesheet
+  on demand alongside `pullStateIcon` so `builtin_plugins/folder/` never depends on an
+  unloaded plugin token), `.git-commit-sha` ink (`--muted`), unstyled `.chip.active`,
   right-aligned ages with exact-timestamp tooltips, `aria-controls`, duplicate DOM
   `id="activity-releases"`, and `.view-header` latest-release click handling; extend
   `tests/test_design_vocabulary.py` to enforce these rules across all
@@ -1147,20 +1161,24 @@ review of Phases 1–3, executed in strict dependency order ahead of Phases 4–
   `Contributors` per-row sparklines.
 - [ ] **Standalone `Releases` section with tally and full cached list (`mb-5dwb`):**
   separate `Releases` from Branches and Tags into its own borderless collapsible section
-  in `Activity` (`data-section="activity-releases"`, `.section-heading` +
+  in `Activity` (`data-section="activity-releases"`, `.section-heading` and
   `.heading-tally`), add cached paginated
   `GET/POST /api/plugin/github/releases{-refresh}` extending past `releases(first: 10)`
-  with inline `"Show all / Load more"`, stop plain Git tags from impersonating releases,
-  and route all Releases links (`.view-header`, Overview KPI, Overview rail) cleanly to
-  `Activity`’s `Releases` section.
+  (persisted via `ProviderBlobStore` and existing `repo_metadata`/`repo_ops` without
+  bumping `CATALOG_SCHEMA` past `9`) with inline “Show all” / “Load more” controls, stop
+  plain Git tags from impersonating releases, and route all Releases links
+  (`.view-header`, Overview KPI, Overview rail) cleanly to `Activity`’s `Releases`
+  section.
 - [ ] **Two-column `Branches and Tags` redesign with ref-chooser grammar and inline ref
-  menus (`mb-eas5`):** replace the oversized custom tag/branch markup and ad-hoc
-  `"View branch"` / `"View tag"` buttons with a dedicated collapsible two-column
-  `Branches | Tags` section using `mb.refChip(..., { menu: "inline" })`,
-  `mb.mountRefMenus`, `.git-ref-local` / `.git-ref-remote` / `.git-ref-tag`,
-  `--git-ref-font-size`, `.source-ref-selector-badge`, and `source-ref-selector.js`’s
-  second-line linked-PR anatomy; apply `.git-ref` and `.git-commit-sha` consistently in
-  Activity News Feed and Overview rows.
+  menus (`mb-eas5`):** replace the oversized custom tag/branch markup and ad-hoc “View
+  branch” / “View tag” buttons with a dedicated collapsible two-column `Branches | Tags`
+  section using standalone `mb.refChip(..., { menu: "inline" })` on non-clickable rows
+  (delegated automatically by `plugin-sdk-views.js`, without `mb.mountRefMenus`,
+  reserving overlay `menu: true` and `mb.mountRefMenus` strictly for clickable rows),
+  `.git-ref-local` / `.git-ref-remote` / `.git-ref-tag`, `--git-ref-font-size`,
+  `.source-ref-selector-badge`, and `source-ref-selector.js`’s second-line linked-PR
+  anatomy; apply `.git-ref` and `.git-commit-sha` consistently in Activity News Feed and
+  Overview rows.
 - [ ] **Systematic GitHub user normalization and `config.yml` alias overrides
   (`mb-1flp`, `mb-x9h9`):** add validated `contributor_aliases` (`global` and per-repo
   `repos`) to `ApplicationConfig` (`config.yml`), hashed immediately in memory to
@@ -1180,15 +1198,16 @@ review of Phases 1–3, executed in strict dependency order ahead of Phases 4–
   (`mb-62nb`):** benchmark `git log --no-renames --numstat` across small, medium
   (`jlevy/metabrowser`), and 50k-commit fixtures to record
   `PULSE_COMMIT_BARS_MAX_COMMITS` in `settings.py`; persist `merge_commit_sha` on
-  `PullListRow` (`pull_catalog.py` / `pull_list.py` at zero extra API calls) and reuse
-  cached `ProviderBlobStore` `repo_stacks`; upgrade `pulse-timeline-chart.js` with
-  per-commit stacked green additions (`--status-success`), red deletions
-  (`--status-error`), purple merge bars (`--chart-series-merge` matching
-  `--github-pull-merged` hue `296`), hierarchical PR (`#N`) and PR-stack (`Stack #S`)
-  grouping brackets, and graceful degradation to bucketed totals over cap, on shallow
-  histories, or on local-only repositories.
+  `PullListRow` (`pull_catalog.py` / `pull_list.py` at zero extra API calls, bumping
+  `CATALOG_SCHEMA = 10` if persisted as a SQLite column on `pulls`) and reuse cached
+  `ProviderBlobStore` `repo_stacks`; upgrade `pulse-timeline-chart.js` with per-commit
+  stacked green additions (`--status-success`), red deletions (`--status-error`), purple
+  merge bars (`--chart-series-merge` matching `--github-pull-merged` hue `296`),
+  hierarchical PR (`#N`) and PR-stack (`Stack #S`) grouping brackets, and graceful
+  degradation to bucketed totals over cap, on shallow histories, or on local-only
+  repositories.
 
-### Phase 4: Issues Catalog, `Issues` Main Tab, and `/issues` List Page (`mb-9rrc`)
+### Phase 4: Issues Catalog, `Issues` Main Tab, and `/issues` List Page (`mb-07ky`)
 
 Delivers fast, offline-cached GitHub Issue listing, filtering, search, and navigation
 beside `Pulls` by reusing the unified WAL catalog, hybrid blob cache, and list-host
@@ -1225,7 +1244,7 @@ architecture.
   `arch-views-models-routes.md`, `arch-plugin-github.md`, `arch-parity-registry.md`,
   `reference-keyboard-shortcuts.md`, and `changelog.d/`.
 
-### Phase 5: Shared Conversation View, `/issue/<n>` Page, and Full Cross-Linking (`mb-9rrc`)
+### Phase 5: Shared Conversation View, `/issue/<n>` Page, and Full Cross-Linking (`mb-vwkd`)
 
 Delivers complete in-app issue reading by extracting Pull Request Conversation into a
 shared renderer, with zero duplicated Markdown or comment code.
