@@ -2080,7 +2080,8 @@ export function describePull(envelope, page) {
       envelope.state === "absent" &&
       envelope.reason !== "not_github" &&
       !envelope.refreshing &&
-      !page.fetching;
+      !page.fetching &&
+      !offline;
     // Only the selected fetch on its way, or still to be sent, prepares the record. A refused
     // or failed one leaves nothing running, which the navigation's Refresh then starts.
     model.changesPending =
@@ -2118,7 +2119,8 @@ export function describePull(envelope, page) {
       !fetching &&
       envelope.state === "absent" &&
       envelope.reason !== "not_github" &&
-      !envelope.refreshing;
+      !envelope.refreshing &&
+      !offline;
     return model;
   }
   model.recordRevision = envelope.record_revision;
@@ -3734,7 +3736,14 @@ export function createPullController(deps, options) {
    * Ignores server error body text on failure and renders fixed reader copy.
    */
   async function resetSavedData() {
-    if (disposed || resetting || !model().canRefresh) {
+    const current = model();
+    if (
+      disposed ||
+      resetting ||
+      !current.canRefresh ||
+      current.retryRead ||
+      current.failureAction !== "reset_data"
+    ) {
       return;
     }
     resetting = true;
@@ -3742,7 +3751,6 @@ export function createPullController(deps, options) {
     errorFromComparison = false;
     errorFromRefresh = false;
     render();
-    cancelAsk();
     let cleared = false;
     try {
       const response = await deps.errors.waitForSignal(
@@ -3759,9 +3767,14 @@ export function createPullController(deps, options) {
       }
       if (response.status === 200) {
         cleared = true;
+        cancelAsk();
+        shownRequest = ++sent;
         envelope = null;
         etag = null;
         failedRead = 0;
+        comparisonAttempted = false;
+        comparisonRefusal = null;
+        catalogBacked = false;
         error = null;
         errorFromComparison = false;
         errorFromRefresh = false;
@@ -7811,20 +7824,20 @@ export function mountPullPage(container, ctx, mb) {
       (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
         : model.refreshFailed);
-    const resetData = model.failureAction === "reset_data";
+    const resetData = !model.retryRead && model.failureAction === "reset_data";
     const remedyLabel = resetData
       ? RESET_ACTION_LABEL
       : model.status === "absent" && !model.retryRead
         ? "Fetch"
         : "Retry";
     const runRemedy = resetData ? resetSaved : refreshShown;
-    const remedy = headerPart("remedy", remedyLabel, () => {
+    const remedy = headerPart("remedy", true, () => {
       const button = statusLine.action(remedyLabel);
       // Held until a paint offers it, so a refresh already running as the page mounts shows
       // no waiting Retry that nothing had offered.
       button.hidden = true;
       button.addEventListener("click", () => {
-        if (shown?.failureAction === "reset_data") {
+        if (shown !== null && !shown.retryRead && shown.failureAction === "reset_data") {
           void resetSaved();
         } else {
           void refreshShown();
@@ -7832,6 +7845,9 @@ export function mountPullPage(container, ctx, mb) {
       });
       return button;
     });
+    if (remedy.textContent !== remedyLabel) {
+      remedy.textContent = remedyLabel;
+    }
     // A Retry that shows waits while the refresh it asked for has not yet started: its
     // failure stays until one runs, and a press does nothing, as its click does
     // (`refreshShown`). Shown and muted, `aria-disabled`, it keeps its number, so the offer
@@ -7847,6 +7863,11 @@ export function mountPullPage(container, ctx, mb) {
       remedy.setAttribute("aria-disabled", "true");
     } else {
       remedy.removeAttribute("aria-disabled");
+    }
+    if (model.resetting === true) {
+      remedy.setAttribute("aria-busy", "true");
+    } else {
+      remedy.removeAttribute("aria-busy");
     }
     if (remedyShown) {
       numbered.set("remedy", { element: remedy, run: runRemedy });

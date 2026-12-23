@@ -510,7 +510,7 @@ export function describeOperationalStatus(connection, holding) {
           ? {
               kind: "activate",
               label: RESET_ACTION_LABEL,
-              disabled: busy,
+              disabled: !connection.canRefresh,
             }
           : connection.canRefresh || busy
             ? {
@@ -658,7 +658,7 @@ export function describePulls(envelope, page) {
       text: page.error + cached,
       canRefresh: !heldByRate && !asking,
       help: null,
-      failureAt: failure?.at ?? null,
+      failureAt: failure?.action === "reset_data" ? failure.at : null,
       ...(failure?.action === "reset_data" ? { action: failure.action } : {}),
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
@@ -2956,7 +2956,15 @@ export function createPullsController(deps, options = {}) {
    * Ignores server error body text on failure and renders fixed reader copy.
    */
   async function resetSavedData() {
-    if (disposed || refreshReads.size > 0) {
+    const current = model();
+    if (
+      disposed ||
+      !visible() ||
+      !online() ||
+      current.connection?.canRefresh !== true ||
+      current.connection.action !== "reset_data" ||
+      refreshReads.size > 0
+    ) {
       return;
     }
     const name = filter;
@@ -2979,6 +2987,8 @@ export function createPullsController(deps, options = {}) {
       }
       if (response.status === 200) {
         cleared = true;
+        cancelReads();
+        shownRequest = sent;
         resetHeldLists();
       } else {
         list.error = RESET_FAILED;

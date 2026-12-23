@@ -5798,14 +5798,14 @@
       severity: "error",
     }),
     newer_cache: Object.freeze({
-      text: "Saved GitHub data was written by a newer version of Metabrowser. Update Metabrowser or reset saved data to load it again.",
+      text: "Saved GitHub data was written by a newer version of Metabrowser.",
       autoPause: true,
       action: "reset_data",
       noticeVisible: true,
       severity: "error",
     }),
     unknown_cache: Object.freeze({
-      text: "Saved GitHub data could not be verified for this version of Metabrowser. Update Metabrowser or reset saved data to load it again.",
+      text: "Saved GitHub data could not be verified for this version of Metabrowser.",
       autoPause: true,
       action: "reset_data",
       noticeVisible: true,

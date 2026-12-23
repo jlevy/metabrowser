@@ -1939,7 +1939,7 @@ async function main() {
       assert(resetBtn && !resetBtn.hidden, "/pulls shows Reset saved data on newer_cache");
       assert.equal(
         statusText?.textContent,
-        "Saved GitHub data was written by a newer version of Metabrowser. Update Metabrowser or reset saved data to load it again.",
+        "Saved GitHub data was written by a newer version of Metabrowser.",
       );
       assert(advisory?.hidden, "/pulls hides advisory when none is present");
       resetBtn.dispatch("click");
