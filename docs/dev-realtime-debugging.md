@@ -242,11 +242,12 @@ A failed `gh` or `git` call to GitHub carries a `cause` in the vocabulary
 resolve (`dns_failed`), a connection refused or timed out (`connect_refused`,
 `connect_timeout`), a TLS or proxy failure, an answer that stalled or never came
 (`stalled`, `no_answer`), or GitHub’s own refusal (`auth_refused`, `forbidden`,
-`not_found`, `rate_limited`, `server_error`). The refresh message on a page leads with
-it, as in “GitHub could not be reached because the connection to api.github.com at
-20.172.24.160 timed out”.
-GitHub’s own error text, and `gh`’s and Git’s, are never shown; the event log keeps
-them, redacted.
+`not_found`, `rate_limited`, `server_error`). The route’s `last_refresh.message`, the
+event log, and the **Details** panel lead with it, as in “GitHub could not be reached
+because the connection to api.github.com at 20.172.24.160 timed out”; inline page status
+shows fixed reader copy instead ([Reader Messages](design-system-messages.md)). GitHub’s
+own error text, and `gh`’s and Git’s, are never shown; the event log keeps them,
+redacted.
 
 A `gh` that gives up with no answer says nothing about why, so Metabrowser then probes
 the network itself (`network_cause.probe`): it resolves `api.github.com` and connects to
