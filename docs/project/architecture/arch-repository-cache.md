@@ -14,7 +14,9 @@ Clearing it loses offline reading and fetched metadata, never configuration.
 How a store is filled and kept current is in
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the GitHub
 plugin’s records are in [GitHub Pull Requests](arch-plugin-github.md); what a pinned
-revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md).
+revision serves is in [Source Sessions and Pins](arch-source-sessions-and-pins.md); and
+the end-to-end map of all storage roots, SQLite schemas, blobs, and data flows is in
+[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md).
 
 ## Cache and Configuration Directories
 
