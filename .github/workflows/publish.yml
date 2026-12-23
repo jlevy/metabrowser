@@ -1,137 +1,186 @@
 name: Publish to PyPI
 
+# Tag-triggered Python release pipeline (D4 Option A2 in
+# docs/project/specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
+#   1. `plan` validates immutable tag vX.Y.Z, package version, ancestry on main, empty
+#      changelog.d/, empty [tool.uv.sources], and clean doc pins (contents: read).
+#   2. `gate` runs `.github/workflows/_release-gate.yml` (read-only, cache-free,
+#      parallel Tier 4 matrix + build-once wheel/sdist + immutable artifact-manifest.json).
+#   3. `publish-pypi` is the ONLY job holding `environment: pypi` and `id-token: write`
+#      (zero `contents: write`); it verifies manifest SHA-256 digests, checks PyPI state
+#      for idempotency, and publishes the already-built artifacts in ~15 seconds.
+#   4. `verify-pypi` runs clean PyPI smoke tests with `--refresh-package` and emits a
+#      separate `release-evidence.json` artifact (contents: read).
+#
+# After this workflow succeeds on PyPI, the operator creates the public GitHub Release
+# via `gh release create vX.Y.Z --verify-tag` (docs/dev-publishing.md).
+
 on:
-  release:
-    types: [published]
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-yml-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   UV_EXCLUDE_NEWER: "14 days"
 
 jobs:
-  build-and-publish:
-    # Every published release runs this workflow, and the macOS app's releases are
-    # tagged macos-v<VERSION> (apps/macos/README.md), so only a v tag, the Python
-    # package's, runs this job. "Verify release tag and package version" still refuses a
-    # v tag that is not v<MAJOR>.<MINOR>.<PATCH>.
-    if: startsWith(github.event.release.tag_name, 'v')
+  plan:
+    name: Validate Python release tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
+      commit_sha: ${{ steps.validate.outputs.commit_sha }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up clean uv (no cache)
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: "3.13"
+          include-node: "false"
+          cache-mode: "none"
+
+      - name: Validate release tag, version, ancestry, and release invariants
+        id: validate
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 -m devtools.release_plan validate-tag --tag "$RELEASE_TAG"
+
+  gate:
+    needs: plan
+    uses: ./.github/workflows/_release-gate.yml
+    with:
+      ref: ${{ needs.plan.outputs.tag }}
+      commit_sha: ${{ needs.plan.outputs.commit_sha }}
+      tag: ${{ needs.plan.outputs.tag }}
+      mode: release
+
+  publish-pypi:
+    name: Publish verified artifacts to PyPI
+    needs: [plan, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: pypi
     permissions:
       id-token: write
+      contents: read
+    outputs:
+      pypi_state: ${{ steps.pypi-state.outputs.state }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.plan.outputs.tag }}
+          persist-credentials: false
+
+      - name: Download built distributions and immutable manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Verify artifact manifest SHA-256 digests before publishing
+        run: python3 -m devtools.release_plan verify-manifest --dist dist
+
+      - name: Check idempotent PyPI state
+        id: pypi-state
+        run: python3 -m devtools.release_plan pypi-state --manifest dist/artifact-manifest.json
+
+      - name: Set up clean uv (no cache)
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: "3.13"
+          include-node: "false"
+          cache-mode: "none"
+
+      - name: Publish to PyPI
+        if: steps.pypi-state.outputs.state == 'absent'
+        run: uv --config-file uv.toml publish --trusted-publishing always dist/*.whl dist/*.tar.gz
+
+  verify-pypi:
+    name: Smoke-test published release from PyPI and emit evidence
+    needs: [plan, gate, publish-pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
       contents: read
     steps:
       - name: Checkout release tag
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          ref: ${{ github.event.release.tag_name }}
-          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.tag }}
           persist-credentials: false
 
-      # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
-      # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
-      # the tool cache, where this step puts it with retries (devtools/install_uv.sh).
-      - name: Install uv
-        run: bash devtools/install_uv.sh 0.11.26 6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+      - name: Download built distributions and immutable manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          version: "0.11.26"
-          checksum: "6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
-          enable-cache: false
+          name: release-dist
+          path: dist
+
+      - name: Set up clean uv (no cache)
+        uses: ./.github/actions/setup-env
+        with:
           python-version: "3.13"
-
-      # setup-node downloads a Node the runner image lacks and copies it into the tool cache
-      # file by file, and each has stalled for over a minute; it does neither when the
-      # pinned Node is already in the tool cache, where this step unpacks a checksum-pinned
-      # download fetched with retries (devtools/install_node.sh).
-      - name: Install Node
-        run: bash devtools/install_node.sh 24.18.0
-
-      - name: Set up Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "24.18.0"
-
-      - name: Set up Python
-        run: uv python install
-
-      - name: Run the complete release gate
-        run: make verify
-
-      # uv honors `[tool.uv.sources]` only in this checkout; the published metadata keeps
-      # the bare requirement, which a branch-built dependency's release may not satisfy.
-      - name: Refuse a dependency resolved from a source other than its index
-        run: |
-          uv --config-file uv.toml run --frozen python - <<'PY'
-          import sys, tomllib
-          sources = tomllib.load(open("pyproject.toml", "rb")).get("tool", {}).get("uv", {}).get("sources", {})
-          if sources:
-              sys.exit(f"Refusing to publish with [tool.uv.sources] set: {sorted(sources)}")
-          PY
-
-      - name: Verify release tag and package version
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            printf 'Refusing to publish non-release tag: %s\n' "$RELEASE_TAG" >&2
-            exit 1
-          fi
-          expected="${RELEASE_TAG#v}"
-          actual="$(uv --config-file uv.toml run --frozen python -c 'import metabrowser; print(metabrowser.__version__)')"
-          if [ "$actual" != "$expected" ]; then
-            printf 'Release version mismatch: expected %s from tag %s, got %s\n' \
-              "$expected" "$RELEASE_TAG" "$actual" >&2
-            exit 1
-          fi
-
-      - name: Verify documented version pins match the release
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          # Public-hygiene checks keep these operator documents versionless.
-          # This release-time check additionally rejects stale pins if one is
-          # introduced; it does not permit pins that public hygiene forbids.
-          # The skill uses metabrowser@latest with the operator's uv cool-off.
-          version="${RELEASE_TAG#v}"
-          status=0
-          for doc in skills/metabrowser/SKILL.md README.md docs/guide-installation.md; do
-            stale="$(grep -nE 'metabrowser[@=]=?[0-9]+\.[0-9]+\.[0-9]+' "$doc" \
-              | grep -vE "metabrowser[@=]=?$version" || true)"
-            if [ -n "$stale" ]; then
-              printf '%s pins a version other than %s:\n%s\n' "$doc" "$version" "$stale" >&2
-              status=1
-            fi
-          done
-          exit "$status"
-
-      - name: Publish to PyPI
-        run: uv --config-file uv.toml publish --trusted-publishing always
+          include-node: "false"
+          cache-mode: "none"
 
       - name: Smoke-test the published release from PyPI
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          version="${RELEASE_TAG#v}"
-          # The just-published release is newer than the 14-day cool-off, so
-          # exempt this one first-party package (dependencies keep the
-          # cool-off). Refreshing the package on every attempt prevents uv from
-          # caching the initial negative lookup while PyPI propagates the release.
+          # The just-published release is newer than the 14-day cool-off, so exempt this
+          # one first-party package (dependencies keep the cool-off). Refreshing the
+          # package on every attempt prevents uv from caching an initial negative lookup
+          # while PyPI propagates the release.
           bound="$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
           for attempt in $(seq 1 10); do
             if uv --config-file uv.toml tool run \
                 --refresh-package metabrowser \
                 --exclude-newer-package "metabrowser=$bound" \
-                "metabrowser@$version" --help \
+                "metabrowser@$RELEASE_VERSION" --help \
               && uv --config-file uv.toml tool run \
                 --refresh-package metabrowser \
                 --exclude-newer-package "metabrowser=$bound" \
-                "metabrowser@$version" --doctor; then
+                "metabrowser@$RELEASE_VERSION" --doctor; then
               exit 0
             fi
             printf 'Pinned invocation not ready (attempt %s); retrying...\n' "$attempt" >&2
             sleep 30
           done
-          printf 'Pinned metabrowser@%s failed --help/--doctor after publish\n' "$version" >&2
+          printf 'Pinned metabrowser@%s failed --help/--doctor after publish\n' "$RELEASE_VERSION" >&2
           exit 1
+
+      - name: Emit separate release evidence record
+        env:
+          PYPI_STATE: ${{ needs.publish-pypi.outputs.pypi_state }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 -m devtools.release_plan write-evidence \
+            --manifest dist/artifact-manifest.json \
+            --output release-evidence.json \
+            --mode release \
+            --pypi-state "$PYPI_STATE" \
+            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION --help" \
+            --probe "uv tool run --refresh-package metabrowser metabrowser@$RELEASE_VERSION --doctor"
+
+      - name: Upload release evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence
+          path: release-evidence.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

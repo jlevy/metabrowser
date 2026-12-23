@@ -1,0 +1,105 @@
+name: Release rehearsal (Python)
+
+# Credential-free end-to-end rehearsal of the Python release gate and artifact pipeline.
+# Exercises the exact same `_release-gate.yml` workflow, build-once packaging,
+# artifact-manifest verification, and clean-venv wheel smoke tests as `publish.yml`
+# without holding PyPI credentials or touching PyPI or GitHub Releases.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full 40-character commit SHA on main to rehearse.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-rehearsal-yml-${{ inputs.commit_sha }}
+  cancel-in-progress: false
+
+env:
+  UV_EXCLUDE_NEWER: "14 days"
+
+jobs:
+  plan:
+    name: Validate rehearsal commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      commit_sha: ${{ steps.validate.outputs.commit_sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate immutable commit SHA on main
+        id: validate
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: python3 -m devtools.release_plan validate-rehearsal --commit-sha "$COMMIT_SHA"
+
+  gate:
+    needs: plan
+    uses: ./.github/workflows/_release-gate.yml
+    with:
+      ref: ${{ needs.plan.outputs.commit_sha }}
+      commit_sha: ${{ needs.plan.outputs.commit_sha }}
+      mode: rehearsal
+
+  verify-rehearsal:
+    name: Verify rehearsed artifacts and emit evidence
+    needs: [plan, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.plan.outputs.commit_sha }}
+          persist-credentials: false
+
+      - name: Download built distributions and manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Verify artifact manifest digests
+        run: python3 -m devtools.release_plan verify-manifest --dist dist
+
+      - name: Set up clean uv (no cache)
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: "3.13"
+          include-node: "false"
+          cache-mode: "none"
+
+      - name: Smoke-test rehearsed wheel in isolated environment
+        run: |
+          wheel="$(ls dist/*.whl)"
+          uv --config-file uv.toml tool run --isolated --from "$wheel" metab --help
+          uv --config-file uv.toml tool run --isolated --from "$wheel" metab --doctor
+
+      - name: Write separate release evidence record
+        run: |
+          python3 -m devtools.release_plan write-evidence \
+            --manifest dist/artifact-manifest.json \
+            --output release-evidence.json \
+            --mode rehearsal \
+            --pypi-state not-applicable \
+            --probe "uv tool run --isolated --from dist/*.whl metab --help" \
+            --probe "uv tool run --isolated --from dist/*.whl metab --doctor"
+
+      - name: Upload rehearsal evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-rehearsal-evidence
+          path: release-evidence.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

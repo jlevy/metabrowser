@@ -208,6 +208,23 @@ def _check_macos_release_workflow(
         errors.append(
             f"{where} using {MACOS_RELEASE_ENV} must declare permissions contents: read only"
         )
+    test_job = _obj_dict(jobs.get("test"))
+    if test_job is not None:
+        raw_needs = sign_job.get("needs")
+        sign_needs = (
+            {raw_needs}
+            if isinstance(raw_needs, str)
+            else {str(n) for n in (_obj_list(raw_needs) or [])}
+        )
+        if "test" not in sign_needs:
+            errors.append(f"{where} must depend on the read-only test job before signing")
+        test_runs = [
+            str(step.get("run", ""))
+            for raw_step in (_obj_list(test_job.get("steps")) or [])
+            if (step := _obj_dict(raw_step)) is not None
+        ]
+        if not any("make macos-test" in cmd for cmd in test_runs):
+            errors.append(f"{path.name}: job test must run `make macos-test` before signing")
     if "container" in sign_job:
         errors.append(f"{where} must not run in a custom container")
     if "services" in sign_job:
@@ -295,14 +312,52 @@ def _check_workflows(root: Path, errors: list[str]) -> None:
                                 f"{path.name}: job {job_name} must not use environment {MACOS_RELEASE_ENV}"
                             )
 
+        if path.name in {"release-rehearsal.yml", "macos-release-rehearsal.yml"} and workflow_data:
+            if workflow_data.get("permissions") != {"contents": "read"}:
+                errors.append(f"{path.name}: rehearsal workflow permissions must be contents: read")
+            r_jobs = _obj_dict(workflow_data.get("jobs")) or {}
+            for r_name, r_raw in r_jobs.items():
+                r_job = _obj_dict(r_raw)
+                if r_job is not None and _job_environment_raw(r_job) is not None:
+                    errors.append(
+                        f"{path.name}: rehearsal job {r_name} must not target a release environment"
+                    )
+
         if path.name not in {"publish.yml", "publish.yaml"}:
             continue
         if "publish --trusted-publishing" not in text:
             errors.append(f"{path.name}: publish workflow requires uv trusted publishing")
         if re.search(r"^\s*workflow_dispatch\s*:", text, re.MULTILINE) is not None:
             errors.append(f"{path.name}: publish workflow must not allow workflow_dispatch")
-        if re.search(r"types:\s*\[\s*published\s*\]", text) is None:
-            errors.append(f"{path.name}: trusted publishing must run only for published releases")
+        if workflow_data is not None:
+            triggers = _workflow_events(workflow_data)
+            if triggers != {"push": {"tags": ["v*"]}}:
+                errors.append(
+                    f"{path.name}: trusted publishing trigger must be push with tags ['v*'] only"
+                )
+            if workflow_data.get("permissions") != {"contents": "read"}:
+                errors.append(f"{path.name}: publish workflow permissions must be contents: read")
+            p_jobs = _obj_dict(workflow_data.get("jobs")) or {}
+            pypi_jobs: list[tuple[str, dict[object, object]]] = []
+            for p_name, p_raw in p_jobs.items():
+                p_job = _obj_dict(p_raw)
+                if p_job is None:
+                    continue
+                p_perms = _obj_dict(p_job.get("permissions"))
+                if p_perms is not None and p_perms.get("contents") == "write":
+                    errors.append(f"{path.name}: job {p_name} must not request contents: write")
+                if (_job_environment_raw(p_job) or "").strip().lower() == "pypi":
+                    pypi_jobs.append((str(p_name), p_job))
+            if len(pypi_jobs) != 1:
+                errors.append(
+                    f"{path.name}: publish workflow must isolate environment pypi to exactly one job"
+                )
+            else:
+                p_name, p_job = pypi_jobs[0]
+                if p_job.get("permissions") != {"id-token": "write", "contents": "read"}:
+                    errors.append(
+                        f"{path.name}: job {p_name} must declare permissions id-token: write and contents: read only"
+                    )
         if re.search(r"^\s*id-token:\s*write\s*(?:#.*)?$", text, re.MULTILINE) is None:
             errors.append(f"{path.name}: trusted publishing requires id-token: write")
         if re.search(r"^\s*environment:\s*\S+", text, re.MULTILINE) is None:

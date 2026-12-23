@@ -124,7 +124,7 @@ BROWSER_PATHS: Final[tuple[tuple[str, str], ...]] = (
     (".github/workflows/nightly.yml", "the soak that repeats the tier"),
     (".github/actions/setup-env/*", "the CI environment setup action"),
     ("Makefile", "the targets that run the tier"),
-    ("devtools/ci_*", "the CI planner and verdict"),
+    ("devtools/ci_gate.py", "the CI planner and verdict"),
     ("devtools/shard_*", "the shard file selector and measured weights"),
     (
         "tests/*",
@@ -153,7 +153,7 @@ ADMITTED_GIT_PATHS: Final[tuple[tuple[str, str], ...]] = (
     ("tests/*cache*", "cache test support and fixtures"),
     ("tests/*git*", "Git test support and fixtures"),
     ("devtools/build_admitted_git.sh", "checksum-pinned Git source build"),
-    ("devtools/ci_*", "the CI planner and verdict"),
+    ("devtools/ci_gate.py", "the CI planner and verdict"),
     ("devtools/shard_*", "the shard file selector and measured weights"),
     ("Makefile", "ADMITTED_GIT_TESTS and test-admitted-git target"),
     ("pyproject.toml", "Python dependencies and pytest settings"),

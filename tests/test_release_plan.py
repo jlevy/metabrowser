@@ -1,0 +1,194 @@
+"""Tests for ``devtools/release_plan.py``."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from devtools.release_plan import (
+    MANIFEST_NAME,
+    ReleaseError,
+    classify_pypi_state,
+    validate_rehearsal,
+    validate_tag,
+    verify_manifest,
+    write_evidence,
+    write_manifest,
+)
+from tests.required_tools import require_git
+
+
+def _git(repo: Path, *args: str) -> str:
+    require_git()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+            "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+    )
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout.strip()
+
+
+def _init_release_repo(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "pyproject.toml").write_text('[project]\nname = "metabrowser"\n', encoding="utf-8")
+    (repo / "changelog.d").mkdir()
+    (repo / "changelog.d" / "README.md").write_text("# Queue\n", encoding="utf-8")
+    (repo / "README.md").write_text("Use `uvx metabrowser@latest`.\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "initial release commit")
+    sha = _git(repo, "rev-parse", "HEAD")
+    return repo, sha
+
+
+def test_validate_tag_accepts_clean_semver_release(tmp_path: Path) -> None:
+    repo, sha = _init_release_repo(tmp_path)
+    out = validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+    assert out == {"tag": "v0.19.0", "version": "0.19.0", "commit_sha": sha}
+
+
+def test_validate_tag_rejects_bad_tag_mismatch_sources_fragments_and_stale_pins(
+    tmp_path: Path,
+) -> None:
+    repo, _ = _init_release_repo(tmp_path)
+
+    with pytest.raises(ReleaseError, match="non-semver"):
+        validate_tag(tag="macos-v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+
+    with pytest.raises(ReleaseError, match="version mismatch"):
+        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.18.0")
+
+    # Leftover changelog fragment fails closed.
+    (repo / "changelog.d" / "mb-1234.md").write_text("- pending\n", encoding="utf-8")
+    with pytest.raises(ReleaseError, match="unreleased fragments"):
+        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+    (repo / "changelog.d" / "mb-1234.md").unlink()
+
+    # [tool.uv.sources] set fails closed.
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "metabrowser"\n[tool.uv.sources]\nkpress = { path = "../kpress" }\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ReleaseError, match=r"\[tool\.uv\.sources\]"):
+        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+    (repo / "pyproject.toml").write_text('[project]\nname = "metabrowser"\n', encoding="utf-8")
+
+    # Stale doc pin fails closed.
+    (repo / "README.md").write_text("Install metabrowser==0.17.0.\n", encoding="utf-8")
+    with pytest.raises(ReleaseError, match="stale documented version pins"):
+        validate_tag(tag="v0.19.0", root=repo, main_ref="main", actual_version="0.19.0")
+
+
+def test_validate_rehearsal_requires_full_sha_on_main(tmp_path: Path) -> None:
+    repo, sha = _init_release_repo(tmp_path)
+    assert validate_rehearsal(commit_sha=sha, root=repo, main_ref="main") == {"commit_sha": sha}
+
+    with pytest.raises(ReleaseError, match="full 40-character"):
+        validate_rehearsal(commit_sha=sha[:7], root=repo, main_ref="main")
+
+    _git(repo, "checkout", "-qb", "side")
+    (repo / "README.md").write_text("side\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "side commit")
+    side_sha = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ReleaseError, match="not an ancestor"):
+        validate_rehearsal(commit_sha=side_sha, root=repo, main_ref="main")
+
+
+def test_manifest_write_verify_tamper_and_evidence(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    wheel = dist / "metabrowser-0.19.0-py3-none-any.whl"
+    sdist = dist / "metabrowser-0.19.0.tar.gz"
+    wheel.write_bytes(b"wheel-bytes")
+    sdist.write_bytes(b"sdist-bytes")
+
+    manifest = write_manifest(
+        dist_dir=dist,
+        commit_sha="a" * 40,
+        tag="v0.19.0",
+        version="0.19.0",
+        mode="release",
+    )
+    assert len(cast("list[object]", manifest["artifacts"])) == 2
+    assert (dist / "SHA256SUMS").is_file()
+    verified = verify_manifest(dist)
+    assert verified["version"] == "0.19.0"
+
+    # Separate evidence record writes cleanly without altering dist/.
+    evidence_path = tmp_path / "evidence" / "release-evidence.json"
+    evidence = write_evidence(
+        manifest_path=dist / MANIFEST_NAME,
+        output_path=evidence_path,
+        mode="release",
+        pypi_state="absent",
+        probes=["metab --help"],
+    )
+    assert evidence["version"] == "0.19.0"
+    assert json.loads(evidence_path.read_text(encoding="utf-8"))["pypi_state"] == "absent"
+
+    # Extra unexpected distribution fails closed.
+    extra = dist / "metabrowser-0.19.0-extra.whl"
+    extra.write_bytes(b"extra")
+    with pytest.raises(ReleaseError, match="unexpected distribution file"):
+        verify_manifest(dist)
+    extra.unlink()
+
+    # Tampered bytes fail closed.
+    wheel.write_bytes(b"tampered!!!")
+    with pytest.raises(ReleaseError, match="SHA-256 mismatch"):
+        verify_manifest(dist)
+
+
+def test_pypi_state_classifies_absent_matches_and_conflict(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "metabrowser-0.19.0-py3-none-any.whl").write_bytes(b"whl")
+    (dist / "metabrowser-0.19.0.tar.gz").write_bytes(b"tgz")
+    manifest = write_manifest(
+        dist_dir=dist,
+        commit_sha="b" * 40,
+        tag="v0.19.0",
+        version="0.19.0",
+        mode="release",
+    )
+    raw_artifacts = manifest["artifacts"]
+    assert isinstance(raw_artifacts, list)
+    artifacts = cast("list[dict[str, object]]", raw_artifacts)
+
+    state_absent, _ = classify_pypi_state(manifest, fetch_release=lambda _p, _v: None)
+    assert state_absent == "absent"
+
+    matching_remote: dict[str, object] = {
+        "urls": [
+            {"filename": item["filename"], "digests": {"sha256": item["sha256"]}}
+            for item in artifacts
+        ]
+    }
+    state_match, _ = classify_pypi_state(manifest, fetch_release=lambda _p, _v: matching_remote)
+    assert state_match == "matches"
+
+    conflict_remote: dict[str, object] = {
+        "urls": [
+            {"filename": item["filename"], "digests": {"sha256": "0" * 64}} for item in artifacts
+        ]
+    }
+    state_conflict, _ = classify_pypi_state(manifest, fetch_release=lambda _p, _v: conflict_remote)
+    assert state_conflict == "conflict"
