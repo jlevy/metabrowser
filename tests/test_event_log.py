@@ -244,8 +244,11 @@ def test_a_gh_that_never_answers_ends_timeout_with_where_it_stalled(
 
     async def scenario() -> None:
         async def refresh() -> None:
-            with pytest.raises(gh_module.GhError, match="did not answer within 0.5 s"):
-                await gh_module.gh_active_account(timeout_s=0.5)
+            # On macOS, spawn_tool(own_group=True) starts a Python process-group guardian
+            # before exec'ing /bin/sh; measured 2026-12-23 at 371-434 ms idle before the
+            # first stderr byte arrives, so 0.5 s races under parallel test load.
+            with pytest.raises(gh_module.GhError, match="did not answer within 2 s"):
+                await gh_module.gh_active_account(timeout_s=2.0)
 
         await event_log.job(refresh(), "pulls.refresh")
 
@@ -265,7 +268,7 @@ def test_a_gh_that_never_answers_ends_timeout_with_where_it_stalled(
     ]
     assert gh_end["attrs"]["stalled"] == "before any answer"
     assert gh_end["attrs"]["stderr_tail"] == "connecting to api.github.com"
-    assert gh_end["attrs"]["timeout_s"] == 0.5
+    assert gh_end["attrs"]["timeout_s"] == 2.0
 
 
 def test_git_processes_are_spans_with_their_command_and_failure(
