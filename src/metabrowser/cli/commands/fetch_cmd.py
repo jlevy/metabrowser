@@ -73,10 +73,12 @@ def _fetch_action(
         resolved = run_cancelling_on_hangup(
             resolve_and_check_for_cli(published, selection, pull=pull)
         )
+        from metabrowser.git.tree_source import GitPath
+
         payload["selection"] = {
             "kind": selection.kind,
             "pin": resolved.commit,
-            "path": resolved.path,
+            "path": GitPath(resolved.path).display() if resolved.path else None,
             "pull_request": selection.pull_request,
         }
     OutputManager(context).json_data(payload)

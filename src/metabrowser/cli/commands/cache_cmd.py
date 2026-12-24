@@ -6,13 +6,19 @@ from typing import Any
 
 import typer
 
-from metabrowser.cli.core.help import MetabCommand, MetabGroup
-from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.options import (
+    build_resource_group,
+    is_option_explicit,
+    prepare_command_context,
+)
 
 
-def _is_explicit(ctx: typer.Context, param_name: str) -> bool:
-    source = ctx.get_parameter_source(param_name)
-    return source is not None and source.name == "COMMANDLINE"
+def _validate_min_size_option(value: str) -> str:
+    if not value:
+        return ""
+    from metabrowser.cli.walk_cli import validate_min_size
+
+    return validate_min_size(value)
 
 
 def _cache_list(
@@ -28,6 +34,7 @@ def _cache_list(
         "",
         "--min-size",
         metavar="<size>",
+        callback=_validate_min_size_option,
         help="Select entries at least this large (bytes or k/m/g suffix, e.g. `100m`).",
         show_default=False,
     ),
@@ -35,15 +42,12 @@ def _cache_list(
     """Inspect repository cache entries, allocated sizes, and recorded activity."""
     context = prepare_command_context(ctx, use_cache_lease=True)
     from metabrowser.cli.cache_cli import run_cache_command
-    from metabrowser.cli.walk_cli import validate_min_size
 
-    if _is_explicit(ctx, "min_size"):
-        min_size = validate_min_size(min_size)
     run_cache_command(
         ctx,
         clean=False,
         older_than=older_than,
-        min_size=min_size if _is_explicit(ctx, "min_size") else None,
+        min_size=min_size if is_option_explicit(ctx, "min_size") else None,
         sources=(),
         stores=(),
         all_entries=False,
@@ -66,6 +70,7 @@ def _cache_clean(
         "",
         "--min-size",
         metavar="<size>",
+        callback=_validate_min_size_option,
         help="Select entries at least this large (bytes or k/m/g suffix, e.g. `100m`).",
         show_default=False,
     ),
@@ -100,15 +105,12 @@ def _cache_clean(
     """Preview repository cache removals; pass --apply to delete them."""
     context = prepare_command_context(ctx, use_cache_lease=True)
     from metabrowser.cli.cache_cli import run_cache_command
-    from metabrowser.cli.walk_cli import validate_min_size
 
-    if _is_explicit(ctx, "min_size"):
-        min_size = validate_min_size(min_size)
     run_cache_command(
         ctx,
         clean=True,
         older_than=older_than,
-        min_size=min_size if _is_explicit(ctx, "min_size") else None,
+        min_size=min_size if is_option_explicit(ctx, "min_size") else None,
         sources=source,
         stores=store,
         all_entries=all_entries,
@@ -119,13 +121,11 @@ def _cache_clean(
 
 
 def build_cache_command() -> Any:
-    group = MetabGroup(
-        name="cache",
+    return build_resource_group(
+        "cache",
         help="Manage the repository cache (list, clean).",
-        no_args_is_help=True,
+        subcommands=(
+            ("list", _cache_list, True),
+            ("clean", _cache_clean, True),
+        ),
     )
-    for name, fn in (("list", _cache_list), ("clean", _cache_clean)):
-        sub_app = typer.Typer(rich_markup_mode=None, add_completion=False)
-        sub_app.command(name=name, cls=MetabCommand)(fn)
-        group.add_command(attach_global_options(typer.main.get_command(sub_app)), name=name)
-    return group

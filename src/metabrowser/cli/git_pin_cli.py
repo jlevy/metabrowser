@@ -299,21 +299,10 @@ async def _open_pin(selected: _Selected) -> GitRevisionSubject:
 
 
 @asynccontextmanager
-async def _one_shot_pin(
+async def _one_shot_selected(
     source: GitSource, *, refresh_requested: bool = False, checkout: Path | None = None
-) -> AsyncGenerator[PublishedSource]:
-    """Serve the selected pin in this process for one command, then close it.
-
-    The store is also served as a mirror without a refresh of its own, so a one-shot
-    command reaches the network only through an explicit ``POST /api/source/refresh``.
-    Whatever pin is served at the end -- the selected one, or one a
-    ``POST /api/source/pin`` switched to -- is closed. The selection is reported on
-    stderr, so the route's envelope on stdout stays the only thing a pipe reads.
-
-    With *refresh_requested*, the command's own request is that refresh, so a URL
-    selection the mirror lacks waits for it as it would in a server: the default
-    branch is served, and the selection once the fetch brings it.
-    """
+) -> AsyncGenerator[_Selected]:
+    """Serve the selected pin in this process for one command and yield its selection."""
 
     selected = await _select(source, allow_pending=refresh_requested, checkout=checkout)
     # One command is one session: nothing a server configured earlier in this process
@@ -340,17 +329,60 @@ async def _one_shot_pin(
                 f"selection: {selection.kind} (not in the mirror yet; the refresh fetches it)",
                 err=True,
             )
-        yield selected.published
+        yield selected
     finally:
         serve_mirror(None)
         await close_owned_subject()
         reset_source_session()
 
 
+@asynccontextmanager
+async def _one_shot_pin(
+    source: GitSource, *, refresh_requested: bool = False, checkout: Path | None = None
+) -> AsyncGenerator[PublishedSource]:
+    """Serve the selected pin in this process for one command, then close it.
+
+    The store is also served as a mirror without a refresh of its own, so a one-shot
+    command reaches the network only through an explicit ``POST /api/source/refresh``.
+    Whatever pin is served at the end -- the selected one, or one a
+    ``POST /api/source/pin`` switched to -- is closed. The selection is reported on
+    stderr, so the route's envelope on stdout stays the only thing a pipe reads.
+
+    With *refresh_requested*, the command's own request is that refresh, so a URL
+    selection the mirror lacks waits for it as it would in a server: the default
+    branch is served, and the selection once the fetch brings it.
+    """
+
+    async with _one_shot_selected(
+        source, refresh_requested=refresh_requested, checkout=checkout
+    ) as selected:
+        yield selected.published
+
+
+def _default_show_selection(selected: _Selected) -> str:
+    """Derive the clean ``show`` path/route implied by a resolved Git/GitHub URL."""
+
+    selection = selected.selection
+    resolved = selected.resolved
+    if selection is None or resolved is None:
+        return "."
+    href = selection_view_href(
+        selection,
+        resolved.path,
+        commit=resolved.commit,
+        pull_file=selected.pull.file_path if selected.pull is not None else "",
+    )
+    # Strip query (?plain=1) and fragment (#L1-L5) because `ashow_active` takes a route.
+    href = href.split("#", 1)[0].split("?", 1)[0]
+    if href == VIEW_ROUTE_PREFIX:
+        return "."
+    return href
+
+
 def run_show_after_acquire(
     source: GitSource,
     *,
-    path: str,
+    path: str | None = None,
     fmt: str = "text",
     plugins_dir: list[Path] | None = None,
     log_level: str = "",
@@ -367,14 +399,15 @@ def run_show_after_acquire(
     from metabrowser.cli.show_cli import ashow_active
 
     async def _run() -> None:
-        async with _one_shot_pin(source, checkout=checkout) as published:
+        async with _one_shot_selected(source, checkout=checkout) as selected:
+            effective_path = _default_show_selection(selected) if path is None else path
             await ashow_active(
-                path=path,
+                path=effective_path,
                 fmt=fmt,
                 plugins_dir=plugins_dir,
                 log_level=log_level,
                 index_timeout_s=index_timeout_s,
-                normalize_root=published.git_dir,
+                normalize_root=selected.published.git_dir,
                 filesystem_root=None,
                 untrusted=True,
                 no_active_content=no_active_content,

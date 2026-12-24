@@ -7,22 +7,18 @@ from typing import Any
 import typer
 
 from metabrowser.cli.core.help import MetabCommand
-from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.options import (
+    attach_global_options,
+    prepare_command_context,
+    validate_open_in,
+)
 from metabrowser.cli.core.target import (
     is_plain_local_root,
     names_existing_path,
     resolve_target_or_event_log,
     root_in_full,
 )
-from metabrowser.open_in import OPEN_IN_CHOICES, OPEN_IN_ENV
-
-
-def _validate_open_in(value: str | None) -> str | None:
-    if value is not None and value not in OPEN_IN_CHOICES:
-        raise typer.BadParameter(
-            f"{value!r} is not one of {', '.join(OPEN_IN_CHOICES)}", param_hint="--open-in"
-        )
-    return value
+from metabrowser.open_in import OPEN_IN_ENV
 
 
 def _open_action(
@@ -44,7 +40,7 @@ def _open_action(
         None,
         "--open-in",
         metavar="<where>",
-        callback=_validate_open_in,
+        callback=validate_open_in,
         help=f"Destination: auto, app, or browser (env: {OPEN_IN_ENV}; config: open_in).",
         show_default=False,
     ),
@@ -70,9 +66,13 @@ def _open_action(
     context = prepare_command_context(ctx, allow_config_dir=False)
     if open_in == "browser" and app_bundle_id is not None:
         ctx.fail("--app-bundle-id is not valid with --open-in browser, which looks for no app")
-    resolved_target, _log_dir = resolve_target_or_event_log(
+    resolved_target, log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="open"
     )
+    if log_dir is not None and not path:
+        from metabrowser.cli.event_log_cli import newest_segment
+
+        path = newest_segment(log_dir)
     expanded = root_in_full(resolved_target)
     from metabrowser.cli.present import run_present
 

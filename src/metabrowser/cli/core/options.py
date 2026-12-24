@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import copy
+from collections.abc import Callable, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Final
 
@@ -15,6 +17,8 @@ from metabrowser.cli.core.context import (
     get_command_context,
     parse_color_choice,
 )
+from metabrowser.cli.core.help import MetabCommand, MetabGroup
+from metabrowser.open_in import OPEN_IN_CHOICES
 from metabrowser.settings import DEFAULT_BROWSER_PORT
 
 # Shared constants referenced directly by option defaults (no magic-number drift, fixes mb-4brq).
@@ -64,12 +68,29 @@ def _log_level_callback(ctx: typer.Context, _param: Any, value: str | None) -> s
     return validated
 
 
-def _build_global_option_params() -> tuple[Any, ...]:
-    """Construct the shared global option parameters via Typer's public API.
+def is_option_explicit(ctx: typer.Context, param_name: str) -> bool:
+    """Return True when *param_name* was explicitly supplied on the command line."""
+    source = ctx.get_parameter_source(param_name)
+    return source is not None and source.name == "COMMANDLINE"
+
+
+def validate_open_in(value: str | None) -> str | None:
+    """Validate `--open-in` against the allowed destination choices."""
+    if value is not None and value not in OPEN_IN_CHOICES:
+        raise typer.BadParameter(
+            f"{value!r} is not one of {', '.join(OPEN_IN_CHOICES)}", param_hint="--open-in"
+        )
+    return value
+
+
+@lru_cache(maxsize=2)
+def _build_global_option_params(*, allow_json: bool = True) -> tuple[Any, ...]:
+    """Construct the shared global option parameters via Typer's public API (cached).
 
     Using ``typer.Typer`` + ``typer.Option`` instead of instantiating ``TyperOption``
     directly keeps parameter construction portable across Typer releases (including
-    releases that vendor Click or add required internal constructor arguments).
+    releases that vendor Click or add required internal constructor arguments), and
+    caching avoids rebuilding throwaway Typer apps for every command.
     """
 
     def _template(
@@ -128,23 +149,48 @@ def _build_global_option_params() -> tuple[Any, ...]:
 
     mini = typer.Typer(rich_markup_mode=None, add_completion=False)
     mini.command()(_template)
-    return tuple(typer.main.get_command(mini).params)
+    params = tuple(typer.main.get_command(mini).params)
+    if allow_json:
+        return params
+    return tuple(param for param in params if param.name != "as_json")
 
 
-def attach_global_options(command: Any) -> Any:
-    """Attach the shared global options to a leaf command so they work before or after it."""
+def attach_global_options(command: Any, *, allow_json: bool = True) -> Any:
+    """Attach the shared global options to a command or group so they work before or after it."""
     params = list(command.params)
     existing_names = {param.name for param in params}
     global_params = [
-        param for param in _build_global_option_params() if param.name not in existing_names
+        copy.copy(param)
+        for param in _build_global_option_params(allow_json=allow_json)
+        if param.name not in existing_names
     ]
     command.params = [*params, *global_params]
     return command
 
 
+def build_resource_group(
+    name: str,
+    *,
+    help: str,
+    subcommands: Sequence[tuple[str, Callable[..., Any], bool]],
+) -> MetabGroup:
+    """Build a resource `MetabGroup` with global options attached to the group and every leaf."""
+    group = MetabGroup(name=name, help=help, no_args_is_help=True)
+    attach_global_options(group, allow_json=any(allow_json for _, _, allow_json in subcommands))
+    for sub_name, fn, allow_json in subcommands:
+        sub_app = typer.Typer(rich_markup_mode=None, add_completion=False)
+        sub_app.command(name=sub_name, cls=MetabCommand)(fn)
+        group.add_command(
+            attach_global_options(typer.main.get_command(sub_app), allow_json=allow_json),
+            name=sub_name,
+        )
+    return group
+
+
 def prepare_command_context(
     ctx: typer.Context,
     *,
+    allow_json: bool = True,
     allow_cache_dir: bool = True,
     allow_config_dir: bool = True,
     config_dir_error: str | None = None,
@@ -152,11 +198,14 @@ def prepare_command_context(
 ) -> CommandContext:
     """Finalize storage overrides and optional cache-use lease for a subcommand."""
     context = get_command_context(ctx)
+    if not allow_json and context.as_json:
+        ctx.fail(f"--json is not supported by `{ctx.command_path}`")
     if not allow_cache_dir and context.cache_dir is not None:
         ctx.fail(f"--cache-dir is not valid with `{ctx.command_path}`")
     if not allow_config_dir and context.explicit_config_dir:
         message = config_dir_error or (
-            "--config-dir is not valid with `metab open`, so no option lifts present_browser"
+            f"--config-dir is not valid with `{ctx.command_path}`, so no option lifts "
+            "present_browser"
         )
         ctx.fail(message)
     context.apply_storage_overrides(ctx)

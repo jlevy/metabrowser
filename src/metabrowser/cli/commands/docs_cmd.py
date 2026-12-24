@@ -66,7 +66,9 @@ def _docs_action(
         )
     directory, ref = _docs_root()
     markdown = _manual_links(
-        _read_topic(directory, by_name[topic]), ref=ref, terminal=sys.stdout.isatty()
+        _read_topic(directory, by_name[topic]),
+        ref=ref,
+        terminal=not context.as_json and sys.stdout.isatty(),
     )
     if context.as_json:
         OutputManager(context).json_data(

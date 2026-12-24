@@ -22,6 +22,7 @@ def _help_action(
     """Display help for any command."""
     prepare_command_context(
         ctx,
+        allow_json=False,
         allow_cache_dir=False,
         allow_config_dir=False,
         config_dir_error="--config-dir is not valid with `metab help`",
@@ -56,4 +57,4 @@ def build_help_command() -> Any:
     app = typer.Typer(rich_markup_mode=None, add_completion=False)
     app.command(name="help", cls=MetabCommand)(_help_action)
     cmd = typer.main.get_command(app)
-    return attach_global_options(cmd)
+    return attach_global_options(cmd, allow_json=False)

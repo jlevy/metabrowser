@@ -93,6 +93,43 @@ def classify_target(
     return classified
 
 
+def selection_as_git_source(
+    value: str,
+    *,
+    local_base: Path | None = None,
+    reject_invalid_explicit_url: bool = True,
+) -> GitSource | None:
+    """Return a ``GitSource`` when *value* is a Git/GitHub URL selection, else ``None``.
+
+    Unlike :func:`classify_target`, non-URL strings (including local filenames with
+    ``::`` or ``@`` inside an explicit ``-C`` root) return ``None`` rather than
+    raising ``RejectedRoot`` errors.
+    """
+    is_explicit_url = EXPLICIT_URL_RE.match(value) is not None
+    if not is_explicit_url:
+        if local_base is not None:
+            if os.path.lexists(local_base / value):
+                return None
+        elif names_existing_path(value):
+            return None
+        expanded = root_in_full(value)
+        if is_plain_local_root(expanded):
+            return None
+    else:
+        expanded = value
+
+    from metabrowser.cache.providers import url_reducers
+    from metabrowser.cache.urls import GitSource, RejectedRoot, classify_root_argument
+
+    classified = classify_root_argument(expanded, reducers=url_reducers())
+    if isinstance(classified, GitSource):
+        return classified
+    if isinstance(classified, RejectedRoot) and is_explicit_url and reject_invalid_explicit_url:
+        detail = f": {classified.detail}" if classified.detail else ""
+        raise CLIError(f"invalid target ({classified.reason}){detail}")
+    return None
+
+
 def require_local_target(
     ctx: typer.Context,
     target: str,

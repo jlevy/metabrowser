@@ -2,29 +2,22 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import typer
 
-from metabrowser.cli.core.help import MetabCommand, MetabGroup
 from metabrowser.cli.core.options import (
     DEFAULT_BIND_HOST,
     DEFAULT_SERVE_PORT,
-    attach_global_options,
+    build_resource_group,
     prepare_command_context,
+    validate_open_in,
 )
 from metabrowser.cli.core.output import OutputManager
-from metabrowser.open_in import OPEN_IN_CHOICES, OPEN_IN_ENV
+from metabrowser.open_in import OPEN_IN_ENV
 from metabrowser.server_utils import MAX_TCP_PORT
-
-
-def _validate_open_in(value: str | None) -> str | None:
-    if value is not None and value not in OPEN_IN_CHOICES:
-        raise typer.BadParameter(
-            f"{value!r} is not one of {', '.join(OPEN_IN_CHOICES)}", param_hint="--open-in"
-        )
-    return value
 
 
 def _logs_list(
@@ -47,7 +40,9 @@ def _logs_list(
     if output.as_json:
         output.json_data(listing)
         return
-    output.text(f"Event log: {listing['directory']}")
+    from metabrowser.invisible_chars import display_segment
+
+    output.text(f"Event log: {display_segment(os.fsencode(listing['directory']))}")
     files = listing["files"]
     if not files:
         output.text("No event log segments.")
@@ -66,7 +61,9 @@ def _logs_path(ctx: typer.Context) -> None:
     if output.as_json:
         output.json_data({"directory": str(directory), "exists": directory.is_dir()})
         return
-    output.text(str(directory))
+    from metabrowser.invisible_chars import display_segment
+
+    output.text(display_segment(os.fsencode(directory)))
 
 
 def _logs_open(
@@ -75,7 +72,7 @@ def _logs_open(
         None,
         "--open-in",
         metavar="<where>",
-        callback=_validate_open_in,
+        callback=validate_open_in,
         help=f"Destination: auto, app, or browser (env: {OPEN_IN_ENV}; config: open_in).",
         show_default=False,
     ),
@@ -146,7 +143,7 @@ def _logs_serve(
     ),
 ) -> None:
     """Serve Metabrowser's own event log directory at its newest segment."""
-    context = prepare_command_context(ctx, use_cache_lease=True)
+    context = prepare_command_context(ctx, allow_json=False, use_cache_lease=True)
     from metabrowser.cli.event_log_cli import event_log_directory, newest_segment
 
     log_dir = event_log_directory()
@@ -169,18 +166,13 @@ def _logs_serve(
 
 
 def build_logs_command() -> Any:
-    group = MetabGroup(
-        name="logs",
+    return build_resource_group(
+        "logs",
         help="Inspect or open Metabrowser's own event log.",
-        no_args_is_help=True,
+        subcommands=(
+            ("list", _logs_list, True),
+            ("path", _logs_path, True),
+            ("open", _logs_open, True),
+            ("serve", _logs_serve, False),
+        ),
     )
-    for name, fn in (
-        ("list", _logs_list),
-        ("path", _logs_path),
-        ("open", _logs_open),
-        ("serve", _logs_serve),
-    ):
-        sub_app = typer.Typer(rich_markup_mode=None, add_completion=False)
-        sub_app.command(name=name, cls=MetabCommand)(fn)
-        group.add_command(attach_global_options(typer.main.get_command(sub_app)), name=name)
-    return group

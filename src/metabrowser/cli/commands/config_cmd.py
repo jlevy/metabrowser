@@ -7,8 +7,7 @@ from typing import Any
 
 import typer
 
-from metabrowser.cli.core.help import MetabCommand, MetabGroup
-from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.options import build_resource_group, prepare_command_context
 from metabrowser.cli.core.output import OutputManager
 
 
@@ -125,18 +124,13 @@ def _config_reset(
 
 
 def build_config_command() -> Any:
-    group = MetabGroup(
-        name="config",
+    return build_resource_group(
+        "config",
         help="Manage global settings (show, get, set, reset).",
-        no_args_is_help=True,
+        subcommands=(
+            ("show", _config_show, True),
+            ("get", _config_get, True),
+            ("set", _config_set, True),
+            ("reset", _config_reset, True),
+        ),
     )
-    for name, fn in (
-        ("show", _config_show),
-        ("get", _config_get),
-        ("set", _config_set),
-        ("reset", _config_reset),
-    ):
-        sub_app = typer.Typer(rich_markup_mode=None, add_completion=False)
-        sub_app.command(name=name, cls=MetabCommand)(fn)
-        group.add_command(attach_global_options(typer.main.get_command(sub_app)), name=name)
-    return group

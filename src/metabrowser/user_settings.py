@@ -137,7 +137,7 @@ PRESENT_BROWSER_SETTING: Final = BooleanSetting(
 )
 
 # Legacy single-setting tuple kept while cli/settings_cli.py and cli/main.py remain live;
-# consolidated with ALL_SETTINGS during the Layer 3 CLI cutover.
+# consolidated with ALL_SETTINGS during the Layer 2 CLI cutover.
 SETTINGS: Final = (INVENTORY_LIMIT,)
 ALL_SETTINGS: Final[tuple[AnySetting, ...]] = (
     INVENTORY_LIMIT,

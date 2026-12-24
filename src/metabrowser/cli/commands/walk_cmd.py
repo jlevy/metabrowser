@@ -10,14 +10,40 @@ from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import (
     DEFAULT_WALK_MAX_DEPTH,
     attach_global_options,
+    is_option_explicit,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import require_local_target, resolve_target_or_event_log
 
 
-def _is_explicit(ctx: typer.Context, param_name: str) -> bool:
-    source = ctx.get_parameter_source(param_name)
-    return source is not None and source.name == "COMMANDLINE"
+def _validate_format_option(value: str | None) -> str | None:
+    if value is None:
+        return None
+    from metabrowser.cli.walk_cli import validate_format
+
+    return validate_format(value)
+
+
+def _validate_detail_option(value: str) -> str:
+    from metabrowser.cli.walk_cli import validate_detail
+
+    return validate_detail(value)
+
+
+def _validate_age_option(value: str) -> str:
+    if not value:
+        return ""
+    from metabrowser.cli.walk_cli import validate_age
+
+    return validate_age(value)
+
+
+def _validate_min_size_option(value: str) -> str:
+    if not value:
+        return ""
+    from metabrowser.cli.walk_cli import validate_min_size
+
+    return validate_min_size(value)
 
 
 def _walk_action(
@@ -39,6 +65,7 @@ def _walk_action(
         None,
         "--format",
         metavar="<fmt>",
+        callback=_validate_format_option,
         help="Output format: text, json, or yaml (default: text; `--json` selects json).",
         show_default=False,
     ),
@@ -51,6 +78,7 @@ def _walk_action(
         "all",
         "--detail",
         metavar="<level>",
+        callback=_validate_detail_option,
         help="Text-report detail level: summary, dirs, or all (text format only).",
     ),
     max_depth: int = typer.Option(
@@ -78,6 +106,7 @@ def _walk_action(
         "",
         "--age",
         metavar="<window>",
+        callback=_validate_age_option,
         help="Keep only files modified within a window: live, 1h, 24h, 7d, 30d.",
         show_default=False,
     ),
@@ -85,6 +114,7 @@ def _walk_action(
         "",
         "--min-size",
         metavar="<size>",
+        callback=_validate_min_size_option,
         help="Keep only files at least this large (bytes or k/m/g suffix, e.g. 10m).",
         show_default=False,
     ),
@@ -104,16 +134,8 @@ def _walk_action(
     resolved_target, _log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="walk"
     )
-    from metabrowser.cli.walk_cli import (
-        run_walk,
-        validate_age,
-        validate_detail,
-        validate_format,
-        validate_min_size,
-    )
+    from metabrowser.cli.walk_cli import run_walk
 
-    if fmt is not None:
-        fmt = validate_format(fmt)
     if context.as_json:
         if fmt is not None and fmt != "json":
             ctx.fail(f"--json conflicts with --format {fmt}")
@@ -121,13 +143,9 @@ def _walk_action(
     else:
         effective_fmt = fmt if fmt is not None else "text"
 
-    detail = validate_detail(detail)
-    filter_age = validate_age(filter_age)
-    filter_min_size = validate_min_size(filter_min_size)
-
-    if effective_fmt != "text" and _is_explicit(ctx, "detail"):
+    if effective_fmt != "text" and is_option_explicit(ctx, "detail"):
         ctx.fail("--detail is only valid with text output")
-    if effective_fmt == "text" and _is_explicit(ctx, "stream") and stream:
+    if effective_fmt == "text" and is_option_explicit(ctx, "stream") and stream:
         ctx.fail("--stream requires --json or --format json|yaml")
 
     root_path = require_local_target(ctx, resolved_target, command_label="walk")

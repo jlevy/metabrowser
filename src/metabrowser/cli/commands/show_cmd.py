@@ -11,42 +11,17 @@ from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import (
     DEFAULT_INDEX_TIMEOUT_S,
     attach_global_options,
+    is_option_explicit,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import (
+    EXPLICIT_URL_RE,
     classify_target,
-    is_plain_local_root,
-    names_existing_path,
     open_folder_on,
     refuse_checkout_on_folder,
     refuse_ref_on_source,
-    root_in_full,
+    selection_as_git_source,
 )
-
-
-def _is_explicit(ctx: typer.Context, param_name: str) -> bool:
-    source = ctx.get_parameter_source(param_name)
-    return source is not None and source.name == "COMMANDLINE"
-
-
-def _url_default_selection(source: Any) -> str:
-    """Derive the selection path implied by a GitHub/Git source URL."""
-    selection = source.selection
-    if selection is None:
-        return "."
-    if selection.pull_request is not None:
-        number = selection.pull_request
-        tab = selection.pull_tab
-        if tab in ("files", "changes"):
-            return f"/pull/{number}/files"
-        if tab == "checks":
-            return f"/pull/{number}/checks"
-        return f"/pull/{number}"
-    if selection.kind == "commit" and selection.ref:
-        return f"/commit/{selection.ref}"
-    if selection.path:
-        return str(selection.path)
-    return "."
 
 
 def _show_action(
@@ -114,41 +89,46 @@ def _show_action(
 ) -> None:
     """Show route, kind, views, and model for one selection."""
     context = prepare_command_context(ctx, use_cache_lease=True)
-    explicit_root = _is_explicit(ctx, "root")
+    explicit_root = is_option_explicit(ctx, "root")
+    fmt = "json" if context.as_json else "text"
+
     if event_log:
         if explicit_root:
             ctx.fail("--event-log names the root directory; do not pass -C/--root beside it")
+        if EXPLICIT_URL_RE.match(selection) is not None or (
+            selection_as_git_source(selection, reject_invalid_explicit_url=False) is not None
+        ):
+            ctx.fail(
+                "SELECTION is a Git/GitHub URL that already names its repository; "
+                "do not pass --event-log beside it"
+            )
         from metabrowser.cli.event_log_cli import event_log_directory
 
-        target_root = str(event_log_directory())
-        target_selection = selection
+        classified: Any = event_log_directory()
+        target_selection: str | None = selection
     elif not explicit_root:
-        expanded = root_in_full(selection)
-        if not (is_plain_local_root(expanded) or names_existing_path(expanded)):
-            classified_sel = classify_target(ctx, selection, param_name="selection")
-            if not isinstance(classified_sel, Path):
-                target_root = selection
-                target_selection = _url_default_selection(classified_sel)
-            else:
-                target_root = root
-                target_selection = selection
+        url_source = selection_as_git_source(selection)
+        if url_source is not None:
+            classified = url_source
+            target_selection = None
         else:
-            target_root = root
+            classified = classify_target(ctx, root, param_name="root")
             target_selection = selection
     else:
-        expanded = root_in_full(selection)
-        if not (is_plain_local_root(expanded) or names_existing_path(expanded)):
-            classified_sel = classify_target(ctx, selection, param_name="selection")
-            if not isinstance(classified_sel, Path):
-                ctx.fail(
-                    "SELECTION is a Git/GitHub URL that already names its repository; "
-                    "do not pass -C/--root beside it"
-                )
-        target_root = root
+        classified = classify_target(ctx, root, param_name="root")
+        local_base = classified if isinstance(classified, Path) else None
+        if EXPLICIT_URL_RE.match(selection) is not None or (
+            selection_as_git_source(
+                selection, local_base=local_base, reject_invalid_explicit_url=False
+            )
+            is not None
+        ):
+            ctx.fail(
+                "SELECTION is a Git/GitHub URL that already names its repository; "
+                "do not pass -C/--root beside it"
+            )
         target_selection = selection
 
-    fmt = "json" if context.as_json else "text"
-    classified = classify_target(ctx, target_root, param_name="root")
     if isinstance(classified, Path):
         refuse_checkout_on_folder(checkout)
         open_folder_on(ref)
@@ -156,7 +136,7 @@ def _show_action(
 
         run_show(
             classified,
-            path=target_selection,
+            path=target_selection or ".",
             fmt=fmt,
             plugins_dir=plugins_dir,
             log_level=context.log_level,

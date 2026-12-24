@@ -11,7 +11,6 @@ from typing import Any
 import typer
 
 from metabrowser.cli.core.context import ColorChoice, CommandContext, should_colorize
-from metabrowser.invisible_chars import display_segment
 
 
 def _ansi(code: str, text: str, *, enabled: bool) -> str:
@@ -58,30 +57,6 @@ def create_palette(
     return Palette(enabled=should_colorize(color, is_tty=is_tty, as_json=as_json))
 
 
-def sanitize_terminal_text(text: str) -> str:
-    """Escape C1 control and bidirectional characters before writing untrusted text to a TTY.
-
-    Leaves ordinary ASCII, newlines, tabs, and printable Unicode intact while rendering
-    trojan-source bidi overrides and C1 controls as visible escapes (fixes ``mb-1cpe``).
-    """
-    lines = text.splitlines(keepends=True)
-    cleaned: list[str] = []
-    for line in lines:
-        if line.endswith("\r\n"):
-            body, ending = line[:-2], "\r\n"
-        elif line.endswith("\n"):
-            body, ending = line[:-1], "\n"
-        elif line.endswith("\r"):
-            body, ending = line[:-1], "\r"
-        else:
-            body, ending = line, ""
-        # Preserve horizontal tabs while sanitizing control/bidi sequences inside each segment.
-        parts = body.split("\t")
-        safe_parts = [display_segment(part.encode("utf-8", "surrogateescape")) for part in parts]
-        cleaned.append("\t".join(safe_parts) + ending)
-    return "".join(cleaned)
-
-
 class OutputManager:
     """Centralized stdout/stderr formatting honoring `--json` and `--color`."""
 
@@ -107,10 +82,9 @@ class OutputManager:
         """Emit one formatted JSON document on stdout."""
         typer.echo(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=sort_keys))
 
-    def text(self, message: str = "", *, nl: bool = True, sanitize: bool = False) -> None:
+    def text(self, message: str = "", *, nl: bool = True) -> None:
         """Write human-readable primary output to stdout."""
-        rendered = sanitize_terminal_text(message) if sanitize else message
-        typer.echo(rendered, nl=nl)
+        typer.echo(message, nl=nl)
 
     def warn(self, message: str) -> None:
         """Write a plain warning diagnostic to stderr (never JSON, preserving `json-framing`)."""

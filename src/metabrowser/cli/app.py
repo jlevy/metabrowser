@@ -1,14 +1,15 @@
 """The redesigned `metab` subcommand CLI application.
 
 Assembles all 17 top-level subcommands and resource groups under one unboxed, grouped,
-`tbd`-style root command. Every subcommand lazily imports its domain module so
-lightweight invocations (`--version`, `--help`, `open --dry-run`, `recent list`,
-`config show`, `logs list`, `docs`) avoid importing Uvicorn, Starlette, or `server.py`.
+`tbd`-style root command. Every subcommand is registered lazily via :class:`LazyCommandSpec`
+so `--version`, `--help`, and every single command only import the command module they
+need, avoiding Uvicorn, Starlette, and `server.py` on lightweight invocations.
 """
 
 from __future__ import annotations
 
 import sys
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Final, TextIO, cast
 
@@ -16,23 +17,6 @@ import typer
 
 from metabrowser import __version__
 from metabrowser.build_version import display_version_line
-from metabrowser.cli.commands.api_cmd import build_api_command
-from metabrowser.cli.commands.cache_cmd import build_cache_command
-from metabrowser.cli.commands.check_cmd import build_check_command
-from metabrowser.cli.commands.config_cmd import build_config_command
-from metabrowser.cli.commands.diff_cmd import build_diff_command
-from metabrowser.cli.commands.docs_cmd import build_docs_command
-from metabrowser.cli.commands.doctor_cmd import build_doctor_command
-from metabrowser.cli.commands.fetch_cmd import build_fetch_command
-from metabrowser.cli.commands.help_cmd import build_help_command
-from metabrowser.cli.commands.logs_cmd import build_logs_command
-from metabrowser.cli.commands.open_cmd import build_open_command
-from metabrowser.cli.commands.plugins_cmd import build_plugins_command
-from metabrowser.cli.commands.recent_cmd import build_recent_command
-from metabrowser.cli.commands.remote_cmd import build_remote_command
-from metabrowser.cli.commands.serve_cmd import build_serve_command
-from metabrowser.cli.commands.show_cmd import build_show_command
-from metabrowser.cli.commands.walk_cmd import build_walk_command
 from metabrowser.cli.common import PipeTrackingStream, silence_broken_pipe
 from metabrowser.cli.core.context import (
     CommandContext,
@@ -40,7 +24,7 @@ from metabrowser.cli.core.context import (
     json_flag_in_argv,
     should_colorize,
 )
-from metabrowser.cli.core.help import MetabGroup
+from metabrowser.cli.core.help import LazyCommandSpec, MetabGroup
 from metabrowser.cli.core.options import attach_global_options
 from metabrowser.cli.core.output import emit_error
 from metabrowser.errors import CLIError
@@ -51,6 +35,94 @@ COMMAND_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("State & Extensions", ("config", "cache", "recent", "plugins", "logs")),
     ("Diagnostics & Docs", ("doctor", "check", "docs", "help")),
 )
+
+LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
+    "open": LazyCommandSpec(
+        "metabrowser.cli.commands.open_cmd",
+        "build_open_command",
+        "Open a folder, file, or GitHub URL in the app or a browser.",
+    ),
+    "serve": LazyCommandSpec(
+        "metabrowser.cli.commands.serve_cmd",
+        "build_serve_command",
+        "Serve a target on a local HTTP server until stopped.",
+    ),
+    "remote": LazyCommandSpec(
+        "metabrowser.cli.commands.remote_cmd",
+        "build_remote_command",
+        "Serve a remote directory through an SSH or GCP tunnel.",
+    ),
+    "fetch": LazyCommandSpec(
+        "metabrowser.cli.commands.fetch_cmd",
+        "build_fetch_command",
+        "Clone or refresh a Git/GitHub source into the cache.",
+    ),
+    "show": LazyCommandSpec(
+        "metabrowser.cli.commands.show_cmd",
+        "build_show_command",
+        "Show route, kind, views, and model for one selection.",
+    ),
+    "api": LazyCommandSpec(
+        "metabrowser.cli.commands.api_cmd",
+        "build_api_command",
+        "Issue one /api/ route in-process without a listening port.",
+    ),
+    "walk": LazyCommandSpec(
+        "metabrowser.cli.commands.walk_cmd",
+        "build_walk_command",
+        "Walk a local directory inventory (text, JSON, YAML).",
+    ),
+    "diff": LazyCommandSpec(
+        "metabrowser.cli.commands.diff_cmd",
+        "build_diff_command",
+        "Compute a change set, patch hunks, or apply check.",
+    ),
+    "config": LazyCommandSpec(
+        "metabrowser.cli.commands.config_cmd",
+        "build_config_command",
+        "Manage global settings (show, get, set, reset).",
+    ),
+    "cache": LazyCommandSpec(
+        "metabrowser.cli.commands.cache_cmd",
+        "build_cache_command",
+        "Manage the repository cache (list, clean).",
+    ),
+    "recent": LazyCommandSpec(
+        "metabrowser.cli.commands.recent_cmd",
+        "build_recent_command",
+        "Manage recent targets (list, add, forget, clear).",
+    ),
+    "plugins": LazyCommandSpec(
+        "metabrowser.cli.commands.plugins_cmd",
+        "build_plugins_command",
+        "Inspect discovered plugins (list, show).",
+    ),
+    "logs": LazyCommandSpec(
+        "metabrowser.cli.commands.logs_cmd",
+        "build_logs_command",
+        "Inspect or open Metabrowser's own event log.",
+    ),
+    "doctor": LazyCommandSpec(
+        "metabrowser.cli.commands.doctor_cmd",
+        "build_doctor_command",
+        "Diagnose runtime, Git, gh, storage, app handoff, and plugins.",
+    ),
+    "check": LazyCommandSpec(
+        "metabrowser.cli.commands.check_cmd",
+        "build_check_command",
+        "Run the in-process navigation API smoke check without a browser.",
+    ),
+    "docs": LazyCommandSpec(
+        "metabrowser.cli.commands.docs_cmd",
+        "build_docs_command",
+        "List or read bundled manuals.",
+    ),
+    "help": LazyCommandSpec(
+        "metabrowser.cli.commands.help_cmd",
+        "build_help_command",
+        "Display help for any command.",
+    ),
+}
 
 ROOT_EPILOG: Final = (
     "Quick Start:\n"
@@ -72,6 +144,7 @@ def _version_callback(ctx: typer.Context, _param: Any, value: bool) -> None:
         raise typer.Exit()
 
 
+@lru_cache(maxsize=1)
 def _build_version_option_param() -> Any:
     def _template(
         show_version: Annotated[
@@ -111,36 +184,22 @@ def create_cli() -> MetabGroup:
         context_settings={"help_option_names": ["--help", "-h"]},
         no_args_is_help=True,
         command_groups=COMMAND_GROUPS,
+        lazy_commands=LAZY_COMMANDS,
         params=[],
     )
     attach_global_options(root)
     root.params.append(_build_version_option_param())
-
-    commands: tuple[tuple[str, Any], ...] = (
-        ("open", build_open_command()),
-        ("serve", build_serve_command()),
-        ("remote", build_remote_command()),
-        ("fetch", build_fetch_command()),
-        ("show", build_show_command()),
-        ("api", build_api_command()),
-        ("walk", build_walk_command()),
-        ("diff", build_diff_command()),
-        ("config", build_config_command()),
-        ("cache", build_cache_command()),
-        ("recent", build_recent_command()),
-        ("plugins", build_plugins_command()),
-        ("logs", build_logs_command()),
-        ("doctor", build_doctor_command()),
-        ("check", build_check_command()),
-        ("docs", build_docs_command()),
-        ("help", build_help_command()),
-    )
-    for name, command in commands:
-        root.add_command(command, name=name)
     return root
 
 
-_cli = create_cli()
+_cli: MetabGroup | None = None
+
+
+def _get_cli() -> MetabGroup:
+    global _cli
+    if _cli is None:
+        _cli = create_cli()
+    return _cli
 
 
 def run_cli(argv: list[str], *, prog_name: str | None = None) -> None:
@@ -162,13 +221,13 @@ def run_cli(argv: list[str], *, prog_name: str | None = None) -> None:
 
     initial_color = color_option_from_argv(argv)
     initial_json = json_flag_in_argv(argv)
-    initial_ctx = CommandContext(as_json=initial_json, color=initial_color)
+    initial_ctx = CommandContext(color=initial_color)
     stdout_tty = bool(getattr(original_stdout, "isatty", lambda: False)())
     click_color = should_colorize(initial_color, is_tty=stdout_tty, as_json=initial_json)
 
     try:
         try:
-            _cli.main(
+            _get_cli().main(
                 args=argv,
                 prog_name=resolved_prog_name,
                 standalone_mode=True,

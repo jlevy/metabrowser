@@ -9,7 +9,6 @@ import typer
 from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import attach_global_options, prepare_command_context
 from metabrowser.cli.core.target import require_local_target
-from metabrowser.errors import CLIError
 
 
 def _diff_action(
@@ -47,42 +46,17 @@ def _diff_action(
         ctx.fail("--json is not valid with --patch or --check")
 
     root_path = require_local_target(ctx, root, command_label="diff", param_name="root")
-    from metabrowser.cli.diff_cli import _build_document, _check_apply, _print_patch, _print_text
-    from metabrowser.diff.adapters.base import DiffSourceError
-    from metabrowser.diff.format import dump_document
-    from metabrowser.git.process import GitError
+    from metabrowser.cli.diff_cli import run_diff
 
-    try:
-        document = _build_document(root_path, spec)
-    except typer.Exit as exc:
-        if exc.exit_code != 0:
-            raise CLIError(f"could not compute diff for {spec!r}") from None
-        raise
-    except (DiffSourceError, GitError) as exc:
-        raise CLIError(str(exc)) from exc
-
-    if check:
-        try:
-            _check_apply(root_path, document)
-        except typer.Exit as exc:
-            if exc.exit_code == 2:
-                raise CLIError("diff apply check could not run on this comparison") from None
-            raise
-        return
-    if patch is not None:
-        try:
-            _print_patch(document, patch)
-        except typer.Exit as exc:
-            if exc.exit_code == 2:
-                raise CLIError(f"could not print patch for {patch!r}") from None
-            raise
-        return
-    if context.as_json:
-        from metabrowser.cli.core.output import OutputManager
-
-        OutputManager(context).json_data(dump_document(document), sort_keys=True)
-        return
-    _print_text(document)
+    run_diff(
+        root_path,
+        spec=spec,
+        fmt="json" if context.as_json else "text",
+        patch_path=patch,
+        check=check,
+        raise_cli_error=True,
+        check_flag="--check",
+    )
 
 
 def build_diff_command() -> Any:

@@ -80,7 +80,7 @@ def _check_action(
     ),
 ) -> None:
     """Run the in-process navigation API smoke check without a browser."""
-    context = prepare_command_context(ctx, use_cache_lease=True)
+    context = prepare_command_context(ctx, allow_json=False, use_cache_lease=True)
     resolved_target, _log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="check"
     )
@@ -120,4 +120,4 @@ def build_check_command() -> Any:
     app = typer.Typer(rich_markup_mode=None, add_completion=False)
     app.command(name="check", cls=MetabCommand)(_check_action)
     cmd = typer.main.get_command(app)
-    return attach_global_options(cmd)
+    return attach_global_options(cmd, allow_json=False)

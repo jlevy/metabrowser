@@ -61,31 +61,87 @@ def should_colorize(
     return is_tty
 
 
+# Options that consume the immediately following argv token as a value, so a
+# value like ``--ref --json`` or ``--color never`` is not misread during pre-scan.
+_VALUE_TAKING_OPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "-C",
+        "--root",
+        "--path",
+        "--port",
+        "--host",
+        "--ref",
+        "--checkout",
+        "--plugins-dir",
+        "--data",
+        "--format",
+        "--index-timeout",
+        "--detail",
+        "--max-depth",
+        "--max-files",
+        "--type",
+        "--age",
+        "--min-size",
+        "--patch",
+        "--open-in",
+        "--app-bundle-id",
+        "--ssh-options",
+        "--zone",
+        "--project",
+        "--older-than",
+        "--source",
+        "--store",
+        "--limit",
+        "--color",
+        "--cache-dir",
+        "--config-dir",
+        "--log-level",
+    }
+)
+
+
 def color_option_from_argv(argv: list[str] | None = None) -> ColorChoice:
-    """Pre-scan raw argv for `--color` so help/usage output respects it early."""
+    """Pre-scan raw argv for `--color` (last-wins) so help/usage output respects it early."""
     args = sys.argv[1:] if argv is None else argv
-    for index, token in enumerate(args):
+    chosen: ColorChoice = DEFAULT_COLOR
+    index = 0
+    while index < len(args):
+        token = args[index]
         if token == "--":
             break
         if token.startswith("--color="):
             raw = token.split("=", 1)[1].strip().lower()
             if raw in COLOR_CHOICES:
-                return raw  # type: ignore[return-value]
-        elif token == "--color" and index + 1 < len(args):
+                chosen = raw  # type: ignore[assignment]
+            index += 1
+            continue
+        if token == "--color" and index + 1 < len(args):
             raw = args[index + 1].strip().lower()
             if raw in COLOR_CHOICES:
-                return raw  # type: ignore[return-value]
-    return DEFAULT_COLOR
+                chosen = raw  # type: ignore[assignment]
+            index += 2
+            continue
+        if token in _VALUE_TAKING_OPTIONS:
+            index += 2
+            continue
+        index += 1
+    return chosen
 
 
 def json_flag_in_argv(argv: list[str] | None = None) -> bool:
-    """Pre-scan raw argv for `--json` so top-level error formatting can honor it."""
+    """Pre-scan raw argv for `--json` so early help color decisions respect it."""
     args = sys.argv[1:] if argv is None else argv
-    for token in args:
+    index = 0
+    while index < len(args):
+        token = args[index]
         if token == "--":
             break
         if token == "--json":
             return True
+        if token in _VALUE_TAKING_OPTIONS:
+            index += 2
+            continue
+        index += 1
     return False
 
 

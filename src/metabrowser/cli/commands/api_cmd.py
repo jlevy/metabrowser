@@ -11,6 +11,7 @@ from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import (
     DEFAULT_INDEX_TIMEOUT_S,
     attach_global_options,
+    is_option_explicit,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import (
@@ -30,11 +31,6 @@ def _validate_api_format(value: str | None) -> str | None:
     if normalized not in _API_FORMATS:
         raise typer.BadParameter(f"must be one of {', '.join(_API_FORMATS)}", param_hint="--format")
     return normalized
-
-
-def _is_explicit(ctx: typer.Context, param_name: str) -> bool:
-    source = ctx.get_parameter_source(param_name)
-    return source is not None and source.name == "COMMANDLINE"
 
 
 def _api_action(
@@ -120,7 +116,7 @@ def _api_action(
     if context.as_json and fmt == "yaml":
         ctx.fail("--json conflicts with --format yaml")
     if event_log:
-        if _is_explicit(ctx, "root"):
+        if is_option_explicit(ctx, "root"):
             ctx.fail("--event-log names the root directory; do not pass -C/--root beside it")
         from metabrowser.cli.event_log_cli import event_log_directory
 
@@ -157,6 +153,13 @@ def _api_action(
         return
 
     refuse_ref_on_source(ref)
+    if allow_edits:
+        from metabrowser.errors import CLIError
+
+        raise CLIError(
+            "--allow-edits is not available on an acquired Git source; "
+            "acquired content always runs under the untrusted profile"
+        )
     from metabrowser.cli.acquire_cli import is_cache_inspect_route, run_api_after_acquire
 
     if is_cache_inspect_route(route):
@@ -169,9 +172,9 @@ def _api_action(
             plugins_dir=plugins_dir,
             log_level=context.log_level,
             index_timeout_s=index_timeout,
-            untrusted=untrusted,
+            untrusted=True,
             no_active_content=no_active_content,
-            allow_edits=allow_edits,
+            allow_edits=False,
             checkout=checkout,
         )
         return

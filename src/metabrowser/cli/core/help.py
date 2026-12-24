@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 import typer
@@ -12,6 +14,16 @@ import typer.core
 
 from metabrowser.cli.core.context import ColorChoice, color_option_from_argv, get_command_context
 from metabrowser.cli.core.output import Palette, create_palette
+
+
+@dataclass(frozen=True, slots=True)
+class LazyCommandSpec:
+    """Metadata for a subcommand imported only when invoked."""
+
+    module: str
+    builder: str
+    short_help: str
+
 
 # Maximum help width in columns, matching tbd's 88-char readability cap.
 MAX_HELP_WIDTH: Final = 88
@@ -118,7 +130,7 @@ class MetabCommand(typer.core.TyperCommand):
 
 
 class MetabGroup(typer.core.TyperGroup):
-    """Command group with grouped help sections and concise bare-group help."""
+    """Command group with grouped help sections, lazy subcommands, and concise bare-group help."""
 
     command_groups: Sequence[tuple[str, Sequence[str]]] = ()
 
@@ -126,12 +138,36 @@ class MetabGroup(typer.core.TyperGroup):
         self,
         *args: Any,
         command_groups: Sequence[tuple[str, Sequence[str]]] = (),
+        lazy_commands: Mapping[str, LazyCommandSpec] | None = None,
         **kwargs: Any,
     ) -> None:
         kwargs["rich_markup_mode"] = None
         super().__init__(*args, **kwargs)
         if command_groups:
             self.command_groups = tuple((title, tuple(names)) for title, names in command_groups)
+        self._lazy_commands: dict[str, LazyCommandSpec] = (
+            dict(lazy_commands) if lazy_commands else {}
+        )
+
+    def list_commands(self, ctx: Any) -> list[str]:
+        names = list(self.commands.keys())
+        for name in self._lazy_commands:
+            if name not in self.commands:
+                names.append(name)
+        return names
+
+    def get_command(self, ctx: Any, cmd_name: str) -> Any:
+        existing = self.commands.get(cmd_name)
+        if existing is not None:
+            return existing
+        spec = self._lazy_commands.get(cmd_name)
+        if spec is None:
+            return None
+        module = importlib.import_module(spec.module)
+        builder = getattr(module, spec.builder)
+        command = builder()
+        self.commands[cmd_name] = command
+        return command
 
     def make_context(
         self,
@@ -166,11 +202,14 @@ class MetabGroup(typer.core.TyperGroup):
     def format_commands(self, ctx: Any, formatter: Any) -> None:
         palette = _help_palette(ctx)
         all_names = list(self.list_commands(ctx))
-        visible: dict[str, Any] = {}
+        visible: dict[str, str] = {}
         for name in all_names:
-            cmd = self.get_command(ctx, name)
-            if cmd is not None and not cmd.hidden:
-                visible[name] = cmd
+            if name in self.commands:
+                cmd = self.commands[name]
+                if not cmd.hidden:
+                    visible[name] = cmd.get_short_help_str(limit=formatter.width)
+            elif name in self._lazy_commands:
+                visible[name] = self._lazy_commands[name].short_help
         if not visible:
             return
 
@@ -180,10 +219,11 @@ class MetabGroup(typer.core.TyperGroup):
         def write_group(heading: str, names: Sequence[str]) -> None:
             rows: list[tuple[str, str]] = []
             for name in names:
-                cmd = visible.get(name)
-                if cmd is None:
+                short_help = visible.get(name)
+                if short_help is None:
                     continue
-                short_help = cmd.get_short_help_str(limit=limit)
+                if len(short_help) > limit:
+                    short_help = short_help[: max(0, limit - 3)].rstrip() + "..."
                 padded = name.ljust(max_name_len)
                 rows.append((palette.command(padded), short_help))
             if rows:
