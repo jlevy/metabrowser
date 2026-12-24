@@ -111,7 +111,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const tocRect = readmeToc?.getBoundingClientRect() ?? null;
   const starsEl = standing?.querySelector('[data-standing-counter="stars"]');
   const ciEl = standing?.querySelector("[data-standing-ci]");
-  const firstBar = view.querySelector(".repo-pulse-spark-bar");
+  const firstBar =
+    view.querySelector(".pulse-commit-seg-add") ?? view.querySelector(".repo-pulse-spark-bar");
   const rootStyle = getComputedStyle(document.documentElement);
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
@@ -154,6 +155,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
         }
       : null,
     sparklineBars: view.querySelectorAll(".repo-pulse-spark-bar").length,
+    stackedCommitBars: view.querySelectorAll(".pulse-commit-bar-slot").length,
+    stackedAddSegs: view.querySelectorAll(".pulse-commit-seg-add").length,
     cadenceCaption: view.querySelector(".repo-pulse-cadence-caption")?.textContent?.trim() ?? null,
     visibleAxisTicks: [...view.querySelectorAll(".repo-pulse-axis-labels .pulse-timeline-tick")]
       .filter((el) => getComputedStyle(el).display !== "none")
@@ -271,7 +274,7 @@ try {
         heldPostRequestIds.push(params.requestId);
         return;
       }
-      if (url.includes("/api/git/pulse") && augmentPulseWithAvatar && params.responseStatusCode) {
+      if (url.includes("/api/git/pulse?") && augmentPulseWithAvatar && params.responseStatusCode) {
         const bodyRes = await cdp.send("Fetch.getResponseBody", {
           requestId: params.requestId,
         });
@@ -433,11 +436,14 @@ try {
   );
   assert.equal(afterLight.topicChips, 7, "expected 6 visible topics plus +4 more chip");
   assert.equal(afterLight.topicMoreText, "+4 more");
-  assert.ok(afterLight.sparklineBars > 0, "expected cadence sparkline bars");
   assert.ok(
-    afterLight.cadenceCaption?.startsWith("Commits per ") &&
+    afterLight.stackedCommitBars === 5 && afterLight.stackedAddSegs >= 5,
+    `expected 5 stacked commit bars on bounded Overview repo, got bars=${afterLight.stackedCommitBars} addSegs=${afterLight.stackedAddSegs}`,
+  );
+  assert.ok(
+    afterLight.cadenceCaption?.includes("commits · additions / deletions / merges") &&
       afterLight.cadenceCaption.includes("All time"),
-    `expected explicit Overview cadence caption, got: ${afterLight.cadenceCaption}`,
+    `expected explicit Overview stacked commit caption, got: ${afterLight.cadenceCaption}`,
   );
   assert.ok(
     afterLight.visibleAxisTicks.length >= 1,
@@ -718,6 +724,7 @@ try {
         .map((el) => el.textContent.trim()),
       commitsText: shown.view.querySelector(".repo-pulse-commits-btn")?.textContent?.trim() ?? "",
       sparklineBars: shown.view.querySelectorAll(".repo-pulse-spark-bar").length,
+      stackedCommitBars: shown.view.querySelectorAll(".pulse-commit-bar-slot").length,
     };
   })()`);
   const localGithubReqs = recordedUrls.filter(

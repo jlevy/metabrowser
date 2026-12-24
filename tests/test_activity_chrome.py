@@ -241,7 +241,7 @@ def _build_activity_repo(
             "Alice Work",
             "alice@work.example",
             now - timedelta(hours=2, minutes=10),
-            "Polish activity feed rows",
+            "Polish activity feed rows (#41)",
             "src/app.py",
             "def main() -> int:\n    return 4\n",
         ),

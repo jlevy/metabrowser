@@ -14,6 +14,7 @@ import {
 import {
   buildResponsiveAxisTicks,
   describeBucketUnit,
+  describeCommitBarsChart,
   describeWeekdayCaption,
   formatBucketTooltip,
   formatBucketSpan as formatTimelineBucketSpan,
@@ -270,6 +271,7 @@ function refreshOutcomeSdk() {
  *   kindGroup: ActivityKindGroupId,
  *   actorFilter: string | null,
  *   activeBucket: ActivityBucketFilter | null,
+ *   cadenceMode?: "auto" | "commits" | "cadence",
  * }>} ActivityUiState
  *
  * @typedef {Readonly<{
@@ -359,6 +361,8 @@ function refreshOutcomeSdk() {
  *       buckets: readonly ActivityCadenceBucket[],
  *       ticks: import("./pulse-timeline-chart.js").ResponsiveTimelineTickSet,
  *     }>,
+ *     commitBars: import("./pulse-timeline-chart.js").CommitBarsChartModel,
+ *     cadenceMode: "commits" | "cadence",
  *     weekdays: Readonly<{
  *       ready: boolean,
  *       pending: boolean,
@@ -1045,6 +1049,7 @@ function parseBranchPullChips(raw) {
  *   isGithub?: boolean,
  *   isMirror?: boolean,
  *   releasesSnapshot?: unknown,
+ *   commitBarsSnapshot?: unknown,
  *   githubContributorsSnapshot?: unknown,
  *   repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
  *   formatInteger?: (n: number) => string,
@@ -1358,6 +1363,8 @@ export function describeActivityView(
       buckets: Object.freeze([]),
       ticks: buildResponsiveAxisTicks([]),
     }),
+    commitBars: describeCommitBarsChart(null, null, { windowKey: uiState.window }),
+    cadenceMode: /** @type {"commits" | "cadence"} */ ("cadence"),
     weekdays: Object.freeze({
       ready: false,
       pending: true,
@@ -1774,6 +1781,27 @@ export function describeActivityView(
     buckets: frozenCadenceBuckets,
     ticks: cadenceTicks,
   });
+
+  // Bounded per-commit stacked bars (`GET /api/git/pulse/commits`) + offline PR/stack overlay
+  // (`commit_groups` from `GET /api/plugin/github/activity`). Upgrades bounded windows
+  // automatically to stacked bars while preserving bucketed cadence whenever over cap, shallow,
+  // indexing, filtering by bucket, or explicitly switched to `By period`.
+  const commitBars = describeCommitBarsChart(
+    options.commitBarsSnapshot ?? null,
+    ghAct?.commit_groups ?? null,
+    {
+      windowKey: uiState.window,
+      formatInteger: fmt,
+      shortCommit: fmtCommit,
+      githubContributorsSnapshot: options.githubContributorsSnapshot,
+      allowPrLinks: isGithub,
+    },
+  );
+  /** @type {"commits" | "cadence"} */
+  const resolvedCadenceMode =
+    commitBars.available && uiState.activeBucket === null && uiState.cadenceMode !== "cadence"
+      ? "commits"
+      : "cadence";
 
   // 7-bar Mon–Sun weekday chart (explicit pending while indexing or null).
   const rawWeekdays =
@@ -2393,6 +2421,8 @@ export function describeActivityView(
       }),
       churn,
       cadence,
+      commitBars,
+      cadenceMode: resolvedCadenceMode,
       weekdays,
     }),
     releases: Object.freeze({

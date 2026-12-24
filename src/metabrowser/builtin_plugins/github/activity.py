@@ -38,7 +38,7 @@ import re
 import sqlite3
 import urllib.parse
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -93,6 +93,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     note_refresh_outcome,
     parse_refresh_stamp_json,
 )
+from metabrowser.builtin_plugins.github.pull_stacks import NativeStack, read_stacks
 from metabrowser.builtin_plugins.github.pull_status import PullStatus, describes
 from metabrowser.builtin_plugins.github.pull_status_scan import STATUSES_SCAN_OP_KEY, ScanStamp
 from metabrowser.builtin_plugins.github.pull_statuses_route import unscanned
@@ -141,6 +142,8 @@ from metabrowser.objects.common import (
 )
 from metabrowser.settings import (
     REPO_ACTIVITY_BRANCHES_MAX,
+    REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS,
+    REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS,
     REPO_ACTIVITY_EVENTS_MAX_ITEMS,
     REPO_ACTIVITY_MAX_ITEMS,
     REPO_ACTIVITY_PULLS_LIMIT,
@@ -148,6 +151,7 @@ from metabrowser.settings import (
     UPDATES_COMMENT_GAP_S,
     UPDATES_GAP_S,
 )
+from metabrowser.updates.clump import SQUASH_PAIR_WINDOW_S
 from metabrowser.updates.models import (
     WINDOW_SECONDS,
     SourceCoverage,
@@ -371,6 +375,8 @@ class ActivitySnapshot:
     actor_aliases: dict[str, frozenset[str]]
     profiles_by_cf: dict[str, ContributorProfile]
     alias_digest: str = ""
+    stacks: tuple[NativeStack, ...] = ()
+    stacks_available: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +407,7 @@ class ActivityEnvelope(TypedDict):
     pull_velocity: dict[str, Any]
     issue_velocity: dict[str, Any]
     branch_pulls: dict[str, list[dict[str, Any]]]
+    commit_groups: dict[str, Any]
 
 
 # A refused cache write still backs off in this process (:class:`.Unwritten`).
@@ -1428,10 +1435,11 @@ def read_activity_snapshot(
     since_s: int | None = None,
     include_open_health: bool = True,
     include_contributors: bool = False,
+    include_stacks: bool = False,
     reader: str | None = None,
     aliases: ResolvedContributorAliases | None = None,
 ) -> ActivitySnapshot:
-    """Read activity, pulls velocity, metadata releases, and optional contributor maps in ONE RO snapshot."""
+    """Read activity, pulls velocity, metadata releases, and optional contributor/stack maps offline."""
     if repository is None:
         return _empty_snapshot()
     effective_aliases = (
@@ -1439,7 +1447,7 @@ def read_activity_snapshot(
         if include_contributors
         else EMPTY_CONTRIBUTOR_ALIASES
     )
-    return catalog_read_snapshot(
+    snap = catalog_read_snapshot(
         repository.home,
         repository.slug,
         lambda db, version, state: _read_snapshot_in_tx(
@@ -1457,6 +1465,17 @@ def read_activity_snapshot(
         default=_empty_snapshot(effective_aliases),
         read_opcodes=ACTIVITY_READ_OPCODES,
     )
+    if include_stacks and snap.active_reader is not None:
+        stack_cache = read_stacks(repository)
+        if (
+            stack_cache is not None
+            and stack_cache.snapshot is not None
+            and stack_cache.source == repository.source
+            and stack_cache.snapshot.reader == snap.active_reader
+        ):
+            stacks = tuple(stack for page in stack_cache.snapshot.pages for stack in page.stacks)
+            snap = replace(snap, stacks=stacks, stacks_available=True)
+    return snap
 
 
 def read_repo_activity(
@@ -1933,6 +1952,160 @@ def activity_view(app: Any) -> ActivityView:
     return ActivityView(repository, coordinator, refreshing, catalog_refreshing)
 
 
+def _empty_commit_groups() -> dict[str, Any]:
+    return {
+        "available": False,
+        "pulls": [],
+        "stacks": [],
+        "stacks_available": False,
+        "truncated": False,
+    }
+
+
+def _activity_merge_oids(
+    pull_rows: Sequence[PullListRow],
+    payload: RepoActivityPayload | None,
+    *,
+    existing: Mapping[int, str],
+) -> dict[int, str]:
+    """Combine exact ``PullRequestEvent`` merge OIDs with unambiguous 1-to-1 ``/activity`` merges."""
+    merge_oids = dict(existing)
+    if payload is None:
+        return merge_oids
+    claimed_oids = set(merge_oids.values())
+    activity_merges: list[tuple[int, str, str]] = []
+    for item in payload.activity_items:
+        if (
+            item.activity_type in ("pr_merge", "merge_queue_merge")
+            and item.after is not None
+            and item.after not in claimed_oids
+        ):
+            try:
+                act_epoch = _epoch_of(item.timestamp)
+            except ValueError:
+                continue
+            activity_merges.append((act_epoch, item.ref, item.after))
+    if not activity_merges:
+        return merge_oids
+
+    candidates_by_pr: dict[int, list[int]] = {}
+    candidates_by_act: dict[int, list[int]] = {}
+    for row in pull_rows:
+        if row.merged_at is None or row.number in merge_oids:
+            continue
+        try:
+            merged_epoch = _epoch_of(row.merged_at)
+        except ValueError:
+            continue
+        expected_ref = f"refs/heads/{row.base_ref}"
+        for act_idx, (act_epoch, act_ref, _after) in enumerate(activity_merges):
+            if act_ref != expected_ref:
+                continue
+            if abs(act_epoch - merged_epoch) <= SQUASH_PAIR_WINDOW_S:
+                candidates_by_pr.setdefault(row.number, []).append(act_idx)
+                candidates_by_act.setdefault(act_idx, []).append(row.number)
+
+    for pr_number, act_indices in candidates_by_pr.items():
+        if len(act_indices) != 1:
+            continue
+        act_idx = act_indices[0]
+        if len(candidates_by_act.get(act_idx, ())) == 1:
+            merge_oids[pr_number] = activity_merges[act_idx][2]
+    return merge_oids
+
+
+def _build_commit_groups(
+    snapshot: ActivitySnapshot,
+    payload: RepoActivityPayload | None,
+    *,
+    since_s: int | None,
+    now_s: int,
+    unbounded: bool,
+) -> dict[str, Any]:
+    """Project offline PR and PR-stack grouping brackets for bounded per-commit bar timelines."""
+    if not snapshot.pulls_available:
+        return _empty_commit_groups()
+
+    window_rows: list[PullListRow] = []
+    for row in snapshot.pull_rows:
+        if (
+            _in_window(row.merged_at, since_s=since_s, now_s=now_s, unbounded=unbounded)
+            or _in_window(row.created_at, since_s=since_s, now_s=now_s, unbounded=unbounded)
+            or _in_window(row.closed_at, since_s=since_s, now_s=now_s, unbounded=unbounded)
+            or _in_window(row.updated_at, since_s=since_s, now_s=now_s, unbounded=unbounded)
+        ):
+            window_rows.append(row)
+
+    window_rows.sort(key=lambda r: (r.merged_at or r.updated_at, r.number), reverse=True)
+    truncated = snapshot.pulls_limited or len(window_rows) > REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS
+    # Check 1-to-1 `/activity` merge collisions across ALL cached pull rows BEFORE slicing
+    # to `selected[:REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS]` so burst merges (`gh stack merge`)
+    # straddling the slice boundary never produce false 1-to-1 pairings.
+    merge_oids = _activity_merge_oids(
+        snapshot.pull_rows, payload, existing=_event_merge_oids(payload)
+    )
+    selected = window_rows[:REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS]
+
+    pr_to_stack: dict[int, NativeStack] = {}
+    if snapshot.stacks_available:
+        for stack in sorted(snapshot.stacks, key=lambda s: (not s.open, -s.number)):
+            for pr_num in stack.pulls:
+                pr_to_stack.setdefault(pr_num, stack)
+
+    referenced_stacks: dict[int, NativeStack] = {}
+    for row in selected:
+        stack = pr_to_stack.get(row.number)
+        if stack is not None:
+            referenced_stacks[stack.number] = stack
+
+    ordered_stacks = sorted(referenced_stacks.values(), key=lambda s: s.number, reverse=True)
+    if len(ordered_stacks) > REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS:
+        truncated = True
+        ordered_stacks = ordered_stacks[:REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS]
+    kept_stack_numbers = {stack.number for stack in ordered_stacks}
+
+    pulls_wire: list[dict[str, Any]] = []
+    for row in selected:
+        stack = pr_to_stack.get(row.number)
+        stack_num = (
+            stack.number if (stack is not None and stack.number in kept_stack_numbers) else None
+        )
+        pulls_wire.append(
+            {
+                "number": row.number,
+                "title": row.title,
+                "state": derive_pull_request_state(
+                    state=row.state, draft=row.draft, merged_at=row.merged_at
+                ),
+                "href": f"/pull/{row.number}",
+                "merged_at": row.merged_at,
+                "head_oid": row.head_oid,
+                "merge_commit_oid": merge_oids.get(row.number),
+                "base_ref": row.base_ref,
+                "head_ref": row.head_ref,
+                "stack_number": stack_num,
+            }
+        )
+    stacks_wire = [
+        {
+            "number": stack.number,
+            "title": f"Stack #{stack.number}",
+            "href": f"/stack/{stack.number}",
+            "base_ref": stack.base_ref,
+            "open": stack.open,
+            "pull_numbers": list(stack.pulls),
+        }
+        for stack in ordered_stacks
+    ]
+    return {
+        "available": True,
+        "pulls": pulls_wire,
+        "stacks": stacks_wire,
+        "stacks_available": snapshot.stacks_available,
+        "truncated": truncated,
+    }
+
+
 def _compute_envelope_revision(
     *,
     activity_items: Sequence[Mapping[str, Any]],
@@ -1942,6 +2115,7 @@ def _compute_envelope_revision(
     pull_velocity: Mapping[str, Any],
     issue_velocity: Mapping[str, Any],
     branch_pulls: Mapping[str, Sequence[Mapping[str, Any]]],
+    commit_groups: Mapping[str, Any],
 ) -> str:
     canonical = {
         "activity_items": list(activity_items),
@@ -1951,6 +2125,7 @@ def _compute_envelope_revision(
         "pull_velocity": dict(pull_velocity),
         "issue_velocity": dict(issue_velocity),
         "branch_pulls": {k: list(v) for k, v in sorted(branch_pulls.items())},
+        "commit_groups": dict(commit_groups),
     }
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -2004,6 +2179,7 @@ def build_activity_envelope(
             pull_velocity=empty_pull_velocity,
             issue_velocity=empty_issue_velocity,
             branch_pulls={},
+            commit_groups=_empty_commit_groups(),
         )
 
     effective_now = now_s if now_s is not None else int(pull_list.utc_now().timestamp())
@@ -2098,6 +2274,14 @@ def build_activity_envelope(
             for name in branches:
                 branch_pulls[name] = []
 
+    commit_groups = _build_commit_groups(
+        snapshot,
+        payload,
+        since_s=since_s,
+        now_s=effective_now,
+        unbounded=unbounded,
+    )
+
     covers_since: dict[str, str | None] = {
         "activity": payload.activity_covers_since if payload is not None else None,
         "events": payload.events_covers_since if payload is not None else None,
@@ -2133,6 +2317,7 @@ def build_activity_envelope(
             pull_velocity=pull_velocity,
             issue_velocity=issue_velocity,
             branch_pulls=branch_pulls,
+            commit_groups=commit_groups,
         )
 
     is_current = (
@@ -2147,6 +2332,7 @@ def build_activity_envelope(
         pull_velocity=pull_velocity,
         issue_velocity=issue_velocity,
         branch_pulls=branch_pulls,
+        commit_groups=commit_groups,
     )
     return ActivityEnvelope(
         state=freshness,
@@ -2168,6 +2354,7 @@ def build_activity_envelope(
         pull_velocity=pull_velocity,
         issue_velocity=issue_velocity,
         branch_pulls=branch_pulls,
+        commit_groups=commit_groups,
     )
 
 
@@ -2186,6 +2373,7 @@ def activity_envelope(
         since_s=since_s,
         include_open_health=True,
         include_contributors=False,
+        include_stacks=True,
     )
     return build_activity_envelope(
         view, snapshot, window=window, now_s=effective_now, branches=branches

@@ -227,6 +227,21 @@
   color: var(--muted);
 }
 
+/* Joined `Per commit | By period` mode switcher inside the Commit Cadence card head when
+   bounded stacked commit bars are available (`mb-62nb`). */
+.folder-activity-chart-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Activity full-height stacked commit chart matches `.folder-activity-cadence-chart` (72px)
+   so switching between `Per commit` and `By period` keeps a stable vertical rhythm. */
+.folder-activity-commit-bars {
+  height: 72px;
+}
+
 .folder-activity-cadence-chart {
   display: grid;
   grid-template-columns: repeat(var(--cadence-buckets, 1), minmax(0, 1fr));

@@ -1256,10 +1256,16 @@ in `repo_ops` (`catalog.sqlite3`, under `repo_activity:<reader>`), decoupled fro
   `pull_status` readiness, degrading gracefully on an interrupted
   `sqlite3.OperationalError` without discarding cached activity or metadata),
   `issue_velocity` (exact `open_total` from `repo_metadata` plus bounded `opened` and
-  `closed` counts from `/events` marked `bounded: true`), and linked pull-request chips
-  per named branch (`branch_pulls`) gated on `pulls_available` through
-  `ref_pulls.ref_pulls_of`. Its scoped ETag (`envelope_etag`) omits the `fresh_for_s`
-  countdown.
+  `closed` counts from `/events` marked `bounded: true`), linked pull-request chips per
+  named branch (`branch_pulls`) gated on `pulls_available` through
+  `ref_pulls.ref_pulls_of`, and offline per-commit grouping brackets (`commit_groups`,
+  projecting cached `pulls` capped at `REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS` and
+  reader-isolated cached `repo_stacks` blobs capped at
+  `REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS` in `settings.py`, combining exact
+  `PullRequestEvent` merge OIDs with unambiguous 1-to-1 `/activity` merge pairing whose
+  collision check excludes already-claimed merge OIDs and evaluates all cached pull rows
+  before slicing). Its scoped ETag (`envelope_etag`) omits the `fresh_for_s` countdown
+  and updates whenever cached pulls or stacks change.
 - **Offline inert release notes.** `GET release-markdown?id=<release_id>` reads cached
   release notes across `repo_releases` and `repo_metadata` (inline `notes_excerpt` or
   Tier 2 `ProviderBlobStore` spillover via `read_release_notes`) with zero disk writes,
@@ -1517,7 +1523,7 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `repo-metadata-refresh` | `POST` | The repository standing and releases job |
 | `contributors` | `GET` | Cached GitHub commit attributions, contributor user profiles, and catalog pull-request stats |
 | `contributors-refresh` | `POST` | Batched commit-attribution and contributor-profile refresh job |
-| `activity` | `GET` | Cached GitHub repository activity, bounded events, pull-request and issue velocity KPIs, releases, and branch pull-request chips |
+| `activity` | `GET` | Cached GitHub repository activity, bounded events, pull-request and issue velocity KPIs, releases, branch pull-request chips, and offline `commit_groups` pull-request and stack brackets |
 | `activity-refresh` | `POST` | Conditional-ETag repository activity and events refresh job |
 | `release-markdown` | `GET` | Cached GitHub release notes rendered offline as inert HTML |
 | `releases` | `GET` | Cached paginated GitHub releases (falling back to `repo_metadata`’s preview when absent) |

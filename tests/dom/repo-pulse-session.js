@@ -964,6 +964,26 @@ async function main() {
     const mockFetch = async (url, init = {}) => {
       const method = init.method ?? "GET";
       requests.push(`${method} ${url}`);
+      if (url.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "pulse-ready-1",
+          scope: "default",
+          window: "all",
+          progress: {
+            state: "ready",
+            commits_scanned: 10,
+            truncated: false,
+            covers_since: null,
+            reason: null,
+          },
+          available: false,
+          reason: "over_cap",
+          total_commits: 250,
+          cap: 200,
+          commits: [],
+        });
+      }
       if (url.startsWith("/api/git/pulse")) {
         const body = pulseResponses[Math.min(pulsePollIndex, pulseResponses.length - 1)];
         pulsePollIndex += 1;
@@ -1443,6 +1463,26 @@ async function main() {
     });
     storeApi.registerPulseProjections(sub2Store, {
       fetch: async (url) => {
+        if (url.startsWith("/api/git/pulse/commits")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "pulse-ready-1",
+            scope: "default",
+            window: "all",
+            progress: {
+              state: "ready",
+              commits_scanned: 10,
+              truncated: false,
+              covers_since: null,
+              reason: null,
+            },
+            available: false,
+            reason: "over_cap",
+            total_commits: 250,
+            cap: 200,
+            commits: [],
+          });
+        }
         if (url.startsWith("/api/git/pulse")) {
           sub2GitCalls += 1;
           if (sub2GitCalls === 1) {
@@ -1611,6 +1651,26 @@ async function main() {
           return makeResponse(500, { error: "internal failure" });
         }
         const method = init.method ?? "GET";
+        if (url.startsWith("/api/git/pulse/commits")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "pulse-ready-1",
+            scope: "default",
+            window: "all",
+            progress: {
+              state: "ready",
+              commits_scanned: 10,
+              truncated: false,
+              covers_since: null,
+              reason: null,
+            },
+            available: false,
+            reason: "over_cap",
+            total_commits: 250,
+            cap: 200,
+            commits: [],
+          });
+        }
         if (url.startsWith("/api/git/pulse")) {
           return makeResponse(200, {
             is_repo: true,
@@ -1791,6 +1851,26 @@ async function main() {
     storeApi.registerPulseProjections(a6Store, {
       fetch: async (url, init = {}) => {
         const method = init.method ?? "GET";
+        if (url.startsWith("/api/git/pulse/commits")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "pulse-ready-1",
+            scope: "default",
+            window: "all",
+            progress: {
+              state: "ready",
+              commits_scanned: 10,
+              truncated: false,
+              covers_since: null,
+              reason: null,
+            },
+            available: false,
+            reason: "over_cap",
+            total_commits: 250,
+            cap: 200,
+            commits: [],
+          });
+        }
         if (url.startsWith("/api/git/pulse")) {
           const u1Avatar =
             pulseVersion >= 2 ? "https://avatars.githubusercontent.com/u/1?s=40" : null;
@@ -2594,6 +2674,26 @@ async function main() {
     storeApi.registerPulseProjections(kpiStore, {
       fetch: async (url) => {
         const u = String(url);
+        if (u.startsWith("/api/git/pulse/commits")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "kpi-gen-1",
+            scope: "default",
+            window: "all",
+            progress: {
+              state: "ready",
+              commits_scanned: 42,
+              truncated: false,
+              covers_since: null,
+              reason: null,
+            },
+            available: false,
+            reason: "over_cap",
+            total_commits: 250,
+            cap: 200,
+            commits: [],
+          });
+        }
         if (u.startsWith("/api/git/pulse")) {
           return makeResponse(200, {
             is_repo: true,
@@ -2758,6 +2858,692 @@ async function main() {
       openedNav,
       fallbackRecentActor,
       fallbackRecentAvatar,
+    });
+  }
+
+  // ── Step 11: Per-commit stacked bars, assignCommitGroups, PR/stack brackets & Overview compact mode ──
+  {
+    const timelineMod = await import(pathToFileURL(timelineChartFile).href);
+    const OID_SMALL = "1111111111111111111111111111111111111111";
+    const OID_HUGE = "2222222222222222222222222222222222222222";
+    const OID_ADD_ONLY = "3333333333333333333333333333333333333333";
+    const OID_DEL_ONLY = "4444444444444444444444444444444444444444";
+    const OID_EXTREME = "5555555555555555555555555555555555555555";
+    const OID_BINARY = "6666666666666666666666666666666666666666";
+    const OID_MERGE_PARENT = "7777777777777777777777777777777777777777";
+    const OID_MERGE = "8888888888888888888888888888888888888888";
+    const OID_STANDALONE = "9999999999999999999999999999999999999999";
+
+    const eligibility = {
+      readyBounded: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: false,
+        progress: { state: "ready", truncated: false },
+        totals: { commits_window: 15, commits_default: 15 },
+      }),
+      atCap200: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: false,
+        progress: { state: "ready", truncated: false },
+        totals: { commits_window: 200, commits_default: 200 },
+      }),
+      overCap201: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: false,
+        progress: { state: "ready", truncated: false },
+        totals: { commits_window: 201, commits_default: 201 },
+      }),
+      zeroCommits: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: false,
+        progress: { state: "ready", truncated: false },
+        totals: { commits_window: 0, commits_default: 0 },
+      }),
+      shallow: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: true,
+        progress: { state: "ready", truncated: false },
+        totals: { commits_window: 10, commits_default: 10 },
+      }),
+      truncated: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: false,
+        progress: { state: "ready", truncated: true },
+        totals: { commits_window: 10, commits_default: 10 },
+      }),
+      indexing: timelineMod.canRequestCommitBars({
+        is_repo: true,
+        shallow: false,
+        progress: { state: "indexing", truncated: false },
+        totals: { commits_window: null, commits_default: null },
+      }),
+    };
+
+    const sampleBars = [
+      {
+        oid: OID_SMALL,
+        short_oid: "1111111",
+        authored_at: 1766000000,
+        committed_at: 1766000000,
+        subject: "feat: small tweak",
+        author_name: "Alice Work",
+        contributor_id: "git:aaaaaaaaaaaa",
+        is_bot: false,
+        additions: 10,
+        deletions: 5,
+        files_changed: 2,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: 11,
+      },
+      {
+        oid: OID_HUGE,
+        short_oid: "2222222",
+        authored_at: 1766086400,
+        committed_at: 1766086400,
+        subject: "refactor: big migration (#11)",
+        author_name: "Alice Work",
+        contributor_id: "git:aaaaaaaaaaaa",
+        is_bot: false,
+        additions: 4000,
+        deletions: 1000,
+        files_changed: 40,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: 11,
+      },
+      {
+        oid: OID_MERGE,
+        short_oid: "8888888",
+        authored_at: 1766172800,
+        committed_at: 1766172800,
+        subject: "Merge branch feat/stack-1",
+        author_name: "Bob Local",
+        contributor_id: "git:bbbbbbbbbbbb",
+        is_bot: false,
+        additions: 0,
+        deletions: 0,
+        files_changed: 0,
+        is_merge: true,
+        parent_count: 2,
+        merge_parent_oid: OID_MERGE_PARENT,
+        pr_number: null,
+      },
+      {
+        oid: OID_ADD_ONLY,
+        short_oid: "3333333",
+        authored_at: 1766259200,
+        committed_at: 1766259200,
+        subject: "docs: add guide",
+        author_name: "Bob Local",
+        contributor_id: "git:bbbbbbbbbbbb",
+        is_bot: false,
+        additions: 25,
+        deletions: 0,
+        files_changed: 1,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: null,
+      },
+      {
+        oid: OID_DEL_ONLY,
+        short_oid: "4444444",
+        authored_at: 1766345600,
+        committed_at: 1766345600,
+        subject: "chore: drop dead file",
+        author_name: "Bob Local",
+        contributor_id: "git:bbbbbbbbbbbb",
+        is_bot: false,
+        additions: 0,
+        deletions: 15,
+        files_changed: 1,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: null,
+      },
+      {
+        oid: OID_EXTREME,
+        short_oid: "5555555",
+        authored_at: 1766432000,
+        committed_at: 1766432000,
+        subject: "feat: mostly additions",
+        author_name: "Alice Work",
+        contributor_id: "git:aaaaaaaaaaaa",
+        is_bot: false,
+        additions: 1000,
+        deletions: 1,
+        files_changed: 3,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: null,
+      },
+      {
+        oid: OID_BINARY,
+        short_oid: "6666666",
+        authored_at: 1766518400,
+        committed_at: 1766518400,
+        subject: "assets: add logo.png",
+        author_name: "Alice Work",
+        contributor_id: "git:aaaaaaaaaaaa",
+        is_bot: false,
+        additions: 0,
+        deletions: 0,
+        files_changed: 1,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: null,
+      },
+      {
+        oid: OID_STANDALONE,
+        short_oid: "9999999",
+        authored_at: 1766604800,
+        committed_at: 1766604800,
+        subject: "fix: local squash (#99)",
+        author_name: "Bob Local",
+        contributor_id: "git:bbbbbbbbbbbb",
+        is_bot: false,
+        additions: 8,
+        deletions: 2,
+        files_changed: 1,
+        is_merge: false,
+        parent_count: 1,
+        merge_parent_oid: null,
+        pr_number: 99,
+      },
+    ];
+    const sampleGroups = {
+      available: true,
+      stacks_available: true,
+      truncated: false,
+      pulls: [
+        {
+          number: 11,
+          title: "Refactor storage layer",
+          state: "merged",
+          href: "/pull/11",
+          merged_at: "2025-12-18T12:00:00Z",
+          head_oid: OID_HUGE,
+          merge_commit_oid: null,
+          base_ref: "main",
+          head_ref: "feat/storage",
+          stack_number: 3,
+        },
+        {
+          number: 12,
+          title: "Merge stack layer 2",
+          state: "merged",
+          href: "/pull/12",
+          merged_at: "2025-12-19T12:00:00Z",
+          head_oid: OID_MERGE_PARENT,
+          merge_commit_oid: OID_MERGE,
+          base_ref: "feat/storage",
+          head_ref: "feat/stack-1",
+          stack_number: 3,
+        },
+        {
+          number: 13,
+          title: "Docs update",
+          state: "open",
+          href: "/pull/13",
+          merged_at: null,
+          head_oid: OID_ADD_ONLY,
+          merge_commit_oid: null,
+          base_ref: "main",
+          head_ref: "docs/guide",
+          stack_number: null,
+        },
+      ],
+      stacks: [
+        {
+          number: 3,
+          title: "Stack #3",
+          href: "/stack/3",
+          base_ref: "main",
+          open: false,
+          pull_numbers: [11, 12],
+        },
+      ],
+    };
+    const ghIdentSnap = {
+      attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+      attributions_by_oid: {},
+      profiles: {
+        OctoAlice: { login: "OctoAlice", name: "Alice Octocat", avatar_url: null, is_bot: false },
+      },
+    };
+    const assigned = timelineMod.assignCommitGroups(sampleBars, sampleGroups, {
+      windowKey: "30d",
+      githubContributorsSnapshot: ghIdentSnap,
+      allowPrLinks: true,
+    });
+    const degraded = {
+      overCap: timelineMod.describeCommitBarsChart({
+        is_repo: true,
+        available: false,
+        reason: "over_cap",
+        total_commits: 1752,
+        cap: 200,
+        commits: [],
+      }),
+      shallow: timelineMod.describeCommitBarsChart({
+        is_repo: true,
+        available: false,
+        reason: "shallow",
+        total_commits: 40,
+        cap: 200,
+        commits: [],
+      }),
+      indexing: timelineMod.describeCommitBarsChart({
+        is_repo: true,
+        available: false,
+        reason: "indexing",
+        total_commits: null,
+        cap: 200,
+        commits: [],
+      }),
+      empty: timelineMod.describeCommitBarsChart({
+        is_repo: true,
+        available: true,
+        reason: null,
+        total_commits: 0,
+        cap: 200,
+        commits: [],
+      }),
+    };
+
+    // Mount Overview (`mountRepoPulsePanel`) with live `"git-pulse-commits"` polling (indexing -> ready)
+    // and verify compact stacked bars, commit click -> `/commit/<oid>`, background click -> Activity,
+    // and zero `/api/git/pulse/commits` requests when a repo is over cap (1,752 commits).
+    const ovDoc = createMiniDocument("git");
+    let commitBarsPolls = 0;
+    const ovStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-bars", repository: "" }),
+    });
+    storeApi.registerPulseProjections(ovStore, {
+      fetch: async (url) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/pulse/commits")) {
+          commitBarsPolls += 1;
+          if (commitBarsPolls === 1) {
+            return makeResponse(200, {
+              is_repo: true,
+              generation: "bars-idx",
+              scope: "default",
+              window: "all",
+              progress: {
+                state: "indexing",
+                commits_scanned: 2,
+                truncated: false,
+                covers_since: null,
+                reason: null,
+              },
+              available: false,
+              reason: "indexing",
+              total_commits: null,
+              cap: 200,
+              commits: [],
+            });
+          }
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "bars-ready",
+            scope: "default",
+            window: "all",
+            progress: {
+              state: "ready",
+              commits_scanned: sampleBars.length,
+              truncated: false,
+              covers_since: null,
+              reason: null,
+            },
+            available: true,
+            reason: null,
+            total_commits: sampleBars.length,
+            cap: 200,
+            commits: sampleBars,
+          });
+        }
+        if (u.startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "bars-ready",
+            scope: "default",
+            window: "all",
+            default_branch: "main",
+            shallow: false,
+            progress: { state: "ready", commits_scanned: sampleBars.length, truncated: false },
+            totals: {
+              commits_default: sampleBars.length,
+              commits_all: sampleBars.length,
+              commits_window: sampleBars.length,
+              branches: 2,
+              tags: 1,
+              contributors_total: 2,
+              contributors_window: 2,
+            },
+            cadence: {
+              unit: "day",
+              buckets: [
+                {
+                  start: "2025-12-18T00:00:00Z",
+                  end: "2025-12-19T00:00:00Z",
+                  commits: 4,
+                  authors: 2,
+                },
+                {
+                  start: "2025-12-24T00:00:00Z",
+                  end: "2025-12-25T00:00:00Z",
+                  commits: 4,
+                  authors: 2,
+                },
+              ],
+            },
+            active_branches: [],
+            top_contributors: [],
+          });
+        }
+        if (u.startsWith("/api/updates")) {
+          return makeResponse(200, { is_repo: true, rows: [], sources: [], counts_by_kind: {} });
+        }
+        return makeResponse(404, {});
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const ovNavCalls = [];
+    const ovContainer = ovDoc.createElement("div");
+    const ovMb = Object.assign(Object.create(mb), {
+      objects: ovStore,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      navigation: {
+        ...mb.navigation,
+        open: async (target, opts) => {
+          ovNavCalls.push({ target, opts });
+        },
+        openRoute: (href) => {
+          ovNavCalls.push({ route: href });
+          return true;
+        },
+      },
+    });
+    const ovHandle = pulseMod.mountRepoPulsePanel(
+      ovContainer,
+      { path: "" },
+      { root: true, isGithub: false },
+      ovMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    await turn();
+
+    const ovBarSlots = ovContainer.querySelectorAll(".pulse-commit-bar-slot");
+    const firstOvSlot = ovBarSlots[0];
+    firstOvSlot?.dispatchEvent({
+      type: "click",
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {},
+    });
+    const ovPlot = ovContainer.querySelector(".pulse-commit-bars--compact");
+    ovPlot?.dispatchEvent({
+      type: "click",
+      target: ovPlot,
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {},
+    });
+    const overviewCompactDom = {
+      polledToReady: commitBarsPolls === 2,
+      barCount: ovBarSlots.length,
+      addSegCount: ovContainer.querySelectorAll(".pulse-commit-seg-add").length,
+      delSegCount: ovContainer.querySelectorAll(".pulse-commit-seg-del").length,
+      mergeSegCount: ovContainer.querySelectorAll(".pulse-commit-seg-merge").length,
+      emptySegCount: ovContainer.querySelectorAll(".pulse-commit-seg-empty").length,
+      bracketCount: ovContainer.querySelectorAll(".pulse-commit-bracket").length,
+      caption:
+        ovContainer.querySelector(".repo-pulse-cadence-caption")?.textContent?.trim() ?? null,
+      navCalls: ovNavCalls,
+    };
+    ovHandle.dispose();
+
+    // Over-cap repo (`commits_default: 1752`) makes 0 `/api/git/pulse/commits` requests and
+    // falls back seamlessly to bucketed `.repo-pulse-spark-bar`.
+    const busyDoc = createMiniDocument("git");
+    let busyCommitBarCalls = 0;
+    const busyStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-busy", repository: "" }),
+    });
+    storeApi.registerPulseProjections(busyStore, {
+      fetch: async (url) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/pulse/commits")) {
+          busyCommitBarCalls += 1;
+          return makeResponse(200, {
+            is_repo: true,
+            available: false,
+            reason: "over_cap",
+            commits: [],
+          });
+        }
+        if (u.startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "busy-1",
+            scope: "default",
+            window: "all",
+            default_branch: "main",
+            shallow: false,
+            progress: { state: "ready", commits_scanned: 1752, truncated: false },
+            totals: {
+              commits_default: 1752,
+              commits_all: 1752,
+              commits_window: 1752,
+              branches: 5,
+              tags: 3,
+              contributors_total: 12,
+              contributors_window: 12,
+            },
+            cadence: {
+              unit: "week",
+              buckets: [
+                {
+                  start: "2025-11-01T00:00:00Z",
+                  end: "2025-11-08T00:00:00Z",
+                  commits: 400,
+                  authors: 5,
+                },
+                {
+                  start: "2025-11-08T00:00:00Z",
+                  end: "2025-11-15T00:00:00Z",
+                  commits: 600,
+                  authors: 6,
+                },
+              ],
+            },
+            active_branches: [],
+            top_contributors: [],
+          });
+        }
+        if (u.startsWith("/api/updates")) {
+          return makeResponse(200, { is_repo: true, rows: [], sources: [], counts_by_kind: {} });
+        }
+        return makeResponse(404, {});
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const busyContainer = busyDoc.createElement("div");
+    const busyHandle = pulseMod.mountRepoPulsePanel(
+      busyContainer,
+      { path: "" },
+      { root: true, isGithub: false },
+      Object.assign(Object.create(mb), {
+        objects: busyStore,
+        fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      }),
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const busyOverviewFallback = {
+      commitBarCalls: busyCommitBarCalls,
+      bucketedBarCount: busyContainer.querySelectorAll(".repo-pulse-spark-bar").length,
+      stackedBarCount: busyContainer.querySelectorAll(".pulse-commit-bar-slot").length,
+      caption:
+        busyContainer.querySelector(".repo-pulse-cadence-caption")?.textContent?.trim() ?? null,
+    };
+    busyHandle.dispose();
+
+    // A2 + A5: dense `n = 200` single-commit PR brackets render at `micro` tier with
+    // `data-commit-density="dense"` and no empty `.pulse-commit-bracket-label` nodes, while
+    // `CommitStackBracket.linkable` honors `allowPrLinks` symmetrically with `CommitPrBracket`.
+    const denseCommits = Array.from({ length: 200 }, (_, i) => ({
+      oid: `${(i + 1).toString(16).padStart(40, "0")}`,
+      authored_at: 1796000000 + i * 3600,
+      committed_at: 1796000000 + i * 3600,
+      subject: `feat: dense commit (#${i + 1})`,
+      pr_number: i + 1,
+      author_name: "Alice Work",
+      contributor_id: "git:aaaaaaaaaaaa",
+      is_bot: false,
+      additions: 10 + (i % 50),
+      deletions: 2 + (i % 10),
+      files_changed: 1,
+      is_merge: false,
+      parent_count: 1,
+      merge_parent_oid: null,
+    }));
+    const denseModel = timelineMod.describeCommitBarsChart(
+      { available: true, cap: 200, total_commits: 200, commits: denseCommits },
+      null,
+      { windowKey: "30d", allowPrLinks: true },
+    );
+    const denseDoc = createMiniDocument("git");
+    const denseEl = timelineMod.renderStackedCommitChart(denseDoc, denseModel, { compact: false });
+    const densePrTrack = denseEl.querySelector(".pulse-commit-brackets-pr");
+    const denseBracketNodes = denseEl.querySelectorAll(".pulse-commit-bracket--pr");
+    assert.equal(denseModel.prBrackets.length, 200);
+    assert.equal(densePrTrack?.getAttribute("data-commit-density"), "dense");
+    assert.equal(
+      denseBracketNodes.every((el) => el.getAttribute("data-bracket-tier") === "micro"),
+      true,
+    );
+    assert.equal(denseEl.querySelectorAll(".pulse-commit-bracket-label").length, 0);
+
+    // Non-linkable (`allowPrLinks: false`) keeps BOTH PR and Stack brackets as non-link `<span>`.
+    const nonLinkableModel = timelineMod.describeCommitBarsChart(
+      { available: true, cap: 200, total_commits: sampleBars.length, commits: sampleBars },
+      sampleGroups,
+      { windowKey: "30d", allowPrLinks: false },
+    );
+    const nonLinkableEl = timelineMod.renderStackedCommitChart(
+      createMiniDocument("git"),
+      nonLinkableModel,
+      { compact: false },
+    );
+    assert.equal(nonLinkableModel.stackBrackets[0]?.linkable, false);
+    assert.equal(nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.tagName, "SPAN");
+    assert.equal(
+      nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.getAttribute("href") ?? null,
+      null,
+    );
+
+    steps.push({
+      step: "stacked per-commit bars: assignCommitGroups, PR/stack hierarchy, scaling, and Overview compact chart + graceful fallback",
+      eligibility,
+      assignedSummary: {
+        caption: assigned.caption,
+        stats: assigned.stats,
+        bars: assigned.commits.map((c) => ({
+          shortOid: c.shortOid,
+          barKind: c.barKind,
+          totalHeightPct: c.totalHeightPct,
+          addPctOfBar: c.addPctOfBar,
+          delPctOfBar: c.delPctOfBar,
+          authorName: c.authorName,
+          authorLogin: c.authorLogin,
+          prNumber: c.prNumber,
+          prFromCatalog: c.prFromCatalog,
+          stackNumber: c.stackNumber,
+        })),
+        prBrackets: assigned.prBrackets.map((b) => ({
+          number: b.number,
+          label: b.label,
+          startIndex: b.startIndex,
+          endIndex: b.endIndex,
+          fromCatalog: b.fromCatalog,
+          linkable: b.linkable,
+          stackNumber: b.stackNumber,
+        })),
+        stackBrackets: assigned.stackBrackets.map((b) => ({
+          number: b.number,
+          label: b.label,
+          startIndex: b.startIndex,
+          endIndex: b.endIndex,
+          linkable: b.linkable,
+          pullNumbers: b.pullNumbers,
+        })),
+        tickCounts: {
+          narrow: assigned.ticks.narrow.length,
+          medium: assigned.ticks.medium.length,
+          wide: assigned.ticks.wide.length,
+        },
+      },
+      degraded: {
+        overCap: {
+          available: degraded.overCap.available,
+          mode: degraded.overCap.mode,
+          reason: degraded.overCap.reason,
+        },
+        shallow: {
+          available: degraded.shallow.available,
+          mode: degraded.shallow.mode,
+          reason: degraded.shallow.reason,
+        },
+        indexing: {
+          available: degraded.indexing.available,
+          mode: degraded.indexing.mode,
+          reason: degraded.indexing.reason,
+        },
+        empty: {
+          available: degraded.empty.available,
+          mode: degraded.empty.mode,
+          reason: degraded.empty.reason,
+        },
+      },
+      overviewCompactDom,
+      busyOverviewFallback,
+      dense200AndLinkable: {
+        prBracketCount: denseBracketNodes.length,
+        prTrackDensity: densePrTrack?.getAttribute("data-commit-density") ?? null,
+        allMicroTier: denseBracketNodes.every(
+          (el) => el.getAttribute("data-bracket-tier") === "micro",
+        ),
+        microLabelCount: denseEl.querySelectorAll(".pulse-commit-bracket-label").length,
+        nonLinkableStackLinkable: nonLinkableModel.stackBrackets[0]?.linkable ?? null,
+        nonLinkableStackTag:
+          nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.tagName ?? null,
+      },
     });
   }
 

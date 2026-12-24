@@ -373,3 +373,120 @@ def test_shared_kpi_strip_and_digest_rows_overview_navigation_and_identity(
     ]
     assert step["fallbackRecentActor"] == "Alice Octocat"
     assert step["fallbackRecentAvatar"] == "https://avatars.githubusercontent.com/u/1?s=40"
+
+
+def test_stacked_commit_bars_grouping_scaling_and_overview_compact_chart(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "stacked per-commit bars: assignCommitGroups, PR/stack hierarchy, scaling, and Overview compact chart + graceful fallback"
+    ]
+    assert step["eligibility"] == {
+        "readyBounded": True,
+        "atCap200": True,
+        "overCap201": False,
+        "zeroCommits": False,
+        "shallow": False,
+        "truncated": False,
+        "indexing": False,
+    }
+    summary = step["assignedSummary"]
+    assert summary["caption"] == "8 commits · additions / deletions / merges · Last 30d"
+    assert summary["stats"] == {
+        "totalCommits": 8,
+        "mergeCount": 1,
+        "totalAdditions": 5043,
+        "totalDeletions": 1023,
+    }
+    bars = {b["shortOid"]: b for b in summary["bars"]}
+    # Log-balanced scaling keeps a 15-line commit clearly visible beside a 5,000-line commit.
+    assert bars["1111111"]["totalHeightPct"] >= 25
+    assert bars["2222222"]["totalHeightPct"] == 100
+    assert bars["2222222"]["addPctOfBar"] == 80 and bars["2222222"]["delPctOfBar"] == 20
+    assert bars["3333333"]["addPctOfBar"] == 100 and bars["3333333"]["delPctOfBar"] == 0
+    assert bars["4444444"]["addPctOfBar"] == 0 and bars["4444444"]["delPctOfBar"] == 100
+    assert bars["5555555"]["addPctOfBar"] == 92 and bars["5555555"]["delPctOfBar"] == 8
+    assert bars["6666666"]["barKind"] == "empty" and bars["6666666"]["totalHeightPct"] == 12
+    assert bars["8888888"]["barKind"] == "merge" and bars["8888888"]["totalHeightPct"] == 40
+    assert bars["8888888"]["prNumber"] == 12 and bars["8888888"]["stackNumber"] == 3
+    assert bars["1111111"]["authorName"] == "Alice Octocat"
+    assert bars["1111111"]["authorLogin"] == "OctoAlice"
+    assert bars["9999999"]["prNumber"] == 99 and bars["9999999"]["prFromCatalog"] is False
+    assert summary["prBrackets"] == [
+        {
+            "number": 11,
+            "label": "#11",
+            "startIndex": 0,
+            "endIndex": 1,
+            "fromCatalog": True,
+            "linkable": True,
+            "stackNumber": 3,
+        },
+        {
+            "number": 12,
+            "label": "#12",
+            "startIndex": 2,
+            "endIndex": 2,
+            "fromCatalog": True,
+            "linkable": True,
+            "stackNumber": 3,
+        },
+        {
+            "number": 13,
+            "label": "#13",
+            "startIndex": 3,
+            "endIndex": 3,
+            "fromCatalog": True,
+            "linkable": True,
+            "stackNumber": None,
+        },
+        {
+            "number": 99,
+            "label": "#99",
+            "startIndex": 7,
+            "endIndex": 7,
+            "fromCatalog": False,
+            "linkable": True,
+            "stackNumber": None,
+        },
+    ]
+    assert summary["stackBrackets"] == [
+        {
+            "number": 3,
+            "label": "Stack #3",
+            "startIndex": 0,
+            "endIndex": 2,
+            "linkable": True,
+            "pullNumbers": [11, 12],
+        }
+    ]
+    assert step["degraded"] == {
+        "overCap": {"available": False, "mode": "bucketed", "reason": "over_cap"},
+        "shallow": {"available": False, "mode": "bucketed", "reason": "shallow"},
+        "indexing": {"available": False, "mode": "bucketed", "reason": "indexing"},
+        "empty": {"available": False, "mode": "bucketed", "reason": None},
+    }
+    ov = step["overviewCompactDom"]
+    assert ov["polledToReady"] is True
+    assert ov["barCount"] == 8
+    assert ov["mergeSegCount"] == 1
+    assert ov["emptySegCount"] == 1
+    assert ov["bracketCount"] == 0
+    assert ov["navCalls"] == [
+        {"route": "/commit/1111111111111111111111111111111111111111"},
+        {"target": {"path": ""}, "opts": {"viewId": "activity"}},
+    ]
+    assert step["busyOverviewFallback"] == {
+        "commitBarCalls": 0,
+        "bucketedBarCount": 2,
+        "stackedBarCount": 0,
+        "caption": "Commits per week · All time",
+    }
+    assert step["dense200AndLinkable"] == {
+        "prBracketCount": 200,
+        "prTrackDensity": "dense",
+        "allMicroTier": True,
+        "microLabelCount": 0,
+        "nonLinkableStackLinkable": False,
+        "nonLinkableStackTag": "SPAN",
+    }

@@ -513,22 +513,34 @@ by `repository_context.offers_git_repo_root`), the `folder` plugin offers the
 `activity.css`). Plain folders and repository subfolders never offer the tab and request
 none of its scripts, styles, or activity routes.
 
-- **Three vertical bands in one scrolling pane.** Band 1 renders the pulse summary KPI
-  strip (commits, active contributors, pull-request and issue velocity on GitHub, active
-  branches and releases, and net default-branch churn for bounded windows up to 90
-  days), proportional CSS velocity bars, a full-width commit-cadence histogram whose
-  bars toggle half-open `bucket_start`/`bucket_end` narrowing on the feed, and a 7-bar
-  Mon–Sun weekday chart with an explicit pending state while indexing.
-  Band 2 renders collapsible **Releases** (GitHub releases with lazy KPress-sanitized
-  inert release notes via `github/release-markdown` and plain-text excerpt fallback,
-  falling back to local Git tags from `/api/source/refs?kind=tag` when offline) and
-  **Active Branches** (enriched with linked pull-request chips from
-  `github/activity?branch=`, plus `POST /api/source/pin` switching under
-  `MetabrowserSourcePinGuard` when pinning is supported).
-  Band 3 mounts the unified day-grouped news feed directly on `mb.objects.mountList`
+- **Four vertical bands in one scrolling pane.** Band 1 renders the pulse summary KPI
+  strip (`pulse-kpi-strip.js` calm hairline boxes: commits, deduplicated active
+  contributors, pull-request and issue velocity on GitHub, branches, releases on GitHub,
+  and net default-branch churn on bounded windows), proportional CSS velocity bars, the
+  commit timeline (upgrading bounded non-shallow windows up to
+  `PULSE_COMMIT_BARS_MAX_COMMITS` in `settings.py` to per-commit stacked additions,
+  deletions, and purple merge bars from `/api/git/pulse/commits` with hierarchical
+  pull-request and native-stack grouping brackets from `commit_groups` on
+  `GET /api/plugin/github/activity`, a Commits/Period switcher when eligible, and clean
+  degradation to the clickable bucketed commit-cadence histogram whose bars toggle
+  half-open `bucket_start`/`bucket_end` narrowing on the feed), and the Mon–Sun weekday
+  chart with explicit unit/timeframe captions, responsive X-axis ticks
+  (`pulse-timeline-chart.js`), and a pending state while indexing.
+  Band 2 renders the collapsible GitHub-only **Releases** section backed by the
+  paginated `GET/POST /api/plugin/github/releases{-refresh}` projection (falling back to
+  `repo_metadata`’s cached preview when absent), with lazy KPress-sanitized inert
+  release notes via `github/release-markdown` and plain-text excerpt fallback; on
+  local-only repositories Band 2 stays hidden so plain Git tags never impersonate GitHub
+  releases. Band 3 renders the two-column **Branches and Tags** section (stacking cleanly
+  on narrow containers), showing local branches (enriched with linked pull-request chips
+  from `github/activity?branch=`) beside Git tags using inline `mb.refChip` menus
+  (`POST /api/source/pin` under `MetabrowserSourcePinGuard` when pinning is supported).
+  Band 4 mounts the unified day-grouped news feed directly on `mb.objects.mountList`
   (`windowed: false`, single scroll owner `#preview-pane`), with pre-kind filter chips
   (`counts_by_kind`), an honest source coverage bar, inline disclosure of clumped
-  `Update/v1` members through `/api/updates/item`, and keyset `Load more` pagination.
+  `Update/v1` members through `/api/updates/item` (subscribing live to
+  `"github-contributors"` so open disclosures repaint when canonical identities arrive),
+  and keyset `Load more` pagination.
 - **Shared projections and Overview / Contributors handoffs.** Overview’s
   `Repository Pulse` panel and `Activity` share the canonical `"updates"` projection
   (`window=30d&scope=default`), so opening `Activity` (`Y`), clicking **Full activity**,

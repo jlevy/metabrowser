@@ -34,10 +34,12 @@ from metabrowser.git.process import (
     repository_store_target,
 )
 from metabrowser.git.pulse import (
+    GitPulseCommitsResponse,
     GitPulseResponse,
     PulseChurn,
     PulseChurnReason,
     PulseChurnState,
+    PulseCommitBarsReason,
     PulseIndex,
     PulseIndexService,
     PulseProgress,
@@ -2065,4 +2067,385 @@ def test_local_folder_pulse_never_touches_application_cache(
             assert resp.status_code == 200
             GitPulseResponse.model_validate(resp.json())
 
+        resp_commits = client.get("/api/git/pulse/commits?window=30d&sync=1&now=1735689600")
+        assert resp_commits.status_code == 200
+        GitPulseCommitsResponse.model_validate(resp_commits.json())
+
     assert not cache_dir.exists()
+
+
+# ── Per-Commit --numstat Bars (/api/git/pulse/commits) ───────────────────────
+
+
+def test_pulse_commits_non_repo_unborn_and_invalid_params(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "note.txt").write_text("hi\n")
+    with _serving(plain) as client:
+        resp = client.get("/api/git/pulse/commits?sync=1")
+        assert resp.status_code == 200
+        assert resp.json() == {"is_repo": False, "reason": "not_a_repo"}
+
+    unborn = _init_repo(tmp_path / "unborn")
+    with _serving(unborn) as client:
+        resp = client.get("/api/git/pulse/commits?window=30d&sync=1&now=1735689600")
+        assert resp.status_code == 200
+        body = GitPulseCommitsResponse.model_validate(resp.json())
+        assert body.available is True
+        assert body.reason is None
+        assert body.total_commits == 0
+        assert body.commits == ()
+
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "a\n", "init")
+    with _serving(repo) as client:
+        for query, param in (
+            ("window=2w", "window"),
+            ("scope=everything", "scope"),
+            ("sync=maybe", "sync"),
+            ("now=bad", "now"),
+            ("now=-1", "now"),
+        ):
+            r = client.get(f"/api/git/pulse/commits?{query}")
+            assert r.status_code == 400
+            assert r.json()["code"] == "invalid_param"
+            assert r.json()["param"] == param
+
+
+def test_pulse_commits_stats_merges_binary_pr_extraction_and_zero_email_leak(
+    tmp_path: Path,
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    secret_email = "private-author@secret.invalid"
+    bot_email = "49699333+dependabot[bot]@users.noreply.github.com"
+
+    # Root commit (parent_count=0, additions=3, files_changed=1)
+    c1 = _commit(
+        repo,
+        "app.py",
+        "a = 1\nb = 2\nc = 3\n",
+        "Initial commit",
+        author_name="Alice",
+        author_email=secret_email,
+        when="2024-12-05T10:00:00Z",
+    )
+    # Modification + binary file + squash PR suffix (#41)
+    (repo / "app.py").write_text("a = 1\nb = 20\nc = 3\nd = 4\n", encoding="utf-8")
+    (repo / "logo.bin").write_bytes(b"\x00\x01\x02\xff\x00binary")
+    _git(repo, "add", "app.py", "logo.bin")
+    _git(
+        repo,
+        "commit",
+        "-qm",
+        "Update app and add binary (#41)",
+        author_name="Alice",
+        author_email=secret_email,
+        when="2024-12-10T12:00:00Z",
+    )
+    c2 = _git(repo, "rev-parse", "HEAD")
+
+    # Side branch commit + 2-parent merge commit with GitHub merge subject
+    _git(repo, "checkout", "-q", "-b", "feat", c1)
+    c_feat = _commit(
+        repo,
+        "feat.py",
+        "x = 1\ny = 2\n",
+        "Implement feature",
+        author_name="dependabot[bot]",
+        author_email=bot_email,
+        when="2024-12-12T08:00:00Z",
+    )
+    _git(repo, "checkout", "-q", "main")
+    _git(
+        repo,
+        "merge",
+        "--no-ff",
+        "-qm",
+        "Merge pull request #77 from octo/feat",
+        "feat",
+        author_name="Alice",
+        author_email=secret_email,
+        when="2024-12-15T14:00:00Z",
+    )
+    c_merge = _git(repo, "rev-parse", "HEAD")
+
+    # Side-only branch (visible only in scope=all)
+    _git(repo, "checkout", "-q", "-b", "unmerged", c1)
+    c_side = _commit(
+        repo,
+        "side.txt",
+        "side line\n",
+        "Unmerged side work (#88)",
+        author_name="Bob",
+        author_email="bob@example.com",
+        when="2024-12-20T09:00:00Z",
+    )
+    _git(repo, "checkout", "-q", "main")
+
+    now = int(datetime(2025, 1, 1, tzinfo=UTC).timestamp())
+    with _serving(repo) as client:
+        resp = client.get(f"/api/git/pulse/commits?window=30d&sync=1&now={now}")
+        assert resp.status_code == 200
+        raw_text = resp.text
+        assert secret_email not in raw_text
+        assert bot_email not in raw_text
+        assert "@" not in raw_text
+
+        body = GitPulseCommitsResponse.model_validate(resp.json())
+        assert body.available is True
+        assert body.reason is None
+        assert body.total_commits == 4
+        assert [c.oid for c in body.commits] == [c1, c2, c_feat, c_merge]
+
+        by_oid = {c.oid: c for c in body.commits}
+        # Root commit
+        assert by_oid[c1].parent_count == 0
+        assert by_oid[c1].is_merge is False
+        assert by_oid[c1].merge_parent_oid is None
+        assert by_oid[c1].additions == 3
+        assert by_oid[c1].deletions == 0
+        assert by_oid[c1].files_changed == 1
+        assert by_oid[c1].pr_number is None
+        assert by_oid[c1].contributor_id == contributor_id_for("Alice", secret_email)
+
+        # Binary + text edit + squash (#41)
+        assert by_oid[c2].additions == 2
+        assert by_oid[c2].deletions == 1
+        assert by_oid[c2].files_changed == 2  # app.py + binary logo.bin (-\t-\tlogo.bin)
+        assert by_oid[c2].pr_number == 41
+        assert by_oid[c2].short_oid == c2[:7]
+
+        # Bot feature commit
+        assert by_oid[c_feat].is_bot is True
+        assert by_oid[c_feat].additions == 2
+        assert by_oid[c_feat].deletions == 0
+        assert by_oid[c_feat].files_changed == 1
+
+        # 2-parent merge commit: carries merge_parent_oid == c_feat and pull request 77, zero duplicate diffstat
+        assert by_oid[c_merge].is_merge is True
+        assert by_oid[c_merge].parent_count == 2
+        assert by_oid[c_merge].merge_parent_oid == c_feat
+        assert by_oid[c_merge].pr_number == 77
+        assert by_oid[c_merge].additions == 0
+        assert by_oid[c_merge].deletions == 0
+        assert by_oid[c_merge].files_changed == 0
+
+        # scope=all includes unmerged side commit (#88)
+        resp_all = client.get(f"/api/git/pulse/commits?scope=all&window=30d&sync=1&now={now}")
+        assert resp_all.status_code == 200
+        body_all = GitPulseCommitsResponse.model_validate(resp_all.json())
+        assert body_all.total_commits == 5
+        assert body_all.commits[-1].oid == c_side
+        assert body_all.commits[-1].pr_number == 88
+
+
+def test_pulse_commits_over_cap_skips_numstat_subprocess(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    for idx in range(5):
+        _commit(
+            repo,
+            f"f{idx}.txt",
+            f"line {idx}\n",
+            f"commit {idx}",
+            when=f"2024-12-{10 + idx:02d}T10:00:00Z",
+        )
+
+    service = PulseIndexService(commit_bars_max_commits=3)
+    now = int(datetime(2025, 1, 1, tzinfo=UTC).timestamp())
+    numstat_calls: list[list[str]] = []
+    real_spawn = pulse_module.spawn_git_at
+
+    async def spy_spawn(args: list[str], *a: Any, **kw: Any) -> Any:
+        if "--numstat" in args:
+            numstat_calls.append(list(args))
+        return await real_spawn(args, *a, **kw)
+
+    monkeypatch.setattr(pulse_module, "spawn_git_at", spy_spawn)
+
+    async def run() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _ = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+
+        # 30d window has 5 commits > cap=3 -> degrades cleanly with ZERO --numstat spawn.
+        over = await service.get_pulse_commits(
+            location=location,
+            context=context,
+            scope=PulseScope.default,
+            window=PulseWindow.d30,
+            sync=True,
+            now=now,
+            state=state,
+            served_ref="main",
+        )
+        assert over.available is False
+        assert over.reason is PulseCommitBarsReason.over_cap
+        assert over.total_commits == 5
+        assert over.cap == 3
+        assert over.commits == ()
+        assert numstat_calls == []
+
+        # Narrow 24h window with 2 commits <= cap=3 (on 5-commit repo > cap=3) uses 2-step
+        # header collect + --no-walk=unsorted --numstat and returns exact bars!
+        narrow_now = int(datetime(2024, 12, 15, 0, 0, tzinfo=UTC).timestamp())
+        within = await service.get_pulse_commits(
+            location=location,
+            context=context,
+            scope=PulseScope.default,
+            window=PulseWindow.h24,
+            sync=True,
+            now=narrow_now,
+            state=state,
+            served_ref="main",
+        )
+        assert within.available is True
+        assert within.reason is None
+        assert within.total_commits == 1
+        assert len(within.commits) == 1
+        assert within.commits[0].subject == "commit 4"
+        assert len(numstat_calls) == 1
+        assert "--no-walk=unsorted" in numstat_calls[0]
+
+        # Repeated call hits in-service LRU cache with zero additional --numstat spawns.
+        again = await service.get_pulse_commits(
+            location=location,
+            context=context,
+            scope=PulseScope.default,
+            window=PulseWindow.h24,
+            sync=True,
+            now=narrow_now,
+            state=state,
+            served_ref="main",
+        )
+        assert again == within
+        assert len(numstat_calls) == 1
+
+    asyncio.run(run())
+
+
+def test_pulse_commits_shallow_degrades_on_truncated_window_and_allows_inner_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = _init_repo(tmp_path / "origin")
+    _commit(origin, "a.txt", "1\n2\n", "oldest", when="2024-11-01T10:00:00Z")
+    _commit(origin, "b.txt", "3\n4\n", "middle", when="2024-12-01T10:00:00Z")
+    newest = _commit(origin, "c.txt", "5\n6\n7\n", "newest (#12)", when="2024-12-31T18:00:00Z")
+
+    shallow_clone = tmp_path / "shallow"
+    _git(tmp_path, "clone", "--quiet", "--depth=2", origin.as_uri(), str(shallow_clone))
+
+    numstat_calls: list[list[str]] = []
+    real_spawn = pulse_module.spawn_git_at
+
+    async def spy_spawn(args: list[str], *a: Any, **kw: Any) -> Any:
+        if "--numstat" in args:
+            numstat_calls.append(list(args))
+        return await real_spawn(args, *a, **kw)
+
+    monkeypatch.setattr(pulse_module, "spawn_git_at", spy_spawn)
+
+    now = int(datetime(2025, 1, 1, tzinfo=UTC).timestamp())
+    with _serving(shallow_clone) as client:
+        # 90d and all cross the shallow boundary (2024-12-01) -> available=False, reason=shallow, 0 numstat spawns!
+        for win in ("90d", "all"):
+            resp = client.get(f"/api/git/pulse/commits?window={win}&sync=1&now={now}")
+            assert resp.status_code == 200
+            body = GitPulseCommitsResponse.model_validate(resp.json())
+            assert body.shallow is True
+            assert body.available is False
+            assert body.reason is PulseCommitBarsReason.shallow
+            assert body.commits == ()
+        assert numstat_calls == []
+
+        # 24h window (2024-12-31..2025-01-01) is strictly newer than shallow boundary -> exact bars!
+        r24 = client.get(f"/api/git/pulse/commits?window=24h&sync=1&now={now}")
+        assert r24.status_code == 200
+        b24 = GitPulseCommitsResponse.model_validate(r24.json())
+        assert b24.shallow is True
+        assert b24.available is True
+        assert b24.total_commits == 1
+        assert b24.commits[0].oid == newest
+        assert b24.commits[0].additions == 3
+        assert b24.commits[0].pr_number == 12
+
+
+def test_pulse_commits_etag_304_invalidation_and_transient_failure_not_memoized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "line1\n", "first", when="2024-12-10T10:00:00Z")
+    now = int(datetime(2025, 1, 1, tzinfo=UTC).timestamp())
+
+    with _serving(repo) as client:
+        r1 = client.get(f"/api/git/pulse/commits?window=30d&sync=1&now={now}")
+        assert r1.status_code == 200
+        etag1 = r1.headers["etag"]
+        assert GitPulseCommitsResponse.model_validate(r1.json()).total_commits == 1
+
+        # Conditional 304 on repeat
+        r2 = client.get(
+            f"/api/git/pulse/commits?window=30d&sync=1&now={now}",
+            headers={"If-None-Match": etag1},
+        )
+        assert r2.status_code == 304
+
+        # New commit moves ref_state -> ETag invalidates and returns 2 commits
+        _commit(repo, "b.txt", "line2\n", "second", when="2024-12-20T10:00:00Z")
+        r3 = client.get(
+            f"/api/git/pulse/commits?window=30d&sync=1&now={now}",
+            headers={"If-None-Match": etag1},
+        )
+        assert r3.status_code == 200
+        assert r3.headers["etag"] != etag1
+        assert GitPulseCommitsResponse.model_validate(r3.json()).total_commits == 2
+
+        # Transient timeout must NOT be cached in route_memo
+        _forget_everything()
+
+        async def boom_timeout(*_args: Any, **_kwargs: Any) -> Any:
+            raise GitTimeoutError("timed out")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(pulse_module, "_stream_git_nul_tokens", boom_timeout)
+            r_to = client.get(f"/api/git/pulse/commits?window=30d&sync=1&now={now}")
+            assert r_to.status_code == 200
+            assert "etag" not in {k.lower() for k in r_to.headers}
+            b_to = GitPulseCommitsResponse.model_validate(r_to.json())
+            assert b_to.available is False
+            assert b_to.reason is PulseCommitBarsReason.too_costly
+
+        # Next request succeeds and gets memoized with an ETag
+        r_ok = client.get(f"/api/git/pulse/commits?window=30d&sync=1&now={now}")
+        assert r_ok.status_code == 200
+        assert "etag" in {k.lower() for k in r_ok.headers}
+        assert GitPulseCommitsResponse.model_validate(r_ok.json()).available is True
+
+
+def test_pulse_commits_async_indexing_returns_indexing_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "init", when="2024-12-10T10:00:00Z")
+    release = threading.Event()
+    entered = threading.Event()
+    real_walk = pulse_module._stream_log_walk
+
+    async def gated_walk(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        await held_until(release, 5.0)
+        return await real_walk(*args, **kwargs)
+
+    monkeypatch.setattr(pulse_module, "_stream_log_walk", gated_walk)
+    with _serving(repo) as client:
+        r = client.get("/api/git/pulse/commits?window=30d&sync=0&now=1735689600")
+        assert r.status_code == 200
+        assert "etag" not in {k.lower() for k in r.headers}
+        body = GitPulseCommitsResponse.model_validate(r.json())
+        assert body.progress.state is PulseProgressState.indexing
+        assert body.available is False
+        assert body.reason is PulseCommitBarsReason.indexing
+        assert body.commits == ()
+        release.set()

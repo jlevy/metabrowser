@@ -61,12 +61,14 @@ from metabrowser.git.pulse import (
     ContributorWindow,
     InvalidContributorsCursorError,
     PulseChurnReason,
+    PulseCommitBarsReason,
     PulseProgressState,
     PulseScope,
     PulseWindow,
     StaleContributorsCursorError,
     build_unborn_contributors,
     build_unborn_pulse,
+    build_unborn_pulse_commits,
     current_pulse_service,
     is_local_contributor_id,
     parse_contributors_cursor,
@@ -343,6 +345,41 @@ def _parse_pulse_params(
         return explicit_now
 
     return window, scope, include_churn, sync, explicit_now
+
+
+def _parse_pulse_commits_params(
+    request: Request,
+) -> tuple[PulseWindow, PulseScope, bool, int | None] | JSONResponse:
+    raw_window = request.query_params.get("window")
+    if not raw_window:
+        window = PulseWindow.all
+    else:
+        try:
+            window = PulseWindow(raw_window)
+        except ValueError:
+            allowed = ", ".join(member.value for member in PulseWindow)
+            return JSONResponse(
+                {
+                    "error": f"window must be one of: {allowed}",
+                    "code": "invalid_param",
+                    "param": "window",
+                },
+                status_code=400,
+            )
+
+    scope = _parse_scope_param(request)
+    if isinstance(scope, JSONResponse):
+        return scope
+
+    sync = _parse_bool_param(request, "sync", default=False)
+    if isinstance(sync, JSONResponse):
+        return sync
+
+    explicit_now = _parse_now_param(request)
+    if isinstance(explicit_now, JSONResponse):
+        return explicit_now
+
+    return window, scope, sync, explicit_now
 
 
 def _parse_contributors_params(
@@ -655,6 +692,106 @@ async def api_git_pulse(request: Request) -> Response:
     if (
         payload.progress.state is PulseProgressState.ready
         and not transient_churn_failure
+        and key is not None
+        and await ref_state(location) == state
+    ):
+        return keep_answer(request, key, body)
+    return JSONResponse(body)
+
+
+async def api_git_pulse_commits(request: Request) -> Response:
+    """``GET /api/git/pulse/commits`` — measurement-gated per-commit ``--numstat`` bars.
+
+    Shares :class:`~metabrowser.git.pulse.PulseIndexService` with ``/api/git/pulse``.
+    When the requested window exceeds ``PULSE_COMMIT_BARS_MAX_COMMITS`` or is truncated
+    by a shallow boundary, returns ``available: false`` with an explicit ``reason`` and
+    zero ``--numstat`` subprocess spawns. Settled answers (other than transient failures)
+    are memoized under :func:`~metabrowser.git.ref_state.ref_state` via
+    :mod:`~metabrowser.git.route_memo`.
+    """
+    parsed = _parse_pulse_commits_params(request)
+    if isinstance(parsed, JSONResponse):
+        return parsed
+    window, scope, sync, explicit_now = parsed
+
+    location = session_git_location()
+    resolved = await _resolve_pulse_context(location)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    context, state, served_ref = resolved
+
+    try:
+        is_unborn = await _use_unborn_shortcut(location, context, scope, state)
+    except GitError as exc:
+        log.warning("git pulse commits unborn scope resolution failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+    if is_unborn:
+        try:
+            unborn = await build_unborn_pulse_commits(
+                location,
+                scope=scope,
+                window=window,
+                served_ref=served_ref,
+                state=state,
+            )
+        except GitError as exc:
+            log.warning("git pulse commits unborn failed: %s", failure_detail(exc))
+            return _git_failure_response(exc)
+        return JSONResponse(unborn.model_dump(mode="json"))
+
+    if explicit_now is not None:
+        now_s = explicit_now
+    elif window is PulseWindow.all:
+        now_s = int(time.time())
+    else:
+        now_s = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+
+    if state is None:
+        key: tuple[str, ...] | None = None
+    else:
+        if window is PulseWindow.all:
+            clock_key = "all"
+        elif explicit_now is not None:
+            clock_key = f"now:{now_s}"
+        else:
+            clock_key = f"min:{now_s // 60}"
+        key = (
+            "pulse_commits",
+            location.identity,
+            scope.value,
+            window.value,
+            served_ref or "",
+            clock_key,
+            state,
+        )
+
+    kept = kept_answer(request, key)
+    if kept is not None:
+        return kept
+
+    try:
+        payload = await current_pulse_service().get_pulse_commits(
+            location=location,
+            context=context,
+            scope=scope,
+            window=window,
+            sync=sync,
+            now=now_s,
+            state=state,
+            served_ref=served_ref,
+        )
+    except GitError as exc:
+        log.warning("git pulse commits failed: %s", failure_detail(exc))
+        return _git_failure_response(exc)
+
+    body = payload.model_dump(mode="json")
+    transient_failure = payload.reason in (
+        PulseCommitBarsReason.too_costly,
+        PulseCommitBarsReason.git_failed,
+    )
+    if (
+        payload.progress.state is PulseProgressState.ready
+        and not transient_failure
         and key is not None
         and await ref_state(location) == state
     ):
@@ -1133,6 +1270,7 @@ GIT_ROUTES: list[Route] = [
     Route("/api/git/refs", api_git_refs),
     Route("/api/git/summary", api_git_summary),
     Route("/api/git/pulse", api_git_pulse),
+    Route("/api/git/pulse/commits", api_git_pulse_commits),
     Route("/api/git/contributors", api_git_contributors),
     Route("/api/git/contributor", api_git_contributor),
     Route("/api/git/log", api_git_log),
@@ -1151,6 +1289,7 @@ __all__ = [
     "api_git_contributors",
     "api_git_log",
     "api_git_pulse",
+    "api_git_pulse_commits",
     "api_git_refs",
     "api_git_repo",
     "api_git_summary",

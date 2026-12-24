@@ -18,12 +18,15 @@ import {
 import { paintPulseKpiStrip } from "./pulse-kpi-strip.js";
 import {
   buildResponsiveAxisTicks,
+  canRequestCommitBars,
   describeBucketUnit,
   describeBucketUnitPlural,
+  describeCommitBarsChart,
   formatBucketTooltip,
   inferBucketStep,
   normalizeBucketUnit,
   paintTimelineBars,
+  renderStackedCommitChart,
   renderTimelineAxis,
   renderTimelineCaption,
 } from "./pulse-timeline-chart.js";
@@ -223,6 +226,7 @@ function refreshOutcomeSdk() {
  *     buckets: readonly CadenceBucketView[],
  *     ticks: import("./pulse-timeline-chart.js").ResponsiveTimelineTickSet,
  *   }>,
+ *   commitBars: import("./pulse-timeline-chart.js").CommitBarsChartModel,
  *   topContributors: Readonly<{
  *     total: number,
  *     rows: readonly ContributorDigestRow[],
@@ -459,6 +463,8 @@ export function detectRootKind(doc) {
  *   githubContributorsSnapshot?: unknown,
  *   mergeOverviewTopContributors?: typeof import("./contributors-model.js").mergeOverviewTopContributors,
  *   updatesSnapshot?: unknown,
+ *   commitBarsSnapshot?: unknown,
+ *   commitGroups?: unknown,
  * }} [options]
  * @returns {RepoPulseDescription}
  */
@@ -642,6 +648,7 @@ export function describeRepoPulse(
     buckets: Object.freeze([]),
     ticks: buildResponsiveAxisTicks([]),
   });
+  const emptyCommitBars = describeCommitBarsChart(null, null, { windowKey: "all" });
   const metaPending =
     isGithub &&
     !standing &&
@@ -669,6 +676,7 @@ export function describeRepoPulse(
       history: emptyHistory,
       counts: Object.freeze([]),
       cadence: emptyCadence,
+      commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
       recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
     });
@@ -690,6 +698,7 @@ export function describeRepoPulse(
       history: emptyHistory,
       counts: Object.freeze([]),
       cadence: emptyCadence,
+      commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
       recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
     });
@@ -705,6 +714,7 @@ export function describeRepoPulse(
       history: emptyHistory,
       counts: Object.freeze([]),
       cadence: emptyCadence,
+      commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
       recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
     });
@@ -720,6 +730,7 @@ export function describeRepoPulse(
       history: emptyHistory,
       counts: Object.freeze([]),
       cadence: emptyCadence,
+      commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
       recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
     });
@@ -739,6 +750,7 @@ export function describeRepoPulse(
       history: emptyHistory,
       counts: Object.freeze([]),
       cadence: emptyCadence,
+      commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
       recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
     });
@@ -955,6 +967,19 @@ export function describeRepoPulse(
     buckets: frozenBuckets,
     ticks: cadenceTicks,
   });
+
+  const pulseWindow = typeof pulse.window === "string" && pulse.window ? pulse.window : "all";
+  const commitBars = describeCommitBarsChart(
+    options.commitBarsSnapshot ?? null,
+    options.commitGroups ?? null,
+    {
+      windowKey: pulseWindow,
+      formatInteger: fmt,
+      shortCommit: fmtCommit,
+      githubContributorsSnapshot: options.githubContributorsSnapshot,
+      allowPrLinks: isGithub,
+    },
+  );
 
   // Top Contributors digest (up to OVERVIEW_TOP_CONTRIBUTORS).
   const rawContributors = Array.isArray(pulse.top_contributors) ? pulse.top_contributors : [];
@@ -1434,6 +1459,7 @@ export function describeRepoPulse(
     history,
     counts: Object.freeze(counts),
     cadence,
+    commitBars,
     topContributors: Object.freeze({
       total: adjustedContributorsTotal,
       rows: Object.freeze(contributorRows),
@@ -1625,6 +1651,35 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       updatesHandle = null;
     }
   }
+  /** @type {MetabrowserProjectionHandle | null} */
+  let commitBarsHandle = null;
+  /** @type {() => void} */
+  let unsubCommitBars = () => {};
+  let lastAutoCommitBarsRevision = mb.objects.scope().revision;
+
+  function ensureCommitBarsHandle() {
+    if (commitBarsHandle || disposed) {
+      return;
+    }
+    try {
+      commitBarsHandle = mb.objects.projection({
+        name: "git-pulse-commits",
+        params: { window: "all", scope: "default", sync: "0" },
+      });
+      lastAutoCommitBarsRevision = mb.objects.scope().revision;
+      unsubCommitBars = commitBarsHandle.subscribe(repaint);
+    } catch {
+      commitBarsHandle = null;
+    }
+  }
+
+  function releaseCommitBarsHandle() {
+    unsubCommitBars();
+    unsubCommitBars = () => {};
+    commitBarsHandle?.release();
+    commitBarsHandle = null;
+  }
+
   /** @type {MetabrowserCollectionHandle | null} */
   let pullsHandle = null;
   if (isGithub) {
@@ -1887,6 +1942,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       counts: desc.counts,
       contributorsTotal: desc.topContributors.total,
       cadence: desc.cadence,
+      commitBars: desc.commitBars,
     });
     if (sig === lastHistorySig) {
       return;
@@ -2108,11 +2164,31 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       blocks.push(metaRow);
     }
 
-    // Compact CSS commit-cadence sparkline with explicit unit caption and responsive X-axis
-    // increment ticks (zero Chart.js); clicking the bars opens Activity (`Y`).
-    if (desc.cadence.buckets.length > 0) {
+    // Compact commit timeline: upgrades automatically to stacked per-commit add/del/merge
+    // bars when the repo window fits within `PULSE_COMMIT_BARS_MAX_COMMITS` (keeping exact
+    // 36px sparkline height and 1-line header for zero README CLS), degrading cleanly to
+    // bucketed cadence bars on busier or shallow repositories.
+    if (desc.commitBars.available) {
+      const openActivity = () => {
+        if (typeof mb.navigation?.open === "function") {
+          void mb.navigation.open({ path: "" }, { viewId: "activity" });
+        }
+      };
+      blocks.push(
+        renderStackedCommitChart(doc, desc.commitBars, {
+          compact: true,
+          mb,
+          className: "repo-pulse-timeline",
+          chartClassName: "repo-pulse-sparkline",
+          captionClassName: "repo-pulse-cadence-caption",
+          axisClassName: "repo-pulse-axis-labels",
+          onBackgroundClick: openActivity,
+        }),
+      );
+    } else if (desc.cadence.buckets.length > 0) {
       const timelineWrap = doc.createElement("div");
       timelineWrap.className = "pulse-timeline repo-pulse-timeline";
+      timelineWrap.setAttribute("data-timeline-mode", "bucketed");
 
       const captionEl = renderTimelineCaption(doc, desc.cadence.caption, {
         className: "repo-pulse-cadence-caption",
@@ -2234,9 +2310,24 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         lastAutoUpdatesRevision = currentRevision;
         void updatesHandle.refresh().catch(() => {});
       }
+      if (canRequestCommitBars(pulseObj)) {
+        ensureCommitBarsHandle();
+        if (
+          commitBarsHandle &&
+          commitBarsHandle.freshness() === "absent" &&
+          commitBarsHandle.get() === undefined &&
+          currentRevision !== lastAutoCommitBarsRevision
+        ) {
+          lastAutoCommitBarsRevision = currentRevision;
+          void commitBarsHandle.refresh().catch(() => {});
+        }
+      } else if (commitBarsHandle) {
+        releaseCommitBarsHandle();
+      }
     }
     const pulseError = pulseHandle.error() ?? (pulseHandle.freshness() === "error" ? true : null);
     const updatesSnap = updatesHandle?.get() ?? null;
+    const commitBarsSnap = commitBarsHandle?.get() ?? null;
     const metaSnap =
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
@@ -2293,6 +2384,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       githubContributorsSnapshot: ghContribSnap,
       mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
       updatesSnapshot: updatesSnap,
+      commitBarsSnapshot: commitBarsSnap,
     });
 
     const slot = container.closest(".folder-overview-panel");
@@ -2387,6 +2479,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
     unsubCatalog();
+    releaseCommitBarsHandle();
     unsubUpdates();
     unsubPulls();
     unsubRepoObj();
@@ -2422,6 +2515,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
       if (updatesHandle) {
         jobs.push(updatesHandle.refresh().catch(() => undefined));
+      }
+      if (commitBarsHandle) {
+        jobs.push(commitBarsHandle.refresh().catch(() => undefined));
       }
       if (metadataHandle) {
         jobs.push(metadataHandle.refresh().catch(() => undefined));

@@ -6048,9 +6048,9 @@
   /**
    * Register the canonical repository pulse object types (`repository`, `contributor`,
    * `release`, `event`, `update`) and shared `mb.objects` projections (`"git-pulse"`,
-   * `"repo-metadata"`, `"git-contributors"`, `"git-contributor"`, `"github-contributors"`,
-   * `"updates"`, `"github-activity"`, `"github-releases"`) on *store*. Safe to call on
-   * isolated stores in browserless sessions with injected deps.
+   * `"git-pulse-commits"`, `"repo-metadata"`, `"git-contributors"`, `"git-contributor"`,
+   * `"github-contributors"`, `"updates"`, `"github-activity"`, `"github-releases"`) on
+   * *store*. Safe to call on isolated stores in browserless sessions with injected deps.
    *
    * @param {MetabrowserObjectsApi} store
    * @param {{
@@ -6249,6 +6249,153 @@
             return;
           }
           if (isIndexing(snapshot)) {
+            schedulePoll(runToken);
+          }
+        },
+        onInvalidate: cancelWork,
+        dispose() {
+          disposed = true;
+          cancelWork();
+        },
+      };
+    });
+
+    store.registerProjection("git-pulse-commits", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const query = new URLSearchParams({
+        window: typeof params.window === "string" && params.window ? params.window : "30d",
+        scope: typeof params.scope === "string" && params.scope ? params.scope : "default",
+        sync: typeof params.sync === "string" && params.sync ? params.sync : "0",
+      });
+      if (
+        (typeof params.now === "string" && params.now) ||
+        (typeof params.now === "number" && Number.isFinite(params.now))
+      ) {
+        query.set("now", String(params.now));
+      }
+      const route = `/api/git/pulse/commits?${query.toString()}`;
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token */
+      async function fetchCommitBars(token) {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(route, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw new Error(`GET ${route} failed (${response.status})`);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function isCommitBarsIndexing(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        if (rec.is_repo !== true) {
+          return false;
+        }
+        const progress =
+          rec.progress && typeof rec.progress === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.progress)
+            : null;
+        return (
+          progress?.state === "indexing" || (rec.available === false && rec.reason === "indexing")
+        );
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Commit bar history indexing timed out."), {
+            freshness: "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchCommitBars(token);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            const indexing = isCommitBarsIndexing(next);
+            controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+            if (indexing) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.fail?.(error, { freshness: "error" });
+          }
+        }, gitPollMs);
+      }
+
+      async function readOnce() {
+        cancelWork();
+        const token = runToken;
+        const snapshot = await fetchCommitBars(token);
+        if (!disposed && token === runToken && isCommitBarsIndexing(snapshot)) {
+          schedulePoll(token);
+        }
+        return snapshot;
+      }
+
+      return {
+        scope: "revision",
+        read: readOnce,
+        refresh: readOnce,
+        onIdle: cancelWork,
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          if (isCommitBarsIndexing(snapshot)) {
             schedulePoll(runToken);
           }
         },

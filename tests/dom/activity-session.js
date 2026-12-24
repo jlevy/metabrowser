@@ -2616,6 +2616,26 @@ async function main() {
       const u = String(url);
       const method = init.method ?? "GET";
       apiRequests.push(`${method} ${u}`);
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "pulse-act-1",
+          scope: "default",
+          window: "30d",
+          progress: {
+            state: "ready",
+            commits_scanned: 250,
+            truncated: false,
+            covers_since: null,
+            reason: null,
+          },
+          available: false,
+          reason: "over_cap",
+          total_commits: 250,
+          cap: 200,
+          commits: [],
+        });
+      }
       if (u.startsWith("/api/git/pulse")) {
         if (delayNextPulseRefresh) {
           delayNextPulseRefresh = false;
@@ -3369,6 +3389,26 @@ async function main() {
     const localFetch = async (url) => {
       const u = String(url);
       localRequests.push(u);
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "pulse-local-1",
+          scope: "default",
+          window: "30d",
+          progress: {
+            state: "ready",
+            commits_scanned: 250,
+            truncated: false,
+            covers_since: null,
+            reason: null,
+          },
+          available: false,
+          reason: "over_cap",
+          total_commits: 250,
+          cap: 200,
+          commits: [],
+        });
+      }
       if (u.startsWith("/api/git/pulse")) {
         return makeResponse(200, samplePulse());
       }
@@ -3545,6 +3585,26 @@ async function main() {
     );
     const sharedFetch = async (url) => {
       const u = String(url);
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "pulse-shared-1",
+          scope: "default",
+          window: "all",
+          progress: {
+            state: "ready",
+            commits_scanned: 250,
+            truncated: false,
+            covers_since: null,
+            reason: null,
+          },
+          available: false,
+          reason: "over_cap",
+          total_commits: 250,
+          cap: 200,
+          commits: [],
+        });
+      }
       if (u.startsWith("/api/git/pulse")) {
         return makeResponse(200, samplePulse());
       }
@@ -4068,6 +4128,26 @@ async function main() {
     // Mount Activity view and verify captions + responsive ticks render cleanly in DOM.
     const fetch24 = async (url) => {
       const u = String(url);
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          generation: "pulse-24h-1",
+          scope: "default",
+          window: "24h",
+          progress: {
+            state: "ready",
+            commits_scanned: 250,
+            truncated: false,
+            covers_since: null,
+            reason: null,
+          },
+          available: false,
+          reason: "over_cap",
+          total_commits: 250,
+          cap: 200,
+          commits: [],
+        });
+      }
       if (u.startsWith("/api/git/pulse")) {
         return makeResponse(200, sparse24hPulse);
       }
@@ -4440,6 +4520,448 @@ async function main() {
           afterDispose: listenersAfterDispose,
         },
       },
+    });
+  }
+
+  // ── Step 7: Stacked per-commit bars on Activity with PR #N & Stack #S hierarchy, toggle, local fallback, and degradation ──
+  {
+    const OID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const OID_MERGE_HEAD = "cccccccccccccccccccccccccccccccccccccccc";
+    const OID_MERGE = "dddddddddddddddddddddddddddddddddddddddd";
+    const OID_BIN = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    const OID_LOCAL = "ffffffffffffffffffffffffffffffffffffffff";
+
+    const commitBarsPayload = {
+      is_repo: true,
+      generation: "act-bars-1",
+      scope: "default",
+      window: "30d",
+      default_branch: "main",
+      shallow: false,
+      progress: {
+        state: "ready",
+        commits_scanned: 5,
+        truncated: false,
+        covers_since: null,
+        reason: null,
+      },
+      available: true,
+      reason: null,
+      total_commits: 5,
+      cap: 200,
+      commits: [
+        {
+          oid: OID_A,
+          short_oid: "aaaaaaa",
+          authored_at: 1766000000,
+          committed_at: 1766000000,
+          subject: "feat: build chart engine",
+          author_name: "Alice Work",
+          contributor_id: "git:aaaaaaaaaaaa",
+          is_bot: false,
+          additions: 120,
+          deletions: 30,
+          files_changed: 3,
+          is_merge: false,
+          parent_count: 1,
+          merge_parent_oid: null,
+          pr_number: 51,
+        },
+        {
+          oid: OID_B,
+          short_oid: "bbbbbbb",
+          authored_at: 1766086400,
+          committed_at: 1766086400,
+          subject: "test: add chart tests (#51)",
+          author_name: "Alice Work",
+          contributor_id: "git:aaaaaaaaaaaa",
+          is_bot: false,
+          additions: 80,
+          deletions: 10,
+          files_changed: 2,
+          is_merge: false,
+          parent_count: 1,
+          merge_parent_oid: null,
+          pr_number: 51,
+        },
+        {
+          oid: OID_MERGE,
+          short_oid: "ddddddd",
+          authored_at: 1766172800,
+          committed_at: 1766172800,
+          subject: "Merge pull request #52 from octo/feat-activity",
+          author_name: "Alice Work",
+          contributor_id: "git:aaaaaaaaaaaa",
+          is_bot: false,
+          additions: 0,
+          deletions: 0,
+          files_changed: 0,
+          is_merge: true,
+          parent_count: 2,
+          merge_parent_oid: OID_MERGE_HEAD,
+          pr_number: 52,
+        },
+        {
+          oid: OID_BIN,
+          short_oid: "eeeeeee",
+          authored_at: 1766259200,
+          committed_at: 1766259200,
+          subject: "assets: add icon sprite",
+          author_name: "Bob Local",
+          contributor_id: "git:bbbbbbbbbbbb",
+          is_bot: false,
+          additions: 0,
+          deletions: 0,
+          files_changed: 1,
+          is_merge: false,
+          parent_count: 1,
+          merge_parent_oid: null,
+          pr_number: null,
+        },
+        {
+          oid: OID_LOCAL,
+          short_oid: "fffffff",
+          authored_at: 1766345600,
+          committed_at: 1766345600,
+          subject: "fix: standalone squash (#77)",
+          author_name: "Bob Local",
+          contributor_id: "git:bbbbbbbbbbbb",
+          is_bot: false,
+          additions: 14,
+          deletions: 6,
+          files_changed: 1,
+          is_merge: false,
+          parent_count: 1,
+          merge_parent_oid: null,
+          pr_number: 77,
+        },
+      ],
+    };
+
+    const ghActWithGroups = sampleGhActivity({
+      commit_groups: {
+        available: true,
+        stacks_available: true,
+        truncated: false,
+        pulls: [
+          {
+            number: 51,
+            title: "Build stacked commit chart engine",
+            state: "merged",
+            href: "/pull/51",
+            merged_at: "2025-12-18T12:00:00Z",
+            head_oid: OID_B,
+            merge_commit_oid: null,
+            base_ref: "main",
+            head_ref: "feat/commit-bars-1",
+            stack_number: 7,
+          },
+          {
+            number: 52,
+            title: "Wire Activity commit bars",
+            state: "merged",
+            href: "/pull/52",
+            merged_at: "2025-12-19T12:00:00Z",
+            head_oid: OID_MERGE_HEAD,
+            merge_commit_oid: OID_MERGE,
+            base_ref: "feat/commit-bars-1",
+            head_ref: "feat/commit-bars-2",
+            stack_number: 7,
+          },
+        ],
+        stacks: [
+          {
+            number: 7,
+            title: "Stack #7",
+            href: "/stack/7",
+            base_ref: "main",
+            open: false,
+            pull_numbers: [51, 52],
+          },
+        ],
+      },
+    });
+
+    const actBarsFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, commitBarsPayload);
+      }
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, ghActWithGroups);
+      }
+      if (u.startsWith("/api/plugin/github/repo-metadata")) {
+        return makeResponse(200, sampleRepoMetadata());
+      }
+      if (u.startsWith("/api/plugin/github/releases")) {
+        return makeResponse(200, {
+          state: "current",
+          backing: "none",
+          rows: [],
+          total_count: 0,
+          cached_count: 0,
+          complete: true,
+          truncated: false,
+          refreshing: false,
+          next_after: null,
+        });
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          attributions_by_git_id: { "git:aaaaaaaaaaaa": "OctoAlice" },
+          attributions_by_oid: {},
+          profiles: {
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: null,
+              is_bot: false,
+            },
+          },
+        });
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      return makeResponse(404, {});
+    };
+
+    const openedRoutes = [];
+    let triggerChartMode = null;
+    const baseFc = fc ?? mb.filterControls;
+    const barsStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-act-bars", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(barsStore, {
+      fetch: actBarsFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const barsMb = {
+      ...mb,
+      objects: barsStore,
+      filterControls: {
+        ...baseFc,
+        bind(rootEl, handlers) {
+          if (rootEl.classList?.contains?.("folder-activity-charts-grid")) {
+            triggerChartMode = handlers.onChange ?? null;
+          }
+          return baseFc ? baseFc.bind(rootEl, handlers) : () => {};
+        },
+      },
+      navigation: {
+        ...mb.navigation,
+        current: () => ({ path: "", fragment: "activity" }),
+        open: async () => {},
+        openRoute: (href) => {
+          openedRoutes.push(href);
+          return true;
+        },
+      },
+    };
+    const hostEl = doc.createElement("div");
+    doc.body.append(hostEl);
+    const actBarsHandle = await activityView.renderActivityView(hostEl, { path: "" }, barsMb, {
+      isGithub: true,
+      fetch: actBarsFetch,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await actBarsHandle.ready;
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+
+    const commitSlots = hostEl.querySelectorAll(".pulse-commit-bar-slot");
+    const prBrackets = hostEl.querySelectorAll(".pulse-commit-bracket--pr");
+    const stackBrackets = hostEl.querySelectorAll(".pulse-commit-bracket--stack");
+
+    // Click commit bar, PR bracket, and Stack bracket to verify direct route navigation.
+    commitSlots[0]?.click();
+    prBrackets[0]?.click();
+    stackBrackets[0]?.click();
+
+    const githubStackedDom = {
+      timelineMode:
+        hostEl.querySelector(".folder-activity-timeline")?.getAttribute("data-timeline-mode") ??
+        null,
+      hasModeSwitcher: Boolean(hostEl.querySelector(".folder-activity-chart-controls")),
+      caption:
+        hostEl.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null,
+      barCount: commitSlots.length,
+      addSegs: hostEl.querySelectorAll(".pulse-commit-seg-add").length,
+      delSegs: hostEl.querySelectorAll(".pulse-commit-seg-del").length,
+      mergeSegs: hostEl.querySelectorAll(".pulse-commit-seg-merge").length,
+      emptySegs: hostEl.querySelectorAll(".pulse-commit-seg-empty").length,
+      prBrackets: prBrackets.map((b) => ({
+        tag: b.tagName,
+        href: b.getAttribute("href"),
+        text: b.textContent.trim(),
+        gridColumn: b.style.getPropertyValue("grid-column"),
+      })),
+      stackBrackets: stackBrackets.map((b) => ({
+        tag: b.tagName,
+        href: b.getAttribute("href"),
+        text: b.textContent.trim(),
+        gridColumn: b.style.getPropertyValue("grid-column"),
+      })),
+      openedRoutes: [...openedRoutes],
+    };
+
+    // Switch to `By period` (`cadence`) mode -> bucketed histogram appears!
+    assert.ok(triggerChartMode, "expected Activity chart mode switcher handler");
+    triggerChartMode("activity-cadence-mode", "cadence", "one");
+    await turn();
+    const afterSwitchToPeriod = {
+      timelineMode:
+        hostEl.querySelector(".folder-activity-timeline")?.getAttribute("data-timeline-mode") ??
+        null,
+      bucketSlots: hostEl.querySelectorAll(".folder-activity-cadence-slot").length,
+      stackedBars: hostEl.querySelectorAll(".pulse-commit-bar-slot").length,
+    };
+
+    // Switch back to `Per commit` (`commits`) mode -> stacked bars return cleanly!
+    triggerChartMode("activity-cadence-mode", "commits", "one");
+    await turn();
+    const afterSwitchBackToCommits = {
+      timelineMode:
+        hostEl.querySelector(".folder-activity-timeline")?.getAttribute("data-timeline-mode") ??
+        null,
+      stackedBars: hostEl.querySelectorAll(".pulse-commit-bar-slot").length,
+    };
+    actBarsHandle.dispose();
+    hostEl.remove();
+
+    // Local-only Git repo with `(#77)` fallback: pull request #77 renders as non-link `<span>`, 0 GitHub calls.
+    let localGhCalls = 0;
+    const localBarsFetch = async (url) => {
+      const u = String(url);
+      if (u.includes("/api/plugin/github/")) {
+        localGhCalls += 1;
+        return makeResponse(404, {});
+      }
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          ...commitBarsPayload,
+          total_commits: 1,
+          commits: [commitBarsPayload.commits[4]],
+        });
+      }
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(
+          200,
+          samplePulse({
+            totals: { ...samplePulse().totals, commits_window: 1, commits_default: 1 },
+          }),
+        );
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      return makeResponse(404, {});
+    };
+    const localBarsStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-loc-bars", repository: "" }),
+      }),
+    );
+    storeApi.registerPulseProjections(localBarsStore, {
+      fetch: localBarsFetch,
+      gitPollIntervalMs: 5,
+    });
+    const localEl = doc.createElement("div");
+    doc.body.append(localEl);
+    const localBarsHandle = await activityView.renderActivityView(
+      localEl,
+      { path: "" },
+      { ...mb, objects: localBarsStore },
+      { isGithub: false, fetch: localBarsFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await localBarsHandle.ready;
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const localPrBrackets = localEl.querySelectorAll(".pulse-commit-bracket--pr");
+    const localFallbackDom = {
+      githubCalls: localGhCalls,
+      barCount: localEl.querySelectorAll(".pulse-commit-bar-slot").length,
+      prBracketTag: localPrBrackets[0]?.tagName ?? null,
+      prBracketHref: localPrBrackets[0]?.getAttribute("href") ?? null,
+      prBracketText: localPrBrackets[0]?.textContent?.trim() ?? null,
+    };
+    localBarsHandle.dispose();
+    localEl.remove();
+
+    // Shallow & over-cap Activity repos make 0 `/api/git/pulse/commits` requests and degrade cleanly.
+    let skippedCommitBarCalls = 0;
+    const shallowFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse/commits")) {
+        skippedCommitBarCalls += 1;
+        return makeResponse(200, {
+          is_repo: true,
+          available: false,
+          reason: "shallow",
+          commits: [],
+        });
+      }
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(
+          200,
+          samplePulse({ shallow: true, shallow_since: "2026-12-01T00:00:00Z" }),
+        );
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      return makeResponse(404, {});
+    };
+    const shallowStore = attachRealMountList(
+      storeApi.createObjectStore({ getScope: () => ({ revision: "rev-shallow", repository: "" }) }),
+    );
+    storeApi.registerPulseProjections(shallowStore, { fetch: shallowFetch, gitPollIntervalMs: 5 });
+    const shallowEl = doc.createElement("div");
+    doc.body.append(shallowEl);
+    const shallowHandle = await activityView.renderActivityView(
+      shallowEl,
+      { path: "" },
+      { ...mb, objects: shallowStore },
+      { isGithub: false, fetch: shallowFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await shallowHandle.ready;
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const shallowDegraded = {
+      commitBarCalls: skippedCommitBarCalls,
+      hasModeSwitcher: Boolean(shallowEl.querySelector(".folder-activity-chart-controls")),
+      bucketSlots: shallowEl.querySelectorAll(".folder-activity-cadence-slot").length,
+      stackedBars: shallowEl.querySelectorAll(".pulse-commit-bar-slot").length,
+      noticeCount: shallowEl.querySelectorAll(".notice").length,
+    };
+    shallowHandle.dispose();
+    shallowEl.remove();
+
+    steps.push({
+      step: "stacked per-commit bars on Activity: PR #N & Stack #S hierarchy brackets, mode toggle, local-only fallback, and shallow degradation",
+      githubStackedDom,
+      afterSwitchToPeriod,
+      afterSwitchBackToCommits,
+      localFallbackDom,
+      shallowDegraded,
     });
   }
 

@@ -26,6 +26,7 @@ from metabrowser.builtin_plugins.github import (
     gh_lists,
     pull_catalog,
     pull_list,
+    pull_stacks,
 )
 from metabrowser.builtin_plugins.github.activity import (
     ACTIVITY_ROUTE,
@@ -2295,3 +2296,431 @@ def test_contributor_aliases_propagate_through_updates_precedence_and_etag(
         assert v2_rows[c_alice]["actor"]["contributor_id"] == "gh:alice-global"
         assert secret_repo_email not in r_v2.text
         assert secret_global_email not in r_v2.text
+
+
+# ── Offline PR & PR-Stack Commit Grouping Overlay (commit_groups) ────────────
+
+
+def test_activity_commit_groups_pairs_pulls_merge_oids_and_repo_stacks_offline(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert CATALOG_SCHEMA == 8
+    _ = fixed_clock
+    reader = f"gh:{READER}"
+    head_41 = "a" * 40
+    head_42 = "b" * 40
+    head_43 = "c" * 40
+    merge_41 = "d" * 40
+    merge_43 = "e" * 40
+
+    pull_41 = head_item(41, "feat/search", "Add search index", state="closed", merged=True)
+    pull_41["head"]["sha"] = head_41
+    pull_41["base"] = {"ref": "main"}
+    pull_41["created_at"] = "2026-09-14T10:00:00Z"
+    pull_41["updated_at"] = "2026-09-16T12:00:00Z"
+    pull_41["closed_at"] = "2026-09-16T12:00:00Z"
+    pull_41["merged_at"] = "2026-09-16T12:00:00Z"
+
+    pull_42 = head_item(42, "feat/activity", "Add activity dashboard", state="open")
+    pull_42["head"]["sha"] = head_42
+    pull_42["base"] = {"ref": "feat/search"}
+    pull_42["created_at"] = "2026-09-15T10:00:00Z"
+    pull_42["updated_at"] = "2026-09-16T16:30:00Z"
+
+    pull_43 = head_item(
+        43,
+        "feat/queue",
+        "Queue merge without PullRequestEvent",
+        state="closed",
+        merged=True,
+    )
+    pull_43["head"]["sha"] = head_43
+    pull_43["base"] = {"ref": "main"}
+    pull_43["created_at"] = "2026-09-15T12:00:00Z"
+    pull_43["updated_at"] = "2026-09-16T14:00:00Z"
+    pull_43["closed_at"] = "2026-09-16T14:00:00Z"
+    pull_43["merged_at"] = "2026-09-16T14:00:00Z"
+
+    seed_catalog(repository, [pull_41, pull_42, pull_43], reader=READER)
+
+    # Seed activity with PullRequestEvent merge OID for #41 AND activity pr_merge for #43.
+    act_payload = activity.RepoActivityPayload(
+        fetched_at=STAMP,
+        activity_checked_at=STAMP,
+        events_checked_at=STAMP,
+        activity_covers_since="2026-09-16T14:00:20Z",
+        events_covers_since="2026-09-16T12:00:00Z",
+        events_poll_interval_s=60,
+        activity_items=(
+            ActivityItem(
+                id=901,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=merge_43,
+                timestamp="2026-09-16T14:00:20Z",
+                actor=None,
+            ),
+        ),
+        event_items=(
+            EventItem(
+                id="ev-41",
+                event_type="PullRequestEvent",
+                action="merged",
+                number=41,
+                title="Add search index",
+                merge_commit_sha=merge_41,
+                is_pull_request=True,
+                timestamp="2026-09-16T12:00:00Z",
+                actor=None,
+            ),
+        ),
+    )
+    assert publish_repo_activity(
+        repository,
+        reader=reader,
+        payload=act_payload,
+        revision=compute_activity_revision(act_payload.activity_items, act_payload.event_items),
+        activity_etag='W/"act-cg"',
+        events_etag='W/"ev-cg"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    env_no_stacks = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    cg0 = env_no_stacks["commit_groups"]
+    assert cg0["available"] is True
+    assert cg0["stacks_available"] is False
+    assert cg0["stacks"] == []
+    assert cg0["truncated"] is False
+    by_num0 = {p["number"]: p for p in cg0["pulls"]}
+    assert set(by_num0) == {41, 42, 43}
+    assert by_num0[41]["merge_commit_oid"] == merge_41
+    assert by_num0[41]["head_oid"] == head_41
+    assert by_num0[41]["state"] == "merged"
+    assert by_num0[41]["href"] == "/pull/41"
+    assert by_num0[41]["stack_number"] is None
+    assert by_num0[42]["state"] == "open"
+    assert by_num0[42]["merge_commit_oid"] is None
+    # Unambiguous 1-to-1 pr_merge activity pairing resolves #43's merge OID offline!
+    assert by_num0[43]["merge_commit_oid"] == merge_43
+
+    # Publish cached repo_stacks in ProviderBlobStore with one matching stack (#7 -> [41, 42])
+    # and one unrelated stack (#9 -> [999]) that must NOT bloat the window's stacks list.
+    snap = pull_stacks.StackSnapshot(
+        source=repository.source,
+        reader=reader,
+        fetched_at=STAMP,
+        complete=True,
+        pages=(
+            pull_stacks.StackPage(
+                etag='W/"stacks-1"',
+                has_next=False,
+                stacks=(
+                    pull_stacks.NativeStack(number=7, base_ref="main", open=True, pulls=(41, 42)),
+                    pull_stacks.NativeStack(number=9, base_ref="main", open=False, pulls=(999,)),
+                ),
+            ),
+        ),
+    )
+    assert pull_stacks.publish_stacks(
+        repository,
+        None,
+        snap,
+        PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+
+    # Verify strictly offline (no gh calls) and ETag/revision update when repo_stacks arrives.
+    monkeypatch.setattr(
+        gh,
+        "gh_api",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("GET must not call gh")),
+    )
+    env_with_stacks = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert env_with_stacks["revision"] != env_no_stacks["revision"]
+    assert envelope_etag(env_with_stacks) != envelope_etag(env_no_stacks)
+
+    cg1 = env_with_stacks["commit_groups"]
+    assert cg1["available"] is True
+    assert cg1["stacks_available"] is True
+    assert cg1["stacks"] == [
+        {
+            "number": 7,
+            "title": "Stack #7",
+            "href": "/stack/7",
+            "base_ref": "main",
+            "open": True,
+            "pull_numbers": [41, 42],
+        }
+    ]
+    by_num1 = {p["number"]: p for p in cg1["pulls"]}
+    assert by_num1[41]["stack_number"] == 7
+    assert by_num1[42]["stack_number"] == 7
+    assert by_num1[43]["stack_number"] is None
+
+
+def test_activity_commit_groups_enforces_reader_isolation_on_repo_stacks(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    _ = fixed_clock
+    reader_b = f"gh:{ANOTHER_READER}"
+    pull_41 = head_item(41, "feat/a", "Reader A PR", state="open")
+    pull_41["head"]["sha"] = "a" * 40
+    pull_41["created_at"] = "2026-09-15T10:00:00Z"
+    pull_41["updated_at"] = "2026-09-16T12:00:00Z"
+    seed_catalog(repository, [pull_41], reader=READER)
+
+    # Stacks cached by ANOTHER_READER must NEVER leak into READER's commit_groups!
+    other_snap = pull_stacks.StackSnapshot(
+        source=repository.source,
+        reader=reader_b,
+        fetched_at=STAMP,
+        complete=True,
+        pages=(
+            pull_stacks.StackPage(
+                etag='W/"stacks-other"',
+                has_next=False,
+                stacks=(
+                    pull_stacks.NativeStack(number=7, base_ref="main", open=True, pulls=(41,)),
+                ),
+            ),
+        ),
+    )
+    assert pull_stacks.publish_stacks(
+        repository,
+        None,
+        other_snap,
+        PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader_b),
+    )
+
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    env = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    cg = env["commit_groups"]
+    assert cg["available"] is True
+    assert cg["stacks_available"] is False
+    assert cg["stacks"] == []
+    assert cg["pulls"][0]["stack_number"] is None
+
+
+def test_activity_commit_groups_not_github_and_absent_states(
+    repository: ListedRepository,
+) -> None:
+    env_not_gh = activity_envelope(
+        ActivityView(None, None, refreshing=False, catalog_refreshing=False),
+        window=UpdatesWindow.d30,
+        now_s=NOW_S,
+    )
+    assert env_not_gh["commit_groups"] == {
+        "available": False,
+        "pulls": [],
+        "stacks": [],
+        "stacks_available": False,
+        "truncated": False,
+    }
+
+    env_absent = activity_envelope(
+        ActivityView(repository, None, refreshing=False, catalog_refreshing=False),
+        window=UpdatesWindow.d30,
+        now_s=NOW_S,
+    )
+    assert env_absent["commit_groups"] == {
+        "available": False,
+        "pulls": [],
+        "stacks": [],
+        "stacks_available": False,
+        "truncated": False,
+    }
+
+
+def test_activity_commit_groups_excludes_claimed_merge_oids_and_checks_pre_slice_burst_collisions(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """Burst merges (`gh stack merge`) must never steal claimed OIDs or miss collisions past 250."""
+    _ = fixed_clock
+    reader = f"gh:{READER}"
+    oid_pr1 = "1" * 40
+    oid_pr2 = "2" * 40
+    oid_burst_a = "a" * 40
+    oid_burst_b = "b" * 40
+
+    # 1. Claimed-OID exclusion: pulls 501 and 502 merged 5s apart (`gh stack merge`).
+    #    Pull 501 already has its exact PullRequestEvent merge OID `oid_pr1`.
+    #    Pull 502 has no PullRequestEvent, and `/activity` holds BOTH `oid_pr1` and `oid_pr2`.
+    #    Excluding `oid_pr1` (already claimed by 501) lets 502 pair unambiguously with `oid_pr2`,
+    #    and when a sibling's own activity item is absent (503 below), 503 MUST NOT steal 501's OID.
+    pull_501 = head_item(501, "stack/layer-1", "Stack layer 1", state="closed", merged=True)
+    pull_501["head"]["sha"] = "10" * 20
+    pull_501["base"] = {"ref": "main"}
+    pull_501["created_at"] = "2026-09-16T10:00:00Z"
+    pull_501["updated_at"] = "2026-09-16T16:00:00Z"
+    pull_501["closed_at"] = "2026-09-16T16:00:00Z"
+    pull_501["merged_at"] = "2026-09-16T16:00:00Z"
+
+    pull_502 = head_item(502, "stack/layer-2", "Stack layer 2", state="closed", merged=True)
+    pull_502["head"]["sha"] = "20" * 20
+    pull_502["base"] = {"ref": "main"}
+    pull_502["created_at"] = "2026-09-16T10:01:00Z"
+    pull_502["updated_at"] = "2026-09-16T16:00:05Z"
+    pull_502["closed_at"] = "2026-09-16T16:00:05Z"
+    pull_502["merged_at"] = "2026-09-16T16:00:05Z"
+
+    # 2. Claimed-only burst: pull 503 merged 4s after pull 504 (which has PullRequestEvent
+    #    `oid_burst_a`), and `/activity` only carries `oid_burst_a` -> 503 must NEVER steal it!
+    pull_504 = head_item(504, "stack/claimed", "Claimed layer", state="closed", merged=True)
+    pull_504["head"]["sha"] = "40" * 20
+    pull_504["base"] = {"ref": "main"}
+    pull_504["created_at"] = "2026-09-16T11:00:00Z"
+    pull_504["updated_at"] = "2026-09-16T15:00:00Z"
+    pull_504["closed_at"] = "2026-09-16T15:00:00Z"
+    pull_504["merged_at"] = "2026-09-16T15:00:00Z"
+
+    pull_503 = head_item(503, "stack/unclaimed", "Unclaimed sibling", state="closed", merged=True)
+    pull_503["head"]["sha"] = "30" * 20
+    pull_503["base"] = {"ref": "main"}
+    pull_503["created_at"] = "2026-09-16T11:01:00Z"
+    pull_503["updated_at"] = "2026-09-16T15:00:04Z"
+    pull_503["closed_at"] = "2026-09-16T15:00:04Z"
+    pull_503["merged_at"] = "2026-09-16T15:00:04Z"
+
+    # 3. Pre-slice burst collision across REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS (250):
+    #    Seed 249 newer PRs (#601..#849) PLUS burst pair #10 (inside selected[:250]) and #9
+    #    (at index 250, sliced out of selected[:250]) merged 2s apart on main, with one
+    #    `/activity` pr_merge `oid_burst_b` matching both timestamps. Checking collisions across
+    #    ALL `snapshot.pull_rows` BEFORE slicing ensures #10 does NOT falsely claim `oid_burst_b`!
+    all_items: list[dict[str, Any]] = [pull_501, pull_502, pull_503, pull_504]
+    for offset in range(245):
+        pr_num = 601 + offset
+        day = 15 - (offset // 24)
+        hour = offset % 24
+        stamp = f"2026-09-{day:02d}T{hour:02d}:00:00Z"
+        item = head_item(pr_num, f"feat/pad-{pr_num}", f"Pad PR {pr_num}", state="open")
+        item["head"]["sha"] = f"{pr_num:040x}"
+        item["base"] = {"ref": "main"}
+        item["created_at"] = stamp
+        item["updated_at"] = stamp
+        all_items.append(item)
+
+    # Place #10 right at index 249 (inside selected[:250]) and #9 right at index 250 (past slice!).
+    burst_ts_10 = "2026-09-01T12:00:02Z"
+    burst_ts_9 = "2026-09-01T12:00:00Z"
+    pull_10 = head_item(10, "stack/boundary-top", "Boundary burst A", state="closed", merged=True)
+    pull_10["head"]["sha"] = "0a" * 20
+    pull_10["base"] = {"ref": "main"}
+    pull_10["created_at"] = "2026-09-01T10:00:00Z"
+    pull_10["updated_at"] = burst_ts_10
+    pull_10["closed_at"] = burst_ts_10
+    pull_10["merged_at"] = burst_ts_10
+
+    pull_9 = head_item(9, "stack/boundary-bot", "Boundary burst B", state="closed", merged=True)
+    pull_9["head"]["sha"] = "09" * 20
+    pull_9["base"] = {"ref": "main"}
+    pull_9["created_at"] = "2026-09-01T10:00:00Z"
+    pull_9["updated_at"] = burst_ts_9
+    pull_9["closed_at"] = burst_ts_9
+    pull_9["merged_at"] = burst_ts_9
+    all_items.extend([pull_10, pull_9])
+
+    seed_catalog(repository, all_items, reader=READER)
+
+    act_payload = activity.RepoActivityPayload(
+        fetched_at=STAMP,
+        activity_checked_at=STAMP,
+        events_checked_at=STAMP,
+        activity_covers_since="2026-09-01T12:00:01Z",
+        events_covers_since="2026-09-16T15:00:00Z",
+        events_poll_interval_s=60,
+        activity_items=(
+            ActivityItem(
+                id=1001,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_pr1,
+                timestamp="2026-09-16T16:00:01Z",
+                actor=None,
+            ),
+            ActivityItem(
+                id=1002,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_pr2,
+                timestamp="2026-09-16T16:00:06Z",
+                actor=None,
+            ),
+            ActivityItem(
+                id=1003,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_burst_a,
+                timestamp="2026-09-16T15:00:01Z",
+                actor=None,
+            ),
+            ActivityItem(
+                id=1004,
+                activity_type="pr_merge",
+                ref="refs/heads/main",
+                before=None,
+                after=oid_burst_b,
+                timestamp="2026-09-01T12:00:01Z",
+                actor=None,
+            ),
+        ),
+        event_items=(
+            EventItem(
+                id="ev-501",
+                event_type="PullRequestEvent",
+                action="merged",
+                number=501,
+                title="Stack layer 1",
+                merge_commit_sha=oid_pr1,
+                is_pull_request=True,
+                timestamp="2026-09-16T16:00:00Z",
+                actor=None,
+            ),
+            EventItem(
+                id="ev-504",
+                event_type="PullRequestEvent",
+                action="merged",
+                number=504,
+                title="Claimed layer",
+                merge_commit_sha=oid_burst_a,
+                is_pull_request=True,
+                timestamp="2026-09-16T15:00:00Z",
+                actor=None,
+            ),
+        ),
+    )
+    assert publish_repo_activity(
+        repository,
+        reader=reader,
+        payload=act_payload,
+        revision=compute_activity_revision(act_payload.activity_items, act_payload.event_items),
+        activity_etag='W/"act-burst"',
+        events_etag='W/"ev-burst"',
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=reader),
+    )
+
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    env = activity_envelope(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    cg = env["commit_groups"]
+    assert cg["available"] is True
+    assert cg["truncated"] is True
+    assert len(cg["pulls"]) == activity.REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS
+    by_num = {p["number"]: p for p in cg["pulls"]}
+    # #10 is inside the 250-row slice while its burst sibling #9 was sliced out.
+    assert 10 in by_num
+    assert 9 not in by_num
+    # #501 kept its PullRequestEvent OID; excluding `oid_pr1` let #502 pair cleanly with `oid_pr2`.
+    assert by_num[501]["merge_commit_oid"] == oid_pr1
+    assert by_num[502]["merge_commit_oid"] == oid_pr2
+    # #504 kept `oid_burst_a`; excluding `oid_burst_a` stopped #503 from stealing #504's merge OID.
+    assert by_num[504]["merge_commit_oid"] == oid_burst_a
+    assert by_num[503]["merge_commit_oid"] is None
+    # Pre-slice collision check saw #9 alongside #10, so #10 refused the ambiguous `oid_burst_b`!
+    assert by_num[10]["merge_commit_oid"] is None

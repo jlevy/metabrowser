@@ -414,3 +414,56 @@ def test_activity_identity_normalization_and_deduplicated_kpi_contributors(
             "afterDispose": 0,
         },
     }
+
+
+def test_activity_stacked_commit_bars_pr_stack_brackets_toggle_and_degradation(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "stacked per-commit bars on Activity: PR #N & Stack #S hierarchy brackets, mode toggle, local-only fallback, and shallow degradation"
+    ]
+    gh = step["githubStackedDom"]
+    assert gh["timelineMode"] == "commits"
+    assert gh["hasModeSwitcher"] is True
+    assert gh["caption"] == "5 commits · additions / deletions / merges · Last 30d"
+    assert gh["barCount"] == 5
+    assert gh["addSegs"] == 3
+    assert gh["delSegs"] == 3
+    assert gh["mergeSegs"] == 1
+    assert gh["emptySegs"] == 1
+    assert gh["prBrackets"] == [
+        {"tag": "A", "href": "/pull/51", "text": "#51", "gridColumn": "1 / 3"},
+        {"tag": "A", "href": "/pull/52", "text": "#52", "gridColumn": "3 / 4"},
+        {"tag": "A", "href": "/pull/77", "text": "#77", "gridColumn": "5 / 6"},
+    ]
+    assert gh["stackBrackets"] == [
+        {"tag": "A", "href": "/stack/7", "text": "Stack #7", "gridColumn": "1 / 4"}
+    ]
+    assert gh["openedRoutes"] == [
+        "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "/pull/51",
+        "/stack/7",
+    ]
+    assert step["afterSwitchToPeriod"] == {
+        "timelineMode": "bucketed",
+        "bucketSlots": 3,
+        "stackedBars": 0,
+    }
+    assert step["afterSwitchBackToCommits"] == {
+        "timelineMode": "commits",
+        "stackedBars": 5,
+    }
+    assert step["localFallbackDom"] == {
+        "githubCalls": 0,
+        "barCount": 1,
+        "prBracketTag": "SPAN",
+        "prBracketHref": None,
+        "prBracketText": "#77",
+    }
+    assert step["shallowDegraded"] == {
+        "commitBarCalls": 0,
+        "hasModeSwitcher": False,
+        "bucketSlots": 3,
+        "stackedBars": 0,
+        "noticeCount": 0,
+    }

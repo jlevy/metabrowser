@@ -64,6 +64,16 @@ const MEASURE_ACTIVITY = `(() => {
     el.textContent?.replace(/\\s+/g, " ").trim() ?? "",
   );
   const cadenceSlots = view.querySelectorAll(".folder-activity-cadence-slot").length;
+  const stackedCommitBars = view.querySelectorAll(".pulse-commit-bar-slot").length;
+  const stackedAddSegs = view.querySelectorAll(".pulse-commit-seg-add").length;
+  const stackedDelSegs = view.querySelectorAll(".pulse-commit-seg-del").length;
+  const prBrackets = [...view.querySelectorAll(".pulse-commit-bracket--pr")].map((el) => ({
+    href: el.getAttribute("href"),
+    text: el.textContent?.trim() ?? "",
+    tip: el.getAttribute("data-tip-text") ?? "",
+  }));
+  const timelineMode =
+    view.querySelector(".folder-activity-timeline")?.getAttribute("data-timeline-mode") ?? null;
   const cadenceCaption =
     view.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null;
   const weekdayCaption =
@@ -77,7 +87,9 @@ const MEASURE_ACTIVITY = `(() => {
       return { text: el.textContent?.trim() ?? "", left: r.left, right: r.right };
     });
   const weekdayCols = view.querySelectorAll(".folder-activity-weekday-col").length;
-  const firstCadenceBar = view.querySelector(".folder-activity-cadence-slot .folder-activity-bar-active");
+  const firstCadenceBar =
+    view.querySelector(".pulse-commit-seg-add") ??
+    view.querySelector(".folder-activity-cadence-slot .folder-activity-bar-active");
   const releaseTags = [
     ...view.querySelectorAll(".folder-activity-releases button.git-ref.git-ref-tag[data-ref-menu]"),
   ].map((el) => el.textContent?.trim() ?? "");
@@ -157,6 +169,11 @@ const MEASURE_ACTIVITY = `(() => {
     kpiCount: kpiCards.length,
     kpiCards,
     cadenceSlots,
+    stackedCommitBars,
+    stackedAddSegs,
+    stackedDelSegs,
+    prBrackets,
+    timelineMode,
     cadenceCaption,
     weekdayCaption,
     visibleAxisTicks,
@@ -359,6 +376,7 @@ try {
         m &&
           m.counterpartHref === "https://github.com/octo/demo/pulse" &&
           m.releaseTags.includes("v1.2.0") &&
+          m.releaseTags.length === 5 &&
           m.releasesShowAllVisible &&
           m.branchNames.includes("trunk") &&
           m.tagNames.includes("v1.0.0") &&
@@ -366,7 +384,8 @@ try {
           m.feedRowCount >= 10 &&
           m.visibleDisclosures >= 1 &&
           m.weekdayCols === 7 &&
-          m.cadenceSlots > 0,
+          m.stackedCommitBars > 0 &&
+          m.prBrackets.some((b) => b.href === "/pull/41"),
       );
     })()`,
   );
@@ -417,9 +436,22 @@ try {
   assert.equal(light.nestedScrollboxes, 0, "Band 3 feed must not create a nested scrollbox");
   assert.ok(light.paneOverflowPx <= 1, `wide viewport overflowed by ${light.paneOverflowPx}px`);
   assert.equal(light.weekdayCols, 7, "expected 7 Mon-Sun weekday columns");
+  assert.equal(
+    light.timelineMode,
+    "commits",
+    "bounded 30d window must upgrade to stacked commit bars",
+  );
   assert.ok(
-    light.cadenceCaption?.startsWith("Commits per "),
-    `expected explicit Activity cadence caption, got: ${light.cadenceCaption}`,
+    light.stackedCommitBars > 0 && light.stackedAddSegs > 0 && light.stackedDelSegs > 0,
+    `expected stacked commit add and del segments, got bars=${light.stackedCommitBars} add=${light.stackedAddSegs} del=${light.stackedDelSegs}`,
+  );
+  assert.ok(
+    light.prBrackets.some((b) => b.href === "/pull/41"),
+    `expected pull request #41 grouping bracket under commit bars, got: ${JSON.stringify(light.prBrackets)}`,
+  );
+  assert.ok(
+    light.cadenceCaption?.includes("commits · additions / deletions / merges"),
+    `expected explicit Activity stacked commit caption, got: ${light.cadenceCaption}`,
   );
   assert.ok(
     light.weekdayCaption?.startsWith("Commits by weekday"),
@@ -441,6 +473,90 @@ try {
   );
   assert.ok(light.visibleDisclosures >= 1, "expected at least one expandable clumped update row");
   assert.equal(light.loadMoreVisible, true, "expected Load more pagination button on >50 rows");
+
+  // A2: Real Chromium layout verification for dense `n = 200` single-commit PR brackets across
+  // both wide (800px) and narrow (500px) hosts: zero horizontal overflow and every micro bracket
+  // keeps height >= 8px (never collapsing to 2px or overflowing 2.5–3.6px grid columns).
+  const dense200Layout = await d.evaluate(`(async () => {
+    const pulseCssHref =
+      document.querySelector('link[href*="pulse.css"]')?.href ??
+      document.querySelector('link[href*="activity.css"]')?.href;
+    const mod = await import(new URL("./pulse-timeline-chart.js", pulseCssHref).href);
+    const pane = document.getElementById("preview-pane");
+    const commits = Array.from({ length: 200 }, (_, i) => ({
+      oid: (i + 1).toString(16).padStart(40, "0"),
+      authored_at: 1796000000 + i * 3600,
+      committed_at: 1796000000 + i * 3600,
+      subject: \`feat: dense commit (#\${i + 1})\`,
+      pr_number: i + 1,
+      author_name: "Alice Work",
+      contributor_id: "git:aaaaaaaaaaaa",
+      is_bot: false,
+      additions: 12 + (i % 40),
+      deletions: 4 + (i % 15),
+      files_changed: 1,
+      is_merge: false,
+      parent_count: 1,
+      merge_parent_oid: null,
+    }));
+    const model = mod.describeCommitBarsChart(
+      { available: true, cap: 200, total_commits: 200, commits },
+      null,
+      { windowKey: "30d", allowPrLinks: true },
+    );
+    const measureAt = (widthPx) => {
+      const host = document.createElement("div");
+      host.style.width = \`\${widthPx}px\`;
+      host.style.boxSizing = "border-box";
+      const chart = mod.renderStackedCommitChart(document, model, { compact: false });
+      host.append(chart);
+      pane.append(host);
+      const track = chart.querySelector(".pulse-commit-brackets-pr");
+      const trackRect = track.getBoundingClientRect();
+      const brackets = [...track.querySelectorAll(".pulse-commit-bracket--pr")];
+      let minHeight = Infinity;
+      let maxRightOverflow = 0;
+      for (const b of brackets) {
+        const r = b.getBoundingClientRect();
+        if (r.height < minHeight) minHeight = r.height;
+        const rightDiff = r.right - trackRect.right;
+        if (rightDiff > maxRightOverflow) maxRightOverflow = rightDiff;
+      }
+      const res = {
+        widthPx,
+        bracketCount: brackets.length,
+        trackOverflowPx: track.scrollWidth - track.clientWidth,
+        hostOverflowPx: host.scrollWidth - host.clientWidth,
+        paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+        minHeight: Number(minHeight.toFixed(2)),
+        maxRightOverflow: Number(maxRightOverflow.toFixed(2)),
+      };
+      host.remove();
+      return res;
+    };
+    return { wide800: measureAt(800), narrow500: measureAt(500) };
+  })()`);
+  for (const probe of [dense200Layout.wide800, dense200Layout.narrow500]) {
+    assert.equal(probe.bracketCount, 200, `expected 200 PR brackets at ${probe.widthPx}px`);
+    assert.ok(
+      probe.trackOverflowPx <= 0,
+      `n=200 brackets overflowed track at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+    assert.ok(
+      probe.hostOverflowPx <= 0 && probe.paneOverflowPx <= 1,
+      `n=200 brackets overflowed host/pane at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+    assert.ok(
+      probe.maxRightOverflow <= 0.5,
+      `n=200 bracket escaped track right edge at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+    assert.ok(
+      probe.minHeight >= 8,
+      `n=200 micro bracket height collapsed below 8px at ${probe.widthPx}px: ${JSON.stringify(probe)}`,
+    );
+  }
+  report.dense200Layout = dense200Layout;
+
   report.githubLight = {
     counterpartHref: light.counterpartHref,
     kpiCount: light.kpiCount,
@@ -603,7 +719,21 @@ try {
     `Load more did not append rows (${beforeLoadMore} -> ${afterLoadMore})`,
   );
 
-  // Band 1: Click a non-zero cadence histogram bar -> narrows Band 3 & shows clearable chip; clear restores!
+  // Band 1: Switch Commit Cadence to `By period` -> click a non-zero cadence histogram bar -> narrows Band 4 & shows clearable chip; clear restores & switch back to `Per commit`!
+  await d.evaluate(
+    `document.querySelector('.folder-activity-chart-controls [data-chip-value="cadence"]').click()`,
+  );
+  await reach(
+    "interact",
+    `document.querySelectorAll(".folder-activity-cadence-slot .folder-activity-bar-active").length > 0`,
+  );
+  const periodCaption = await d.evaluate(
+    `document.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null`,
+  );
+  assert.ok(
+    periodCaption?.startsWith("Commits per "),
+    `expected explicit By period caption after toggling mode, got: ${periodCaption}`,
+  );
   await d.evaluate(`(() => {
     const slot = [...document.querySelectorAll(".folder-activity-cadence-slot")].find((s) =>
       s.querySelector(".folder-activity-bar-active"),
@@ -621,6 +751,10 @@ try {
   );
   await d.evaluate(`document.querySelector(".folder-activity-bucket-chip").click()`);
   await reach("interact", `!document.querySelector(".folder-activity-bucket-chip")`);
+  await d.evaluate(
+    `document.querySelector('.folder-activity-chart-controls [data-chip-value="commits"]').click()`,
+  );
+  await reach("interact", `document.querySelectorAll(".pulse-commit-bar-slot").length > 0`);
 
   // Shell Refresh (`1`): preserves decoded avatar `<img>` identity!
   await d.evaluate(`(() => {

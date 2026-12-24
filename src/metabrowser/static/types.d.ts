@@ -4291,6 +4291,79 @@ declare global {
     total_count: number | null;
     limit: number;
   }
+  interface MetabrowserPulseCommitBar {
+    oid: string;
+    short_oid: string;
+    authored_at: number;
+    committed_at: number;
+    subject: string;
+    author_name: string;
+    contributor_id: string;
+    is_bot: boolean;
+    additions: number;
+    deletions: number;
+    files_changed: number;
+    is_merge: boolean;
+    parent_count: number;
+    merge_parent_oid: string | null;
+    pr_number: number | null;
+  }
+  interface MetabrowserGitPulseCommitsEnvelope {
+    is_repo: boolean;
+    generation?: string;
+    scope?: "default" | "all";
+    window?: "24h" | "7d" | "30d" | "90d" | "1y" | "all";
+    default_branch?: string | null;
+    served_ref?: string | null;
+    shallow?: boolean;
+    shallow_since?: string | null;
+    progress?: {
+      state: "indexing" | "ready" | "failed";
+      commits_scanned: number;
+      truncated: boolean;
+      covers_since: string | null;
+      reason: string | null;
+    };
+    available?: boolean;
+    reason?:
+      | "over_cap"
+      | "shallow"
+      | "indexing"
+      | "too_costly"
+      | "objects_unavailable"
+      | "git_failed"
+      | null;
+    total_commits?: number | null;
+    cap?: number;
+    commits?: ReadonlyArray<MetabrowserPulseCommitBar>;
+  }
+  interface MetabrowserCommitGroupPull {
+    number: number;
+    title: string;
+    state: "open" | "draft" | "merged" | "closed";
+    href: string;
+    merged_at: string | null;
+    head_oid: string | null;
+    merge_commit_oid: string | null;
+    base_ref: string;
+    head_ref: string;
+    stack_number: number | null;
+  }
+  interface MetabrowserCommitGroupStack {
+    number: number;
+    title: string;
+    href: string;
+    base_ref: string;
+    open: boolean;
+    pull_numbers: ReadonlyArray<number>;
+  }
+  interface MetabrowserCommitGroupsOverlay {
+    available: boolean;
+    stacks_available: boolean;
+    truncated: boolean;
+    pulls: ReadonlyArray<MetabrowserCommitGroupPull>;
+    stacks: ReadonlyArray<MetabrowserCommitGroupStack>;
+  }
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
     fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;

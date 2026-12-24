@@ -363,8 +363,255 @@ button.pulse-kpi:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .repo-pulse-spark-bar {
+  .repo-pulse-spark-bar,
+  .pulse-commit-bar-stack {
     transition: none;
+  }
+}
+
+/* ── Per-commit stacked add/del/merge bars & PR / PR-stack brackets (`mb-62nb`) ──
+   Shared between Overview (`pulse-commit-bars--compact`, matching `.repo-pulse-sparkline`'s
+   36px height and 1-line header for zero README CLS on async arrival) and Activity Band 1
+   (`.folder-activity-commit-bars`, 72px tall with hierarchical PR `#N` and `Stack #S`
+   brackets below the bars). Semantic colors bind strictly to host tokens: green additions
+   (`--status-success`), red deletions (`--status-error`), merged purple (`--chart-series-merge`,
+   hue 296 matching `--status-merged`), and neutral grey (`--chart-series-init`) for binary or
+   0-line commits so folder views never depend on the lazy GitHub plugin stylesheet. */
+.pulse-commit-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+/* Overview compact header locks strictly to one line (`1lh`) so switching from the bucketed
+   sparkline to stacked per-commit bars never wraps or shifts File Overview / README below. */
+.pulse-commit-header--compact {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+.pulse-commit-header--compact > .pulse-timeline-caption {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Compact inline legend inherits the surrounding body font size and steps back with `--muted`
+   (`docs/design-system.md`, "Type Scale"). */
+.pulse-commit-legend {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pulse-commit-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pulse-commit-swatch {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  flex: none;
+}
+
+.pulse-commit-swatch-add {
+  background: var(--status-success);
+}
+
+.pulse-commit-swatch-del {
+  background: var(--status-error);
+}
+
+.pulse-commit-swatch-merge {
+  background: var(--chart-series-merge);
+}
+
+/* Equal CSS Grid columns (`--commit-bars`) keep every bar aligned to the responsive X-axis
+   and to any PR / PR-stack bracket rails directly beneath it without JS layout reads. */
+.pulse-commit-bars {
+  display: grid;
+  grid-template-columns: repeat(var(--commit-bars, 1), minmax(0, 1fr));
+  column-gap: var(--commit-bar-gap, 2px);
+  align-items: end;
+  width: 100%;
+  height: 72px;
+  margin: 0;
+  padding: 4px 0 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.pulse-commit-bars--compact {
+  height: 36px;
+  padding: 2px 0 0;
+  cursor: pointer;
+}
+
+.pulse-commit-bars[data-commit-density="dense"],
+.pulse-commit-brackets[data-commit-density="dense"] {
+  --commit-bar-gap: 1px;
+}
+
+.pulse-commit-bar-slot {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  height: 100%;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pulse-commit-bar-slot:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* Vertical stacked commit bars encode magnitude in height, so hover lifts only the hovered
+   bar's color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
+.pulse-commit-bar-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  height: var(--bar-height, 0%);
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
+}
+
+.pulse-commit-bar-slot:hover > .pulse-commit-bar-stack,
+.pulse-commit-bar-slot:focus-visible > .pulse-commit-bar-stack {
+  filter: var(--viz-data-mark-hover-filter);
+}
+
+.pulse-commit-seg {
+  display: block;
+  width: 100%;
+  flex: none;
+}
+
+.pulse-commit-seg-add {
+  height: var(--seg-height, 100%);
+  background: var(--status-success);
+}
+
+.pulse-commit-seg-del {
+  height: var(--seg-height, 100%);
+  background: var(--status-error);
+}
+
+.pulse-commit-seg-merge {
+  height: 100%;
+  background: var(--chart-series-merge);
+}
+
+.pulse-commit-seg-empty {
+  height: 100%;
+  background: var(--chart-series-init);
+}
+
+/* Hierarchical `PR #N` and `Stack #S` grouping brackets share `--commit-bars` CSS Grid columns
+   with `.pulse-commit-bars` so contiguous commit runs sit directly under U-shaped hairlines
+   with zero overlap and zero ResizeObservers. */
+.pulse-commit-brackets {
+  display: grid;
+  grid-template-columns: repeat(var(--commit-bars, 1), minmax(0, 1fr));
+  column-gap: var(--commit-bar-gap, 2px);
+  align-items: stretch;
+  min-width: 0;
+  padding-block-start: 2px;
+  overflow-x: clip;
+}
+
+.pulse-commit-bracket {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 8px;
+  padding: 0 3px 1px;
+  border-left: 1px solid var(--viz-border);
+  border-right: 1px solid var(--viz-border);
+  border-bottom: 1px solid var(--viz-border);
+  border-radius: 0 0 var(--radius-chrome) var(--radius-chrome);
+  color: var(--muted);
+  text-decoration: none;
+  line-height: 1.25;
+  overflow: hidden;
+}
+
+/* Dense (`n = 46..200`) and micro single-commit brackets occupy 2.5–3.6 px grid columns:
+   drop horizontal padding and side borders so brackets never overflow narrow grid tracks
+   while `min-height: 8px` keeps every hoverable bottom hairline legible instead of
+   collapsing to 2 px. */
+.pulse-commit-bracket[data-bracket-tier="micro"],
+.pulse-commit-brackets[data-commit-density="dense"]
+  > .pulse-commit-bracket[data-bracket-compact="true"] {
+  padding-inline: 0;
+  border-left: 0;
+  border-right: 0;
+  border-radius: 0;
+}
+
+a.pulse-commit-bracket {
+  cursor: pointer;
+}
+
+a.pulse-commit-bracket:hover {
+  color: var(--link);
+  border-color: var(--link);
+  background: var(--hover-bg);
+}
+
+a.pulse-commit-bracket:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* Stack brackets step into the host merged-purple accent (`--chart-series-merge`, hue 296)
+   so nested PR-stack groups stay visually distinct from individual PR brackets above them. */
+.pulse-commit-bracket--stack {
+  border-color: color-mix(in srgb, var(--chart-series-merge) 50%, var(--viz-border));
+  color: var(--status-merged-text);
+}
+
+a.pulse-commit-bracket--stack:hover {
+  border-color: var(--chart-series-merge);
+  color: var(--status-merged-text);
+}
+
+.pulse-commit-bracket-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulse-commit-bracket[data-bracket-tier="micro"] > .pulse-commit-bracket-label {
+  display: none;
+}
+
+/* Narrow containers compact dense bracket text into pure hoverable hairlines so tight panes
+   never clip text or force horizontal overflow. */
+@container pulse-timeline (width < 28rem) {
+  .pulse-commit-bracket[data-bracket-compact="true"] > .pulse-commit-bracket-label {
+    display: none;
+  }
+
+  .pulse-commit-header--compact > .pulse-commit-legend {
+    display: none;
   }
 }
 

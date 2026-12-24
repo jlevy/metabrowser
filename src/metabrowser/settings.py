@@ -653,6 +653,30 @@ PULSE_PREFIX_COMMITS: Final[int] = 2_000
 # covers every bounded window on medium repositories while short-circuiting mega-repo windows.
 PULSE_CHURN_MAX_COMMITS: Final[int] = 10_000
 
+# Maximum commits in a requested window before ``GET /api/git/pulse/commits`` declines
+# per-commit ``git log --no-renames --numstat`` aggregation and returns
+# ``available=False, reason="over_cap"``.
+# Measured 2026-12-23 on Apple M1 Pro (Git 2.56.1, host load avg 22–34) comparing plain
+# ``git log --no-renames --numstat`` (merges emit ``is_merge=True`` without double-counting
+# merged branch lines) against ``--diff-merges=first-parent`` (2.4–4x slower on merge-heavy
+# real history and double-counting merged branch diffs):
+#   - Small synthetic repo (47 commits, incl. root, binary, merge): 26.8 ms median,
+#     13.6 KB JSON.
+#   - Large synthetic 55k-commit repo (~10% merges): n=200 -> 38.4 ms (57.8 KB JSON),
+#     n=300 -> 59.7 ms (86.7 KB), n=500 -> 49.4 ms (144.4 KB), unbounded 54,999 ->
+#     1,844.8 ms (15.9 MB JSON).
+#   - Medium real repo ``jlevy/metabrowser`` (7,300 HEAD commits, 66 merges in last 200):
+#     24h (19 commits) = 234.2 ms (6.5 KB JSON), 7d (65) = 499.0 ms (22.5 KB),
+#     n=50 = 290 ms / 318 ms CPU (17.3 KB), n=100 = 623 ms / 571 ms CPU (34.3 KB),
+#     n=200 = 970 ms / 918 ms CPU (67.1 KB; 2,334 ms / 1,720 ms CPU with
+#     ``--diff-merges=first-parent``), n=300 = 1,931 ms / 1,276 ms CPU (99.5 KB),
+#     n=500 = 3,947 ms / 2,207 ms CPU (164.7 KB), 30d (1,752) = 19,737 ms (583.4 KB),
+#     90d (5,971) = 12,175 ms (2.0 MB).
+# Capping at 200 stays sub-second even on heavy real repositories (~15x under
+# ``GIT_SUBPROCESS_TIMEOUT_S``), sub-40 ms on small and 50k synthetic fixtures, ~67 KB
+# serialized JSON, and >=4–6 px per bar in the timeline chart.
+PULSE_COMMIT_BARS_MAX_COMMITS: Final[int] = 200
+
 # Concurrent background pulse walks across the process. Mirrors
 # ``GIT_AGES_MAX_CONCURRENT_READS = 2``; measured 2026-12-20 on the realistic 50k fixture:
 # 1 walk = 761.1 ms (~33.2 MiB RSS), 2 concurrent = 851.0 ms combined (~66.3 MiB RSS),
@@ -779,6 +803,14 @@ REPO_ACTIVITY_PULLS_LIMIT: Final[int] = 2_000
 # ``/api/source/refs?kind=branch``). Matches the 20 active branches returned by
 # ``GET /api/git/pulse``.
 REPO_ACTIVITY_BRANCHES_MAX: Final[int] = 20
+
+# Bounds for offline PR and PR-stack commit-grouping metadata on
+# ``GET /api/plugin/github/activity`` (``commit_groups``). Sized just above
+# ``PULSE_COMMIT_BARS_MAX_COMMITS`` (200) so every bounded commit-bar window carries
+# complete PR and stack brackets (~5 KB typical 30d window, <= ~65 KB worst case at cap)
+# without bloating unbounded ``window=all`` envelopes on large pull-request catalogs.
+REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS: Final[int] = 250
+REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS: Final[int] = 100
 
 # ── GitHub Releases (builtin_plugins/github/releases.py) ─────
 
@@ -953,6 +985,7 @@ __all__ = [
     "PENDING_TALLY_DIAGNOSTIC_MAX_BODY_BYTES",
     "PENDING_TALLY_DIAGNOSTIC_SAMPLE_LIMIT",
     "PULSE_CHURN_MAX_COMMITS",
+    "PULSE_COMMIT_BARS_MAX_COMMITS",
     "PULSE_CONTRIBUTORS_DEFAULT_LIMIT",
     "PULSE_CONTRIBUTORS_MAX_LIMIT",
     "PULSE_MAX_COMMITS",
@@ -966,6 +999,8 @@ __all__ = [
     "RECENT_RECLUSTER_DEBOUNCE_MS",
     "RECENT_WINDOW_SECONDS",
     "REPO_ACTIVITY_BRANCHES_MAX",
+    "REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS",
+    "REPO_ACTIVITY_COMMIT_GROUPS_MAX_STACKS",
     "REPO_ACTIVITY_EVENTS_MAX_ITEMS",
     "REPO_ACTIVITY_MAX_ITEMS",
     "REPO_ACTIVITY_PULLS_LIMIT",

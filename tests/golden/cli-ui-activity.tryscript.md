@@ -568,6 +568,75 @@ $ node tests/dom/activity-session.js
           "afterDispose": 0
         }
       }
+    },
+    {
+      "step": "stacked per-commit bars on Activity: PR #N & Stack #S hierarchy brackets, mode toggle, local-only fallback, and shallow degradation",
+      "githubStackedDom": {
+        "timelineMode": "commits",
+        "hasModeSwitcher": true,
+        "caption": "5 commits · additions / deletions / merges · Last 30d",
+        "barCount": 5,
+        "addSegs": 3,
+        "delSegs": 3,
+        "mergeSegs": 1,
+        "emptySegs": 1,
+        "prBrackets": [
+          {
+            "tag": "A",
+            "href": "/pull/51",
+            "text": "#51",
+            "gridColumn": "1 / 3"
+          },
+          {
+            "tag": "A",
+            "href": "/pull/52",
+            "text": "#52",
+            "gridColumn": "3 / 4"
+          },
+          {
+            "tag": "A",
+            "href": "/pull/77",
+            "text": "#77",
+            "gridColumn": "5 / 6"
+          }
+        ],
+        "stackBrackets": [
+          {
+            "tag": "A",
+            "href": "/stack/7",
+            "text": "Stack #7",
+            "gridColumn": "1 / 4"
+          }
+        ],
+        "openedRoutes": [
+          "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "/pull/51",
+          "/stack/7"
+        ]
+      },
+      "afterSwitchToPeriod": {
+        "timelineMode": "bucketed",
+        "bucketSlots": 3,
+        "stackedBars": 0
+      },
+      "afterSwitchBackToCommits": {
+        "timelineMode": "commits",
+        "stackedBars": 5
+      },
+      "localFallbackDom": {
+        "githubCalls": 0,
+        "barCount": 1,
+        "prBracketTag": "SPAN",
+        "prBracketHref": null,
+        "prBracketText": "#77"
+      },
+      "shallowDegraded": {
+        "commitBarCalls": 0,
+        "hasModeSwitcher": false,
+        "bucketSlots": 3,
+        "stackedBars": 0,
+        "noticeCount": 0
+      }
     }
   ]
 }

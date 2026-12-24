@@ -666,6 +666,240 @@ $ node tests/dom/repo-pulse-session.js
       ],
       "fallbackRecentActor": "Alice Octocat",
       "fallbackRecentAvatar": "https://avatars.githubusercontent.com/u/1?s=40"
+    },
+    {
+      "step": "stacked per-commit bars: assignCommitGroups, PR/stack hierarchy, scaling, and Overview compact chart + graceful fallback",
+      "eligibility": {
+        "readyBounded": true,
+        "atCap200": true,
+        "overCap201": false,
+        "zeroCommits": false,
+        "shallow": false,
+        "truncated": false,
+        "indexing": false
+      },
+      "assignedSummary": {
+        "caption": "8 commits · additions / deletions / merges · Last 30d",
+        "stats": {
+          "totalCommits": 8,
+          "mergeCount": 1,
+          "totalAdditions": 5043,
+          "totalDeletions": 1023
+        },
+        "bars": [
+          {
+            "shortOid": "1111111",
+            "barKind": "diff",
+            "totalHeightPct": 33,
+            "addPctOfBar": 67,
+            "delPctOfBar": 33,
+            "authorName": "Alice Octocat",
+            "authorLogin": "OctoAlice",
+            "prNumber": 11,
+            "prFromCatalog": true,
+            "stackNumber": 3
+          },
+          {
+            "shortOid": "2222222",
+            "barKind": "diff",
+            "totalHeightPct": 100,
+            "addPctOfBar": 80,
+            "delPctOfBar": 20,
+            "authorName": "Alice Octocat",
+            "authorLogin": "OctoAlice",
+            "prNumber": 11,
+            "prFromCatalog": true,
+            "stackNumber": 3
+          },
+          {
+            "shortOid": "8888888",
+            "barKind": "merge",
+            "totalHeightPct": 40,
+            "addPctOfBar": 0,
+            "delPctOfBar": 0,
+            "authorName": "Bob Local",
+            "authorLogin": null,
+            "prNumber": 12,
+            "prFromCatalog": true,
+            "stackNumber": 3
+          },
+          {
+            "shortOid": "3333333",
+            "barKind": "diff",
+            "totalHeightPct": 38,
+            "addPctOfBar": 100,
+            "delPctOfBar": 0,
+            "authorName": "Bob Local",
+            "authorLogin": null,
+            "prNumber": 13,
+            "prFromCatalog": true,
+            "stackNumber": null
+          },
+          {
+            "shortOid": "4444444",
+            "barKind": "diff",
+            "totalHeightPct": 33,
+            "addPctOfBar": 0,
+            "delPctOfBar": 100,
+            "authorName": "Bob Local",
+            "authorLogin": null,
+            "prNumber": null,
+            "prFromCatalog": false,
+            "stackNumber": null
+          },
+          {
+            "shortOid": "5555555",
+            "barKind": "diff",
+            "totalHeightPct": 81,
+            "addPctOfBar": 92,
+            "delPctOfBar": 8,
+            "authorName": "Alice Octocat",
+            "authorLogin": "OctoAlice",
+            "prNumber": null,
+            "prFromCatalog": false,
+            "stackNumber": null
+          },
+          {
+            "shortOid": "6666666",
+            "barKind": "empty",
+            "totalHeightPct": 12,
+            "addPctOfBar": 0,
+            "delPctOfBar": 0,
+            "authorName": "Alice Octocat",
+            "authorLogin": "OctoAlice",
+            "prNumber": null,
+            "prFromCatalog": false,
+            "stackNumber": null
+          },
+          {
+            "shortOid": "9999999",
+            "barKind": "diff",
+            "totalHeightPct": 28,
+            "addPctOfBar": 80,
+            "delPctOfBar": 20,
+            "authorName": "Bob Local",
+            "authorLogin": null,
+            "prNumber": 99,
+            "prFromCatalog": false,
+            "stackNumber": null
+          }
+        ],
+        "prBrackets": [
+          {
+            "number": 11,
+            "label": "#11",
+            "startIndex": 0,
+            "endIndex": 1,
+            "fromCatalog": true,
+            "linkable": true,
+            "stackNumber": 3
+          },
+          {
+            "number": 12,
+            "label": "#12",
+            "startIndex": 2,
+            "endIndex": 2,
+            "fromCatalog": true,
+            "linkable": true,
+            "stackNumber": 3
+          },
+          {
+            "number": 13,
+            "label": "#13",
+            "startIndex": 3,
+            "endIndex": 3,
+            "fromCatalog": true,
+            "linkable": true,
+            "stackNumber": null
+          },
+          {
+            "number": 99,
+            "label": "#99",
+            "startIndex": 7,
+            "endIndex": 7,
+            "fromCatalog": false,
+            "linkable": true,
+            "stackNumber": null
+          }
+        ],
+        "stackBrackets": [
+          {
+            "number": 3,
+            "label": "Stack #3",
+            "startIndex": 0,
+            "endIndex": 2,
+            "linkable": true,
+            "pullNumbers": [
+              11,
+              12
+            ]
+          }
+        ],
+        "tickCounts": {
+          "narrow": 3,
+          "medium": 4,
+          "wide": 4
+        }
+      },
+      "degraded": {
+        "overCap": {
+          "available": false,
+          "mode": "bucketed",
+          "reason": "over_cap"
+        },
+        "shallow": {
+          "available": false,
+          "mode": "bucketed",
+          "reason": "shallow"
+        },
+        "indexing": {
+          "available": false,
+          "mode": "bucketed",
+          "reason": "indexing"
+        },
+        "empty": {
+          "available": false,
+          "mode": "bucketed",
+          "reason": null
+        }
+      },
+      "overviewCompactDom": {
+        "polledToReady": true,
+        "barCount": 8,
+        "addSegCount": 5,
+        "delSegCount": 5,
+        "mergeSegCount": 1,
+        "emptySegCount": 1,
+        "bracketCount": 0,
+        "caption": "8 commits · additions / deletions / merges · All time",
+        "navCalls": [
+          {
+            "route": "/commit/1111111111111111111111111111111111111111"
+          },
+          {
+            "target": {
+              "path": ""
+            },
+            "opts": {
+              "viewId": "activity"
+            }
+          }
+        ]
+      },
+      "busyOverviewFallback": {
+        "commitBarCalls": 0,
+        "bucketedBarCount": 2,
+        "stackedBarCount": 0,
+        "caption": "Commits per week · All time"
+      },
+      "dense200AndLinkable": {
+        "prBracketCount": 200,
+        "prTrackDensity": "dense",
+        "allMicroTier": true,
+        "microLabelCount": 0,
+        "nonLinkableStackLinkable": false,
+        "nonLinkableStackTag": "SPAN"
+      }
     }
   ]
 }
