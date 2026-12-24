@@ -302,7 +302,7 @@
         return null;
       }
       const host = document.createElement("div");
-      host.className = `content-body ${kind}-host`;
+      host.className = page ? `content-body ${kind}-host` : `${kind}-host`;
       const retained = page && shell.beginNavigation(claim);
       const cleanupStage = retained ? shell.stageNode(host, claim) : null;
       if (!retained) {

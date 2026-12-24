@@ -4635,6 +4635,7 @@ declare global {
     readonly element: HTMLElement;
     focusRow(): boolean;
     setCurrent(ref: MetabrowserObjectRef | null): void;
+    setDensity?(density: "default" | "compact"): void;
     sync(): void;
     state(): Readonly<{
       focused: string | null;

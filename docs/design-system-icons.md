@@ -307,6 +307,9 @@ in `/`, so neither draws a folder icon.
 | `circleDot`, Lucide `circle-dot` | Plugin | An open issue | `builtin_plugins/github/issue-state.js` | `--github-issue-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleCheck`, Lucide `circle-check` | Plugin | An issue closed as completed | `builtin_plugins/github/issue-state.js` | `--github-issue-completed` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleSlash`, Lucide `circle-slash` | Plugin | An issue closed as not planned | `builtin_plugins/github/issue-state.js` | `--github-issue-not-planned` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `milestone`, Lucide `milestone` | Plugin | Milestone cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `listTodo`, Lucide `list-todo` | Plugin | Sub-issue progress cue on an issue list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `checkCheck`, Lucide `check-check` | Plugin | GitHub reports no pending merge requirements. A draft still has to leave draft mode. | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `gitMergeConflict`, Lucide `git-merge-conflict` | Plugin | A pull request has merge conflicts with its base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `merge`, Lucide `merge` | Plugin | A pull request merges with its base with no conflicts: its Merge status row | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -487,6 +490,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |
 | `REMOVE_GLYPH`, Lucide `x` | Plugin | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
+| `LIST_CLEAR_GLYPH`, Lucide `x` | Plugin | Clears a GitHub issues or pull requests list’s search query, at the end of its input | `builtin_plugins/github/github-list-chrome.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
 
 <!-- END GENERATED ICON TABLE: ui-chrome-and-actions -->

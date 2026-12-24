@@ -12,6 +12,8 @@
 // exports to do it (`metabrowser.plugins.load`, static/source-ref-selector.js).
 
 import { issueStateIcon } from "./issue-state.js";
+import { mountIssuesPage, registerIssueObjects } from "./issues-page.js";
+import { mountIssuesPanel } from "./issues-panel.js";
 import { mountPullPage } from "./pull-page.js";
 import { pullStateIcon } from "./pull-state.js";
 import { mountPullsPage, registerPullRequestObjects } from "./pulls-page.js";
@@ -26,6 +28,7 @@ if (!mb) {
 }
 
 registerPullRequestObjects(mb);
+registerIssueObjects(mb);
 
 mb.registerView("pull-request", "pull-request", {
   render: (container, ctx) => mountPullPage(container, ctx, mb),
@@ -43,48 +46,8 @@ mb.registerView("pull-request-list", "pull-request-list", {
 });
 
 mb.registerView("issue-list", "issue-list", {
-  render(container, ctx) {
-    const controller = new AbortController();
-    const issuesNav = ctx.issuesNav;
-    const notice = document.createElement("p");
-    notice.className = "github-pulls-empty";
-    container.replaceChildren(notice);
-    void fetch(
-      `/api/plugin/github/issues?state=${encodeURIComponent(issuesNav?.filter ?? "open")}&limit=100`,
-      {
-        signal: controller.signal,
-      },
-    )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => {
-        if (controller.signal.aborted || !body || typeof body !== "object") {
-          return;
-        }
-        if (body.has_issues_enabled === false) {
-          issuesNav?.onIssuesDisabled?.();
-          notice.textContent = "Issues are disabled for this repository.";
-          return;
-        }
-        notice.textContent =
-          body.reason === "not_github"
-            ? "This server serves no GitHub repository."
-            : Array.isArray(body.rows) && body.rows.length > 0
-              ? `${body.rows.length} issues.`
-              : "No issues yet.";
-      })
-      .catch((error) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        console.error("metabrowser github plugin: could not read issues", error);
-        notice.textContent = "Could not load the issues.";
-      });
-    return {
-      setShown() {},
-      setCurrent() {},
-      dispose() {
-        controller.abort();
-      },
-    };
-  },
+  render: (container, ctx) =>
+    ctx.issuesNav === undefined
+      ? mountIssuesPage(container, ctx, mb)
+      : mountIssuesPanel(container, { issuesNav: ctx.issuesNav }, mb),
 });
