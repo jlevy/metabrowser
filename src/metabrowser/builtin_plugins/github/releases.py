@@ -145,6 +145,7 @@ from metabrowser.settings import (
     REPO_RELEASES_PAGE_SIZE,
     REPO_RELEASES_TTL_S,
 )
+from metabrowser.storage_lease import cache_use_epoch
 
 RELEASES_ROUTE: Final = "/api/plugin/github/releases"
 REPO_RELEASES_BLOB_KIND: Final = "repo_releases"
@@ -339,17 +340,46 @@ class CachedReleasesAnswer:
 
 _RELEASES_MEMO: OrderedDict[tuple[object, ...], _ReleasesMemoEntry] = OrderedDict()
 
+_RELEASES_PROBE_CACHE_MAX_ENTRIES: Final[int] = 32
+_RELEASES_PROBE_CACHE_LOCK: Final = threading.Lock()
+_ABSENT_CATALOG: Final = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _ReleasesDbProbeSummary:
+    static_part: dict[str, Any]
+    rel_rows: tuple[RepoReleasesRecord, ...]
+    latest_row: RepoReleasesRecord | None
+    catalog_stamp: PullRefreshStamp | None
+    blob_rows: tuple[tuple[object, ...], ...]
+
+
+_RELEASES_PROBE_CACHE: OrderedDict[tuple[object, ...], _ReleasesDbProbeSummary] = OrderedDict()
+
 
 def _clear_releases_memo(home: str | None = None, slug: str | None = None) -> None:
     with _RELEASES_MEMO_LOCK:
         if home is None:
             _RELEASES_MEMO.clear()
-            return
-        stale = [
-            key for key in _RELEASES_MEMO if key[0] == home and (slug is None or key[1] == slug)
-        ]
-        for key in stale:
-            _RELEASES_MEMO.pop(key, None)
+        else:
+            stale = [
+                key for key in _RELEASES_MEMO if key[0] == home and (slug is None or key[1] == slug)
+            ]
+            for key in stale:
+                _RELEASES_MEMO.pop(key, None)
+    with _RELEASES_PROBE_CACHE_LOCK:
+        if home is None:
+            _RELEASES_PROBE_CACHE.clear()
+        else:
+            prefix = str(Path(home) / source_pulls_catalog(slug)) if slug is not None else home
+            stale_probes = [
+                key
+                for key in _RELEASES_PROBE_CACHE
+                if isinstance(key[0], str)
+                and (key[0] == prefix if slug is not None else key[0].startswith(prefix))
+            ]
+            for key in stale_probes:
+                _RELEASES_PROBE_CACHE.pop(key, None)
 
 
 def _clear_caches_for_source(home: str, slug: str) -> None:
@@ -2104,13 +2134,26 @@ def _stamp_signature(stamp: PullRefreshStamp | None) -> tuple[object, ...] | Non
     return (stamp.outcome, stamp.at, stamp.reader, stamp.reset_at, stamp.message)
 
 
-def _read_releases_cache_token(repository: ListedRepository) -> str | None:
+def _freshness_at(stamp: PullRefreshStamp | None, freshness_s: float, *, now: datetime) -> float:
+    """Seconds remaining at *now* before *stamp* ages past *freshness_s*."""
+    if stamp is None:
+        return 0.0
+    age = (now - pull_list.parse_stamp(stamp.at)).total_seconds()
+    return max(0.0, min(freshness_s, freshness_s - age))
+
+
+def _read_releases_cache_token(
+    repository: ListedRepository, *, now: datetime | None = None
+) -> str | None:
     """Lightweight read-only token for ``GET /api/plugin/github/releases`` memoization."""
     db_path = repository.home / source_pulls_catalog(repository.slug)
     wal_path = Path(f"{db_path}-wal")
+    shm_path = Path(f"{db_path}-shm")
     db_stat = _stat_pair(db_path)
     wal_stat = _stat_pair(wal_path)
-    now_dt = pull_list.utc_now()
+    shm_stat = _stat_pair(shm_path)
+    cache_epoch = cache_use_epoch(repository.home)
+    now_dt = now if now is not None else pull_list.utc_now()
     unwritten = _UNWRITTEN.last_refresh(repository.home, repository.source, None)
     meta_unwritten = repo_metadata._UNWRITTEN.last_refresh(  # pyright: ignore[reportPrivateUsage]
         repository.home, repository.source, None
@@ -2119,38 +2162,38 @@ def _read_releases_cache_token(repository: ListedRepository) -> str | None:
 
     def probe(
         db: sqlite3.Connection, version: int, _checkpoint: CatalogState | None
-    ) -> dict[str, Any]:
+    ) -> _ReleasesDbProbeSummary:
+        data_version = int(db.execute("PRAGMA data_version").fetchone()[0])
+        probe_key: tuple[object, ...] = (
+            str(db_path),
+            cache_epoch,
+            id(db),
+            data_version,
+            db_stat,
+            wal_stat,
+            shm_stat,
+            version,
+            repository.source,
+        )
+        with _RELEASES_PROBE_CACHE_LOCK:
+            cached_summary = _RELEASES_PROBE_CACHE.get(probe_key)
+            if cached_summary is not None:
+                _RELEASES_PROBE_CACHE.move_to_end(probe_key)
+                return cached_summary
+
         rel_rows = _select_all_rows(db, source=repository.source) if version >= 5 else []
         catalog_stamp = _read_list_refresh_in_tx(db) if version >= 5 else None
-        active_hold = _active_durable_hold(rel_rows, now=now_dt)
         latest_row = max(rel_rows, key=_row_order_key) if rel_rows else None
-        durable_stamp = (
-            active_hold
-            if active_hold is not None
-            else (latest_row.last_refresh if latest_row is not None else None)
-        )
-        effective_stamp = _UNWRITTEN.last_refresh(repository.home, repository.source, durable_stamp)
-        is_fresh = remaining_freshness(effective_stamp) > 0
-        hold = _active_rate_hold(
-            rel_rows,
-            home=repository.home,
-            source=repository.source,
-            now=now_dt,
-            catalog_stamp=catalog_stamp,
-        )
-        blob_rows: list[list[object]] = []
+        blob_rows: tuple[tuple[object, ...], ...] = ()
         if version >= 5:
-            for entity_key, rev, sha, size, obs_at in db.execute(
-                "SELECT entity_key, revision, blob_sha256, byte_size, observed_at FROM blob_meta "
-                "WHERE kind = ? ORDER BY entity_key",
-                (REPO_RELEASES_BLOB_KIND,),
-            ).fetchall():
-                blob_stat = (
-                    _stat_pair(repository.home / blob_relative_path(blobs_dir, sha))
-                    if isinstance(sha, str) and len(sha) == 64
-                    else None
-                )
-                blob_rows.append([entity_key, rev, sha, size, obs_at, blob_stat])
+            blob_rows = tuple(
+                tuple(row)
+                for row in db.execute(
+                    "SELECT entity_key, revision, blob_sha256, byte_size, observed_at "
+                    "FROM blob_meta WHERE kind = ? ORDER BY entity_key",
+                    (REPO_RELEASES_BLOB_KIND,),
+                ).fetchall()
+            )
         meta_rows: list[list[object]] = []
         if version >= 7:
             meta_rows = [
@@ -2161,46 +2204,94 @@ def _read_releases_cache_token(repository: ListedRepository) -> str | None:
                     (repository.source,),
                 ).fetchall()
             ]
-        return {
-            "v": version,
-            "rows": [
-                [
-                    r.reader,
-                    r.revision,
-                    r.observed_at,
-                    r.seq,
-                    r.rowid,
-                    _stamp_signature(r.last_refresh),
-                ]
-                for r in sorted(rel_rows, key=lambda r: r.reader)
-            ],
-            "blobs": blob_rows,
-            "meta": meta_rows,
+        summary = _ReleasesDbProbeSummary(
+            static_part={
+                "v": version,
+                "rows": [
+                    [
+                        r.reader,
+                        r.revision,
+                        r.observed_at,
+                        r.seq,
+                        r.rowid,
+                        _stamp_signature(r.last_refresh),
+                    ]
+                    for r in sorted(rel_rows, key=lambda r: r.reader)
+                ],
+                "meta": meta_rows,
+            },
+            rel_rows=tuple(rel_rows),
+            latest_row=latest_row,
+            catalog_stamp=catalog_stamp,
+            blob_rows=blob_rows,
+        )
+        with _RELEASES_PROBE_CACHE_LOCK:
+            _RELEASES_PROBE_CACHE[probe_key] = summary
+            _RELEASES_PROBE_CACHE.move_to_end(probe_key)
+            while len(_RELEASES_PROBE_CACHE) > _RELEASES_PROBE_CACHE_MAX_ENTRIES:
+                _RELEASES_PROBE_CACHE.popitem(last=False)
+        return summary
+
+    try:
+        summary_or_absent: object = catalog_read_snapshot(
+            repository.home,
+            repository.slug,
+            probe,
+            default=_ABSENT_CATALOG,
+            strict=True,
+            read_opcodes=_RELEASES_TOKEN_OPCODES,
+        )
+    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        return None
+
+    if summary_or_absent is _ABSENT_CATALOG:
+        unwritten_hold = (
+            unwritten
+            if unwritten is not None and pull_list.rate_limit_holds(unwritten, now=now_dt)
+            else None
+        )
+        db_part: dict[str, Any] = {
+            "absent": True,
+            "fresh": _freshness_at(unwritten, REPO_RELEASES_FRESH_FOR_S, now=now_dt) > 0,
+            "hold": _stamp_signature(unwritten_hold),
+        }
+    else:
+        assert isinstance(summary_or_absent, _ReleasesDbProbeSummary)
+        summary = summary_or_absent
+        active_hold = _active_durable_hold(summary.rel_rows, now=now_dt)
+        durable_stamp = (
+            active_hold
+            if active_hold is not None
+            else (summary.latest_row.last_refresh if summary.latest_row is not None else None)
+        )
+        effective_stamp = _UNWRITTEN.last_refresh(repository.home, repository.source, durable_stamp)
+        is_fresh = _freshness_at(effective_stamp, REPO_RELEASES_FRESH_FOR_S, now=now_dt) > 0
+        hold = _active_rate_hold(
+            summary.rel_rows,
+            home=repository.home,
+            source=repository.source,
+            now=now_dt,
+            catalog_stamp=summary.catalog_stamp,
+        )
+        blob_entries: list[list[object]] = []
+        for entity_key, rev, sha, size, obs_at in summary.blob_rows:
+            blob_stat = (
+                _stat_pair(repository.home / blob_relative_path(blobs_dir, sha))
+                if isinstance(sha, str) and len(sha) == 64
+                else None
+            )
+            blob_entries.append([entity_key, rev, sha, size, obs_at, blob_stat])
+        db_part = {
+            **summary.static_part,
+            "blobs": blob_entries,
             "fresh": is_fresh,
             "hold": _stamp_signature(hold),
         }
 
-    try:
-        db_part: object = catalog_read_snapshot(
-            repository.home,
-            repository.slug,
-            probe,
-            default=None,
-            strict=True,
-            read_opcodes=_RELEASES_TOKEN_OPCODES,
-        )
-    except FileNotFoundError:
-        db_part = {
-            "absent": True,
-            "fresh": remaining_freshness(unwritten) > 0,
-            "hold": unwritten is not None and pull_list.rate_limit_holds(unwritten, now=now_dt),
-        }
-    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
-        return None
-
     full = {
         "db_stat": db_stat,
         "wal_stat": wal_stat,
+        "shm_stat": shm_stat,
         "db": db_part,
         "unwritten": _stamp_signature(unwritten),
         "meta_unwritten": _stamp_signature(meta_unwritten),
@@ -2229,7 +2320,8 @@ def cached_releases_response(
             envelope=env,
         )
 
-    token = _read_releases_cache_token(repository)
+    now_dt = pull_list.utc_now()
+    token = _read_releases_cache_token(repository, now=now_dt)
     memo_key: tuple[object, ...] | None = None
     if token is not None:
         memo_key = (
@@ -2244,15 +2336,16 @@ def cached_releases_response(
         with _RELEASES_MEMO_LOCK:
             entry = _RELEASES_MEMO.get(memo_key)
             if entry is not None:
-                _RELEASES_MEMO.move_to_end(memo_key)
-                fresh_s = remaining_freshness(entry.stamp)
-                return CachedReleasesAnswer(
-                    etag=entry.etag,
-                    fresh_s=fresh_s,
-                    cached_fresh_s=entry.cached_fresh_s,
-                    cached_body=entry.cached_body,
-                    envelope=entry.envelope,
-                )
+                fresh_s = _freshness_at(entry.stamp, REPO_RELEASES_FRESH_FOR_S, now=now_dt)
+                if not (entry.envelope["state"] == "current" and fresh_s <= 0.0):
+                    _RELEASES_MEMO.move_to_end(memo_key)
+                    return CachedReleasesAnswer(
+                        etag=entry.etag,
+                        fresh_s=fresh_s,
+                        cached_fresh_s=entry.cached_fresh_s,
+                        cached_body=entry.cached_body,
+                        envelope=entry.envelope,
+                    )
 
     snapshot = read_releases_snapshot(repository)
     env = build_releases_envelope(view, snapshot, query=effective_query)

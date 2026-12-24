@@ -507,8 +507,15 @@ async def api_updates(request: Request) -> Response:
         sync=sync,
         ref_state=state,
     )
+    probed_extra_sources = (
+        tuple(source for source in extra_sources if source.id in requested_sources)
+        if requested_sources is not None
+        else extra_sources
+    )
     extra_tokens: tuple[tuple[str, str], ...] | None = (
-        await _collect_extra_tokens(extra_sources, token_query) if state is not None else None
+        await _collect_extra_tokens(probed_extra_sources, token_query)
+        if state is not None
+        else None
     )
     memo_key: tuple[str, ...] | None = None
     if state is not None and extra_tokens is not None:
@@ -578,8 +585,8 @@ async def api_updates(request: Request) -> Response:
         and all(src.state != "failed" for src in outcome.response.sources)
         and await ref_state(location) == state
     )
-    if memoizable and extra_sources:
-        after_tokens = await _collect_extra_tokens(extra_sources, token_query)
+    if memoizable and probed_extra_sources:
+        after_tokens = await _collect_extra_tokens(probed_extra_sources, token_query)
         memoizable = after_tokens == extra_tokens
     if memoizable:
         return keep_answer(request, memo_key, payload)

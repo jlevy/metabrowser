@@ -1605,3 +1605,54 @@ def test_releases_single_account_check_speculative_budget_and_route_memo(
         assert r_stale.json()["state"] == "stale"
         assert r_stale.headers["etag"] != etag1
         assert snap_calls == 2
+
+
+@needs_git
+def test_releases_absent_catalog_unwritten_rate_hold_expiry_and_freshness_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    """A3 + A7: Unwritten rate-limit holds on an absent catalog invalidate immediately on expiry."""
+    checkout = tmp_path / "checkout"
+    _init_git_repo_with_plain_tags(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _install_gh(tmp_path, monkeypatch, releases_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # Warm repository resolution while catalog.sqlite3 does NOT exist yet.
+        assert client.get(RELEASES_ROUTE).status_code == 200
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+        from metabrowser.cache.paths import source_pulls_catalog
+
+        repo = served_repository(app)
+        assert repo is not None
+        assert not (repo.home / source_pulls_catalog(repo.slug)).exists()
+
+        reset_at = utc_stamp(FETCHED_AT + timedelta(seconds=120))
+        releases._UNWRITTEN.remember(
+            repo,
+            PullRefreshStamp(
+                outcome="rate_limited",
+                at=utc_stamp(FETCHED_AT),
+                reader=f"gh:{READER}",
+                reset_at=reset_at,
+                message="rate limited",
+            ),
+        )
+
+        r_held = client.get(RELEASES_ROUTE)
+        assert r_held.status_code == 200
+        assert r_held.json()["rate_limit_reset_at"] == reset_at
+        etag_held = r_held.headers["etag"]
+
+        # While still held, conditional GET returns 304.
+        assert client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held}).status_code == 304
+
+        # Once clock passes reset_at, conditional GET MUST return 200 with cleared reset_at!
+        fixed_clock[0] = FETCHED_AT + timedelta(seconds=180)
+        r_expired = client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held})
+        assert r_expired.status_code == 200
+        assert r_expired.json()["rate_limit_reset_at"] is None
+        assert r_expired.headers["etag"] != etag_held

@@ -6344,11 +6344,18 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, CacheUseScope]]:
             yield {"cache_use": cache_use}
         finally:
             try:
-                for task in (history_preparation, pulse_preparation):
-                    if task is not None:
-                        task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
-                            await task
+                prep_tasks = [
+                    task for task in (history_preparation, pulse_preparation) if task is not None
+                ]
+                for task in prep_tasks:
+                    task.cancel()
+                if prep_tasks:
+                    results = await asyncio.gather(*prep_tasks, return_exceptions=True)
+                    for result in results:
+                        if isinstance(result, BaseException) and not isinstance(
+                            result, asyncio.CancelledError
+                        ):
+                            raise result
             finally:
                 # The Markdown child belongs to this loop; a later one starts its own.
                 await shared_worker().aclose()

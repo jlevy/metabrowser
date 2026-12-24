@@ -350,3 +350,99 @@ def test_gh_account_ttl_reuse_invalidation_and_hosts_file_change(
         assert take_user_calls() == 1
 
     asyncio.run(scenario())
+
+
+def test_gh_account_new_caller_during_last_waiter_cancellation_starts_fresh_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A1: Evicting a dying flight before cancelling prevents spurious CancelledError."""
+
+    async def scenario() -> None:
+        gh.forget_account()
+        first_entered = asyncio.Event()
+        first_cancelling = asyncio.Event()
+        release_teardown = asyncio.Event()
+        calls = 0
+
+        async def staged_api(
+            path: str, *, etag: str | None = None, **_kwargs: Any
+        ) -> gh.GhResponse:
+            nonlocal calls
+            assert path == gh.ACCOUNT_PATH
+            calls += 1
+            call_num = calls
+            if call_num == 1:
+                first_entered.set()
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    first_cancelling.set()
+                    await release_teardown.wait()
+                    raise
+                raise AssertionError("unreachable")
+            return gh.GhResponse(
+                status=200,
+                headers={"etag": 'W/"acct-fresh"'},
+                body=b'{"login": "octocat"}',
+            )
+
+        monkeypatch.setattr(gh, "gh_api", staged_api)
+
+        w1 = asyncio.create_task(gh.gh_account())
+        await asyncio.wait_for(first_entered.wait(), timeout=5)
+        w1.cancel()
+        await asyncio.wait_for(first_cancelling.wait(), timeout=5)
+
+        # While w1 is suspended awaiting subprocess teardown of flight 1, a new caller
+        # arrives with the exact same flight_key and must start flight 2 and succeed.
+        w2 = asyncio.create_task(gh.gh_account())
+        assert await asyncio.wait_for(w2, timeout=5) == "octocat"
+        assert calls == 2
+
+        release_teardown.set()
+        with pytest.raises(asyncio.CancelledError):
+            await w1
+
+    asyncio.run(scenario())
+
+
+def test_gh_account_token_env_swap_invalidates_cache_without_storing_raw_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A2: Swapping GH_TOKEN from Token A to Token B invalidates TTL reuse without storing raw tokens."""
+
+    async def scenario() -> None:
+        gh.forget_account()
+        calls: list[str | None] = []
+
+        async def fake_api(path: str, *, etag: str | None = None, **_kwargs: Any) -> gh.GhResponse:
+            assert path == gh.ACCOUNT_PATH
+            tok = os.environ.get("GH_TOKEN")
+            calls.append(tok)
+            login = "alice" if tok == "ghp_secret_token_alpha" else "bob"
+            return gh.GhResponse(
+                status=200,
+                headers={"etag": f'W/"{login}"'},
+                body=f'{{"login": "{login}"}}'.encode(),
+            )
+
+        monkeypatch.setattr(gh, "gh_api", fake_api)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        monkeypatch.setenv("GH_TOKEN", "ghp_secret_token_alpha")
+
+        with gh.reuse_verified_account():
+            assert await gh.gh_account() == "alice"
+            assert await gh.gh_account() == "alice"
+            assert calls == ["ghp_secret_token_alpha"]
+
+            # Cache keys must never retain raw token bytes or strings.
+            key_repr = repr(list(gh._VERIFIED_ACCOUNTS.keys()))
+            assert "ghp_secret_token_alpha" not in key_repr
+
+            # Swap directly from Token A to Token B without unsetting GH_TOKEN.
+            monkeypatch.setenv("GH_TOKEN", "ghp_secret_token_beta")
+            assert await gh.gh_account() == "bob"
+            assert calls == ["ghp_secret_token_alpha", "ghp_secret_token_beta"]
+            assert "ghp_secret_token_beta" not in repr(list(gh._VERIFIED_ACCOUNTS.keys()))
+
+    asyncio.run(scenario())

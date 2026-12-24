@@ -2602,3 +2602,89 @@ def test_prepare_initial_pulse_warms_root_checkout_and_skips_plain_folders_and_s
                 assert spawned == []
                 assert len(GIT_ANSWERS) == 0
                 assert target_client.portal.call(pulse_module.current_pulse_service)._ready == {}
+
+
+def test_delta_walk_cancellation_at_commits_all_cancels_and_reaps_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A6: Cancelling _compute_default_index while awaiting delta_commits_all_task cancels it."""
+    import contextlib
+
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+    _commit(repo, "b.txt", "2\n", "c2", when="2024-12-15T10:00:00Z")
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        service = PulseIndexService()
+        try:
+            ctx1, _ = await git_repo.repo_info(location)
+            assert ctx1 is not None
+            state1 = await ref_state_module.ref_state(location)
+            await service.get_pulse(
+                location=location,
+                context=ctx1,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state1,
+                served_ref="main",
+            )
+
+            # Advance HEAD by one fast-forward commit so the next build enters the delta walk.
+            _commit(repo, "c.txt", "3\n", "c3", when="2024-12-16T10:00:00Z")
+            state2 = await ref_state_module.ref_state(location)
+            ctx2, _ = await git_repo.repo_info_for_refs(location, state2)
+            assert ctx2 is not None
+            assert ctx2.head["revision"] != ctx1.head["revision"]
+
+            walk_finished = asyncio.Event()
+            count_started = asyncio.Event()
+            count_cancelled = False
+            real_walk = pulse_module._stream_log_walk
+
+            async def tracking_walk(*args: Any, **kwargs: Any) -> Any:
+                res = await real_walk(*args, **kwargs)
+                walk_finished.set()
+                return res
+
+            async def hanging_commits_all(*_args: Any, **_kwargs: Any) -> Any:
+                nonlocal count_cancelled
+                count_started.set()
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    count_cancelled = True
+                    raise
+                raise AssertionError("unreachable")
+
+            monkeypatch.setattr(pulse_module, "_stream_log_walk", tracking_walk)
+            monkeypatch.setattr(service, "_resolve_commits_all_concurrent", hanging_commits_all)
+
+            build_task = asyncio.create_task(
+                service.get_pulse(
+                    location=location,
+                    context=ctx2,
+                    scope=PulseScope.default,
+                    window=PulseWindow.all,
+                    include_churn=False,
+                    sync=True,
+                    now=1735689600,
+                    state=state2,
+                    served_ref="main",
+                )
+            )
+            await asyncio.wait_for(walk_finished.wait(), timeout=5.0)
+            await asyncio.wait_for(count_started.wait(), timeout=5.0)
+            # Yield once so the delta walk reaches `await delta_commits_all_task`.
+            await asyncio.sleep(0)
+            await service.close_all()
+            with contextlib.suppress(BaseException):
+                await build_task
+            assert count_cancelled is True
+        finally:
+            await service.close_all()
+
+    asyncio.run(scenario())

@@ -119,7 +119,12 @@ class CacheableUpdateSource(UpdateSource, Protocol):
     """Optional extension for an :class:`UpdateSource` supplying a read-only cache token."""
 
     async def cache_token(self, query: UpdateSourceRequest) -> str | None:
-        """Return a deterministic read-only token for *query*, or ``None`` to skip memoization."""
+        """Return a deterministic read-only token for *query*, or ``None`` to skip memoization.
+
+        During the pre-compose cache probe in ``GET /api/updates``, ``query.default_branch``
+        and ``query.default_branch_tip`` are intentionally ``None`` so memo hits avoid
+        spawning ``git for-each-ref``; implementations must not assume they are populated.
+        """
         ...
 
 

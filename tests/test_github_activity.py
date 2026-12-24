@@ -2977,3 +2977,308 @@ def test_activity_route_memo_304_and_updates_github_route_memo_invalidation(
         )
         assert u_fresh.status_code == 200
         assert compose_calls == 4
+
+
+def test_activity_absent_catalog_unwritten_rate_hold_expiry_invalidates_token(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A3: Unwritten rate-limit holds on an absent catalog invalidate immediately on expiry."""
+    activity.forget()
+    reset_at = utc_stamp(FETCHED_AT + timedelta(seconds=120))
+    hold_stamp = PullRefreshStamp(
+        outcome="rate_limited",
+        at=utc_stamp(FETCHED_AT),
+        reader=f"gh:{READER}",
+        reset_at=reset_at,
+        message="rate limited",
+    )
+    activity._UNWRITTEN.remember(repository, hold_stamp)
+
+    tok_before = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=False,
+        include_stacks=True,
+    )
+    assert tok_before is not None
+
+    # Advance past both REPO_ACTIVITY_TTL_S and reset_at.
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=180)
+    tok_after = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=False,
+        include_stacks=True,
+    )
+    assert tok_after is not None
+    assert tok_after != tok_before
+
+
+def test_activity_cache_token_invalidates_on_stack_blob_publish_and_disk_removal(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A4: Publishing or removing the Tier 2 repo_stacks blob invalidates activity memoization."""
+    from metabrowser.builtin_plugins.github import pull_catalog, pull_stacks
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_relative_path
+
+    activity.forget()
+    _seed_sample_activity(repository)
+
+    def seed_pulls(db: Any) -> None:
+        cp = pull_catalog.CatalogState(
+            source=repository.source,
+            repository_id="R_demo",
+            reader=f"gh:{READER}",
+            epoch="ep-stacks",
+            revision=1,
+            fetched_at=utc_stamp(FETCHED_AT),
+            count_at=utc_stamp(FETCHED_AT),
+            totals={"all": 1, "open": 1, "closed": 0},
+            cached={"all": 1, "open": 1, "closed": 0},
+            done={"all": True, "open": True, "closed": True},
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO checkpoint(id, value) VALUES (1, ?)",
+            (cp.model_dump_json(),),
+        )
+        pr_row = pull_list.PullListRow(
+            number=101,
+            state="open",
+            title="Base PR",
+            author="octocat",
+            created_at=utc_stamp(FETCHED_AT - timedelta(days=1)),
+            updated_at=utc_stamp(FETCHED_AT),
+            merged_at=None,
+            closed_at=None,
+            labels=(),
+            head_oid="a" * 40,
+            base_ref="main",
+            head_ref="feat/stack-1",
+            head_repository="octo/demo",
+            draft=False,
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO pulls(number, state, updated_at, body) VALUES (?, ?, ?, ?)",
+            (101, "open", pr_row.updated_at, pr_row.model_dump_json()),
+        )
+
+    pull_catalog.catalog_write_tx(repository.home, repository.slug, seed_pulls)
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+
+    ans1 = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert ans1.envelope["commit_groups"]["stacks_available"] is False
+
+    stack_snap = pull_stacks.StackSnapshot(
+        source=repository.source,
+        reader=f"gh:{READER}",
+        fetched_at=utc_stamp(FETCHED_AT),
+        complete=True,
+        pages=(
+            pull_stacks.StackPage(
+                etag=None,
+                stacks=(
+                    pull_stacks.NativeStack(
+                        number=1,
+                        base_ref="main",
+                        open=True,
+                        pulls=(101,),
+                    ),
+                ),
+                has_next=False,
+            ),
+        ),
+    )
+    assert pull_stacks.publish_stacks(
+        repository,
+        None,
+        stack_snap,
+        PullRefreshStamp(outcome="succeeded", at=utc_stamp(FETCHED_AT), reader=f"gh:{READER}"),
+    )
+
+    ans2 = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert ans2.envelope["commit_groups"]["stacks_available"] is True
+    assert ans2.etag != ans1.etag
+
+    # Removing the Tier 2 blob file on disk (without touching SQLite) must also invalidate!
+    stamp = pull_stacks.read_stacks_stamp(repository)
+    assert stamp is not None
+    _rev, blob_sha256, _byte_size = stamp
+    blob_path = repository.home / blob_relative_path(
+        source_pulls_blobs(repository.slug), blob_sha256
+    )
+    blob_path.unlink()
+
+    ans3 = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert ans3.envelope["commit_groups"]["stacks_available"] is False
+    assert ans3.etag != ans2.etag
+
+
+def test_catalog_cache_token_stays_under_opcode_budget_at_10k_prs_and_fast_on_warm_hit(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A5: O(1) indexed probes stay well under _TOKEN_READ_OPCODES at 10k PRs with fast warm hits."""
+    from metabrowser.builtin_plugins.github import pull_catalog
+
+    activity.forget()
+    _seed_sample_activity(repository)
+
+    def seed_10k_pulls(db: Any) -> None:
+        cp = pull_catalog.CatalogState(
+            source=repository.source,
+            repository_id="R_demo",
+            reader=f"gh:{READER}",
+            epoch="ep-10k",
+            revision=1,
+            fetched_at=utc_stamp(FETCHED_AT),
+            count_at=utc_stamp(FETCHED_AT),
+            totals={"all": 10_000, "open": 500, "closed": 9_500},
+            cached={"all": 10_000, "open": 500, "closed": 9_500},
+            done={"all": True, "open": True, "closed": True},
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO checkpoint(id, value) VALUES (1, ?)",
+            (cp.model_dump_json(),),
+        )
+        rows = [
+            (
+                i,
+                "open" if i <= 500 else "closed",
+                f"2026-09-{(i % 15) + 1:02d}T12:00:00Z",
+                "{}",
+            )
+            for i in range(1, 10_001)
+        ]
+        db.executemany(
+            "INSERT OR REPLACE INTO pulls(number, state, updated_at, body) VALUES (?, ?, ?, ?)",
+            rows,
+        )
+
+    pull_catalog.catalog_write_tx(repository.home, repository.slug, seed_10k_pulls)
+
+    # Cold probe on 10,000 PRs must succeed well under _TOKEN_READ_OPCODES.
+    tok1 = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=True,
+        include_stacks=True,
+    )
+    assert tok1 is not None
+
+    # Warm stat + PRAGMA data_version hit returns the identical token quickly.
+    t0 = time.perf_counter()
+    tok2 = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=True,
+        include_stacks=True,
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert tok2 == tok1
+    assert elapsed_ms < 50.0  # generous CI ceiling; locally ~0.3 ms
+
+    # An in-place SQLite update invalidates the probe cache via PRAGMA data_version.
+    pull_catalog.catalog_write_tx(
+        repository.home,
+        repository.slug,
+        lambda db: db.execute(
+            "UPDATE pulls SET updated_at = '2026-09-16T11:59:59Z' WHERE number = 10000"
+        ),
+    )
+    tok3 = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=True,
+        include_stacks=True,
+    )
+    assert tok3 is not None
+    assert tok3 != tok1
+
+
+def test_activity_freshness_reader_isolation_expiry_toctou_and_pulls_limited_bounds(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A7: Reader-scoped poll interval, no current+0.0s TOCTOU, and pulls_limited bounds."""
+    activity.forget()
+    # 1. Reader A has events_poll_interval_s=600 (> REPO_ACTIVITY_TTL_S=180); Reader B has an
+    # unwritten failure without a payload row. Reader B must expire at REPO_ACTIVITY_TTL_S (180s),
+    # NOT inherit Reader A's 600s!
+    payload_a = activity.RepoActivityPayload(
+        fetched_at=utc_stamp(FETCHED_AT),
+        events_poll_interval_s=600,
+        activity_items=(),
+        event_items=(),
+    )
+    publish_repo_activity(
+        repository,
+        reader="gh:alice",
+        payload=payload_a,
+        revision=compute_activity_revision((), ()),
+        activity_etag=None,
+        events_etag=None,
+        stamp=PullRefreshStamp(outcome="succeeded", at=utc_stamp(FETCHED_AT), reader="gh:alice"),
+    )
+    # Record a later unwritten failure for reader B (who has no payload row).
+    later_b = FETCHED_AT + timedelta(seconds=10)
+    activity._UNWRITTEN.remember(
+        repository,
+        PullRefreshStamp(
+            outcome="gh_failed",
+            at=utc_stamp(later_b),
+            reader="gh:bob",
+            message="failed",
+        ),
+    )
+    # At later_b + 30s (within 180s), Reader B is still within default freshness window.
+    fixed_clock[0] = later_b + timedelta(seconds=30)
+    tok_within_ttl = activity._read_catalog_cache_token(
+        repository, include_open_health=False, include_contributors=False, include_stacks=False
+    )
+    # At later_b + 200s (past 180s, still well inside Reader A's 600s!), Reader B MUST flip stale.
+    fixed_clock[0] = later_b + timedelta(seconds=200)
+    tok_past_ttl = activity._read_catalog_cache_token(
+        repository, include_open_health=False, include_contributors=False, include_stacks=False
+    )
+    assert tok_within_ttl is not None and tok_past_ttl is not None
+    assert tok_past_ttl != tok_within_ttl
+
+    # 2. cached_activity_response never serves state="current" with fresh_for_s <= 0.0.
+    activity.forget()
+    fixed_clock[0] = FETCHED_AT
+    _seed_sample_activity(repository)
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    fresh_ans = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert fresh_ans.envelope["state"] == "current"
+    assert fresh_ans.fresh_s > 0.0
+
+    # Move clock to exact TTL expiry boundary (fresh_for_s == 0.0).
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S)
+    boundary_ans = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert boundary_ans.envelope["state"] == "stale"
+    assert boundary_ans.fresh_s == 0.0
+
+    # 3. _window_validity_bounds bounds pulls_limited by pulls_overflow_updated_at (or effective_now).
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    duration_30d = activity.WINDOW_SECONDS[UpdatesWindow.d30]
+    assert duration_30d is not None
+    overflow_epoch = NOW_S - 10 * 86_400
+    overflow_iso = utc_stamp(datetime.fromtimestamp(overflow_epoch, tz=UTC))
+    limited_snap = replace(
+        activity._empty_snapshot(),
+        pulls_available=True,
+        pulls_limited=True,
+        pulls_overflow_updated_at=overflow_iso,
+    )
+    vmin, vmax = activity._window_validity_bounds(limited_snap, UpdatesWindow.d30, NOW_S)
+    assert vmin == NOW_S
+    assert vmax == overflow_epoch + duration_30d
+
+    limited_no_ts = replace(limited_snap, pulls_overflow_updated_at=None)
+    vmin2, vmax2 = activity._window_validity_bounds(limited_no_ts, UpdatesWindow.d30, NOW_S)
+    assert vmin2 == NOW_S and vmax2 == NOW_S

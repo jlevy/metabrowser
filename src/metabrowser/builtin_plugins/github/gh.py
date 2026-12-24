@@ -36,10 +36,12 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
@@ -1265,6 +1267,10 @@ _ACCOUNT_IN_FLIGHT: weakref.WeakKeyDictionary[
 _ACCOUNT_REUSE_CTX: ContextVar[tuple[float, datetime | None]] = ContextVar(
     "metabrowser_gh_account_reuse", default=(0.0, None)
 )
+# Process-ephemeral random 256-bit key used to HMAC environment tokens into cache keys so
+# swapping GH_TOKEN/GITHUB_TOKEN from Token A to Token B invalidates immediately while raw
+# token bytes are never stored, exposed in reprs, or persisted.
+_PROCESS_TOKEN_KEY: Final[bytes] = secrets.token_bytes(32)
 
 
 def _file_stamp(path: Path) -> tuple[int, int, int, int] | None:
@@ -1289,15 +1295,19 @@ def _gh_hosts_path() -> Path | None:
 
 
 def _account_cache_key() -> _AccountCacheKey:
-    """Identity of the active ``gh`` executable and configuration, never storing a token."""
+    """Identity of the active ``gh`` executable, config, and keyed token digests (never raw tokens)."""
 
     exe = gh_executable()
     exe_stamp = _file_stamp(Path(exe)) if exe is not None else None
     configuration = tuple(os.environ.get(name) for name in _ACCOUNT_CONFIG_ENV)
     hosts_path = _gh_hosts_path()
     hosts_stamp = _file_stamp(hosts_path) if hosts_path is not None else None
-    # Only whether a token variable is set is compared, never its value (as gh_status does).
-    tokens = tuple("set" if os.environ.get(name) else None for name in ENVIRONMENT_TOKENS)
+    tokens = tuple(
+        hmac.digest(_PROCESS_TOKEN_KEY, value.encode("utf-8"), "sha256")
+        if (value := os.environ.get(name))
+        else None
+        for name in ENVIRONMENT_TOKENS
+    )
     return (exe, exe_stamp, *configuration, hosts_stamp, *tokens)
 
 
@@ -1441,7 +1451,7 @@ async def gh_account(
     flights = _ACCOUNT_IN_FLIGHT.setdefault(loop, {})
     flight_key: _AccountFlightKey = (generation, key)
     flight = flights.get(flight_key)
-    if flight is None or flight.task.done():
+    if flight is None or flight.task.done() or flight.task.cancelling() > 0:
         flight = _AccountFlight(
             task=loop.create_task(_fetch_account(key=key, generation=generation, now=effective_now))
         )
@@ -1452,10 +1462,14 @@ async def gh_account(
     except asyncio.CancelledError:
         flight.waiters -= 1
         if flight.waiters == 0 and not flight.task.done():
+            # Evict the dying flight BEFORE cancelling/awaiting it so concurrent callers
+            # arriving during subprocess teardown never attach to a cancelling task.
+            if flights.get(flight_key) is flight:
+                del flights[flight_key]
             flight.task.cancel()
             with contextlib.suppress(BaseException):
                 await flight.task
-        if flight.task.done() and flights.get(flight_key) is flight:
+        elif flight.task.done() and flights.get(flight_key) is flight:
             del flights[flight_key]
         raise
     except BaseException:
