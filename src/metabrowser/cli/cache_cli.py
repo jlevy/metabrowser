@@ -19,7 +19,7 @@ from metabrowser.cli.cache_maintenance import (
     cache_inventory,
 )
 from metabrowser.cli.core.context import CommandContext
-from metabrowser.cli.core.output import OutputManager
+from metabrowser.cli.core.output import OutputManager, sanitize_terminal_text
 from metabrowser.cli.walk_cli import parse_min_size
 from metabrowser.errors import CLIError
 from metabrowser.home import PrivateStorageError, StorageDirectoryError, application_cache
@@ -67,11 +67,12 @@ def _metric(summary: SizeResult) -> str:
     return "unknown allocation" if allocated is None else f"{allocated:,} bytes allocated"
 
 
-def _echo_relationships(row: EntryResult) -> None:
+def _echo_relationships(row: EntryResult, output: OutputManager) -> None:
     if row["kind"] == "source" and row["store_key"]:
-        typer.echo(f"  Store: {row['store_key']}")
+        output.text(f"  Store: {sanitize_terminal_text(row['store_key'])}")
     if row["source_slugs"]:
-        typer.echo(f"  Sources: {', '.join(row['source_slugs'])}")
+        slugs = ", ".join(sanitize_terminal_text(slug) for slug in row["source_slugs"])
+        output.text(f"  Sources: {slugs}")
 
 
 def _echo_cache_report(
@@ -81,7 +82,8 @@ def _echo_cache_report(
     output: OutputManager,
 ) -> None:
     p = output.stdout_palette
-    output.text(f"{p.title('Cache:')} {report['cache_root']}")
+    safe = sanitize_terminal_text
+    output.text(f"{p.title('Cache:')} {safe(report['cache_root'])}")
     output.text(f"{p.dim('Status:')} {report['status']}")
     output.text(f"{p.dim('Layout:')} {report['layout'] or 'none'} ({report['admission']})")
     output.text(f"{p.dim('Total:')} {_metric(report['total'])}")
@@ -94,39 +96,39 @@ def _echo_cache_report(
             timestamp = row["timestamp"] or "unknown activity"
             basis = f" ({row['timestamp_basis']})" if row["timestamp_basis"] else ""
             output.text(
-                f"{p.command(row['kind'])} {row['key']}  {_metric(row)}  {timestamp}{basis}"
+                f"{p.command(row['kind'])} {safe(row['key'])}  {_metric(row)}  {timestamp}{basis}"
                 f"  {row['health']}, {row['attachment']}"
             )
             if row["display_url"]:
-                output.text(f"  {row['display_url']}")
-            _echo_relationships(row)
+                output.text(f"  {safe(row['display_url'])}")
+            _echo_relationships(row, output)
             for detail in row["diagnostics"]:
-                output.text(f"  {detail}")
+                output.text(f"  {safe(detail)}")
     else:
         entries: dict[tuple[str, str], EntryResult] = {
             (row["kind"], row["key"]): row for row in report["entries"]
         }
         for target in cleanup["selected"]:
-            output.text(f"Selected: {target['kind']} {target['key']}  {_metric(target)}")
+            output.text(f"Selected: {target['kind']} {safe(target['key'])}  {_metric(target)}")
             entry = entries.get((target["kind"], target["key"]))
             if entry is not None and not target["detached"]:
-                _echo_relationships(entry)
+                _echo_relationships(entry, output)
         for rows, label in (
             (cleanup["excluded"], "Excluded"),
             (cleanup["removed"], "Removed"),
             (cleanup["remaining"], "Remaining"),
         ):
             for row in rows:
-                output.text(f"{label}: {row['kind']} {row['key']}  {_metric(row)}")
+                output.text(f"{label}: {row['kind']} {safe(row['key'])}  {_metric(row)}")
         for consequence in cleanup["consequences"]:
-            output.text(consequence)
+            output.text(safe(consequence))
         if cleanup["error"]:
             prefix = "Apply blocked" if report["status"] == "preview" else "Error"
-            output.text(f"{prefix}: {cleanup['error']}")
+            output.text(f"{prefix}: {safe(cleanup['error'])}")
         elif report["status"] == "preview":
             output.text("Preview only. Use --apply to permanently remove the selection.")
     for diagnostic in report["diagnostics"]:
-        output.text(diagnostic)
+        output.text(safe(diagnostic))
     if report["incomplete"]:
         output.text("Some cache information could not be verified.")
 

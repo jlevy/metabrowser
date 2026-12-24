@@ -223,7 +223,7 @@ def run_cli(argv: list[str], *, prog_name: str | None = None) -> None:
     initial_structured = structured_format_in_argv(argv)
     initial_ctx = CommandContext(color=initial_color)
     stdout_tty = bool(getattr(original_stdout, "isatty", lambda: False)())
-    click_color = should_colorize(initial_color, is_tty=stdout_tty, as_json=initial_structured)
+    click_color = should_colorize(initial_color, is_tty=stdout_tty, structured=initial_structured)
 
     try:
         try:

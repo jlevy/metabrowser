@@ -19,10 +19,10 @@ from metabrowser.build_version import display_version_line
 from metabrowser.cli.app import run_cli
 from metabrowser.cli.core.context import (
     color_option_from_argv,
-    json_flag_in_argv,
     should_colorize,
     structured_format_in_argv,
 )
+from metabrowser.cli.core.output import Palette, format_structured, render_table
 
 
 @dataclass(frozen=True)
@@ -150,7 +150,7 @@ def test_version_uses_shared_display_line() -> None:
 def test_color_policy_precedence_and_json_override() -> None:
     assert should_colorize("never", is_tty=True, environ={"FORCE_COLOR": "1"}) is False
     assert should_colorize("always", is_tty=False, environ={"NO_COLOR": "1"}) is True
-    assert should_colorize("always", is_tty=True, as_json=True) is False
+    assert should_colorize("always", is_tty=True, structured=True) is False
     assert should_colorize("auto", is_tty=True, environ={"NO_COLOR": "1"}) is False
     assert should_colorize("auto", is_tty=True, environ={"NO_COLOR": ""}) is True
     assert should_colorize("auto", is_tty=False, environ={"FORCE_COLOR": "1"}) is True
@@ -176,11 +176,13 @@ def test_color_policy_precedence_and_json_override() -> None:
     assert last_never.exit_code == 0
     assert "\x1b[" not in last_never.output
 
-    # Option values named "--json" or positional args after "--" do not trigger JSON mode.
-    assert json_flag_in_argv(["show", "README.md", "--ref", "--json"]) is False
-    assert json_flag_in_argv(["remote", "devbox", "/srv", "--ssh-options", "--json"]) is False
-    assert json_flag_in_argv(["show", "--", "--json"]) is False
-    assert json_flag_in_argv(["show", "README.md", "--json"]) is True
+    # Option values named "--json" or positional args after "--" do not trigger structured mode.
+    assert structured_format_in_argv(["show", "README.md", "--ref", "--json"]) is False
+    assert (
+        structured_format_in_argv(["remote", "devbox", "/srv", "--ssh-options", "--json"]) is False
+    )
+    assert structured_format_in_argv(["show", "--", "--json"]) is False
+    assert structured_format_in_argv(["show", "README.md", "--json"]) is True
 
 
 # ── Incorrect usage triggers exact contextual help ───────────────
@@ -829,6 +831,10 @@ def test_structured_format_argv_prescan_and_color_suppression() -> None:
     assert structured_format_in_argv(["plugins", "list", "--format", "yaml"]) is True
     assert structured_format_in_argv(["plugins", "list", "--format=json"]) is True
     assert structured_format_in_argv(["plugins", "list", "--format", "text"]) is False
+    assert (
+        structured_format_in_argv(["plugins", "list", "--format", "yaml", "--format", "text"])
+        is False
+    )
     assert structured_format_in_argv(["show", "README.md", "--ref", "--yaml"]) is False
     assert structured_format_in_argv(["show", "--", "--yaml"]) is False
 
@@ -839,6 +845,19 @@ def test_structured_format_argv_prescan_and_color_suppression() -> None:
     yaml_colored = _invoke(["--color", "always", "plugins", "list", "--yaml"])
     assert yaml_colored.exit_code == 0
     assert "\x1b[" not in yaml_colored.stdout
+
+    # `--color always` must also preserve ANSI on stderr when top-level CLIError fires.
+    err_colored = _invoke(["--color", "always", "config", "get", "nonexistent_setting"])
+    assert err_colored.exit_code == 1
+    assert "\x1b[" in err_colored.stderr
+
+    err_plain = _invoke(["--color", "never", "config", "get", "nonexistent_setting"])
+    assert err_plain.exit_code == 1
+    assert "\x1b[" not in err_plain.stderr
+
+    # `format_structured` refuses non-structured format tokens rather than silently emitting JSON.
+    with pytest.raises(ValueError, match="unsupported structured format"):
+        format_structured({"a": 1}, "text")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -851,6 +870,8 @@ def test_structured_format_argv_prescan_and_color_suppression() -> None:
         ["plugins", "list", "--json", "--format", "text"],
         ["plugins", "list", "--yaml", "--format", "json"],
         ["plugins", "list", "--yaml", "--format", "text"],
+        ["--format", "json", "plugins", "list", "--format", "yaml"],
+        ["--format", "json", "--yaml", "plugins", "list", "--format", "yaml"],
         ["plugins", "list", "--format", "bogus"],
         ["walk", ".", "--detail", "summary", "--yaml"],
         ["diff", "HEAD", "--patch", "README.md", "--yaml"],
@@ -860,6 +881,56 @@ def test_structured_format_argv_prescan_and_color_suppression() -> None:
 def test_conflicting_or_invalid_format_flags_exit_2(argv: list[str]) -> None:
     res = _invoke(argv)
     assert res.exit_code == 2, f"{argv!r} -> {res.exit_code}: {res.output}"
+
+
+def test_render_table_invariants_sanitization_and_validation() -> None:
+    import re
+
+    ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+
+    # Empty headers with no rows returns empty string; rows without headers raises ValueError.
+    assert render_table([], []) == ""
+    with pytest.raises(ValueError, match="without headers"):
+        render_table([], [["a"]])
+
+    # Ragged rows, mismatched alignments, and mismatched cell_styles raise ValueError.
+    with pytest.raises(ValueError, match="expected 2"):
+        render_table(["A", "B"], [["only-one"]])
+    with pytest.raises(ValueError, match="alignments length"):
+        render_table(["A", "B"], [["1", "2"]], alignments=("left",))
+    with pytest.raises(ValueError, match="cell_styles length"):
+        render_table(["A", "B"], [["1", "2"]], cell_styles=(None,))
+
+    # Empty trailing cells emit zero trailing whitespace, and control/bidi chars are sanitized.
+    table_plain = render_table(
+        ["NAME", "COUNT", "NOTE"],
+        [
+            ["alpha", "3", ""],
+            ["bad\x1b[31m\u202ename", "12", "ok"],
+            ["", "", ""],
+        ],
+        alignments=("left", "right", "left"),
+        palette=Palette(enabled=False),
+    )
+    assert "\x1b[" not in table_plain
+    assert "\u202e" not in table_plain
+    lines = table_plain.split("\n")
+    assert all(line == line.rstrip() for line in lines)
+    assert lines[4] == ""
+
+    table_colored = render_table(
+        ["NAME", "COUNT", "NOTE"],
+        [
+            ["alpha", "3", ""],
+            ["bad\x1b[31m\u202ename", "12", "ok"],
+            ["", "", ""],
+        ],
+        alignments=("left", "right", "left"),
+        cell_styles=(lambda s, p: p.command(s), None, None),
+        palette=Palette(enabled=True),
+    )
+    assert "\x1b[" in table_colored
+    assert [ansi_re.sub("", line) for line in table_colored.split("\n")] == lines
 
 
 def test_agreeing_format_flags_succeed() -> None:
@@ -974,7 +1045,95 @@ def test_plugins_list_table_width_no_trailing_spaces_color_and_verbose() -> None
     assert "Data hooks:" in verbose.stdout
     assert "github:" in verbose.stdout
     assert "pull-refresh" in verbose.stdout
+    # Hyphenated route names must not be split across lines mid-token.
+    assert "pull-rendered-diff" in verbose.stdout
+    assert "labels-refresh" in verbose.stdout
     assert all(len(line) <= 88 for line in verbose.stdout.splitlines())
+
+
+def test_yaml_error_refusal_stream_and_mutation_paths(tmp_path: Path) -> None:
+    import re
+
+    import yaml
+
+    ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    (folder / "README.md").write_text("# Hello\n", encoding="utf-8")
+    env = {
+        "METABROWSER_CONFIG_DIR": str(tmp_path / "cfg"),
+        "METABROWSER_CACHE_DIR": str(tmp_path / "cache"),
+        "METABROWSER_STATE_DIR": str(tmp_path / "state"),
+        "METABROWSER_OPEN_IN": "browser",
+    }
+
+    # Unknown plugin in --yaml emits structured YAML error on stderr and exits 1.
+    missing_json = _invoke(["plugins", "show", "no-such-plugin", "--json"], env=env)
+    missing_yaml = _invoke(["plugins", "show", "no-such-plugin", "--yaml"], env=env)
+    assert missing_json.exit_code == 1 and missing_yaml.exit_code == 1
+    assert missing_yaml.stdout == ""
+    assert json.loads(missing_json.stderr) == yaml.safe_load(missing_yaml.stderr)
+
+    # Open refusal in --yaml emits structured refusal payload on stdout and exits 3.
+    refuse_json = _invoke(
+        ["open", str(tmp_path / "does-not-exist"), "--dry-run", "--json"], env=env
+    )
+    refuse_yaml = _invoke(
+        ["open", str(tmp_path / "does-not-exist"), "--dry-run", "--yaml"], env=env
+    )
+    assert refuse_json.exit_code == 3 and refuse_yaml.exit_code == 3
+    assert json.loads(refuse_json.stdout) == yaml.safe_load(refuse_yaml.stdout)
+
+    # Config set & reset round-trip identically in JSON and YAML.
+    set_yaml = _invoke(["config", "set", "open_in", "browser", "--yaml"], env=env)
+    assert set_yaml.exit_code == 0
+    assert yaml.safe_load(set_yaml.stdout)["settings"][0]["value"] == "browser"
+    reset_yaml = _invoke(["config", "reset", "open_in", "--yaml"], env=env)
+    assert reset_yaml.exit_code == 0
+    assert yaml.safe_load(reset_yaml.stdout)["settings"][0]["source"] == "default"
+
+    # Cache clean preview matches between JSON and YAML.
+    clean_json = _invoke(["cache", "clean", "--all", "--json"], env=env)
+    clean_yaml = _invoke(["cache", "clean", "--all", "--yaml"], env=env)
+    assert clean_json.exit_code == 0 and clean_yaml.exit_code == 0
+    assert json.loads(clean_json.stdout) == yaml.safe_load(clean_yaml.stdout)
+
+    # Walk streaming YAML emits one YAML document per JSONL record.
+    stream_json = _invoke(["walk", str(folder), "--stream", "--json"], env=env)
+    stream_yaml = _invoke(["walk", str(folder), "--stream", "--yaml"], env=env)
+    assert stream_json.exit_code == 0 and stream_yaml.exit_code == 0
+    jsonl_records = [json.loads(line) for line in stream_json.stdout.splitlines() if line.strip()]
+    yaml_records = list(yaml.safe_load_all(stream_yaml.stdout))
+    assert jsonl_records == yaml_records
+
+    # Doctor with a broken plugin emits matching structured YAML/JSON and exits 1.
+    status_gh = Path(__file__).parent / "fixtures" / "github-status"
+    doctor_env = {**env, "PATH": f"{status_gh}{os.pathsep}{os.environ.get('PATH', '')}"}
+    broken_dir = tmp_path / "broken_plugins"
+    broken_plugin = broken_dir / "bad"
+    broken_plugin.mkdir(parents=True)
+    (broken_plugin / "manifest.toml").write_text('[plugin]\nname = "bad"\nsdk_version = "0.9"\n')
+    doc_json = _invoke(["doctor", "--plugins-dir", str(broken_dir), "--json"], env=doctor_env)
+    doc_yaml = _invoke(["doctor", "--plugins-dir", str(broken_dir), "--yaml"], env=doctor_env)
+    assert doc_json.exit_code == 1 and doc_yaml.exit_code == 1
+    assert json.loads(doc_json.stdout)["ok"] is False
+    assert json.loads(doc_json.stdout) == yaml.safe_load(doc_yaml.stdout)
+
+    # ANSI-strip parity across all newly colorized text commands.
+    for cmd in (
+        ["plugins", "show", "markdown"],
+        ["config", "show"],
+        ["cache", "list"],
+        ["recent", "list"],
+        ["logs", "list"],
+        ["docs"],
+    ):
+        plain = _invoke([*cmd, "--color", "never"], env=env)
+        colored = _invoke([*cmd, "--color", "always"], env=env)
+        assert plain.exit_code == 0 and colored.exit_code == 0
+        assert "\x1b[" not in plain.stdout
+        assert "\x1b[" in colored.stdout
+        assert ansi_re.sub("", colored.stdout) == plain.stdout
 
 
 @pytest.mark.parametrize(
@@ -986,9 +1145,15 @@ def test_plugins_list_table_width_no_trailing_spaces_color_and_verbose() -> None
         ["docs", "--json"],
         ["plugins", "list"],
         ["plugins", "list", "--json"],
+        ["walk", "{folder}", "--max-files", "100"],
+        ["walk", "{folder}", "--max-files", "100", "--json"],
     ],
 )
 def test_non_yaml_invocations_do_not_eagerly_import_pyyaml(tmp_path: Path, argv: list[str]) -> None:
+    folder = tmp_path / "tree"
+    folder.mkdir()
+    (folder / "README.md").write_text("# hi\n", encoding="utf-8")
+    resolved_argv = [token.format(folder=str(folder)) for token in argv]
     script = """
 import json, sys
 from metabrowser.cli.app import run_cli
@@ -1007,7 +1172,7 @@ assert not imported_yaml, f"non-YAML command {argv!r} eagerly imported {imported
         "METABROWSER_STATE_DIR": str(tmp_path / "state"),
     }
     proc = subprocess.run(
-        [sys.executable, "-c", script, json.dumps(argv)],
+        [sys.executable, "-c", script, json.dumps(resolved_argv)],
         capture_output=True,
         text=True,
         env=env,

@@ -56,19 +56,21 @@ def _help_width() -> int:
 
 
 def _help_palette(ctx: Any) -> Palette:
+    if getattr(ctx, "color", None) is False:
+        return Palette(enabled=False)
     color: ColorChoice
     output_format: OutputFormat | None = None
-    as_json = False
+    structured = False
     root = ctx.find_root()
     if hasattr(root, "obj") and root.obj is not None and hasattr(root.obj, "color"):
         color = root.obj.color
         output_format = getattr(root.obj, "output_format", None)
-        as_json = bool(getattr(root.obj, "is_structured", False))
+        structured = bool(getattr(root.obj, "is_structured", False))
     else:
         color = color_option_from_argv()
-        as_json = structured_format_in_argv()
+        structured = structured_format_in_argv()
     is_tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
-    return create_palette(color, is_tty=is_tty, as_json=as_json, output_format=output_format)
+    return create_palette(color, is_tty=is_tty, structured=structured, output_format=output_format)
 
 
 def _format_option_records(

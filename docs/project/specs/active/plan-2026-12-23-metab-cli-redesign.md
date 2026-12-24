@@ -813,16 +813,15 @@ and `apps/macos/metab-contract.toml` remain unchanged).
   all 8 text-only commands (`serve`, `remote`, `check`, `help`,
   `recent add|forget|clear`, `logs serve`).
 - [x] **Compact `plugins list` and colorized terminal polish (`mb-nz2a`):** Redesign
-  `metab plugins list` to display a right-aligned `HOOKS` count instead of a 493-column
+  `metab plugins list` to display a right-aligned `HOOKS` count instead of a wide
   comma-separated hook list (fitting ≤ 88 columns with zero trailing spaces), add
-  `-v`/`--verbose` for full hook route names, and apply semantic `Palette` styling (TTY
-  / `--color always` only) across `plugins list|show`, `config show`, `logs list`,
-  `recent list`, and `doctor`.
-- [x] **Docs, changelog, tests, and goldens (`mb-392e`):** Update
-  `docs/reference-cli.md`, `docs/project/architecture/arch-cli.md`,
-  `skills/metabrowser/SKILL.md`, changelog fragment, parametrized CLI tests (including
-  lazy-import verification for PyYAML), and affected tryscript goldens; pass
-  `make verify`, PR review, merge, and local reinstall.
+  `-v`/`--verbose` for wrapped hook route names, and apply semantic `Palette` styling
+  (TTY / `--color always` only) across `plugins list|show`, `config show`, `cache list`,
+  `logs list`, `recent list`, `docs`, and `doctor`.
+- [ ] **Docs, changelog, tests, and goldens (`mb-392e`):** Update
+  `docs/reference-cli.md`, `docs/project/architecture/arch-cli.md`, changelog fragment,
+  parametrized CLI tests (including lazy-import verification for PyYAML), and affected
+  tryscript goldens; pass `make verify`, PR review, merge, and local reinstall.
 
 * * *
 

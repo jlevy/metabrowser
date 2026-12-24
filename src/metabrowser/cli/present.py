@@ -87,7 +87,7 @@ from urllib.parse import urlsplit
 
 import typer
 
-from metabrowser.cli.core.context import OutputFormat
+from metabrowser.cli.core.context import OutputFormat, StructuredFormat
 from metabrowser.cli.core.output import format_structured
 from metabrowser.cli.exit_codes import (
     PRESENT_BLOCKED_EXIT_CODE,
@@ -1541,11 +1541,9 @@ def doctor_open_in() -> DoctorOpenIn:
 # ── Reporting ───────────────────────────────────────────────────────
 
 
-def _print_structured(payload: dict[str, object], output_format: OutputFormat) -> None:
-    if output_format == "json":
-        typer.echo(json.dumps(payload, indent=2))
-    else:
-        typer.echo(format_structured(payload, output_format))
+def _print_structured(payload: dict[str, object], output_format: StructuredFormat) -> None:
+    # Keep JSON ASCII-escaped (matching the macOS app contract and surrogate-safe stdout).
+    typer.echo(format_structured(payload, output_format, ensure_ascii=True), color=False)
 
 
 def _exit(code: int) -> NoReturn:

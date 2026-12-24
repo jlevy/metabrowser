@@ -14,8 +14,10 @@ from metabrowser.cli.core.context import (
     ColorChoice,
     CommandContext,
     OutputFormat,
+    StructuredFormat,
     should_colorize,
 )
+from metabrowser.invisible_chars import display_segment
 
 type ColumnAlign = Literal["left", "right"]
 type CellStyler = Callable[[str, Palette], str]
@@ -23,6 +25,11 @@ type CellStyler = Callable[[str, Palette], str]
 
 def _ansi(code: str, text: str, *, enabled: bool) -> str:
     return f"\x1b[{code}m{text}\x1b[0m" if enabled else text
+
+
+def sanitize_terminal_text(text: str) -> str:
+    """Escape control, ANSI/CSI, and bidi-override characters before terminal rendering."""
+    return display_segment(text.encode("utf-8", "surrogateescape"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,22 +67,22 @@ def create_palette(
     color: ColorChoice,
     *,
     is_tty: bool,
-    as_json: bool = False,
+    structured: bool = False,
     output_format: OutputFormat | None = None,
 ) -> Palette:
     return Palette(
         enabled=should_colorize(
             color,
             is_tty=is_tty,
-            as_json=as_json,
+            structured=structured,
             output_format=output_format,
         )
     )
 
 
-def format_json(payload: Any, *, sort_keys: bool = False) -> str:
+def format_json(payload: Any, *, sort_keys: bool = False, ensure_ascii: bool = False) -> str:
     """Serialize *payload* as a formatted JSON document string."""
-    return json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=sort_keys)
+    return json.dumps(payload, indent=2, ensure_ascii=ensure_ascii, sort_keys=sort_keys)
 
 
 def format_yaml(payload: Any, *, sort_keys: bool = False) -> str:
@@ -90,11 +97,19 @@ def format_yaml(payload: Any, *, sort_keys: bool = False) -> str:
     ).rstrip("\n")
 
 
-def format_structured(payload: Any, fmt: OutputFormat, *, sort_keys: bool = False) -> str:
+def format_structured(
+    payload: Any,
+    fmt: StructuredFormat,
+    *,
+    sort_keys: bool = False,
+    ensure_ascii: bool = False,
+) -> str:
     """Serialize *payload* in the requested structured format (`json` or `yaml`)."""
     if fmt == "yaml":
         return format_yaml(payload, sort_keys=sort_keys)
-    return format_json(payload, sort_keys=sort_keys)
+    if fmt == "json":
+        return format_json(payload, sort_keys=sort_keys, ensure_ascii=ensure_ascii)
+    raise ValueError(f"unsupported structured format: {fmt!r}")
 
 
 def render_table(
@@ -108,14 +123,32 @@ def render_table(
 ) -> str:
     """Render an aligned table without trailing spaces, preserving alignment with ANSI styles.
 
-    Widths are computed strictly from raw (unstyled) cell strings so ANSI escape codes
-    never shift column edges. Left-aligned final columns emit no trailing padding.
+    Cell text is sanitized for control/invisible characters before measuring widths so
+    embedded escapes cannot inject terminal sequences or corrupt column edges.
     """
     column_count = len(headers)
     if column_count == 0:
+        if rows:
+            raise ValueError("render_table received rows without headers")
         return ""
-    widths = [len(header) for header in headers]
-    for row in rows:
+    if alignments is not None and len(alignments) != column_count:
+        raise ValueError(
+            f"alignments length ({len(alignments)}) must match headers ({column_count})"
+        )
+    if cell_styles is not None and len(cell_styles) != column_count:
+        raise ValueError(
+            f"cell_styles length ({len(cell_styles)}) must match headers ({column_count})"
+        )
+
+    safe_headers = [sanitize_terminal_text(header) for header in headers]
+    safe_rows: list[list[str]] = []
+    for row_index, row in enumerate(rows):
+        if len(row) != column_count:
+            raise ValueError(f"row {row_index} has {len(row)} cells, expected {column_count}")
+        safe_rows.append([sanitize_terminal_text(cell) for cell in row])
+
+    widths = [len(header) for header in safe_headers]
+    for row in safe_rows:
         for idx, cell in enumerate(row):
             if len(cell) > widths[idx]:
                 widths[idx] = len(cell)
@@ -129,46 +162,42 @@ def render_table(
     gap = " " * column_gap
     active_palette = palette if palette is not None else Palette(enabled=False)
 
-    def _format_cell(
-        raw: str,
-        width: int,
-        align: ColumnAlign,
-        *,
-        is_last: bool,
-        style: CellStyler | None,
+    def _format_row(
+        cells: Sequence[str],
+        styles: Sequence[CellStyler | None],
     ) -> str:
-        styled = style(raw, active_palette) if style is not None else raw
-        pad = " " * (width - len(raw))
-        if align == "right":
-            return f"{pad}{styled}"
-        if is_last:
-            return styled
-        return f"{styled}{pad}"
+        # Omit trailing empty cells so rows with empty final columns never emit trailing spaces.
+        last_non_empty = -1
+        for idx in range(column_count - 1, -1, -1):
+            if cells[idx]:
+                last_non_empty = idx
+                break
+        if last_non_empty == -1:
+            return ""
+        parts: list[str] = []
+        for idx in range(last_non_empty + 1):
+            raw = cells[idx]
+            width = widths[idx]
+            align = resolved_align[idx]
+            style = styles[idx]
+            styled = style(raw, active_palette) if style is not None else raw
+            pad = " " * (width - len(raw))
+            if align == "right":
+                parts.append(f"{pad}{styled}")
+            elif idx == last_non_empty:
+                parts.append(styled)
+            else:
+                parts.append(f"{styled}{pad}")
+        return gap.join(parts)
 
-    header_cells = [
-        _format_cell(
-            headers[idx],
-            widths[idx],
-            resolved_align[idx],
-            is_last=idx == column_count - 1,
-            style=lambda text, p: p.title(text),
-        )
-        for idx in range(column_count)
-    ]
+    def _style_header(text: str, pal: Palette) -> str:
+        return pal.title(text)
+
+    header_styles: tuple[CellStyler, ...] = (_style_header,) * column_count
     separator = active_palette.dim(gap.join("-" * width for width in widths))
-    lines = [gap.join(header_cells), separator]
-    for row in rows:
-        formatted = [
-            _format_cell(
-                row[idx],
-                widths[idx],
-                resolved_align[idx],
-                is_last=idx == column_count - 1,
-                style=resolved_styles[idx],
-            )
-            for idx in range(column_count)
-        ]
-        lines.append(gap.join(formatted))
+    lines = [_format_row(safe_headers, header_styles), separator]
+    for row in safe_rows:
+        lines.append(_format_row(row, resolved_styles))
     return "\n".join(lines)
 
 
@@ -208,27 +237,51 @@ class OutputManager:
         text_formatter: Callable[[], None] | None = None,
         *,
         sort_keys: bool = False,
+        ensure_ascii: bool = False,
     ) -> None:
         """Emit JSON or YAML to stdout when structured, else invoke *text_formatter*."""
         if self._ctx.output_format == "json":
-            self.json_data(payload, sort_keys=sort_keys)
+            self.json_data(payload, sort_keys=sort_keys, ensure_ascii=ensure_ascii)
         elif self._ctx.output_format == "yaml":
             self.yaml_data(payload, sort_keys=sort_keys)
         elif text_formatter is not None:
             text_formatter()
 
-    def json_data(self, payload: Any, *, sort_keys: bool = False, err: bool = False) -> None:
-        """Emit one formatted JSON document."""
-        typer.echo(format_json(payload, sort_keys=sort_keys), err=err)
+    def json_data(
+        self,
+        payload: Any,
+        *,
+        sort_keys: bool = False,
+        ensure_ascii: bool = False,
+        err: bool = False,
+    ) -> None:
+        """Emit one formatted JSON document (always ANSI-free)."""
+        typer.echo(
+            format_json(payload, sort_keys=sort_keys, ensure_ascii=ensure_ascii),
+            err=err,
+            color=False,
+        )
 
     def yaml_data(self, payload: Any, *, sort_keys: bool = False, err: bool = False) -> None:
-        """Emit one formatted YAML document."""
-        typer.echo(format_yaml(payload, sort_keys=sort_keys), err=err)
+        """Emit one formatted YAML document (always ANSI-free)."""
+        typer.echo(format_yaml(payload, sort_keys=sort_keys), err=err, color=False)
 
-    def structured_data(self, payload: Any, *, sort_keys: bool = False, err: bool = False) -> None:
+    def structured_data(
+        self,
+        payload: Any,
+        *,
+        sort_keys: bool = False,
+        ensure_ascii: bool = False,
+        err: bool = False,
+    ) -> None:
         """Emit *payload* using the active structured format (`json` or `yaml`)."""
+        fmt = self._ctx.output_format
+        if fmt == "text":
+            raise ValueError("structured_data requires json or yaml format")
         typer.echo(
-            format_structured(payload, self._ctx.output_format, sort_keys=sort_keys), err=err
+            format_structured(payload, fmt, sort_keys=sort_keys, ensure_ascii=ensure_ascii),
+            err=err,
+            color=False,
         )
 
     def table(
@@ -254,21 +307,29 @@ class OutputManager:
 
     def text(self, message: str = "", *, nl: bool = True) -> None:
         """Write human-readable primary output to stdout."""
-        typer.echo(message, nl=nl)
+        typer.echo(message, nl=nl, color=self.stdout_palette.enabled)
 
     def warn(self, message: str) -> None:
         """Write a plain warning diagnostic to stderr (never JSON, preserving `json-framing`)."""
-        typer.echo(f"{self.stderr_palette.warn('Warning:')} {message}", err=True)
+        typer.echo(
+            f"{self.stderr_palette.warn('Warning:')} {message}",
+            err=True,
+            color=self.stderr_palette.enabled,
+        )
 
     def error(self, message: str) -> None:
         """Write a plain error diagnostic to stderr (never JSON, preserving `json-framing`)."""
-        typer.echo(f"{self.stderr_palette.error('Error:')} {message}", err=True)
+        typer.echo(
+            f"{self.stderr_palette.error('Error:')} {message}",
+            err=True,
+            color=self.stderr_palette.enabled,
+        )
 
 
 def emit_error(
     message: str,
     *,
-    as_json: bool = False,
+    structured: bool = False,
     output_format: OutputFormat | None = None,
     color: ColorChoice = "auto",
 ) -> None:
@@ -277,7 +338,7 @@ def emit_error(
     palette = create_palette(
         color,
         is_tty=stderr_tty,
-        as_json=as_json,
+        structured=structured,
         output_format=output_format,
     )
-    typer.echo(f"{palette.error('Error:')} {message}", err=True)
+    typer.echo(f"{palette.error('Error:')} {message}", err=True, color=palette.enabled)

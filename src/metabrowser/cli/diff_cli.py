@@ -13,8 +13,6 @@ compared.
 from __future__ import annotations
 
 import asyncio
-import json
-import sys
 from pathlib import Path
 from typing import NoReturn
 
@@ -295,13 +293,18 @@ def run_diff(
     if patch_path is not None:
         _print_patch(document, patch_path)
         return
-    if fmt == "json":
-        json.dump(dump_document(document), sys.stdout, indent=2, sort_keys=True)
-        sys.stdout.write("\n")
-        return
-    if fmt == "yaml":
-        from metabrowser.cli.core.output import format_yaml
+    if fmt in ("json", "yaml"):
+        from metabrowser.cli.core.output import format_structured
 
-        typer.echo(format_yaml(dump_document(document), sort_keys=True))
+        # Preserve ASCII-escaped, key-sorted JSON to match existing diff wire goldens.
+        typer.echo(
+            format_structured(
+                dump_document(document),
+                "yaml" if fmt == "yaml" else "json",
+                sort_keys=True,
+                ensure_ascii=True,
+            ),
+            color=False,
+        )
         return
     _print_text(document)

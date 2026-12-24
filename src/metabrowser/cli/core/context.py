@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -16,6 +16,7 @@ COLOR_CHOICES: Final[tuple[ColorChoice, ...]] = ("auto", "always", "never")
 DEFAULT_COLOR: Final[ColorChoice] = "auto"
 
 type OutputFormat = Literal["text", "json", "yaml"]
+type StructuredFormat = Literal["json", "yaml"]
 OUTPUT_FORMATS: Final[tuple[OutputFormat, ...]] = ("text", "json", "yaml")
 DEFAULT_FORMAT: Final[OutputFormat] = "text"
 
@@ -52,7 +53,7 @@ def should_colorize(
     color: ColorChoice,
     *,
     is_tty: bool,
-    as_json: bool = False,
+    structured: bool = False,
     output_format: OutputFormat | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> bool:
@@ -66,7 +67,7 @@ def should_colorize(
     4. `FORCE_COLOR` (set and not `"0"`) enables automatic color.
     5. Destination stream TTY detection (`is_tty`).
     """
-    if as_json or (output_format is not None and output_format != "text"):
+    if structured or (output_format is not None and output_format != "text"):
         return False
     if color == "never":
         return False
@@ -149,49 +150,40 @@ def color_option_from_argv(argv: list[str] | None = None) -> ColorChoice:
 
 
 def structured_format_in_argv(argv: list[str] | None = None) -> bool:
-    """Pre-scan raw argv for structured output flags (`--json`, `--yaml`, `--format json|yaml`)."""
+    """Pre-scan raw argv for structured output flags (`--json`, `--yaml`, `--format json|yaml`).
+
+    Scans the full argv so `--format` obeys last-wins during early `--help` color
+    decisions (matching `color_option_from_argv`) while keeping `--json`/`--yaml` sticky.
+    """
     args = sys.argv[1:] if argv is None else argv
+    shorthand_structured = False
+    last_format: str | None = None
     index = 0
     while index < len(args):
         token = args[index]
         if token == "--":
             break
         if token in ("--json", "--yaml"):
-            return True
+            shorthand_structured = True
+            index += 1
+            continue
         if token.startswith("--format="):
             raw = token.split("=", 1)[1].strip().lower()
-            if raw in ("json", "yaml"):
-                return True
+            if raw in OUTPUT_FORMATS:
+                last_format = raw
             index += 1
             continue
         if token == "--format" and index + 1 < len(args):
             raw = args[index + 1].strip().lower()
-            if raw in ("json", "yaml"):
-                return True
+            if raw in OUTPUT_FORMATS:
+                last_format = raw
             index += 2
             continue
         if token in _VALUE_TAKING_OPTIONS:
             index += 2
             continue
         index += 1
-    return False
-
-
-def json_flag_in_argv(argv: list[str] | None = None) -> bool:
-    """Pre-scan raw argv for `--json` so early help color decisions respect it."""
-    args = sys.argv[1:] if argv is None else argv
-    index = 0
-    while index < len(args):
-        token = args[index]
-        if token == "--":
-            break
-        if token == "--json":
-            return True
-        if token in _VALUE_TAKING_OPTIONS:
-            index += 2
-            continue
-        index += 1
-    return False
+    return shorthand_structured or last_format in ("json", "yaml")
 
 
 @dataclass
@@ -199,9 +191,7 @@ class CommandContext:
     """Mutable per-invocation context shared across root group and subcommands."""
 
     output_format: OutputFormat = DEFAULT_FORMAT
-    explicit_format: OutputFormat | None = None
-    explicit_json: bool = False
-    explicit_yaml: bool = False
+    explicit_formats: list[tuple[str, OutputFormat]] = field(default_factory=list)
     color: ColorChoice = DEFAULT_COLOR
     cache_dir: Path | None = None
     config_dir: Path | None = None
@@ -222,42 +212,26 @@ class CommandContext:
         return self.output_format != "text"
 
     def has_explicit_format(self) -> bool:
-        return self.explicit_json or self.explicit_yaml or self.explicit_format is not None
+        return bool(self.explicit_formats)
 
     def format_flag_label(self) -> str:
         """Name the format option the user passed, for accurate error messages."""
-        if self.explicit_json:
-            return "--json"
-        if self.explicit_yaml:
-            return "--yaml"
-        if self.explicit_format is not None:
-            return f"--format {self.explicit_format}"
+        if self.explicit_formats:
+            return self.explicit_formats[0][0]
         return f"--format {self.output_format}"
 
     def resolve_output_format(self, ctx: typer.Context) -> OutputFormat:
         """Validate and finalize `--format`, `--json`, and `--yaml` combinations."""
-        if self.explicit_json and self.explicit_yaml:
-            ctx.fail("--json and --yaml are mutually exclusive")
-        if (
-            self.explicit_json
-            and self.explicit_format is not None
-            and self.explicit_format != "json"
-        ):
-            ctx.fail(f"--json conflicts with --format {self.explicit_format}")
-        if (
-            self.explicit_yaml
-            and self.explicit_format is not None
-            and self.explicit_format != "yaml"
-        ):
-            ctx.fail(f"--yaml conflicts with --format {self.explicit_format}")
-        if self.explicit_json:
-            self.output_format = "json"
-        elif self.explicit_yaml:
-            self.output_format = "yaml"
-        elif self.explicit_format is not None:
-            self.output_format = self.explicit_format
-        else:
+        if not self.explicit_formats:
             self.output_format = DEFAULT_FORMAT
+            return self.output_format
+        first_flag, first_fmt = self.explicit_formats[0]
+        for flag, fmt in self.explicit_formats[1:]:
+            if fmt != first_fmt:
+                if {first_flag, flag} == {"--json", "--yaml"}:
+                    ctx.fail("--json and --yaml are mutually exclusive")
+                ctx.fail(f"{first_flag} conflicts with {flag}")
+        self.output_format = first_fmt
         return self.output_format
 
     def merge(
@@ -272,13 +246,13 @@ class CommandContext:
         log_level: str = "",
     ) -> None:
         if output_format is not None:
-            self.explicit_format = output_format
+            self.explicit_formats.append((f"--format {output_format}", output_format))
             self.output_format = output_format
         if as_json:
-            self.explicit_json = True
+            self.explicit_formats.append(("--json", "json"))
             self.output_format = "json"
         if as_yaml:
-            self.explicit_yaml = True
+            self.explicit_formats.append(("--yaml", "yaml"))
             self.output_format = "yaml"
         if color is not None:
             self.color = color

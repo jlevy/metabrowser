@@ -5,7 +5,7 @@
   See [Command Line](docs/reference-cli.md#the-shape-of-a-command).
 
 - Redesigned `metab plugins list` to display a right-aligned `HOOKS` count instead of a
-  493-column comma-separated route list so the table fits cleanly within 88 columns with
-  no trailing whitespace, added `-v`/`--verbose` for wrapped hook route names, and
-  applied semantic ANSI colorization (TTY / `--color always` only) via a shared table
+  wide comma-separated route list so the table fits cleanly within 88 columns with no
+  trailing whitespace, added `-v`/`--verbose` for wrapped hook route names, and applied
+  semantic ANSI colorization (TTY / `--color always` only) via a shared, sanitized table
   renderer across CLI text outputs.

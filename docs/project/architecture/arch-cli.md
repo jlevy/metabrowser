@@ -44,9 +44,10 @@ live in `cli/core/`:
   Git source (`classify_target`, `require_local_target`, `selection_as_git_source`,
   `resolve_target_or_event_log`) and enforces `--ref`/`--checkout` applicability.
 - `cli/core/output.py` (`OutputManager`, `render_table`, `emit_error`): plain stderr
-  `Error:` formatting (never JSON/YAML, even under structured output), shared JSON and
-  lazy-imported YAML serializers, and an ANSI-aware, zero-trailing-padding table
-  renderer.
+  `Error:` formatting (`OutputManager.error` and `emit_error` stay plain text even under
+  structured output; `metab plugins show <missing>` retains its structured stderr error
+  payload), shared JSON and lazy-imported YAML serializers, and an ANSI-aware,
+  terminal-sanitized, zero-trailing-padding table renderer.
 
 | Command | Command module | Backing module(s) |
 | --- | --- | --- |

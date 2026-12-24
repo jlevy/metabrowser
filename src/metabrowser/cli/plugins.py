@@ -36,7 +36,8 @@ from typing import TYPE_CHECKING, Any
 import typer
 
 from metabrowser.cli.core.context import CommandContext
-from metabrowser.cli.core.output import OutputManager, Palette
+from metabrowser.cli.core.help import MAX_HELP_WIDTH
+from metabrowser.cli.core.output import OutputManager, Palette, sanitize_terminal_text
 from metabrowser.cli.plugin_paths import resolve_extra_plugin_dirs
 from metabrowser.errors import CLIError
 from metabrowser.keymap import check_view_keys
@@ -210,12 +211,14 @@ def list_plugins(
             out.text(pal.title("Data hooks:"))
             for plugin_name, routes in verbose_hooks:
                 wrapped = textwrap.fill(
-                    ", ".join(routes),
-                    width=88,
+                    ", ".join(sanitize_terminal_text(route) for route in routes),
+                    width=MAX_HELP_WIDTH,
                     initial_indent="    ",
                     subsequent_indent="    ",
+                    break_on_hyphens=False,
+                    break_long_words=False,
                 )
-                out.text(f"  {pal.command(plugin_name)}:")
+                out.text(f"  {pal.command(sanitize_terminal_text(plugin_name))}:")
                 out.text(wrapped)
     else:
         out.text(out.stdout_palette.dim("(no plugins discovered)"))
@@ -256,23 +259,28 @@ def show_plugin(
         return
 
     pal = out.stdout_palette
-    out.text(f"{pal.dim('name:')}            {pal.command(plugin.name)}")
-    out.text(f"{pal.dim('display_name:')}    {plugin.manifest.plugin.display_name or '(none)'}")
-    out.text(f"{pal.dim('version:')}         {plugin.manifest.plugin.version}")
-    out.text(f"{pal.dim('sdk_version:')}     {plugin.manifest.plugin.sdk_version}")
-    out.text(f"{pal.dim('source:')}          {_style_source(plugin.source, pal)}")
-    out.text(f"{pal.dim('static_root:')}     {plugin.static_root}")
+    safe = sanitize_terminal_text
+    out.text(f"{pal.dim('name:')}            {pal.command(safe(plugin.name))}")
     out.text(
-        f"{pal.dim('requires:')}        {', '.join(plugin.manifest.plugin.requires) or '(none)'}"
+        f"{pal.dim('display_name:')}    {safe(plugin.manifest.plugin.display_name) or '(none)'}"
+    )
+    out.text(f"{pal.dim('version:')}         {safe(plugin.manifest.plugin.version)}")
+    out.text(f"{pal.dim('sdk_version:')}     {safe(plugin.manifest.plugin.sdk_version)}")
+    out.text(f"{pal.dim('source:')}          {_style_source(safe(plugin.source), pal)}")
+    out.text(f"{pal.dim('static_root:')}     {safe(str(plugin.static_root))}")
+    out.text(
+        f"{pal.dim('requires:')}        "
+        f"{', '.join(safe(req) for req in plugin.manifest.plugin.requires) or '(none)'}"
     )
     out.text(
-        f"{pal.dim('python_requires:')} {', '.join(plugin.manifest.plugin.python_requires) or '(none)'}"
+        f"{pal.dim('python_requires:')} "
+        f"{', '.join(safe(req) for req in plugin.manifest.plugin.python_requires) or '(none)'}"
     )
     out.text("")
     out.text(pal.title("kinds:"))
     for k in plugin.manifest.kind:
         match = k.match.model_dump(exclude_none=True)
-        out.text(f"  - id={k.id} priority={k.priority} match={match}")
+        out.text(f"  - id={safe(k.id)} priority={k.priority} match={safe(repr(match))}")
     out.text("")
     out.text(pal.title("views:"))
     for v in plugin.manifest.view:
@@ -280,16 +288,16 @@ def show_plugin(
         if v.key is not None:
             notes.append(f"key {v.key.upper()}")
         suffix = f" ({', '.join(notes)})" if notes else ""
-        out.text(f"  - {v.kind}/{v.id} '{v.label}'{suffix}")
+        out.text(f"  - {safe(v.kind)}/{safe(v.id)} '{safe(v.label)}'{suffix}")
     out.text("")
     out.text(pal.title("data hooks:"))
     active_hooks = _active_data_hooks(plugin)
     disabled_hooks = _disabled_data_hooks(plugin)
     for h in active_hooks:
         methods = ",".join(h.methods)
-        out.text(f"  - {h.route} [{methods}] -> {h.sidekick}")
+        out.text(f"  - {safe(h.route)} [{methods}] -> {safe(h.sidekick)}")
     if disabled_hooks:
-        routes = ", ".join(h.route for h in disabled_hooks)
+        routes = ", ".join(safe(h.route) for h in disabled_hooks)
         out.text(f"  (disabled for operator-directory plugins: {routes})")
     elif not active_hooks:
         out.text("  (none)")
@@ -297,11 +305,11 @@ def show_plugin(
         out.text("")
         out.text(pal.title("table sources:"))
         for spec in plugin.manifest.table_source:
-            out.text(f"  - {spec.kind} -> {spec.adapter}")
+            out.text(f"  - {safe(spec.kind)} -> {safe(spec.adapter)}")
     out.text("")
     out.text(pal.title("assets in static_root:"))
     for asset in _plugin_assets(plugin):
-        out.text(f"  - {asset}")
+        out.text(f"  - {safe(asset)}")
     if result.errors:
         _echo_discovery_errors(result.errors)
         raise typer.Exit(code=1)
@@ -543,9 +551,13 @@ def doctor_plugins(
     setup = checks[2:]
     if problems:
         err_pal = out.stderr_palette
-        typer.echo(err_pal.error(f"metab doctor: {len(problems)} problem(s):"), err=True)
+        typer.echo(
+            err_pal.error(f"metab doctor: {len(problems)} problem(s):"),
+            err=True,
+            color=err_pal.enabled,
+        )
         for problem in problems:
-            typer.echo(f"  • {problem}", err=True)
+            typer.echo(f"  • {problem}", err=True, color=err_pal.enabled)
         _echo_requirements(requirements, err=True)
         _echo_sections(providers, setup, err=True, palette=err_pal)
         raise typer.Exit(code=1)
@@ -611,9 +623,9 @@ def _echo_sections(
     for check in checks:
         lines = check.lines()
         if lines:
-            typer.echo(_style_check_line(lines[0], check.state, pal), err=err)
+            typer.echo(_style_check_line(lines[0], check.state, pal), err=err, color=pal.enabled)
         for line in lines[1:]:
-            typer.echo(line, err=err)
+            typer.echo(line, err=err, color=pal.enabled)
 
 
 def _plugins_with_index_check(plugins: list[LoadedPlugin]) -> list[str]:
