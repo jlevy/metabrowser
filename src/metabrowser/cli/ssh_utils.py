@@ -35,6 +35,15 @@ def wrap_with_stdin_watchdog(inner_cmd: str) -> str:
     return "bash -c " + shlex.quote(script)
 
 
+def _validate_host(host: str) -> str:
+    """Reject empty, option-like, or control-character host arguments before spawning ssh/gcloud."""
+    if not host or host.startswith("-"):
+        raise ValueError(f"invalid SSH host: {host!r}")
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host):
+        raise ValueError(f"invalid SSH host: {host!r}")
+    return host
+
+
 def build_ssh_command(
     host: str,
     *,
@@ -57,6 +66,7 @@ def build_ssh_command(
         Allocate a TTY (``-t``) for commands that need terminal interaction
         (e.g. tmux attach).  For GCP mode this is passed after ``--``.
     """
+    _validate_host(host)
     if gcp:
         cmd = ["gcloud", "compute", "ssh", host, "--zone", zone]
         if project:
@@ -73,7 +83,7 @@ def build_ssh_command(
             cmd += shlex.split(ssh_options)
         if interactive:
             cmd += ["-t"]
-        cmd += [host, remote_cmd]
+        cmd += ["--", host, remote_cmd]
     return cmd
 
 
@@ -97,6 +107,7 @@ def build_ssh_tunnel_command(
         Use ``--tunnel-through-iap`` for GCP VMs without external IPs.
         Only valid when ``gcp=True``.
     """
+    _validate_host(host)
     tunnel_spec = f"{local_port}:localhost:{remote_port}"
 
     if gcp:
@@ -110,6 +121,6 @@ def build_ssh_tunnel_command(
         cmd = ["ssh"]
         if ssh_options:
             cmd += shlex.split(ssh_options)
-        cmd += ["-L", tunnel_spec, host, remote_cmd]
+        cmd += ["-L", tunnel_spec, "--", host, remote_cmd]
 
     return cmd

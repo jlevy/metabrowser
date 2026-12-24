@@ -41,6 +41,7 @@ from metabrowser.diff.format import (
     dump_document,
     validate_document,
 )
+from metabrowser.errors import CLIError
 from metabrowser.git.process import GitError, run_git
 
 _KIND_LETTERS = {
@@ -54,17 +55,21 @@ _KIND_LETTERS = {
 }
 
 
-def _fail(message: str) -> NoReturn:
+def _fail(message: str, *, raise_cli_error: bool = False) -> NoReturn:
+    if raise_cli_error:
+        raise CLIError(message)
     typer.echo(f"diff error: {message}", err=True)
     raise typer.Exit(code=2)
 
 
-def _load_patch_document(root: Path, spec: str) -> ChangeSetDocument:
+def _load_patch_document(
+    root: Path, spec: str, *, raise_cli_error: bool = False
+) -> ChangeSetDocument:
     candidate = (root / spec).resolve()
     try:
         candidate.relative_to(root.resolve())
     except ValueError:
-        _fail(f"patch path {spec!r} escapes the served root")
+        _fail(f"patch path {spec!r} escapes the served root", raise_cli_error=raise_cli_error)
     data = candidate.read_bytes()[: MAX_PATCH_BYTES + 1]
     return parse_unified_patch(data)
 
@@ -109,13 +114,13 @@ async def _hydrate_git_document(root: Path, spec: str) -> ChangeSetDocument:
     return validate_document(dump_document(document))
 
 
-def _build_document(root: Path, spec: str) -> ChangeSetDocument:
+def _build_document(root: Path, spec: str, *, raise_cli_error: bool = False) -> ChangeSetDocument:
     if spec.endswith((".patch", ".diff")) and (root / spec).is_file():
-        return _load_patch_document(root, spec)
+        return _load_patch_document(root, spec, raise_cli_error=raise_cli_error)
     try:
         return asyncio.run(_hydrate_git_document(root, spec))
     except (DiffSourceError, GitError) as exc:
-        _fail(str(exc))
+        _fail(str(exc), raise_cli_error=raise_cli_error)
 
 
 def line_totals(additions: int | None, deletions: int | None) -> str:
@@ -178,14 +183,19 @@ def _print_text(document: ChangeSetDocument) -> None:
         typer.echo(f"truncated: continue from cursor {document.manifest.cursor!r}")
 
 
-def _print_patch(document: ChangeSetDocument, wanted_path: str) -> None:
+def _print_patch(
+    document: ChangeSetDocument, wanted_path: str, *, raise_cli_error: bool = False
+) -> None:
     for change in document.manifest.files:
         side = change.new or change.old
         if side is None or side.path != wanted_path:
             continue
         patch = document.patches.get(change.id)
         if patch is None:
-            _fail(f"{wanted_path!r} carries no textual patch ({change.availability.value})")
+            _fail(
+                f"{wanted_path!r} carries no textual patch ({change.availability.value})",
+                raise_cli_error=raise_cli_error,
+            )
             return
         for hunk in patch.hunks:
             heading = f" {hunk.heading}" if hunk.heading else ""
@@ -199,7 +209,10 @@ def _print_patch(document: ChangeSetDocument, wanted_path: str) -> None:
                 if line.no_newline:
                     typer.echo("\\ No newline at end of file")
         return
-    _fail(f"no changed file named {wanted_path!r} in this comparison")
+    _fail(
+        f"no changed file named {wanted_path!r} in this comparison",
+        raise_cli_error=raise_cli_error,
+    )
 
 
 async def _materialize(root: Path, revision: str) -> TreeSnapshot:
@@ -219,11 +232,20 @@ async def _materialize(root: Path, revision: str) -> TreeSnapshot:
     return TreeSnapshot(entries=entries)
 
 
-def _check_apply(root: Path, document: ChangeSetDocument) -> None:
+def _check_apply(
+    root: Path,
+    document: ChangeSetDocument,
+    *,
+    raise_cli_error: bool = False,
+    check_flag: str = "--diff-check",
+) -> None:
     """The oracle, from the command line: rebuild the target tree and compare."""
     resolved = document.resolved
     if resolved.right.kind is not SnapshotKind.commit or resolved.right.id is None:
-        _fail("--diff-check needs a revision comparison, not a patch file")
+        _fail(
+            f"{check_flag} needs a revision comparison, not a patch file",
+            raise_cli_error=raise_cli_error,
+        )
         return
     # The oracle applies every file, so a comparison with a file it cannot apply is refused
     # by name: a file too large for one patch, one the diff did not produce, or one unmerged.
@@ -235,8 +257,9 @@ def _check_apply(root: Path, document: ChangeSetDocument) -> None:
     if unapplied:
         states = sorted({change.availability.value for change in unapplied})
         _fail(
-            f"--diff-check cannot apply {len(unapplied)} file(s) that are "
-            f"{', '.join(states)}: {name_paths([display_path(change) for change in unapplied])}"
+            f"{check_flag} cannot apply {len(unapplied)} file(s) that are "
+            f"{', '.join(states)}: {name_paths([display_path(change) for change in unapplied])}",
+            raise_cli_error=raise_cli_error,
         )
         return
 
@@ -270,7 +293,10 @@ def _check_apply(root: Path, document: ChangeSetDocument) -> None:
         produced_hash, target_hash = asyncio.run(run_check())
     except ApplyError as exc:
         # A document the oracle cannot apply at all is a refusal, not a traceback.
-        _fail(f"--diff-check could not apply this comparison: {exc}")
+        _fail(
+            f"{check_flag} could not apply this comparison: {exc}",
+            raise_cli_error=raise_cli_error,
+        )
         return
     typer.echo(f"produced {produced_hash}")
     typer.echo(f"target   {target_hash}")
@@ -287,16 +313,21 @@ def run_diff(
     fmt: str,
     patch_path: str | None,
     check: bool,
+    raise_cli_error: bool = False,
+    check_flag: str = "--diff-check",
 ) -> None:
     if fmt == "yaml":
         # Silence would claim success while printing the wrong format.
-        _fail("--format yaml is not supported in diff mode; use text or json")
-    document = _build_document(root, spec)
+        _fail(
+            "--format yaml is not supported in diff mode; use text or json",
+            raise_cli_error=raise_cli_error,
+        )
+    document = _build_document(root, spec, raise_cli_error=raise_cli_error)
     if check:
-        _check_apply(root, document)
+        _check_apply(root, document, raise_cli_error=raise_cli_error, check_flag=check_flag)
         return
     if patch_path is not None:
-        _print_patch(document, patch_path)
+        _print_patch(document, patch_path, raise_cli_error=raise_cli_error)
         return
     if fmt == "json":
         json.dump(dump_document(document), sys.stdout, indent=2, sort_keys=True)
