@@ -33,7 +33,14 @@ $ node tests/dom/page-labels-session.js
 {"name":"empty pulls host waits for mounted page","browser":"Pull requests","messages":13,"native":null}
 {"name":"pulls overview and filter","browser":"Pull requests","messages":14,"native":{"title":"Pull requests","icon":"list","context":"Closed"}}
 {"name":"neutral Commits entry owns the preview","browser":"Commits","messages":15,"native":{"title":"Commits","icon":"gitCommit","context":null}}
-{"name":"ordinary browser updates its title without posting","browser":"index.md","messages":15,"native":null}
+{"name":"checkout entry identifies the working tree","browser":"proof.txt","messages":16,"native":{"title":"proof.txt","icon":"fileText","context":"Working tree"}}
+{"name":"qualified working tree","browser":"proof.txt","messages":17,"native":{"title":"proof.txt","icon":"fileText","context":"Working tree"}}
+{"name":"named branch","browser":"proof.txt","messages":18,"native":{"title":"proof.txt","icon":"fileText","context":"main"}}
+{"name":"remote branch","browser":"proof.txt","messages":19,"native":{"title":"proof.txt","icon":"fileText","context":"Remote upstream/main"}}
+{"name":"tag with the branch's name","browser":"proof.txt","messages":20,"native":{"title":"proof.txt","icon":"fileText","context":"Tag main"}}
+{"name":"fixed revision","browser":"proof.txt","messages":21,"native":{"title":"proof.txt","icon":"fileText","context":"Commit abc1234"}}
+{"name":"pull request head","browser":"proof.txt","messages":22,"native":{"title":"proof.txt","icon":"fileText","context":"Pull request #23"}}
+{"name":"ordinary browser updates its title without posting","browser":"index.md","messages":22,"native":null}
 ? 0
 ```
 

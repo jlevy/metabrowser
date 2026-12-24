@@ -283,7 +283,7 @@ graph changes namespace when that replacement changes (`devtools/vendor_assets.p
 KPress’s diagram renderer and controls are two more, `kpress-diagrams` and
 `kpress-diagram-controls`, published at the stamped URLs a render’s manifest names, so
 they share the document’s one KPress runtime.
-KPress loads through `loadKpressAssets` in `static/plugin-sdk.js` instead: its
+KPress loads through `loadKpressAssets` in `static/plugin-sdk-views.js` instead: its
 stylesheets first, then the import map the KPress asset manifest carries, when it has
 one, then the manifest’s module and classic entry points as scripts, with its
 table-of-contents module through dynamic `import()`.

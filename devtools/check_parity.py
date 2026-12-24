@@ -260,9 +260,14 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
             primary_arg, "/commit"
         ):
             return True
-        if surface in {"/view", "/commit", "/pull", "/pulls", "/stack"} and _route_token_matches(
-            primary_arg, surface
-        ):
+        if surface in {
+            "/view",
+            "/tree",
+            "/commit",
+            "/pull",
+            "/pulls",
+            "/stack",
+        } and _route_token_matches(primary_arg, surface):
             return True
     for mode, surfaces in _INDIRECT_MODES.items():
         if subcommand == mode and _cli_mentions_subcommand(cli, mode) and surface in surfaces:
@@ -320,7 +325,7 @@ def registered_surfaces() -> set[str]:
             # check enforces starts at the route. Enumerating only `/api/` left them
             # ungoverned even after --show learned to resolve them.
             if route.startswith(
-                ("/api/", "/view", "/commit", "/pull", "/stack", "/raw", "/_debug")
+                ("/api/", "/view", "/tree", "/commit", "/pull", "/stack", "/raw", "/_debug")
             ):
                 # Route patterns carry placeholders; the table documents the shape.
                 surfaces.add(route.split("{", 1)[0].rstrip("/"))

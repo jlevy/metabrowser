@@ -63,6 +63,7 @@ const SHELL_FUNCTIONS = [
   "_scheduleEsStableReset",
   "_scheduleInventoryReconnect",
   "parkInventoryEventStream",
+  "scopedEventSource",
   "_createInventoryEventSource",
   "startInventoryEventStream",
   "announceUnchangedSnapshot",

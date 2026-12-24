@@ -18,7 +18,8 @@
 
     const image = container.ownerDocument.createElement("img");
     image.setAttribute("class", "file-image");
-    image.setAttribute("src", `/raw?path=${encodeURIComponent(ctx.path)}`);
+    const raw = `/raw?path=${encodeURIComponent(ctx.path)}`;
+    image.setAttribute("src", mb.navigation?.rawHref?.(raw) ?? raw);
     // Navigation identity stays the GitPath wire; alt is the display name.
     const route = window.MetabrowserNavigationRoute;
     const alt =

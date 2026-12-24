@@ -119,10 +119,12 @@
 // partialNoticeHtml, refChip/refChipHtml/mergeRefs/mountRefMenus,
 // actorIdentity/actorIdentityHtml, counterpartButton/mountCounterpart,
 // ageBucket/ageLabel/ageLabelHtml/retellAge,
-// renderTextTruncationWarning, renderTextLoadMoreFooter, langForPath
-// and langForExtension -- and the syntax service, highlightSyntax and
-// isLargeTextPreview, are defined in plugin-sdk-views.js, which is not a startup
-// script. It is on this object before any plugin's code runs: see loadPluginsForKind.
+// renderTextTruncationWarning, renderTextLoadMoreFooter, langForPath,
+// langForExtension, fetchKpressRender, loadKpressAssets, kpressInitToc,
+// formatKpressError, and loadStructuredTree -- and the syntax service,
+// highlightSyntax and isLargeTextPreview, are defined in plugin-sdk-views.js,
+// which is not a startup script. It is on this object before any plugin's code
+// runs: see loadPluginsForKind.
 //
 // Plugins register from index.js with code like:
 //   const mb = window.metabrowser;
@@ -148,15 +150,8 @@
 
   // Internal registry: kindId -> Map<viewId, {render, dispose?}>.
   const _viewRegistry = new Map();
-  /** @type {Set<string>} */
-  const _loadedKpressAssets = new Set();
-  /** @type {Map<string, Promise<void>>} */
-  const _loadingKpressAssets = new Map();
-  const _KPRESS_ASSET_MANIFEST_SCHEMA = "kpress-asset-manifest-v2";
   /** Bounds a missing manifest-owned plugin asset load/error event. */
   const _pluginAssetLoadTimeoutMs = 10_000;
-  /** Bounds a missing stylesheet load/error event before a later render can retry. */
-  const _stylesheetLoadTimeoutMs = 10_000;
   /** Detects cached stylesheets whose browsers expose `sheet` without a load event. */
   const _stylesheetReadyPollMs = 50;
   const _emptyFileCatalogSnapshot = Object.freeze({
@@ -615,7 +610,6 @@
   }
 
   const PLUGIN_DATA_FAILED = "Could not load this view's data.";
-  const KPRESS_RENDER_FAILED = "This document could not be rendered.";
 
   async function fetchJsonl(path, opts) {
     // Plugins fetch JSONL content through the same /api/file endpoint the
@@ -1068,277 +1062,6 @@
     return { svg: icon.svg, className: icon.cls, style: icon.style };
   }
 
-  function formatKpressError(payload) {
-    const body = payload && typeof payload === "object" ? payload : {};
-    return typeof body.error === "string" && body.error ? body.error : KPRESS_RENDER_FAILED;
-  }
-
-  function _headOrBody() {
-    return global.document && (global.document.head || global.document.body);
-  }
-
-  /**
-   * Share an in-flight load and mark the asset complete only after it succeeds.
-   * @param {string} key
-   * @param {() => Promise<void>} load
-   * @returns {Promise<void>}
-   */
-  function _loadKpressAssetOnce(key, load) {
-    if (_loadedKpressAssets.has(key)) {
-      return Promise.resolve();
-    }
-    const existing = _loadingKpressAssets.get(key);
-    if (existing) {
-      return existing;
-    }
-    const pending = load()
-      .then(() => {
-        _loadedKpressAssets.add(key);
-      })
-      .finally(() => {
-        _loadingKpressAssets.delete(key);
-      });
-    _loadingKpressAssets.set(key, pending);
-    return pending;
-  }
-
-  /**
-   * Whether the page itself links `url` as a stylesheet: a `<link>` the page was served
-   * with, not one this loader appended (those carry data-kpress-asset and are tracked in
-   * the loaded and loading sets).
-   * @param {string} url
-   * @returns {boolean}
-   */
-  function _pageLinksStylesheet(url) {
-    const doc = global.document;
-    if (typeof doc.querySelectorAll !== "function") {
-      return false;
-    }
-    const wanted = new URL(url, doc.baseURI).href;
-    const links = /** @type {NodeListOf<HTMLLinkElement>} */ (
-      doc.querySelectorAll('link[rel~="stylesheet"]:not([data-kpress-asset])')
-    );
-    return Array.from(links).some((link) => link.href === wanted);
-  }
-
-  /** @param {string} url @returns {Promise<void>} */
-  function _loadStylesheet(url) {
-    if (!url || !global.document) {
-      return Promise.resolve();
-    }
-    const parent = _headOrBody();
-    if (!parent || typeof global.document.createElement !== "function") {
-      return Promise.resolve();
-    }
-    // A sheet the page already links is loaded, and a second link would move its rules
-    // later in the cascade. The shell's <head> links KPress's style-tokens.css before
-    // static/styles.css, so the shell's :root tokens outrank KPress's same-named ones
-    // (--font-sans, --font-mono, --kpress-print-page-margin). Linked again after
-    // styles.css, KPress's would win from the first rendered document on.
-    if (!_loadedKpressAssets.has(url) && _pageLinksStylesheet(url)) {
-      _loadedKpressAssets.add(url);
-    }
-    return _loadKpressAssetOnce(
-      url,
-      () =>
-        new Promise((resolve, reject) => {
-          const link = global.document.createElement("link");
-          let settled = false;
-          /** @type {ReturnType<typeof setTimeout> | null} */
-          let readyPoll = null;
-          /** @type {ReturnType<typeof setTimeout> | null} */
-          let loadTimeout = null;
-
-          const clearLoadTimers = () => {
-            if (readyPoll !== null) {
-              clearTimeout(readyPoll);
-            }
-            if (loadTimeout !== null) {
-              clearTimeout(loadTimeout);
-            }
-          };
-          const succeed = () => {
-            if (settled) {
-              return;
-            }
-            settled = true;
-            clearLoadTimers();
-            resolve();
-          };
-          /** @param {Error} error */
-          const fail = (error) => {
-            if (settled) {
-              return;
-            }
-            settled = true;
-            clearLoadTimers();
-            if (typeof link.remove === "function") {
-              link.remove();
-            }
-            reject(error);
-          };
-          const detectCachedStylesheet = () => {
-            if (settled) {
-              return;
-            }
-            if (link.sheet) {
-              succeed();
-              return;
-            }
-            readyPoll = setTimeout(detectCachedStylesheet, _stylesheetReadyPollMs);
-          };
-
-          link.rel = "stylesheet";
-          link.href = url;
-          link.setAttribute("data-kpress-asset", "");
-          link.onload = succeed;
-          link.onerror = () => fail(new Error(`Failed to load KPress stylesheet: ${url}`));
-          loadTimeout = setTimeout(
-            () => fail(new Error(`Timed out loading KPress stylesheet: ${url}`)),
-            _stylesheetLoadTimeoutMs,
-          );
-          parent.appendChild(link);
-          detectCachedStylesheet();
-        }),
-    );
-  }
-
-  /** @param {string} url @param {"module" | "classic"} loading @returns {Promise<void>} */
-  function _loadScript(url, loading) {
-    if (!url || !global.document) {
-      return Promise.resolve();
-    }
-    const parent = _headOrBody();
-    if (!parent || typeof global.document.createElement !== "function") {
-      return Promise.resolve();
-    }
-    return _loadKpressAssetOnce(
-      url,
-      () =>
-        new Promise((resolve, reject) => {
-          const script = global.document.createElement("script");
-          script.type = loading === "classic" ? "text/javascript" : "module";
-          script.src = url;
-          script.async = false;
-          script.setAttribute("data-kpress-asset", "");
-          script.onload = () => resolve();
-          script.onerror = () => {
-            if (typeof script.remove === "function") {
-              script.remove();
-            }
-            reject(new Error(`Failed to load KPress asset: ${url}`));
-          };
-          parent.appendChild(script);
-        }),
-    );
-  }
-
-  // toc.js is loaded via dynamic import (not a <script> tag) so we can capture
-  // its initKpressToc export and drive it per rendered document. Its load-time
-  // self-init runs once against the page; per-render wiring + teardown is owned
-  // by kpressInitToc below.
-  let _kpressInitTocFn = null;
-  function _isTocScript(asset, url) {
-    return asset?.id === "js/toc.js" || url.endsWith("/toc.js");
-  }
-  async function _loadKpressTocModule(url) {
-    try {
-      await _loadKpressAssetOnce(url, async () => {
-        const mod = await import(url);
-        if (mod && typeof mod.initKpressToc === "function") {
-          _kpressInitTocFn = mod.initKpressToc;
-        }
-      });
-    } catch (err) {
-      // A failed TOC module must not break document rendering; the doc still
-      // shows, just without sidebar/drawer behavior.
-      if (global.console?.warn) {
-        global.console.warn("metabrowser: failed to load kpress toc.js", err);
-      }
-    }
-  }
-
-  function _kpressAssetUrl(asset) {
-    return asset?.public_url || asset?.output_path || asset?.path || "";
-  }
-
-  function _installKpressImportMap(importMap) {
-    if (!importMap || typeof importMap !== "object" || !Object.keys(importMap).length) {
-      return;
-    }
-    const parent = _headOrBody();
-    if (!parent || !global.document || typeof global.document.createElement !== "function") {
-      return;
-    }
-    const payload = JSON.stringify({ imports: importMap });
-    const key = `importmap:${payload}`;
-    if (_loadedKpressAssets.has(key)) {
-      return;
-    }
-    const script = global.document.createElement("script");
-    script.type = "importmap";
-    script.textContent = payload;
-    script.setAttribute("data-kpress-asset", "");
-    parent.appendChild(script);
-    _loadedKpressAssets.add(key);
-  }
-
-  function _validateKpressAssetManifest(manifest) {
-    if (!manifest || manifest.schema_version !== _KPRESS_ASSET_MANIFEST_SCHEMA) {
-      throw new Error(
-        `Unsupported KPress asset manifest schema: ${manifest?.schema_version || "missing"}`,
-      );
-    }
-    if (!Array.isArray(manifest.assets)) {
-      throw new Error("Invalid KPress asset manifest: assets must be an array");
-    }
-    for (const asset of manifest.assets) {
-      if (!asset?.entry_point || asset.loading === "resource") {
-        continue;
-      }
-      if (!_kpressAssetUrl(asset)) {
-        throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
-      }
-    }
-  }
-
-  async function loadKpressAssets(manifest) {
-    _validateKpressAssetManifest(manifest);
-    const entryPoints = manifest.assets.filter((asset) => asset?.entry_point === true);
-    for (const asset of entryPoints) {
-      if (asset.loading !== "stylesheet") {
-        continue;
-      }
-      const url = _kpressAssetUrl(asset);
-      if (!url) {
-        throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
-      }
-      await _loadStylesheet(url);
-    }
-    _installKpressImportMap(manifest.import_map);
-    for (const asset of entryPoints) {
-      if (asset.loading !== "module" && asset.loading !== "classic") {
-        continue;
-      }
-      const url = _kpressAssetUrl(asset);
-      if (!url) {
-        throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
-      }
-      if (_isTocScript(asset, url)) {
-        await _loadKpressTocModule(url);
-        continue;
-      }
-      // The Markdown plugin imports KPress's diagram module itself, with the figures and
-      // the Mermaid it supplies (builtin_plugins/markdown/diagrams.js, through the
-      // `kpress-diagrams` module bundle at this same URL). Loaded here, it would bind its
-      // zero-configuration behavior, which draws nothing without `globalThis.mermaid`.
-      if (asset?.id === "js/diagrams.js" || url.endsWith("/diagrams.js")) {
-        continue;
-      }
-      await _loadScript(url, asset.loading);
-    }
-  }
-
   // "Idle Work" in docs/project/architecture/arch-browser-shell.md.
   const IDLE_INPUT_QUIET_MS = 250;
   let _lastInput = -Infinity;
@@ -1420,121 +1143,6 @@
       );
     }
     return loadPluginsForKind(kind);
-  }
-
-  // Wire KPress's TOC for a freshly mounted document and return its disposer.
-  // KPress's toc.js owns the behavior; the host's only jobs are to mark a scroll
-  // element [data-kpress-viewport] (the preview pane) and call this on mount /
-  // dispose on unmount. Returns null if toc.js has not loaded yet. *config* is
-  // KPress's own per-binding configuration, such as the toggle's `visible` policy
-  // the Markdown plugin supplies (builtin_plugins/markdown/toc-toggle.js).
-  function kpressInitToc(container, config) {
-    if (typeof _kpressInitTocFn !== "function" || !container) {
-      return null;
-    }
-    try {
-      return _kpressInitTocFn(container, config);
-    } catch (err) {
-      if (global.console?.warn) {
-        global.console.warn("metabrowser: kpress toc init failed", err);
-      }
-      return null;
-    }
-  }
-
-  // Per-path in-flight controller so a fast file switch aborts the older
-  // request rather than racing two responses into the same container.
-  const _kpressInflight = new Map();
-
-  async function fetchKpressRender(ctx, viewId, options) {
-    const path = options?.path || ctx?.path;
-    if (!path) {
-      throw new Error("fetchKpressRender: ctx.path is required");
-    }
-    const url = new URL("/api/kpress/render", global.location.origin);
-    url.searchParams.set("path", path);
-    url.searchParams.set("view", viewId || "document");
-    const profile = options && (options.profile || options.printProfile);
-    if (profile) {
-      url.searchParams.set("profile", profile);
-    }
-    // "off" for a document embedded in host navigation that is already the
-    // reader's way around it; omitted means KPress' own thresholds decide.
-    const includeToc = options?.includeToc;
-    if (includeToc) {
-      url.searchParams.set("toc", includeToc);
-    }
-    const dedupKey = options?.dedupKey || path;
-    const previous = _kpressInflight.get(dedupKey);
-    if (previous) {
-      previous.abort();
-    }
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const externalSignal = options?.signal;
-    const abortFromExternal = () => controller?.abort();
-    if (externalSignal?.aborted) {
-      controller?.abort();
-    } else {
-      externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
-    }
-    if (controller) {
-      _kpressInflight.set(dedupKey, controller);
-    }
-
-    const sourceText = options?.sourceText;
-    if (sourceText !== undefined && typeof sourceText !== "string") {
-      throw new Error("fetchKpressRender: options.sourceText must be a string");
-    }
-    let resp;
-    try {
-      const fetchOptions =
-        sourceText === undefined
-          ? { method: "GET", signal: controller ? controller.signal : undefined }
-          : {
-              body: JSON.stringify({
-                path,
-                profile,
-                source_text: sourceText,
-                view: viewId || "document",
-              }),
-              headers: { "content-type": "application/json" },
-              method: "POST",
-              signal: controller ? controller.signal : undefined,
-            };
-      resp = await fetch(url.toString(), fetchOptions);
-    } finally {
-      externalSignal?.removeEventListener("abort", abortFromExternal);
-      if (controller && _kpressInflight.get(dedupKey) === controller) {
-        _kpressInflight.delete(dedupKey);
-      }
-    }
-
-    let payload = null;
-    try {
-      payload = await resp.json();
-    } catch (_e) {
-      payload = { error: KPRESS_RENDER_FAILED };
-    }
-    if (!resp.ok) {
-      /** @type {Error & {status?: number, payload?: unknown}} */
-      const err = new Error(formatKpressError(payload));
-      err.status = resp.status;
-      err.payload = payload;
-      throw err;
-    }
-    const assets = payload.assets || {};
-    _validateKpressAssetManifest(assets);
-    try {
-      await loadKpressAssets(assets);
-    } catch (err) {
-      if (global.console?.warn) {
-        global.console.warn(
-          "metabrowser: KPress document rendered with one or more unavailable assets",
-          err,
-        );
-      }
-    }
-    return payload;
   }
 
   function formatSize(bytes) {
@@ -1803,23 +1411,6 @@
     highlightChange,
     clearChangeHighlight,
     plugins: Object.freeze({ load: loadPluginExports }),
-    async loadStructuredTree() {
-      const [, , expansion] = await Promise.all([
-        ensureAsset("structured-tree"),
-        _loadStylesheet("/static/structured-tree.css"),
-        import("./structured-expansion.js"),
-      ]);
-      const preview = global.__structuredPreview;
-      const tree = global.__structuredTree;
-      if (!preview || !tree) {
-        throw new Error("Structured Tree unavailable");
-      }
-      return {
-        ...preview,
-        ...tree,
-        renderInlineTree: expansion.createTreeRenderer(tree.renderInlineTree),
-      };
-    },
     registerView: registerView,
     getRegisteredView: getRegisteredView,
     listViewsForKind: listViewsForKind,
@@ -1846,14 +1437,10 @@
     navigation: global.MetabrowserNavigationRoute.navigation,
     sourceKind: sourceKind,
     repository: repository,
-    fetchKpressRender: fetchKpressRender,
-    loadKpressAssets: loadKpressAssets,
     ensureAsset: ensureAsset,
     ensureModule: ensureModule,
     ensureKindAssets: ensureKindAssets,
     whenIdle: whenIdle,
-    kpressInitToc: kpressInitToc,
-    formatKpressError: formatKpressError,
     // static/charts.js, in the `chart` bundle the wrapper needs, replaces this.
     chart() {
       throw new Error('metabrowser.chart: await metabrowser.ensureAsset("chart") first');

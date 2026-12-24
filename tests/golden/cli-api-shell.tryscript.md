@@ -1347,6 +1347,14 @@ status: 200
       "kind": "browser"
     },
     {
+      "path": "/tree/{rest:path}",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
       "path": "/view/{path:path}",
       "methods": [
         "GET",
@@ -1371,7 +1379,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 122
+  "count": 123
 }
 ? 0
 ```

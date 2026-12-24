@@ -16,6 +16,11 @@
    */
   function rawDocumentUrl(inventoryPath) {
     const href = mb.navigation.href({ path: inventoryPath });
+    const worktree = "/tree/worktree/";
+    if (href.startsWith(worktree)) {
+      // An authored relative URL in this document also resolves under /raw-worktree/.
+      return `/raw-worktree/${href.slice(worktree.length)}`;
+    }
     if (!href.startsWith("/view/")) {
       throw new TypeError("html preview requires a view href");
     }

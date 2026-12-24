@@ -312,7 +312,7 @@
       // Git discovery can fail between saving a history entry and reloading it.
       const state = { ...window.history.state };
       delete state.gitLanding;
-      window.history.replaceState(state, "", "/view/");
+      window.history.replaceState(state, "", window.MetabrowserNavigationRoute.href({ path: "" }));
       await deps.restore();
     }
 
@@ -398,7 +398,9 @@
       // pull request yet, it lands on the list with its entry marked as a landing, and the
       // list replaces the entry with its top pull request once it draws one
       // (pulls-panel.js, landOnTop).
-      const listed = saved?.href ?? (panelId === "pulls" ? "/pulls" : "/view/");
+      const listed =
+        saved?.href ??
+        (panelId === "pulls" ? "/pulls" : window.MetabrowserNavigationRoute.href({ path: "" }));
       const onList = panelId === "pulls" && (listed === "/pulls" || listed.startsWith("/pulls?"));
       const top = onList ? (window.MetabrowserPullsNav?.landingHref?.() ?? null) : null;
       const href = top ?? listed;
@@ -504,6 +506,10 @@
      * @param {() => void} show
      */
     function land(panelId, href, state, show) {
+      if (panelId === "pulls" && window.METABROWSER_TREE_SOURCE !== undefined) {
+        window.location.assign(href);
+        return;
+      }
       if (panelId !== activeNavPanelId) {
         deps.cancelPreview();
       }

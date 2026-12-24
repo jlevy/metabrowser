@@ -1962,6 +1962,9 @@
         pluginSdk.repository ? pluginSdk.loadRepositoryLinks() : null,
       ]);
       if (body.html !== "") {
+        if (typeof pluginSdk.loadKpressAssets !== "function") {
+          await pluginSdk.ensureAsset("sdk-views");
+        }
         bodyStyles ??= pluginSdk.loadKpressAssets(body.assets);
         await bodyStyles.catch((/** @type {unknown} */ error) => {
           bodyStyles = null;

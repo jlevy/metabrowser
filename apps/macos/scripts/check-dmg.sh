@@ -91,6 +91,19 @@ cmp -s "$expected_notice" "$app/Contents/Resources/${app_glyph_license##*/}" ||
   die "$name is missing the Lucide source kind glyph notice, or its contents differ"
 ok "$name includes the Lucide source kind glyph notice"
 
+for font_file in "${app_font_files[@]}"; do
+  font_source="$app_font_directory/$font_file"
+  expected_font="../../$font_source"
+  if [[ -n "${EXPECTED_COMMIT:-}" ]]; then
+    expected_font="$work/$font_file"
+    git cat-file blob "$EXPECTED_COMMIT:$font_source" >"$expected_font" ||
+      die "could not read $font_file at $EXPECTED_COMMIT; check out the release commit"
+  fi
+  cmp -s "$expected_font" "$app/Contents/Resources/Fonts/$font_file" ||
+    die "$name is missing $font_file, or its contents differ"
+done
+ok "$name includes the Source Sans 3 faces and license"
+
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
 require_no_entitlements "$app"

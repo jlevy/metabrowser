@@ -43,6 +43,46 @@ $ node tests/dom/source-ref-selector-session.js
 {
   "steps": [
     {
+      "step": "a qualified branch keeps an existing file",
+      "requests": [
+        "HEAD /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Remote branch: origin/topic",
+        "open": false
+      },
+      "navigated": [
+        "/tree/branch/feature/NOTES.md"
+      ]
+    },
+    {
+      "step": "a qualified branch without the file opens at its root",
+      "requests": [
+        "HEAD /api/file?tree_view=%2Ftree%2Fbranch%2Ffeature%2FNOTES.md"
+      ],
+      "filterPending": false,
+      "paint": {
+        "button": "Remote branch: origin/topic",
+        "open": false
+      },
+      "navigated": [
+        "/tree/branch/feature/"
+      ]
+    },
+    {
+      "step": "a qualified branch keeps Commits selected",
+      "requests": [],
+      "filterPending": false,
+      "paint": {
+        "button": "Remote branch: origin/topic",
+        "open": false
+      },
+      "navigated": [
+        "/tree/branch/feature/ {\"gitLanding\":true}"
+      ]
+    },
+    {
       "step": "the button names the served branch",
       "requests": [],
       "filterPending": false,
