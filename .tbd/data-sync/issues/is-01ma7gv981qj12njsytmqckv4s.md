@@ -5,7 +5,7 @@ title: "Phase 1: Unified Issues/PR WAL catalog, faceted filtering/sorting, Issue
 kind: feature
 status: in_progress
 priority: 1
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -22,7 +22,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-19T16:06:05.823Z
-updated_at: 2026-12-24T18:05:54.705Z
+updated_at: 2026-12-24T20:33:28.295Z
 started_at: 2026-12-24T18:05:54.704Z
 ---
 Implement Phase 4 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): issue_checkpoint, issues, issues_fts, and issue_refresh_stamps tables in catalog.sqlite3, Issues (I) main tab beside Pulls (applying OD-8: sqlite/fsqlite Info -> D, folder Files -> L), /issues list on mb.objects.mountList, offline Quick Search (#N + FTS5), and updates issues source.
+
+## Notes
+
+Formal GitHub Stack #1205 submitted (base: stack/pulse-p3-7-2-flicker-kill-and-idle-prefetch): P1.1 PR #1200, P1.2 PR #1201, P1.3 PR #1202, P1.4 PR #1203, P1.5 PR #1204. All 5 layers passed Lefthook pre-push gate.
