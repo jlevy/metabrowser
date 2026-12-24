@@ -10,9 +10,12 @@ place reads the same everywhere.
 [Icons and Icon Buttons](design-system.md#icons-and-icon-buttons) in the design system
 sets the rules every icon follows, such as
 [One Glyph Size](design-system.md#one-glyph-size); this catalog is the inventory those
-rules apply to. `tests/test_icon_catalog.py` holds the tables to the code in both
-directions ([The Check](#the-check)), so an icon drawn in code and missing here, or
-listed here and drawn nowhere, fails the build.
+rules apply to. The inventory tables are generated from the SoftSchema-validated catalog
+at `src/metabrowser/data/icons/icon-catalog.yaml`
+(`src/metabrowser/data/icons/icon-catalog-v1.schema.yaml`) by
+`devtools/render_icon_catalog.py`. `tests/test_icon_catalog.py` holds the tables and
+YAML catalog to the code in both directions ([The Check](#the-check)), so an icon drawn
+in code and missing here, or listed here and drawn nowhere, fails the build.
 
 ## Where Icons Come From
 
@@ -132,11 +135,15 @@ independently of the glyph ink.
 file identity. Category-heading icons, such as Documentation, keep their heading’s
 neutral ink.
 
+<!-- BEGIN GENERATED ICON TABLE: file-formats -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `fileText`, Lucide `file-text` | Registry | The PDF family’s own shape, the drawing `doc` is | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `grid`, Lucide `layout-grid` | Registry | Tables: the Delimited text, Parquet, Arrow, ORC, and SQLite families | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `activity`, Lucide `activity` | Registry | The Log files family | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: file-formats -->
 
 ## File Type Categories
 
@@ -144,11 +151,15 @@ Each category is a type registry group, and its `icon` is the shape every family
 takes unless the family declares its own.
 The same shape stands for the category wherever the app names one.
 
+<!-- BEGIN GENERATED ICON TABLE: file-type-categories -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `alignLeft`, Lucide `align-left` | Registry | Lines of text: the Code category | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `doc`, Lucide `file-text` | Registry | A page of text: the Documentation category, and so Markdown | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
 | `list`, Lucide `list` | Registry | Records: the Data category | `static/icons.js` | `--muted`, or the family’s color | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: file-type-categories -->
 
 The Archives category takes `copy` and the Media category `monitor`, glyphs that mean
 something else in the chrome ([Known Departures](#known-departures)); the Other category
@@ -156,10 +167,14 @@ takes `file`.
 
 ## Filesystem Objects
 
+<!-- BEGIN GENERATED ICON TABLE: filesystem-objects -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `file`, Lucide `file` | Registry | A file no type family claims, the Other category, and what `fileTypeIcon` returns with no registry | `static/icons.js` | `--muted` | `--icon-glyph` |
 | `fileSymlink`, Lucide `file-symlink` | Registry | A symbolic link in the Files tree | `static/icons.js` | `--muted` | `--icon-glyph` |
+
+<!-- END GENERATED ICON TABLE: filesystem-objects -->
 
 A folder is one of two things, and each has its own marks: a **root**, what a window or
 a page is opened on, whose marks are [Source Kinds](#source-kinds), and an **ordinary
@@ -197,6 +212,8 @@ The cloud overlay identifies Metabrowser’s cached copy of a remote repository.
 Its folder outline follows the local Git checkout’s. The cloud fits in the opening in
 the outline, using artwork adapted from Lucide’s folder and cloud glyphs.
 
+<!-- BEGIN GENERATED ICON TABLE: source-kinds -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `folderDot`, Lucide `folder-dot` | Shell | A local folder, the `folder` kind: a plain folder, with no Git features | `static/source-kind-glyphs.json` | `--muted` | `--icon-glyph` |
@@ -205,6 +222,8 @@ the outline, using artwork adapted from Lucide’s folder and cloud glyphs.
 | `folderDot`, Lucide `folder-dot` | App glyph | A local folder, in the app’s title chooser and path menu, Switch Folder panel, Open Recent, and Dock menu | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
 | `folderGit2`, Lucide `folder-git-2` | App glyph | A local Git checkout, in the same menus | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
 | `folderCloud` | App glyph | A cloud mirror, in the same menus | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
+
+<!-- END GENERATED ICON TABLE: source-kinds -->
 
 **One drawing in two places.** The server draws a kind’s icon into the page: it knows
 the kind when it writes the first paint and writes that one glyph, from
@@ -263,15 +282,21 @@ Closed and open are the family’s two states, and each is its own Lucide drawin
 An ordinary folder never takes a root’s icon and a root never takes the ordinary one:
 `folder` is no kind’s glyph, and no source-kind glyph is a folder’s.
 
+<!-- BEGIN GENERATED ICON TABLE: ordinary-folder -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `folder`, Lucide `folder` | Registry | An ordinary folder, closed: a folder other than the root, beside its name in its view header | `static/icons.js` | `--muted` | `1em` of the page’s title |
 | `folder`, Lucide `folder` | App glyph | An ordinary folder, a row above the root in the app’s title path menu | `apps/macos/Sources/ShellCore/Folders/RootMark.swift` | The menu’s, as a template image | `RootMark.menuSize` |
 
+<!-- END GENERATED ICON TABLE: ordinary-folder -->
+
 In the browser a folder’s row leads with its chevron and a Treemap folder’s label ends
 in `/`, so neither draws a folder icon.
 
 ## Git and GitHub Objects
+
+<!-- BEGIN GENERATED ICON TABLE: git-and-github-objects -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -316,6 +341,8 @@ in `/`, so neither draws a folder icon.
 | `circleX`, Lucide `circle-x` | View bundle | Failing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
 | `clock`, Lucide `clock` | View bundle | Pending default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-warning-text` | `--icon-glyph` |
 
+<!-- END GENERATED ICON TABLE: git-and-github-objects -->
+
 A pull request’s state glyph is one module’s, `pullStateIcon` in `pull-state.js`, so a
 Pulls row and its page cannot disagree
 ([A Pull Request’s State](design-system.md#a-pull-requests-state)). The neutral `pull`
@@ -339,6 +366,8 @@ tree and is the letter in a count such as “10 A, 5 D, 4 M”
 ([File Change Status](design-system.md#file-change-status)). The letter and the status’s
 accessible name carry the meaning without the color.
 
+<!-- BEGIN GENERATED ICON TABLE: status-change-letters -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `A` | Letter | Added | `static/changed-files-tree.js`, `builtin_plugins/diff/diff-model.js` | `--git-status-added` | `--ui-small-font-size`, in a tree row’s `--tree-icon-slot` |
@@ -349,18 +378,26 @@ accessible name carry the meaning without the color.
 | `R` | Letter | Renamed | `static/changed-files-tree.js`, `builtin_plugins/diff/diff-model.js` | `--git-status-renamed` | `--ui-small-font-size`, in a tree row’s `--tree-icon-slot` |
 | `U` | Letter | Unmerged | `static/changed-files-tree.js`, `builtin_plugins/diff/diff-model.js` | `--git-status-deleted` | `--ui-small-font-size`, in a tree row’s `--tree-icon-slot` |
 
+<!-- END GENERATED ICON TABLE: status-change-letters -->
+
 An ignored entry has no mark: its whole row, icon included, is dimmed to
 `--dimmed-content-opacity` and keeps its family’s hue.
 
 When the macOS app’s server cannot serve a folder, the app’s failure screen leads its
 heading with Apple’s warning triangle.
 
+<!-- BEGIN GENERATED ICON TABLE: status-failure-screen -->
+
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | The server could not serve the folder: the heading of the app’s failure screen | `apps/macos/Sources/Metabrowser/StatusView.swift` | Its own colors, as a multicolor symbol | The heading’s `.title3` font |
 
+<!-- END GENERATED ICON TABLE: status-failure-screen -->
+
 Settings > Check Setup uses native status symbols for its overall result and the
 individual checks. The result and each row also name the state in words.
+
+<!-- BEGIN GENERATED ICON TABLE: status-check-setup -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -370,8 +407,12 @@ individual checks. The result and each row also name the state in words.
 | `questionmark.circle` | SF Symbol | A check’s state is unfamiliar to this app | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.secondary` | The check row’s font |
 | `info.circle` | SF Symbol | No usable CLI is selected to run Doctor | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s label ink | The label’s font |
 
+<!-- END GENERATED ICON TABLE: status-check-setup -->
+
 Each Settings tab shows a symbol above its title in the window’s toolbar.
 The title carries the meaning; the symbol only marks the tab.
+
+<!-- BEGIN GENERATED ICON TABLE: status-settings-tabs -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -379,7 +420,11 @@ The title carries the meaning; the symbol only marks the tab.
 | `puzzlepiece.extension` | SF Symbol | Settings > Plugins | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `stethoscope` | SF Symbol | Settings > Check Setup: the setup report | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 
+<!-- END GENERATED ICON TABLE: status-settings-tabs -->
+
 ## UI Chrome and Actions
+
+<!-- BEGIN GENERATED ICON TABLE: ui-chrome-and-actions -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -438,14 +483,18 @@ The title carries the meaning; the symbol only marks the tab.
 | `↑` | Text | A table column sorted ascending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `↓` | Text | A table column sorted descending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |
-| `×` | Text | Removes a table’s or Activity tab’s active filter, at the end of its chip | `builtin_plugins/table/table-view.js`, `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | The chip’s |
+| `×` | Text | Removes a table’s or Activity tab’s active filter, at the end of its chip | `builtin_plugins/folder/activity-view.js`, `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | The chip’s |
 | `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+
+<!-- END GENERATED ICON TABLE: ui-chrome-and-actions -->
 
 ### Keyboard Hints
 
 A key is a `.kbd` key cap, and the shared shortcut formatter writes its label, so a
 caller never types an arrow or a modifier itself
 ([Keyboard Keys](design-system.md#keyboard-keys)).
+
+<!-- BEGIN GENERATED ICON TABLE: keyboard-hints -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -455,7 +504,11 @@ caller never types an arrow or a modifier itself
 | `←` | Text | The Left arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `→` | Text | The Right arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 
+<!-- END GENERATED ICON TABLE: keyboard-hints -->
+
 ## The App’s Own Marks
+
+<!-- BEGIN GENERATED ICON TABLE: app-marks -->
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
@@ -463,6 +516,8 @@ caller never types an arrow or a modifier itself
 | `metabrowser-icon-dev` | App mark | A development build’s icon, with a gold rim | `apps/macos/AppIcon/metabrowser-icon-dev.json` | Its own fills | The `.icns` sizes `scripts/build-icon.sh` writes |
 | `AppIconMark` | App mark | The mark alone, in the app’s title bar | `apps/macos/Sources/ShellCore/App/AppIconMarkGeometry.swift` | `AppIconMark.titleBarFills`, for the title bar’s appearance | The title bar’s height |
 | `metabrowser-icon.png` | App mark | The README’s icon, the release icon at one size | `images/metabrowser-icon.png` | Its own fills | Its pixels |
+
+<!-- END GENERATED ICON TABLE: app-marks -->
 
 [Metabrowser App Icon](../apps/macos/AppIcon/README.md) has the design and how to
 regenerate every one of these from the masters.
@@ -493,8 +548,13 @@ Each of these breaks a rule above, and is listed so that nobody copies it.
 
 ## The Check
 
+`devtools/render_icon_catalog.py --check` validates
+`src/metabrowser/data/icons/icon-catalog.yaml` against
+`src/metabrowser/data/icons/icon-catalog-v1.schema.yaml` and verifies that the marked
+tables above have no drift from the YAML source; `make lint-check` runs it.
 `tests/test_icon_catalog.py` reads the tables above, the rows under the header “Icon,
-Source, Meaning, Defined in, Ink, Size”, and holds them to the code:
+Source, Meaning, Defined in, Ink, Size”, and holds them and the YAML catalog to the
+code:
 
 - the registry’s glyphs are the Registry rows, every one has a caller, and every name a
   caller or the type registry asks for is one of them;

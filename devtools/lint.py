@@ -122,6 +122,7 @@ def _check_commands(*, repo_checks: bool, changelog_base: str) -> list[list[str]
                 [python, "-m", "devtools.check_plugin_deps"],
                 [python, "-m", "devtools.check_tooltips"],
                 [python, "-m", "devtools.check_artifact_contracts"],
+                [python, "-m", "devtools.render_icon_catalog", "--check"],
                 [python, "-m", "devtools.check_app_contract", "check", "--against", changelog_base],
                 [python, "-m", "devtools.check_file_type_colors", "--quiet"],
                 [python, "-m", "devtools.changelog", "check", "--against", changelog_base],

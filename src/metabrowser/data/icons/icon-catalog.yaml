@@ -1,0 +1,2395 @@
+softschema:
+  contract: metabrowser.icons:IconCatalog/v1
+  envelope: icon_catalog
+  status: enforced
+icon_catalog:
+  lucide_version: 1.17.0
+  icons:
+  - id: fileText
+    table: file-formats
+    source: Registry
+    loading_tier: eager
+    meaning: The PDF family’s own shape, the drawing `doc` is
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, or the family’s color'
+    size: '`--icon-glyph`'
+    usages:
+    - file-formats
+    upstream:
+      family: lucide
+      id: file-text
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: grid
+    table: file-formats
+    source: Registry
+    loading_tier: eager
+    meaning: 'Tables: the Delimited text, Parquet, Arrow, ORC, and SQLite families'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, or the family’s color'
+    size: '`--icon-glyph`'
+    usages:
+    - file-formats
+    upstream:
+      family: lucide
+      id: layout-grid
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: activity
+    table: file-formats
+    source: Registry
+    loading_tier: eager
+    meaning: The Log files family
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, or the family’s color'
+    size: '`--icon-glyph`'
+    usages:
+    - file-formats
+    upstream:
+      family: lucide
+      id: activity
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: alignLeft
+    table: file-type-categories
+    source: Registry
+    loading_tier: eager
+    meaning: 'Lines of text: the Code category'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, or the family’s color'
+    size: '`--icon-glyph`'
+    usages:
+    - file-type-categories
+    upstream:
+      family: lucide
+      id: align-left
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 5.0
+      width: 18.0
+      height: 14.0
+  - id: doc
+    table: file-type-categories
+    source: Registry
+    loading_tier: eager
+    meaning: 'A page of text: the Documentation category, and so Markdown'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, or the family’s color'
+    size: '`--icon-glyph`'
+    usages:
+    - file-type-categories
+    upstream:
+      family: lucide
+      id: file-text
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: list
+    table: file-type-categories
+    source: Registry
+    loading_tier: eager
+    meaning: 'Records: the Data category'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, or the family’s color'
+    size: '`--icon-glyph`'
+    usages:
+    - file-type-categories
+    upstream:
+      family: lucide
+      id: list
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 5.0
+      width: 18.0
+      height: 14.0
+  - id: file
+    table: filesystem-objects
+    source: Registry
+    loading_tier: eager
+    meaning: A file no type family claims, the Other category, and what `fileTypeIcon`
+      returns with no registry
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - filesystem-objects
+    upstream:
+      family: lucide
+      id: file
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: fileSymlink
+    table: filesystem-objects
+    source: Registry
+    loading_tier: eager
+    meaning: A symbolic link in the Files tree
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - filesystem-objects
+    upstream:
+      family: lucide
+      id: file-symlink
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: folderDot
+    table: source-kinds
+    source: Shell
+    loading_tier: eager
+    meaning: 'A local folder, the `folder` kind: a plain folder, with no Git features'
+    defined_in:
+    - static/source-kind-glyphs.json
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - source-kinds
+    upstream:
+      family: lucide
+      id: folder-dot
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 17.0
+  - id: folderGit2
+    table: source-kinds
+    source: Shell
+    loading_tier: eager
+    meaning: A local Git checkout, the `git` kind
+    defined_in:
+    - static/source-kind-glyphs.json
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - source-kinds
+    upstream:
+      family: lucide
+      id: folder-git-2
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 19.0
+  - id: folderCloud
+    table: source-kinds
+    source: Shell
+    loading_tier: eager
+    meaning: A cloud mirror, the `mirror` kind
+    defined_in:
+    - static/source-kind-glyphs.json
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - source-kinds
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.1
+      height: 18.0
+  - id: folderDot
+    table: source-kinds
+    source: App glyph
+    loading_tier: native
+    meaning: A local folder, in the app’s title chooser and path menu, Switch Folder
+      panel, Open Recent, and Dock menu
+    defined_in:
+    - apps/macos/Sources/ShellCore/Folders/RootMark.swift
+    ink: The menu’s, as a template image
+    size: '`RootMark.menuSize`'
+    usages:
+    - source-kinds
+    upstream:
+      family: lucide
+      id: folder-dot
+    render_mode: stroke
+    view_box: 0 0 24 24
+    stroke_width: 2
+  - id: folderGit2
+    table: source-kinds
+    source: App glyph
+    loading_tier: native
+    meaning: A local Git checkout, in the same menus
+    defined_in:
+    - apps/macos/Sources/ShellCore/Folders/RootMark.swift
+    ink: The menu’s, as a template image
+    size: '`RootMark.menuSize`'
+    usages:
+    - source-kinds
+    upstream:
+      family: lucide
+      id: folder-git-2
+    render_mode: stroke
+    view_box: 0 0 24 24
+    stroke_width: 2
+  - id: folderCloud
+    table: source-kinds
+    source: App glyph
+    loading_tier: native
+    meaning: A cloud mirror, in the same menus
+    defined_in:
+    - apps/macos/Sources/ShellCore/Folders/RootMark.swift
+    ink: The menu’s, as a template image
+    size: '`RootMark.menuSize`'
+    usages:
+    - source-kinds
+    render_mode: stroke
+    view_box: 0 0 24 24
+    stroke_width: 2
+  - id: folder
+    table: ordinary-folder
+    source: Registry
+    loading_tier: eager
+    meaning: 'An ordinary folder, closed: a folder other than the root, beside its
+      name in its view header'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`'
+    size: '`1em` of the page’s title'
+    usages:
+    - ordinary-folder
+    upstream:
+      family: lucide
+      id: folder
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 17.0
+  - id: folder
+    table: ordinary-folder
+    source: App glyph
+    loading_tier: native
+    meaning: An ordinary folder, a row above the root in the app’s title path menu
+    defined_in:
+    - apps/macos/Sources/ShellCore/Folders/RootMark.swift
+    ink: The menu’s, as a template image
+    size: '`RootMark.menuSize`'
+    usages:
+    - ordinary-folder
+    upstream:
+      family: lucide
+      id: folder
+    render_mode: stroke
+    view_box: 0 0 24 24
+    stroke_width: 2
+  - id: gitPullRequest
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An open pull request
+    defined_in:
+    - builtin_plugins/github/pull-state.js
+    ink: '`--github-pull-open`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-pull-request
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: gitPullRequestDraft
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A draft pull request
+    defined_in:
+    - builtin_plugins/github/pull-state.js
+    ink: '`--github-pull-draft`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-pull-request-draft
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: gitMerge
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A merged pull request
+    defined_in:
+    - builtin_plugins/github/pull-state.js
+    ink: '`--github-pull-merged`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-merge
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: gitPullRequestClosed
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A closed pull request
+    defined_in:
+    - builtin_plugins/github/pull-state.js
+    ink: '`--github-pull-closed`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-pull-request-closed
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: checkCheck
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: GitHub reports no pending merge requirements. A draft still has to leave
+      draft mode.
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: check-check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 6.0
+      width: 20.0
+      height: 11.5
+  - id: gitMergeConflict
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A pull request has merge conflicts with its base
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-merge-conflict
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: merge
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: 'A pull request merges with its base with no conflicts: its Merge status
+      row'
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: merge
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: circleCheck
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: 'A check passed, and every check of a pull request passed: a check’s
+      row and the checks’ Merge status row'
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleX
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A check failed, and a pull request’s checks are failing
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-x
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: clock
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A check is pending, and a pull request’s checks are still pending
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: clock
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleSlash
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A check was skipped, or ended neutral
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-slash
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleStop
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A check was cancelled
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-stop
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleDashed
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: GitHub has not said yet whether a pull request can merge
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-dashed
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: fileQuestionMark
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: No merge status has been observed for the current commit and base
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: file-question-mark
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: fileDiff
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A reviewer requested changes to a pull request
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: file-diff
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: fileCheck
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: 'A pull request’s changes are approved: its Merge status row'
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: file-check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: eye
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A pull request waits for a review it requires
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: eye
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 5.0
+      width: 20.0
+      height: 14.0
+  - id: shieldBan
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A rule on the base branch blocks a pull request’s merge, and nothing
+      else explains it
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: shield-ban
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 4.0
+      y: 2.0
+      width: 16.0
+      height: 20.0
+  - id: listOrdered
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A pull request is queued in its base branch’s merge queue
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: list-ordered
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.4
+      y: 4.0
+      width: 17.6
+      height: 16.0
+  - id: listX
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: 'A pull request is leaving its base branch’s merge queue: its checks
+      there did not pass'
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: list-x
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 5.0
+      width: 17.5
+      height: 14.0
+  - id: arrowUpToLine
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: A pull request’s branch must be updated with its base before it can merge
+    defined_in:
+    - builtin_plugins/github/pull-readiness.js
+    ink: The mark’s tone
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: arrow-up-to-line
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 5.0
+      y: 3.0
+      width: 14.0
+      height: 18.0
+  - id: arrowLeft
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Guided Review’s previous step, in the step list’s head and before the
+      way back below a step
+    defined_in:
+    - builtin_plugins/github/guided-review.js
+    ink: The button’s
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: arrow-left
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 5.0
+      y: 5.0
+      width: 14.0
+      height: 14.0
+  - id: arrowRight
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Guided Review’s next step, in the step list’s head and after the way
+      on below a step
+    defined_in:
+    - builtin_plugins/github/guided-review.js
+    ink: The button’s
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: arrow-right
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 5.0
+      y: 5.0
+      width: 14.0
+      height: 14.0
+  - id: pull
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: A link to a pull request whose state the page does not know, and the
+      link card of one whose data gives none, which asks `decorateExternalLink` for
+      it
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: The link’s; the tooltip’s muted ink in a link card (`.link-card-mark`)
+    size: '`--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`)'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-pull-request
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: issue
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: A link to a GitHub issue
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: The link’s
+    size: '`--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`)'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-dot
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: github
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: 'GitHub: the View on GitHub button’s mark, and a link to any other GitHub
+      page'
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: The link’s
+    size: '`--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`)'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: octicon
+      id: mark-github-16
+    view_box: 0 0 16 16
+    render_mode: fill
+    stroke_width: null
+    ink_bounds:
+      x: 0.0
+      y: 0.0
+      width: 16.0
+      height: 15.5
+  - id: arrowRight
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Navigate within Metabrowser from a menu, including View This Branch,
+      View This Tag, and View PR Head in Metabrowser
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph` in `.menu-item-icon`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: arrow-right
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 5.0
+      y: 5.0
+      width: 14.0
+      height: 14.0
+  - id: arrowUpRight
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Browser and GitHub menu actions and external-link tooltips
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: arrow-up-right
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 7.0
+      y: 7.0
+      width: 10.0
+      height: 10.0
+  - id: layers
+    table: git-and-github-objects
+    source: Registry
+    loading_tier: eager
+    meaning: 'A stack of pull requests: a stack’s row, the page’s stack button, another
+      stack a member is in, and a link card’s stack'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted` on a row, the button’s text ink on the stack button, the tooltip’s
+      muted ink in a link card'
+    size: '`--icon-glyph`; the text’s `1em` in a member’s place'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: layers
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.02
+      height: 20.0
+  - id: PERSON_GLYPH
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: A person with no avatar, in an actor identity’s box
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--actor-avatar-size`, the avatar it stands in for'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-user-round
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: star
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Repository star count in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: star
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 19.07
+  - id: gitFork
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Repository fork count in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-fork
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: eye
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Repository watcher count in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: eye
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 5.0
+      width: 20.0
+      height: 14.0
+  - id: scale
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Repository license indicator in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: scale
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 18.0
+  - id: tag
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Repository release or tag mark in the root view header standing line
+      and Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: tag
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: gitCommitHorizontal
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Commit activity row mark in Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-commit-horizontal
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 9.0
+      width: 18.0
+      height: 6.0
+  - id: gitBranch
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Branch activity row mark in Repository Pulse
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: git-branch
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: circleCheck
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Passing default-branch CI status in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--status-success-text`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleX
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Failing default-branch CI status in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--status-error-text`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-x
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: clock
+    table: git-and-github-objects
+    source: View bundle
+    loading_tier: on-demand
+    meaning: Pending default-branch CI status in the root view header standing line
+    defined_in:
+    - static/plugin-sdk-views.js
+    ink: '`--status-warning-text`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: clock
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: A
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Added
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-added`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: C
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Copied
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-added`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: D
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Deleted
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-deleted`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: M
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Modified
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-modified`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: T
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Type changed
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-modified`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: R
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Renamed
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-renamed`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: U
+    table: status-change-letters
+    source: Letter
+    loading_tier: eager
+    meaning: Unmerged
+    defined_in:
+    - static/changed-files-tree.js
+    - builtin_plugins/diff/diff-model.js
+    ink: '`--git-status-deleted`'
+    size: '`--ui-small-font-size`, in a tree row’s `--tree-icon-slot`'
+    usages:
+    - status-change-letters
+    render_mode: text
+  - id: exclamationmark.triangle.fill
+    table: status-failure-screen
+    source: SF Symbol
+    loading_tier: native
+    meaning: 'The server could not serve the folder: the heading of the app’s failure
+      screen'
+    defined_in:
+    - apps/macos/Sources/Metabrowser/StatusView.swift
+    ink: Its own colors, as a multicolor symbol
+    size: The heading’s `.title3` font
+    usages:
+    - status-failure-screen
+    render_mode: symbol
+  - id: checkmark.circle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: A successful check or a report with no problems
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CheckSetupPane.swift
+    ink: SwiftUI’s `.green`
+    size: The check row’s font or the verdict’s `.headline`
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: exclamationmark.triangle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: A warning about a setup capability
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CheckSetupPane.swift
+    ink: SwiftUI’s `.orange`
+    size: The check row’s font
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: xmark.octagon.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: A reported setup problem or unreadable report
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CheckSetupPane.swift
+    ink: SwiftUI’s `.red`
+    size: The check row’s font or the verdict’s `.headline`
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: questionmark.circle
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: A check’s state is unfamiliar to this app
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CheckSetupPane.swift
+    ink: SwiftUI’s `.secondary`
+    size: The check row’s font
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: info.circle
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: No usable CLI is selected to run Doctor
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CheckSetupPane.swift
+    ink: SwiftUI’s label ink
+    size: The label’s font
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: gearshape
+    table: status-settings-tabs
+    source: SF Symbol
+    loading_tier: native
+    meaning: Settings > Setup
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SettingsWindow.swift
+    ink: AppKit’s toolbar ink for a template image
+    size: AppKit’s preference-style toolbar item
+    usages:
+    - status-settings-tabs
+    render_mode: symbol
+  - id: puzzlepiece.extension
+    table: status-settings-tabs
+    source: SF Symbol
+    loading_tier: native
+    meaning: Settings > Plugins
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SettingsWindow.swift
+    ink: AppKit’s toolbar ink for a template image
+    size: AppKit’s preference-style toolbar item
+    usages:
+    - status-settings-tabs
+    render_mode: symbol
+  - id: stethoscope
+    table: status-settings-tabs
+    source: SF Symbol
+    loading_tier: native
+    meaning: 'Settings > Check Setup: the setup report'
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SettingsWindow.swift
+    ink: AppKit’s toolbar ink for a template image
+    size: AppKit’s preference-style toolbar item
+    usages:
+    - status-settings-tabs
+    render_mode: symbol
+  - id: toggle
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: 'Show or hide what a row holds: tree folders and containers, the tally
+      tree, diff file bars, the Diff summary, Pulls rows, agent log events, the filter
+      drawer, and menu triggers. In menus it points down and stays fixed while open.
+      Never a fold expander’s, which draws the pair below'
+    defined_in:
+    - static/icons.js
+    ink: Muted gray at rest, stronger neutral ink on interaction
+    size: Centered in its target. A ref chip’s action cue overlays its trailing edge.
+      The Files revision row uses one standalone chevron for the chooser
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: chevron-right
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 9.0
+      y: 6.0
+      width: 6.0
+      height: 12.0
+  - id: info
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: Open folder details from the navigation heading
+    defined_in:
+    - static/icons.js
+    ink: '`--muted` at rest, `--text` on interaction'
+    size: '`--icon-glyph` in the shared icon-button target'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: bespoke
+      id: circled-i
+      label: custom circled i
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: chevron.down
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A window’s title opens its folder chooser
+    defined_in:
+    - apps/macos/Sources/Metabrowser/TitleAccessory.swift
+    ink: Secondary label color at rest, primary on hover or open, tertiary in an inactive
+      window
+    size: Seven tenths of the title font’s point size, centered vertically
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: chevron.backward
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Go back in the current project. Hold to open Back History
+    defined_in:
+    - apps/macos/Sources/Metabrowser/NavigationTitleBar.swift
+    ink: AppKit’s button ink
+    size: 22-point button
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: chevron.forward
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Go forward in the current project. Hold to open Forward History
+    defined_in:
+    - apps/macos/Sources/Metabrowser/NavigationTitleBar.swift
+    ink: AppKit’s button ink
+    size: 22-point button
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: chevron.backward
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Trackpad swipe Back edge badge
+    defined_in:
+    - apps/macos/Sources/ShellViews/WebContainerView.swift
+    ink: Secondary label color while tracking, control accent color once armed
+    size: Semibold symbol centered inside `SwipeIndicatorLayout.diameter`’s translucent
+      rounded-square badge
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: chevron.forward
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Trackpad swipe Forward edge badge
+    defined_in:
+    - apps/macos/Sources/ShellViews/WebContainerView.swift
+    ink: Secondary label color while tracking, control accent color once armed
+    size: Semibold symbol centered inside `SwipeIndicatorLayout.diameter`’s translucent
+      rounded-square badge
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: link
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Copy the current internal address
+    defined_in:
+    - apps/macos/Sources/Metabrowser/NavigationTitleBar.swift
+    ink: Secondary label color at rest, label color on hover or press, tertiary when
+      disabled
+    size: 22-point frameless button with rounded hover pill and pointing-hand cursor
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: checkmark
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Confirm the internal address was copied
+    defined_in:
+    - apps/macos/Sources/Metabrowser/NavigationTitleBar.swift
+    ink: Secondary label color at rest, label color on hover or press
+    size: 22-point frameless button with rounded hover pill
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: arrow.up.right
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: Open the current internal address in the default browser, trailing the URL
+      inside the unified URL button
+    defined_in:
+    - apps/macos/Sources/Metabrowser/NavigationTitleBar.swift
+    ink: Secondary label color at rest, label color on hover or press, tertiary when
+      disabled
+    size: Trailing glyph inside the unified 22-point frameless URL button with rounded
+      hover pill and pointing-hand cursor
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: arrow.triangle.branch
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: An open pull request in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: pencil.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A draft pull request in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: xmark.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A closed pull request in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: arrow.triangle.merge
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A merged pull request in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: square.3.layers.3d
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A stack in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: circle.circle
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A commit in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: list.bullet
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A list in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: waveform.path
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: An event log in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: text.alignleft
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A text file in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: document.on.document
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: An archive in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: doc.text
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A document in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: square.grid.2x2
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A table in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: display
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A preview in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: document
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: A file or a page without a more specific icon in page history
+    defined_in:
+    - apps/macos/Sources/Metabrowser/BrowserWindowController.swift
+    ink: AppKit’s menu ink
+    size: The menu’s symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: checkmark
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: The folder this window shows, in the Switch Folder panel’s list
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SwitchFolderWindow.swift
+    ink: Secondary label color, or the selection’s ink on the selected row
+    size: The row’s default symbol size
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: checkmark
+    table: ui-chrome-and-actions
+    source: SF Symbol
+    loading_tier: native
+    meaning: 'The folder this window shows, in the title’s folder chooser: AppKit’s
+      own check mark for a menu item’s state, redrawn into a taller image so that
+      it stands on the name’s line of a two-line row, beside the row’s mark'
+    defined_in:
+    - apps/macos/Sources/ShellViews/TitleLineMenuItem.swift
+    ink: The menu’s ink and highlight, as a template image
+    size: 'The menu font’s 13 points, bold, small: AppKit’s own check, drawn at its
+      size'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: symbol
+  - id: .section-disclosure-trigger::after
+    table: ui-chrome-and-actions
+    source: CSS mask
+    loading_tier: eager
+    meaning: Show or hide a section, after its heading, and a rendered document’s
+      `summary`
+    defined_in:
+    - static/styles.css
+    ink: '`--section-disclosure-chevron-color`'
+    size: '`--section-disclosure-chevron-size`, in `em` of the heading'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: chevron-right
+    render_mode: stroke
+    stroke_width: 2.0
+    view_box: 0 0 24 24
+    ink_bounds:
+      x: 9.0
+      y: 6.0
+      width: 6.0
+      height: 12.0
+  - id: .fold-expander::before
+    table: ui-chrome-and-actions
+    source: CSS mask
+    loading_tier: eager
+    meaning: 'Expand: a closed fold expander opens the content it withholds, in place.
+      KPress’s table-of-contents expand-all glyph'
+    defined_in:
+    - static/styles.css
+    ink: '`--muted`, the expander’s ink, at rest; `--text` under the pointer or the
+      focus ring'
+    size: '`--toggle-chevron-size`, leading the expander’s label where a chevron would'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: chevrons-up-down
+    render_mode: stroke
+    stroke_width: 2.5
+    view_box: 0 0 24 24
+    ink_bounds:
+      x: 7.0
+      y: 4.0
+      width: 10.0
+      height: 16.0
+  - id: .fold-expander[aria-expanded="true"]::before
+    table: ui-chrome-and-actions
+    source: CSS mask
+    loading_tier: eager
+    meaning: 'Contract: an open fold expander, a button’s `aria-expanded` or a native
+      summary’s `details[open]`, folds its content back. KPress’s table-of-contents
+      collapse-all glyph'
+    defined_in:
+    - static/styles.css
+    ink: As `chevrons-up-down`
+    size: As `chevrons-up-down`
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: chevrons-down-up
+    render_mode: stroke
+    stroke_width: 2.5
+    view_box: 0 0 24 24
+    ink_bounds:
+      x: 7.0
+      y: 4.0
+      width: 10.0
+      height: 16.0
+  - id: .mb-image-fallback::before
+    table: ui-chrome-and-actions
+    source: CSS mask
+    loading_tier: eager
+    meaning: An image a rendered document’s page does not load, drawn before its alt
+      text
+    defined_in:
+    - static/styles.css
+    ink: The link’s own ink (`currentcolor`)
+    size: '`1.1em` of the chip’s text'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: image
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+    view_box: 0 0 24 24
+  - id: copy
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: Copy an identifier or a block’s content to the clipboard; also the Archives
+      category’s shape
+    defined_in:
+    - static/icons.js
+    ink: '`--muted` at rest, `--text` on hover'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: copy
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: print
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: Print the document
+    defined_in:
+    - static/icons.js
+    ink: '`--muted` at rest, `--text` on hover'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: printer
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: gear
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: Open the Metabrowser menu
+    defined_in:
+    - static/icons.js
+    ink: '`--muted` at rest, `--text` on hover'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: settings
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.04
+      y: 2.02
+      width: 17.91
+      height: 19.96
+  - id: REFRESH_SVG
+    table: ui-chrome-and-actions
+    source: Shell
+    loading_tier: eager
+    meaning: 'Refresh: the navigation’s one Refresh, at the top of the navigation
+      pane just before the Metabrowser menu’s gear on every page, which refreshes
+      what the page shows, the parts on screen first; the server writes it into the
+      page with its button'
+    defined_in:
+    - shell_glyphs.py
+    ink: '`--muted` at rest, `--text` on hover; dimmed while it waits'
+    size: '`--icon-glyph`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: rotate-cw
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.0
+      width: 18.0
+      height: 18.0
+  - id: monitor
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: The system theme, in the menu’s theme chooser; also the Media category’s
+      shape
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, `--link` when chosen'
+    size: 'One step over `--icon-glyph`: a segment’s glyph is its whole label (`.menu-seg
+      svg`)'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: monitor
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 18.0
+  - id: sun
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: The light theme
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, `--link` when chosen'
+    size: One step over `--icon-glyph`, as `monitor`
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: sun
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: moon
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: The dark theme
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, `--link` when chosen'
+    size: One step over `--icon-glyph`, as `monitor`
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: moon
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 3.01
+      width: 17.99
+      height: 17.99
+  - id: serif
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: 'The serif reading font: an “A” in the generic serif family'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, `--link` when chosen'
+    size: One step over `--icon-glyph`, as `monitor`
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: bespoke
+    view_box: 0 0 24 24
+    render_mode: text
+    stroke_width: null
+  - id: sans
+    table: ui-chrome-and-actions
+    source: Registry
+    loading_tier: eager
+    meaning: 'The sans reading font: an “A” in the generic sans-serif family'
+    defined_in:
+    - static/icons.js
+    ink: '`--muted`, `--link` when chosen'
+    size: One step over `--icon-glyph`, as `monitor`
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: bespoke
+    view_box: 0 0 24 24
+    render_mode: text
+    stroke_width: null
+  - id: ↑
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: eager
+    meaning: The parent folder, in the parent navigation button
+    defined_in:
+    - static/view-header.js
+    - builtin_plugins/folder/treemap.js
+    ink: '`--muted`'
+    size: '`--ui-small-font-size`'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ✓
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: eager
+    meaning: A chosen value in a filter chip’s menu
+    defined_in:
+    - static/filter-controls.js
+    ink: '`--link`, in `.chip-menu-check`'
+    size: The text’s, in a fixed column
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: →
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: eager
+    meaning: 'From one to the other: a rename, a mode or type change, and a merge’s
+      source and target'
+    defined_in:
+    - builtin_plugins/diff/diff-model.js
+    - static/git-panel.js
+    - static/plugin-sdk-views.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: →
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A SQLite foreign key from its columns to the referenced table
+    defined_in:
+    - builtin_plugins/sqlite/tables-model.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: →
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: An agent log’s tool call, going out, in an event’s kind
+    defined_in:
+    - builtin_plugins/agents/agent-log.js
+    ink: The kind badge’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ←
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: An agent log’s tool result, coming back, in an event’s kind
+    defined_in:
+    - builtin_plugins/agents/agent-log.js
+    ink: The kind badge’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↑
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A session table’s sorted column, ascending, after its header’s label
+    defined_in:
+    - builtin_plugins/agents/agents-views.css
+    ink: The header’s
+    size: The header’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↓
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A session table’s sorted column, descending, after its header’s label
+    defined_in:
+    - builtin_plugins/agents/agents-views.css
+    ink: The header’s
+    size: The header’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: →
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: eager
+    meaning: The Metabrowser menu title’s link to the project on GitHub, shown on
+      hover
+    defined_in:
+    - server.py
+    ink: The title’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ⏎
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A line with no newline at its end, in a diff
+    defined_in:
+    - builtin_plugins/diff/diff-view.js
+    ink: '`--muted`'
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ‹
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Opens the hex code the binary view shows for a byte that is not printable
+      ASCII, such as `‹FF›`
+    defined_in:
+    - builtin_plugins/binary/byte-format.js
+    ink: '`--muted`, the code’s'
+    size: '`--mono-block-font-size`, the code block’s'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ›
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Closes a byte’s hex code in the binary view
+    defined_in:
+    - builtin_plugins/binary/byte-format.js
+    ink: '`--muted`, the code’s'
+    size: '`--mono-block-font-size`, the code block’s'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ☰
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: The table of contents toggle in an untrusted document’s render
+    defined_in:
+    - builtin_plugins/markdown/inert-toc.js
+    ink: KPress’s muted document ink
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↑
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A table column sorted ascending, after its header’s label
+    defined_in:
+    - builtin_plugins/table/table-view.js
+    ink: '`--link`'
+    size: The header’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↓
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A table column sorted descending, after its header’s label
+    defined_in:
+    - builtin_plugins/table/table-view.js
+    ink: '`--link`'
+    size: The header’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ▾
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: A table column’s menu, to sort, filter, or hide it, after its header’s
+      label
+    defined_in:
+    - builtin_plugins/table/table-view.js
+    ink: The header’s, `--text` on hover
+    size: The header’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ×
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Removes a table’s or Activity tab’s active filter, at the end of its chip
+    defined_in:
+    - builtin_plugins/folder/activity-view.js
+    - builtin_plugins/table/table-view.js
+    ink: '`--muted`, `--text` on hover'
+    size: The chip’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ←
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Return to the parent table or table catalog
+    defined_in:
+    - builtin_plugins/table/table-view.js
+    ink: The link’s
+    size: The link’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ⌃
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Control key, in a Control chord
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
+  - id: ↑
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Up arrow key
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
+  - id: ↓
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Down arrow key
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
+  - id: ←
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Left arrow key
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
+  - id: →
+    table: keyboard-hints
+    source: Text
+    loading_tier: eager
+    meaning: The Right arrow key
+    defined_in:
+    - static/keyboard-shortcuts.js
+    ink: The key cap’s
+    size: The key cap’s
+    usages:
+    - keyboard-hints
+    render_mode: text
+  - id: metabrowser-icon
+    table: app-marks
+    source: App mark
+    loading_tier: native
+    meaning: 'The macOS app’s icon: the MB mark on its squircle'
+    defined_in:
+    - apps/macos/AppIcon/metabrowser-icon.json
+    ink: Its own fills, citrine and amethyst
+    size: The `.icns` sizes `scripts/build-icon.sh` writes
+    usages:
+    - app-marks
+    render_mode: asset
+  - id: metabrowser-icon-dev
+    table: app-marks
+    source: App mark
+    loading_tier: native
+    meaning: A development build’s icon, with a gold rim
+    defined_in:
+    - apps/macos/AppIcon/metabrowser-icon-dev.json
+    ink: Its own fills
+    size: The `.icns` sizes `scripts/build-icon.sh` writes
+    usages:
+    - app-marks
+    render_mode: asset
+  - id: AppIconMark
+    table: app-marks
+    source: App mark
+    loading_tier: native
+    meaning: The mark alone, in the app’s title bar
+    defined_in:
+    - apps/macos/Sources/ShellCore/App/AppIconMarkGeometry.swift
+    ink: '`AppIconMark.titleBarFills`, for the title bar’s appearance'
+    size: The title bar’s height
+    usages:
+    - app-marks
+    render_mode: asset
+  - id: metabrowser-icon.png
+    table: app-marks
+    source: App mark
+    loading_tier: native
+    meaning: The README’s icon, the release icon at one size
+    defined_in:
+    - images/metabrowser-icon.png
+    ink: Its own fills
+    size: Its pixels
+    usages:
+    - app-marks
+    render_mode: asset
