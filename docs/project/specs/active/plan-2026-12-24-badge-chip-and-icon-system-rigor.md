@@ -207,12 +207,12 @@ Follow the repository’s existing SoftSchema convention
 
 ### Phase 1: Immediate Stabilization, Optical Alignment Fixes, and Measurement Gates
 
-- [ ] (`mb-n4hn`) Remove double offsets on `.github-pull-badge-glyph > svg` and
+- [x] (`mb-n4hn`) Remove double offsets on `.github-pull-badge-glyph > svg` and
   `svg.category-icon`, fix the narrow `<37.05em` readiness-icon baseline bug, remove
   blanket `-1px` translates on standalone `20×20` and `24px` icons, add missing optical
   alignment on `.repo-pulse-inline-icon`, `.view-header-standing-icon`, and
   `.link-card-mark`, and align badge icons optically to the lowercase `e`-crossbar.
-- [ ] (`mb-c1nj`) Fix immediate badge/chip defects: `.github-pull-required` (`12px`,
+- [x] (`mb-c1nj`) Fix immediate badge/chip defects: `.github-pull-required` (`12px`,
   `white-space: nowrap`), `.repo-pulse-topic` (`12px`, compact height),
   `overflow: hidden` baseline bugs on `.github-pull-stack-tally` and
   `.github-pull-wide-labels`, `.file-header-badge` explicit `--font-sans` and
@@ -223,7 +223,7 @@ Follow the repository’s existing SoftSchema convention
   centering, `/pulls` branch chips `{ kind: "remote" }`, `sqlite` `"VT"` width in
   `.tree-container-badge`, and bordered card/bar header optical text centering
   (`.github-pull-card-head`, `.github-pull-guide-card-head`, `.diff-file-bar`).
-- [ ] (`mb-06g7`) Add a Chrome pixel optical-alignment test
+- [x] (`mb-06g7`) Add a Chrome pixel optical-alignment test
   (`tests/test_badge_alignment_chrome.py`) checking text and icon vertical centers
   across Title Case, ALL CAPS, and all-lowercase labels on both `Clean` and `System`
   fonts in light and dark themes, plus CSS structural gates banning double offsets,
@@ -231,47 +231,47 @@ Follow the repository’s existing SoftSchema convention
 
 ### Phase 2: Compact & Standard Size System, Stack Chip Fix, and Shared Primitives
 
-- [ ] (`mb-4j6k`) Add compact (`16px`) and standard (`18px` branch/tag, `20px` status/PR
+- [x] (`mb-4j6k`) Add compact (`16px`) and standard (`18px` branch/tag, `20px` status/PR
   badge, `24px` filter pill) CSS tokens and shared JS badge/tag helpers, unifying
   `.file-header-badge` (`22px` → `20px`), `.github-pull-badge` (`20px`),
   `.counterpart-group` (`22px` → `24px`), `.table-live-pill` (`26px` → `24px` pill), and
   giving `.git-ref` compact (`16px`) for commit histories/dense tables and standard
   (`18px`) for headers.
-- [ ] (`mb-8p74`) Right-size `.github-pull-stack-trigger` (`[Layers] 12/12`) from `26px`
+- [x] (`mb-8p74`) Right-size `.github-pull-stack-trigger` (`[Layers] 12/12`) from `26px`
   to `20px` with a `12px` (`--toggle-chevron-size`) `layers` icon; harmonize PR header
   row, Checks tab column alignment, Review card head spacing, Guided Review PR row
   centering, `.github-pull-stack-other` spacing, and `.diff-file-kind` width.
 
 ### Phase 3: Clickable-Rounded vs Static-Square Corner Semantics and Badge Docs
 
-- [ ] (`mb-0rkx`) Enforce semantic corner radius in core clickable-chip rules: square
+- [x] (`mb-0rkx`) Enforce semantic corner radius in core clickable-chip rules: square
   (`--radius-chrome: 0`) for static status/structural badges, non-clickable PR labels
   and tags, and Checks tab status badges paired with external links; rounded
   (`--radius-tag: 3px`) for clickable internal badges/tags and the PR stack trigger;
   `.git-ref` branch chips keeping `--radius-tag: 3px` as the explicit ref exception; and
   `--radius-pill: 999px` for filter pills.
-- [ ] (`mb-y6tt`) Reconcile `docs/design-system.md`,
+- [x] (`mb-y6tt`) Reconcile `docs/design-system.md`,
   `docs/project/architecture/arch-interface-git-history.md`, and plugin badge/chip
   documentation with the new tiers, optical alignment rule, and corner semantics.
 
 ### Phase 4: Systematic Icon Catalog (SoftSchema), Semantic Audit, and Visual Weight
 
-- [ ] (`mb-sfyk`) Define `src/metabrowser/data/icons/icon-catalog-v1.schema.yaml` and
+- [x] (`mb-sfyk`) Define `src/metabrowser/data/icons/icon-catalog-v1.schema.yaml` and
   `src/metabrowser/data/icons/icon-catalog.yaml` with `softschema`, deterministically
   generating the inventory tables in `docs/design-system-icons.md` between
   `<!-- BEGIN/END GENERATED ICON TABLES -->` markers (prose stays hand-authored) and
   wiring `tests/test_icon_catalog.py` plus `make lint-check` to validate in both
   directions.
-- [ ] (`mb-i490`) Audit every icon’s meaning, semantics, and loading tier; replace
+- [x] (`mb-i490`) Audit every icon’s meaning, semantics, and loading tier; replace
   ad-hoc Unicode UI controls (`▾`, `×`, `→`/`←`, `↑`/`↓`) and `<text>` SVGs where
   appropriate; add missing `stroke-linecap`/`stroke-linejoin` on
   `destinationGlyphs.issue`; and resolve startup-registry departures noted in
   `docs/design-system-icons.md`.
-- [ ] (`mb-4wzw`) Replace the page-shaped `fileQuestionMark` (Lucide
+- [x] (`mb-4wzw`) Replace the page-shaped `fileQuestionMark` (Lucide
   `file-question-mark`) icon on the PR “Status unavailable” badge with a status
   question-mark glyph (Lucide `circle-question-mark` / `circle-help`), updating the
   catalog, docs, and any referencing tests.
-- [ ] (`mb-zueb`) Normalize visual weight, stroke width (`2` vs `2.5` chevrons), ink
+- [x] (`mb-zueb`) Normalize visual weight, stroke width (`2` vs `2.5` chevrons), ink
   bounds (`checkCheck` vs circular glyphs, solid `16×16` Octicon vs stroked `24×24`
   Lucide), and literal `px` icon sizes, adding automated ink-bounds and stroke-weight
   checks to `tests/test_icon_catalog.py` and Chrome measurements.

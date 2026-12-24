@@ -952,3 +952,82 @@ def test_icon_catalog_loading_tiers_match_sources() -> None:
             assert entry["loading_tier"] in allowed, (
                 f"{entry['id']} ({entry['source']}) has loading_tier {entry['loading_tier']!r}"
             )
+
+
+# Intentional compact directional/disclosure glyphs whose Lucide paths occupy less than 60%
+# of their 24x24 grid while remaining centered.
+_COMPACT_DIRECTIONAL_IDS = frozenset(
+    {
+        "arrowLeft",
+        "arrowRight",
+        "arrowUpRight",
+        "toggle",
+        ".section-disclosure-trigger::after",
+        "REMOVE_GLYPH",
+        "ACTIVITY_REMOVE_GLYPH",
+    }
+)
+
+
+def _nominal_icon_px(entry: dict[str, Any]) -> float:
+    size = entry["size"]
+    if "--menu-seg-icon-size" in size:
+        return 16.0
+    if (
+        "--toggle-chevron-size" in size
+        or "--section-disclosure-chevron-size" in size
+        or "chevrons-up-down" in size
+    ):
+        return 12.0
+    return 14.0
+
+
+def test_drawn_svg_stroke_weights_stay_within_optical_band() -> None:
+    """Stroked SVGs declare round caps/joins and keep effective stroke weight in [1.0, 1.4] px."""
+
+    icons = render_icon_catalog.validate_catalog()["icon_catalog"]["icons"]
+    for entry in icons:
+        if entry["source"] not in {*DRAWN, "CSS mask", "Shell"} or entry["render_mode"] != "stroke":
+            continue
+        svg = _svg_markup_for_entry(entry)
+        assert svg is not None, entry["id"]
+        assert 'stroke-linecap="round"' in svg or "stroke-linecap='round'" in svg, entry["id"]
+        assert 'stroke-linejoin="round"' in svg or "stroke-linejoin='round'" in svg, entry["id"]
+        view_box = [float(part) for part in entry["view_box"].split()]
+        stroke_width = entry["stroke_width"]
+        assert stroke_width is not None, entry["id"]
+        assert stroke_width == render_icon_catalog.svg_stroke_width(svg), entry["id"]
+        effective_px = stroke_width * _nominal_icon_px(entry) / view_box[3]
+        assert 1.0 <= effective_px <= 1.4, (
+            f"{entry['id']} effective stroke {effective_px:.2f}px is outside [1.0, 1.4]px"
+        )
+
+
+def test_drawn_svg_ink_bounds_match_catalog_and_stay_centered() -> None:
+    """Catalog ``ink_bounds`` match computed SVG geometry, stay centered, and fill cleanly."""
+
+    icons = render_icon_catalog.validate_catalog()["icon_catalog"]["icons"]
+    for entry in icons:
+        if entry["source"] not in {*DRAWN, "CSS mask", "Shell"}:
+            continue
+        svg = _svg_markup_for_entry(entry)
+        assert svg is not None, entry["id"]
+        computed = render_icon_catalog.svg_ink_bounds(svg)
+        assert computed is not None, entry["id"]
+        recorded = entry.get("ink_bounds")
+        assert recorded is not None, f"{entry['id']} is missing ink_bounds"
+        for axis in ("x", "y", "width", "height"):
+            assert abs(recorded[axis] - computed[axis]) <= 0.5, (
+                f"{entry['id']} ink_bounds.{axis} recorded={recorded[axis]} computed={computed[axis]}"
+            )
+        view_box = [float(part) for part in entry["view_box"].split()]
+        vb_center_y = view_box[1] + view_box[3] / 2
+        ink_center_y = computed["y"] + computed["height"] / 2
+        assert abs(ink_center_y - vb_center_y) <= 1.5, (
+            f"{entry['id']} vertical center {ink_center_y} drifts from viewBox center {vb_center_y}"
+        )
+        max_ratio = max(computed["width"], computed["height"]) / max(view_box[2], view_box[3])
+        floor = 0.40 if entry["id"] in _COMPACT_DIRECTIONAL_IDS else 0.60
+        assert floor <= max_ratio <= 0.92, (
+            f"{entry['id']} ink coverage ratio {max_ratio:.2f} outside [{floor:.2f}, 0.92]"
+        )
