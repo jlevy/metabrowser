@@ -345,14 +345,16 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
     strut = _rule(css, ".github-pull-stack-strut")
     assert "width: 0;" in strut and "visibility: hidden;" in strut
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
-    assert "btn github-pull-stack-trigger github-pull-stack-strut" in page
+    ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
+    assert "btn github-pull-stack-trigger github-pull-stack-strut" in ui
     # The author's row is its lead alone, the sentence and then the freshness note (mb-ne91):
     # the stack's slot is on the row of ages (mb-646g). On the author's row (mb-cf0l) the chip
     # stood a row below the state and ages it belongs with, and on the row that also held the
     # merge a late chip took its width from the sentence and the merge (review E3 on #370).
-    # Its parts are the header's builder's (`pageHeaderParts`), which a stack's page shares.
-    assert 'row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),' in page
-    assert 'const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);' in page
+    # Its parts are the header's builder's (`pageHeaderParts` in github-ui.js), shared across
+    # pull request, issue, and stack pages.
+    assert 'row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),' in ui
+    assert 'const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);' in ui
     # The state badge leads the row of ages (mb-4ydo), one line in every state.
     opened = _rule(css, ".github-pull-opened")
     assert "flex-wrap: nowrap;" in opened and "white-space: nowrap;" in opened
@@ -373,7 +375,7 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
     ) in page
     assert "          ),\n          stackColumn,\n        ]);" in page
     assert "github-pull-refresh" not in page and "github-pull-refresh" not in css
-    assert 'h("div", { class: "github-pull-branches page-header-line" })' in page
+    assert 'h("div", { class: "github-pull-branches page-header-line" })' in ui
 
 
 def test_the_state_badge_is_as_wide_as_the_widest_state() -> None:
@@ -411,8 +413,9 @@ def test_labels_have_a_row_while_unknown_or_present() -> None:
     labels = _rule(css, ".github-pull-label-list")
     assert "min-width: 0;" in labels and "overflow: hidden;" in labels
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
-    # The row is the header's builder's (`pageHeaderParts`), which a stack's page shares.
-    assert 'labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },' in page
+    ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
+    # The row is the header's builder's (`pageHeaderParts` in github-ui.js).
+    assert 'labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },' in ui
     # A pull request with no labels has no labels row, and no gap for it.
     assert "if (pull.labels.length > 0) {" in page
     # While the record is on its way the row is held, empty, with the rows it may have.
@@ -474,12 +477,13 @@ def test_the_freshness_note_ends_the_authors_row_in_a_slot_of_its_widest_age() -
     assert "font-variant-numeric: var(--tabular-numerals);" in sizer
     assert "grid-area: 1 / 1;" in _rule(css, ".github-pull-freshness-slot > .github-pull-freshness")
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
+    ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
     note = 'const note = h("span", { class: "github-pull-note" }, [\n    sep,\n'
-    assert note in page, "Refresh is not in the note, which can leave the line"
+    assert note in ui, "Refresh is not in the note, which can leave the line"
     # A note cut short, alone on the row before a record, carries its text as a tooltip.
-    assert "const line = tipWhenCut(" in page
+    assert "const line = tipWhenCut(" in ui
     # One time, never two: no "Checked … · fetched …".
-    assert "Checked ${" not in page
+    assert "Checked ${" not in page and "Checked ${" not in ui
 
 
 def test_the_status_row_is_one_line_there_while_it_has_something_to_say() -> None:
@@ -496,18 +500,19 @@ def test_the_status_row_is_one_line_there_while_it_has_something_to_say() -> Non
     assert "text-overflow: ellipsis;" in _rule(css, ".github-pull-offer-text")
     assert "flex: none;" in _rule(css, ".github-pull-offer > :is(button, a)")
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
+    ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
     # The row is a metadata line, a line of the page header's body size tall (mb-2u08,
     # mb-kisi), which its class sets (`.page-header-line`): its controls are text actions, a
     # line tall, never bordered .btn boxes, which made it 26 px against 18.
     assert "font-size" not in status
-    assert 'h("div", { class: "github-pull-status page-header-line" })' in page
+    assert 'h("div", { class: "github-pull-status page-header-line" })' in ui
     # Whether it shows is read from what the paint put on it, not from the DOM (A4 of review A
     # on #506); the browserless sessions hold it (github-pull-page-mount-behavior.js).
     assert "status.hidden = agesRow && statusText.length === 0 && ending.length === 0;" in page
     # The page has no Refresh of its own (mb-ablv): the status row's remedy, Retry or Fetch,
     # is a text action first among the offers at its end, never cut short.
-    assert 'class: "github-pull-text-action github-pull-remedy"' in page
-    assert "btn github-pull-remedy" not in page
+    assert 'class: "github-pull-text-action github-pull-remedy"' in ui
+    assert "btn github-pull-remedy" not in page and "btn github-pull-remedy" not in ui
     assert "flex: none;" in _rule(css, ".github-pull-status-end > .github-pull-remedy")
     # Shown while the row says what it is for, and while a refresh it asked for has not yet
     # started, disabled, keeping its number (B2 of review B on #506).
@@ -516,7 +521,7 @@ def test_the_status_row_is_one_line_there_while_it_has_something_to_say() -> Non
     waits = _rule(css, '.github-pull-text-action[aria-disabled="true"]')
     assert "color: var(--muted);" in waits and "cursor: default;" in waits
     assert "if (model.canRefresh) {" not in page
-    assert 'h("span", { class: "github-pull-status-end" })' in page
+    assert 'h("span", { class: "github-pull-status-end" })' in ui
     assert "placeChildren(end, ending);" in page
     assert 'status.append(h("span", { class: "github-pull-offer" }' not in page
     # A failure carries its remedy, so it is the one text the row lets wrap.

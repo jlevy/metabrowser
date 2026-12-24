@@ -344,6 +344,11 @@ function withLinkCards(sdk) {
 async function importPage(url) {
   const page = await import(url).then(withOperationalRequests);
   const { documentComparisons } = await import(comparisonPrefetchUrl).then(withOperationalRequests);
+  const { sharedRenderedTextCache } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/conversation-view.js"))
+      .href
+  );
+  sharedRenderedTextCache.clear();
   return {
     ...page,
     mountPullPage(container, options, sdk, ...rest) {

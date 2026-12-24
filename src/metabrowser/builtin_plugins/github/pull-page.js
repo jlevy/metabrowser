@@ -47,6 +47,13 @@ import {
   documentComparisons,
 } from "./comparison-prefetch.js";
 import {
+  RENDERED_DESCRIPTION_CHARS,
+  RENDERED_DESCRIPTIONS,
+  RENDERED_PART_CHARS,
+  RENDERED_PARTS,
+  sharedRenderedTextCache,
+} from "./conversation-view.js";
+import {
   rateLimitText,
   refreshFailureText,
   refreshOutcomePolicy,
@@ -56,6 +63,34 @@ import {
   unavailableText,
 } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
+import {
+  actionText,
+  actorSentence,
+  agesLine,
+  authorLabel,
+  avatarUrl,
+  describeLabel,
+  h,
+  holdLiftText,
+  isPlainClick,
+  knownLabels,
+  labelChip,
+  labelColorProperties,
+  outside,
+  pageHeaderParts,
+  placeChildren,
+  pullAge,
+  relativeAge,
+  retellAges,
+  rowStrut,
+  safeLink,
+  showNote,
+  stateBadge,
+  statusLine,
+  tipWhenCut,
+  titleHeading,
+  widestNote,
+} from "./github-ui.js";
 import {
   GUIDE_DOCUMENT_HOLD_MS,
   GUIDE_INTRODUCTION_HOLD_MS,
@@ -150,10 +185,35 @@ export const FIRST_SCREEN_AHEAD = 3;
 // 1 to 56 parts (median 5, p90 21). So the descriptions' bound holds 64 near p90 with their
 // texts, and the others' about 230 at the mean, some 25 conversations: at most 3 million
 // code units, 6 MB, in all.
-export const RENDERED_DESCRIPTIONS = 64;
-export const RENDERED_DESCRIPTION_CHARS = 1_000_000;
-export const RENDERED_PARTS = 256;
-export const RENDERED_PART_CHARS = 2_000_000;
+export {
+  actionText,
+  actorSentence,
+  agesLine,
+  authorLabel,
+  avatarUrl,
+  describeLabel,
+  h,
+  holdLiftText,
+  isPlainClick,
+  labelChip,
+  labelColorProperties,
+  pageHeaderParts,
+  pullAge,
+  RENDERED_DESCRIPTION_CHARS,
+  RENDERED_DESCRIPTIONS,
+  RENDERED_PART_CHARS,
+  RENDERED_PARTS,
+  relativeAge,
+  retellAges,
+  rowStrut,
+  safeLink,
+  showNote,
+  stateBadge,
+  statusLine,
+  tipWhenCut,
+  titleHeading,
+  widestNote,
+};
 // How long Changes keeps a comparison with rendered Markdown out of sight while its first
 // screen's Markdown files wait for Rendered, so they first show at the height they keep and
 // the files below them never move by themselves. A file still waiting at this bound shows
@@ -767,42 +827,6 @@ const TRUNCATED = Object.freeze({
  * }} PullModel
  */
 
-/**
- * How long ago an ISO timestamp was, the way the freshness row says it.
- *
- * @param {string | null} iso
- * @param {number} nowMs
- */
-export function relativeAge(iso, nowMs) {
-  const at = iso === null ? Number.NaN : Date.parse(iso);
-  if (!Number.isFinite(at)) {
-    return "at an unknown time";
-  }
-  const seconds = Math.max(0, Math.floor((nowMs - at) / 1000));
-  if (seconds < 60) {
-    return "just now";
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes} min ago`;
-  }
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
-}
-
-/**
- * A freshness note as wide as its age makes it: its age put at the widest `relativeAge`
- * says, "59 min ago", so the note's slot is that wide whatever the age reads (mb-ne91). An
- * age wider still, "at an unknown time", sizes its own note. Exported for
- * tests/dom/github-pull-page-mount-behavior.js, whose golden records what it gives.
- *
- * @param {string} note
- */
-export function widestNote(note) {
-  const widest = note.replace(/just now|\d+ (?:min|h|d) ago/, "59 min ago");
-  return widest.length >= note.length ? widest : note;
-}
-
 /** @param {unknown} value */
 function text(value) {
   return typeof value === "string" ? value : "";
@@ -819,98 +843,9 @@ function who(login) {
 }
 
 /**
- * A label as the header draws it. `color` is GitHub's six hex digits, or null for a label
- * drawn neutral; `style` is the custom properties github/styles.css paints a colored chip
- * from; `tip` is the label's description, its chip's tooltip, or null for none.
- * @typedef {{name: string, color: string | null, style: string | null, tip: string | null}} PullLabel
+ * @typedef {import("./github-ui.js").PullLabel} PullLabel
+ * @typedef {import("./github-ui.js").RepositoryLabel} RepositoryLabel
  */
-
-/**
- * The custom properties github.com sets on a label for its stylesheet's formula: the
- * color's red, green, and blue, 0 to 255, and its hue in degrees and saturation and
- * lightness in percent, each rounded to a whole number as github.com rounds them: these are
- * the values github.com set on each of 112 colors of six public repositories' labels
- * (tests/fixtures/github-label-colors.json, read 2026-11-15). Null for anything but six hex
- * digits.
- *
- * @param {unknown} color
- * @returns {string | null}
- */
-export function labelColorProperties(color) {
-  if (typeof color !== "string" || !/^[0-9a-fA-F]{6}$/.test(color)) {
-    return null;
-  }
-  const [r, g, b] = [0, 2, 4].map((at) => Number.parseInt(color.slice(at, at + 2), 16));
-  const [red, green, blue] = [r, g, b].map((channel) => channel / 255);
-  const max = Math.max(red, green, blue);
-  const min = Math.min(red, green, blue);
-  const chroma = max - min;
-  const lightness = (max + min) / 2;
-  let hue = 0;
-  let saturation = 0;
-  if (chroma > 0) {
-    saturation = chroma / (1 - Math.abs(2 * lightness - 1));
-    const sector =
-      max === red
-        ? ((green - blue) / chroma) % 6
-        : max === green
-          ? (blue - red) / chroma + 2
-          : (red - green) / chroma + 4;
-    hue = sector * 60;
-    if (hue < 0) {
-      hue += 360;
-    }
-  }
-  const [h, s, l] = [hue, saturation * 100, lightness * 100].map(Math.round);
-  return `--github-label-r:${r};--github-label-g:${g};--github-label-b:${b};--github-label-h:${h};--github-label-s:${s};--github-label-l:${l}`;
-}
-
-/**
- * A label's chip, our chip's size: a label with GitHub's color carries it, and the custom
- * properties github/styles.css paints it from, and one with a description has it as its
- * tooltip, which says what the name does not (docs/design-system.md, "Label Colors").
- *
- * @param {PullLabel} label
- */
-export function labelChip(label) {
-  /** @type {Record<string, string>} */
-  const attributes = { class: "github-pull-label" };
-  if (label.color !== null && label.style !== null) {
-    attributes["data-color"] = label.color;
-    attributes.style = label.style;
-  }
-  if (label.tip !== null) {
-    attributes["data-tip-text"] = label.tip;
-  }
-  return h("span", attributes, [label.name]);
-}
-
-/**
- * A label of the repository's set, as the pull envelope's `repository_labels` names it.
- * @typedef {{name: string, color: string | null, description: string | null}} RepositoryLabel
- */
-
-/**
- * The repository's labels the envelope carries, by name: those its record or core names
- * without a color, as one cached before label colors does (`mb-varu`).
- *
- * @param {unknown} entries
- * @returns {Map<string, RepositoryLabel>}
- */
-function knownLabels(entries) {
-  /** @type {Map<string, RepositoryLabel>} */
-  const known = new Map();
-  for (const entry of list(entries)) {
-    if (entry !== null && typeof entry === "object" && typeof entry.name === "string") {
-      known.set(entry.name, {
-        name: entry.name,
-        color: typeof entry.color === "string" ? entry.color : null,
-        description: typeof entry.description === "string" ? entry.description : null,
-      });
-    }
-  }
-  return known;
-}
 
 /**
  * Whether the record or core the envelope shows names a label without a usable color that
@@ -930,34 +865,6 @@ function labelsMissing(envelope) {
         : {};
     return labelColorProperties(label.color) === null && !known.has(text(label.name));
   });
-}
-
-/**
- * A label with its own color is drawn as it is; one named without a color takes the
- * repository's color and description for that name, so its chip is colored on first paint
- * whenever the repository's labels are cached.
- *
- * @param {unknown} value
- * @param {ReadonlyMap<string, RepositoryLabel>} [known]
- * @returns {PullLabel}
- */
-export function describeLabel(value, known = new Map()) {
-  const label =
-    value !== null && typeof value === "object"
-      ? /** @type {Record<string, unknown>} */ (value)
-      : {};
-  const name = text(label.name);
-  const own = labelColorProperties(label.color);
-  const repository = own === null ? known.get(name) : undefined;
-  const color = own !== null ? label.color : repository?.color;
-  const style = own ?? labelColorProperties(color);
-  const description = text(label.description) || text(repository?.description);
-  return {
-    name,
-    color: style === null ? null : text(color).toLowerCase(),
-    style,
-    tip: description.trim() ? description : null,
-  };
 }
 
 // The order `gh pr checks` lists a head's checks in (`pkg/cmd/pr/checks/output.go` in gh
@@ -2356,24 +2263,6 @@ export function textRefusalNote(code) {
  * @typedef {{entries: Map<string, {text: string, html: string, size: number}>, chars: number,
  *   maxEntries: number, maxChars: number}} RenderedPool
  */
-/** @type {RenderedPool} */
-const renderedDescriptions = {
-  entries: new Map(),
-  chars: 0,
-  maxEntries: RENDERED_DESCRIPTIONS,
-  maxChars: RENDERED_DESCRIPTION_CHARS,
-};
-/** @type {RenderedPool} */
-const renderedParts = {
-  entries: new Map(),
-  chars: 0,
-  maxEntries: RENDERED_PARTS,
-  maxChars: RENDERED_PART_CHARS,
-};
-/** The stylesheet manifest the last render named, the same for every text. @type {unknown} */
-let renderedAssets = null;
-/** @param {string} part */
-const poolFor = (part) => (part === "body" ? renderedDescriptions : renderedParts);
 // KPress's stylesheets for texts have loaded, or failed to, on some page of this document:
 // they are the same for every text, so a later page inserts a kept render at once.
 let kpressStylesSettled = false;
@@ -2385,23 +2274,11 @@ let kpressStylesSettled = false;
 /** @type {MetabrowserRepositoryLinksRuntime | null | undefined} */
 let repositoryLinksAnswer;
 
-/**
- * @param {string} source
- * @param {number} number
- * @param {string} part
- * @param {string} text
- */
-function renderedKey(source, number, part, text) {
-  // FNV-1a, to spread texts over the map; equality is the stored text's.
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
-  }
-  return `${source}\n${number}\n${part}\n${text.length}:${(hash >>> 0).toString(16)}`;
-}
+const renderedCache = sharedRenderedTextCache;
 
 /**
  * Keep a text's render for later pages, dropping the oldest past the bounds.
+ * Backed by `createRenderedTextCache` in `./conversation-view.js`.
  *
  * @param {string | null} source
  * @param {number} number
@@ -2410,32 +2287,7 @@ function renderedKey(source, number, part, text) {
  * @param {Record<string, any>} rendered
  */
 export function rememberRendered(source, number, part, text, rendered) {
-  if (source === null || typeof rendered.html !== "string") {
-    return;
-  }
-  if (rendered.assets !== undefined) {
-    renderedAssets = rendered.assets;
-  }
-  const pool = poolFor(part);
-  const key = renderedKey(source, number, part, text);
-  const previous = pool.entries.get(key);
-  if (previous !== undefined) {
-    pool.entries.delete(key);
-    pool.chars -= previous.size;
-  }
-  const size = rendered.html.length + text.length;
-  if (size > pool.maxChars) {
-    return;
-  }
-  pool.entries.set(key, { text, html: rendered.html, size });
-  pool.chars += size;
-  for (const [oldest, entry] of pool.entries) {
-    if (pool.entries.size <= pool.maxEntries && pool.chars <= pool.maxChars) {
-      break;
-    }
-    pool.entries.delete(oldest);
-    pool.chars -= entry.size;
-  }
+  renderedCache.remember(source, "pull", number, part, text, rendered);
 }
 
 /**
@@ -2448,18 +2300,7 @@ export function rememberRendered(source, number, part, text, rendered) {
  * @returns {Record<string, any> | null}
  */
 export function renderedText(source, number, part, text) {
-  if (source === null) {
-    return null;
-  }
-  const pool = poolFor(part);
-  const key = renderedKey(source, number, part, text);
-  const entry = pool.entries.get(key);
-  if (entry === undefined || entry.text !== text) {
-    return null;
-  }
-  pool.entries.delete(key);
-  pool.entries.set(key, entry);
-  return { html: entry.html, assets: renderedAssets };
+  return renderedCache.lookup(source, "pull", number, part, text);
 }
 
 /**
@@ -2531,10 +2372,7 @@ export function textRevision(envelope) {
 
 /** How much the kept renders hold, for tests of the bounds. */
 export function renderedTextsHeld() {
-  return {
-    descriptions: { texts: renderedDescriptions.entries.size, chars: renderedDescriptions.chars },
-    parts: { texts: renderedParts.entries.size, chars: renderedParts.chars },
-  };
+  return renderedCache.stats();
 }
 
 /**
@@ -4543,25 +4381,6 @@ export function gitPathWire(path) {
 }
 
 /**
- * The pull request's link, made safe to follow: absolute against its github.com page,
- * http(s) only. `null` for anything else, which paints as text.
- *
- * @param {string | null} href
- * @param {string} base
- */
-export function safeLink(href, base) {
-  if (href === null || href === "") {
-    return null;
-  }
-  try {
-    const url = new URL(href, base || undefined);
-    return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Whether *pathname* is this page's entry on *tab*. A selected file beneath
  * `/pull/<n>/files/<path>` also belongs to Changes. Pure.
  *
@@ -4827,57 +4646,6 @@ export function conversationAction(previous, next) {
  *
  * @param {Event} event
  */
-export function isPlainClick(event) {
-  return !(
-    event instanceof MouseEvent &&
-    (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-  );
-}
-
-/**
- * @param {string} tag
- * @param {Record<string, string>} [attributes]
- * @param {Array<Node | string | null>} [children]
- */
-export function h(tag, attributes = {}, children = []) {
-  const element = document.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) {
-    element.setAttribute(name, value);
-  }
-  for (const child of children) {
-    if (child !== null) {
-      element.append(child);
-    }
-  }
-  return element;
-}
-
-/**
- * Give *parent* exactly *nodes*, in order, moving only what is out of place: a node that is
- * already where it belongs is not touched, so it keeps its hover, its focus, and a tooltip
- * anchored to it.
- *
- * @param {Element} parent
- * @param {Element[]} nodes
- */
-function placeChildren(parent, nodes) {
-  /** @type {Set<Node>} */
-  const wanted = new Set(nodes);
-  for (const node of [...parent.childNodes]) {
-    if (!wanted.has(node)) {
-      node.remove();
-    }
-  }
-  let cursor = parent.firstChild;
-  for (const node of nodes) {
-    if (node === cursor) {
-      cursor = cursor.nextSibling;
-    } else {
-      parent.insertBefore(node, cursor);
-    }
-  }
-}
-
 /** The shell's keyframes for refreshing text (static/styles.css, `.mb-refreshing`). */
 const REFRESHING = "mb-refreshing-text";
 
@@ -4913,119 +4681,6 @@ export function alignRefreshing(root) {
   }
 }
 
-/** Optional cached avatar URLs are revalidated before becoming browser requests.
- * @param {unknown} value
- * @returns {string | null}
- */
-export function avatarUrl(value) {
-  return typeof value === "string" &&
-    /^https:\/\/avatars\.githubusercontent\.com\/(?:u|in)\/[0-9]{1,20}\?s=40$/.test(value)
-    ? value
-    : null;
-}
-
-// How a pull request's page and a stack's tell an age, drawn and told again alike.
-const AGE_STYLE = Object.freeze({ style: /** @type {const} */ ("relative") });
-
-/**
- * An age on a pull request's page or a stack's, drawn by the SDK's one age builder,
- * `mb.ageLabel`, so it draws in its freshness ink (docs/design-system.md, "Age"), with the
- * exact time in its tooltip and its time in `data-age-at`, from which `retellAges` tells it
- * again as time passes where a page keeps the node. `also` is a time the row leaves out
- * because its age reads the same as this one; its exact time joins this tooltip, so leaving
- * the age out loses nothing.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {string} iso
- * @param {{label: string, iso: string} | null} [also]
- * @returns {HTMLElement}
- */
-export function pullAge(mb, iso, also = null) {
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) {
-    return h("span", {}, [iso]);
-  }
-  /** @param {number} ms */
-  const exact = (ms) => mb.formatTimestamp(ms / 1000);
-  const alsoAt = also === null ? Number.NaN : Date.parse(also.iso);
-  const tip =
-    also !== null && Number.isFinite(alsoAt)
-      ? `${exact(at)} · ${also.label} ${exact(alsoAt)}`
-      : exact(at);
-  const element = mb.ageLabel(at / 1000, { ...AGE_STYLE, className: "github-pull-age", tip });
-  element.setAttribute("data-age-at", String(at));
-  return element;
-}
-
-/**
- * Tell *element*, an age `pullAge` drew, its age at *at* (ms) as of now, through the SDK's
- * one age builder (`mb.retellAge`): its words and its freshness class, its own class kept,
- * changing only what changed.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {Element} element
- * @param {number} at
- */
-function tellAge(mb, element, at) {
-  mb.retellAge(element, at / 1000, AGE_STYLE);
-}
-
-/**
- * Tell the ages in a kept node again, as of now (`tellAge`): a section kept across paints
- * keeps its node, and its ages would otherwise read as of when it was built.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {Element} node
- */
-export function retellAges(mb, node) {
-  for (const element of node.querySelectorAll(".github-pull-age")) {
-    const at = Number(element.getAttribute("data-age-at"));
-    if (Number.isFinite(at)) {
-      tellAge(mb, element, at);
-    }
-  }
-}
-
-/** An actor, as the shell draws every person (docs/design-system.md, "Actor Identity"): the
- * SDK's identity, the avatar's box and then the bold name, with GitHub's avatar in the box
- * where the record carries one that passes `avatarUrl`. The identity's caller supplies the accessible name when it shows the avatar alone.
- *
- * When the image loads is its placement's (docs/design-system.md, "A Repaint Keeps Its
- * Images"). Lazy, the default, leaves an avatar the reader has not scrolled to unasked, as
- * the conversation's are: its sections are kept across tabs and polls. A placement whose
- * avatar a repaint builds again passes `eager`, as the header does when its actor or avatar
- * changes: in WebKit, the macOS app's engine, a lazy image waits for layout and then asks
- * the network again, and when the header built its actor on every tab switch and poll the
- * unchanged avatar had no image for that round trip after each one.
- *
- * An author with no usable avatar keeps the box, holding the shell's person glyph, in the
- * header and on a Conversation card head: the name starts where it would beside an avatar,
- * as a commit's author's does on its page, and the timeline's line meets the head where an
- * avatar would be (docs/design-system.md, "Conversation Timeline"). Pulls rows keep the same fallback.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {string} name
- * @param {unknown} url
- * @param {string} [className]
- * @param {{loading?: "lazy" | "eager", placeholder?: boolean}} [options]
- * @returns {HTMLElement}
- */
-export function authorLabel(
-  mb,
-  name,
-  url,
-  className = "",
-  { loading = "lazy", placeholder = true } = {},
-) {
-  return mb.actorIdentity(name, {
-    avatar: avatarUrl(url),
-    loading,
-    placeholder,
-    className: "github-pull-identity",
-    nameClass: `github-pull-author${className ? ` ${className}` : ""}`,
-  });
-}
-
 /**
  * A stack member's author, as the stack menu and a stack's page draw it at the end of its
  * member row (`stackMemberRow`). The login stays visible when there is no avatar box.
@@ -5036,176 +4691,6 @@ export function authorLabel(
 export function stackMemberIdentity(mb) {
   return (login, avatar) =>
     authorLabel(mb, login, avatar, "github-pull-stack-member-author", { placeholder: false });
-}
-
-/**
- * Give *node* its own text as a tooltip whenever it is cut short, until *signal*, if any,
- * aborts.
- *
- * @template {HTMLElement} T
- * @param {T} node
- * @param {AbortSignal} [signal]
- * @returns {T}
- */
-export function tipWhenCut(node, signal) {
-  node.addEventListener(
-    "pointerenter",
-    () => {
-      if (node.scrollWidth > node.clientWidth) {
-        node.dataset.tipText = node.textContent ?? "";
-      } else {
-        delete node.dataset.tipText;
-      }
-    },
-    { signal },
-  );
-  return node;
-}
-
-/**
- * A page's title heading, a pull request's or a stack's: *icon* in the state icon's slot,
- * the title's *words*, and the number. The number is outside the clamped text, so a title
- * cut short keeps it.
- *
- * @param {Node} icon
- * @param {Array<Node | string>} words
- * @param {number} number
- */
-export function titleHeading(icon, words, number) {
-  const titleText = h("span", { class: "github-pull-title-text" }, words);
-  const heading = h(
-    "h1",
-    { class: "page-heading github-pull-title github-pull-title-with-state" },
-    [icon, titleText, " ", h("span", { class: "github-pull-number" }, [`#${number}`])],
-  );
-  return { heading, titleText };
-}
-
-/**
- * The header of a pull request's page or a stack's, and the lines both have, empty
- * (docs/design-system.md, "Page Headers"), in the order both put them under the title:
- *
- * - `opened`, the row of ages, which a state's badge leads: a pull request's one badge, a
- *   stack's tally of its members' states (`stateBadge`), then the ages (`agesLine`), and at
- *   its end a stack chip's slot, whose strut (`rowStrut`) holds it at a chip's height.
- * - `meta`, the author's row: its lead (`meta.lead`) holds the sentence (`meta.details`), the
- *   actor and the action, then the freshness note (`meta.note`), a muted dot (`meta.sep`) and
- *   the note's words (`meta.line`) in a slot as wide as its widest age (`meta.sizer`), so the
- *   age ticking from "just now" to "12 min ago" changes its width not at all (mb-ne91). The
- *   sentence and the note share the lead, which the note leaves whole, dot and all, where it
- *   cannot be whole beside the sentence, so the sentence never gives up width to it; alone on
- *   the row it is cut short with its text as a tooltip. The row is its lead alone, a line
- *   tall. `showNote` writes the note.
- * - `branches`, the head and base branches, on a line of their own, a line tall while there
- *   are none to show.
- * - `labels`, the row of labels (`labels.list`, `labelChip`), there only while there are
- *   labels or they are not known yet.
- * - `status`, the status line (`statusLine`), there only while it has something to say.
- * - `size`, the change set's size line, and `summary`, its Diff summary, whose class carries
- *   the diff plugin's styles for a summary.
- *
- * Each page fills them and puts them in its header.
- */
-export function pageHeaderParts() {
-  const line = tipWhenCut(h("span", { class: "github-pull-freshness mb-refreshing-muted" }));
-  const sizer = h("span", { class: "github-pull-freshness-sizer", "aria-hidden": "true" });
-  const sep = h("span", { class: "github-pull-note-sep", "aria-hidden": "true" }, ["·"]);
-  const note = h("span", { class: "github-pull-note" }, [
-    sep,
-    h("span", { class: "github-pull-freshness-slot" }, [line, sizer]),
-  ]);
-  const details = h("span", { class: "github-pull-meta-details" });
-  const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);
-  const list = h("div", { class: "github-pull-label-list" });
-  return {
-    header: h("div", { class: "github-pull-header page-header page-reading-column" }),
-    opened: h("div", { class: "github-pull-opened page-header-line inline-text-row" }),
-    meta: {
-      row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),
-      lead,
-      details,
-      note,
-      sep,
-      line,
-      sizer,
-    },
-    branches: h("div", { class: "github-pull-branches page-header-line" }),
-    labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },
-    status: h("div", { class: "github-pull-status page-header-line" }),
-    size: h("div", { class: "github-pull-size page-header-line page-header-size" }),
-    summary: h("div", { class: "github-pull-summary metabrowser-diff-host page-header-line" }),
-  };
-}
-
-/**
- * Write *text* in an author's row's freshness note (`pageHeaderParts`'s `meta`), or take the
- * note away with null; *sized* holds its slot as wide as its widest age (`widestNote`), for
- * a note that says an age. The dot is there only after a sentence (*after*). Writes only
- * what changed, so the age's breathing while a refresh runs is one animation.
- *
- * @param {ReturnType<typeof pageHeaderParts>["meta"]} meta
- * @param {string | null} text
- * @param {{sized: boolean, after: boolean}} how
- */
-export function showNote(meta, text, { sized, after }) {
-  meta.note.hidden = text === null;
-  meta.sep.hidden = !after;
-  if (meta.line.textContent !== (text ?? "")) {
-    meta.line.textContent = text ?? "";
-  }
-  const width = text !== null && sized ? widestNote(text) : "";
-  if (meta.sizer.textContent !== width) {
-    meta.sizer.textContent = width;
-  }
-}
-
-/**
- * A state's badge, as a pull request's header leads its row of ages with it: *label* in the
- * state's ink and edge (`data-state`, github/styles.css), its first letter a capital. A
- * pull request's says its state, "Merged", and a stack's tally one state's members, "2 Pulls
- * Merged". *kind* is another badge's, a review's. A check's is a status chip (`checkBadge` in
- * pull-readiness.js).
- *
- * @param {string} state
- * @param {string} label
- * @param {string} [kind]
- */
-export function stateBadge(state, label, kind = "state") {
-  return h(
-    "span",
-    { class: `file-header-badge github-pull-badge github-pull-${kind}`, "data-state": state },
-    [`${label.charAt(0).toUpperCase()}${label.slice(1)}`],
-  );
-}
-
-/**
- * The row of ages' words (`pageHeaderParts`'s `opened`): the ages, muted, given way first,
- * cut short at their end, and the links after them whole (`.github-pull-ages-links`).
- *
- * @param {Array<Node | string>} ages
- * @param {Array<Node | string>} [links]
- */
-export function agesLine(ages, links = []) {
-  return h("div", { class: "github-pull-quiet inline-text-anchor" }, [
-    h("span", { class: "github-pull-ages" }, ages),
-    ...(links.length === 0 ? [] : [h("span", { class: "github-pull-ages-links" }, links)]),
-  ]);
-}
-
-/**
- * A hidden chip of no width, which gives a row a chip's height whatever else it holds: the
- * row of ages ends in one where it has no stack chip, on a pull request's page and a stack's
- * alike, so the two rows are one height.
- */
-export function rowStrut() {
-  return h(
-    "span",
-    {
-      class: "btn github-pull-stack-trigger github-pull-stack-strut inline-text-box",
-      "aria-hidden": "true",
-    },
-    [h("span", { class: "github-pull-stack-icon" }), " "],
-  );
 }
 
 /**
@@ -5225,38 +4710,6 @@ export function paintSizeLine(mb, row, counts) {
     row.dataset.sizeKey = key;
     row.replaceChildren(...mb.changeSizeLineNodes(line));
   }
-}
-
-/**
- * The author's row's sentence (`pageHeaderParts`'s `meta.details`): each actor, the shell's
- * actor identity (`authorLabel`), then the action (`actionText`), "wants to merge 1 commit";
- * with no actor, the action alone. A stack's names each of its authors once, a comma after
- * each but the last. `identity` draws one actor and *action* is the action's node, so a page
- * may keep both across paints.
- *
- * @param {Array<{login: string, avatar: string | null}>} actors
- * @param {(actor: {login: string, avatar: string | null}) => HTMLElement} identity
- * @param {HTMLElement} action
- * @returns {HTMLElement[]}
- */
-export function actorSentence(actors, identity, action) {
-  return [
-    ...actors.flatMap((actor, at) => [
-      identity(actor),
-      ...(at < actors.length - 1 ? [h("span", { class: "github-pull-actor-sep" }, [","])] : []),
-    ]),
-    action,
-  ];
-}
-
-/**
- * The sentence's action, after its actor with a space.
- *
- * @param {string} action
- * @param {boolean} afterActor
- */
-export function actionText(action, afterActor) {
-  return h("span", { class: "github-pull-action" }, [`${afterActor ? " " : ""}${action}`]);
 }
 
 /**
@@ -5283,53 +4736,6 @@ export function summaryPlaceholders() {
     ]),
   };
 }
-
-/**
- * The parts of a header's status line (docs/design-system.md, "The Pull Request Page"),
- * a pull request's and a stack's: a message muted, a failure in the warning's ink and cut
- * short with its text as a tooltip, and at the line's end what it asks of the reader, its
- * text actions and offers, so a message or failure changing its width moves nothing after
- * it. `failed` marks a line whose failure may wrap, since it carries its remedy.
- */
-export const statusLine = Object.freeze({
-  /** @param {string} text */
-  message: (text) => h("span", { class: "github-pull-message" }, [text]),
-  /**
-   * @param {string} text
-   * @param {AbortSignal} [signal]
-   */
-  failure: (text, signal) =>
-    tipWhenCut(h("span", { class: "github-pull-failure" }, [text]), signal),
-  /** The line's end, which holds its actions and offers. */
-  end: () => h("span", { class: "github-pull-status-end" }),
-  /**
-   * A text action, such as Retry or Fetch: a text action, as the line's offers are links,
-   * so the line is no taller than its text.
-   *
-   * @param {string} label
-   */
-  action: (label) =>
-    h("button", { type: "button", class: "github-pull-text-action github-pull-remedy" }, [label]),
-  /**
-   * An offer: its sentence is cut short before its control is, so a narrow pane still
-   * shows the control inside the header (styles.css, "The offers").
-   *
-   * @param {Array<Node | string>} sentence
-   * @param {HTMLElement} control
-   * @param {AbortSignal} [signal]
-   */
-  offer: (sentence, control, signal) =>
-    h("span", { class: "github-pull-offer" }, [
-      tipWhenCut(h("span", { class: "github-pull-offer-text" }, sentence), signal),
-      " ",
-      control,
-    ]),
-  /**
-   * @param {HTMLElement} line
-   * @param {boolean} failed
-   */
-  failed: (line, failed) => line.classList.toggle("github-pull-status-failed", failed),
-});
 
 /**
  * Docs or Changes held as a pull request's page holds them, in *body*: the diff's host,
@@ -5443,34 +4849,6 @@ export function decoratePullLink(anchor, pull, mb) {
   return mb.decorateExternalLink(
     anchor,
     known ? { icon: pullStateIcon(pull.state, { named: false }) } : {},
-  );
-}
-
-/**
- * An outside link: new tab, no opener, no referrer. Text when the URL is not http(s).
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {string | null} href
- * @param {string} base
- * @param {Array<Node | string | null>} children
- * @param {string} [className]
- */
-function outside(mb, href, base, children, className = "") {
-  const safe = safeLink(href, base);
-  if (safe === null) {
-    return h("span", className ? { class: className } : {}, children);
-  }
-  return mb.decorateExternalLink(
-    h(
-      "a",
-      {
-        href: safe,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        ...(className ? { class: className } : {}),
-      },
-      children,
-    ),
   );
 }
 
