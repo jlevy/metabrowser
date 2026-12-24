@@ -3,15 +3,20 @@ type: is
 id: is-01mahkn2h11y6tsv5aqgdp0zty
 title: Detect out-of-date metab CLI against all cached repo catalogs and state files in metab --doctor and macOS Check Setup
 kind: feature
-status: open
+status: closed
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m7x1jaewjm2pnxm8dnmnqdtq
+review: null
 created_at: 2026-12-23T14:07:32.384Z
-updated_at: 2026-12-23T16:46:30.440Z
+updated_at: 2026-12-24T02:25:29.482Z
+closed_at: 2026-12-24T02:25:29.482Z
+close_reason: "Merged in Phase 3 formal stack #1180 (#1177, #1178, #1179) -> origin/main bf2e9ef"
+resolution: null
+duplicate_of: null
 ---
 Follow-up from the 2026-12-23 Pulls newer_cache investigation.
 
