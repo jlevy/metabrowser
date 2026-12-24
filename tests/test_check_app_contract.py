@@ -153,7 +153,7 @@ def test_a_copy_of_what_the_check_reads_passes(tmp_path: Path) -> None:
                 'argv = ["--color", "never", "--version"]',
                 'argv = ["--version"]',
             ),
-            "does not probe MetabRequirement.requiredFlags (--color) with trailing --version",
+            "expected `--color never --version` from MetabRequirement.requiredProbeArguments",
         ),
         # A declaration the sources no longer back.
         (
@@ -513,6 +513,32 @@ def test_swift_text_tells_literals_from_comments_and_code() -> None:
 def test_the_probes_flags_are_read_from_the_apps_constants() -> None:
     sources = check_app_contract.app_sources(ROOT)
     assert check_app_contract.required_flags(sources) == ["--color"]
+    assert check_app_contract.required_probe_arguments(sources) == ["--color", "never"]
+
+
+def test_accepts_rejects_flat_cli_printing_root_usage_for_subcommands(tmp_path: Path) -> None:
+    contract = app_contract.load(ROOT / DECLARATION)
+    fake = tmp_path / "flat-metab"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'for arg in "$@"; do\n'
+        '  if [ "$arg" = "--help" ]; then\n'
+        '    echo "Usage: metab [OPTIONS] [ROOT]"\n'
+        "    exit 0\n"
+        "  fi\n"
+        "done\n"
+        'echo "metab 0.18.0"\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    refused = check_app_contract.accepts(contract, str(fake))
+    subcommand_ids = {
+        surface.id
+        for surface, argv in check_app_contract.probe_commands(contract)
+        if "--version" not in argv
+    }
+    refused_ids = {line.split(":", 1)[0] for line in refused}
+    assert subcommand_ids <= refused_ids
 
 
 # ── The changelog ───────────────────────────────────────────────────
@@ -715,7 +741,8 @@ def test_a_metab_is_asked_about_every_command_the_app_runs(tmp_path: Path) -> No
     current = _stand_in(
         tmp_path,
         'for word in "$@"; do if [ "$word" = --help ]; then'
-        ' echo "Usage: metab $1 [OPTIONS]"; exit 0; fi; done; echo "metab 0.13.0"',
+        ' case "$1" in recent|logs|plugins|config|cache) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
+        ' *) echo "Usage: metab $1 [OPTIONS]" ;; esac; exit 0; fi; done; echo "metab 0.13.0"',
     )
     assert check_app_contract.accepts(contract, current) == []
     older = _stand_in(
@@ -723,7 +750,9 @@ def test_a_metab_is_asked_about_every_command_the_app_runs(tmp_path: Path) -> No
         'for word in "$@"; do'
         ' if [ "$word" = --color ] || [ "$word" = recent ]; then'
         ' echo "No such option: $word" >&2; exit 2; fi;'
-        ' if [ "$word" = --help ]; then echo "Usage: metab $1 [OPTIONS]"; exit 0; fi;'
+        ' if [ "$word" = --help ]; then'
+        ' case "$1" in recent|logs|plugins|config|cache) echo "Usage: metab $1 $2 [OPTIONS]" ;;'
+        ' *) echo "Usage: metab $1 [OPTIONS]" ;; esac; exit 0; fi;'
         ' done; echo "metab 0.12.0"',
     )
     refused = check_app_contract.accepts(contract, older)

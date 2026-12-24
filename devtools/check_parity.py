@@ -166,8 +166,6 @@ _SUBCOMMAND_VALUE_OPTIONS = frozenset(
     {
         "-C",
         "--root",
-        "-X",
-        "--method",
         "--data",
         "--format",
         "--ref",
@@ -178,8 +176,38 @@ _SUBCOMMAND_VALUE_OPTIONS = frozenset(
         "--cache-dir",
         "--config-dir",
         "--log-level",
+        "--path",
+        "--port",
+        "--host",
+        "--limit",
+        "--max-depth",
+        "--max-files",
+        "--type",
+        "--age",
+        "--min-size",
+        "--older-than",
+        "--source",
+        "--store",
+        "--detail",
+        "--patch",
+        "--open-in",
+        "--app-bundle-id",
+        "--ssh-options",
+        "--zone",
+        "--project",
     }
 )
+
+
+def _cli_mentions_subcommand(cli: str, name: str) -> bool:
+    for span in re.findall(r"`([^`]+)`", cli):
+        tokens = span.split()
+        if not tokens:
+            continue
+        first = tokens[1] if tokens[0] == "metab" and len(tokens) > 1 else tokens[0]
+        if first == name:
+            return True
+    return False
 
 
 def _subcommand_and_arg(parts: list[str]) -> tuple[str | None, str | None]:
@@ -220,12 +248,12 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
     subcommand, primary_arg = _subcommand_and_arg(parts)
     if (
         subcommand == "api"
-        and "api" in cli
+        and _cli_mentions_subcommand(cli, "api")
         and primary_arg is not None
         and _route_token_matches(primary_arg, surface)
     ):
         return True
-    if subcommand == "show" and "show" in cli and primary_arg is not None:
+    if subcommand == "show" and _cli_mentions_subcommand(cli, "show") and primary_arg is not None:
         if surface == "/api/file" and not _route_token_matches(primary_arg, "/commit"):
             return True
         if surface == "/api/plugin/diff/comparison" and _route_token_matches(
@@ -237,7 +265,7 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
         ):
             return True
     for mode, surfaces in _INDIRECT_MODES.items():
-        if subcommand == mode and mode in cli and surface in surfaces:
+        if subcommand == mode and _cli_mentions_subcommand(cli, mode) and surface in surfaces:
             return True
     return False
 

@@ -308,11 +308,11 @@ only shows its state and passes on edits, Open, and Cancel.
   `PresentPlan.repositoryURL`’s repository grammar.
   A bare pair matching that grammar always refers to GitHub in this panel.
   Open puts the expanded URL in the field so any refusal refers to what the field shows.
-  `metab` gets only the full URL: `metab TARGET --present --dry-run` reads text with no
+  `metab` gets only the full URL: `metab open TARGET --dry-run` reads text with no
   scheme as a local path, and completes only a GitHub host that names nothing on disk
-  (`_root_in_full` in `cli/main.py`). The panel’s other messages, for text it cannot
-  complete, a scheme other than `https`, a user name or password, a port, another host,
-  and a character it does not send, are the app’s own words about what was typed;
+  (`root_in_full` in `cli/core/target.py`). The panel’s other messages, for text it
+  cannot complete, a scheme other than `https`, a user name or password, a port, another
+  host, and a character it does not send, are the app’s own words about what was typed;
   `metab` would refuse each of those too.
 - **Sent as a browser sends it.** The scheme and host are checked as typed.
   The path, query, and fragment are then encoded as a browser sends them, each as UTF-8

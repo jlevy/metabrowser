@@ -51,10 +51,14 @@ public nonisolated enum MetabRequirement {
     public static let minimumRelease = [0, 19, 0]
 
     /// The root flags a `metab` must take that its version number cannot show
-    /// (`flagShortfall`), oldest first: `RuntimeDiscovery.validate` passes `--color never`
-    /// with `--version` (`probeArguments`), distinguishing post-redesign subcommand builds
-    /// from pre-redesign `.devN` builds of the same minor version.
+    /// (`flagShortfall`), oldest first: `RuntimeDiscovery.validate` passes
+    /// `requiredProbeArguments` with `--version` (`probeArguments`), distinguishing
+    /// post-redesign subcommand builds from pre-redesign `.devN` builds of the same minor version.
     public static let requiredFlags = [RuntimeDiscovery.colorFlag]
+
+    /// The flag-and-value arguments `RuntimeDiscovery.probeArguments` passes before
+    /// `--version`, matching `[[command]] version-probe` in `metab-contract.toml`.
+    public static let requiredProbeArguments = [RuntimeDiscovery.colorFlag, "never"]
 
     public static var minimum: String { minimumRelease.map(String.init).joined(separator: ".") }
 

@@ -120,7 +120,7 @@ $ metab walk . --format xml 2>&1
 Usage: metab walk [OPTIONS] [TARGET]
 Try 'metab walk --help' for help.
 
-Error: Invalid value: must be one of text, json, yaml
+Error: Invalid value for '--format': must be one of text, json, yaml
 ? 2
 ```
 

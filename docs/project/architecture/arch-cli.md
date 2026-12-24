@@ -17,27 +17,32 @@ Every command and option for users is in [Command Line](../../reference-cli.md).
 
 ## Commands and Lazy Dispatch
 
-`cli/app.py` defines the root Click group (`MetabGroup` from `cli/core/group.py`) and
-registers each top-level command by `(module, attribute, short_help)` through
-`LazyCommandSpec`. Help listings and `metab --version` read only the spec metadata
-without importing server, Git, or ASGI modules; a command module is imported only when
-that command runs.
+`cli/app.py` defines the root Click group (`MetabGroup` from `cli/core/help.py`) and
+registers each top-level command by `(module, builder, short_help)` through
+`LazyCommandSpec` (`LAZY_COMMANDS`). Help listings and `metab --version` read only the
+spec metadata without importing command, server, Git, or ASGI modules; a command module
+is imported only when that command runs, and each command action lazily imports its
+backing domain module.
 
-Shared option groups, formatting, color control, error handling, and target resolution
+Shared global options, help layout, color control, error handling, and target resolution
 live in `cli/core/`:
 
-- `cli/core/context.py` (`CliContext`): carries global flags (`color`, `log_level`,
-  `config_dir`, `cache_dir`) across parent and child commands.
-- `cli/core/options.py`: composable Click decorators for global options, output formats
-  (`--json`, `--yaml`, `--format`), content trust, Git `--ref`/`--checkout`, and
-  `--plugins-dir`.
-- `cli/core/group.py`: grouped root help (`Open & Serve`, `Inspect & Verify`, `Manage`,
-  `Help & Docs`), bare-group help on resource groups, and concise usage errors
-  (`Try '<command> --help' for help.`, exit status `2`).
+- `cli/core/context.py` (`CommandContext`): carries global flags (`as_json`, `color`,
+  `log_level`, `config_dir`, `cache_dir`) across parent and child commands, plus
+  `should_colorize` and `argv` pre-scanners for early help/version coloring.
+- `cli/core/options.py`: cached global-option attachment (`attach_global_options`),
+  resource-group assembly (`build_resource_group`), context finalization and storage
+  override enforcement (`prepare_command_context`), shared parameter helpers
+  (`is_option_explicit`, `validate_open_in`), and constant-backed option defaults.
+- `cli/core/help.py` (`MetabGroup`, `MetabCommand`, `LazyCommandSpec`): unboxed,
+  88-column grouped root help (`Viewing & Serving`, `Inspecting Data`,
+  `State & Extensions`, `Diagnostics & Docs`), bare-group help on resource groups, and
+  concise usage errors (`Try '<command> --help' for help.`, exit status `2`).
 - `cli/core/target.py`: classifies a `<target>` or `-C`/`--root` into a local path or
-  Git source and enforces the forced untrusted profile on Git sources.
-- `cli/core/output.py`: plain stderr `Error:`/`Warning:` formatting (never JSON, even
-  under `--json`) and structured stdout formatting.
+  Git source (`classify_target`, `require_local_target`, `selection_as_git_source`,
+  `resolve_target_or_event_log`) and enforces `--ref`/`--checkout` applicability.
+- `cli/core/output.py` (`OutputManager`, `emit_error`): plain stderr `Error:` formatting
+  (never JSON, even under `--json`) and structured JSON/text stdout helpers.
 
 | Command | Command module | Backing module(s) |
 | --- | --- | --- |
@@ -59,20 +64,22 @@ live in `cli/core/`:
 | `metab docs` | `cli/commands/docs_cmd.py` | `help_topics.py` |
 | `metab help` | `cli/commands/help_cmd.py` | `app.py` |
 
-`resolve_target` in `cli/core/target.py` decides whether a `<target>` or `-C`/`--root`
+`classify_target` in `cli/core/target.py` decides whether a `<target>` or `-C`/`--root`
 is a local path or a Git source.
-First, it prepends `https://` to an argument that names nothing on disk and begins with
-a host a provider’s reducer claims, such as `github.com/owner/repo`; `metab open` does
-the same before resolving the target.
+First, `root_in_full` prepends `https://` to an argument that names nothing on disk and
+begins with a host a provider’s reducer claims, such as `github.com/owner/repo`;
+`metab open` does the same before resolving the target.
 An `ssh` source is refused in every command.
-A command that serves, shows, or checks a Git source runs under the forced untrusted
-profile described in
+A command that serves, shows, queries, or checks a Git source runs under the forced
+untrusted profile described in
 [Server and Content](arch-server-and-content.md#acquired-git-sources).
 
 `metab logs` exposes Metabrowser’s own event log directory (`cli/event_log_cli.py`, over
-`event_log.log_directory`) through subcommands (`list`, `open`, `serve`, `walk`, `show`,
-`api`, `check`). `metab logs serve` without `--path` selects the newest segment so it
-opens in the event-log plugin
+`event_log.log_directory`) through four subcommands (`list`, `path`, `open`, `serve`),
+and `--event-log` on `open`, `serve`, `walk`, `show`, `api`, and `check` targets the
+same directory. `metab logs serve` and `metab logs open` (as well as
+`metab serve --event-log` and `metab open --event-log` without `--path`) select the
+newest segment so it opens in the event-log plugin
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log)). A server
 whose folder is the log’s directory opens no log of its own (`event_log.open_log`’s
 `served_directory`), so browsing it does not write to it, and says why; a server whose
@@ -184,7 +191,7 @@ keys, and status codes, rather than only the library beneath a route; the parity
   The record is not changed, so every other handler gets it whole.
 - **Output.** With no format flag, the output is the transcript every golden pins: the
   route, the status, and the envelope.
-  An explicit `--json`, `--yaml`, or `--format` prints the document alone, for a tool to
+  An explicit `--json` or `--format json|yaml` prints the document alone, for a tool to
   parse. The exit status is nonzero unless the route succeeded.
 
 `metab show` and `metab check` use the same client.
@@ -286,12 +293,12 @@ check what a user types without importing server modules.
 
 `run_remote` (`cli/remote.py`) serves a directory on another machine through SSH:
 
-1. A free local port is found by walking upward from `--base-port`.
+1. A free local port is found by walking upward from `--port`.
 2. One SSH command runs `remote_port_probe_script` on the host, which walks upward from
    the same base, so several sessions to one host coexist and the tunnel cannot land on
    another session’s server.
 3. A second SSH command forwards the local port to the remote one and runs
-   `metab serve PATH --port P --host 127.0.0.1 --no-open` on the host.
+   `metab serve --port P --host 127.0.0.1 --no-open -- PATH` on the host.
    With `--gcp`, both commands use `gcloud compute ssh` with `--zone` and `--project`
    (or `METABROWSER_GCP_PROJECT`); otherwise `ssh` with `--ssh-options`.
 4. `wrap_with_stdin_watchdog` (`cli/ssh_utils.py`) wraps the remote command so the

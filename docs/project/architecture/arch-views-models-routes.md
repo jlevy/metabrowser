@@ -44,13 +44,14 @@ A served Git revision reaches them through the source session
 
 ## Operator Settings
 
-`user_settings.py` declares the global settings exposed by `metab --settings`, with
-values read from the existing operator config rather than a served repository.
-`cli/settings_cli.py` owns listing, intentional changes, and reset; these have no HTTP
-route because a served request must not change the operator’s discovery budget.
-The [Parity Registry](arch-parity-registry.md) registers the settings model and its CLI
-transcript. The [CLI guide](../../reference-cli.md#global-settings) documents the sparse
-override contract and restart behavior.
+`user_settings.py` declares the global settings exposed by `metab config`, with values
+read from the existing operator config rather than a served repository.
+`cli/commands/config_cmd.py` owns listing, reading, intentional changes, and reset;
+these have no HTTP route because a served request must not change the operator’s
+discovery budget. The [Parity Registry](arch-parity-registry.md) registers the settings
+model and its CLI transcript.
+The [CLI guide](../../reference-cli.md#global-settings) documents the sparse override
+contract and restart behavior.
 
 ## Kinds and Their Views
 

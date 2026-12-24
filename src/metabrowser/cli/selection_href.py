@@ -9,7 +9,7 @@ acquisition and resolution modules the serving path loads.
 from __future__ import annotations
 
 from metabrowser.cache.urls import RepositorySelection
-from metabrowser.git.tree_source import GitPath
+from metabrowser.git.wire import encode_git_path_wire
 from metabrowser.view_routes import VIEW_ROUTE_PREFIX, format_commit_href, format_pull_href
 
 
@@ -39,7 +39,7 @@ def selection_view_href(
         return format_commit_href(commit)
     if selection.kind not in {"folder", "file"} or not path:
         return VIEW_ROUTE_PREFIX
-    href = VIEW_ROUTE_PREFIX + GitPath(path).to_wire()
+    href = VIEW_ROUTE_PREFIX + encode_git_path_wire(path)
     if selection.kind == "folder":
         href += "/"
     if selection.kind == "file" and selection.plain:

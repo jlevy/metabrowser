@@ -122,6 +122,9 @@ _FILE_USE_OWN: Final = {
 }
 _SPAWN: Final = re.compile(r"\bposix_spawnp?\(|\bProcess\(\)|\bNSTask\b")
 _REQUIRED_FLAGS: Final = re.compile(r"static\s+let\s+requiredFlags\s*=\s*\[([^\]]*)\]")
+_REQUIRED_PROBE_ARGUMENTS: Final = re.compile(
+    r"static\s+let\s+requiredProbeArguments\s*=\s*\[([^\]]*)\]"
+)
 _ROUTE_BLOCK: Final = re.compile(r"status: \d+\n\{")
 _RELEASE_HEADING: Final = re.compile(r"^## (\d+)\.(\d+)\.(\d+)\b.*$", re.MULTILINE)
 _SECTION_END: Final = re.compile(r"^#{1,2} ", re.MULTILINE)
@@ -464,10 +467,28 @@ def _source_references(contract: Contract) -> list[tuple[str, str]]:
     return references
 
 
+def _resolve_swift_string_member(sources: Mapping[str, str], member: str, *, where: str) -> str:
+    owner, _, name = member.rpartition(".")
+    declares = re.compile(rf"\b(?:enum|struct|class)\s+{re.escape(owner)}\b")
+    value = re.compile(rf'static\s+let\s+{re.escape(name)}(?:\s*:\s*String)?\s*=\s*"([^"]+)"')
+    values = [
+        match[1]
+        for source in sources.values()
+        if declares.search(swift_text.code(source))
+        for match in value.finditer(source)
+    ]
+    if len(values) != 1:
+        raise ContractError(
+            f"`{member}` in {where} is not a constant set once to a string, so "
+            "this check cannot read the flag it names"
+        )
+    return values[0]
+
+
 def required_flags(sources: Mapping[str, str]) -> list[str]:
     """``MetabRequirement.requiredFlags`` as the flags its members are set to.
 
-    The list names constants, ``CLIServeLaunch.exitOnEOF`` among them, each set once to a
+    The list names constants, ``RuntimeDiscovery.colorFlag`` among them, each set once to a
     string in the file that declares its type.
     """
 
@@ -475,43 +496,59 @@ def required_flags(sources: Mapping[str, str]) -> list[str]:
     found = _REQUIRED_FLAGS.search(swift_text.code(requirement))
     if found is None:
         raise ContractError(f"{REQUIREMENT_FILE} no longer sets `requiredFlags` to a list")
-    flags: list[str] = []
-    for member in (word.strip() for word in found[1].split(",") if word.strip()):
-        owner, _, name = member.rpartition(".")
-        declares = re.compile(rf"\b(?:enum|struct|class)\s+{re.escape(owner)}\b")
-        value = re.compile(rf'static\s+let\s+{re.escape(name)}(?:\s*:\s*String)?\s*=\s*"([^"]+)"')
-        values = [
-            match[1]
-            for source in sources.values()
-            if declares.search(swift_text.code(source))
-            for match in value.finditer(source)
-        ]
-        if len(values) != 1:
-            raise ContractError(
-                f"`{member}` in requiredFlags is not a constant set once to a string, so "
-                "this check cannot read the flag it names"
+    return [
+        _resolve_swift_string_member(sources, word.strip(), where="requiredFlags")
+        for word in found[1].split(",")
+        if word.strip()
+    ]
+
+
+def required_probe_arguments(sources: Mapping[str, str]) -> list[str]:
+    """``MetabRequirement.requiredProbeArguments`` resolved to exact CLI argv tokens."""
+
+    requirement = sources.get(REQUIREMENT_FILE, "")
+    found = _REQUIRED_PROBE_ARGUMENTS.search(requirement)
+    if found is None:
+        raise ContractError(f"{REQUIREMENT_FILE} no longer sets `requiredProbeArguments` to a list")
+    tokens: list[str] = []
+    for raw in found[1].split(","):
+        token = raw.strip()
+        if not token:
+            continue
+        if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+            tokens.append(token[1:-1])
+        else:
+            tokens.append(
+                _resolve_swift_string_member(sources, token, where="requiredProbeArguments")
             )
-        flags.append(values[0])
-    return flags
+    return tokens
 
 
 def _probe_problems(contract: Contract, sources: Mapping[str, str]) -> list[str]:
-    """The declared probe uses the flags setup probes a ``metab`` with, then ``--version``."""
+    """The declared probe matches ``MetabRequirement.requiredProbeArguments`` + ``--version``."""
 
     probe = contract.surface(PROBE_ID)
     if probe is None:
         return [f"the contract declares no [[command]] {PROBE_ID}, setup's check of a metab"]
     try:
         flags = required_flags(sources)
+        probe_args = required_probe_arguments(sources)
     except ContractError as error:
         return [str(error)]
-    missing = [flag for flag in flags if flag not in probe.argv]
-    if missing or probe.argv[-1:] != ("--version",):
-        return [
-            f"[[command]] {PROBE_ID}: declares `{' '.join(probe.argv)}`, which does not probe "
-            f"MetabRequirement.requiredFlags ({', '.join(flags)}) with trailing --version"
-        ]
-    return []
+    problems: list[str] = []
+    missing = [flag for flag in flags if flag not in probe_args]
+    if missing:
+        problems.append(
+            f"{REQUIREMENT_FILE}: requiredProbeArguments ({' '.join(probe_args)}) omits "
+            f"requiredFlags ({', '.join(missing)})"
+        )
+    expected = [*probe_args, "--version"]
+    if list(probe.argv) != expected:
+        problems.append(
+            f"[[command]] {PROBE_ID}: declares `{' '.join(probe.argv)}`, expected "
+            f"`{' '.join(expected)}` from MetabRequirement.requiredProbeArguments"
+        )
+    return problems
 
 
 # ── The declaration against the goldens ─────────────────────────────
@@ -1023,13 +1060,25 @@ def probe_commands(contract: Contract) -> list[tuple[Surface, list[str]]]:
     return commands
 
 
+def _subcommand_path(argv: tuple[str, ...]) -> str:
+    """Leading subcommand words from a declared command argv (before options, routes, or placeholders)."""
+
+    words: list[str] = []
+    for word in argv:
+        if word.startswith(("-", "{", "/")) or "{" in word or "/" in word:
+            break
+        words.append(word)
+    return " ".join(words)
+
+
 def accepts(contract: Contract, executable: str) -> list[str]:
     """The commands *executable* does not take, each with what it said.
 
     ``--version`` and ``--help`` are eager callbacks that run after Click validates the
     command path and options, so a ``metab`` that accepts every subcommand and option
-    exits 0 without serving, opening, or writing anything. A route is not asked: that
-    needs a server.
+    exits 0 without serving, opening, or writing anything. For subcommand probes, the
+    usage line must name the full subcommand path so a flat-CLI binary printing
+    ``Usage: metab [OPTIONS] [ROOT]`` cannot false-pass.
     """
 
     refused: list[str] = []
@@ -1051,8 +1100,10 @@ def accepts(contract: Contract, executable: str) -> list[str]:
                 re.search(r"^metab \S", result.stdout, re.MULTILINE)
             )
         else:
+            cmd_path = _subcommand_path(surface.argv)
+            prefix = f"metab {cmd_path}" if cmd_path else "metab"
             ok = result.returncode == 0 and bool(
-                re.search(r"^Usage: metab ", result.stdout, re.MULTILINE)
+                re.search(rf"^Usage: {re.escape(prefix)}(?:\s|$)", result.stdout, re.MULTILINE)
             )
         if ok:
             continue

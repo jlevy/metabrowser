@@ -80,7 +80,7 @@ from metabrowser.git.process import (
     spawn_git_process,
     terminate_git_process,
 )
-from metabrowser.git.wire import is_full_revision
+from metabrowser.git.wire import encode_git_path_wire, is_full_revision
 from metabrowser.invisible_chars import display_segment
 from metabrowser.settings import TEXT_PREVIEW_REQUEST_MAX_BYTES
 from metabrowser.source import (
@@ -250,7 +250,7 @@ class GitPath:
         return GitPath(self.segments[:-1])
 
     def to_wire(self) -> str:
-        return "/".join(f"g1-{_b64encode(segment)}" for segment in self.segments)
+        return encode_git_path_wire(self.segments)
 
     @classmethod
     def from_wire(cls, wire: str) -> GitPath:

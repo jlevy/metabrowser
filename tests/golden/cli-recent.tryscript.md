@@ -407,8 +407,11 @@ Cleared 2 recent targets.
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config metab recent forget roots/alpha --json 2>&1
-Not a recent target; nothing changed.
-? 0
+Usage: metab recent forget [OPTIONS] TARGET
+Try 'metab recent forget --help' for help.
+
+Error: No such option: --json
+? 2
 ```
 
 ## Test: a file from a newer release is left alone

@@ -244,9 +244,10 @@ public nonisolated enum RuntimeDiscovery {
     /// The post-redesign root flag `validate` probes alongside `--version`.
     public static let colorFlag = "--color"
 
-    /// What `validate` runs first: `--color never --version`. Click names the first option
-    /// it does not know, so a pre-redesign build exits 2 naming `--color`.
-    static let probeArguments = [colorFlag, "never", "--version"]
+    /// What `validate` runs first: `MetabRequirement.requiredProbeArguments` followed by
+    /// `--version`. Click names the first option it does not know, so a pre-redesign build
+    /// exits 2 naming `--color`.
+    static let probeArguments = MetabRequirement.requiredProbeArguments + ["--version"]
 
     /// `metab 0.12.0` → `0.12.0`. A checkout prints a longer description after it.
     public static func parseVersion(_ output: [String]) -> String? {

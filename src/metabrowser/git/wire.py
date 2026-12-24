@@ -44,9 +44,10 @@ cache while preserving exact graph continuity.
 
 from __future__ import annotations
 
+import base64
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from metabrowser.git.pulse import (
@@ -88,6 +89,24 @@ if TYPE_CHECKING:
 # the full id, because every commit it renders came from
 # :class:`GitLogPage`.
 _FULL_REVISION_RE = re.compile(r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+
+
+# The object format a store was made with. ``cat-file`` and ``diff`` answer under either;
+# what differs is the length of an object id, and the id of the empty tree.
+type ObjectFormat = Literal["sha1", "sha256"]
+OBJECT_FORMATS: Final[frozenset[str]] = frozenset({"sha1", "sha256"})
+
+
+def encode_git_path_wire(segments: tuple[bytes, ...]) -> str:
+    """Encode raw Git tree path segments into their lossless ``g1-...`` wire address.
+
+    Lives here (pure stdlib) so ``cli/selection_href.py`` and ``metab open --dry-run``
+    do not transitively import ``git/tree_source.py``, ``git/process.py``, or Starlette.
+    """
+    return "/".join(
+        f"g1-{base64.urlsafe_b64encode(segment).rstrip(b'=').decode('ascii')}"
+        for segment in segments
+    )
 
 
 def is_full_revision(value: str) -> bool:
@@ -656,6 +675,8 @@ _PULSE_WIRE_EXPORTS: frozenset[str] = frozenset(
         "GitContributorsResponse",
         "GitContributorsTotals",
         "GitPulseResponse",
+        "OBJECT_FORMATS",
+        "ObjectFormat",
         "PulseBranchSummary",
         "PulseCadence",
         "PulseCadenceBucket",
@@ -712,6 +733,8 @@ __all__ = [
     "GitRefList",
     "GitRef",
     "GitRepoInfo",
+    "OBJECT_FORMATS",
+    "ObjectFormat",
     "PulseBranchSummary",
     "PulseCadence",
     "PulseCadenceBucket",
@@ -727,6 +750,7 @@ __all__ = [
     "PulseTimeframe",
     "PulseTotals",
     "PulseWindow",
+    "encode_git_path_wire",
     "is_full_revision",
     "validate_git_change_size",
     "validate_git_commit",

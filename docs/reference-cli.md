@@ -74,16 +74,16 @@ selected. Opening a path inside a Git repository at the repository’s root is p
 [Open Modes](project/architecture/arch-open-modes.md#resolving-a-target-to-a-root).
 
 To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log), use the
-`metab logs` group. Once a server has written a log, `metab logs walk` lists its
-segments.
+`metab logs` group (`list`, `path`, `open`, `serve`) or pass `--event-log` to `walk`,
+`show`, `api`, `check`, `serve`, or `open`.
 
 ### Exit Status
 
 | Status | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | A refusal or failure; `metab api` when the route answers outside 2xx; `metab open` when the server it started exited first; `metab cache clean` when an apply is incomplete |
-| 2 | A usage error, such as an unknown command or option; a `metab diff` that cannot be computed |
+| 1 | A refusal or failure; `metab api` when the route answers outside 2xx; `metab diff` when a comparison cannot be computed; `metab open` when the server it started exited first; `metab cache clean` when an apply is incomplete |
+| 2 | A usage error, such as an unknown command or option |
 | 3 | `metab open`: TARGET cannot be presented, and the refusal says why |
 | 4 | `metab open`: no app takes the target under `open_in` `app`, or a browser would and `present_browser` is false, so nothing was sent; the report’s `code` says why |
 | 5 | `metab open`: LaunchServices could not be asked or did not take the target, as in a sandbox |
@@ -103,11 +103,11 @@ segments.
 | `metab walk TARGET` | Print the file inventory of `TARGET` |
 | `metab diff SPEC` | Print a change set between two revisions, or a patch file (`-C ROOT`) |
 | `metab check TARGET` | Run the navigation scenario as a pass or fail check |
-| `metab config …` | Inspect or change [global settings](#global-settings) (`show`, `set`, `reset`) |
+| `metab config …` | Inspect or change [global settings](#global-settings) (`show`, `get`, `set`, `reset`) |
 | `metab cache …` | Inspect or clean the [repository cache](#repository-cache-cleanup) (`list`, `clean`) |
 | `metab recent …` | Inspect or change [recent targets](#recent-targets) (`list`, `add`, `forget`, `clear`) |
 | `metab plugins …` | Inspect plugins (`list`, `show NAME`) |
-| `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `open`, `serve`, `walk`, `show`, `api`, `check`) |
+| `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
 | `metab doctor` | Diagnose the installation, tools, plugins, and storage |
 | `metab docs [TOPIC]` | List or read bundled manuals |
 | `metab help [COMMAND...]` | Show help for `metab` or any subcommand |
@@ -252,21 +252,23 @@ it.
 
 ```shell
 metab logs list --json
+metab logs path
 metab logs serve
 metab logs open
-metab logs api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl'
+metab api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl' --event-log
 ```
 
 A served `metab` writes a structured log of the requests it answered and the work it
 did, and `metab logs` operates on it: the directory is under `METABROWSER_STATE_DIR`,
 else `$XDG_STATE_HOME/metabrowser`, else `~/.local/state/metabrowser`. `metab logs list`
 lists the directory and its segments (`--json` reports `state: "present"` or `"absent"`
-with the directory and segments).
+with the directory and segments), and `metab logs path` prints the configured directory
+path without starting a server.
 `metab logs serve` serves the directory at its newest segment, which opens as Timeline,
 Latency, By kind, and Errors; `metab logs open` presents it to the macOS app or a
-browser; and `metab logs walk`, `metab logs show`, `metab logs api`, and
-`metab logs check` inspect the log directory as a root.
-`--path` selects another segment.
+browser. Pass `--event-log` to `metab walk`, `metab show`, `metab api`, `metab check`,
+`metab serve`, or `metab open` to inspect or open the log directory as a root (and
+`--path` on `serve`, `open`, or `walk` selects a specific segment).
 A state directory with no log yet says where one is written.
 The server that shows the log writes none of its own, which its Details and
 `metab doctor` say. [Browsing the Log](dev-realtime-debugging.md#browsing-the-log)
@@ -463,8 +465,7 @@ status: 200
 }
 ```
 
-- **`--json` / `--yaml` (or `--format json|yaml`):** stdout is the answer alone, so it
-  parses.
+- **`--json` or `--format json|yaml`:** stdout is the answer alone, so it parses.
 - **`--data FILE`:** sends `FILE`, or stdin for `-`, as a POST body.
   A body larger than any route accepts is refused before anything is sent.
 - **Following work:** a POST that starts background work, such as a refresh, waits for
@@ -522,7 +523,7 @@ metab walk ./notes --json --stream          # one record per line, in walk order
 metab walk ./notes --type .md --age 7d      # the navigation pane's filters
 ```
 
-- **`--json` / `--yaml` / `--format text|json|yaml`:** output format.
+- **`--json` or `--format text|json|yaml`:** output format.
   `--detail summary|dirs|all` sets how much the text report shows.
 - **`--stream`:** one walker record per line, as the live feed sends them; the default,
   `--all-at-once`, prints the whole `/api/tree` answer.
@@ -1007,8 +1008,8 @@ The remote host needs:
 
 Options:
 
-- **`--base-port`:** the first port tried, both locally and on the remote host; each
-  side takes its first free port from there up, so several sessions can share a host.
+- **`--port`:** the first port tried, both locally and on the remote host; each side
+  takes its first free port from there up, so several sessions can share a host.
 - **`--ssh-options`:** extra flags for plain `ssh`, split as shell words.
   They are not passed to `gcloud`.
 - **`--gcp`:** connect with `gcloud compute ssh` instead of `ssh`.
@@ -1026,6 +1027,7 @@ own defaults and environment.
 ```shell
 metab config show                              # effective values, source, and config path
 metab config show --json                       # machine-readable definitions and values
+metab config get open_in                       # print one effective value
 metab config set inventory_max_files 750000    # save an explicit override
 metab config reset inventory_max_files         # follow the built-in default again
 ```

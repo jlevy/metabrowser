@@ -164,9 +164,10 @@ end here may have ended there (`log.continues`).
 
 To open the log, run `metab logs serve`, which serves the directory it is in at its
 newest segment, or `metab logs open` to present it in the macOS app or a browser.
-`metab logs api`, `metab logs show`, `metab logs walk`, and `metab logs check` inspect
-the same directory, and the macOS app’s Help menu has Open Event Log, which opens the
-log’s own directory in a window of its own, and not in Open Recent.
+`metab logs list` and `metab logs path` inspect the directory without starting a server;
+passing `--event-log` to `metab api`, `metab show`, `metab walk`, or `metab check`
+inspects the same directory, and the macOS app’s Help menu has Open Event Log, which
+opens the log’s own directory in a window of its own, and not in Open Recent.
 A pull request page’s Details names the menu item for a server the app started, and the
 command for any other.
 

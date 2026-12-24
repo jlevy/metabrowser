@@ -473,6 +473,9 @@ def test_a_local_folders_page_does_not_load_git_source_modules(
 _PRESENT_LOCAL_EXTRA = frozenset(
     {
         "cython_runtime",
+        "metabrowser.cli.commands",
+        "metabrowser.cli.commands.open_cmd",
+        "metabrowser.cli.core.target",
         "metabrowser.cli.present",
         "metabrowser.config_file",
         "metabrowser.home",
@@ -494,6 +497,7 @@ _PRESENT_STDLIB_EXTRA = frozenset(
         "plistlib",
         "pyexpat",
         "secrets",
+        "shlex",
         "sysconfig",
         "unicodedata",
         "xml",
@@ -503,9 +507,6 @@ _PRESENT_STDLIB_EXTRA = frozenset(
 # encoding and revision grammar a page is spelled with.
 _PRESENT_LINK_EXTRA = frozenset(
     {
-        "anyio",
-        "array",
-        "http",
         "metabrowser.builtin_plugins",
         "metabrowser.builtin_plugins.github",
         "metabrowser.builtin_plugins.github.urls",
@@ -514,20 +515,8 @@ _PRESENT_LINK_EXTRA = frozenset(
         "metabrowser.cache.providers",
         "metabrowser.cache.urls",
         "metabrowser.cli.selection_href",
-        "metabrowser.delivery",
-        "metabrowser.event_log",
         "metabrowser.git",
-        "metabrowser.git._darwin_group_bootstrap",
-        "metabrowser.git.children",
-        "metabrowser.git.darwin_group",
-        "metabrowser.git.process",
-        "metabrowser.git.tree_source",
         "metabrowser.git.wire",
-        "metabrowser.network_cause",
-        "metabrowser.server_timing",
-        "metabrowser.user_settings",
-        "pathlib",
-        "starlette",
     }
 )
 

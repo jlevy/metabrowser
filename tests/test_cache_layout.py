@@ -399,7 +399,7 @@ def test_metab_browsing_a_local_directory_loads_only_the_cache_route_table(
 def test_local_browsing_uses_only_available_private_operator_settings_without_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
-    from metabrowser.user_settings import INVENTORY_LIMIT, update_setting
+    from metabrowser.user_settings import INVENTORY_LIMIT, update_config_setting
 
     root = _browsing_root(tmp_path)
     # A served folder cannot supply the operator's setting, even with a matching name.
@@ -407,7 +407,7 @@ def test_local_browsing_uses_only_available_private_operator_settings_without_wr
     (root / "another.txt").write_text("entry")
     config = tmp_path / "operator-config"
     if variant != "missing":
-        update_setting("inventory_max_files", "2", directory=config)
+        update_config_setting("inventory_max_files", "2", directory=config)
     if variant == "permissive":
         config.chmod(0o755)
     elif variant == "symlinked":

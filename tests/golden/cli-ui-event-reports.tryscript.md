@@ -82,7 +82,7 @@ $ node tests/dom/event-reports-session.js
       "/api/stream"
     ],
     "failure_window_s": 3600,
-    "open_command": "metab --event-log",
+    "open_command": "metab logs serve",
     "open_menu": null
   },
   "tags": {
@@ -739,7 +739,7 @@ $ node tests/dom/event-reports-session.js
         "  checkout._pull_job · still running · 32.0 s · <time>",
         "  gh api · timeout · connect timeout · 15.0 s · <time>",
         "links: Failures as JSON -> /api/event-log/failures?since=2026-11-19T21%3A00%3A00Z (_blank, noopener); This page’s records as JSON -> /api/event-log?client=k3v9q2zx&limit=200 (_blank, noopener)",
-        "event-log-details-open: Browse the whole log in Metabrowser: metab --event-log"
+        "event-log-details-open: Browse the whole log in Metabrowser: metab logs serve"
       ],
       "in the app, the menu item": [
         "event-log-details-open: Browse the whole log in Metabrowser: Help > Open Event Log"
@@ -774,7 +774,7 @@ $ node tests/dom/event-reports-session.js
           "  Next retry in 2.0 s.",
           "  Saved log files remain readable below, but records from the paused interval are missing.",
           "links: Failures as JSON -> /api/event-log/failures (_blank, noopener)",
-          "event-log-details-open: Browse the whole log in Metabrowser: metab --event-log"
+          "event-log-details-open: Browse the whole log in Metabrowser: metab logs serve"
         ]
       }
     }

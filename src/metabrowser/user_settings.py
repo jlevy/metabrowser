@@ -136,21 +136,11 @@ PRESENT_BROWSER_SETTING: Final = BooleanSetting(
     applies="Read from config.yml alone by `metab open`; no flag or env var overrides false.",
 )
 
-# Legacy single-setting tuple kept while cli/settings_cli.py and cli/main.py remain live;
-# consolidated with ALL_SETTINGS during the Layer 2 CLI cutover.
-SETTINGS: Final = (INVENTORY_LIMIT,)
 ALL_SETTINGS: Final[tuple[AnySetting, ...]] = (
     INVENTORY_LIMIT,
     OPEN_IN_SETTING,
     PRESENT_BROWSER_SETTING,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class SettingValue:
-    definition: IntegerSetting
-    value: int
-    source: Literal["default", "config"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,38 +150,12 @@ class ConfigSettingValue:
     source: Literal["default", "config"]
 
 
-def setting_definition(name: str) -> IntegerSetting:
-    for setting in SETTINGS:
-        if setting.name == name:
-            return setting
-    raise CLIError(f"Unknown setting {name!r}; list settings with `metab config show`")
-
-
 def config_setting_definition(name: str) -> AnySetting:
     for setting in ALL_SETTINGS:
         if setting.name == name:
             return setting
     names = ", ".join(setting.name for setting in ALL_SETTINGS)
     raise CLIError(f"Unknown setting {name!r}; available settings: {names}")
-
-
-def read_setting(setting: IntegerSetting, directory: Path | None = None) -> SettingValue:
-    path, value = configured_value(
-        setting.name,
-        f"fix {setting.name} there",
-        "Check your configuration directory.",
-        directory,
-        portable=True,
-    )
-    if value is None:
-        return SettingValue(setting, setting.default, "default")
-    try:
-        parsed = setting.validate(value)
-    except CLIError as exc:
-        raise ConfigSettingError(
-            f"{path.name}: {exc}; reset with `metab config reset {setting.name}`"
-        ) from exc
-    return SettingValue(setting, parsed, "config")
 
 
 def read_config_setting(setting: AnySetting, directory: Path | None = None) -> ConfigSettingValue:
@@ -209,7 +173,7 @@ def read_config_setting(setting: AnySetting, directory: Path | None = None) -> C
         parsed = setting.validate(value)
     except CLIError as exc:
         raise ConfigSettingError(
-            f"{path.name}: {exc}; reset with metab config reset {setting.name}"
+            f"{path.name}: {exc}; reset with `metab config reset {setting.name}`"
         ) from exc
     return ConfigSettingValue(setting, parsed, "config")
 
@@ -218,11 +182,13 @@ def inventory_max_files(directory: Path | None = None) -> int:
     """Use a private override when available, without making storage a browsing dependency.
 
     Unavailable or unsafe operator storage leaves ordinary browsing on the code default;
-    ``read_setting`` still reports its remedy to the explicit settings CLI. Malformed
+    ``read_config_setting`` still reports its remedy to ``metab config``. Malformed
     readable config and invalid values remain errors, never silently ignored overrides.
     """
     try:
-        return read_setting(INVENTORY_LIMIT, directory).value
+        value = read_config_setting(INVENTORY_LIMIT, directory).value
+        assert isinstance(value, int) and not isinstance(value, bool)
+        return value
     except ConfigStorageError:
         return INVENTORY_LIMIT.default
 
@@ -281,14 +247,6 @@ def _write_setting_override(
     except (LayoutError, FutureLayoutFormatError, PrivateStorageError, OSError, ValueError) as exc:
         raise CLIError(f"Cannot update config.yml: {exc}") from exc
     return "default" if is_default else "config"
-
-
-def update_setting(name: str, value: str | None, *, directory: Path | None = None) -> SettingValue:
-    """Update a legacy integer setting override."""
-    setting = setting_definition(name)
-    selected = setting.default if value is None else setting.parse(value)
-    source = _write_setting_override(setting, selected, directory=directory)
-    return SettingValue(setting, selected, source)
 
 
 def update_config_setting(

@@ -405,10 +405,12 @@ def test_console_entry_point_treats_closed_output_pipe_as_success(tmp_path: Path
 
 
 def test_console_entry_point_does_not_hide_unrelated_broken_pipe(monkeypatch) -> None:
+    from metabrowser.cli import app as cli_app
+
     def _raise_unrelated_broken_pipe(*_args: object, **_kwargs: object) -> None:
         raise BrokenPipeError("internal pipe failed")
 
-    monkeypatch.setattr("metabrowser.cli.app._cli.main", _raise_unrelated_broken_pipe)
+    monkeypatch.setattr(cli_app._get_cli(), "main", _raise_unrelated_broken_pipe)
     monkeypatch.setattr(sys, "argv", ["metab", "--help"])
 
     with pytest.raises(BrokenPipeError, match="internal pipe failed"):

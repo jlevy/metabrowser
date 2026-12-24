@@ -234,6 +234,6 @@ def test_the_far_server_this_remote_starts_compresses(
     script = shlex.split(sent[0][-1])[-1]
     inner = script[script.index("metab ") : script.index(" ) </dev/null")]
     argv = shlex.split(inner)[1:]
-    assert argv == ["serve", str(tmp_path), *OLD_REMOTE_SIDE]
+    assert argv == ["serve", *OLD_REMOTE_SIDE, "--", str(tmp_path)]
     delivery.serve_locally(True)
     assert _serves_locally(monkeypatch, argv) is False

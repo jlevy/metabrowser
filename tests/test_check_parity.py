@@ -1292,7 +1292,7 @@ def test_an_error_golden_can_supplement_successful_route_evidence(
         "REGISTRY_DOC",
         _write_registry(
             tmp_path,
-            "| `/api/tree` | covered | `--api` | `success.tryscript.md`, `error.tryscript.md` |",
+            "| `/api/tree` | covered | `api` | `success.tryscript.md`, `error.tryscript.md` |",
         ),
     )
 

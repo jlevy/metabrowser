@@ -280,10 +280,7 @@ BATCH_OBJECT_POLICY: Final[GitProcessPolicy] = GitProcessPolicy(
     attributes_from_empty_tree=True,
 )
 
-# The object format a store was made with. ``cat-file`` and ``diff`` answer under either;
-# what differs is the length of an object id, and the id of the empty tree.
-type ObjectFormat = Literal["sha1", "sha256"]
-OBJECT_FORMATS: Final[frozenset[str]] = frozenset({"sha1", "sha256"})
+from metabrowser.git.wire import OBJECT_FORMATS, ObjectFormat
 
 # How much of a store's ``config`` is read for its object format. Git writes a store's in a
 # few lines, and ``extensions.objectFormat`` is in the store's own file, never an include.
