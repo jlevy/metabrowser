@@ -522,6 +522,7 @@
   border-radius: var(--radius-tag);
   color: var(--muted);
   font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-normal);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   align-content: center;
   text-box: trim-both cap alphabetic;
@@ -773,10 +774,20 @@
 }
 .github-pull-card-head {
   min-height: var(--ui-row-height);
-  padding: 3px var(--github-pull-text-inset);
+  padding: 5px var(--github-pull-text-inset);
   border-bottom: 1px solid var(--border);
   background: var(--sidebar-bg);
   font-size: var(--body-font-size);
+  align-content: center;
+  text-box: trim-both cap alphabetic;
+}
+/* Trim and vertically balance the author name beside its avatar inside card heads only,
+   gated on text-box support so engines without it keep their single untrimmed line height. */
+@supports (text-box: trim-both cap alphabetic) {
+  .github-pull-card-head .actor-identity > .actor-name {
+    text-box: trim-both cap alphabetic;
+    margin-block: max(0px, calc((var(--actor-avatar-size) - 1cap) / 2));
+  }
 }
 .github-pull-card-head .github-pull-age,
 .github-pull-commit .github-pull-age {
@@ -1071,12 +1082,20 @@
    ink, after the name it qualifies, as the ref chooser's tags are (docs/design-system.md,
    "Chip Sizes"). It sits on the row's baseline. */
 .github-pull-required {
+  display: inline-block;
   flex: none;
+  block-size: var(--compact-chip-height);
   padding: 0 var(--compact-chip-padding-inline);
   border: var(--chip-border) solid var(--border);
   border-radius: var(--radius-tag);
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-normal);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   color: var(--muted);
+  white-space: nowrap;
+  align-content: center;
+  text-box: trim-both cap alphabetic;
 }
 /* The Checks tab's Merge status section, which opens it: the verdict's badge and sentence,
    then a row for each requirement, as a check's row is, its status's badge in a column as
@@ -1180,12 +1199,17 @@
   height: var(--icon-glyph);
 }
 /* PR titles, list rows, status labels and stack links use the shell's text-adjacent
-   optical alignment. Only ink moves; slots, badges and their hit targets do not. */
+   optical alignment. Only ink moves; slots, badges and their hit targets do not.
+   Badge glyphs align via --badge-icon-vertical-align instead of translate, and standalone
+   20x20 wide-row cells sit already centered with no offset. */
 .github-pull-state-icon > svg,
 .github-pull-readiness-icon > svg,
-.github-pull-badge-glyph > svg,
 .github-pull-stack-icon > svg {
   translate: 0 var(--text-icon-offset-y);
+}
+.github-pull-wide-state > .github-pull-state-icon > svg,
+.github-pull-wide-readiness > .github-pull-readiness-icon > svg {
+  translate: none;
 }
 /* Center the title-size glyph in the first line even when the title wraps. */
 .github-pull-title > .github-pull-state-icon {
@@ -1248,16 +1272,16 @@
 .github-pull-tone[data-tone="neutral"] {
   color: var(--muted);
 }
-/* A chip's glyph, before its label (pull-readiness.js, `chip`): the app's one glyph size, the
-   compact form's own, centered on the label's capitals, the band the badge centers in its box
-   (`.file-header-badge`'s `text-box`), so the glyph neither moves the label nor grows the box. A
-   sizer's is the same box, empty. */
+/* A chip's glyph, before its label (pull-readiness.js, `chip`): the app's one glyph size,
+   aligned via --badge-icon-vertical-align to the midpoint between cap and x-height centers
+   (extending slightly below baseline), so the glyph neither moves the label nor grows the
+   box. A sizer's is the same box, empty. */
 .github-pull-badge-glyph {
   display: inline-block;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-inline-end: 4px;
-  vertical-align: calc((1cap - var(--icon-glyph)) / 2);
+  vertical-align: var(--badge-icon-vertical-align);
 }
 .github-pull-badge-glyph > svg {
   display: block;
@@ -1292,6 +1316,9 @@
    the row, which the bound does not answer: Browse code stays whole beside them from
    560 px. */
 @container github-pull-opened (width < 37.05em) {
+  .github-pull-opened > .github-pull-readiness-slot {
+    align-self: center;
+  }
   .github-pull-readiness-link > .github-pull-badge,
   .github-pull-readiness-slot > .github-pull-badge-sizer {
     display: none;
@@ -2142,8 +2169,11 @@
    "Step 5 of 9". */
 .github-pull-guide-card-head {
   display: flex;
-  align-items: center;
   column-gap: 8px;
+  padding-block: 4px;
+}
+.github-pull-guide-card-head > :not(.github-pull-badge) {
+  text-box: trim-both cap alphabetic;
 }
 .github-pull-guide-outline {
   margin-block-end: 1rem;
@@ -2153,6 +2183,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  padding-block: 3px;
 }
 .github-pull-guide-arrows {
   display: inline-flex;
@@ -2437,7 +2468,7 @@
   flex: 0 1 auto;
   gap: var(--chip-cluster-gap);
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 .github-pull-stack-tally > .github-pull-badge {
   flex: 0 1 auto;
@@ -2597,7 +2628,7 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
-  overflow: hidden;
+  overflow: clip;
 }
 .github-pull-wide-labels[hidden] {
   display: none;

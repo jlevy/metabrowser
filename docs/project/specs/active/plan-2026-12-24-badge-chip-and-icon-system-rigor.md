@@ -5,7 +5,7 @@
 **Author:** Joshua Levy, with Antigravity
 
 **Status:** Approved — Owner decisions D1–D4 settled 2026-12-24; 4-phase plan mapped
-under `mb-sxf3` (10 child beads across 4 PR stacks).
+under `mb-sxf3` (11 child beads across 4 PR stacks).
 
 ## Overview
 
@@ -220,8 +220,9 @@ Follow the repository’s existing SoftSchema convention
   and alignment in `contributors`, visible fills on the 5 `--viz-surface` badge
   variants, `.badge-live` AA contrast and `prefers-reduced-motion`, `.compression-badge`
   box-sizing overflow, `.table-stored-mark` `display: inline-flex`, `.table-chip-remove`
-  centering, `/pulls` branch chips `{ kind: "remote" }`, and `sqlite` `"VT"` width in
-  `.tree-container-badge`.
+  centering, `/pulls` branch chips `{ kind: "remote" }`, `sqlite` `"VT"` width in
+  `.tree-container-badge`, and bordered card/bar header optical text centering
+  (`.github-pull-card-head`, `.github-pull-guide-card-head`, `.diff-file-bar`).
 - [ ] (`mb-06g7`) Add a Chrome pixel optical-alignment test
   (`tests/test_badge_alignment_chrome.py`) checking text and icon vertical centers
   across Title Case, ALL CAPS, and all-lowercase labels on both `Clean` and `System`
@@ -266,6 +267,10 @@ Follow the repository’s existing SoftSchema convention
   appropriate; add missing `stroke-linecap`/`stroke-linejoin` on
   `destinationGlyphs.issue`; and resolve startup-registry departures noted in
   `docs/design-system-icons.md`.
+- [ ] (`mb-4wzw`) Replace the page-shaped `fileQuestionMark` (Lucide
+  `file-question-mark`) icon on the PR “Status unavailable” badge with a status
+  question-mark glyph (Lucide `circle-question-mark` / `circle-help`), updating the
+  catalog, docs, and any referencing tests.
 - [ ] (`mb-zueb`) Normalize visual weight, stroke width (`2` vs `2.5` chevrons), ink
   bounds (`checkCheck` vs circular glyphs, solid `16×16` Octicon vs stroked `24×24`
   Lucide), and literal `px` icon sizes, adding automated ink-bounds and stroke-weight
@@ -287,8 +292,8 @@ Intended formal GitHub PR stacks:
   Layer 2 (`mb-y6tt` docs reconciliation).
 - **Stack 4 (Phase 4 — SoftSchema Icon Catalog & Weight):** Layer 1 (`mb-sfyk`
   SoftSchema contract and catalog), Layer 2 (`mb-i490` semantic/Unicode/registry
-  cleanup), Layer 3 (`mb-zueb` visual-weight, stroke-width, and ink-bounds normalization
-  + gate).
+  cleanup, `mb-4wzw` PR “Status unavailable” status question-mark icon), Layer 3
+  (`mb-zueb` visual-weight, stroke-width, and ink-bounds normalization + gate).
 
 ## Testing Strategy
 

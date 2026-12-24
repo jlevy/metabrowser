@@ -362,6 +362,7 @@
 .metabrowser-diff-host .diff-file-kind {
   font-weight: var(--weight-bold);
   flex: none;
+  text-box: trim-both cap alphabetic;
 }
 
 /* Filename styling and truncation, matching the shell's file header
@@ -373,9 +374,13 @@
   font-weight: var(--weight-bold);
   color: var(--text);
   min-width: 0;
+  /* Equal block padding keeps descenders (g, p, y, _) unclipped under overflow: hidden
+     while preserving exact cap-height optical centering. */
+  padding-block: 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-box: trim-both cap alphabetic;
 }
 
 .metabrowser-diff-host .diff-file-note {
@@ -404,6 +409,9 @@
   font-size: var(--body-font-size);
   line-height: normal;
   white-space: nowrap;
+}
+.metabrowser-diff-host .diff-file-facts :is(.diff-file-note, .diff-stat-add, .diff-stat-del) {
+  text-box: trim-both cap alphabetic;
 }
 
 .metabrowser-diff-host .diff-file-facts > :is(.diff-file-stats, .diff-file-note) {
@@ -442,6 +450,7 @@
   font-family: var(--font-sans);
   font-size: var(--body-font-size);
   line-height: normal;
+  text-box: trim-both cap alphabetic;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;

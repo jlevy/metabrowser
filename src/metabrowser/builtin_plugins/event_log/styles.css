@@ -114,6 +114,7 @@
 }
 
 .event-log-kind {
+  justify-self: start;
   background: var(--hover-bg);
   color: var(--muted);
 }

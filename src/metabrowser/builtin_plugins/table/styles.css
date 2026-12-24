@@ -98,8 +98,15 @@
   white-space: nowrap;
 }
 .table-chip-remove {
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  line-height: 1;
+  border-radius: var(--radius-circle);
   color: var(--muted);
   text-decoration: none;
 }
@@ -208,13 +215,20 @@
 /* A value whose stored type differs from its column's: the stored type, small,
    after the value. */
 .table-stored-mark {
+  display: inline-block;
+  block-size: var(--compact-chip-height);
   margin-inline-start: 4px;
-  padding: 0 3px;
+  padding: 0 4px;
   border: 1px solid var(--status-warning);
   border-radius: var(--radius-chrome);
   color: var(--status-warning-text);
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  vertical-align: middle;
+  white-space: nowrap;
+  align-content: center;
+  text-box: trim-both cap alphabetic;
 }
 .table-view .data-grid thead th {
   padding-top: 6px;

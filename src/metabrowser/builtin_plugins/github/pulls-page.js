@@ -387,8 +387,8 @@ export function paintPullWideRow(frame, initial, mb) {
         branchesHost.hidden = false;
         branchesHost.replaceChildren(
           mb.mergeRefs(
-            { name: desc.headLabel, menu: false, copy: false },
-            { name: desc.baseLabel, menu: false, copy: false },
+            { name: desc.headLabel, kind: "remote", menu: false, copy: false },
+            { name: desc.baseLabel, kind: "remote", menu: false, copy: false },
           ),
         );
       } else {
