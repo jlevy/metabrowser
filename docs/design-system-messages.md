@@ -142,6 +142,13 @@ A condition worth a message is rarely a reason to stop showing the page.
 
 Everything a message leaves out stays reachable for the people and agents who need it.
 
+- **In-page Details disclosure.** Operational-status failures rendered through the
+  shared status renderer carry a mandatory, built-in **Details** disclosure (via
+  `window.metabrowser`, version pinned by `PLUGIN_SDK_VERSION` in
+  `plugin_loader/manifest.py`) so readers keep the short sentence in front of them while
+  developers and agents can expand structured context on demand: live event-log health,
+  still-running spans, grouped failure causes and messages, latest connectivity probe
+  results, this page’s slow or unfinished work, and links to the JSON routes.
 - **The route’s JSON.** A route that answers with a reader message keeps the detail
   beside it, in fields such as `detail`, `code`, and the commits and paths involved.
   The page shows only the reader field.

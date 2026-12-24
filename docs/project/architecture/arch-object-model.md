@@ -97,7 +97,7 @@ to the eager startup path).
 ## First End-to-End Consumer: GitHub Pull Requests
 
 Phase 1 validates the whole architecture on GitHub pull requests without changing the
-SQLite catalog schema (`CATALOG_SCHEMA = 6` in `pull_catalog.py`):
+SQLite catalog schema (`CATALOG_SCHEMA` in `builtin_plugins/github/pull_catalog.py`):
 
 - **Server projection:** `PullRequestSummary(ObjectHeader)` and `project_pull_list_row`
   in `builtin_plugins/github/pull_list.py` project every catalog row on
