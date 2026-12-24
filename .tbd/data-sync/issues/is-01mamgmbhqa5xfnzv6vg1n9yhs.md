@@ -5,7 +5,7 @@ title: "Badge, chip, and icon system: optical alignment, size/corner semantics, 
 kind: epic
 status: in_progress
 priority: 2
-version: 14
+version: 15
 spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
@@ -25,10 +25,10 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-24T17:47:13.588Z
+updated_at: 2026-12-24T18:13:31.397Z
 started_at: 2026-12-24T17:43:10.431Z
 ---
 
 ## Notes
 
-Approved plan spec PR: https://github.com/jlevy/metabrowser/pull/1190 (D1-D4 settled 2026-12-24).
+Stack 1 (Phase 1): https://github.com/jlevy/metabrowser/stacks/1194 (PR #1192, PR #1193)
