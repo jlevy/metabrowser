@@ -1,0 +1,17 @@
+created_at: 2026-12-24T01:26:19.115Z
+ops:
+  - bead_id: is-01m87ky2a36j5yg4pf9827xxd6
+    block: |-
+      ⟦tbd⟧
+      `mb-wsly` · epic · in_progress · P1
+      Spec: [plan-2026-12-23-status-errors-and-compatibility-rigor.md](https://github.com/jlevy/metabrowser/blob/main/docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+      Children: 29 (3 ready)
+      Bead: `tbd show mb-wsly`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 01c43e85-79cd-458a-9674-6e9c92bf7e74
+    kind: splice_description
+provider: linear
+run_id: 01majtfyqahqq70symrqwqp846
+type: in
