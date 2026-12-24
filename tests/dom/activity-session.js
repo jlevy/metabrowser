@@ -2038,7 +2038,25 @@ async function main() {
         true,
         "A3 merged snapshot stays refreshing until poll settles",
       );
-      await new Promise((r) => setTimeout(r, 70));
+      const waitForSettled = (handle, timeoutMs = 3000) =>
+        new Promise((resolve, reject) => {
+          if (handle.get()?.refreshing === false) {
+            resolve(undefined);
+            return;
+          }
+          const timer = setTimeout(() => {
+            unsub();
+            reject(new Error("timed out waiting for releases projection to settle"));
+          }, timeoutMs);
+          const unsub = handle.subscribe(() => {
+            if (handle.get()?.refreshing === false) {
+              clearTimeout(timer);
+              unsub();
+              resolve(undefined);
+            }
+          });
+        });
+      await waitForSettled(pollH);
       await turn();
       assert.equal(
         pollH.get()?.refreshing,
@@ -2178,7 +2196,7 @@ async function main() {
         "A3 cursor pagination appended rows while POST in flight",
       );
       resolvePost();
-      await new Promise((r) => setTimeout(r, 50));
+      await waitForSettled(postH);
       await turn();
       assert.equal(postH.get()?.refreshing, false, "A3 background POST + poll must settle cleanly");
       assert.equal(postH.get()?.backing, "releases");
