@@ -1,18 +1,28 @@
 ---
 type: is
 id: is-01ma7gv981qj12njsytmqckv4s
-title: "Issues Phase 4: Unified WAL issues/issues_fts catalog, Issues (I) main tab (OD-8), /issues list, and Quick Search"
+title: "Phase 1: Unified Issues/PR WAL catalog, faceted filtering/sorting, Issues (I) tab, and /issues + /pulls list parity"
 kind: feature
-status: open
-priority: 2
-version: 3
+status: in_progress
+priority: 1
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies:
   - type: blocks
     target: is-01ma7gvaaaagkbeedp2acjebhh
-parent_id: is-01m9twcn4jcva1ffc97arqxgw6
+parent_id: is-01mamkmd3m7wsbmp0zwep1gmgx
+child_order_hints:
+  - is-01mamkmkxphqkgen7qgcgfa8r3
+  - is-01mamkmmgbjyyp2z56v8mwqgnq
+  - is-01mamkmn24894jzayf0r2bf9sf
+  - is-01mamkmnkc45jw4bgs8chsbenb
+  - is-01mamkmp52fstap15x5db23e3k
+hold: null
+hold_until: null
 created_at: 2026-12-19T16:06:05.823Z
-updated_at: 2026-12-24T17:47:00.745Z
+updated_at: 2026-12-24T18:05:54.705Z
+started_at: 2026-12-24T18:05:54.704Z
 ---
 Implement Phase 4 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): issue_checkpoint, issues, issues_fts, and issue_refresh_stamps tables in catalog.sqlite3, Issues (I) main tab beside Pulls (applying OD-8: sqlite/fsqlite Info -> D, folder Files -> L), /issues list on mb.objects.mountList, offline Quick Search (#N + FTS5), and updates issues source.
