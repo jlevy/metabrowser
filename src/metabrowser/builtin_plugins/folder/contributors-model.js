@@ -1576,6 +1576,10 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
 
   const mergedDelta = Math.max(0, rawRows.length - unfilteredMerged.length);
   const contributorsTotal = Math.max(unfilteredMerged.length, contributorsTotalRaw - mergedDelta);
+  const contributorsActive30dDeduped =
+    contributorsTotal > 0
+      ? Math.min(contributorsTotal, contributorsActive30d)
+      : contributorsActive30d;
   const totalUnfilteredMatching = Math.max(
     unfilteredMerged.length,
     contributorsMatchingRaw - mergedDelta,
@@ -1624,7 +1628,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
   const summary = Object.freeze({
     contributorsTotal,
     contributorsMatching,
-    contributorsActive30d,
+    contributorsActive30d: contributorsActive30dDeduped,
     commitsInScope: commitsWindow,
     commitsDefault,
     commitsAll,

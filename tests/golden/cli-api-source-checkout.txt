@@ -637,7 +637,8 @@ status: 200
       ],
       "author": {
         "name": "Mirror",
-        "email": "mirror@example.invalid"
+        "email": "mirror@example.invalid",
+        "contributor_id": "git:ed9ff877b308"
       },
       "authored_at": 1767232800.0,
       "committed_at": 1767232800.0,
@@ -670,7 +671,8 @@ status: 200
       "parent_ids": [],
       "author": {
         "name": "Mirror",
-        "email": "mirror@example.invalid"
+        "email": "mirror@example.invalid",
+        "contributor_id": "git:ed9ff877b308"
       },
       "authored_at": 1767225600.0,
       "committed_at": 1767225600.0,

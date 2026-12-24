@@ -33,10 +33,17 @@ import {
   formatLocalDaySection,
   isActivityWindow,
   parseActivityFragment,
-  parseUtcEpochSeconds,
   safeHttpUrl,
   safeRelativeHref,
 } from "./activity-model.js";
+import {
+  buildActivityMemberList,
+  createPreservedActorState,
+  exactTimestampTip,
+  headingTallyHtml,
+  patchPreservedActorIdentity,
+} from "./pulse-digest-rows.js";
+import { paintPulseKpiStrip } from "./pulse-kpi-strip.js";
 import {
   describeBucketUnitPlural,
   paintTimelineBars,
@@ -185,53 +192,14 @@ export function ensureActivityStyles(doc) {
   return pending;
 }
 
-/** @param {string} value @returns {string} */
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 /**
- * Format an exact local-time tooltip string for an age label when `mb.formatTimestamp` is present.
+ * Live getter for the cached `"github-contributors"` snapshot per object store so `"event"` and
+ * `"update"` wide-row views registered once on `mb.objects` always normalize feed actors against
+ * the latest cached GitHub attributions & aliases without double-registering views.
  *
- * @param {MetabrowserPublicSdk} mb
- * @param {number | null | undefined} epochSeconds
- * @returns {string | undefined}
+ * @type {WeakMap<NonNullable<MetabrowserPublicSdk["objects"]>, () => unknown>}
  */
-function exactTimestampTip(mb, epochSeconds) {
-  if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
-    return undefined;
-  }
-  if (typeof mb.formatTimestamp !== "function") {
-    return undefined;
-  }
-  const formatted = mb.formatTimestamp(epochSeconds);
-  return formatted || undefined;
-}
-
-/**
- * Format a heading with the design system's exact `.heading-tally` sequence
- * (docs/design-system.md, "Heading Tallies").
- *
- * @param {string} label
- * @param {string | null} figure
- * @returns {string}
- */
-function headingTallyHtml(label, figure) {
-  const safeLabel = escapeHtml(label);
-  if (!figure) {
-    return `<span>${safeLabel}</span>`;
-  }
-  const safeFigure = escapeHtml(figure);
-  return (
-    `<span>${safeLabel}</span>` +
-    `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${safeFigure}</span></span>`
-  );
-}
+const feedContributorsSnapshotByStore = new WeakMap();
 
 /**
  * Whether the served root is a GitHub repository root (never a subfolder or local-only Git repo).
@@ -339,10 +307,7 @@ function ensureFeedObjectViews(mb) {
     frame.slots.meta.replaceChildren(actorSlot, badgeEl, detailEl);
     frame.slots.trail.replaceChildren(ageSlot);
 
-    /** @type {string | null} */
-    let mountedAvatarUrl = null;
-    /** @type {HTMLElement | null} */
-    let actorIdentityEl = null;
+    const actorState = createPreservedActorState();
     let lastIcon = "";
     let lastRefSig = "";
     let lastDetailSig = "";
@@ -402,29 +367,26 @@ function ensureFeedObjectViews(mb) {
         pillEl.hidden = true;
       }
 
-      // Preserve actor avatar `<img>` DOM node whenever `avatarUrl` is unchanged!
-      if (desc.actorName) {
-        if (!actorIdentityEl || mountedAvatarUrl !== desc.avatarUrl) {
-          actorIdentityEl = mb.actorIdentity(desc.actorName, {
-            avatar: desc.avatarUrl,
-            className: "folder-activity-actor",
-            loading: "eager",
-          });
-          mountedAvatarUrl = desc.avatarUrl;
-          actorSlot.replaceChildren(actorIdentityEl);
-        } else {
-          const nameNode = actorIdentityEl.querySelector(".actor-name");
-          if (nameNode && nameNode.textContent !== desc.actorName) {
-            nameNode.textContent = desc.actorName;
-          }
-        }
-        actorSlot.hidden = false;
-      } else {
-        actorIdentityEl = null;
-        mountedAvatarUrl = null;
-        actorSlot.replaceChildren();
-        actorSlot.hidden = true;
-      }
+      // Preserve actor avatar `<img>` DOM node whenever `avatarUrl` is unchanged, normalizing
+      // canonical GitHub display name and `@login` uniformly via `patchPreservedActorIdentity`.
+      const hasActor = patchPreservedActorIdentity(
+        mb,
+        doc,
+        actorSlot,
+        actorState,
+        {
+          name: desc.actorName,
+          login: desc.actorLogin,
+          avatarUrl: desc.avatarUrl,
+        },
+        {
+          className: "folder-activity-actor",
+          loginClassName: "pulse-digest-actor-login",
+          showLogin: true,
+          loading: "eager",
+        },
+      );
+      actorSlot.hidden = !hasActor;
 
       badgeEl.textContent = desc.badge;
       badgeEl.className = `file-header-badge folder-activity-kind-badge folder-activity-badge-${desc.tone}`;
@@ -477,8 +439,9 @@ function ensureFeedObjectViews(mb) {
     return {
       update: apply,
       dispose() {
-        actorIdentityEl = null;
-        mountedAvatarUrl = null;
+        actorState.identityEl = null;
+        actorState.loginEl = null;
+        actorState.avatarUrl = null;
       },
     };
   };
@@ -490,6 +453,7 @@ function ensureFeedObjectViews(mb) {
           describeFeedRow(obj, {
             formatInteger: mb.formatInteger,
             shortCommit: mb.shortCommit,
+            githubContributorsSnapshot: feedContributorsSnapshotByStore.get(store)?.() ?? null,
           }),
         paint: paintRow,
       });
@@ -929,6 +893,23 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
   const unsubReleases = releasesHandle ? releasesHandle.subscribe(() => repaint()) : () => {};
 
+  /** @type {MetabrowserProjectionHandle | null} */
+  let githubContributorsHandle = null;
+  if (isGithub) {
+    try {
+      githubContributorsHandle = mb.objects.projection({ name: "github-contributors" });
+    } catch {
+      githubContributorsHandle = null;
+    }
+  }
+  const readGithubContributorsSnap = () => githubContributorsHandle?.get() ?? null;
+  if (mb.objects) {
+    feedContributorsSnapshotByStore.set(mb.objects, readGithubContributorsSnap);
+  }
+  const unsubGithubContributors = githubContributorsHandle
+    ? githubContributorsHandle.subscribe(() => repaint())
+    : () => {};
+
   /** @type {() => void} */
   let resolveInitial = () => {};
   const initialSettled = new Promise((resolve) => {
@@ -939,8 +920,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   /**
    * @type {Map<string, {
    *   li: HTMLLIElement,
-   *   avatarUrl: string | null,
    *   actorWrap: HTMLSpanElement,
+   *   actorState: import("./pulse-digest-rows.js").PreservedActorState,
    *   metaSig: string,
    *   notesSig: string,
    *   notesBtn: HTMLButtonElement | null,
@@ -958,6 +939,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   let lastKindChipsSig = "";
   let lastCoverageSig = "";
   let lastFeedRowsRef = /** @type {readonly MetabrowserObjectRecord[] | null} */ (null);
+  let lastFeedGhContributorsRef = /** @type {unknown} */ (null);
   let lastFeedEmptyText = "";
   let lastFeedError = /** @type {Readonly<{message: string, retryable: boolean}> | null} */ (null);
 
@@ -999,6 +981,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   /** @type {MetabrowserObjectListHandle | null} */
   let feedListHandle = null;
+  /** @type {Set<() => void>} */
+  const activeChildDisposers = new Set();
 
   const scrollRoot =
     (typeof container.closest === "function" ? container.closest("#preview-pane") : null) ??
@@ -1013,8 +997,44 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
    */
   function renderClumpedChildren(host, object) {
     const controller = new AbortController();
+    let closed = false;
+    /** @type {readonly unknown[] | null} */
+    let loadedSummaries = null;
+    /** @type {() => void} */
+    let unsubContributors = () => {};
     const loading = mb.createLoadingProgress("missing", "Loading activity details");
     host.replaceChildren(loading);
+
+    const rowObj = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (object));
+    const paintMembers = () => {
+      if (closed || disposed || !loadedSummaries) {
+        return;
+      }
+      const list = buildActivityMemberList(mb, doc, loadedSummaries, {
+        githubContributorsSnapshot: readGithubContributorsSnap(),
+      });
+      /** @type {Node[]} */
+      const nodes = [list];
+      if (rowObj.members_truncated === true) {
+        const note = doc.createElement("p");
+        note.className = "folder-activity-child-note";
+        note.textContent = "Additional items in this group are omitted.";
+        nodes.push(note);
+      }
+      host.replaceChildren(...nodes);
+    };
+
+    const cleanup = () => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      activeChildDisposers.delete(cleanup);
+      controller.abort();
+      unsubContributors();
+      unsubContributors = () => {};
+    };
+    activeChildDisposers.add(cleanup);
 
     const params = new URLSearchParams({
       type: "update",
@@ -1041,7 +1061,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         return response.json();
       })
       .then((payload) => {
-        if (controller.signal.aborted || disposed) {
+        if (closed || controller.signal.aborted || disposed) {
           return;
         }
         const rec =
@@ -1056,96 +1076,17 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           host.replaceChildren(empty);
           return;
         }
-        const list = doc.createElement("ul");
-        list.className = "folder-activity-children-list";
-        for (const raw of summaries) {
-          if (!raw || typeof raw !== "object") {
-            continue;
-          }
-          const item = /** @type {Record<string, unknown>} */ (raw);
-          const li = doc.createElement("li");
-          li.className = "folder-activity-child-item";
-          const rawHref = typeof item.href === "string" ? item.href : "";
-          const relHref = safeRelativeHref(rawHref);
-          const extHref = relHref ? null : safeHttpUrl(rawHref);
-          const href = relHref ?? extHref;
-          const rowEl = doc.createElement(href ? "a" : "span");
-          rowEl.className = "folder-activity-child-row";
-          if (href) {
-            rowEl.setAttribute("href", href);
-            if (extHref) {
-              rowEl.setAttribute("target", "_blank");
-              rowEl.setAttribute("rel", "noopener noreferrer");
-            } else {
-              rowEl.addEventListener("click", (event) => {
-                const mouse = /** @type {MouseEvent} */ (event);
-                if (!isPlainPrimaryClick(mouse)) {
-                  return;
-                }
-                if (
-                  typeof mb.navigation?.openRoute === "function" &&
-                  mb.navigation.openRoute(href)
-                ) {
-                  mouse.preventDefault();
-                }
-              });
-            }
-          }
-          if (item.type === "commit" && typeof item.id === "string" && item.id) {
-            const sha = doc.createElement("code");
-            sha.className = "git-commit-sha";
-            sha.textContent = mb.shortCommit(item.id);
-            rowEl.append(sha);
-          }
-          const titleSpan = doc.createElement("span");
-          titleSpan.className = "folder-activity-child-title";
-          titleSpan.textContent =
-            typeof item.title === "string" && item.title.trim()
-              ? item.title.trim()
-              : String(item.id ?? "Item");
-          rowEl.append(titleSpan);
-          const actorObj =
-            item.actor && typeof item.actor === "object"
-              ? /** @type {Record<string, unknown>} */ (item.actor)
-              : null;
-          const actorLabel =
-            typeof actorObj?.name === "string" && actorObj.name.trim()
-              ? actorObj.name.trim()
-              : typeof actorObj?.login === "string" && actorObj.login.trim()
-                ? actorObj.login.trim()
-                : null;
-          if (actorLabel) {
-            const who = doc.createElement("span");
-            who.className = "folder-activity-child-actor";
-            who.textContent = actorLabel;
-            rowEl.append(who);
-          }
-          const ep = parseUtcEpochSeconds(item.updated_at);
-          if (ep !== null) {
-            rowEl.append(
-              mb.ageLabel(ep, {
-                style: "relative",
-                className: "folder-activity-child-age",
-                tip: exactTimestampTip(mb, ep),
-              }),
-            );
-          }
-          li.append(rowEl);
-          list.append(li);
+        loadedSummaries = summaries;
+        paintMembers();
+        if (githubContributorsHandle) {
+          unsubContributors();
+          unsubContributors = githubContributorsHandle.subscribe(() => {
+            paintMembers();
+          });
         }
-        /** @type {Node[]} */
-        const nodes = [list];
-        const rowObj = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (object));
-        if (rowObj.members_truncated === true) {
-          const note = doc.createElement("p");
-          note.className = "folder-activity-child-note";
-          note.textContent = "Additional items in this group are omitted.";
-          nodes.push(note);
-        }
-        host.replaceChildren(...nodes);
       })
       .catch(() => {
-        if (controller.signal.aborted || disposed) {
+        if (closed || controller.signal.aborted || disposed) {
           return;
         }
         const errEl = doc.createElement("p");
@@ -1154,9 +1095,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         host.replaceChildren(errEl);
       });
 
-    return () => {
-      controller.abort();
-    };
+    return cleanup;
   }
 
   /** @param {MetabrowserObjectRecord} object */
@@ -1744,11 +1683,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     lastSummarySig = sig;
 
     const { summary } = desc;
-    /** @type {HTMLElement[]} */
-    const cards = [];
+    /** @type {import("./pulse-kpi-strip.js").PulseKpiItem[]} */
+    const kpiItems = [];
 
     /**
-     * Build one KPI card (optionally interactive link/button).
+     * Queue one shared `.pulse-kpi` tally card (optionally interactive link/button).
      *
      * @param {{
      *   key: string,
@@ -1762,44 +1701,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
      * }} cfg
      */
     const addKpi = (cfg) => {
-      const el = doc.createElement(cfg.href ? "a" : cfg.onClick ? "button" : "div");
-      el.className = `folder-activity-kpi folder-activity-kpi-${cfg.key}`;
-      if (cfg.href) {
-        el.setAttribute("href", cfg.href);
-        if (cfg.external) {
-          el.setAttribute("target", "_blank");
-          el.setAttribute("rel", "noopener noreferrer");
-        } else if (cfg.onClick) {
-          el.addEventListener("click", (event) => {
-            const mouse = /** @type {MouseEvent} */ (event);
-            if (!isPlainPrimaryClick(mouse)) {
-              return;
-            }
-            mouse.preventDefault();
-            cfg.onClick?.();
-          });
-        }
-      } else if (cfg.onClick) {
-        el.setAttribute("type", "button");
-        el.addEventListener("click", cfg.onClick);
-      }
-      if (cfg.tip) {
-        el.setAttribute("data-tip-text", cfg.tip);
-      }
-      const lbl = doc.createElement("span");
-      lbl.className = "folder-activity-kpi-label";
-      lbl.textContent = cfg.label;
-      const val = doc.createElement("span");
-      val.className = "folder-activity-kpi-value";
-      val.append(...cfg.primaryNodes);
-      el.append(lbl, val);
-      if (cfg.secondaryNodes && cfg.secondaryNodes.length > 0) {
-        const sub = doc.createElement("span");
-        sub.className = "folder-activity-kpi-sub";
-        sub.append(...cfg.secondaryNodes);
-        el.append(sub);
-      }
-      cards.push(el);
+      kpiItems.push({
+        ...cfg,
+        className: `folder-activity-kpi-${cfg.key}`,
+      });
     };
 
     // 1. Commits KPI
@@ -2037,7 +1942,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       }
     }
 
-    kpiGrid.replaceChildren(...cards);
+    paintPulseKpiStrip(doc, kpiGrid, kpiItems, {
+      itemClassName: "folder-activity-kpi",
+      ariaLabel: "Repository activity key metrics",
+    });
 
     // Proportional horizontal CSS velocity bars (zero Chart.js)
     /** @type {HTMLElement[]} */
@@ -2351,10 +2259,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
     for (const rel of visibleItems) {
       activeIds.add(rel.id);
-      const avatarUrl = rel.actor?.avatarUrl ?? null;
       let cached = releaseDomCache.get(rel.id);
-      if (!cached || cached.avatarUrl !== avatarUrl) {
-        cached?.li.remove();
+      if (!cached) {
         const li = doc.createElement("li");
         li.className = "folder-activity-release-item";
         li.setAttribute("data-release-id", rel.id);
@@ -2367,17 +2273,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
         const actorWrap = doc.createElement("span");
         actorWrap.className = "folder-activity-release-actor";
-        if (rel.actor) {
-          actorWrap.append(
-            mb.actorIdentity(rel.actor.name, {
-              avatar: avatarUrl,
-              className: "folder-activity-actor",
-              loading: "eager",
-            }),
-          );
-        } else {
-          actorWrap.hidden = true;
-        }
 
         const actions = doc.createElement("div");
         actions.className = "folder-activity-release-actions";
@@ -2392,8 +2287,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         li.append(row, notesHost);
         cached = {
           li,
-          avatarUrl,
           actorWrap,
+          actorState: createPreservedActorState(),
           metaSig: "",
           notesSig: "",
           notesBtn: null,
@@ -2402,16 +2297,18 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         releaseDomCache.set(rel.id, cached);
       }
 
-      // Patch actor name in place without recreating the `<img>` node!
-      if (rel.actor) {
-        const nameNode = cached.actorWrap.querySelector(".actor-name");
-        if (nameNode && nameNode.textContent !== rel.actor.name) {
-          nameNode.textContent = rel.actor.name;
-        }
-        cached.actorWrap.hidden = false;
-      } else {
-        cached.actorWrap.hidden = true;
-      }
+      // Patch actor identity in place via `patchPreservedActorIdentity` without recreating `<img>`.
+      const hasActor = rel.actor
+        ? patchPreservedActorIdentity(mb, doc, cached.actorWrap, cached.actorState, rel.actor, {
+            className: "folder-activity-actor",
+            loginClassName: "pulse-digest-actor-login",
+            showLogin: true,
+            loading: "eager",
+          })
+        : patchPreservedActorIdentity(mb, doc, cached.actorWrap, cached.actorState, {
+            name: null,
+          });
+      cached.actorWrap.hidden = !hasActor;
 
       const isNotesOpen = expandedReleaseIds.has(rel.id);
       const metaSig = JSON.stringify({
@@ -3093,7 +2990,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       }
     }
 
-    // Update `mb.objects.mountList` reactive collection when rows, freshness, emptyText, or error changed.
+    // Update `mb.objects.mountList` reactive collection when rows, cached contributor
+    // identities, freshness, emptyText, or error changed.
+    const ghContributorsSnap = readGithubContributorsSnap();
     const nextFreshness = feed.loading
       ? "pending"
       : feed.error
@@ -3101,11 +3000,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         : (updatesHandle?.freshness() ?? "current");
     const shouldNotify =
       feed.rows !== lastFeedRowsRef ||
+      ghContributorsSnap !== lastFeedGhContributorsRef ||
       nextFreshness !== currentFeedFreshness ||
       feed.emptyText !== lastFeedEmptyText ||
       JSON.stringify(feed.error) !== JSON.stringify(lastFeedError);
 
     lastFeedRowsRef = feed.rows;
+    lastFeedGhContributorsRef = ghContributorsSnap;
     currentFeedRows = feed.rows;
     currentFeedFreshness = nextFreshness;
     lastFeedEmptyText = feed.emptyText;
@@ -3135,6 +3036,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     const updatesSnap = updatesHandle?.get() ?? null;
     const ghSnap = ghActivityHandle?.get() ?? null;
     const releasesSnap = releasesHandle?.get() ?? null;
+    const ghContributorsSnap = readGithubContributorsSnap();
     const metaSnap =
       metaHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
@@ -3168,6 +3070,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         isGithub,
         isMirror,
         releasesSnapshot: releasesSnap,
+        githubContributorsSnapshot: ghContributorsSnap,
         repoContext:
           typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : undefined,
         formatInteger: mb.formatInteger,
@@ -3393,6 +3296,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
     loadingMore = false;
+    for (const cleanupChild of [...activeChildDisposers]) {
+      cleanupChild();
+    }
+    activeChildDisposers.clear();
     feedListHandle?.dispose();
     feedListHandle = null;
     feedCollectionListeners.clear();
@@ -3410,6 +3317,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     unsubReleases();
     releasesHandle?.release();
     releasesHandle = null;
+    unsubGithubContributors();
+    githubContributorsHandle?.release();
+    githubContributorsHandle = null;
+    if (
+      mb.objects &&
+      feedContributorsSnapshotByStore.get(mb.objects) === readGithubContributorsSnap
+    ) {
+      feedContributorsSnapshotByStore.delete(mb.objects);
+    }
     releasesLoadingMore = false;
     releaseDomCache.clear();
     releaseNotesCache.clear();

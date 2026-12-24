@@ -126,6 +126,12 @@ function createMiniDocument(rootKind = "git") {
       removeEventListener(type, fn) {
         listeners.get(type)?.delete(fn);
       },
+      dispatchEvent(event) {
+        for (const fn of [...(listeners.get(event.type) ?? [])]) {
+          fn(event);
+        }
+        return !event.defaultPrevented;
+      },
       get children() {
         return node.childNodes.filter((c) => c && c.nodeType === 1);
       },
@@ -1073,9 +1079,14 @@ async function main() {
     await turn();
 
     const standingTextBefore = standingEl.textContent;
-    const avatarImgsBefore = panelContainer.querySelectorAll("img");
-    assert.equal(avatarImgsBefore.length, 1, "expected 1 contributor avatar image");
-    const avatarImgRefBefore = avatarImgsBefore[0];
+    const contribImgsBefore =
+      panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
+    const activityImgsBefore =
+      panelContainer.querySelector(".repo-pulse-activity-list")?.querySelectorAll("img") ?? [];
+    assert.equal(contribImgsBefore.length, 1, "expected 1 contributor avatar image");
+    assert.equal(activityImgsBefore.length, 1, "expected 1 recent activity avatar image");
+    const contribImgRefBefore = contribImgsBefore[0];
+    const activityImgRefBefore = activityImgsBefore[0];
     const notificationsAtRev1 = repoNotifications;
 
     // Explicit refresh returning the SAME metadata revision: idempotent (0 new repo notifications!).
@@ -1084,12 +1095,18 @@ async function main() {
     const notificationsAfterSameRev = repoNotifications;
 
     // Second refresh returning rev2 (stars 12.5k) and pulse g-ready-2 (11 commits, same avatar URL):
-    // updates text while preserving exact avatar <img> DOM identity!
+    // updates text while preserving exact contributor avatar <img> DOM identity!
     await panelHandle.refresh();
     await turn();
-    const avatarImgsAfter = panelContainer.querySelectorAll("img");
+    const contribImgsAfter =
+      panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
+    const activityImgsAfter =
+      panelContainer.querySelector(".repo-pulse-activity-list")?.querySelectorAll("img") ?? [];
     const avatarPreserved =
-      avatarImgsAfter.length === 1 && avatarImgsAfter[0] === avatarImgRefBefore;
+      contribImgsAfter.length === 1 &&
+      contribImgsAfter[0] === contribImgRefBefore &&
+      activityImgsAfter.length === 1 &&
+      activityImgsAfter[0].getAttribute("src") === activityImgRefBefore.getAttribute("src");
     const standingTextAfter = standingEl.textContent;
 
     // Scope isolation: pin switch evicts revision-scoped contributor + invalidates git-pulse
@@ -2438,6 +2455,309 @@ async function main() {
         firstTick: domTicks[0] ?? null,
         lastTick: domTicks[domTicks.length - 1] ?? null,
       },
+    });
+  }
+
+  // ── Step 11: Shared `pulse-kpi-strip.js` + `pulse-digest-rows.js` Overview KPI nav & identity normalization ──
+  {
+    const kpiMod = await import(
+      pathToFileURL(
+        path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/pulse-kpi-strip.js"),
+      ).href
+    );
+    const digestMod = await import(
+      pathToFileURL(
+        path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/pulse-digest-rows.js"),
+      ).href
+    );
+
+    const OID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const ghLookupSnap = {
+      state: "current",
+      attributions_by_git_id: {
+        "git:aaaaaaaaaaaa": "OctoAlice",
+        "git:bbbbbbbbbbbb": "OctoAlice",
+      },
+      attributions_by_oid: {
+        [OID_A]: "WrongOidLogin",
+      },
+      profiles: {
+        OctoAlice: {
+          login: "OctoAlice",
+          name: "Alice Octocat",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+          is_bot: false,
+        },
+        WrongOidLogin: {
+          login: "WrongOidLogin",
+          name: "Wrong Name",
+          avatar_url: "https://avatars.githubusercontent.com/u/99?s=40",
+          is_bot: false,
+        },
+      },
+    };
+    const lookup = digestMod.parseGitHubIdentityLookup(ghLookupSnap);
+    // `attributions_by_git_id` (config alias precedence) beats `attributions_by_oid`.
+    const aliasNormalized = digestMod.normalizeActorWithLookup(
+      { name: "alice-laptop", contributor_id: "git:aaaaaaaaaaaa" },
+      lookup,
+      { commitOid: OID_A },
+    );
+    const deduped = digestMod.deduplicateContributorTotals(
+      { active: 3, total: 5 },
+      [
+        { id: "git:aaaaaaaaaaaa", actor: { name: "Alice Work" } },
+        { id: "git:bbbbbbbbbbbb", actor: { name: "Alice Home" } },
+        { id: "git:cccccccccccc", actor: { name: "Bob Local" } },
+      ],
+      ghLookupSnap,
+    );
+
+    // Fallback path in `describeRepoPulse` (before `contributors-model.js` resolves, i.e. without
+    // `mergeOverviewTopContributors`): duplicate canonical `gh:<login>` rows must merge commits,
+    // keep the latest activity timestamp, avoid duplicate rows, and deduplicate total count.
+    const fallbackPulseDesc = pulseMod.describeRepoPulse(
+      {
+        is_repo: true,
+        scope: "default",
+        window: "all",
+        default_branch: "main",
+        progress: { state: "ready", commits_scanned: 20, truncated: false },
+        totals: {
+          commits_default: 20,
+          commits_all: 20,
+          branches: 2,
+          tags: 1,
+          contributors_total: 5,
+        },
+        cadence: { unit: "week", buckets: [] },
+        top_contributors: [
+          {
+            id: "git:aaaaaaaaaaaa",
+            actor: { name: "Alice Work" },
+            commits: 6,
+            share: 0.3,
+            last_commit_at: "2026-12-18T10:00:00Z",
+          },
+          {
+            id: "git:bbbbbbbbbbbb",
+            actor: { name: "Alice Home" },
+            commits: 4,
+            share: 0.2,
+            last_commit_at: "2026-12-20T12:00:00Z",
+          },
+          {
+            id: "gh:octoalice",
+            actor: { name: "Alice Direct", login: "OctoAlice" },
+            commits: 2,
+            share: 0.1,
+            last_commit_at: "2026-12-19T08:00:00Z",
+          },
+          {
+            id: "git:cccccccccccc",
+            actor: { name: "Bob Local" },
+            commits: 8,
+            share: 0.4,
+            last_commit_at: "2026-12-17T08:00:00Z",
+          },
+        ],
+      },
+      null,
+      null,
+      { isGithub: true, githubContributorsSnapshot: ghLookupSnap },
+    );
+    const fallbackTopContributors = {
+      total: fallbackPulseDesc.topContributors.total,
+      rows: fallbackPulseDesc.topContributors.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        login: r.login,
+        commits: r.commits,
+        sharePct: r.sharePct,
+        barPct: r.barPct,
+        lastActiveAt: r.lastActiveAt,
+      })),
+    };
+    assert.equal(fallbackTopContributors.total, 3);
+    assert.equal(fallbackTopContributors.rows.length, 2);
+    assert.equal(fallbackTopContributors.rows[0].id, "gh:OctoAlice");
+    assert.equal(fallbackTopContributors.rows[0].commits, 12);
+    assert.equal(fallbackTopContributors.rows[0].sharePct, 60);
+    assert.equal(fallbackTopContributors.rows[0].lastActiveAt, "2026-12-20T12:00:00Z");
+
+    // Mount Overview with GitHub metadata + contributors + pulse and click every KPI card.
+    const kpiDoc = createMiniDocument("git");
+
+    const kpiStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-kpi", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(kpiStore, {
+      fetch: async (url) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "kpi-gen-1",
+            scope: "default",
+            window: "30d",
+            default_branch: "main",
+            progress: { state: "ready", commits_scanned: 42, truncated: false },
+            totals: {
+              commits_default: 42,
+              commits_all: 48,
+              commits_window: 14,
+              branches: 4,
+              tags: 2,
+              contributors_total: 5,
+              contributors_window: 3,
+            },
+            latest_commit: {
+              type: "commit",
+              id: OID_A,
+              href: `/commit/${OID_A}`,
+              title: "feat: unify contributor identity",
+              updated_at: "2026-12-20T12:00:00Z",
+              actor: { name: "alice-laptop", contributor_id: "git:aaaaaaaaaaaa" },
+            },
+            cadence: { unit: "day", buckets: [] },
+            active_branches: [],
+            top_contributors: [
+              {
+                id: "git:aaaaaaaaaaaa",
+                actor: { name: "Alice Work" },
+                commits: 6,
+                last_commit_at: "2026-12-20T12:00:00Z",
+              },
+              {
+                id: "git:bbbbbbbbbbbb",
+                actor: { name: "Alice Home" },
+                commits: 4,
+                last_commit_at: "2026-12-19T12:00:00Z",
+              },
+              {
+                id: "git:cccccccccccc",
+                actor: { name: "Bob Local" },
+                commits: 4,
+                last_commit_at: "2026-12-18T12:00:00Z",
+              },
+            ],
+          });
+        }
+        if (u.startsWith("/api/plugin/github/repo-metadata")) {
+          return makeResponse(200, {
+            state: "current",
+            revision: "kpi-meta-1",
+            refreshing: false,
+            repository: {
+              type: "repository",
+              id: "root",
+              url: "https://github.com/octo/demo",
+              standing: {
+                stars: 100,
+                forks: 10,
+                open_pull_requests: 3,
+                open_issues: 7,
+                releases_total: 2,
+              },
+            },
+            releases: [],
+          });
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, ghLookupSnap);
+        }
+        if (u.startsWith("/api/updates")) {
+          return makeResponse(200, { is_repo: true, rows: [], sources: [], counts_by_kind: {} });
+        }
+        return makeResponse(404, {});
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+
+    const openedNav = [];
+    const kpiContainer = kpiDoc.createElement("div");
+    const kpiMb = Object.assign(Object.create(mb), {
+      objects: kpiStore,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      navigation: {
+        ...mb.navigation,
+        open: async (target, opts) => {
+          openedNav.push({ target, opts });
+        },
+        openRoute: (href) => {
+          openedNav.push({ route: href });
+          return true;
+        },
+      },
+    });
+    const kpiHandle = pulseMod.mountRepoPulsePanel(
+      kpiContainer,
+      { path: "" },
+      { root: true, isGithub: true },
+      kpiMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    await turn();
+
+    const kpiStripEl = kpiContainer.querySelector(".pulse-kpi-strip");
+    const kpiNodes = kpiContainer.querySelectorAll(".pulse-kpi");
+    const kpiCards = kpiNodes.map((el) => ({
+      key: el.getAttribute("data-kpi-key"),
+      label: el.querySelector(".pulse-kpi-label")?.textContent ?? null,
+      value: el.querySelector(".pulse-kpi-value")?.textContent.replace(/\s+/g, " ").trim() ?? null,
+      href: el.getAttribute("href"),
+    }));
+    const findKpi = (key) => kpiNodes.find((el) => el.getAttribute("data-kpi-key") === key);
+    const clickEl = (el) =>
+      el?.dispatchEvent({
+        type: "click",
+        button: 0,
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+      });
+
+    // Click Commits, Contributors, Pulls, Branches, and Releases KPI cards to verify peer-tab nav.
+    clickEl(findKpi("commits"));
+    clickEl(findKpi("contributors"));
+    clickEl(findKpi("pulls"));
+    clickEl(findKpi("branches"));
+    clickEl(findKpi("releases"));
+
+    // Verify fallback Recent Activity row (latestCommit) got normalized via `attributions_by_git_id`.
+    const recentActorWrap = kpiContainer.querySelector(".repo-pulse-activity-actor");
+    const fallbackRecentActor = recentActorWrap?.querySelector(".actor-name")?.textContent ?? null;
+    const fallbackRecentAvatar = recentActorWrap?.querySelector("img")?.getAttribute("src") ?? null;
+
+    // Standalone `renderPulseKpiStrip` smoke check.
+    const standaloneStrip = kpiMod.renderPulseKpiStrip(
+      kpiDoc,
+      [{ key: "sample", label: "Commits", primaryNodes: ["12"] }],
+      { density: "compact" },
+    );
+
+    kpiHandle.dispose();
+
+    steps.push({
+      step: "shared pulse-kpi-strip and pulse-digest-rows: Overview KPI navigation and alias identity normalization",
+      aliasNormalized,
+      deduped,
+      fallbackTopContributors,
+      hasCompactStripClass: Boolean(kpiStripEl?.classList.contains("pulse-kpi-strip--compact")),
+      standaloneHasClasses:
+        standaloneStrip.classList.contains("pulse-kpi-strip") &&
+        standaloneStrip.classList.contains("pulse-kpi-strip--compact"),
+      kpiCards,
+      openedNav,
+      fallbackRecentActor,
+      fallbackRecentAvatar,
     });
   }
 

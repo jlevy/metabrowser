@@ -990,6 +990,7 @@ def test_all_six_windows_and_long_history_adaptive_month_buckets(tmp_path: Path)
             assert resp.status_code == 200
             body = GitPulseResponse.model_validate(resp.json())
             assert body.cadence.unit.value == unit
+            assert body.cadence.bucket_step == 1
             assert len(body.cadence.buckets) == count
             assert sum(b.commits for b in body.cadence.buckets) == expected_commits
             assert body.totals.commits_window == expected_commits
@@ -1000,8 +1001,49 @@ def test_all_six_windows_and_long_history_adaptive_month_buckets(tmp_path: Path)
         assert r_all.status_code == 200
         p_all = GitPulseResponse.model_validate(r_all.json())
         assert p_all.cadence.unit.value == "month"
+        assert p_all.cadence.bucket_step == 3
         assert 1 <= len(p_all.cadence.buckets) <= 52
         assert sum(b.commits for b in p_all.cadence.buckets) == 3
+
+
+@pytest.mark.parametrize(
+    ("first_when", "last_when", "expected_unit", "expected_step"),
+    [
+        ("2024-06-01T10:00:00Z", "2024-12-15T10:00:00Z", "week", 1),
+        ("2022-01-15T10:00:00Z", "2024-12-15T10:00:00Z", "month", 1),
+        ("2020-01-15T10:00:00Z", "2024-12-15T10:00:00Z", "month", 2),
+        ("2015-01-15T10:00:00Z", "2024-12-15T10:00:00Z", "month", 3),
+        ("2000-01-15T10:00:00Z", "2024-12-15T10:00:00Z", "month", 6),
+        ("1975-01-15T10:00:00Z", "2024-12-15T10:00:00Z", "month", 12),
+    ],
+)
+def test_all_window_bucket_step_reports_exact_month_folding(
+    tmp_path: Path,
+    first_when: str,
+    last_when: str,
+    expected_unit: str,
+    expected_step: int,
+) -> None:
+    repo = _init_repo(tmp_path / f"span-{expected_unit}-{expected_step}")
+    _commit(repo, "first.txt", "1\n", "first", when=first_when)
+    _commit(repo, "last.txt", "2\n", "last", when=last_when)
+    now = int(datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC).timestamp())
+
+    with _serving(repo) as client:
+        pulse_resp = client.get(f"/api/git/pulse?window=all&sync=1&now={now}")
+        assert pulse_resp.status_code == 200
+        pulse = GitPulseResponse.model_validate(pulse_resp.json())
+        assert pulse.cadence.unit.value == expected_unit
+        assert pulse.cadence.bucket_step == expected_step
+        assert 1 <= len(pulse.cadence.buckets) <= 52
+        assert sum(b.commits for b in pulse.cadence.buckets) == 2
+
+        contrib_resp = client.get(f"/api/git/contributors?window=all&sync=1&now={now}")
+        assert contrib_resp.status_code == 200
+        axis = contrib_resp.json()["axis"]
+        assert axis["unit"] == expected_unit
+        assert axis["bucket_step"] == expected_step
+        assert axis["bucket_count"] == len(pulse.cadence.buckets)
 
 
 def test_bot_classification_mailmap_disabled_and_zero_raw_email_leakage(tmp_path: Path) -> None:

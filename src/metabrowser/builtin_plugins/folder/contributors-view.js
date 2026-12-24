@@ -19,6 +19,7 @@ import {
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
+import { exactTimestampTip, headingTallyHtml, renderDigestLinkRow } from "./pulse-digest-rows.js";
 import {
   buildGuideDensityMap,
   describeBucketUnitPlural,
@@ -67,54 +68,6 @@ export function ensureContributorsStyles(doc) {
     loadedSheets.set(doc, pending);
   }
   return pending;
-}
-
-/** @param {string} value @returns {string} */
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-/**
- * Format an exact local-time tooltip string for an age label when `mb.formatTimestamp` is present.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {number | null | undefined} epochSeconds
- * @returns {string | undefined}
- */
-function exactTimestampTip(mb, epochSeconds) {
-  if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
-    return undefined;
-  }
-  if (typeof mb.formatTimestamp !== "function") {
-    return undefined;
-  }
-  const formatted = mb.formatTimestamp(epochSeconds);
-  return formatted || undefined;
-}
-
-/**
- * Format a heading with the design system's exact `.heading-tally` sequence
- * (docs/design-system.md, "Heading Tallies").
- *
- * @param {string} label
- * @param {string | null} figure
- * @returns {string}
- */
-function headingTallyHtml(label, figure) {
-  const safeLabel = escapeHtml(label);
-  if (!figure) {
-    return `<span>${safeLabel}</span>`;
-  }
-  const safeFigure = escapeHtml(figure);
-  return (
-    `<span>${safeLabel}</span>` +
-    `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${safeFigure}</span></span>`
-  );
 }
 
 /**
@@ -1605,7 +1558,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         sections.push(areasSection);
       }
 
-      // Recent Commits linking to `/commit/<sha>`.
+      // Recent Commits linking to `/commit/<sha>` via shared `renderDigestLinkRow`.
       if (profile.recentCommits.length > 0) {
         const commitsSection = doc.createElement("div");
         commitsSection.className = "folder-contributors-profile-section";
@@ -1616,50 +1569,30 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           mb.formatInteger(profile.recentCommits.length),
         );
         const commitsList = doc.createElement("ul");
-        commitsList.className = "folder-contributors-links-list";
+        commitsList.className = "pulse-digest-list folder-contributors-links-list";
         for (const commit of profile.recentCommits) {
-          const li = doc.createElement("li");
-          li.className = "folder-contributors-link-item";
-          const link = doc.createElement("a");
-          link.className = "folder-contributors-commit-row";
-          link.setAttribute("href", commit.href);
-          link.addEventListener("click", (event) => {
-            const mouse = /** @type {MouseEvent} */ (event);
-            if (!isPlainPrimaryClick(mouse)) {
-              return;
-            }
-            if (
-              typeof mb.navigation?.openRoute === "function" &&
-              mb.navigation.openRoute(commit.href)
-            ) {
-              mouse.preventDefault();
-            }
-          });
           const shaEl = doc.createElement("code");
           shaEl.className = "git-commit-sha";
           shaEl.textContent = commit.shortId;
-          const titleEl = doc.createElement("span");
-          titleEl.className = "folder-contributors-commit-title";
-          titleEl.textContent = commit.title;
-          link.append(shaEl, titleEl);
-          if (commit.updatedEpoch !== null) {
-            link.append(
-              mb.ageLabel(commit.updatedEpoch, {
-                style: "relative",
-                className: "folder-contributors-commit-age",
-                tip: exactTimestampTip(mb, commit.updatedEpoch),
-              }),
-            );
-          }
-          li.append(link);
-          commitsList.append(li);
+          commitsList.append(
+            renderDigestLinkRow(mb, doc, {
+              href: commit.href,
+              itemClassName: "pulse-digest-item folder-contributors-link-item",
+              rowClassName: "folder-contributors-commit-row",
+              title: commit.title,
+              titleClassName: "folder-contributors-commit-title",
+              ageClassName: "folder-contributors-commit-age",
+              updatedEpoch: commit.updatedEpoch,
+              leadNodes: [shaEl],
+            }),
+          );
         }
         commitsSection.append(commitsHeading, commitsList);
         sections.push(commitsSection);
       }
     }
 
-    // Recent Pull Requests linking to `/pull/<n>`.
+    // Recent Pull Requests linking to `/pull/<n>` via shared `renderDigestLinkRow`.
     if (profile.recentPulls.length > 0) {
       const pullsSection = doc.createElement("div");
       pullsSection.className = "folder-contributors-profile-section";
@@ -1670,49 +1603,35 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         mb.formatInteger(profile.recentPulls.length),
       );
       const pullsList = doc.createElement("ul");
-      pullsList.className = "folder-contributors-links-list";
+      pullsList.className = "pulse-digest-list folder-contributors-links-list";
       for (const pr of profile.recentPulls) {
-        const li = doc.createElement("li");
-        li.className = "folder-contributors-link-item";
-        const link = doc.createElement("a");
-        link.className = "folder-contributors-pr-row";
-        link.setAttribute("href", pr.href);
-        link.addEventListener("click", (event) => {
-          const mouse = /** @type {MouseEvent} */ (event);
-          if (!isPlainPrimaryClick(mouse)) {
-            return;
-          }
-          if (typeof mb.navigation?.openRoute === "function" && mb.navigation.openRoute(pr.href)) {
-            mouse.preventDefault();
-          }
-        });
         const stateEl = doc.createElement("span");
         stateEl.className = `folder-contributors-pr-state folder-contributors-pr-state-${pr.state}`;
         stateEl.textContent = pr.state;
         const numEl = doc.createElement("span");
         numEl.className = "folder-contributors-pr-number";
         numEl.textContent = `#${mb.formatInteger(pr.number)}`;
-        const titleEl = doc.createElement("span");
-        titleEl.className = "folder-contributors-pr-title";
-        titleEl.textContent = pr.title;
-        link.append(stateEl, numEl, titleEl);
+        /** @type {Node[]} */
+        const trailNodes = [];
         if (pr.readiness) {
           const cue = doc.createElement("span");
           cue.className = `folder-contributors-readiness folder-contributors-readiness-${pr.readiness.tone}`;
           cue.textContent = pr.readiness.label;
-          link.append(cue);
+          trailNodes.push(cue);
         }
-        if (pr.updatedEpoch !== null) {
-          link.append(
-            mb.ageLabel(pr.updatedEpoch, {
-              style: "relative",
-              className: "folder-contributors-pr-age",
-              tip: exactTimestampTip(mb, pr.updatedEpoch),
-            }),
-          );
-        }
-        li.append(link);
-        pullsList.append(li);
+        pullsList.append(
+          renderDigestLinkRow(mb, doc, {
+            href: pr.href,
+            itemClassName: "pulse-digest-item folder-contributors-link-item",
+            rowClassName: "folder-contributors-pr-row",
+            title: pr.title,
+            titleClassName: "folder-contributors-pr-title",
+            ageClassName: "folder-contributors-pr-age",
+            updatedEpoch: pr.updatedEpoch,
+            leadNodes: [stateEl, numEl],
+            trailNodes,
+          }),
+        );
       }
       pullsSection.append(pullsHeading, pullsList);
       sections.push(pullsSection);

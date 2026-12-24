@@ -334,8 +334,21 @@ $ node tests/dom/activity-session.js
         "revealedMembers": [
           "feat(activity): add feed pagination",
           "feat(activity): add cadence click filter"
+        ],
+        "revealedMemberActors": [
+          {
+            "name": "Alice Octocat",
+            "login": "@OctoAlice",
+            "avatar": "https://avatars.githubusercontent.com/u/1?s=40"
+          },
+          {
+            "name": "Alice Octocat",
+            "login": "@OctoAlice",
+            "avatar": "https://avatars.githubusercontent.com/u/1?s=40"
+          }
         ]
       },
+      "kpiStripUsesSharedPrimitive": true,
       "pagination": {
         "rowsBeforeLoadMore": 3,
         "rowsAfterLoadMore": 4
@@ -521,6 +534,39 @@ $ node tests/dom/activity-session.js
         "slotCount": 24,
         "tickCount": 9,
         "firstTickLabel": "23:00"
+      }
+    },
+    {
+      "step": "activity identity normalization: deduplicated KPI contributor totals and normalized feed/filter actors",
+      "dedupedContributors": {
+        "active": 2,
+        "total": 7,
+        "href": "/view/#contributors"
+      },
+      "resolvedAliasActorFilterLabel": "Alice Octocat (@OctoAlice)",
+      "normalizedFeedRowActor": {
+        "name": "Alice Octocat",
+        "login": "OctoAlice",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/1?s=40"
+      },
+      "clumpedDisclosureLiveIdentity": {
+        "before": {
+          "name": "alice-laptop",
+          "login": null,
+          "avatar": null
+        },
+        "after": {
+          "name": "Alice Octocat",
+          "login": "@OctoAlice",
+          "avatar": "https://avatars.githubusercontent.com/u/1?s=40"
+        },
+        "listeners": {
+          "beforeExpand": 1,
+          "whileOpen": 2,
+          "afterClose": 1,
+          "afterReopen": 2,
+          "afterDispose": 0
+        }
       }
     }
   ]

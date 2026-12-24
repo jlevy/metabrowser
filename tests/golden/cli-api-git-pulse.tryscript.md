@@ -93,6 +93,7 @@ status: 200
   "latest_commit": null,
   "cadence": {
     "unit": "week",
+    "bucket_step": 1,
     "buckets": []
   },
   "by_weekday": [
@@ -170,6 +171,7 @@ status: 200
   },
   "cadence": {
     "unit": "week",
+    "bucket_step": 1,
     "buckets": [
       {
         "start": "2024-11-11T00:00:00Z",
@@ -367,6 +369,7 @@ status: 200
   },
   "cadence": {
     "unit": "day",
+    "bucket_step": 1,
     "buckets": [
       {
         "start": "2024-12-02T00:00:00Z",
@@ -681,6 +684,7 @@ status: 200
   },
   "cadence": {
     "unit": "week",
+    "bucket_step": 1,
     "buckets": [
       {
         "start": "2024-11-11T00:00:00Z",

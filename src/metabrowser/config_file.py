@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, cast
@@ -48,6 +49,26 @@ CONFIG_METADATA: Final = {
 # accumulates, and no released Metabrowser has written a larger one. `metab --present`
 # reads its one setting, `open_in`, within the same bound (`metabrowser.open_in`).
 CONFIG_MAX_BYTES: Final = 16 * 1024
+
+CONTRIBUTOR_ALIASES_SETTING: Final = "contributor_aliases"
+# Bound total configured alias mappings across ``global`` and all ``repos`` entries;
+# comfortably fits inside ``CONFIG_MAX_BYTES`` (16 KiB) while bounding validation and
+# per-request hashing cost.
+CONTRIBUTOR_ALIASES_MAX_ENTRIES: Final = 256
+# Portable patterns shared verbatim with ``cache/records.py`` and the compiled
+# ``application-config-v1.schema.yaml`` contract so both config readers agree on every
+# valid and invalid input.
+CONTRIBUTOR_ALIAS_EMAIL_PATTERN: Final = r'^ *[^\x00-\x20\x7f@<>"]+@[^\x00-\x20\x7f@<>"]+ *$'
+CONTRIBUTOR_ALIAS_LOGIN_PATTERN: Final = (
+    r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,93}\[bot\]|[A-Za-z0-9_-]{0,98})?$"
+)
+CONTRIBUTOR_ALIAS_REPO_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+
+_CONTRIBUTOR_ALIAS_EMAIL_RE: Final = re.compile(CONTRIBUTOR_ALIAS_EMAIL_PATTERN)
+_CONTRIBUTOR_ALIAS_LOGIN_RE: Final = re.compile(CONTRIBUTOR_ALIAS_LOGIN_PATTERN)
+_CONTRIBUTOR_ALIAS_REPO_RE: Final = re.compile(CONTRIBUTOR_ALIAS_REPO_PATTERN)
+_CONTRIBUTOR_ALIASES_KEYS: Final = frozenset({"global", "repos"})
+_SHA256_HEX_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
 # Bounds shared with softschema's portable YAML subset (softschema._portable). Any
@@ -383,7 +404,13 @@ def configuration_values(document: object) -> dict[str, Any]:
 
 
 def configured_value(
-    setting: str, fix: str, otherwise: str, directory: Path | None, *, portable: bool = False
+    setting: str,
+    fix: str,
+    otherwise: str,
+    directory: Path | None,
+    *,
+    portable: bool = False,
+    redact_parse_error: bool = False,
 ) -> tuple[Path, object]:
     """``config.yml``'s path and the value of *setting* in its ``config`` mapping.
 
@@ -503,8 +530,15 @@ def configured_value(
             from softschema.validate import parse_yaml_text
 
             document = parse_yaml_text(text)
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        if redact_parse_error:
+            raise ConfigSettingError(
+                f"{display_segment(os.fsencode(path))} is not portable YAML; {fix}"
+            ) from exc
+        raise ConfigSettingError(f"{display_segment(os.fsencode(path))}: {exc}; {fix}") from exc
+    try:
         typed_values = configuration_values(document)
-    except (ValueError, RecursionError) as exc:
+    except ValueError as exc:
         raise ConfigSettingError(f"{display_segment(os.fsencode(path))}: {exc}; {fix}") from exc
     if typed_values.get("format") != CONFIG_FORMAT:
         raise ConfigSettingError(
@@ -514,14 +548,261 @@ def configured_value(
     return path, typed_values.get(setting)
 
 
+@dataclass(frozen=True, slots=True)
+class HashedContributorAliases:
+    """Validated ``contributor_aliases`` stored exclusively as SHA-256 email hashes.
+
+    Raw personal emails are normalized via ``.strip().lower()`` and hashed immediately on
+    parse, so this object never retains plaintext email addresses in memory, reprs, logs,
+    caches, or HTTP wire payloads.
+    """
+
+    global_by_hash: Mapping[str, str]
+    repos_by_hash: Mapping[str, Mapping[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedContributorAliases:
+    """Effective hashed aliases for one repository (``repo > global``) plus ETag digest."""
+
+    by_email_hash: Mapping[str, str]
+    by_git_id: Mapping[str, str]
+    digest: str
+    repo_email_hashes: frozenset[str] = frozenset()
+
+
+EMPTY_CONTRIBUTOR_ALIASES: Final = ResolvedContributorAliases(
+    by_email_hash={},
+    by_git_id={},
+    digest="",
+)
+
+
+def hash_contributor_email(email: object) -> str:
+    """Return the SHA-256 hex digest of ``email.strip().lower()``, or ``""`` when empty."""
+    if not isinstance(email, str):
+        return ""
+    cleaned = email.strip().lower()
+    if not cleaned:
+        return ""
+    import hashlib
+
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+
+
+def git_id_for_email_hash(email_digest: str) -> str | None:
+    """Derive ``git:<12-hex>`` from a 64-hex SHA-256 email digest."""
+    if not _SHA256_HEX_RE.fullmatch(email_digest):
+        return None
+    return f"git:{email_digest[:12]}"
+
+
+def _validate_alias_mapping(raw: object, *, label: str) -> tuple[dict[str, str], int]:
+    """Validate one ``{email: github_login}`` mapping and hash every email immediately.
+
+    Error messages intentionally never echo raw email addresses.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} must be a mapping of email addresses to GitHub logins")
+    hashed: dict[str, str] = {}
+    for raw_email, raw_login in cast(dict[object, object], raw).items():
+        if (
+            type(raw_email) is not str
+            or not 3 <= len(raw_email) <= 254
+            or _CONTRIBUTOR_ALIAS_EMAIL_RE.fullmatch(raw_email) is None
+        ):
+            raise ValueError(f"{label} contains an invalid email address key")
+        if (
+            type(raw_login) is not str
+            or not 1 <= len(raw_login) <= 100
+            or _CONTRIBUTOR_ALIAS_LOGIN_RE.fullmatch(raw_login) is None
+        ):
+            raise ValueError(f"{label} contains an invalid GitHub login value")
+        email_hash = hash_contributor_email(raw_email)
+        if not email_hash:
+            raise ValueError(f"{label} contains an invalid email address key")
+        if email_hash in hashed:
+            raise ValueError(f"{label} contains duplicate case-insensitive email entries")
+        hashed[email_hash] = raw_login
+    return hashed, len(hashed)
+
+
+def parse_contributor_aliases(raw: object) -> HashedContributorAliases:
+    """Validate a raw ``contributor_aliases`` mapping and hash all emails immediately.
+
+    Accepts ``None`` (empty aliases) or a mapping with optional ``global`` and ``repos``
+    keys. Enforces strict format validation, case-insensitive uniqueness, and
+    :data:`CONTRIBUTOR_ALIASES_MAX_ENTRIES` without retaining or echoing raw email text.
+    """
+    from types import MappingProxyType
+
+    if raw is None:
+        return HashedContributorAliases(
+            global_by_hash=MappingProxyType({}),
+            repos_by_hash=MappingProxyType({}),
+        )
+    if not isinstance(raw, dict):
+        raise ValueError("contributor_aliases must be a mapping")
+    typed_raw = cast(dict[object, object], raw)
+    for key in typed_raw:
+        if type(key) is not str or key not in _CONTRIBUTOR_ALIASES_KEYS:
+            raise ValueError('contributor_aliases accepts only "global" and "repos"')
+
+    total_entries = 0
+    raw_global = typed_raw.get("global")
+    if raw_global is None:
+        global_hashed: dict[str, str] = {}
+    else:
+        global_hashed, count = _validate_alias_mapping(
+            raw_global, label="contributor_aliases.global"
+        )
+        total_entries += count
+        if total_entries > CONTRIBUTOR_ALIASES_MAX_ENTRIES:
+            raise ValueError(
+                f"contributor_aliases may define at most {CONTRIBUTOR_ALIASES_MAX_ENTRIES} entries"
+            )
+
+    raw_repos = typed_raw.get("repos")
+    repos_hashed: dict[str, Mapping[str, str]] = {}
+    if raw_repos is not None:
+        if not isinstance(raw_repos, dict):
+            raise ValueError("contributor_aliases.repos must be a mapping of owner/repo keys")
+        for raw_repo, raw_entries in cast(dict[object, object], raw_repos).items():
+            if (
+                type(raw_repo) is not str
+                or not 3 <= len(raw_repo) <= 140
+                or _CONTRIBUTOR_ALIAS_REPO_RE.fullmatch(raw_repo) is None
+            ):
+                raise ValueError('contributor_aliases.repos keys must use "owner/repo" syntax')
+            _owner, _sep, repo_name = raw_repo.partition("/")
+            if repo_name in (".", ".."):
+                raise ValueError('contributor_aliases.repos keys must use "owner/repo" syntax')
+            normalized_repo = raw_repo.lower()
+            if normalized_repo in repos_hashed:
+                raise ValueError(
+                    "contributor_aliases.repos contains duplicate case-insensitive repository keys"
+                )
+            repo_map, count = _validate_alias_mapping(
+                raw_entries, label="contributor_aliases.repos.<repo>"
+            )
+            total_entries += count
+            if total_entries > CONTRIBUTOR_ALIASES_MAX_ENTRIES:
+                raise ValueError(
+                    f"contributor_aliases may define at most {CONTRIBUTOR_ALIASES_MAX_ENTRIES} entries"
+                )
+            repos_hashed[normalized_repo] = MappingProxyType(dict(sorted(repo_map.items())))
+
+    return HashedContributorAliases(
+        global_by_hash=MappingProxyType(dict(sorted(global_hashed.items()))),
+        repos_by_hash=MappingProxyType(dict(sorted(repos_hashed.items()))),
+    )
+
+
+def resolve_contributor_aliases(
+    aliases: HashedContributorAliases | None,
+    *,
+    repo: str | None = None,
+) -> ResolvedContributorAliases:
+    """Resolve effective ``{email_hash -> login}`` and ``{git_id -> login}`` with ``repo > global`` precedence.
+
+    Returns :data:`EMPTY_CONTRIBUTOR_ALIASES` (with empty ``digest``) when no aliases apply
+    so callers without configured aliases keep identical revisions and ETags.
+    """
+    if aliases is None:
+        return EMPTY_CONTRIBUTOR_ALIASES
+    merged_hash: dict[str, str] = dict(aliases.global_by_hash)
+    merged_git_id: dict[str, str] = {}
+    for email_hash, login in sorted(aliases.global_by_hash.items()):
+        git_id = git_id_for_email_hash(email_hash)
+        if git_id is not None:
+            merged_git_id[git_id] = login
+
+    repo_overrides: Mapping[str, str] | None = None
+    if isinstance(repo, str):
+        normalized_repo = repo.strip().lower()
+        if normalized_repo:
+            repo_overrides = aliases.repos_by_hash.get(normalized_repo)
+    if repo_overrides:
+        for email_hash, login in sorted(repo_overrides.items()):
+            merged_hash[email_hash] = login
+            git_id = git_id_for_email_hash(email_hash)
+            if git_id is not None:
+                merged_git_id[git_id] = login
+
+    if not merged_hash:
+        return EMPTY_CONTRIBUTOR_ALIASES
+
+    import hashlib
+    import json
+    from types import MappingProxyType
+
+    sorted_hash = dict(sorted(merged_hash.items()))
+    sorted_git_id = dict(sorted(merged_git_id.items()))
+    canonical = json.dumps(
+        [[h, login] for h, login in sorted_hash.items()],
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    repo_hashes = frozenset(repo_overrides.keys()) if repo_overrides else frozenset()
+    return ResolvedContributorAliases(
+        by_email_hash=MappingProxyType(sorted_hash),
+        by_git_id=MappingProxyType(sorted_git_id),
+        digest=digest,
+        repo_email_hashes=repo_hashes,
+    )
+
+
+def configured_contributor_aliases(
+    repo: str | None = None,
+    *,
+    directory: Path | None = None,
+) -> ResolvedContributorAliases:
+    """Read, validate, and hash ``contributor_aliases`` from ``config.yml`` for *repo*.
+
+    Uses the bounded portable YAML reader without importing SoftSchema or the cache
+    package, never creates or modifies files, and never retains raw email addresses.
+    """
+    path, raw = configured_value(
+        CONTRIBUTOR_ALIASES_SETTING,
+        f"fix {CONTRIBUTOR_ALIASES_SETTING} there",
+        "Check your configuration directory.",
+        directory,
+        portable=True,
+        redact_parse_error=True,
+    )
+    if raw is None:
+        return EMPTY_CONTRIBUTOR_ALIASES
+    try:
+        hashed = parse_contributor_aliases(raw)
+    except ValueError as exc:
+        raise ConfigSettingError(
+            f"{display_segment(os.fsencode(path))}: {exc}; fix {CONTRIBUTOR_ALIASES_SETTING} there"
+        ) from exc
+    return resolve_contributor_aliases(hashed, repo=repo)
+
+
 __all__ = [
     "CONFIG_CONTRACT_ID",
     "CONFIG_FORMAT",
     "CONFIG_METADATA",
+    "CONTRIBUTOR_ALIASES_MAX_ENTRIES",
+    "CONTRIBUTOR_ALIASES_SETTING",
+    "CONTRIBUTOR_ALIAS_EMAIL_PATTERN",
+    "CONTRIBUTOR_ALIAS_LOGIN_PATTERN",
+    "CONTRIBUTOR_ALIAS_REPO_PATTERN",
+    "EMPTY_CONTRIBUTOR_ALIASES",
+    "HashedContributorAliases",
+    "ResolvedContributorAliases",
     "configuration_values",
     "CONFIG_MAX_BYTES",
     "CONFIG_RECORD",
     "ConfigSettingError",
     "ConfigStorageError",
+    "configured_contributor_aliases",
     "configured_value",
+    "git_id_for_email_hash",
+    "hash_contributor_email",
+    "parse_contributor_aliases",
+    "resolve_contributor_aliases",
 ]

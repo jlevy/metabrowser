@@ -45,6 +45,7 @@ cache while preserving exact graph continuity.
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal, NotRequired, TypedDict
@@ -89,6 +90,7 @@ if TYPE_CHECKING:
 # the full id, because every commit it renders came from
 # :class:`GitLogPage`.
 _FULL_REVISION_RE = re.compile(r"\A(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_LOCAL_CONTRIBUTOR_ID_RE = re.compile(r"\Agit:[0-9a-f]{12}\Z")
 
 
 # The object format a store was made with. ``cat-file`` and ``diff`` answer under either;
@@ -116,6 +118,29 @@ def is_full_revision(value: str) -> bool:
     :func:`metabrowser.git.process.run_git`.
     """
     return bool(_FULL_REVISION_RE.match(value))
+
+
+def is_local_contributor_id(value: str) -> bool:
+    """Return True iff *value* is a canonical local-Git contributor ID ``git:<12-hex>``."""
+    return bool(_LOCAL_CONTRIBUTOR_ID_RE.match(value))
+
+
+def contributor_key(author_name: str, author_email: str) -> str:
+    """Normalized local-Git identity key: lowercased email, falling back to lowercased name."""
+    email = author_email.strip().lower()
+    if email:
+        return email
+    name = author_name.strip().lower()
+    if name:
+        return name
+    return "unknown"
+
+
+def contributor_id_for(author_name: str, author_email: str) -> str:
+    """Deterministic opaque local-Git contributor ID ``git:<12-hex>``."""
+    key = contributor_key(author_name, author_email)
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return f"git:{digest}"
 
 
 class GitRef(TypedDict):
@@ -147,6 +172,10 @@ class GitAuthor(TypedDict):
 
     name: NotRequired[str]
     email: NotRequired[str]
+    # Opaque deterministic ``git:<12-hex>`` digest of normalized author email (or name when
+    # email is empty), matching :func:`contributor_id_for` so provider views can join
+    # canonical identities without hashing raw emails in the browser.
+    contributor_id: NotRequired[str]
 
 
 class GitCommit(TypedDict):
@@ -451,6 +480,13 @@ def validate_git_commit(commit: Mapping[str, Any], *, _where: str = "") -> None:
     author = commit["author"]
     assert isinstance(author, dict), f"commit.author not dict at {where!r}"
     assert isinstance(author.get("name", ""), str), f"commit.author.name not str at {where!r}"
+    if "contributor_id" in author:
+        assert isinstance(author["contributor_id"], str) and is_local_contributor_id(
+            author["contributor_id"]
+        ), (
+            f"commit.author.contributor_id not a local contributor id at {where!r}: "
+            f"{author['contributor_id']!r}"
+        )
 
     for key in ("authored_at", "committed_at"):
         assert isinstance(commit[key], (int, float)), (
@@ -750,8 +786,11 @@ __all__ = [
     "PulseTimeframe",
     "PulseTotals",
     "PulseWindow",
+    "contributor_id_for",
+    "contributor_key",
     "encode_git_path_wire",
     "is_full_revision",
+    "is_local_contributor_id",
     "validate_git_change_size",
     "validate_git_commit",
     "validate_git_commit_detail",

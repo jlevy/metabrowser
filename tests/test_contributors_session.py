@@ -270,3 +270,20 @@ def test_contributors_timeline_30d_non_duplicate_ticks_and_aligned_sparkline_gui
     assert dom["caption"] == "Commits per day · Last 30d"
     assert dom["aggGuideCount"] >= 7
     assert dom["guidesMatchRowSparkline"] is True
+
+
+def test_contributor_aliases_override_precedence_and_deduped_summary(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps["contributor_aliases override precedence and deduplicated summary tallies"]
+    assert step["mergedIds"] == ["gh:OctoAlice", "gh:dependabot[bot]"]
+    assert step["aliceMergedCommits"] == 10
+    assert step["aliceMergedGitIds"] == [
+        "git:aaaaaaaaaaaa",
+        "git:bbbbbbbbbbbb",
+        "git:cccccccccccc",
+    ]
+    assert step["dedupedSummary"] == {
+        "contributorsTotal": 2,
+        "contributorsActive30d": 2,
+    }

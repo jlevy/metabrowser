@@ -6,6 +6,17 @@
 // subfolders return `null` from `resolve()` and issue zero requests.
 
 import {
+  createStaticRefChip,
+  deduplicateContributorTotals,
+  exactTimestampTip,
+  headingTallyHtml,
+  normalizeActorWithLookup,
+  paintRecentActivityList,
+  paintTopContributorsList,
+  parseGitHubIdentityLookup,
+} from "./pulse-digest-rows.js";
+import { paintPulseKpiStrip } from "./pulse-kpi-strip.js";
+import {
   buildResponsiveAxisTicks,
   describeBucketUnit,
   describeBucketUnitPlural,
@@ -138,6 +149,8 @@ function refreshOutcomeSdk() {
  *   refPill: PulseRefPill | null,
  *   commitSha: string | null,
  *   actorName: string | null,
+ *   actorLogin: string | null,
+ *   avatarUrl: string | null,
  *   href: string | null,
  *   external: boolean,
  *   updatedAt: string | null,
@@ -196,6 +209,8 @@ function refreshOutcomeSdk() {
  *       updatedAt: string | null,
  *       updatedEpoch: number | null,
  *       actorName: string | null,
+ *       actorLogin: string | null,
+ *       avatarUrl: string | null,
  *     }> | null,
  *   }>,
  *   counts: readonly RepoCountItem[],
@@ -278,54 +293,6 @@ function encodeViewPath(path) {
     .join("/");
 }
 
-/** @param {string} value @returns {string} */
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-/**
- * Format an exact local-time tooltip string for an age label when `mb.formatTimestamp` is present.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {number | null | undefined} epochSeconds
- * @returns {string | undefined}
- */
-function exactTimestampTip(mb, epochSeconds) {
-  if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
-    return undefined;
-  }
-  if (typeof mb.formatTimestamp !== "function") {
-    return undefined;
-  }
-  const formatted = mb.formatTimestamp(epochSeconds);
-  return formatted || undefined;
-}
-
-/**
- * Format a Repository Pulse digest subheading with the shared `.heading-tally` sequence
- * (docs/design-system.md, "Heading Tallies").
- *
- * @param {string} label
- * @param {string | null} figure
- * @returns {string}
- */
-function pulseHeadingHtml(label, figure) {
-  const safeLabel = escapeHtml(label);
-  if (!figure) {
-    return `<span>${safeLabel}</span>`;
-  }
-  const safeFigure = escapeHtml(figure);
-  return (
-    `<span>${safeLabel}</span>` +
-    `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${safeFigure}</span></span>`
-  );
-}
-
 /** @param {string} raw @param {"local" | "remote" | "tag"} [defaultKind] @returns {PulseRefPill | null} */
 function buildPulseRefPill(raw, defaultKind = "local") {
   const trimmed = raw.trim();
@@ -347,28 +314,6 @@ function buildPulseRefPill(raw, defaultKind = "local") {
   const kind =
     defaultKind === "tag" ? "tag" : trimmed.startsWith("origin/") ? "remote" : defaultKind;
   return Object.freeze({ name: trimmed, label: trimmed, kind });
-}
-
-/**
- * Build a static `.git-ref` chip via `mb.refChip(..., { menu: false })` for clickable Overview
- * rows and links, falling back cleanly if a minimal test mock omits `mb.refChip`.
- *
- * @param {MetabrowserPublicSdk} mb
- * @param {Document} doc
- * @param {PulseRefPill} pill
- * @returns {HTMLElement}
- */
-function createStaticPulseRefChip(mb, doc, pill) {
-  if (typeof mb.refChip === "function") {
-    return mb.refChip(pill.name, { label: pill.label, kind: pill.kind, menu: false });
-  }
-  const span = doc.createElement("span");
-  span.className = `git-ref git-ref-${pill.kind}`;
-  const label = doc.createElement("span");
-  label.className = "git-ref-label";
-  label.textContent = pill.label;
-  span.append(label);
-  return span;
 }
 
 /** @param {number} value @returns {string} */
@@ -843,22 +788,15 @@ export function describeRepoPulse(
     typeof tf?.last_commit_at === "string" ? tf.last_commit_at : null,
   );
 
+  const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
+
   let latestCommit = null;
   if (pulse.latest_commit && typeof pulse.latest_commit === "object") {
     const lc = /** @type {Record<string, unknown>} */ (pulse.latest_commit);
     const id = typeof lc.id === "string" ? lc.id.trim() : "";
     const href = safeRelativeHref(lc.href) ?? (id ? `/commit/${encodeURIComponent(id)}` : "");
     if (id && href) {
-      const actorObj =
-        lc.actor && typeof lc.actor === "object"
-          ? /** @type {Record<string, unknown>} */ (lc.actor)
-          : null;
-      const actorName =
-        typeof actorObj?.name === "string" && actorObj.name.trim()
-          ? actorObj.name.trim()
-          : typeof actorObj?.login === "string" && actorObj.login.trim()
-            ? actorObj.login.trim()
-            : null;
+      const normalized = normalizeActorWithLookup(lc.actor, ghLookup, { commitOid: id });
       const updatedAt = typeof lc.updated_at === "string" ? lc.updated_at : null;
       const shortId = fmtCommit(id);
       latestCommit = Object.freeze({
@@ -868,7 +806,9 @@ export function describeRepoPulse(
         title: typeof lc.title === "string" && lc.title.trim() ? lc.title.trim() : shortId,
         updatedAt,
         updatedEpoch: parseUtcEpochSeconds(updatedAt),
-        actorName,
+        actorName: normalized.name,
+        actorLogin: normalized.login,
+        avatarUrl: normalized.avatarUrl,
       });
     }
   }
@@ -885,7 +825,7 @@ export function describeRepoPulse(
     latestCommit,
   });
 
-  // Repository counts band.
+  // Repository counts band (each dimension links straight to its peer tab/section).
   /** @type {RepoCountItem[]} */
   const counts = [];
   counts.push(
@@ -893,7 +833,7 @@ export function describeRepoPulse(
       kind: "branches",
       count: branchesCount,
       label: branchesCount === 1 ? "branch" : "branches",
-      href: null,
+      href: "/view/#activity-refs",
       external: false,
       action: "refs",
     }),
@@ -903,7 +843,7 @@ export function describeRepoPulse(
       kind: "tags",
       count: tagsCount,
       label: tagsCount === 1 ? "tag" : "tags",
-      href: null,
+      href: "/view/#activity-refs",
       external: false,
       action: "refs",
     }),
@@ -1041,72 +981,156 @@ export function describeRepoPulse(
       contributorsTotal - mergedTop.mergedDuplicates,
     );
   } else {
-    const slicedContributors = rawContributors.slice(0, OVERVIEW_TOP_CONTRIBUTORS);
-    let maxContribCommits = 0;
-    for (const raw of slicedContributors) {
-      if (raw && typeof raw === "object") {
-        const c = Math.max(
-          0,
-          Math.trunc(Number(/** @type {Record<string, unknown>} */ (raw).commits) || 0),
-        );
-        if (c > maxContribCommits) {
-          maxContribCommits = c;
-        }
-      }
-    }
-    for (const raw of slicedContributors) {
+    /**
+     * @type {Map<string, {
+     *   id: string,
+     *   name: string,
+     *   login: string | null,
+     *   avatarUrl: string | null,
+     *   isBot: boolean,
+     *   commits: number,
+     *   shareSum: number,
+     *   hasShare: boolean,
+     *   lastActiveAt: string | null,
+     *   lastActiveEpoch: number | null,
+     *   href: string,
+     * }>}
+     */
+    const grouped = new Map();
+    let validRawCount = 0;
+    for (let i = 0; i < rawContributors.length; i += 1) {
+      const raw = rawContributors[i];
       if (!raw || typeof raw !== "object") {
         continue;
       }
+      validRawCount += 1;
       const rec = /** @type {Record<string, unknown>} */ (raw);
-      const actor =
-        rec.actor && typeof rec.actor === "object"
-          ? /** @type {Record<string, unknown>} */ (rec.actor)
+      const rawId = typeof rec.id === "string" && rec.id ? rec.id : `contrib-${i}`;
+      const sampleOid =
+        typeof rec.sample_commit_oid === "string" && rec.sample_commit_oid.trim()
+          ? rec.sample_commit_oid.trim()
           : null;
-      const id =
-        typeof rec.id === "string" && rec.id ? rec.id : `contrib-${contributorRows.length}`;
+      const normalized = normalizeActorWithLookup(rec.actor, ghLookup, {
+        gitId: rawId,
+        commitOid: sampleOid,
+      });
+      const id = normalized.id ?? rawId;
+      const key = normalized.login ? `gh:${normalized.login.toLowerCase()}` : id.toLowerCase();
       const name =
-        typeof actor?.name === "string" && actor.name.trim()
-          ? actor.name.trim()
-          : typeof rec.title === "string" && rec.title.trim()
-            ? rec.title.trim()
-            : "Contributor";
-      const login =
-        typeof actor?.login === "string" && actor.login.trim() ? actor.login.trim() : null;
-      const avatarUrl =
-        typeof actor?.avatar_url === "string" && actor.avatar_url.startsWith("https://")
-          ? actor.avatar_url
-          : null;
+        normalized.name ??
+        (typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "Contributor");
+      const login = normalized.login;
+      const avatarUrl = normalized.avatarUrl;
+      const isBot = rec.is_bot === true || normalized.isBot;
       const commits = Math.max(0, Math.trunc(Number(rec.commits) || 0));
-      const share = typeof rec.share === "number" && Number.isFinite(rec.share) ? rec.share : 0;
-      const sharePct = Math.round(share * 100);
-      const barPct =
-        commits === 0 || maxContribCommits === 0
-          ? 0
-          : Math.max(6, Math.round((commits / maxContribCommits) * 100));
+      const hasShare = typeof rec.share === "number" && Number.isFinite(rec.share);
+      const share = hasShare ? /** @type {number} */ (rec.share) : 0;
       const lastActiveAt =
         typeof rec.last_commit_at === "string"
           ? rec.last_commit_at
           : typeof rec.updated_at === "string"
             ? rec.updated_at
             : null;
-      const href = safeRelativeHref(rec.href) ?? `/view/#contributor=${encodeURIComponent(id)}`;
-      contributorRows.push(
-        Object.freeze({
+      const lastActiveEpoch = parseUtcEpochSeconds(lastActiveAt);
+      const href = normalized.login
+        ? `/view/#contributor=${encodeURIComponent(id)}`
+        : (safeRelativeHref(rec.href) ?? `/view/#contributor=${encodeURIComponent(id)}`);
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.commits += commits;
+        existing.isBot = existing.isBot || isBot;
+        if (hasShare) {
+          existing.shareSum += share;
+          existing.hasShare = true;
+        }
+        if (!existing.avatarUrl && avatarUrl) {
+          existing.avatarUrl = avatarUrl;
+        }
+        if (!existing.login && login) {
+          existing.login = login;
+          existing.id = id;
+          existing.href = href;
+        }
+        if (
+          lastActiveEpoch !== null &&
+          (existing.lastActiveEpoch === null || lastActiveEpoch > existing.lastActiveEpoch)
+        ) {
+          existing.lastActiveAt = lastActiveAt;
+          existing.lastActiveEpoch = lastActiveEpoch;
+        }
+      } else {
+        grouped.set(key, {
           id,
           name,
           login,
           avatarUrl,
-          isBot: rec.is_bot === true || actor?.is_bot === true,
+          isBot,
           commits,
+          shareSum: share,
+          hasShare,
+          lastActiveAt,
+          lastActiveEpoch,
+          href,
+        });
+      }
+    }
+    const mergedAll = [...grouped.values()];
+    mergedAll.sort((a, b) => {
+      if (b.commits !== a.commits) {
+        return b.commits - a.commits;
+      }
+      const ea = a.lastActiveEpoch ?? -1;
+      const eb = b.lastActiveEpoch ?? -1;
+      if (eb !== ea) {
+        return eb - ea;
+      }
+      return a.id.localeCompare(b.id);
+    });
+    const topMerged = mergedAll.slice(0, OVERVIEW_TOP_CONTRIBUTORS);
+    const totalScopeCommits = commitsDefault > 0 ? commitsDefault : commitsAll;
+    let maxContribCommits = 0;
+    for (const row of topMerged) {
+      if (row.commits > maxContribCommits) {
+        maxContribCommits = row.commits;
+      }
+    }
+    for (const row of topMerged) {
+      const shareRatio = row.hasShare
+        ? row.shareSum
+        : totalScopeCommits > 0
+          ? row.commits / totalScopeCommits
+          : 0;
+      const sharePct = Math.min(100, Math.round(shareRatio * 100));
+      const barPct =
+        row.commits === 0 || maxContribCommits === 0
+          ? 0
+          : Math.max(6, Math.round((row.commits / maxContribCommits) * 100));
+      contributorRows.push(
+        Object.freeze({
+          id: row.id,
+          name: row.name,
+          login: row.login,
+          avatarUrl: row.avatarUrl,
+          isBot: row.isBot,
+          commits: row.commits,
           sharePct,
           barPct,
-          lastActiveAt,
-          lastActiveEpoch: parseUtcEpochSeconds(lastActiveAt),
-          href,
+          lastActiveAt: row.lastActiveAt,
+          lastActiveEpoch: row.lastActiveEpoch,
+          href: row.href,
         }),
       );
     }
+    const mergedDuplicates = Math.max(0, validRawCount - mergedAll.length);
+    const dedupedTotals = deduplicateContributorTotals(
+      { active: contributorsTotal, total: contributorsTotal },
+      rawContributors,
+      options.githubContributorsSnapshot,
+    );
+    adjustedContributorsTotal = Math.max(
+      contributorRows.length,
+      Math.min(dedupedTotals.total, Math.max(0, contributorsTotal - mergedDuplicates)),
+    );
   }
 
   // Recent Activity digest (up to OVERVIEW_RECENT_ITEMS): prefer the shared `/api/updates`
@@ -1216,25 +1240,18 @@ export function describeRepoPulse(
     } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
       refPill = buildPulseRefPill(subjectObj.id, "local");
     }
-    /** @type {string | null} */
-    let commitSha = null;
-    if (subjectType === "commit" && typeof subjectObj?.id === "string" && subjectObj.id.trim()) {
-      commitSha = fmtCommit(subjectObj.id.trim());
-    } else if (typeof detailObj?.sha === "string" && detailObj.sha.trim()) {
-      commitSha = fmtCommit(detailObj.sha.trim());
-    }
+    const fullCommitOid =
+      subjectType === "commit" && typeof subjectObj?.id === "string" && subjectObj.id.trim()
+        ? subjectObj.id.trim()
+        : typeof detailObj?.sha === "string" && detailObj.sha.trim()
+          ? detailObj.sha.trim()
+          : null;
+    const commitSha = fullCommitOid ? fmtCommit(fullCommitOid) : null;
     const relHref = safeRelativeHref(rec.href);
     const extHref = relHref ? null : safeHttpUrl(rec.href);
-    const actor =
-      rec.actor && typeof rec.actor === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.actor)
-        : null;
-    const actorName =
-      typeof actor?.login === "string" && actor.login.trim()
-        ? actor.login.trim()
-        : typeof actor?.name === "string" && actor.name.trim()
-          ? actor.name.trim()
-          : null;
+    const normalizedActor = normalizeActorWithLookup(rec.actor, ghLookup, {
+      commitOid: fullCommitOid,
+    });
     const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
     updatesMapped.push(
       Object.freeze({
@@ -1245,7 +1262,9 @@ export function describeRepoPulse(
         subtitle: null,
         refPill,
         commitSha,
-        actorName,
+        actorName: normalizedActor.name,
+        actorLogin: normalizedActor.login,
+        avatarUrl: normalizedActor.avatarUrl,
         href: relHref ?? extHref,
         external: Boolean(extHref && !relHref),
         updatedAt,
@@ -1273,6 +1292,8 @@ export function describeRepoPulse(
         refPill: defaultBranch ? buildPulseRefPill(defaultBranch, "local") : null,
         commitSha: latestCommit.shortId,
         actorName: latestCommit.actorName,
+        actorLogin: latestCommit.actorLogin,
+        avatarUrl: latestCommit.avatarUrl,
         href: latestCommit.href,
         external: false,
         updatedAt: latestCommit.updatedAt,
@@ -1299,16 +1320,7 @@ export function describeRepoPulse(
       continue;
     }
     seenActivityKeys.add(key);
-    const actor =
-      rec.actor && typeof rec.actor === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.actor)
-        : null;
-    const actorName =
-      typeof actor?.login === "string" && actor.login
-        ? actor.login
-        : typeof actor?.name === "string" && actor.name
-          ? actor.name
-          : null;
+    const normalizedPullActor = normalizeActorWithLookup(rec.actor, ghLookup);
     const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
     activityCandidates.push(
       Object.freeze({
@@ -1319,7 +1331,9 @@ export function describeRepoPulse(
         subtitle: `#${id}`,
         refPill: null,
         commitSha: null,
-        actorName,
+        actorName: normalizedPullActor.name,
+        actorLogin: normalizedPullActor.login,
+        avatarUrl: normalizedPullActor.avatarUrl,
         href,
         external: false,
         updatedAt,
@@ -1345,6 +1359,8 @@ export function describeRepoPulse(
           refPill: buildPulseRefPill(latestRelease.tagName, "tag"),
           commitSha: null,
           actorName: null,
+          actorLogin: null,
+          avatarUrl: null,
           href: "/view/#activity-releases",
           external: false,
           updatedAt: latestRelease.publishedAt,
@@ -1385,6 +1401,8 @@ export function describeRepoPulse(
         refPill: buildPulseRefPill(name, "local"),
         commitSha: fmtCommit(oid),
         actorName: null,
+        actorLogin: null,
+        avatarUrl: null,
         href: `/commit/${encodeURIComponent(oid)}`,
         external: false,
         updatedAt,
@@ -1443,16 +1461,6 @@ function openMainSurface(mb, tabId, fallbackHref) {
   const btn = document.querySelector(`.nav-tab-bar .tab-btn[data-tab="${tabId}"]`);
   if (btn instanceof HTMLElement) {
     btn.click();
-  }
-}
-
-/**
- * Open the shell's branch/tag ref chooser if mounted.
- */
-function openRefChooser() {
-  const trigger = document.querySelector("#source-ref-selector button");
-  if (trigger instanceof HTMLElement) {
-    trigger.click();
   }
 }
 
@@ -1629,21 +1637,14 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   }
 
   /**
-   * Preserved contributor row DOM cache keyed by contributor `id` so async repaints never
-   * recreate unchanged avatar `<img>` elements ("A Repaint Keeps Its Images").
+   * Preserved contributor and recent-activity row DOM caches so async repaints never recreate
+   * unchanged avatar `<img>` elements ("A Repaint Keeps Its Images").
    *
-   * @type {Map<string, {
-   *   itemEl: HTMLLIElement,
-   *   row: HTMLAnchorElement,
-   *   avatarUrl: string | null,
-   *   actorWrap: HTMLSpanElement,
-   *   loginEl: HTMLSpanElement,
-   *   countEl: HTMLSpanElement,
-   *   barFill: HTMLSpanElement,
-   *   ageEl: HTMLSpanElement,
-   * }>}
+   * @type {Map<string, import("./pulse-digest-rows.js").TopContributorDomEntry>}
    */
   const contributorCache = new Map();
+  /** @type {Map<string, import("./pulse-digest-rows.js").RecentActivityDomEntry>} */
+  const recentCache = new Map();
 
   let disposed = false;
   let lastNoticeSig = "";
@@ -1804,7 +1805,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       link.className = "repo-pulse-rail-link repo-pulse-rail-release-link";
       link.setAttribute("href", "/view/#activity-releases");
       link.append(
-        createStaticPulseRefChip(mb, doc, {
+        createStaticRefChip(mb, doc, {
           name: about.latestRelease.tagName,
           label: about.latestRelease.tagName,
           kind: "tag",
@@ -1884,6 +1885,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       errorRetryable: desc.errorRetryable,
       history: desc.history,
       counts: desc.counts,
+      contributorsTotal: desc.topContributors.total,
       cadence: desc.cadence,
     });
     if (sig === lastHistorySig) {
@@ -1929,132 +1931,181 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     /** @type {Node[]} */
     const blocks = [];
 
-    // Summary line: N commits on <branch> (M across all branches) · timeframe · shallow badge
-    const summaryRow = doc.createElement("div");
-    summaryRow.className = "repo-pulse-summary-row";
-
-    const commitsAction = doc.createElement("button");
-    commitsAction.type = "button";
-    commitsAction.className = "btn repo-pulse-commits-btn";
+    // Shared compact KPI tally strip (`pulse-kpi-strip.js`): exact same calm hairline cards
+    // as Activity Band 1, with distinct tallies navigating straight to their peer tab/section.
+    const countsByKind = new Map(desc.counts.map((item) => [item.kind, item]));
     const defaultCount = desc.history.commitsDefault ?? 0;
     const commitWord = defaultCount === 1 ? "commit" : "commits";
-    /** @type {MetabrowserCountParts} */
-    const commitParts = [
-      { number: mb.formatInteger(defaultCount) },
-      ` ${commitWord}`,
-      ...(desc.history.defaultBranch ? [` on ${desc.history.defaultBranch}`] : []),
+    /** @type {import("./pulse-kpi-strip.js").PulseKpiItem[]} */
+    const kpiItems = [];
+
+    // 1. Commits KPI -> Commits (`H`)
+    const commitsTipParts = [
+      `${mb.formatInteger(defaultCount)} ${commitWord}`,
+      ...(desc.history.defaultBranch ? [`on ${desc.history.defaultBranch}`] : []),
     ];
-    commitsAction.append(...mb.countPartsNodes(commitParts));
-    commitsAction.addEventListener("click", () => {
-      openMainSurface(mb, "git", desc.history.latestCommit?.href ?? null);
-    });
-    summaryRow.append(commitsAction);
-
     if (desc.history.showAllCommits && desc.history.commitsAll !== null) {
-      const allSpan = doc.createElement("span");
-      allSpan.className = "repo-pulse-meta-item";
-      allSpan.append(
-        ...mb.countPartsNodes([
-          { number: mb.formatInteger(desc.history.commitsAll) },
-          " across all branches",
-        ]),
-      );
-      summaryRow.append(allSpan);
+      commitsTipParts.push(`(${mb.formatInteger(desc.history.commitsAll)} across all branches)`);
     }
+    kpiItems.push({
+      key: "commits",
+      label: "Commits",
+      className: "repo-pulse-commits-btn",
+      primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(defaultCount) }]),
+      secondaryNodes:
+        desc.history.showAllCommits && desc.history.commitsAll !== null
+          ? mb.countPartsNodes([
+              { number: mb.formatInteger(desc.history.commitsAll) },
+              " all branches",
+            ])
+          : desc.history.defaultBranch
+            ? [doc.createTextNode(desc.history.defaultBranch)]
+            : [],
+      href: desc.history.latestCommit?.href ?? null,
+      onClick: () => openMainSurface(mb, "git", desc.history.latestCommit?.href ?? null),
+      tip: commitsTipParts.join(" "),
+    });
 
-    if (desc.history.timeframe) {
-      const tfSpan = doc.createElement("span");
-      tfSpan.className = "repo-pulse-meta-item repo-pulse-timeframe";
-      const tfParts = desc.history.timeframe.duration
-        ? [
-            desc.history.timeframe.label,
-            " ",
-            { separator: "·", spoken: ", " },
-            " ",
-            desc.history.timeframe.duration,
-          ]
-        : [desc.history.timeframe.label];
-      tfSpan.append(...mb.countPartsNodes(tfParts));
-      summaryRow.append(tfSpan);
-    }
-
-    if (desc.history.shallow) {
-      const badge = doc.createElement("span");
-      badge.className = "file-header-badge repo-pulse-shallow-badge";
-      badge.textContent = desc.history.shallowSince
-        ? `Shallow since ${desc.history.shallowSince}`
-        : "Shallow clone";
-      summaryRow.append(badge);
-    }
-
-    if (desc.history.truncated) {
-      const badge = doc.createElement("span");
-      badge.className = "file-header-badge repo-pulse-shallow-badge";
-      badge.textContent = "History window capped";
-      summaryRow.append(badge);
-    }
-    blocks.push(summaryRow);
-
-    // Counts row: branches · tags · releases · open PRs · open issues
-    if (desc.counts.length > 0) {
-      const countsRow = doc.createElement("div");
-      countsRow.className = "repo-pulse-counts-row";
-      desc.counts.forEach((item, index) => {
-        if (index > 0) {
-          countsRow.append(...mb.countPartsNodes([{ separator: "·", spoken: ", " }]));
+    // 2. Contributors KPI -> Contributors (`C`)
+    kpiItems.push({
+      key: "contributors",
+      label: "Contributors",
+      className: "repo-pulse-count-contributors",
+      primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(desc.topContributors.total) }]),
+      href: "/view/#contributors",
+      onClick: () => {
+        if (typeof mb.navigation?.open === "function") {
+          void mb.navigation.open({ path: "" }, { viewId: "contributors" });
         }
-        const parts = [{ number: mb.formatInteger(item.count) }, ` ${item.label}`];
-        if (item.href) {
-          const link = doc.createElement("a");
-          link.className = `repo-pulse-count-link repo-pulse-count-${item.kind}`;
-          link.setAttribute("href", item.href);
-          if (item.external) {
-            link.setAttribute("target", "_blank");
-            link.setAttribute("rel", "noopener noreferrer");
-          } else {
-            link.addEventListener("click", (event) => {
-              const mouse = /** @type {MouseEvent} */ (event);
-              if (
-                mouse.defaultPrevented ||
-                mouse.button !== 0 ||
-                mouse.metaKey ||
-                mouse.ctrlKey ||
-                mouse.shiftKey ||
-                mouse.altKey
-              ) {
-                return;
-              }
-              if (item.action === "pulls") {
-                mouse.preventDefault();
-                openMainSurface(mb, "pulls", item.href);
-              } else if (item.action === "releases") {
-                if (typeof mb.navigation?.open === "function") {
-                  mouse.preventDefault();
-                  void mb.navigation.open(
-                    { path: "", fragment: "activity-releases" },
-                    { viewId: "activity" },
-                  );
-                }
-              }
-            });
-          }
-          link.append(...mb.countPartsNodes(parts));
-          countsRow.append(link);
-        } else if (item.action === "refs") {
-          const btn = doc.createElement("button");
-          btn.type = "button";
-          btn.className = `chip repo-pulse-count-chip repo-pulse-count-${item.kind}`;
-          btn.append(...mb.countPartsNodes(parts));
-          btn.addEventListener("click", openRefChooser);
-          countsRow.append(btn);
-        } else {
-          const span = doc.createElement("span");
-          span.className = `repo-pulse-count-text repo-pulse-count-${item.kind}`;
-          span.append(...mb.countPartsNodes(parts));
-          countsRow.append(span);
-        }
+      },
+    });
+
+    // 3. Pulls KPI (GitHub) -> Pulls (`P`)
+    const pullsCount = countsByKind.get("pulls");
+    if (pullsCount) {
+      kpiItems.push({
+        key: "pulls",
+        label: "Pulls",
+        className: "repo-pulse-count-pulls",
+        primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(pullsCount.count) }, " open"]),
+        href: pullsCount.href,
+        onClick: () => openMainSurface(mb, "pulls", pullsCount.href),
       });
-      blocks.push(countsRow);
+    }
+
+    // 4. Issues KPI (GitHub) -> external GitHub Issues
+    const issuesCount = countsByKind.get("issues");
+    if (issuesCount) {
+      kpiItems.push({
+        key: "issues",
+        label: "Issues",
+        className: "repo-pulse-count-issues",
+        primaryNodes: mb.countPartsNodes([
+          { number: mb.formatInteger(issuesCount.count) },
+          " open",
+        ]),
+        href: issuesCount.href,
+        external: issuesCount.external,
+      });
+    }
+
+    // 5. Branches (& Tags) KPI -> Activity (`Y`) `#activity-refs` (never bundled with Releases)
+    const branchesItem = countsByKind.get("branches");
+    const tagsItem = countsByKind.get("tags");
+    if (branchesItem || tagsItem) {
+      const bCount = branchesItem?.count ?? 0;
+      const tCount = tagsItem?.count ?? 0;
+      const branchTip =
+        tCount > 0
+          ? `${mb.formatInteger(bCount)} ${bCount === 1 ? "branch" : "branches"} · ${mb.formatInteger(tCount)} ${tCount === 1 ? "tag" : "tags"}`
+          : `${mb.formatInteger(bCount)} ${bCount === 1 ? "branch" : "branches"}`;
+      kpiItems.push({
+        key: "branches",
+        label: "Branches",
+        className: "repo-pulse-count-branches",
+        primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(bCount) }]),
+        secondaryNodes:
+          tCount > 0
+            ? mb.countPartsNodes([
+                { number: mb.formatInteger(tCount) },
+                tCount === 1 ? " tag" : " tags",
+              ])
+            : [],
+        href: "/view/#activity-refs",
+        onClick: () => {
+          if (typeof mb.navigation?.open === "function") {
+            void mb.navigation.open(
+              { path: "", fragment: "activity-refs" },
+              { viewId: "activity" },
+            );
+          }
+        },
+        tip: branchTip,
+      });
+    }
+
+    // 6. Releases KPI (GitHub) -> Activity (`Y`) `#activity-releases`
+    const releasesCount = countsByKind.get("releases");
+    if (releasesCount) {
+      kpiItems.push({
+        key: "releases",
+        label: "Releases",
+        className: "repo-pulse-count-releases",
+        primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(releasesCount.count) }]),
+        href: "/view/#activity-releases",
+        onClick: () => {
+          if (typeof mb.navigation?.open === "function") {
+            void mb.navigation.open(
+              { path: "", fragment: "activity-releases" },
+              { viewId: "activity" },
+            );
+          }
+        },
+      });
+    }
+
+    const kpiStripEl = doc.createElement("div");
+    paintPulseKpiStrip(doc, kpiStripEl, kpiItems, {
+      density: "compact",
+      className: "repo-pulse-kpi-strip",
+      ariaLabel: "Repository summary tallies",
+    });
+    blocks.push(kpiStripEl);
+
+    // Quiet single-line history metadata (timeframe + shallow/capped badges) when present.
+    if (desc.history.timeframe || desc.history.shallow || desc.history.truncated) {
+      const metaRow = doc.createElement("div");
+      metaRow.className = "repo-pulse-meta-row";
+      if (desc.history.timeframe) {
+        const tfSpan = doc.createElement("span");
+        tfSpan.className = "repo-pulse-meta-item repo-pulse-timeframe";
+        const tfParts = desc.history.timeframe.duration
+          ? [
+              desc.history.timeframe.label,
+              " ",
+              { separator: "·", spoken: ", " },
+              " ",
+              desc.history.timeframe.duration,
+            ]
+          : [desc.history.timeframe.label];
+        tfSpan.append(...mb.countPartsNodes(tfParts));
+        metaRow.append(tfSpan);
+      }
+      if (desc.history.shallow) {
+        const badge = doc.createElement("span");
+        badge.className = "file-header-badge repo-pulse-shallow-badge";
+        badge.textContent = desc.history.shallowSince
+          ? `Shallow since ${desc.history.shallowSince}`
+          : "Shallow clone";
+        metaRow.append(badge);
+      }
+      if (desc.history.truncated) {
+        const badge = doc.createElement("span");
+        badge.className = "file-header-badge repo-pulse-shallow-badge";
+        badge.textContent = "History window capped";
+        metaRow.append(badge);
+      }
+      blocks.push(metaRow);
     }
 
     // Compact CSS commit-cadence sparkline with explicit unit caption and responsive X-axis
@@ -2123,143 +2174,11 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     }
     lastContributorsSig = sig;
 
-    contributorsHeading.innerHTML = pulseHeadingHtml(
+    contributorsHeading.innerHTML = headingTallyHtml(
       "Top Contributors",
       top.total > 0 ? mb.formatInteger(top.total) : null,
     );
-
-    /** @type {Set<string>} */
-    const activeIds = new Set();
-    /** @type {HTMLLIElement[]} */
-    const orderedRows = [];
-
-    for (const item of top.rows) {
-      activeIds.add(item.id);
-      let cached = contributorCache.get(item.id);
-      if (!cached || cached.avatarUrl !== item.avatarUrl) {
-        cached?.itemEl.remove();
-        const itemEl = doc.createElement("li");
-        itemEl.className = "repo-pulse-contributor-item";
-
-        const row = doc.createElement("a");
-        row.className = "repo-pulse-contributor-row";
-        row.setAttribute("data-contributor-id", item.id);
-        row.setAttribute("href", item.href);
-        row.addEventListener("click", (event) => {
-          const mouse = /** @type {MouseEvent} */ (event);
-          if (
-            mouse.defaultPrevented ||
-            mouse.button !== 0 ||
-            mouse.metaKey ||
-            mouse.ctrlKey ||
-            mouse.shiftKey ||
-            mouse.altKey
-          ) {
-            return;
-          }
-          if (typeof mb.navigation?.open === "function") {
-            mouse.preventDefault();
-            const currentId = row.getAttribute("data-contributor-id") || item.id;
-            void mb.navigation.open(
-              { path: "", fragment: `contributor=${encodeURIComponent(currentId)}` },
-              { viewId: "contributors" },
-            );
-          }
-        });
-
-        const actorWrap = doc.createElement("span");
-        actorWrap.className = "repo-pulse-contributor-actor";
-        const identity = mb.actorIdentity(item.name, {
-          avatar: item.avatarUrl,
-          className: "repo-pulse-actor",
-          loading: "eager",
-        });
-        const loginEl = doc.createElement("span");
-        loginEl.className = "repo-pulse-contributor-login";
-        loginEl.hidden = true;
-        actorWrap.append(identity, loginEl);
-
-        const barTrack = doc.createElement("span");
-        barTrack.className = "repo-pulse-share-track";
-        barTrack.setAttribute("aria-hidden", "true");
-        const barFill = doc.createElement("span");
-        barFill.className = "repo-pulse-share-fill";
-        barTrack.append(barFill);
-
-        const countEl = doc.createElement("span");
-        countEl.className = "repo-pulse-contributor-commits";
-
-        const ageEl = doc.createElement("span");
-        ageEl.className = "repo-pulse-contributor-age";
-
-        row.append(actorWrap, barTrack, countEl, ageEl);
-        itemEl.append(row);
-        cached = {
-          itemEl,
-          row,
-          avatarUrl: item.avatarUrl,
-          actorWrap,
-          loginEl,
-          countEl,
-          barFill,
-          ageEl,
-        };
-        contributorCache.set(item.id, cached);
-      }
-
-      // Patch mutable fields in place without recreating the actor <img>!
-      cached.row.setAttribute("data-contributor-id", item.id);
-      cached.row.setAttribute("href", item.href);
-      const nameNode = cached.actorWrap.querySelector(".actor-name");
-      if (nameNode && nameNode.textContent !== item.name) {
-        nameNode.textContent = item.name;
-      }
-      if (item.login && item.login.toLowerCase() !== item.name.toLowerCase()) {
-        cached.loginEl.textContent = `@${item.login}`;
-        cached.loginEl.hidden = false;
-      } else {
-        cached.loginEl.textContent = "";
-        cached.loginEl.hidden = true;
-      }
-      cached.barFill.style.setProperty("--share-width", `${item.barPct}%`);
-      cached.row.setAttribute(
-        "data-tip-text",
-        `${item.name}${item.login ? ` (@${item.login})` : ""}: ${mb.formatInteger(item.commits)} ${item.commits === 1 ? "commit" : "commits"} (${item.sharePct}%)`,
-      );
-      cached.countEl.replaceChildren(
-        ...mb.countPartsNodes([{ number: mb.formatInteger(item.commits) }]),
-      );
-      if (item.lastActiveEpoch !== null) {
-        const ageSpan = mb.ageLabel(item.lastActiveEpoch, {
-          style: "relative",
-          tip: exactTimestampTip(mb, item.lastActiveEpoch),
-        });
-        cached.ageEl.replaceChildren(ageSpan);
-      } else {
-        cached.ageEl.replaceChildren();
-      }
-      orderedRows.push(cached.itemEl);
-    }
-
-    // Drop evicted entries no longer in the top N.
-    for (const [id, entry] of [...contributorCache.entries()]) {
-      if (!activeIds.has(id)) {
-        entry.itemEl.remove();
-        contributorCache.delete(id);
-      }
-    }
-
-    // Reconcile list order without detaching already-in-place nodes.
-    for (let i = 0; i < orderedRows.length; i++) {
-      const want = orderedRows[i];
-      const current = contributorsList.children[i] ?? null;
-      if (current !== want) {
-        contributorsList.insertBefore(want, current);
-      }
-    }
-    while (contributorsList.children.length > orderedRows.length) {
-      contributorsList.lastElementChild?.remove();
-    }
+    paintTopContributorsList(mb, doc, contributorsList, top.rows, contributorCache);
   }
 
   /** @param {RepoPulseDescription["recentActivity"]} recent */
@@ -2270,96 +2189,8 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     }
     lastActivitySig = sig;
 
-    activityHeading.innerHTML = pulseHeadingHtml("Recent Activity", null);
-
-    /** @type {HTMLLIElement[]} */
-    const rows = [];
-    for (const item of recent.rows) {
-      const li = doc.createElement("li");
-      li.className = "repo-pulse-activity-item";
-      const anchor = doc.createElement(item.href ? "a" : "span");
-      anchor.className = "repo-pulse-activity-row";
-      if (item.href) {
-        anchor.setAttribute("href", item.href);
-        if (item.external) {
-          anchor.setAttribute("target", "_blank");
-          anchor.setAttribute("rel", "noopener noreferrer");
-        } else {
-          anchor.addEventListener("click", (event) => {
-            const mouse = /** @type {MouseEvent} */ (event);
-            if (
-              mouse.defaultPrevented ||
-              mouse.button !== 0 ||
-              mouse.metaKey ||
-              mouse.ctrlKey ||
-              mouse.shiftKey ||
-              mouse.altKey
-            ) {
-              return;
-            }
-            if (item.href?.startsWith("/view/#activity")) {
-              if (typeof mb.navigation?.open === "function") {
-                mouse.preventDefault();
-                const hashIdx = item.href.indexOf("#");
-                const fragment = hashIdx >= 0 ? item.href.slice(hashIdx + 1) : "activity";
-                void mb.navigation.open({ path: "", fragment }, { viewId: "activity" });
-              }
-              return;
-            }
-            if (item.href && typeof mb.navigation?.openRoute === "function") {
-              if (mb.navigation.openRoute(item.href)) {
-                mouse.preventDefault();
-              }
-            }
-          });
-        }
-      }
-
-      const icon = doc.createElement("span");
-      icon.className = "repo-pulse-inline-icon repo-pulse-activity-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.innerHTML = mb.pulseGlyph(item.icon);
-
-      const title = doc.createElement("span");
-      title.className = "repo-pulse-activity-title";
-      title.textContent = item.title;
-
-      anchor.append(icon, title);
-
-      if (item.refPill) {
-        anchor.append(createStaticPulseRefChip(mb, doc, item.refPill));
-      }
-
-      if (item.commitSha) {
-        const sha = doc.createElement("code");
-        sha.className = "git-commit-sha repo-pulse-activity-sha";
-        sha.textContent = item.commitSha;
-        anchor.append(sha);
-      }
-
-      if (item.actorName) {
-        const actor = doc.createElement("span");
-        actor.className = "repo-pulse-activity-actor";
-        actor.textContent = item.actorName;
-        anchor.append(actor);
-      }
-
-      if (item.updatedEpoch !== null) {
-        const ageWrap = doc.createElement("span");
-        ageWrap.className = "repo-pulse-activity-age";
-        ageWrap.append(
-          mb.ageLabel(item.updatedEpoch, {
-            style: "relative",
-            tip: exactTimestampTip(mb, item.updatedEpoch),
-          }),
-        );
-        anchor.append(ageWrap);
-      }
-
-      li.append(anchor);
-      rows.push(li);
-    }
-    activityList.replaceChildren(...rows);
+    activityHeading.innerHTML = headingTallyHtml("Recent Activity", null);
+    paintRecentActivityList(mb, doc, activityList, recent.rows, recentCache);
   }
 
   let lastAutoPulseRevision = mb.objects.scope().revision;
@@ -2479,6 +2310,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       contributorsList.replaceChildren();
       activityList.replaceChildren();
       contributorCache.clear();
+      recentCache.clear();
       digestEl.hidden = true;
       lastNoticeSig = "";
       lastAboutSig = "";
@@ -2567,6 +2399,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     metadataHandle?.release();
     pulseHandle.release();
     contributorCache.clear();
+    recentCache.clear();
   }
 
   if (options.signal) {

@@ -2081,3 +2081,217 @@ def test_parse_helpers_edge_cases() -> None:
         )
         == ()
     )
+
+
+def _write_aliases_config(cfg_dir: Path, aliases_yaml: str) -> None:
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        cfg_dir.chmod(0o700)
+    path = cfg_dir / "config.yml"
+    path.write_text(
+        "softschema:\n"
+        "  contract: metabrowser.config:ApplicationConfig/v1\n"
+        "  envelope: config\n"
+        "  status: permissive\n"
+        "config:\n"
+        "  format: f01\n"
+        "  written_by: 0.19.0\n"
+        "  upgrades: []\n" + aliases_yaml,
+        encoding="utf-8",
+    )
+    if os.name == "posix":
+        path.chmod(0o600)
+
+
+@needs_git
+def test_contributor_aliases_propagate_through_updates_precedence_and_etag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fixed_clock: list[Any]
+) -> None:
+    del fixed_clock
+    home = tmp_path / "home"
+    cfg_dir = tmp_path / "config"
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(cfg_dir))
+
+    # Build a local Git checkout with GitHub origin octo/demo and two distinct author emails.
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    secret_repo_email = "alice-work@private-corp.example"
+    secret_global_email = "bob-legacy@private-corp.example"
+
+    base_env = git_env(checkout)
+
+    def _run_git(*args: str, author_name: str, author_email: str, when: str) -> str:
+        env = {
+            **base_env,
+            "GIT_AUTHOR_NAME": author_name,
+            "GIT_AUTHOR_EMAIL": author_email,
+            "GIT_COMMITTER_NAME": author_name,
+            "GIT_COMMITTER_EMAIL": author_email,
+            "GIT_AUTHOR_DATE": when,
+            "GIT_COMMITTER_DATE": when,
+        }
+        res = subprocess.run(
+            ["git", "-C", str(checkout), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        return res.stdout.strip()
+
+    _run_git(
+        "init", "-q", "-b", "main", author_name="Alice", author_email=secret_repo_email, when=STAMP
+    )
+    _run_git(
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/octo/demo.git",
+        author_name="Alice",
+        author_email=secret_repo_email,
+        when=STAMP,
+    )
+    (checkout / "a.txt").write_text("one\n", encoding="utf-8")
+    _run_git("add", "a.txt", author_name="Alice", author_email=secret_repo_email, when=STAMP)
+    _run_git(
+        "commit",
+        "-qm",
+        "commit from alice",
+        author_name="Alice",
+        author_email=secret_repo_email,
+        when="2026-09-16T10:00:00Z",
+    )
+    c_alice = _run_git(
+        "rev-parse", "HEAD", author_name="Alice", author_email=secret_repo_email, when=STAMP
+    )
+
+    (checkout / "b.txt").write_text("two\n", encoding="utf-8")
+    _run_git("add", "b.txt", author_name="Bob", author_email=secret_global_email, when=STAMP)
+    _run_git(
+        "commit",
+        "-qm",
+        "commit from bob",
+        author_name="Bob",
+        author_email=secret_global_email,
+        when="2026-09-16T11:00:00Z",
+    )
+    c_bob = _run_git(
+        "rev-parse", "HEAD", author_name="Bob", author_email=secret_global_email, when=STAMP
+    )
+
+    repo = ListedRepository(home, SOURCE.slug, "octo", "demo")
+
+    # Configure global + repo aliases BEFORE catalog.sqlite3 even exists!
+    _write_aliases_config(
+        cfg_dir,
+        "  contributor_aliases:\n"
+        "    global:\n"
+        f"      {secret_repo_email}: alice-global\n"
+        f"      {secret_global_email}: bob-gh\n"
+        "    repos:\n"
+        "      Octo/Demo:\n"
+        f"        {secret_repo_email}: alice-repo\n",
+    )
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # 1. Offline without any SQLite catalog: aliases STILL normalize commits on /api/updates!
+        r_cold = client.get(f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}")
+        assert r_cold.status_code == 200
+        assert secret_repo_email not in r_cold.text
+        assert secret_global_email not in r_cold.text
+        cold_rows = {
+            row["subject"]["id"]: row
+            for row in r_cold.json()["rows"]
+            if row["type"] == "event" and row["kind"] == "commit"
+        }
+        assert cold_rows[c_alice]["actor"]["contributor_id"] == "gh:alice-repo"
+        assert cold_rows[c_alice]["actor"]["login"] == "alice-repo"
+        assert cold_rows[c_bob]["actor"]["contributor_id"] == "gh:bob-gh"
+        assert cold_rows[c_bob]["actor"]["login"] == "bob-gh"
+
+        # 2. Seed SQLite commit_attributions mapping secret_repo_email -> "old-verified"
+        #    and contributor_profiles for "alice-repo" (with display name + avatar).
+        alice_profile = ContributorProfile(
+            login="alice-repo",
+            name="Alice Canonical",
+            avatar_url="https://avatars.githubusercontent.com/u/101?s=40",
+            avatar_url_large="https://avatars.githubusercontent.com/u/101?s=80",
+        )
+        publish_contributors(
+            repo,
+            reader=f"gh:{READER}",
+            attributions=[
+                CommitAttributionWrite(
+                    oid=c_alice,
+                    login="old-verified",
+                    email_hash=hash_email(secret_repo_email),
+                    status="resolved",
+                    resolved_at=STAMP,
+                ),
+            ],
+            profiles=[(alice_profile, compute_profile_revision(alice_profile), STAMP)],
+            stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader=f"gh:{READER}"),
+        )
+
+        # Repo alias beats verified commit_attributions AND pulls cached profile name/avatar!
+        r_enriched = client.get(f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}")
+        assert r_enriched.status_code == 200
+        etag_v1 = r_enriched.headers["etag"]
+        gen_v1 = r_enriched.json()["generation"]
+        enriched_rows = {
+            row["subject"]["id"]: row
+            for row in r_enriched.json()["rows"]
+            if row["type"] == "event" and row["kind"] == "commit"
+        }
+        assert enriched_rows[c_alice]["actor"]["contributor_id"] == "gh:alice-repo"
+        assert enriched_rows[c_alice]["actor"]["name"] == "Alice Canonical"
+        assert (
+            enriched_rows[c_alice]["actor"]["avatar_url"]
+            == "https://avatars.githubusercontent.com/u/101?s=40"
+        )
+
+        # ?actor=gh:old-verified must NOT match overridden commit; ?actor=gh:alice-repo MUST match!
+        r_old_filter = client.get(
+            f"/api/updates?window=30d&scope=all&actor=gh:old-verified&sync=1&now={NOW_S}"
+        )
+        assert r_old_filter.json()["rows"] == []
+        r_new_filter = client.get(
+            f"/api/updates?window=30d&scope=all&actor=gh:alice-repo&sync=1&now={NOW_S}"
+        )
+        assert [row["subject"]["id"] for row in r_new_filter.json()["rows"]] == [c_alice]
+
+        # Conditional 304 matches before editing config.yml.
+        assert (
+            client.get(
+                f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}",
+                headers={"if-none-match": etag_v1},
+            ).status_code
+            == 304
+        )
+
+        # 3. Editing config.yml immediately invalidates ETag (304 -> 200) and generation!
+        _write_aliases_config(
+            cfg_dir,
+            "  contributor_aliases:\n"
+            "    global:\n"
+            f"      {secret_repo_email}: alice-global\n"
+            f"      {secret_global_email}: bob-gh\n",
+        )
+        r_v2 = client.get(
+            f"/api/updates?window=30d&scope=all&sync=1&now={NOW_S}",
+            headers={"if-none-match": etag_v1},
+        )
+        assert r_v2.status_code == 200
+        assert r_v2.headers["etag"] != etag_v1
+        assert r_v2.json()["generation"] != gen_v1
+        v2_rows = {
+            row["subject"]["id"]: row
+            for row in r_v2.json()["rows"]
+            if row["type"] == "event" and row["kind"] == "commit"
+        }
+        assert v2_rows[c_alice]["actor"]["contributor_id"] == "gh:alice-global"
+        assert secret_repo_email not in r_v2.text
+        assert secret_global_email not in r_v2.text

@@ -2749,6 +2749,32 @@ async function main() {
       if (u.startsWith("/api/plugin/github/repo-metadata")) {
         return makeResponse(200, sampleRepoMetadata());
       }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: { outcome: "succeeded", at: "2026-12-20T15:55:00Z" },
+          attributions_by_git_id: {
+            "git:aaaaaaaaaaaa": "OctoAlice",
+            "git:bbbbbbbbbbbb": "OctoAlice",
+          },
+          attributions_by_oid: {},
+          profiles: {
+            OctoAlice: {
+              login: "OctoAlice",
+              name: "Alice Octocat",
+              avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              is_bot: false,
+              stale: false,
+            },
+          },
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
       if (u.startsWith("/api/plugin/github/release-markdown")) {
         if (u.includes("id=RE_v2_rc1")) {
           return makeResponse(422, { code: "render_failed", error: "Could not render." });
@@ -3139,6 +3165,16 @@ async function main() {
     const revealedMembers = viewContainer
       .querySelectorAll(".folder-activity-child-title")
       .map((el) => el.textContent.trim());
+    const revealedMemberActors = viewContainer
+      .querySelectorAll(".folder-activity-child-actor")
+      .map((el) => ({
+        name: el.querySelector(".actor-name")?.textContent ?? null,
+        login: el.querySelector(".pulse-digest-actor-login")?.textContent ?? null,
+        avatar: el.querySelector("img")?.getAttribute("src") ?? null,
+      }));
+    const kpiStripUsesSharedPrimitive =
+      Boolean(viewContainer.querySelector(".folder-activity-kpi-grid.pulse-kpi-strip")) &&
+      viewContainer.querySelectorAll(".pulse-kpi.folder-activity-kpi").length >= 5;
 
     // Click `Load more` -> appends page 2 row (`Dec 9, 2026`).
     const rowsBeforeLoadMore = viewContainer.querySelectorAll(".mb-object-item").length;
@@ -3464,7 +3500,9 @@ async function main() {
       feedPillSummary,
       clumpedDisclosure: {
         revealedMembers,
+        revealedMemberActors,
       },
+      kpiStripUsesSharedPrimitive,
       pagination: {
         rowsBeforeLoadMore,
         rowsAfterLoadMore,
@@ -4118,6 +4156,290 @@ async function main() {
         firstTooltip: descQuarter.summary.cadence.buckets[0]?.tooltip ?? null,
       },
       actDom,
+    });
+  }
+
+  // ── Step 6: Activity identity normalization & deduplicated KPI contributor totals ──
+  {
+    const aliasGhSnap = {
+      state: "current",
+      attributions_by_git_id: {
+        "git:aaaaaaaaaaaa": "OctoAlice",
+        "git:bbbbbbbbbbbb": "OctoAlice",
+      },
+      attributions_by_oid: {},
+      profiles: {
+        OctoAlice: {
+          login: "OctoAlice",
+          name: "Alice Octocat",
+          avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+          is_bot: false,
+        },
+      },
+    };
+    const pulseWithAliases = samplePulse({
+      totals: {
+        ...samplePulse().totals,
+        contributors_window: 3,
+        contributors_total: 8,
+      },
+      top_contributors: [
+        {
+          id: "git:aaaaaaaaaaaa",
+          actor: { name: "Alice Work" },
+          commits: 6,
+          last_commit_at: "2026-12-20T16:30:00Z",
+        },
+        {
+          id: "git:bbbbbbbbbbbb",
+          actor: { name: "Alice Home" },
+          commits: 4,
+          last_commit_at: "2026-12-19T12:00:00Z",
+        },
+        {
+          id: "git:cccccccccccc",
+          actor: { name: "Bob Local" },
+          commits: 2,
+          last_commit_at: "2026-12-18T12:00:00Z",
+        },
+      ],
+    });
+    const dedupedActDesc = activityModel.describeActivityView(
+      pulseWithAliases,
+      sampleUpdatesPage1(),
+      sampleGhActivity(),
+      sampleRepoMetadata(),
+      null,
+      {
+        window: "30d",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: "git:bbbbbbbbbbbb",
+        activeBucket: null,
+      },
+      { isGithub: true, githubContributorsSnapshot: aliasGhSnap },
+    );
+    const normalizedFeedRow = activityModel.describeFeedRow(
+      {
+        type: "event",
+        id: "ev-local-commit",
+        href: `/commit/${COMMIT_1}`,
+        title: "fix: normalize author",
+        updated_at: "2026-12-20T16:30:00Z",
+        kind: "commit",
+        subject: { type: "commit", id: COMMIT_1 },
+        actor: { name: "alice-laptop", contributor_id: "git:bbbbbbbbbbbb" },
+      },
+      { githubContributorsSnapshot: aliasGhSnap },
+    );
+
+    // A6: open clumped commit disclosures subscribe to `githubContributorsHandle`, repaint live
+    // when canonical identities arrive, and unsubscribe cleanly on close AND view disposal.
+    const clumpDoc = createMiniDocument("git");
+    const clumpContainer = clumpDoc.createElement("div");
+    let clumpGhContribValue = {
+      state: "absent",
+      reason: null,
+      freshness: "absent",
+      refreshing: false,
+      attributions_by_git_id: {},
+      attributions_by_oid: {},
+      profiles: {},
+      pulls_by_login: {},
+      pulls_limited: false,
+      recent_pulls: [],
+    };
+    const clumpContribListeners = new Set();
+    let clumpContribReleased = 0;
+    const clumpMockFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/updates/item")) {
+        return makeResponse(200, {
+          is_repo: true,
+          member_summaries: [
+            {
+              id: `ev-clump-${COMMIT_1}`,
+              kind: "commit",
+              title: "fix: normalize clumped commit author",
+              href: `/commit/${COMMIT_1}`,
+              updated_at: "2026-12-20T16:30:00Z",
+              actor: { name: "alice-laptop", contributor_id: "git:bbbbbbbbbbbb" },
+              detail: { sha: COMMIT_1 },
+            },
+          ],
+        });
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1());
+      }
+      if (u.startsWith("/api/plugin/github/releases")) {
+        return makeResponse(200, {
+          state: "current",
+          revision: "clump-rel-1",
+          refreshing: false,
+          releases: [],
+          has_more: false,
+          next_after: null,
+          complete: true,
+          truncated: false,
+          cached_count: 0,
+          total_count: 0,
+          limit: 6,
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, sampleGhActivity());
+      }
+      if (u.startsWith("/api/plugin/github/repo-metadata")) {
+        return makeResponse(200, sampleRepoMetadata());
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { kind: "branch", query: "", refs: [] });
+      }
+      return makeResponse(404, {});
+    };
+
+    const clumpStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-clump-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(clumpStore, {
+      fetch: clumpMockFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const origClumpProjection = clumpStore.projection.bind(clumpStore);
+    clumpStore.projection = (ref) => {
+      if (ref?.name === "github-contributors") {
+        return {
+          ref,
+          get: () => clumpGhContribValue,
+          freshness: () => "current",
+          error: () => null,
+          refresh: async () => clumpGhContribValue,
+          subscribe(fn) {
+            clumpContribListeners.add(fn);
+            return () => {
+              clumpContribListeners.delete(fn);
+            };
+          },
+          release() {
+            clumpContribReleased += 1;
+          },
+        };
+      }
+      return origClumpProjection(ref);
+    };
+    const clumpMb = {
+      ...mb,
+      objects: clumpStore,
+      filterControls: fc,
+      sanitizeHtml: (html) => String(html),
+      viewState: {
+        subscribeActive(_el, fn) {
+          fn(true);
+          return () => {};
+        },
+      },
+      mountCounterpart: () => Promise.resolve(),
+    };
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+      host: "github.com",
+      owner: "octo",
+      name: "demo",
+      served_prefix: "",
+      branch: "main",
+      revision: COMMIT_1,
+    };
+    const clumpHandle = await activityView.renderActivityView(
+      clumpContainer,
+      { path: "" },
+      clumpMb,
+      {
+        fetch: clumpMockFetch,
+        nowMs: NOW_MS,
+        useUtcDaySections: true,
+      },
+    );
+    await clumpHandle.ready;
+    await new Promise((r) => setTimeout(r, 25));
+    await turn();
+
+    const listenersBeforeExpand = clumpContribListeners.size;
+    const clumpDisclosureBtn = clumpContainer
+      .querySelectorAll(".mb-object-disclosure")
+      .find((btn) => !btn.hidden);
+    assert.ok(clumpDisclosureBtn, "expected clumped disclosure toggle in A6 test");
+    clumpDisclosureBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await turn();
+
+    const listenersWhileOpen = clumpContribListeners.size;
+    const readChildActor = () => {
+      const wrap = clumpContainer.querySelector(".folder-activity-child-actor");
+      return {
+        name: wrap?.querySelector(".actor-name")?.textContent.trim() || null,
+        login: wrap?.querySelector(".pulse-digest-actor-login")?.textContent.trim() || null,
+        avatar: wrap?.querySelector("img")?.getAttribute("src") ?? null,
+      };
+    };
+    const childActorBeforeHydration = readChildActor();
+
+    // Hydrate github-contributors while the clumped disclosure is open -> repaints live!
+    clumpGhContribValue = aliasGhSnap;
+    for (const fn of [...clumpContribListeners]) {
+      fn();
+    }
+    await turn();
+    const childActorAfterHydration = readChildActor();
+
+    // Closing the disclosure unsubscribes its contributor listener cleanly.
+    clumpDisclosureBtn.click();
+    await turn();
+    const listenersAfterClose = clumpContribListeners.size;
+
+    // Reopen disclosure and dispose the whole view -> zero leaked subscriptions.
+    clumpDisclosureBtn.click();
+    await new Promise((r) => setTimeout(r, 25));
+    await turn();
+    const listenersAfterReopen = clumpContribListeners.size;
+    clumpHandle.dispose();
+    const listenersAfterDispose = clumpContribListeners.size;
+
+    assert.equal(listenersBeforeExpand, 1);
+    assert.equal(listenersWhileOpen, 2);
+    assert.equal(childActorBeforeHydration.name, "alice-laptop");
+    assert.equal(childActorAfterHydration.name, "Alice Octocat");
+    assert.equal(childActorAfterHydration.login, "@OctoAlice");
+    assert.equal(listenersAfterClose, 1);
+    assert.equal(listenersAfterReopen, 2);
+    assert.equal(listenersAfterDispose, 0);
+    assert.equal(clumpContribReleased, 1);
+
+    steps.push({
+      step: "activity identity normalization: deduplicated KPI contributor totals and normalized feed/filter actors",
+      dedupedContributors: dedupedActDesc.summary.contributors,
+      resolvedAliasActorFilterLabel: dedupedActDesc.actorLabel,
+      normalizedFeedRowActor: {
+        name: normalizedFeedRow.actorName,
+        login: normalizedFeedRow.actorLogin,
+        avatarUrl: normalizedFeedRow.avatarUrl,
+      },
+      clumpedDisclosureLiveIdentity: {
+        before: childActorBeforeHydration,
+        after: childActorAfterHydration,
+        listeners: {
+          beforeExpand: listenersBeforeExpand,
+          whileOpen: listenersWhileOpen,
+          afterClose: listenersAfterClose,
+          afterReopen: listenersAfterReopen,
+          afterDispose: listenersAfterDispose,
+        },
+      },
     });
   }
 
