@@ -52,7 +52,7 @@ prepend `$PWD/fake-gh-bin` (installed by `github_pull_fixture.py --activity-fake
 ## Test: non-GitHub folder returns `not_github` on GET and 409 on POST and release-markdown
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/activity
+$ metab api /api/plugin/github/activity -C plainroot --cache-dir home --config-dir config
 api: /api/plugin/github/activity
 status: 200
 {
@@ -98,7 +98,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/activity-refresh --data empty.json
+$ metab api /api/plugin/github/activity-refresh -C plainroot --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/activity-refresh
 status: 409
 {
@@ -110,7 +110,7 @@ Error: /api/plugin/github/activity-refresh returned HTTP 409
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api '/api/plugin/github/release-markdown?id=RE_kwDOdemo0002'
+$ metab api '/api/plugin/github/release-markdown?id=RE_kwDOdemo0002' -C plainroot --cache-dir home --config-dir config
 api: /api/plugin/github/release-markdown?id=RE_kwDOdemo0002
 status: 409
 {
@@ -124,7 +124,7 @@ Error: /api/plugin/github/release-markdown?id=RE_kwDOdemo0002 returned HTTP 409
 ## Test: offline GET before any refresh answers `absent` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/activity
+$ metab api /api/plugin/github/activity -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/activity
 status: 200
 {
@@ -172,22 +172,22 @@ status: 200
 ## Test: POST refreshes populate pulls, repo-metadata, contributors, and activity caches
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/pulls-refresh --data empty.json >/dev/null
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/pulls-refresh -C checkout --cache-dir home --config-dir config --data empty.json >/dev/null
 ? 0
 ```
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata-refresh --data empty.json >/dev/null
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/repo-metadata-refresh -C checkout --cache-dir home --config-dir config --data empty.json >/dev/null
 ? 0
 ```
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/contributors-refresh --data contrib-refresh.json >/dev/null
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data contrib-refresh.json >/dev/null
 ? 0
 ```
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/activity-refresh --data empty.json
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/activity-refresh -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/activity-refresh
 status: 202
 {
@@ -379,7 +379,7 @@ status: 200
 ## Test: offline GET with window, now, and repeated branch params returns activity, KPIs, releases, and branch pull chips
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/activity?window=30d&now=1789689600&branch=main&branch=feat/activity'
+$ metab api '/api/plugin/github/activity?window=30d&now=1789689600&branch=main&branch=feat/activity' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/activity?window=30d&now=1789689600&branch=main&branch=feat/activity
 status: 200
 {
@@ -631,7 +631,7 @@ status: 200
 ## Test: POST activity-refresh while fresh returns 200 `not_due` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/activity-refresh --data empty.json
+$ metab api /api/plugin/github/activity-refresh -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/activity-refresh
 status: 200
 {
@@ -735,7 +735,7 @@ status: 200
 ## Test: offline GET release-markdown renders inert HTML and returns 404 for unknown release
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/release-markdown?id=RE_kwDOdemo0002'
+$ metab api '/api/plugin/github/release-markdown?id=RE_kwDOdemo0002' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/release-markdown?id=RE_kwDOdemo0002
 status: 200
 {
@@ -752,7 +752,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/release-markdown?id=RE_missing'
+$ metab api '/api/plugin/github/release-markdown?id=RE_missing' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/release-markdown?id=RE_missing
 status: 404
 {
@@ -766,7 +766,7 @@ Error: /api/plugin/github/release-markdown?id=RE_missing returned HTTP 404
 ## Test: GitHub-enriched `/api/updates` pairs squash merges, enriches local commits, suppresses ref-moved, and expands `/api/updates/item`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/updates?window=30d&scope=default&sync=1&now=1789689600'
+$ metab api '/api/updates?window=30d&scope=default&sync=1&now=1789689600' -C checkout --cache-dir home --config-dir config
 api: /api/updates?window=30d&scope=default&sync=1&now=1789689600
 status: 200
 {
@@ -1125,7 +1125,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600'
+$ metab api '/api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600' -C checkout --cache-dir home --config-dir config
 api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z&window=30d&scope=default&now=1789689600
 status: 200
 {
@@ -1169,7 +1169,7 @@ status: 200
 ## Test: cache-clear removes cached activity rows and returns GET to `absent`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/cache-clear --data empty.json
+$ metab api /api/plugin/github/cache-clear -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/cache-clear
 status: 200
 {
@@ -1180,7 +1180,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/activity
+$ metab api /api/plugin/github/activity -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/activity
 status: 200
 {

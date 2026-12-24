@@ -88,7 +88,9 @@ from metabrowser.builtin_plugins.github.pull_readiness import readiness
 from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
     cut_escaped,
+    normalize_persisted_stamp_outcome,
     note_refresh_outcome,
+    parse_refresh_stamp_json,
 )
 from metabrowser.builtin_plugins.github.pull_status import PullStatus, describes
 from metabrowser.builtin_plugins.github.pull_status_scan import STATUSES_SCAN_OP_KEY, ScanStamp
@@ -941,7 +943,9 @@ def _decode_op_row(
     ):
         return None
     try:
-        stamp = PullRefreshStamp.model_validate(raw.get("last_refresh"))
+        stamp = PullRefreshStamp.model_validate(
+            normalize_persisted_stamp_outcome(raw.get("last_refresh"))
+        )
     except (ValueError, ValidationError):
         return None
     raw_seq = raw.get("seq", 0)
@@ -1028,7 +1032,7 @@ def _read_list_refresh_in_tx(db: sqlite3.Connection) -> PullRefreshStamp | None:
     if row is None:
         return None
     try:
-        return PullRefreshStamp.model_validate_json(row.body)
+        return parse_refresh_stamp_json(row.body)
     except (ValueError, ValidationError):
         return None
 
