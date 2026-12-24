@@ -3,9 +3,9 @@ type: is
 id: is-01maj27b5w021pkej6wrncthvz
 title: Update skill, bundled manuals, CLI docs, architecture doc, and changelog fragments
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
 refs:
   - kind: pr
@@ -17,7 +17,12 @@ dependencies: []
 parent_id: is-01maj265fr11jf8f7c1qjezkaw
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-23T18:22:11.131Z
-updated_at: 2026-12-24T00:09:39.839Z
+updated_at: 2026-12-24T01:52:18.376Z
 started_at: 2026-12-23T21:46:35.344Z
+closed_at: 2026-12-24T01:52:18.376Z
+close_reason: "Merged in PR #1170 (stack #1171 -> main c812c28)"
+resolution: null
+duplicate_of: null
 ---
