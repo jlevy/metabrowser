@@ -1369,6 +1369,7 @@ Every page also has none when the served folder has no repository on github.com
 | `/commit/<sha>/<path>` | `commit/<sha>#diff-<hash>` | `not_on_origin` |
 | `/pulls` | `pulls` | None |
 | `/issues` | `issues` | None |
+| `/issue/<n>` | `issues/<n>` | None |
 | `/stack/<n>`, `/stack/<n>/guided`, `/stack/<n>/docs`, `/stack/<n>/changes`, `/stack/<n>/changes/<path>` | `stack/<n>` | None |
 
 `CounterpartReason`, beside `PAGES`, says what each reason means.

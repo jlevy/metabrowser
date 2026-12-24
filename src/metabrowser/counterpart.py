@@ -108,6 +108,7 @@ from metabrowser.view_routes import (
     TreeRoute,
     TreeSource,
     decode_safe_commit_route,
+    decode_safe_issue_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
@@ -174,6 +175,7 @@ type PageKind = Literal[
     "commit_file",
     "pulls",
     "issues",
+    "issue",
     "stack",
 ]
 
@@ -222,6 +224,7 @@ PAGES: Final[dict[PageKind, PageCounterpart]] = {
     ),
     "pulls": PageCounterpart("/pulls", "pulls", ()),
     "issues": PageCounterpart("/issues", "issues", ()),
+    "issue": PageCounterpart("/issue/<n>", "issues/<n>", ()),
     # GitHub's page of a native stack draws every member's changes together, as the stack's
     # page does on each of its tabs and at each file of its Changes.
     "stack": PageCounterpart(
@@ -273,7 +276,9 @@ class _Page:
     ``inside_file`` marks a pin's address of an entry inside a container file.
     """
 
-    kind: Literal["view", "pull", "pull_file", "commit", "commit_file", "pulls", "issues", "stack"]
+    kind: Literal[
+        "view", "pull", "pull_file", "commit", "commit_file", "pulls", "issues", "issue", "stack"
+    ]
     path: tuple[bytes, ...] = ()
     logical: str = ""
     inside_file: bool = False
@@ -362,6 +367,8 @@ async def page_counterpart(
             url = host.stack_url(clone_url, parsed.number)
         elif parsed.kind == "issues":
             url = host.issues_url(clone_url)
+        elif parsed.kind == "issue":
+            url = host.issue_url(clone_url, parsed.number)
         else:
             url = host.pulls_url(clone_url)
     if url is None:
@@ -403,6 +410,9 @@ def _parse(
         if pull.file:
             return _Page("pull_file", path=(pull.file.encode("utf-8"),), number=pull.number)
         return _Page("pull", number=pull.number, tab=pull.tab)
+    issue_number = decode_safe_issue_route(raw)
+    if issue_number is not None:
+        return _Page("issue", number=issue_number)
     stack = decode_safe_stack_route(raw)
     if stack is not None:
         return _Page("stack", number=stack.number)
@@ -481,7 +491,7 @@ async def _selection(
     from metabrowser.cache.urls import RepositorySelection
 
     match page.kind:
-        case "pulls" | "issues" | "stack":
+        case "pulls" | "issues" | "issue" | "stack":
             return None
         case "pull":
             # GitHub has no Docs tab: its documents are among the files it changes.

@@ -23,6 +23,7 @@ import { displayIssueState, ISSUE_STATES, issueStateIcon } from "./issue-state.j
 import {
   createIssuesController,
   getActiveIssuesPanel,
+  ISSUE_PREFETCH_TOP_ROWS,
   subscribeActiveIssuesPanel,
 } from "./issues-panel.js";
 import { browserRequests } from "./operational-requests.js";
@@ -673,6 +674,8 @@ export function mountIssuesPage(container, _ctx, mb) {
 
   const listening = new AbortController();
   const { signal } = listening;
+  const scrollRoot =
+    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
   let disposed = false;
   let agedIn = Math.floor(Date.now() / AGE_RETELL_MS);
 
@@ -850,6 +853,43 @@ export function mountIssuesPage(container, _ctx, mb) {
       loadMoreBtn.hidden = true;
     }
     retellAges();
+    if (model.rows.length > 0) {
+      queuePagePrefetch(model.rows);
+    }
+  }
+
+  /**
+   * Queue visible-first speculative prefetch for `/issues` rows in view plus top rows.
+   *
+   * @param {ReadonlyArray<Record<string, any>>} rows
+   */
+  function queuePagePrefetch(rows) {
+    /** @type {number[]} */
+    const ordered = [];
+    const rootRect =
+      typeof scrollRoot?.getBoundingClientRect === "function"
+        ? scrollRoot.getBoundingClientRect()
+        : null;
+    if (rootRect && rootRect.height > 0 && typeof listHost.querySelectorAll === "function") {
+      for (const numEl of listHost.querySelectorAll(".github-issue-wide-number")) {
+        if (typeof numEl.getBoundingClientRect !== "function") {
+          continue;
+        }
+        const rect = numEl.getBoundingClientRect();
+        if (rect.bottom >= rootRect.top && rect.top <= rootRect.bottom) {
+          const parsed = Number.parseInt(String(numEl.textContent ?? "").replace(/^#/, ""), 10);
+          if (Number.isSafeInteger(parsed) && parsed >= 1) {
+            ordered.push(parsed);
+          }
+        }
+      }
+    }
+    for (const row of rows.slice(0, ISSUE_PREFETCH_TOP_ROWS)) {
+      if (typeof row?.number === "number") {
+        ordered.push(row.number);
+      }
+    }
+    controller.prefetchVisible(ordered);
   }
 
   const unsubController = controller.subscribe(syncChrome);
@@ -932,8 +972,20 @@ export function mountIssuesPage(container, _ctx, mb) {
     })
   );
 
-  const scrollRoot =
-    /** @type {HTMLElement | null} */ (container.closest?.("#preview-pane")) ?? container;
+  if (scrollRoot && typeof scrollRoot.addEventListener === "function") {
+    scrollRoot.addEventListener(
+      "scroll",
+      () => {
+        if (!disposed) {
+          const rows = controller.rows();
+          if (rows.length > 0) {
+            queuePagePrefetch(rows);
+          }
+        }
+      },
+      { passive: true, signal },
+    );
+  }
 
   const listReady =
     mb.objects && typeof mb.objects.mountList === "function"

@@ -267,6 +267,7 @@ def _command_exercises(command: str, surface: str, cli: str) -> bool:
             "/pull",
             "/pulls",
             "/issues",
+            "/issue",
             "/stack",
         } and _route_token_matches(primary_arg, surface):
             return True

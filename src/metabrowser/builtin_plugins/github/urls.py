@@ -240,6 +240,14 @@ def issues_url(clone_url: str) -> str | None:
     return f"{clone_url}/issues"
 
 
+def issue_url(clone_url: str, number: int) -> str | None:
+    """The github.com page of *clone_url*'s issue *number*, or ``None`` when not GitHub's."""
+
+    if parse_repository_url(clone_url) is None or number < 1:
+        return None
+    return f"{clone_url}/issues/{number}"
+
+
 def stack_url(clone_url: str, number: int) -> str | None:
     """The github.com page of *clone_url*'s native stack *number*, or ``None`` when it is not
     GitHub's.
@@ -767,6 +775,9 @@ class GithubCounterpartHost:
     def issues_url(self, clone_url: str) -> str | None:
         return issues_url(clone_url)
 
+    def issue_url(self, clone_url: str, number: int) -> str | None:
+        return issue_url(clone_url, number)
+
     def stack_url(self, clone_url: str, number: int) -> str | None:
         return stack_url(clone_url, number)
 
@@ -817,6 +828,7 @@ __all__ = [
     "activity_url",
     "contributors_url",
     "file_anchor",
+    "issue_url",
     "issues_url",
     "parse_repository_url",
     "pulls_url",

@@ -36,7 +36,7 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
     result = run_session("github-pull-avatar-repaint-behavior.js")
     assert result == {
         "steps": [
-            # The header's author; the description's and five timeline cards'.
+            # The header's author; the description's, five timeline cards', and the rail reviewer's.
             {
                 "step": "Conversation",
                 "header": "first",
@@ -61,8 +61,8 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 # with no hidden sizers (mb-r0vi).
                 "built": 58,
                 "detached": 0,
-                "created": {"header": 1, "conversation": 6},
-                "shown": 7,
+                "created": {"header": 1, "conversation": 7},
+                "shown": 8,
             },
             # Each tab and back: the header keeps every node, its avatar among them.
             {
@@ -77,35 +77,36 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "created": {"header": 0, "conversation": 0},
                 "shown": 1,
             },
-            # The conversation keeps its sections, avatars and all, across tabs and polls.
+            # The conversation and metadata rail keep their nodes across tabs and polls.
             {
                 "step": "Conversation again",
                 **UNCHANGED,
                 "created": {"header": 0, "conversation": 0},
-                "shown": 7,
+                "shown": 8,
             },
             # A refresh running builds and moves nothing.
             {
                 "step": "a poll finds a refresh running",
                 **UNCHANGED,
                 "created": {"header": 0, "conversation": 0},
-                "shown": 7,
+                "shown": 8,
             },
             {
                 "step": "the next poll finds it checked",
                 **UNCHANGED,
                 "created": {"header": 0, "conversation": 0},
-                "shown": 7,
+                "shown": 8,
             },
-            # Each changed input builds its own part again, and nothing else.
+            # Each changed input builds its own part again, and nothing else (a label also
+            # updates the metadata rail beside the conversation).
             {
                 "step": "a label is added",
                 "header": "kept",
                 "rebuilt": ["labels"],
                 "built": 2,
                 "detached": 0,
-                "created": {"header": 0, "conversation": 0},
-                "shown": 7,
+                "created": {"header": 0, "conversation": 1},
+                "shown": 8,
             },
             {
                 "step": "the head branch is renamed",
@@ -114,7 +115,7 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "built": 8,
                 "detached": 0,
                 "created": {"header": 0, "conversation": 0},
-                "shown": 7,
+                "shown": 8,
             },
             # The description's author is the header's, so it changes there too.
             {
@@ -124,7 +125,7 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "built": 4,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 1},
-                "shown": 7,
+                "shown": 8,
             },
             # A merge changes the state and the actor: the title's icon, the badge, the
             # sentence, and the row of ages, which gains the merge's. The branches and the
@@ -144,7 +145,7 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "built": 17,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 6},
-                "shown": 7,
+                "shown": 8,
             },
         ],
         "loading": {"header": ["eager"], "conversation": ["lazy"]},

@@ -805,9 +805,7 @@ def test_activity_issue_velocity_and_updates_issues_source(
         assert issues_cov["state"] == "ready"
         issue_items = [row for row in body["rows"] if row["subject"]["type"] == "issue"]
         assert len(issue_items) > 0
-        assert all(
-            row["href"].startswith("https://github.com/octo/demo/issues/") for row in issue_items
-        )
+        assert all(row["href"].startswith("/issue/") for row in issue_items)
         assert any(row["kind"] == "issue-opened" for row in issue_items)
         closed_items = [row for row in issue_items if row["kind"] == "issue-closed"]
         assert len(closed_items) > 0

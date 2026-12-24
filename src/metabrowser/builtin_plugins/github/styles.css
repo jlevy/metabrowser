@@ -23,6 +23,7 @@
   flex-direction: column;
   padding: 0;
   color: var(--text);
+  container-type: inline-size;
 }
 /* The state and ages sit `--page-title-gap` below the title. The shared page header
    spaces and centers the remaining lines in a shared row envelope. The top pad is a view
@@ -1222,11 +1223,13 @@
   translate: none;
 }
 /* Center the title-size glyph in the first line even when the title wraps. */
-.github-pull-title > .github-pull-state-icon {
+.github-pull-title > .github-pull-state-icon,
+.github-pull-title > .github-issue-state-icon {
   width: 1em;
   height: 1lh;
 }
-.github-pull-title > .github-pull-state-icon svg {
+.github-pull-title > .github-pull-state-icon svg,
+.github-pull-title > .github-issue-state-icon svg {
   width: 1em;
   height: 1em;
 }
@@ -3043,6 +3046,7 @@
     align-items: flex-start;
     gap: 24px;
   }
+  .github-detail-layout > .github-rail-slot,
   .github-metadata-rail {
     flex: 0 0 15rem;
     width: 15rem;
@@ -3139,17 +3143,22 @@
   gap: 6px;
 }
 
-.github-rail-participant-avatar {
-  display: block;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-circle);
-  object-fit: cover;
-}
-
 .github-rail-participant-chip {
   display: inline-flex;
   align-items: center;
+}
+
+.github-rail-participant-chip .actor-identity {
+  gap: 0;
+}
+
+.github-rail-participant-chip .actor-identity > .actor-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .github-rail-lock-note {
@@ -3203,6 +3212,37 @@
   margin-left: 6px;
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-pull [role="tab"][data-count]::after {
+  content: " " attr(data-count);
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-rail-slot[hidden] {
+  display: none;
+}
+
+@container (min-width: 68rem) {
+  .github-pull:has(> .github-rail-slot:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15rem;
+    column-gap: 24px;
+    align-items: start;
+  }
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-pull-header,
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-sticky-slot,
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .page-reading-column:has(> .tab-bar) {
+    grid-column: 1 / -1;
+  }
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-pull-body {
+    grid-column: 1;
+  }
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-rail-slot {
+    grid-column: 2;
+  }
 }
 
 .github-edited-cue {

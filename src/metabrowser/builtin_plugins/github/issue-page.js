@@ -1,0 +1,1833 @@
+// A GitHub issue's page at `/issue/<n>`: header, sticky scroll bar, unified conversation
+// and timeline, inert KPress Markdown + Mermaid diagrams, and responsive 15 rem right-hand
+// metadata rail.
+//
+// Built strictly from `GET /api/plugin/github/issue?number=<n>`, `POST issue-refresh`,
+// `GET issue-markdown`, and `POST issue-timeline`, sharing all primitives with `pull-page.js`
+// through `github-ui.js`, `conversation-view.js`, and `metadata-rail.js`.
+//
+// Pure decisions live in `describeIssue` and `createIssueController` so browserless sessions
+// exercise them directly without a DOM.
+
+import {
+  buildConversationCard,
+  parseUnifiedTimelineProjection,
+  renderTimelineEventRow,
+  scrollToCommentFragment,
+  sharedRenderedTextCache,
+} from "./conversation-view.js";
+import {
+  rateLimitText,
+  refreshFailureText,
+  refreshRefusedText,
+  setupHelp,
+  unavailableText,
+} from "./copy.js";
+import {
+  actionText,
+  actorSentence,
+  agesLine,
+  authorLabel,
+  avatarUrl,
+  describeLabel,
+  h,
+  holdLiftText,
+  issueStateBadge,
+  knownLabels,
+  labelChip,
+  notice,
+  pageHeaderParts,
+  pendingSection,
+  placeChildren,
+  pullAge,
+  relativeAge,
+  retellAges,
+  rowStrut,
+  safeInternalHref,
+  showNote,
+  statusLine,
+  stickyHeaderBar,
+  titleHeading,
+} from "./github-ui.js";
+import {
+  displayIssueState,
+  ISSUE_STATES,
+  issueStateIcon,
+  listedIssueAnywhere,
+  listedIssueState,
+} from "./issue-state.js";
+import { renderMetadataRail } from "./metadata-rail.js";
+import { createOperationalRequests } from "./operational-requests.js";
+
+const ISSUE_ROUTE = "/api/plugin/github/issue";
+const ISSUE_REFRESH_ROUTE = "/api/plugin/github/issue-refresh";
+const ISSUE_MARKDOWN_ROUTE = "/api/plugin/github/issue-markdown";
+const ISSUE_TIMELINE_ROUTE = "/api/plugin/github/issue-timeline";
+const LABELS_REFRESH_ROUTE = "/api/plugin/github/labels-refresh";
+const VERIFIED_HEADER = "x-metabrowser-verified";
+const VERIFIED_RE = /^(catalog|fetch|probe) (\S+)(?: scanning)?$/u;
+const RECORD_REVISION_RE = /^[0-9a-f]{64}$/;
+const REDIRECT_PULL_RE = /^\/pull\/[1-9][0-9]{0,9}$/;
+
+export const ISSUE_FAST_POLL_MS = 1000;
+export const ISSUE_SLOW_POLL_MS = 30_000;
+export const ISSUE_MARKDOWN_CONCURRENCY = 2;
+const RECORD_RESPONSE_TIMEOUT_MS = 30_000;
+const REFRESH_ASK_MS = 500;
+const TEXT_DIAGRAM = 'pre[lang="mermaid"]';
+
+const REFRESH_FAILURES = Object.freeze({
+  not_found_or_private: "GitHub could not find this issue, or this account cannot read it.",
+  rate_limited: "GitHub rate-limited this request.",
+});
+const REFRESH_FAILED = "Could not refresh this issue.";
+const ABSENT_REASONS = Object.freeze({
+  not_github: "This folder is not a GitHub repository.",
+  not_cached: "This issue has not been fetched yet.",
+  missing: "This issue has not been fetched yet.",
+  unreadable: "The saved issue data could not be read; fetch again to replace it.",
+  corrupt: "The saved issue data could not be read; fetch again to replace it.",
+  schema_mismatch: "The saved issue data is from an older format; fetch again to update it.",
+  incompatible: "The saved issue data is from an older format; fetch again to update it.",
+  incompatible_schema: "The saved issue data is from an older format; fetch again to update it.",
+  too_large: "This issue is larger than the local size limit.",
+});
+const AUTO_FETCH_ABSENT_REASONS = new Set([
+  "not_cached",
+  "missing",
+  "corrupt",
+  "unreadable",
+  "incompatible",
+  "incompatible_schema",
+  "schema_mismatch",
+]);
+const TERMINAL_ABSENT_OUTCOMES = new Set([
+  "not_found_or_private",
+  "gh_missing",
+  "not_logged_in",
+  "rate_limited",
+]);
+
+const renderedCache = sharedRenderedTextCache;
+let kpressStylesSettled = false;
+/** @type {MetabrowserRepositoryLinksRuntime | null | undefined} */
+let repositoryLinksAnswer;
+
+/**
+ * @typedef {{
+ *   state: "absent" | "pending" | "current" | "stale",
+ *   reason: string | null,
+ *   source: string | null,
+ *   number: number,
+ *   has_issues_enabled?: boolean,
+ *   is_pull_request?: boolean,
+ *   redirect_to?: string,
+ *   fetched_at: string | null,
+ *   verified_at: string | null,
+ *   verified_by: string | null,
+ *   changed?: boolean,
+ *   record_revision: string | null,
+ *   record_held?: boolean,
+ *   fresh_for_s?: number,
+ *   probe_every_s?: number | null,
+ *   refreshing: boolean,
+ *   last_refresh: {outcome: string, message?: string | null, reset_at?: string | null, at?: string | null} | null,
+ *   record: Record<string, any> | null,
+ *   repository_labels?: unknown[],
+ *   labels_pending?: boolean,
+ * }} IssueEnvelope
+ *
+ * @typedef {{
+ *   number: number,
+ *   nowMs: number,
+ *   online?: boolean,
+ *   error?: string | null,
+ *   errorFromRefresh?: boolean,
+ *   fetching?: boolean,
+ *   refreshPending?: boolean,
+ *   refreshDue?: boolean,
+ *   readerRefresh?: boolean,
+ *   formatHold?: (liftMs: number, nowMs: number) => string,
+ * }} IssuePageContext
+ *
+ * @typedef {{
+ *   number: number,
+ *   source: string | null,
+ *   status: "loading" | "unavailable" | "absent" | "pending" | "current" | "stale",
+ *   isPullRequest: boolean,
+ *   redirectTo: string | null,
+ *   hasIssuesEnabled: boolean,
+ *   recordRevision: string | null,
+ *   refreshing: boolean,
+ *   revalidating: boolean,
+ *   canRefresh: boolean,
+ *   refreshFailed: boolean,
+ *   needsLabels: boolean,
+ *   freshness: string | null,
+ *   message: string | null,
+ *   failure: string | null,
+ *   failureHold: boolean,
+ *   failureHelp: string | null,
+ *   issue: null | {
+ *     number: number,
+ *     title: string,
+ *     body: string,
+ *     bodyTruncated: boolean,
+ *     state: "open" | "closed",
+ *     stateReason: string | null,
+ *     displayState: import("./issue-state.js").IssueDisplayState,
+ *     stateLabel: string,
+ *     author: string,
+ *     avatar: string | null,
+ *     authorAssociation: string,
+ *     authorIsBot: boolean,
+ *     createdAt: string,
+ *     updatedAt: string,
+ *     closedAt: string | null,
+ *     closedBy: string | null,
+ *     closedByAvatar: string | null,
+ *     labels: import("./github-ui.js").PullLabel[],
+ *     assignees: Array<{login: string, avatar_url: string | null}>,
+ *     milestone: {number?: number | null, title: string, state?: string | null, open_issues?: number | null, closed_issues?: number | null} | null,
+ *     issueType: {name: string, color?: string | null, description?: string | null} | null,
+ *     reactions: import("./github-ui.js").ReactionSummary[],
+ *     commentsCount: number,
+ *     locked: boolean,
+ *     activeLockReason: string | null,
+ *     pinned: boolean,
+ *     lastEditedAt: string | null,
+ *     parentIssue: {number: number, title: string, state: string, state_reason?: string | null, repository?: string | null, href?: string | null} | null,
+ *     subIssues: Array<{number: number, title: string, state: string, state_reason?: string | null, repository?: string | null, href?: string | null}>,
+ *     subIssuesSummary: {total: number, completed: number} | null,
+ *     linkedPrs: Array<{number: number, title: string, state: string, repository?: string | null, href?: string | null}>,
+ *     participants: Array<{login: string, avatar_url: string | null, is_bot?: boolean}>,
+ *     htmlUrl: string,
+ *   },
+ *   comments: Array<{
+ *     id: string,
+ *     part: string,
+ *     author: string,
+ *     avatar: string | null,
+ *     authorAssociation: string,
+ *     authorIsBot: boolean,
+ *     text: string,
+ *     truncated: boolean,
+ *     reactions: import("./github-ui.js").ReactionSummary[],
+ *     lastEditedAt: string | null,
+ *     isMinimized: boolean,
+ *     minimizedReason: string | null,
+ *     at: string,
+ *   }>,
+ *   knownLabels: Map<string, import("./github-ui.js").RepositoryLabel>,
+ *   notes: string[],
+ * }} IssueModel
+ */
+
+/** @param {unknown} v */
+function str(v) {
+  return typeof v === "string" ? v : "";
+}
+
+/** @param {unknown} v */
+function arr(v) {
+  return Array.isArray(v) ? v : [];
+}
+
+/** @param {unknown} login */
+function who(login) {
+  return typeof login === "string" && login ? login : "ghost";
+}
+
+/**
+ * Compute when a rate-limit hold lifts in epoch ms, or NaN when none applies.
+ * Reads `last_refresh.reset_at` (matching `issue_route.py` and `pull-page.js`).
+ *
+ * @param {IssueEnvelope | null} envelope
+ * @returns {number}
+ */
+export function issueRateLimitLifts(envelope) {
+  const last = envelope?.last_refresh ?? null;
+  if (last === null || last.outcome !== "rate_limited") {
+    return Number.NaN;
+  }
+  const lifts = [
+    typeof last.reset_at === "string" ? Date.parse(last.reset_at) : Number.NaN,
+    typeof last.at === "string"
+      ? Date.parse(last.at) + (envelope?.fresh_for_s ?? 0) * 1000
+      : Number.NaN,
+  ].filter(Number.isFinite);
+  return lifts.length === 0 ? Number.NaN : Math.max(...lifts);
+}
+
+/**
+ * Pure projection turning one `GET /api/plugin/github/issue` envelope + page state
+ * into the view model painted by `mountIssuePage`.
+ *
+ * @param {IssueEnvelope | null} envelope
+ * @param {IssuePageContext} page
+ * @returns {IssueModel}
+ */
+export function describeIssue(envelope, page) {
+  const rawRedirect = typeof envelope?.redirect_to === "string" ? envelope.redirect_to : "";
+  /** @type {IssueModel} */
+  const model = {
+    number: page.number,
+    source: envelope?.source ?? null,
+    status: "loading",
+    isPullRequest: envelope?.is_pull_request === true,
+    redirectTo: REDIRECT_PULL_RE.test(rawRedirect) ? rawRedirect : null,
+    hasIssuesEnabled: envelope?.has_issues_enabled !== false,
+    recordRevision: envelope?.record_revision ?? null,
+    refreshing: false,
+    revalidating: false,
+    canRefresh: false,
+    refreshFailed: false,
+    needsLabels: false,
+    freshness: null,
+    message: page.error ?? null,
+    failure: null,
+    failureHold: false,
+    failureHelp: null,
+    issue: null,
+    comments: [],
+    knownLabels: knownLabels(envelope?.repository_labels),
+    notes: [],
+  };
+
+  if (envelope === null) {
+    model.status = page.error ? "unavailable" : "loading";
+    return model;
+  }
+
+  model.status = envelope.state;
+  const offline = page.online === false;
+  const news = envelope.record === null || envelope.changed === true || page.readerRefresh === true;
+  model.refreshing = (envelope.refreshing && news) || page.refreshPending === true;
+  model.revalidating = model.refreshing || (page.refreshDue === true && news);
+
+  const last = envelope.last_refresh;
+  const heldUntil = issueRateLimitLifts(envelope);
+  const held = Number.isFinite(heldUntil) && heldUntil > page.nowMs;
+  if (last?.outcome === "rate_limited" && !envelope.refreshing) {
+    model.failureHold = true;
+    model.failure = rateLimitText(
+      Number.isFinite(heldUntil) ? (page.formatHold ?? holdLiftText)(heldUntil, page.nowMs) : null,
+    );
+  } else if (last !== null && last.outcome !== "succeeded" && !envelope.refreshing) {
+    model.failure = refreshFailureText(last.outcome, REFRESH_FAILURES, REFRESH_FAILED);
+    const help = setupHelp(last.outcome);
+    if (help !== undefined) {
+      model.failureHelp = help;
+    }
+  }
+  model.refreshFailed =
+    (model.failure !== null && !model.failureHold) ||
+    (Boolean(page.error) && page.errorFromRefresh === true);
+
+  const record = envelope.record;
+  if (record === null || typeof record.issue !== "object" || record.issue === null) {
+    if (model.isPullRequest && model.redirectTo) {
+      model.message = `Issue #${page.number} is a pull request.`;
+      return model;
+    }
+    if (!model.hasIssuesEnabled) {
+      model.message = "Issues are disabled for this repository.";
+      return model;
+    }
+    if (!model.message && envelope.state === "absent" && !model.refreshing) {
+      const reasonKey = /** @type {keyof typeof ABSENT_REASONS} */ (
+        envelope.reason ?? "not_cached"
+      );
+      model.message = ABSENT_REASONS[reasonKey] ?? ABSENT_REASONS.not_cached;
+    }
+    model.canRefresh =
+      envelope.reason !== "not_github" &&
+      !envelope.refreshing &&
+      !model.refreshing &&
+      !page.fetching &&
+      !offline &&
+      !held;
+    if (model.refreshing || envelope.state === "pending") {
+      model.freshness = "Fetching issue…";
+    }
+    return model;
+  }
+
+  const raw = record.issue;
+  const known = model.knownLabels;
+  const labels = arr(raw.labels).map((entry) => describeLabel(entry, known));
+  model.needsLabels =
+    !envelope.labels_pending &&
+    arr(raw.labels).some((entry) => {
+      const name = str(entry?.name);
+      return Boolean(name) && !str(entry?.color) && !known.has(name);
+    });
+
+  const display = displayIssueState({
+    state: raw.state === "closed" ? "closed" : "open",
+    state_reason: typeof raw.state_reason === "string" ? raw.state_reason : null,
+  });
+
+  const subTotal = typeof raw.sub_issues_total === "number" ? raw.sub_issues_total : 0;
+  const subCompleted = typeof raw.sub_issues_completed === "number" ? raw.sub_issues_completed : 0;
+  const repoSlugFromUrl = (/** @type {unknown} */ value) => {
+    if (typeof value !== "string") {
+      return null;
+    }
+    const m = /^https:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:\/|$)/i.exec(
+      value,
+    );
+    return m ? m[1] : null;
+  };
+  const sameRepoSlug = repoSlugFromUrl(envelope.source);
+  const subIssueLink = (/** @type {Record<string, any>} */ item) => {
+    const explicitRepo =
+      typeof item.repository === "string" && item.repository ? item.repository : null;
+    const urlRepo = repoSlugFromUrl(item.html_url);
+    const repo = explicitRepo ?? urlRepo;
+    const isCrossRepo =
+      repo !== null && (sameRepoSlug === null || repo.toLowerCase() !== sameRepoSlug.toLowerCase());
+    return {
+      number: item.number,
+      title: str(item.title),
+      state: str(item.state) || "open",
+      state_reason: typeof item.state_reason === "string" ? item.state_reason : null,
+      repository: isCrossRepo ? repo : null,
+      href: isCrossRepo
+        ? str(item.html_url) || str(item.href) || null
+        : str(item.href) || `/issue/${item.number}`,
+    };
+  };
+
+  model.issue = {
+    number: typeof raw.number === "number" ? raw.number : page.number,
+    title: str(raw.title) || `Issue #${page.number}`,
+    body: str(raw.body),
+    bodyTruncated: raw.body_truncated === true,
+    state: raw.state === "closed" ? "closed" : "open",
+    stateReason: typeof raw.state_reason === "string" ? raw.state_reason : null,
+    displayState: display,
+    stateLabel: ISSUE_STATES[display].label,
+    author: who(raw.author),
+    avatar: avatarUrl(raw.author_avatar_url),
+    authorAssociation: str(raw.author_association) || "none",
+    authorIsBot: raw.author_is_bot === true,
+    createdAt: str(raw.created_at),
+    updatedAt: str(raw.updated_at),
+    closedAt: typeof raw.closed_at === "string" ? raw.closed_at : null,
+    closedBy: typeof raw.closed_by === "string" ? raw.closed_by : null,
+    closedByAvatar: avatarUrl(raw.closed_by_avatar_url),
+    labels,
+    assignees: arr(raw.assignees)
+      .filter((a) => a && typeof a.login === "string")
+      .map((a) => ({ login: a.login, avatar_url: avatarUrl(a.avatar_url) })),
+    milestone:
+      raw.milestone && typeof raw.milestone === "object" && typeof raw.milestone.title === "string"
+        ? {
+            number: typeof raw.milestone.number === "number" ? raw.milestone.number : null,
+            title: raw.milestone.title,
+            state: typeof raw.milestone.state === "string" ? raw.milestone.state : null,
+            open_issues:
+              typeof raw.milestone.open_issues === "number" ? raw.milestone.open_issues : null,
+            closed_issues:
+              typeof raw.milestone.closed_issues === "number" ? raw.milestone.closed_issues : null,
+          }
+        : null,
+    issueType:
+      raw.issue_type &&
+      typeof raw.issue_type === "object" &&
+      typeof raw.issue_type.name === "string"
+        ? {
+            name: raw.issue_type.name,
+            color: typeof raw.issue_type.color === "string" ? raw.issue_type.color : null,
+            description:
+              typeof raw.issue_type.description === "string" ? raw.issue_type.description : null,
+          }
+        : null,
+    reactions: arr(raw.reactions)
+      .filter((r) => r && typeof r.content === "string" && typeof r.count === "number")
+      .map((r) => ({ content: r.content, count: r.count })),
+    commentsCount:
+      typeof raw.comments_count === "number" ? raw.comments_count : arr(record.comments).length,
+    locked: raw.locked === true,
+    activeLockReason: typeof raw.active_lock_reason === "string" ? raw.active_lock_reason : null,
+    pinned: raw.pinned === true,
+    lastEditedAt: typeof raw.last_edited_at === "string" ? raw.last_edited_at : null,
+    parentIssue:
+      raw.parent_issue &&
+      typeof raw.parent_issue === "object" &&
+      typeof raw.parent_issue.number === "number"
+        ? subIssueLink(raw.parent_issue)
+        : null,
+    subIssues: arr(raw.sub_issues)
+      .filter((item) => item && typeof item.number === "number")
+      .map((item) => subIssueLink(item)),
+    subIssuesSummary: subTotal > 0 ? { total: subTotal, completed: subCompleted } : null,
+    linkedPrs: arr(raw.linked_prs)
+      .filter((item) => item && typeof item.number === "number")
+      .map((item) => ({
+        number: item.number,
+        title: str(item.title),
+        state: str(item.state) || "open",
+        repository: typeof item.repository === "string" ? item.repository : null,
+        href: str(item.href) || (item.repository ? null : `/pull/${item.number}`),
+      })),
+    participants: arr(raw.participants)
+      .filter((p) => p && typeof p.login === "string")
+      .map((p) => ({
+        login: p.login,
+        avatar_url: avatarUrl(p.avatar_url),
+        is_bot: p.is_bot === true,
+      })),
+    htmlUrl: str(raw.html_url) || "https://github.com/",
+  };
+
+  model.comments = arr(record.comments).map((entry) => {
+    const ident = str(entry?.timeline_id) || String(entry?.id ?? "");
+    return {
+      id: ident,
+      part: `issue_comment/${ident}`,
+      author: who(entry?.author),
+      avatar: avatarUrl(entry?.author_avatar_url),
+      authorAssociation: str(entry?.author_association) || "none",
+      authorIsBot: entry?.author_is_bot === true,
+      text: str(entry?.body),
+      truncated: entry?.body_truncated === true,
+      reactions: arr(entry?.reactions)
+        .filter((r) => r && typeof r.content === "string" && typeof r.count === "number")
+        .map((r) => ({ content: r.content, count: r.count })),
+      lastEditedAt: typeof entry?.last_edited_at === "string" ? entry.last_edited_at : null,
+      isMinimized: entry?.is_minimized === true,
+      minimizedReason: typeof entry?.minimized_reason === "string" ? entry.minimized_reason : null,
+      at: str(entry?.created_at),
+    };
+  });
+
+  if (record.truncated?.comments) {
+    model.notes.push("Older or trailing comments were cut at the local comment limit.");
+  }
+  if (record.truncated?.text) {
+    model.notes.push("Some long comment text was cut.");
+  }
+
+  const stamp = envelope.verified_at ?? envelope.fetched_at;
+  if (model.refreshing) {
+    model.freshness = "Refreshing…";
+  } else if (offline && stamp) {
+    model.freshness = `Offline · updated ${relativeAge(stamp, page.nowMs)}`;
+  } else if (stamp) {
+    model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
+  }
+  model.canRefresh = !envelope.refreshing && !page.fetching && !offline && !held;
+  return model;
+}
+
+/** @type {WeakMap<object, Map<string, string>>} */
+const commentBodyIndex = new WeakMap();
+
+/**
+ * Resolve one part's raw text from an IssueRecord dict (`body` or `issue_comment/<id>`)
+ * in O(1) time via a per-record comment body index.
+ *
+ * @param {Record<string, any> | null} record
+ * @param {string} part
+ * @returns {string | null}
+ */
+export function issuePartText(record, part) {
+  if (!record || typeof record !== "object") {
+    return null;
+  }
+  if (part === "body") {
+    return str(record.issue?.body);
+  }
+  const [kind, ident] = part.split("/");
+  if (kind !== "issue_comment" || !ident) {
+    return null;
+  }
+  let index = commentBodyIndex.get(record);
+  if (index === undefined) {
+    index = new Map();
+    for (const entry of arr(record.comments)) {
+      const id = str(entry?.timeline_id) || String(entry?.id ?? "");
+      if (id) {
+        index.set(id, str(entry?.body));
+      }
+    }
+    commentBodyIndex.set(record, index);
+  }
+  return index.has(ident) ? (index.get(ident) ?? null) : null;
+}
+
+/**
+ * Pure controller owning polling, conditional refresh, auto-fetch on absent records,
+ * Markdown queue, and timeline projection for one issue page (`/issue/<n>`).
+ * Browserless tests drive it directly.
+ *
+ * @param {{
+ *   request(method: "GET" | "POST", route: string, options?: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<{status: number, etag: string | null, body: unknown, verified?: string | null}>,
+ *   schedule(callback: () => void, delayMs: number): unknown,
+ *   cancel(handle: unknown): void,
+ *   now(): number,
+ *   isVisible(): boolean,
+ *   isOnline?(): boolean,
+ *   formatHold?(liftMs: number, nowMs: number): string,
+ *   render(model: IssueModel): void,
+ *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
+ *   renderTimeline?(projection: import("./conversation-view.js").UnifiedTimelineProjection): void,
+ *   textUnavailable?(part: string, text: string, note: string | null): void,
+ * }} deps
+ * @param {{number: number}} options
+ */
+export function createIssueController(deps, options) {
+  const number = options.number;
+  /** @type {IssueEnvelope | null} */
+  let envelope = null;
+  /** @type {string | null} */
+  let etag = null;
+  let disposed = false;
+  let fetching = false;
+  let refreshPending = false;
+  let readerRefresh = false;
+  let coldAutoFetched = false;
+  let staleAutoAsked = false;
+  let labelsAsked = false;
+  /** @type {string | null} */
+  let error = null;
+  let errorFromRefresh = false;
+  /** @type {unknown} */
+  let pollTimer = null;
+  /** @type {unknown} */
+  let askTimer = null;
+  /** @type {AbortController | null} */
+  let inflight = null;
+
+  /** @type {string[]} */
+  const mdQueue = [];
+  /** @type {Set<string>} */
+  const mdPending = new Set();
+  /** @type {Set<string>} */
+  const mdDone = new Set();
+  let mdInflight = 0;
+  /** @type {string | null} */
+  let mdRevision = null;
+
+  /** @type {string | null} */
+  let timelineRevision = null;
+  let timelineRequested = false;
+
+  const isOnline = () => (deps.isOnline ? deps.isOnline() : true);
+
+  function currentModel() {
+    return describeIssue(envelope, {
+      number,
+      nowMs: deps.now(),
+      online: isOnline(),
+      error,
+      errorFromRefresh,
+      fetching,
+      refreshPending,
+      readerRefresh,
+      formatHold: deps.formatHold,
+    });
+  }
+
+  function paint() {
+    if (disposed) {
+      return;
+    }
+    const model = currentModel();
+    deps.render(model);
+    if (model.needsLabels && !labelsAsked && isOnline()) {
+      labelsAsked = true;
+      void deps.request("POST", LABELS_REFRESH_ROUTE, { body: {} }).catch(() => {});
+    }
+    if (
+      model.recordRevision &&
+      model.issue &&
+      (timelineRevision !== model.recordRevision || !timelineRequested)
+    ) {
+      timelineRevision = model.recordRevision;
+      timelineRequested = true;
+      void loadTimeline(model.recordRevision);
+    }
+  }
+
+  /** @param {string} revision */
+  async function loadTimeline(revision) {
+    if (disposed || !deps.renderTimeline) {
+      return;
+    }
+    try {
+      const res = await deps.request("POST", ISSUE_TIMELINE_ROUTE, {
+        body: { number, record_revision: revision, cached_only: !isOnline() },
+      });
+      if (disposed || envelope?.record_revision !== revision) {
+        return;
+      }
+      if (res.status === 200) {
+        const parsed = parseUnifiedTimelineProjection(res.body, revision);
+        if (parsed) {
+          deps.renderTimeline(parsed);
+        }
+      }
+    } catch {
+      // Timeline is an optional enrichment; conversation cards remain intact.
+    }
+  }
+
+  function schedulePoll() {
+    if (pollTimer !== null) {
+      deps.cancel(pollTimer);
+      pollTimer = null;
+    }
+    if (disposed || !deps.isVisible()) {
+      return;
+    }
+    const fast =
+      envelope === null || envelope.refreshing || envelope.state === "pending" || refreshPending;
+    pollTimer = deps.schedule(
+      () => {
+        pollTimer = null;
+        void poll();
+      },
+      fast ? ISSUE_FAST_POLL_MS : ISSUE_SLOW_POLL_MS,
+    );
+  }
+
+  /** @param {IssueEnvelope} next */
+  function shouldAutoFetchAbsent(next) {
+    return (
+      next.state === "absent" &&
+      !next.refreshing &&
+      !coldAutoFetched &&
+      next.has_issues_enabled !== false &&
+      next.is_pull_request !== true &&
+      next.reason !== "not_github" &&
+      (next.reason === null || AUTO_FETCH_ABSENT_REASONS.has(next.reason)) &&
+      !TERMINAL_ABSENT_OUTCOMES.has(next.last_refresh?.outcome ?? "") &&
+      isOnline() &&
+      !(issueRateLimitLifts(next) > deps.now())
+    );
+  }
+
+  async function poll() {
+    if (disposed) {
+      return;
+    }
+    inflight?.abort();
+    const ac = new AbortController();
+    inflight = ac;
+    try {
+      const res = await deps.request("GET", `${ISSUE_ROUTE}?number=${number}`, {
+        etag,
+        signal: ac.signal,
+      });
+      if (disposed || ac.signal.aborted) {
+        return;
+      }
+      if (res.status === 304 && envelope !== null) {
+        const found = VERIFIED_RE.exec(res.verified ?? "");
+        if (found !== null) {
+          envelope = {
+            ...envelope,
+            verified_by: found[1],
+            verified_at: found[2],
+          };
+        }
+        error = null;
+        errorFromRefresh = false;
+        paint();
+        schedulePoll();
+        return;
+      }
+      if (res.status === 200 && res.body && typeof res.body === "object") {
+        const next = /** @type {IssueEnvelope} */ (res.body);
+        const revChanged = next.record_revision !== mdRevision;
+        envelope = next;
+        etag = res.etag;
+        if (!next.refreshing) {
+          refreshPending = false;
+          readerRefresh = false;
+        }
+        error = null;
+        errorFromRefresh = false;
+        if (next.state === "current" || revChanged) {
+          staleAutoAsked = false;
+        }
+        if (revChanged) {
+          mdRevision = next.record_revision;
+          mdQueue.length = 0;
+          mdPending.clear();
+          mdDone.clear();
+        }
+        if (shouldAutoFetchAbsent(next)) {
+          coldAutoFetched = true;
+          void askRefresh({ retry: true, held: false });
+          return;
+        }
+        paint();
+        if (
+          next.state === "stale" &&
+          !next.refreshing &&
+          !staleAutoAsked &&
+          isOnline() &&
+          !(issueRateLimitLifts(next) > deps.now())
+        ) {
+          staleAutoAsked = true;
+          if (askTimer !== null) {
+            deps.cancel(askTimer);
+          }
+          askTimer = deps.schedule(() => {
+            askTimer = null;
+            void askRefresh({ retry: false, held: true });
+          }, REFRESH_ASK_MS);
+        }
+      } else {
+        error = unavailableText("This issue");
+        errorFromRefresh = false;
+        paint();
+      }
+    } catch {
+      if (!disposed && !ac.signal.aborted) {
+        error = "Could not load this issue from the server.";
+        errorFromRefresh = false;
+        paint();
+      }
+    } finally {
+      if (inflight === ac) {
+        inflight = null;
+      }
+      schedulePoll();
+    }
+  }
+
+  /** @param {{retry: boolean, held: boolean}} opts */
+  async function askRefresh(opts) {
+    if (disposed || fetching || !isOnline()) {
+      return;
+    }
+    fetching = true;
+    refreshPending = true;
+    if (opts.retry) {
+      readerRefresh = true;
+    }
+    error = null;
+    errorFromRefresh = false;
+    paint();
+    try {
+      const heldRevision =
+        opts.held &&
+        typeof envelope?.record_revision === "string" &&
+        RECORD_REVISION_RE.test(envelope.record_revision)
+          ? envelope.record_revision
+          : undefined;
+      /** @type {{number: number, retry: boolean, held?: string}} */
+      const requestBody = {
+        number,
+        retry: opts.retry,
+        ...(heldRevision !== undefined ? { held: heldRevision } : {}),
+      };
+      const res = await deps.request("POST", ISSUE_REFRESH_ROUTE, {
+        body: requestBody,
+      });
+      if (disposed) {
+        return;
+      }
+      if (res.status >= 400) {
+        refreshPending = false;
+        readerRefresh = false;
+        const code =
+          res.body &&
+          typeof res.body === "object" &&
+          typeof (/** @type {Record<string, unknown>} */ (res.body).code) === "string"
+            ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (res.body).code)
+            : null;
+        error = refreshRefusedText("The refresh", code);
+        errorFromRefresh = true;
+        paint();
+      } else {
+        const answer =
+          res.body && typeof res.body === "object"
+            ? /** @type {Record<string, unknown>} */ (res.body)
+            : null;
+        const returnedIssue =
+          answer?.issue && typeof answer.issue === "object"
+            ? /** @type {IssueEnvelope} */ (answer.issue)
+            : null;
+        if (returnedIssue !== null) {
+          const merged =
+            returnedIssue.record_held === true && envelope?.record
+              ? { ...returnedIssue, record: envelope.record }
+              : returnedIssue;
+          const revChanged = merged.record_revision !== mdRevision;
+          envelope = merged;
+          etag = null;
+          if (merged.state === "current" || revChanged) {
+            staleAutoAsked = false;
+          }
+          if (revChanged) {
+            mdRevision = merged.record_revision;
+            mdQueue.length = 0;
+            mdPending.clear();
+            mdDone.clear();
+          }
+          if (!merged.refreshing && answer?.refresh !== "started" && answer?.refresh !== "joined") {
+            refreshPending = false;
+            readerRefresh = false;
+          }
+          paint();
+        } else {
+          void poll();
+        }
+      }
+    } catch {
+      if (!disposed) {
+        refreshPending = false;
+        readerRefresh = false;
+        error = "Could not start issue refresh.";
+        errorFromRefresh = true;
+        paint();
+      }
+    } finally {
+      fetching = false;
+      schedulePoll();
+    }
+  }
+
+  function pumpMarkdown() {
+    while (!disposed && mdInflight < ISSUE_MARKDOWN_CONCURRENCY && mdQueue.length > 0) {
+      const part = /** @type {string} */ (mdQueue.shift());
+      const env = envelope;
+      const rev = env?.record_revision ?? null;
+      const src = env?.source ?? null;
+      const raw = issuePartText(env?.record ?? null, part);
+      if (rev === null || raw === null) {
+        mdPending.delete(part);
+        continue;
+      }
+      const kept = renderedCache.lookup(src, "issue", number, part, raw);
+      if (kept !== null) {
+        mdPending.delete(part);
+        mdDone.add(part);
+        deps.renderMarkdown(part, kept, raw);
+        continue;
+      }
+      mdInflight += 1;
+      void deps
+        .request("GET", `${ISSUE_MARKDOWN_ROUTE}?number=${number}&part=${encodeURIComponent(part)}`)
+        .then((res) => {
+          if (disposed || envelope?.record_revision !== rev) {
+            return;
+          }
+          if (res.status === 200 && res.body && typeof res.body === "object") {
+            const rendered = /** @type {Record<string, any>} */ (res.body);
+            renderedCache.remember(src, "issue", number, part, raw, rendered);
+            mdDone.add(part);
+            deps.renderMarkdown(part, rendered, raw);
+          } else {
+            deps.textUnavailable?.(part, raw, "Could not render Markdown for this comment.");
+          }
+        })
+        .catch(() => {
+          if (!disposed && envelope?.record_revision === rev) {
+            deps.textUnavailable?.(part, raw, "Could not render Markdown for this comment.");
+          }
+        })
+        .finally(() => {
+          mdInflight -= 1;
+          mdPending.delete(part);
+          pumpMarkdown();
+        });
+    }
+  }
+
+  /** @param {string} part */
+  function requestMarkdown(part) {
+    if (disposed || mdDone.has(part) || mdPending.has(part)) {
+      return;
+    }
+    const raw = issuePartText(envelope?.record ?? null, part);
+    if (raw === null) {
+      return;
+    }
+    const kept = renderedCache.lookup(envelope?.source ?? null, "issue", number, part, raw);
+    if (kept !== null) {
+      mdDone.add(part);
+      deps.renderMarkdown(part, kept, raw);
+      return;
+    }
+    mdPending.add(part);
+    mdQueue.push(part);
+    pumpMarkdown();
+  }
+
+  function start() {
+    paint();
+    void poll();
+  }
+
+  function refresh() {
+    void askRefresh({ retry: true, held: false });
+  }
+
+  function onVisibility() {
+    if (!disposed && deps.isVisible()) {
+      void poll();
+    } else if (pollTimer !== null) {
+      deps.cancel(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function dispose() {
+    disposed = true;
+    inflight?.abort();
+    inflight = null;
+    if (pollTimer !== null) {
+      deps.cancel(pollTimer);
+      pollTimer = null;
+    }
+    if (askTimer !== null) {
+      deps.cancel(askTimer);
+      askTimer = null;
+    }
+  }
+
+  return Object.freeze({
+    start,
+    poll,
+    refresh,
+    requestMarkdown,
+    onVisibility,
+    snapshot: () => currentModel(),
+    dispose,
+  });
+}
+
+/**
+ * Mount the `/issue/<n>` page into *container*. Browser only.
+ *
+ * @param {HTMLElement} container
+ * @param {MetabrowserPublicRenderContext} ctx
+ * @param {MetabrowserPublicSdk} mb
+ */
+export function mountIssuePage(container, ctx, mb) {
+  const number = typeof ctx.number === "number" ? ctx.number : 0;
+  const requests = createOperationalRequests(mb.errors);
+  const listening = new AbortController();
+  const { signal } = listening;
+
+  container.classList.add("github-pull", "github-issue-page");
+  const {
+    header,
+    opened: openedRow,
+    meta,
+    labels: { row: labelsRow, list: labelList },
+    status: statusRow,
+  } = pageHeaderParts();
+  const { row: stateRow, details: stateDetails } = meta;
+
+  const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const stickySlot = h("div", { class: "github-sticky-slot" });
+  const body = h("div", { class: "github-pull-body github-detail-main page-reading-column" });
+  const railSlot = h("div", { class: "github-rail-slot" });
+  const layout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
+  const shell = h("div", { class: "github-detail-shell" }, [layout]);
+  const live = h("span", { class: "sr-only", "aria-live": "polite" });
+
+  container.replaceChildren(stickySlot, header, shell, live);
+
+  /** @type {IssueModel | null} */
+  let shown = null;
+  /** @type {import("./conversation-view.js").UnifiedTimelineProjection | null} */
+  let timelineProjection = null;
+  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
+  let sticky = null;
+  let redirected = false;
+  let settledReady = false;
+  /** @type {() => void} */
+  let resolveReady = () => {};
+  const ready = new Promise((resolve) => {
+    resolveReady = () => {
+      if (!settledReady) {
+        settledReady = true;
+        resolve(undefined);
+      }
+    };
+  });
+
+  /** @type {{state: import("./issue-state.js").IssueDisplayState, title: string} | null | undefined} */
+  let coldSeed;
+  /** @type {boolean | null} */
+  let coldHeld = null;
+  /** @type {string | null} */
+  let mountedCounterpartPath = null;
+  /** @type {string | null} */
+  let lastHeaderKey = null;
+  /** @type {string | null} */
+  let lastBodyKey = null;
+  /** @type {string | null} */
+  let lastBodyRevision = null;
+  /** @type {import("./conversation-view.js").UnifiedTimelineProjection | null} */
+  let lastBodyTimeline = null;
+  /** @type {{key: string, node: HTMLElement | null}} */
+  let railCache = { key: "", node: null };
+
+  /** @type {Map<string, HTMLElement>} */
+  const textSlots = new Map();
+  /** @type {Map<Element, {dispose(): void}>} */
+  const textDiagrams = new Map();
+  /** @type {Map<Element, Element>} */
+  const textPreviews = new Map();
+  /** @type {Promise<void> | null} */
+  let documentStyles = null;
+  /** @type {MetabrowserRepositoryLinksRuntime | null} */
+  let repositoryLinks = repositoryLinksAnswer ?? null;
+
+  const repositoryLinksReady = (
+    mb.repository ? mb.loadRepositoryLinks() : Promise.resolve(null)
+  ).then((links) => {
+    repositoryLinksAnswer = links;
+    repositoryLinks = links;
+  });
+
+  /** @type {Promise<MetabrowserInertHtmlRuntime | null>} */
+  const inertReady = Promise.all([mb.ensureAsset("inert-html"), repositoryLinksReady])
+    .then(() => window.MetabrowserInertHtml ?? null)
+    .catch(() => null);
+
+  const pane = /** @type {HTMLElement | null} */ (container.closest("[data-kpress-viewport]"));
+
+  /**
+   * Look up a cached catalog summary for *number* so cold open paints the real title
+   * and state glyph immediately while the full record fetches.
+   *
+   * @param {string | null} source
+   * @returns {{state: import("./issue-state.js").IssueDisplayState, title: string} | null}
+   */
+  function resolveColdSeed(source) {
+    if (coldSeed !== undefined) {
+      return coldSeed;
+    }
+    const obj = mb.objects?.get?.({ type: "issue", id: String(number) });
+    if (obj && typeof obj.title === "string" && obj.title.trim() !== "") {
+      coldSeed = {
+        state: displayIssueState(obj),
+        title: obj.title,
+      };
+      return coldSeed;
+    }
+    const listed = listedIssueState(source, number) ?? listedIssueAnywhere(number);
+    if (listed && typeof listed.title === "string" && listed.title.trim() !== "") {
+      coldSeed = {
+        state: listed.state,
+        title: listed.title,
+      };
+      return coldSeed;
+    }
+    coldSeed = null;
+    return null;
+  }
+
+  /** @param {string} href */
+  function openRoute(href) {
+    const safe = safeInternalHref(href);
+    if (safe === null) {
+      return;
+    }
+    const hashIdx = safe.indexOf("#");
+    if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
+      window.history?.pushState?.(window.history.state, "", safe);
+      scrollToCommentFragment(body, mb, signal);
+      return;
+    }
+    if (typeof mb.navigation?.openRoute === "function") {
+      void mb.navigation.openRoute(safe);
+    } else {
+      window.location.assign(safe);
+    }
+  }
+
+  /** @param {string} anchorId */
+  function onCommentAnchorClick(anchorId) {
+    window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
+    scrollToCommentFragment(body, mb, signal);
+  }
+
+  /** @param {Parameters<MetabrowserPublicSdk["loadKpressAssets"]>[0]} assets */
+  function ensureStyles(assets) {
+    if (documentStyles === null && assets) {
+      documentStyles = mb.loadKpressAssets(assets).then(
+        () => {
+          kpressStylesSettled = true;
+        },
+        (err) => {
+          console.warn("metabrowser github: issue text styles did not load", err);
+        },
+      );
+    }
+    return documentStyles ?? Promise.resolve();
+  }
+
+  function disposeAllDiagrams() {
+    for (const diagram of textDiagrams.values()) {
+      diagram.dispose();
+    }
+    textDiagrams.clear();
+  }
+
+  /** @param {Element} slot */
+  function disposeSlotPreviews(slot) {
+    const prev = textPreviews.get(slot);
+    if (prev !== undefined) {
+      mb.disposePreviews?.(prev);
+      textPreviews.delete(slot);
+    }
+  }
+
+  function disposeAllPreviews() {
+    for (const prose of textPreviews.values()) {
+      mb.disposePreviews?.(prose);
+    }
+    textPreviews.clear();
+  }
+
+  /**
+   * @param {Element} slot
+   * @param {HTMLElement} article
+   */
+  function drawDiagrams(slot, article) {
+    textDiagrams.get(slot)?.dispose();
+    textDiagrams.delete(slot);
+    if (article.querySelector(TEXT_DIAGRAM) === null) {
+      return;
+    }
+    let gone = false;
+    /** @type {{dispose(): void} | null} */
+    let drawn = null;
+    textDiagrams.set(slot, {
+      dispose() {
+        gone = true;
+        drawn?.dispose();
+        drawn = null;
+      },
+    });
+    void mb.plugins
+      .load("markdown")
+      .then((markdown) => {
+        if (!gone && !signal.aborted) {
+          drawn = markdown.drawDiagrams(article, { isolated: true });
+        }
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * @param {string} part
+   * @param {Record<string, any>} rendered
+   * @param {string} rawText
+   */
+  function paintMarkdownPart(part, rendered, rawText) {
+    const slot = textSlots.get(part);
+    if (!slot || signal.aborted) {
+      return;
+    }
+    void Promise.all([inertReady, ensureStyles(rendered.assets)]).then(([inert]) => {
+      if (signal.aborted || !inert || textSlots.get(part) !== slot) {
+        return;
+      }
+      const base = shown?.issue?.htmlUrl ?? "https://github.com/";
+      const prose = inert.kpressProse(
+        inert.sanitizeHtml(String(rendered.html), base, true),
+        document,
+      );
+      disposeSlotPreviews(slot);
+      repositoryLinks?.enhance(prose, mb, {
+        text: { head: null },
+        open: (target) => {
+          if (target.kind === "route") {
+            openRoute(target.href);
+            return true;
+          }
+          return false;
+        },
+      });
+      textPreviews.set(slot, prose);
+      const article = h("article", { class: "kpress kpress-inert" }, [prose]);
+      drawDiagrams(slot, article);
+      slot.replaceChildren(h("div", { class: "metabrowser-kpress-host" }, [article]));
+      slot.dataset.rendered = "1";
+    });
+    if (!kpressStylesSettled && rawText.trim() === "") {
+      slot.replaceChildren(h("p", { class: "github-pull-quiet" }, ["No description provided."]));
+    }
+  }
+
+  /**
+   * @param {string} part
+   * @param {string} rawText
+   * @param {boolean} truncated
+   * @param {Map<string, HTMLElement> | null} reusableSlots
+   * @param {Map<string, HTMLElement>} nextSlots
+   */
+  function makeTextSlot(part, rawText, truncated, reusableSlots, nextSlots) {
+    const reused = reusableSlots?.get(part);
+    if (reused) {
+      nextSlots.set(part, reused);
+      return reused;
+    }
+    const slot = h("div", { class: "github-pull-text", "data-part": part });
+    if (rawText.trim() === "") {
+      slot.append(
+        h("p", { class: "github-pull-quiet" }, [
+          part === "body" ? "No description provided." : "No comment text.",
+        ]),
+      );
+    } else {
+      const kept = renderedCache.lookup(shown?.source ?? null, "issue", number, part, rawText);
+      if (kept !== null) {
+        nextSlots.set(part, slot);
+        textSlots.set(part, slot);
+        paintMarkdownPart(part, kept, rawText);
+      } else {
+        slot.append(h("pre", { class: "github-pull-plain" }, [rawText]));
+        nextSlots.set(part, slot);
+        textSlots.set(part, slot);
+        controller.requestMarkdown(part);
+      }
+    }
+    if (truncated) {
+      slot.append(notice("warning", ["This text was cut at the local size limit."]));
+    }
+    nextSlots.set(part, slot);
+    return slot;
+  }
+
+  /** @param {IssueModel} model */
+  function paintHeader(model) {
+    const pathname = window.location.pathname;
+    if (typeof mb.mountCounterpart === "function" && pathname !== mountedCounterpartPath) {
+      mountedCounterpartPath = pathname;
+      void mb.mountCounterpart(counterpartCorner, pathname);
+    }
+    const isColdWaiting =
+      !model.issue &&
+      (model.status === "loading" || model.status === "pending" || model.refreshing);
+    if (coldHeld === null) {
+      coldHeld = isColdWaiting;
+    } else if (!isColdWaiting) {
+      coldHeld = false;
+    }
+    header.classList.toggle("github-pull-cold", coldHeld);
+
+    if (!model.issue) {
+      const seed = resolveColdSeed(model.source);
+      const coldKey = JSON.stringify([
+        "cold",
+        seed?.state ?? null,
+        seed?.title ?? null,
+        model.canRefresh,
+        model.failure,
+        model.message,
+        model.freshness,
+      ]);
+      if (coldKey !== lastHeaderKey) {
+        lastHeaderKey = coldKey;
+        const heading =
+          seed !== null
+            ? titleHeading(
+                issueStateIcon(seed.state, { named: true }),
+                mb.titleNodes(seed.title),
+                model.number,
+              ).heading
+            : h("h1", { class: "page-heading github-pull-title" }, [`Issue #${model.number}`]);
+        const remedy = model.canRefresh ? statusLine.action("Fetch issue") : null;
+        if (remedy) {
+          remedy.addEventListener("click", () => controller.refresh(), { signal });
+        }
+        const end = statusLine.end();
+        if (remedy) {
+          end.append(remedy);
+        }
+        const msgText = model.failure ?? model.message;
+        placeChildren(statusRow, [
+          ...(msgText
+            ? [model.failure ? statusLine.failure(msgText, signal) : statusLine.message(msgText)]
+            : []),
+          end,
+        ]);
+        statusLine.failed(statusRow, Boolean(model.failure));
+        statusRow.hidden = !msgText && !remedy;
+        showNote(meta, model.freshness, { sized: false, after: false });
+        /** @type {HTMLElement[]} */
+        const parts = [heading, counterpartCorner];
+        if (seed !== null) {
+          placeChildren(openedRow, [
+            issueStateBadge(seed.state, ISSUE_STATES[seed.state].label),
+            rowStrut(),
+          ]);
+          parts.push(openedRow);
+        }
+        parts.push(stateRow);
+        if (!statusRow.hidden) {
+          parts.push(statusRow);
+        }
+        placeChildren(header, parts);
+      } else {
+        showNote(meta, model.freshness, { sized: false, after: false });
+      }
+      return;
+    }
+
+    const issue = model.issue;
+    showNote(meta, model.failureHold ? model.failure : model.freshness, {
+      sized: !model.failureHold,
+      after: true,
+    });
+    retellAges(mb, header);
+
+    const headerKey = JSON.stringify([
+      "issue",
+      issue.displayState,
+      issue.title,
+      issue.number,
+      issue.author,
+      issue.avatar,
+      issue.createdAt,
+      issue.updatedAt,
+      issue.closedAt,
+      issue.commentsCount,
+      issue.labels,
+      model.refreshFailed,
+      model.canRefresh,
+      model.failureHold,
+      model.failure,
+      model.message,
+    ]);
+    if (headerKey === lastHeaderKey) {
+      return;
+    }
+    lastHeaderKey = headerKey;
+
+    const { heading } = titleHeading(
+      issueStateIcon(issue.displayState, { named: true }),
+      mb.titleNodes(issue.title),
+      issue.number,
+    );
+
+    const commentTotal = mb.formatInteger(issue.commentsCount);
+    const subtitle = `${commentTotal} ${issue.commentsCount === 1 ? "comment" : "comments"}`;
+    if (sticky === null) {
+      sticky = stickyHeaderBar({
+        headerEl: header,
+        paneEl: pane,
+        stateIcon: issueStateIcon(issue.displayState, { named: false }),
+        titleNodes: mb.titleNodes(issue.title),
+        number: issue.number,
+        subtitle,
+        signal,
+      });
+      stickySlot.replaceChildren(sticky.element);
+    } else {
+      sticky.update({
+        stateIcon: issueStateIcon(issue.displayState, { named: false }),
+        titleNodes: mb.titleNodes(issue.title),
+        number: issue.number,
+        subtitle,
+      });
+    }
+
+    /** @type {Array<Node | string>} */
+    const ages = [];
+    if (issue.createdAt) {
+      ages.push("opened ", pullAge(mb, issue.createdAt));
+    }
+    if (issue.closedAt) {
+      if (ages.length > 0) {
+        ages.push(" · ");
+      }
+      ages.push("closed ", pullAge(mb, issue.closedAt));
+    } else if (issue.updatedAt && issue.updatedAt !== issue.createdAt) {
+      if (ages.length > 0) {
+        ages.push(" · ");
+      }
+      ages.push("updated ", pullAge(mb, issue.updatedAt));
+    }
+    placeChildren(openedRow, [
+      issueStateBadge(issue.displayState, issue.stateLabel),
+      agesLine(ages),
+      rowStrut(),
+    ]);
+
+    placeChildren(
+      stateDetails,
+      actorSentence(
+        [{ login: issue.author, avatar: issue.avatar }],
+        (actor) => authorLabel(mb, actor.login, actor.avatar, "", { loading: "eager" }),
+        actionText(
+          `opened this issue · ${commentTotal} ${issue.commentsCount === 1 ? "comment" : "comments"}`,
+          true,
+        ),
+      ),
+    );
+
+    placeChildren(
+      labelList,
+      issue.labels.map((lbl) => labelChip(lbl)),
+    );
+
+    const end = statusLine.end();
+    if (model.refreshFailed && model.canRefresh) {
+      const retryBtn = statusLine.action("Retry");
+      retryBtn.addEventListener("click", () => controller.refresh(), { signal });
+      end.append(retryBtn);
+    }
+    const statusMsg = !model.failureHold ? (model.failure ?? model.message) : model.message;
+    placeChildren(statusRow, [
+      ...(statusMsg
+        ? [
+            model.failure && !model.failureHold
+              ? statusLine.failure(statusMsg, signal)
+              : statusLine.message(statusMsg),
+          ]
+        : []),
+      end,
+    ]);
+    statusLine.failed(statusRow, Boolean(model.failure && !model.failureHold));
+    statusRow.hidden = !statusMsg && end.childNodes.length === 0;
+
+    /** @type {HTMLElement[]} */
+    const headerChildren = [heading, counterpartCorner, openedRow, stateRow];
+    if (issue.labels.length > 0) {
+      headerChildren.push(labelsRow);
+    }
+    if (!statusRow.hidden) {
+      headerChildren.push(statusRow);
+    }
+    placeChildren(header, headerChildren);
+  }
+
+  /** @param {IssueModel} model */
+  function paintRail(model) {
+    if (!model.issue) {
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      railCache = { key: "", node: null };
+      return;
+    }
+    const issue = model.issue;
+    /** @type {import("./metadata-rail.js").MetadataRailInput} */
+    const railInput = {
+      kind: "issue",
+      assignees: issue.assignees,
+      labels: issue.labels,
+      knownLabels: model.knownLabels,
+      issueType: issue.issueType,
+      milestone: issue.milestone,
+      parentIssue: issue.parentIssue,
+      subIssues: issue.subIssues,
+      subIssuesSummary: issue.subIssuesSummary,
+      development: issue.linkedPrs,
+      participants: issue.participants,
+      locked: issue.locked,
+      activeLockReason: issue.activeLockReason,
+    };
+    const railKey = JSON.stringify({
+      ...railInput,
+      knownLabels: [...model.knownLabels.entries()],
+    });
+    if (railCache.key !== railKey || railCache.node === null) {
+      railCache = {
+        key: railKey,
+        node: renderMetadataRail(railInput, { mb, onOpenRoute: openRoute }),
+      };
+    }
+    if (railCache.node !== null && railSlot.firstChild !== railCache.node) {
+      railSlot.replaceChildren(railCache.node);
+    }
+  }
+
+  /** @param {IssueModel} model */
+  function paintBody(model) {
+    if (!model.issue) {
+      const loading = model.status === "loading" || model.status === "pending" || model.refreshing;
+      const emptyKey = loading ? "empty:loading" : "empty:idle";
+      if (lastBodyKey !== emptyKey) {
+        disposeAllDiagrams();
+        disposeAllPreviews();
+        textSlots.clear();
+        lastBodyKey = emptyKey;
+        lastBodyRevision = null;
+        lastBodyTimeline = null;
+        if (loading) {
+          body.replaceChildren(pendingSection({ "aria-label": "Loading issue" }));
+        } else {
+          body.replaceChildren();
+        }
+      }
+      paintRail(model);
+      return;
+    }
+
+    const issue = model.issue;
+    const labelsKey = JSON.stringify([...model.knownLabels.entries()]);
+    const notesKey = JSON.stringify(model.notes);
+    const bodyKey = `${model.recordRevision ?? ""}\0${labelsKey}\0${notesKey}`;
+    if (bodyKey === lastBodyKey && timelineProjection === lastBodyTimeline) {
+      retellAges(mb, body);
+      paintRail(model);
+      return;
+    }
+
+    const sameRevision = model.recordRevision !== null && model.recordRevision === lastBodyRevision;
+    const reusableSlots = sameRevision ? new Map(textSlots) : null;
+    if (!sameRevision) {
+      disposeAllDiagrams();
+      disposeAllPreviews();
+    }
+    /** @type {Map<string, HTMLElement>} */
+    const nextSlots = new Map();
+    textSlots.clear();
+    if (reusableSlots !== null) {
+      for (const [part, slot] of reusableSlots) {
+        textSlots.set(part, slot);
+      }
+    }
+
+    /** @type {HTMLElement[]} */
+    const cards = [];
+
+    const descCard = buildConversationCard({
+      kind: "description",
+      author: issue.author,
+      avatar: issue.avatar,
+      association: issue.authorAssociation,
+      isBot: issue.authorIsBot,
+      verb: "opened",
+      at: issue.createdAt || null,
+      editedAt: timelineProjection?.descriptionEditedAt ?? issue.lastEditedAt,
+      reactions: issue.reactions,
+      bodyNode: makeTextSlot("body", issue.body, issue.bodyTruncated, reusableSlots, nextSlots),
+      mb,
+    });
+    cards.push(descCard);
+
+    /** @type {Map<string, HTMLElement>} */
+    const commentCards = new Map();
+    for (const comment of model.comments) {
+      const metaInfo = timelineProjection?.commentMeta?.[`comment:${comment.id}`];
+      const card = buildConversationCard({
+        kind: "comment",
+        anchorId: `issuecomment-${comment.id}`,
+        author: comment.author,
+        avatar: comment.avatar,
+        association: comment.authorAssociation,
+        isBot: comment.authorIsBot,
+        isOriginalAuthor: comment.author === issue.author,
+        verb: "commented",
+        at: comment.at || null,
+        editedAt: metaInfo?.last_edited_at ?? comment.lastEditedAt,
+        reactions: comment.reactions,
+        isMinimized: metaInfo?.is_minimized ?? comment.isMinimized,
+        minimizedReason: metaInfo?.minimized_reason ?? comment.minimizedReason,
+        bodyNode: makeTextSlot(
+          comment.part,
+          comment.text,
+          comment.truncated,
+          reusableSlots,
+          nextSlots,
+        ),
+        onAnchorClick: onCommentAnchorClick,
+        mb,
+      });
+      commentCards.set(comment.id, card);
+    }
+
+    // Reconcile active textSlots and dispose any Mermaid diagrams whose slot was dropped.
+    textSlots.clear();
+    /** @type {Set<Element>} */
+    const keptSlotNodes = new Set();
+    for (const [part, slot] of nextSlots) {
+      textSlots.set(part, slot);
+      keptSlotNodes.add(slot);
+    }
+    for (const [slot, diagram] of [...textDiagrams.entries()]) {
+      if (!keptSlotNodes.has(slot)) {
+        diagram.dispose();
+        textDiagrams.delete(slot);
+      }
+    }
+    for (const slot of [...textPreviews.keys()]) {
+      if (!keptSlotNodes.has(slot)) {
+        disposeSlotPreviews(slot);
+      }
+    }
+
+    const sameRepo = mb.repository ? `${mb.repository.owner}/${mb.repository.name}` : null;
+    if (timelineProjection && timelineProjection.events.length > 0) {
+      /** @type {Set<string>} */
+      const placedComments = new Set();
+      for (const ev of timelineProjection.events) {
+        if (ev.kind === "comment" && ev.id) {
+          const card = commentCards.get(ev.id);
+          if (card) {
+            cards.push(card);
+            placedComments.add(ev.id);
+          }
+          continue;
+        }
+        const row = renderTimelineEventRow(ev, {
+          mb,
+          knownLabels: model.knownLabels,
+          onOpenRoute: openRoute,
+          sameRepo,
+        });
+        if (row) {
+          cards.push(row);
+        }
+      }
+      for (const [id, card] of commentCards) {
+        if (!placedComments.has(id)) {
+          cards.push(card);
+        }
+      }
+    } else {
+      for (const card of commentCards.values()) {
+        cards.push(card);
+      }
+    }
+
+    for (const note of model.notes) {
+      cards.push(notice("warning", [note]));
+    }
+
+    lastBodyKey = bodyKey;
+    lastBodyRevision = model.recordRevision;
+    lastBodyTimeline = timelineProjection;
+    body.replaceChildren(...cards);
+    retellAges(mb, body);
+    scrollToCommentFragment(body, mb, signal);
+    paintRail(model);
+  }
+
+  const controller = createIssueController(
+    {
+      async request(method, route, options = {}) {
+        const headers = /** @type {Record<string, string>} */ ({});
+        if (options.etag) {
+          headers["If-None-Match"] = options.etag;
+        }
+        if (method === "POST") {
+          headers["Content-Type"] = "application/json";
+          headers["X-Metabrowser-Same-Origin"] = "1";
+        }
+        const response = await requests.waitForSignal(
+          mb.errors.withRequestDeadline(
+            (reqSignal) =>
+              fetch(route, {
+                method,
+                headers,
+                body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+                signal: reqSignal,
+              }),
+            { timeoutMs: RECORD_RESPONSE_TIMEOUT_MS, owner: options.signal ?? signal },
+          ),
+          options.signal ?? signal,
+        );
+        let parsed = null;
+        if (response.status !== 304) {
+          try {
+            parsed = await response.json();
+          } catch {
+            parsed = null;
+          }
+        }
+        return {
+          status: response.status,
+          etag: response.headers.get("etag"),
+          verified: response.headers.get(VERIFIED_HEADER),
+          body: parsed,
+        };
+      },
+      schedule: (cb, ms) => window.setTimeout(cb, ms),
+      cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      now: () => Date.now(),
+      isVisible: () => document.visibilityState === "visible",
+      isOnline: () => navigator.onLine !== false,
+      render(model) {
+        shown = model;
+        if (model.isPullRequest && model.redirectTo && !redirected) {
+          redirected = true;
+          resolveReady();
+          openRoute(model.redirectTo);
+          return;
+        }
+        paintHeader(model);
+        paintBody(model);
+        if (model.status !== "loading") {
+          resolveReady();
+        }
+      },
+      renderMarkdown(part, rendered, rawText) {
+        paintMarkdownPart(part, rendered, rawText);
+      },
+      renderTimeline(projection) {
+        timelineProjection = projection;
+        if (shown) {
+          paintBody(shown);
+        }
+      },
+      textUnavailable(part, _raw, note) {
+        const slot = textSlots.get(part);
+        if (slot && note) {
+          slot.append(notice("warning", [note]));
+        }
+      },
+    },
+    { number },
+  );
+
+  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
+  window.addEventListener("online", () => controller.onVisibility(), { signal });
+  window.addEventListener(
+    "offline",
+    () => {
+      if (shown) {
+        paintHeader(controller.snapshot());
+      }
+    },
+    { signal },
+  );
+  window.addEventListener(
+    "hashchange",
+    () => {
+      scrollToCommentFragment(body, mb, signal);
+    },
+    { signal },
+  );
+
+  controller.start();
+
+  return {
+    ready,
+    activate() {
+      scrollToCommentFragment(body, mb, signal);
+    },
+    refresh() {
+      controller.refresh();
+    },
+    cancelPending() {
+      listening.abort();
+      controller.dispose();
+    },
+    dispose() {
+      listening.abort();
+      controller.dispose();
+      sticky?.dispose();
+      sticky = null;
+      disposeAllDiagrams();
+      disposeAllPreviews();
+    },
+  };
+}

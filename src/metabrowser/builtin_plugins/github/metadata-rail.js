@@ -473,27 +473,11 @@ export function renderMetadataRail(input, deps) {
           "aria-label": `${headingCount} ${shownParticipants.length === 1 ? "participant" : "participants"}`,
         });
         for (const actor of shownParticipants) {
-          const url = avatarUrl(actor.avatar_url);
-          if (url) {
-            const img = h("img", {
-              class: "github-rail-participant-avatar",
-              src: url,
-              alt: actor.login,
-              width: "24",
-              height: "24",
-              loading: "lazy",
-              referrerpolicy: "no-referrer",
-              crossorigin: "anonymous",
-              "data-tip-text": actor.login,
-            });
-            grid.append(img);
-          } else {
-            grid.append(
-              h("span", { class: "github-rail-participant-chip", "data-tip-text": actor.login }, [
-                authorLabel(mb, actor.login, null),
-              ]),
-            );
-          }
+          grid.append(
+            h("span", { class: "github-rail-participant-chip", "data-tip-text": actor.login }, [
+              authorLabel(mb, actor.login, avatarUrl(actor.avatar_url)),
+            ]),
+          );
         }
         bodyChildren.push(grid);
         break;

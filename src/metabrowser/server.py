@@ -338,6 +338,7 @@ from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     TreeRoute,
     decode_safe_commit_route,
+    decode_safe_issue_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
@@ -1793,6 +1794,7 @@ async def index(
     pull_page: bool = False,
     pull_list: bool = False,
     issue_list: bool = False,
+    issue_page: bool = False,
     commit_page: bool = False,
     view_path: str | None = None,
     tree_route: TreeRoute | None = None,
@@ -2078,7 +2080,7 @@ async def index(
         else False
     )
     pulls_in_front = pulls_tab and (pull_page or pull_list)
-    issues_in_front = issues_tab and issue_list
+    issues_in_front = issues_tab and (issue_list or issue_page)
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its
     # panel's container, and the landing never shows Files and then swaps it. The neutral Git
     # landing is /view/ with a history entry's state, which only the page can read.
@@ -2210,6 +2212,12 @@ async def index(
         preview_loading = (
             '<div class="issue-list-placeholder mb-delayed-loading" role="status"'
             ' aria-label="Loading issues" data-preview-empty>'
+            '<div class="recent-loading" aria-hidden="true"></div></div>'
+        )
+    elif issue_page:
+        preview_loading = (
+            '<div class="github-pull-placeholder mb-delayed-loading" role="status"'
+            ' aria-label="Loading issue" data-preview-empty>'
             '<div class="recent-loading" aria-hidden="true"></div></div>'
         )
     elif pull_page:
@@ -3231,6 +3239,19 @@ async def issues_shell(request: Request) -> Response:
     """
 
     return await index(request, issue_list=True)
+
+
+async def issue_shell(request: Request) -> Response:
+    """Serve the SPA shell for ``/issue/<n>``, one GitHub issue's page.
+
+    An issue is its own address space, parallel to a pull request: never a path in the
+    served tree, rendered by the GitHub plugin's ``issue`` view with zero startup scripts.
+    """
+
+    raw_path = request.scope.get("raw_path")
+    if not isinstance(raw_path, bytes) or decode_safe_issue_route(raw_path) is None:
+        return PlainTextResponse("This address is not an issue.", status_code=400)
+    return await index(request, issue_page=True)
 
 
 async def root_redirect(_request: Request) -> Response:
@@ -6400,6 +6421,7 @@ routes = [
     Route("/stack/{rest:path}", stack_shell),
     Route("/pulls", pulls_shell),
     Route("/issues", issues_shell),
+    Route("/issue/{rest:path}", issue_shell),
     Route("/api/tree", api_tree),
     Route("/api/rollup", api_rollup),
     Route("/api/recent", api_recent),

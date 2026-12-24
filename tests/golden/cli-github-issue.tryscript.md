@@ -583,3 +583,16 @@ status: 202
 }
 ? 0
 ```
+
+## Test: `metab show /issue/101` reports the issue kind and summary offline
+
+```console
+$ metab show /issue/101 -C checkout --cache-dir home --config-dir config
+show: /issue/101
+route: /issue/101
+object: issue 101
+kind: issue
+views: issue (default)
+model: issue envelope; state=current issue_state=open fetched_at=[TIMESTAMP] reader=gh:octo-reader comments=1
+? 0
+```

@@ -181,6 +181,10 @@ class CounterpartHost(Protocol):
         """The page that lists the issues of the repository at *clone_url*."""
         ...
 
+    def issue_url(self, clone_url: str, number: int) -> str | None:
+        """The page of issue *number* of the repository at *clone_url*."""
+        ...
+
     def stack_url(self, clone_url: str, number: int) -> str | None:
         """The page of native stack *number* of the repository at *clone_url*."""
         ...
