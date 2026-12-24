@@ -5,7 +5,7 @@ title: "Badge, chip, and icon system: optical alignment, size/corner semantics, 
 kind: epic
 status: in_progress
 priority: 2
-version: 24
+version: 25
 spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
@@ -30,10 +30,19 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-24T22:14:07.380Z
+updated_at: 2026-12-24T22:44:18.231Z
 started_at: 2026-12-24T17:43:10.431Z
 ---
 
 ## Notes
 
-Stack #1194 (#1192, #1193) merged at 3316d5a40. Complete 7-PR formal Stack #1197 is OPEN, READY FOR REVIEW, and 7/7 CI GREEN (DO NOT MERGE until user approves): #1195 (mb-4j6k), #1196 (mb-8p74), #1198 (mb-0rkx, mb-ryee, mb-8us2, mb-r0vi), #1199 (mb-y6tt), #1206 (mb-sfyk), #1207 (mb-4wzw, mb-i490), #1208 (mb-zueb). Local preview live on http://127.0.0.1:8411/view/.
+Stack #1197 rebased onto origin/main (8d0996571) and expanded to 9 PRs (all OPEN, ready for review, do NOT merge until user approves):
+1. #1195 stack/badge-p2-1-size-tiers-and-primitives (cc40673b7, mb-4j6k)
+2. #1196 stack/badge-p2-2-stack-chip-and-row-harmony (5af768227, mb-8p74)
+3. #1198 stack/badge-p3-1-corner-radius-and-inverse-refs (6907bfe00, mb-0rkx, mb-ryee, mb-8us2, mb-r0vi)
+4. #1199 stack/badge-p3-2-badge-chip-docs (f4bdd0547, mb-y6tt)
+5. #1206 stack/badge-p4-1-icon-softschema-catalog (2ecf30027, mb-sfyk)
+6. #1207 stack/badge-p4-2-icon-semantics-and-cleanup (8caf9df59, mb-4wzw, mb-i490)
+7. #1208 stack/badge-p4-3-icon-weight-and-size-gates (34878394a, mb-zueb)
+8. #1210 stack/badge-p5-1-visual-review-polish (b6dcf5f0b, mb-dp8p)
+9. #1211 stack/badge-p5-2-upstream-visual-and-ux-cleanups (5bfd07abc, mb-vrqu)
