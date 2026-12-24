@@ -369,10 +369,10 @@ Its measurements in Chrome and the app’s WebKit are in
 | Element | Primitive | Why |
 | --- | --- | --- |
 | Title | `--page-title-font-size`, `--weight-bold` in normal text ink, sans | A pull request’s title is bold in normal text ink wherever it appears ([The Pulls Tab](#the-pulls-tab)), and a conventional-commit prefix that starts it regular ([Titles](#titles)). The number beside it uses normal text ink at the same size, bold ([Pull Request Numbers](#pull-request-numbers)) |
-| State, review, and check badge | `.file-header-badge`, in the state’s status ink; a review’s only for a state its verb does not say ([Conversation Timeline](#conversation-timeline)) | A pill means a filter, and a badge is not one: a badge is static, and the readiness’s, a link to the Checks tab, is a clickable chip ([Clickable and Static Chips](../../design-system.md#clickable-and-static-chips)). Sentence case, like all chrome, so the badge centers its capitals: `text-box` trims its line to them and the baseline, in a box as tall as its line, pads, and borders, which `test_badges_center_their_capitals_in_the_box_they_had` holds |
+| State, review, and check badge | `.file-header-badge`, in the state’s status ink; a review’s only for a state its verb does not say ([Conversation Timeline](#conversation-timeline)) | Static badges stay square (`--radius-chrome`), while the clickable readiness link and stack trigger take `--radius-tag` ([Clickable and Static Chips](../../design-system.md#clickable-and-static-chips)). Sentence case, like all chrome, so the badge centers its capitals: `text-box` trims its line to them and the baseline, in a box sized to `--badge-height`, which `test_badges_center_their_capitals_in_the_box_they_had` holds |
 | Username | The shell’s [actor identity](../../design-system.md#actor-identity): an avatar’s box, then `.actor-name`, bold in normal text ink at the surface’s normal text size | Applies to the author, merger, comments, and reviews; a small circular avatar belongs to that same actor, and the person glyph stands in its box where there is none, as on a commit’s page |
-| Head and base branch | `mb.mergeRefs`, head → base on a line of its own under the author’s sentence: “forker wants to merge 2 commits”, then “forker:count-to-two → octo:topic” | [Merge Direction](arch-interface-git-history.md#merge-direction): two remote [ref chips](arch-interface-git-history.md#branch-chips), each the chip’s [one size](arch-interface-git-history.md#one-size), and the one arrow the list uses too. [Which Kind Each Context Gets](arch-interface-git-history.md#which-kind-each-context-gets) says why remote and never trunk |
-| Label | Hairline box with `--radius-tag`, in GitHub’s color for it, its description its tooltip ([Label Colors](#label-colors)) | A name the pull request carries, the corner tag-like chips use, colored as github.com colors it so a label reads as the same label in both places. It is a [static chip](../../design-system.md#clickable-and-static-chips): nothing under the pointer |
+| Head and base branch | `mb.mergeRefs`, head → base on a line of its own under the author’s sentence: “forker wants to merge 2 commits”, then “forker:count-to-two → octo:topic” | [Merge Direction](arch-interface-git-history.md#merge-direction): two standard remote solid-inverse [ref chips](arch-interface-git-history.md#branch-chips) (`.git-ref-standard`), and the one arrow the list uses too |
+| Label | Hairline box with `--radius-chrome`, in GitHub’s color for it, its description its tooltip ([Label Colors](#label-colors)) | A name the pull request carries, colored as github.com colors it so a label reads as the same label in both places. It is a static square chip ([Clickable and Static Chips](../../design-system.md#clickable-and-static-chips)): nothing under the pointer |
 | Opened, updated, commented | `metabrowser.ageLabel` with relative style, exact time in the tooltip | [Age](../../design-system.md#age); condensed navigation uses compact style |
 | File of a review comment | Sans, bold, at the card head’s size | A path is chrome, and in the main view it reads at the body size, as a diff file bar’s does ([Type Scale](../../design-system.md#type-scale)) |
 | Link, including a check’s action off GitHub | `--link`, underline on hover, the focus ring | The link color distinguishes the action from the muted description after it. A link whose content is a chip, the readiness badge’s, is a [clickable chip](../../design-system.md#clickable-and-static-chips) instead and is never underlined |
@@ -955,26 +955,20 @@ judges the state it shows.
   Its accessible name adds auto-merge’s sentence while auto-merge is on, “Checks
   pending. Auto-merge enabled (squash).”, and its tooltip, also its accessible
   description, lists the requirements that are not met, which the badge abbreviates.
-  Its slot is a grid as wide as the widest chip, a glyph’s box and the widest label the
-  server gives a verdict, by a hidden sizer of each (`SLOT_LABELS` and `readinessSizers`
-  in `pull-readiness.js`), as the state’s slot is the widest state’s, so a verdict that
-  changes as checks finish moves nothing in the row.
-  The sizers are the module’s one copy of the server’s labels, and
-  `tests/test_github_pull_readiness_js.py` holds it to `LABELS` in `pull_readiness.py`;
-  the badge always says the label its readiness came with.
-  Its comment in the plugin’s `styles.css` records what the slot measured in Chrome and
-  that Browse code stays whole at the row’s limits.
+  Both the state badge and the readiness badge size naturally to their own label and
+  glyph with no invisible sizers stretching shorter labels.
+  `SLOT_LABELS` in `pull-readiness.js` remains the module’s copy of the server’s
+  readiness labels (`LABELS` in `pull_readiness.py`), checked by
+  `tests/test_github_pull_readiness_js.py`.
 - **In a narrow row** the chip gives way to its glyph alone, the compact form
   (`readinessIcon`, in the tone’s ink), and the slot is the glyph’s width.
   The link, its accessible name, and its tooltip are the chip’s, and the glyph is hidden
   from assistive technology, so the two forms say the same.
   A container query on the row of ages (`@container github-pull-opened` in the plugin’s
-  `styles.css`) draws the full chip only where it leaves the ages what they had at the
-  row’s 420 px limit before the chip came; the comment beside the rule records the bound
-  and its measurement.
+  `styles.css`) draws the full chip when the row is wide enough for the widest verdict;
+  the comment beside the rule records the bound and its measurement.
   `tests/dom/github-pull-header-chrome.mjs` (its `readiness` part) holds each form to
-  its side of the bound, the ages at 420 px to what they had less the glyph and its gap,
-  and every verdict’s glyph and label in either form to a row that does not move.
+  its side of the bound and confirms natural badge sizing with no sizers.
 - **The Merge status section** opens the Checks tab: the verdict’s chip and the sentence
   of the requirement that heads it, the first at the worst status, then a row for each
   requirement and one for auto-merge while it is on.
