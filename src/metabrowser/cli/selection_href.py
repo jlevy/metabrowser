@@ -37,6 +37,8 @@ def selection_view_href(
         return format_pull_href(selection.pull_request, selection.pull_tab, file)
     if selection.kind == "commit" and commit is not None:
         return format_commit_href(commit)
+    if selection.kind == "folder" and selection.is_root and selection.view:
+        return f"{VIEW_ROUTE_PREFIX}#{selection.view}"
     if selection.kind not in {"folder", "file"} or not path:
         return VIEW_ROUTE_PREFIX
     href = VIEW_ROUTE_PREFIX + encode_git_path_wire(path)

@@ -644,6 +644,15 @@ def test_a_served_commit_url_opens_at_the_commit_it_resolved_to() -> None:
     # Only a commit's selection opens at a commit, whatever the pin resolved to.
     tree = RepositorySelection(kind="folder", ref_and_path=(b"main", b"docs"))
     assert selection_view_href(tree, (b"docs",), commit=_FULL_ID).startswith("/view/")
+    # Root folder view selections carry their view fragment on `/view/`.
+    assert (
+        selection_view_href(RepositorySelection(kind="folder", view="activity"), ())
+        == "/view/#activity"
+    )
+    assert (
+        selection_view_href(RepositorySelection(kind="folder", view="contributors"), ())
+        == "/view/#contributors"
+    )
 
 
 _DIGEST = "b335630551682c19a781afebcf4d07bf978fb1f8ac04c6bf87428ed5106870f5"
@@ -669,6 +678,9 @@ def test_a_served_changes_url_opens_at_the_file_its_anchor_resolved_to() -> None
     [
         # One reading only: the page is known without a mirror.
         ("https://github.com/o/r/tree/main", "/view/"),
+        ("https://github.com/o/r/pulse", "/view/#activity"),
+        ("https://github.com/o/r/activity", "/view/#activity"),
+        ("https://github.com/o/r/graphs/contributors", "/view/#contributors"),
         ("https://github.com/o/r/tree/refs/tags/v1.0", "/view/"),
         ("https://github.com/o/r/blob/HEAD/README.md", "/view/g1-UkVBRE1FLm1k"),
         ("https://github.com/o/r/tree/HEAD/docs/a", "/view/g1-ZG9jcw/g1-YQ/"),

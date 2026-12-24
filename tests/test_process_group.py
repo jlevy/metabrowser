@@ -100,6 +100,7 @@ SLACK_S = 0.5
 # tests/test_suite_tiers.py, whose Chrome tests are probes of the harness with their own
 # bounds.
 CHROME_TESTS = (
+    "tests.test_activity_chrome",
     "tests.test_agents_views_chrome",
     "tests.test_badge_alignment_chrome",
     "tests.test_changed_file_rows_chrome",

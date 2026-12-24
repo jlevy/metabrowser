@@ -114,14 +114,28 @@
 }
 
 /* Compact CSS commit-cadence sparkline (~36px tall, zero Chart.js).
+   Clickable link opening Activity (`Y`).
    Hover highlights the target bar without dimming neighbors (docs/design-system.md, "Charts"). */
 .repo-pulse-sparkline {
   display: flex;
   align-items: flex-end;
   gap: 2px;
+  width: 100%;
   height: 36px;
-  padding-block: 2px;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
   border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  text-align: start;
+}
+
+.repo-pulse-sparkline:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .repo-pulse-spark-slot {

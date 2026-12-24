@@ -322,6 +322,12 @@
     if (!target.path && (frag === "contributors" || /^contributor=[^&]+/.test(frag))) {
       return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("contributors"));
     }
+    if (
+      !target.path &&
+      (frag === "activity" || frag === "activity-releases" || /^activity(?:[?&]|$)/.test(frag))
+    ) {
+      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("activity"));
+    }
     return null;
   }
 
@@ -2965,9 +2971,13 @@
    * fresh; the new answer replaces the button only when it differs. A request
    * `prefetchCounterpart` started is waited for, not repeated.
    *
+   * When a deactivating view passes `releaseView`, the corner is restored to *page*'s
+   * default counterpart only if that view is still the current owner of *corner*, so a
+   * sibling view activated earlier in the same tab switch keeps its own counterpart.
+   *
    * @param {Element} corner
    * @param {string} page
-   * @param {{view?: string}} [options]
+   * @param {{view?: string, releaseView?: string}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
   async function mountCounterpart(corner, page, options) {
@@ -2979,6 +2989,13 @@
       );
       if (standingEl) {
         mountRepoStanding(standingEl);
+      }
+    }
+    const releaseView = typeof options?.releaseView === "string" ? options.releaseView.trim() : "";
+    if (releaseView) {
+      const currentOwner = counterpartAsked.get(corner);
+      if (currentOwner !== undefined && currentOwner !== counterpartKey(page, releaseView)) {
+        return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
       }
     }
     const view = typeof options?.view === "string" ? options.view.trim() : "";
@@ -4459,7 +4476,7 @@
    * Deterministic canonical key for `{name, params?, parent?}`. Refuses pagination cursor
    * `after` in `params`.
    *
-   * @param {{name: string, params?: Record<string, string> | null, parent?: {type: string, id: string} | null}} ref
+   * @param {{name: string, params?: Record<string, string | readonly string[]> | null, parent?: {type: string, id: string} | null}} ref
    * @returns {string}
    */
   function canonicalParameterizedKey(ref) {
@@ -4481,7 +4498,13 @@
         );
       }
       const value = params[key];
-      if (value !== undefined) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item !== undefined) {
+            parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(item))}`);
+          }
+        }
+      } else if (value !== undefined) {
         parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
       }
     }
@@ -5408,10 +5431,10 @@
         } else if (
           forceRefresh &&
           proj.inFlightIsRefresh &&
-          optionsKey !== null &&
           optionsKey !== proj.inFlightOptionsKey
         ) {
-          // Supersede an in-flight refresh when explicit targeted refresh options differ.
+          // Supersede an in-flight refresh whenever options differ, including a bare page-1
+          // `refresh()` (`optionsKey === null`) superseding an in-flight `refresh({ after })`.
           proj.epoch += 1;
         } else {
           return proj.inFlight;
@@ -6012,6 +6035,8 @@
     store.registerType("repository", { scope: "repository" });
     store.registerType("contributor", { scope: "revision" });
     store.registerType("release", { scope: "repository" });
+    store.registerType("event", { scope: "revision" });
+    store.registerType("update", { scope: "revision" });
 
     store.registerProjection("git-pulse", (ref, _api, controls) => {
       const params = ref.params ?? {};
@@ -7625,6 +7650,750 @@
         },
       };
     });
+
+    const UPDATES_CORE_SOURCE_IDS = new Set(["commits", "refs"]);
+    const ACTIVITY_BRANCHES_CAP = 20;
+    // Matches `_MAX_BRANCH_LEN` in `src/metabrowser/builtin_plugins/github/activity.py`.
+    const ACTIVITY_BRANCH_NAME_MAX_CHARS = 256;
+
+    /** @param {unknown} snapshot @returns {boolean} */
+    function hasCorePendingUpdateSource(snapshot) {
+      if (!snapshot || typeof snapshot !== "object") {
+        return false;
+      }
+      const rec = /** @type {Record<string, unknown>} */ (snapshot);
+      if (rec.is_repo !== true || !Array.isArray(rec.sources)) {
+        return false;
+      }
+      return rec.sources.some((entry) => {
+        if (!entry || typeof entry !== "object") {
+          return false;
+        }
+        const src = /** @type {Record<string, unknown>} */ (entry);
+        return (
+          typeof src.id === "string" &&
+          UPDATES_CORE_SOURCE_IDS.has(src.id) &&
+          src.state === "pending"
+        );
+      });
+    }
+
+    store.registerProjection("updates", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const baseQuery = new URLSearchParams({
+        window: typeof params.window === "string" && params.window ? params.window : "30d",
+        scope: typeof params.scope === "string" && params.scope ? params.scope : "default",
+      });
+      const optionalKeys = [
+        "kinds",
+        "actor",
+        "sources",
+        "bucket_start",
+        "bucket_end",
+        "limit",
+        "sync",
+        "now",
+      ];
+      for (const key of optionalKeys) {
+        const val = params[key];
+        if (
+          (typeof val === "string" && val.trim()) ||
+          (typeof val === "number" && Number.isFinite(val))
+        ) {
+          baseQuery.set(key, String(val).trim());
+        }
+      }
+
+      /** @param {string | null} [after] */
+      function routeFor(after = null) {
+        if (!after) {
+          return `/api/updates?${baseQuery.toString()}`;
+        }
+        const paged = new URLSearchParams(baseQuery);
+        paged.set("after", after);
+        return `/api/updates?${paged.toString()}`;
+      }
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+      /** @type {Record<string, unknown> | null} */
+      let lastSnapshot = null;
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token @param {string | null} [after] */
+      async function fetchPage(token, after = null) {
+        const route = routeFor(after);
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(route, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("GET", route, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("Activity feed loading timed out."), {
+            freshness: "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchPage(token, null);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            if (next && typeof next === "object") {
+              lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+            }
+            const pending = hasCorePendingUpdateSource(next);
+            controls?.update(next, { freshness: pending ? "refreshing" : "current" });
+            if (pending) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.fail?.(error, { freshness: "error" });
+          }
+        }, gitPollMs);
+      }
+
+      async function readOnce() {
+        cancelWork();
+        const token = runToken;
+        const snapshot = await fetchPage(token, null);
+        if (!disposed && token === runToken) {
+          if (snapshot && typeof snapshot === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+          }
+          if (hasCorePendingUpdateSource(snapshot)) {
+            schedulePoll(token);
+          }
+        }
+        return snapshot;
+      }
+
+      /** @param {unknown} [options] */
+      async function refreshOrPage(options) {
+        const opts =
+          options && typeof options === "object"
+            ? /** @type {{after?: unknown, more?: unknown}} */ (options)
+            : null;
+        const explicitAfter =
+          typeof opts?.after === "string" && opts.after.trim() ? opts.after.trim() : null;
+        const cursor =
+          explicitAfter ??
+          (opts?.more === true && typeof lastSnapshot?.next_after === "string"
+            ? lastSnapshot.next_after
+            : null);
+        if (!cursor) {
+          return readOnce();
+        }
+        cancelWork();
+        const token = runToken;
+        try {
+          const nextPage = await fetchPage(token, cursor);
+          if (disposed || token !== runToken) {
+            return lastSnapshot ?? nextPage;
+          }
+          if (!nextPage || typeof nextPage !== "object") {
+            return lastSnapshot ?? nextPage;
+          }
+          const pageRec = /** @type {Record<string, unknown>} */ (nextPage);
+          const prevRows = Array.isArray(lastSnapshot?.rows) ? lastSnapshot.rows : [];
+          const addedRows = Array.isArray(pageRec.rows) ? pageRec.rows : [];
+          /** @type {Set<string>} */
+          const seenKeys = new Set();
+          /** @type {unknown[]} */
+          const combined = [];
+          for (const row of [...prevRows, ...addedRows]) {
+            if (row && typeof row === "object") {
+              const rec = /** @type {Record<string, unknown>} */ (row);
+              const rowKey =
+                typeof rec.type === "string" && typeof rec.id === "string"
+                  ? `${rec.type}\0${rec.id}`
+                  : "";
+              if (rowKey) {
+                if (seenKeys.has(rowKey)) {
+                  continue;
+                }
+                seenKeys.add(rowKey);
+              }
+            }
+            combined.push(row);
+          }
+          const merged = {
+            ...(lastSnapshot ?? {}),
+            ...pageRec,
+            rows: combined,
+          };
+          lastSnapshot = merged;
+          return merged;
+        } catch (error) {
+          const errCode =
+            error && typeof error === "object" && "code" in error
+              ? /** @type {{code?: unknown}} */ (error).code
+              : null;
+          if (errCode === "updates_stale") {
+            // Feed generation moved while paginating: restart cleanly from page 1.
+            return readOnce();
+          }
+          throw error;
+        }
+      }
+
+      return {
+        scope: "revision",
+        read: readOnce,
+        refresh: refreshOrPage,
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const rec = /** @type {Record<string, unknown>} */ (snapshot);
+          if (rec.is_repo !== true) {
+            return;
+          }
+          const generation =
+            typeof rec.generation === "string" && rec.generation ? rec.generation : null;
+          const rows = Array.isArray(rec.rows) ? rec.rows : [];
+          for (const item of rows) {
+            if (
+              item &&
+              typeof item === "object" &&
+              (item.type === "event" || item.type === "update")
+            ) {
+              try {
+                api.put(item, { feed: "updates", generation });
+              } catch {
+                // Skip non-canonical entries without disrupting projection delivery.
+              }
+            }
+          }
+        },
+        onIdle: cancelWork,
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          if (snapshot && typeof snapshot === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+          }
+          if (hasCorePendingUpdateSource(snapshot)) {
+            schedulePoll(runToken);
+          }
+        },
+        onInvalidate() {
+          lastSnapshot = null;
+          cancelWork();
+        },
+        dispose() {
+          disposed = true;
+          lastSnapshot = null;
+          cancelWork();
+        },
+      };
+    });
+
+    store.registerProjection("github-activity", (ref, _api, controls) => {
+      const params = ref.params ?? {};
+      const windowParam =
+        typeof params.window === "string" && params.window.trim() ? params.window.trim() : "30d";
+      const nowParam =
+        (typeof params.now === "string" && params.now.trim()) ||
+        (typeof params.now === "number" && Number.isFinite(params.now))
+          ? String(params.now).trim()
+          : "";
+      /** @type {string[]} */
+      const branchesList = [];
+      /** @type {Set<string>} */
+      const seenBranches = new Set();
+      const rawBranches = params.branch;
+      const branchCandidates = Array.isArray(rawBranches)
+        ? rawBranches
+        : typeof rawBranches === "string"
+          ? [rawBranches]
+          : [];
+      for (const candidate of branchCandidates) {
+        if (typeof candidate !== "string") {
+          continue;
+        }
+        const clean = candidate.trim();
+        if (
+          !clean ||
+          clean.length > ACTIVITY_BRANCH_NAME_MAX_CHARS ||
+          /\p{Cc}/u.test(clean) ||
+          seenBranches.has(clean)
+        ) {
+          continue;
+        }
+        seenBranches.add(clean);
+        branchesList.push(clean);
+        if (branchesList.length >= ACTIVITY_BRANCHES_CAP) {
+          break;
+        }
+      }
+
+      const getQuery = new URLSearchParams({ window: windowParam });
+      for (const branchName of branchesList) {
+        getQuery.append("branch", branchName);
+      }
+      if (nowParam) {
+        getQuery.set("now", nowParam);
+      }
+      const GET_ROUTE = `/api/plugin/github/activity?${getQuery.toString()}`;
+      const POST_ROUTE = "/api/plugin/github/activity-refresh";
+      const hasCustomQuery = windowParam !== "30d" || branchesList.length > 0 || Boolean(nowParam);
+
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {(() => void) | null} */
+      let pollWaiterResolve = null;
+      /** @type {AbortController | null} */
+      let activeController = null;
+      /** @type {AbortController | null} */
+      let activePostController = null;
+      let pollCount = 0;
+      let runToken = 0;
+      let disposed = false;
+      let autoRefreshAttempted = false;
+      /** @type {unknown} */
+      let lastSnapshot = null;
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function hasCachedData(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const env = /** @type {Record<string, unknown>} */ (snapshot);
+        return env.state === "current" || env.state === "stale";
+      }
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function isHeld(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        if (rec.state === "not_github") {
+          return true;
+        }
+        const reason = typeof rec.reason === "string" ? rec.reason : "";
+        if (refreshOutcomePolicy(reason)?.autoPause === true) {
+          return true;
+        }
+        const last =
+          rec.last_refresh && typeof rec.last_refresh === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+            : null;
+        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+        return refreshOutcomePolicy(outcome)?.autoPause === true;
+      }
+
+      /** @param {unknown} snapshot @returns {boolean} */
+      function shouldAutoRefresh(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return false;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (snapshot);
+        const state = typeof rec.state === "string" ? rec.state : "";
+        if (state !== "absent" && state !== "stale") {
+          return false;
+        }
+        if (rec.refreshing === true || isHeld(rec)) {
+          return false;
+        }
+        return true;
+      }
+
+      function cancelWork() {
+        runToken += 1;
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (pollWaiterResolve !== null) {
+          const resolve = pollWaiterResolve;
+          pollWaiterResolve = null;
+          resolve();
+        }
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
+        }
+        pollCount = 0;
+      }
+
+      /** @param {number} token */
+      async function fetchStatus(token) {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const response = await fetchImpl(GET_ROUTE, {
+            method: "GET",
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("GET", GET_ROUTE, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return payload;
+          }
+          return payload;
+        } finally {
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /**
+       * @param {number} token
+       * @param {{retry?: boolean, speculative?: boolean}} body
+       */
+      async function postRefresh(token, body) {
+        const controller = new AbortController();
+        activeController = controller;
+        activePostController = controller;
+        try {
+          const response = await fetchImpl(POST_ROUTE, {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "content-type": "application/json",
+            },
+            cache: "no-store",
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+          if (response.status === 409) {
+            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+            if (servedPin !== null) {
+              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+            }
+            return null;
+          }
+          if (!response.ok) {
+            const code = await readResponseCode(response);
+            throw makeHttpError("POST", POST_ROUTE, response.status, code);
+          }
+          const payload = await response.json();
+          if (disposed || token !== runToken) {
+            return null;
+          }
+          return payload && typeof payload === "object"
+            ? /** @type {{refresh?: string, activity?: unknown}} */ (payload)
+            : null;
+        } finally {
+          if (activePostController === controller) {
+            activePostController = null;
+          }
+          if (activeController === controller) {
+            activeController = null;
+          }
+        }
+      }
+
+      /** @param {number} token */
+      function schedulePoll(token) {
+        if (disposed || token !== runToken) {
+          return;
+        }
+        if (pollCount >= maxPolls) {
+          controls?.fail?.(new Error("GitHub activity refresh timed out."), {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+          return;
+        }
+        pollCount += 1;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (disposed || token !== runToken) {
+            return;
+          }
+          try {
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return;
+            }
+            lastSnapshot = next;
+            const refreshing =
+              next &&
+              typeof next === "object" &&
+              /** @type {Record<string, unknown>} */ (next).refreshing === true;
+            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+            if (refreshing) {
+              schedulePoll(token);
+            }
+          } catch (error) {
+            if (disposed || token !== runToken) {
+              return;
+            }
+            controls?.fail?.(error, {
+              freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+            });
+          }
+        }, metadataPollMs);
+      }
+
+      /** @param {number} token */
+      async function startBackgroundRefresh(token) {
+        try {
+          const started = await postRefresh(token, {});
+          if (disposed || token !== runToken || !started?.activity) {
+            return;
+          }
+          const env = /** @type {Record<string, unknown>} */ (started.activity);
+          const refreshing = env.refreshing === true;
+          if (hasCustomQuery) {
+            if (refreshing) {
+              if (lastSnapshot && typeof lastSnapshot === "object") {
+                const marked = {
+                  .../** @type {Record<string, unknown>} */ (lastSnapshot),
+                  refreshing: true,
+                };
+                lastSnapshot = marked;
+                controls?.update(marked, { freshness: "refreshing" });
+              }
+              schedulePoll(token);
+            } else {
+              const exact = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = exact;
+                controls?.update(exact, { freshness: "current" });
+              }
+            }
+            return;
+          }
+          lastSnapshot = env;
+          controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
+          if (refreshing) {
+            schedulePoll(token);
+          }
+        } catch (error) {
+          if (disposed || token !== runToken) {
+            return;
+          }
+          controls?.fail?.(error, {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+        }
+      }
+
+      return {
+        scope: "repository",
+        async read() {
+          cancelWork();
+          const token = runToken;
+          const snapshot = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return snapshot;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            autoRefreshAttempted = true;
+            void startBackgroundRefresh(token);
+          }
+          return snapshot;
+        },
+        async refresh(options) {
+          cancelWork();
+          autoRefreshAttempted = true;
+          const token = runToken;
+          const opts =
+            options && typeof options === "object"
+              ? /** @type {{retry?: unknown, speculative?: unknown}} */ (options)
+              : null;
+          /** @type {{retry?: boolean, speculative?: boolean}} */
+          const body = {};
+          if (opts) {
+            if (opts.retry === true) {
+              body.retry = true;
+            }
+            if (opts.speculative === true) {
+              body.speculative = true;
+            }
+          } else {
+            body.retry = true;
+          }
+          const started = await postRefresh(token, body);
+          if (disposed || token !== runToken) {
+            return started?.activity ?? lastSnapshot;
+          }
+          if (!started?.activity) {
+            const fallback = await fetchStatus(token);
+            if (!disposed && token === runToken) {
+              lastSnapshot = fallback;
+            }
+            return fallback;
+          }
+          const env = /** @type {Record<string, unknown>} */ (started.activity);
+          if (env.refreshing !== true) {
+            if (hasCustomQuery) {
+              const exact = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = exact;
+              }
+              return exact;
+            }
+            lastSnapshot = env;
+            return env;
+          }
+          if (!hasCustomQuery) {
+            lastSnapshot = env;
+            controls?.update(env, { freshness: "refreshing" });
+          } else if (lastSnapshot && typeof lastSnapshot === "object") {
+            const marked = {
+              .../** @type {Record<string, unknown>} */ (lastSnapshot),
+              refreshing: true,
+            };
+            lastSnapshot = marked;
+            controls?.update(marked, { freshness: "refreshing" });
+          }
+          // Poll until settled so explicit callers awaiting refresh() see updated data.
+          let latest = env;
+          while (!disposed && token === runToken && pollCount < maxPolls) {
+            pollCount += 1;
+            await new Promise((resolve) => {
+              const done = () => {
+                if (pollWaiterResolve === done) {
+                  pollWaiterResolve = null;
+                }
+                resolve(undefined);
+              };
+              pollWaiterResolve = done;
+              pollTimer = setTimer(() => {
+                pollTimer = null;
+                done();
+              }, metadataPollMs);
+            });
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            const next = await fetchStatus(token);
+            if (disposed || token !== runToken) {
+              return latest;
+            }
+            latest = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = latest;
+            if (latest.refreshing !== true) {
+              return latest;
+            }
+            controls?.update(latest, { freshness: "refreshing" });
+          }
+          if (!disposed && token === runToken && latest.refreshing === true) {
+            throw new Error("GitHub activity refresh timed out.");
+          }
+          return latest;
+        },
+        seedObjects(snapshot, api) {
+          if (!snapshot || typeof snapshot !== "object") {
+            return;
+          }
+          const env = /** @type {Record<string, unknown>} */ (snapshot);
+          const revision = typeof env.revision === "string" && env.revision ? env.revision : null;
+          const releases = Array.isArray(env.releases) ? env.releases : [];
+          for (const rel of releases) {
+            if (rel && typeof rel === "object" && rel.type === "release") {
+              try {
+                api.put(rel, { feed: "github-activity", generation: revision });
+              } catch {
+                // Skip non-canonical release records.
+              }
+            }
+          }
+        },
+        onIdle() {
+          if (activePostController !== null) {
+            autoRefreshAttempted = false;
+            activePostController = null;
+          }
+          cancelWork();
+        },
+        onResume(snapshot) {
+          if (disposed) {
+            return;
+          }
+          lastSnapshot = snapshot;
+          const refreshing =
+            snapshot &&
+            typeof snapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
+          const token = runToken;
+          if (refreshing) {
+            schedulePoll(token);
+          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            autoRefreshAttempted = true;
+            void startBackgroundRefresh(token);
+          }
+        },
+        onInvalidate() {
+          autoRefreshAttempted = false;
+          lastSnapshot = null;
+          cancelWork();
+        },
+        dispose() {
+          disposed = true;
+          cancelWork();
+        },
+      };
+    });
   }
 
   const LICENSE_ROOT_NAMES = new Set([
@@ -7833,19 +8602,31 @@
       iconWrap.setAttribute("aria-hidden", "true");
       iconWrap.innerHTML = pulseGlyph("tag");
       relWrap.append(iconWrap);
-      if (desc.latestRelease.href) {
-        const link = doc.createElement("a");
-        link.className = "view-header-standing-link";
-        link.setAttribute("href", desc.latestRelease.href);
-        link.setAttribute("target", "_blank");
-        link.setAttribute("rel", "noopener noreferrer");
-        link.textContent = desc.latestRelease.tagName;
-        relWrap.append(link);
-      } else {
-        const tagText = doc.createElement("span");
-        tagText.textContent = desc.latestRelease.tagName;
-        relWrap.append(tagText);
-      }
+      const link = doc.createElement("a");
+      link.className = "view-header-standing-link";
+      link.setAttribute("href", "/view/#activity-releases");
+      link.textContent = desc.latestRelease.tagName;
+      link.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (
+          mouse.defaultPrevented ||
+          mouse.button !== 0 ||
+          mouse.metaKey ||
+          mouse.ctrlKey ||
+          mouse.shiftKey ||
+          mouse.altKey
+        ) {
+          return;
+        }
+        if (typeof mb.navigation?.open === "function") {
+          mouse.preventDefault();
+          void mb.navigation.open(
+            { path: "", fragment: "activity-releases" },
+            { viewId: "activity" },
+          );
+        }
+      });
+      relWrap.append(link);
       if (desc.latestRelease.publishedEpoch !== null) {
         const ageSpan = ageLabel(desc.latestRelease.publishedEpoch, { style: "relative" });
         if (ageSpan.textContent) {

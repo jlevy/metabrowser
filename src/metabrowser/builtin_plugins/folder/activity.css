@@ -1,0 +1,794 @@
+/* Activity (`Y`) root folder view: 3-band repository pulse, releases/branches, and unified feed.
+   Loaded lazily on demand via `ensureActivityStyles` in `activity-view.js`
+   (zero bytes on startup or on folders/tabs that never open Activity). */
+
+.folder-activity-host {
+  padding-block: 16px 32px;
+  padding-inline: var(--file-tab-padding-x);
+}
+
+.folder-activity {
+  container-type: inline-size;
+  container-name: activity-pane;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--text);
+}
+
+/* ── Toolbar ─────────────────────────────────────────────────────────── */
+
+.folder-activity-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block-end: 12px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-activity-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-activity-toolbar-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.folder-activity-freshness {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-activity-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-activity-pin-status {
+  color: var(--muted);
+}
+
+.folder-activity-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5);
+  margin: 0;
+}
+
+.folder-activity-empty {
+  margin: 0;
+  padding-block: 16px;
+  color: var(--muted);
+}
+
+.folder-activity-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.folder-activity-band {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.folder-activity-subheading {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+/* ── Band 1: Pulse Summary ───────────────────────────────────────────── */
+
+.folder-activity-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.folder-activity-kpi {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-raised);
+  color: var(--text);
+  text-decoration: none;
+  text-align: start;
+  font: inherit;
+  min-width: 0;
+}
+
+a.folder-activity-kpi,
+button.folder-activity-kpi {
+  cursor: pointer;
+}
+
+a.folder-activity-kpi:hover,
+button.folder-activity-kpi:hover {
+  background: var(--hover-bg);
+}
+
+a.folder-activity-kpi:focus-visible,
+button.folder-activity-kpi:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-activity-kpi-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.folder-activity-kpi-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+  min-width: 0;
+}
+
+.folder-activity-kpi-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+/* Proportional horizontal velocity bars (zero Chart.js) */
+.folder-activity-velocity-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-raised);
+  min-width: 0;
+}
+
+.folder-activity-velocity-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+@container activity-pane (width < 42rem) {
+  .folder-activity-velocity-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
+.folder-activity-velocity-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+  white-space: nowrap;
+}
+
+.folder-activity-velocity-track {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 8px;
+  width: 100%;
+  background: var(--viz-surface-sunken);
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.folder-activity-velocity-seg {
+  display: block;
+  flex: 0 1 var(--seg-width, 0%);
+  width: var(--seg-width, 0%);
+  height: 100%;
+  border-radius: var(--radius-chrome);
+}
+
+.folder-activity-velocity-seg-merged {
+  background: var(--chart-series-thinking);
+}
+
+.folder-activity-velocity-seg-opened {
+  background: var(--chart-series-info);
+}
+
+.folder-activity-velocity-seg-closed {
+  background: var(--chart-series-error);
+}
+
+.folder-activity-velocity-legend {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Charts row: Commit Cadence Histogram + 7-bar Mon–Sun Weekday Chart */
+.folder-activity-charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@container activity-pane (width >= 52rem) {
+  .folder-activity-charts-grid {
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+}
+
+.folder-activity-chart-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-raised);
+  min-width: 0;
+}
+
+.folder-activity-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.folder-activity-chart-hint {
+  color: var(--muted);
+}
+
+.folder-activity-cadence-chart {
+  display: grid;
+  grid-template-columns: repeat(var(--cadence-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
+  height: 72px;
+  padding-block-start: 4px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-activity-cadence-slot {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+}
+
+.folder-activity-cadence-slot:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-activity-bar {
+  display: block;
+  width: 100%;
+  height: var(--bar-height, 0%);
+  border-radius: var(--radius-chrome);
+  background: var(--chart-series-info);
+  transition:
+    transform var(--viz-hover-duration) var(--viz-hover-ease),
+    filter var(--viz-hover-duration) var(--viz-hover-ease);
+}
+
+.folder-activity-bar-zero {
+  height: 2px;
+  background: var(--border);
+}
+
+.folder-activity-cadence-slot:hover > .folder-activity-bar-active,
+.folder-activity-weekday-col:hover .folder-activity-bar-active {
+  transform: scaleY(1.08);
+  transform-origin: bottom;
+  filter: var(--viz-data-mark-hover-filter);
+}
+
+.folder-activity-cadence-slot.selected > .folder-activity-bar {
+  background: var(--highlight-bar);
+}
+
+.folder-activity-cadence-slot.selected {
+  background: var(--highlight-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-activity-bar {
+    transition: none;
+  }
+  .folder-activity-cadence-slot:hover > .folder-activity-bar-active,
+  .folder-activity-weekday-col:hover .folder-activity-bar-active {
+    transform: none;
+  }
+}
+
+.folder-activity-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.folder-activity-weekday-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: 6px;
+  align-items: end;
+  height: 92px;
+  min-width: 0;
+}
+
+.folder-activity-weekday-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+}
+
+.folder-activity-weekday-slot {
+  width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border);
+}
+
+.folder-activity-weekday-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-activity-weekday-pending > .recent-loading {
+  height: 72px;
+  margin: 0;
+}
+
+/* ── Band 2: Collapsible Releases & Active Branches ──────────────────── */
+
+.folder-activity-highlights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+}
+
+@container activity-pane (width >= 60rem) {
+  .folder-activity-highlights:has(> .folder-activity-releases:not([hidden])):has(
+    > .folder-activity-branches:not([hidden])
+  ) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.folder-activity-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-raised);
+  min-width: 0;
+}
+
+.folder-activity-section-toggle {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+}
+
+.folder-activity-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-activity-releases-list,
+.folder-activity-branches-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-activity-release-item,
+.folder-activity-branch-item {
+  border-top: 1px solid var(--border);
+  padding-block: 8px;
+  min-width: 0;
+}
+
+.folder-activity-release-item:first-child,
+.folder-activity-branch-item:first-child {
+  border-top: 0;
+  padding-block-start: 2px;
+}
+
+.folder-activity-release-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.folder-activity-release-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-activity-tag-chip,
+.folder-activity-branch-name {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--viz-border);
+  border-radius: var(--radius-tag);
+  background: var(--viz-surface);
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-activity-release-title {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.folder-activity-release-actor {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-activity-release-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-inline-start: auto;
+}
+
+.folder-activity-release-notes-toggle {
+  font-size: var(--body-font-size);
+  color: var(--muted);
+}
+
+.folder-activity-release-notes {
+  margin-block-start: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.folder-activity-release-excerpt,
+.folder-activity-release-trunc {
+  margin: 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.folder-activity-release-trunc {
+  margin-block-start: 8px;
+}
+
+.folder-activity-branch-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.folder-activity-branch-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-activity-branch-sha,
+.folder-activity-action-link {
+  color: var(--link);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.folder-activity-branch-sha:hover,
+.folder-activity-action-link:hover {
+  text-decoration: underline;
+}
+
+.folder-activity-branch-sha:focus-visible,
+.folder-activity-action-link:focus-visible,
+.folder-activity-pr-chip:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-activity-branch-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.folder-activity-pr-chip {
+  text-decoration: none;
+  color: var(--text);
+}
+
+.folder-activity-pr-chip-open {
+  color: var(--status-success-text);
+}
+
+.folder-activity-pr-chip-merged {
+  color: var(--chart-series-thinking);
+}
+
+.folder-activity-pr-chip-closed {
+  color: var(--status-error-text);
+}
+
+.folder-activity-inline-icon,
+.folder-activity-feed-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  color: var(--muted);
+}
+
+.folder-activity-inline-icon > svg,
+.folder-activity-feed-icon > svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Semantic tones mapped strictly to OKLCH status tokens */
+.folder-activity-tone-success {
+  color: var(--status-success-text);
+}
+
+.folder-activity-tone-warning {
+  color: var(--status-warning-text);
+}
+
+.folder-activity-tone-danger {
+  color: var(--status-error-text);
+}
+
+.folder-activity-tone-info {
+  color: var(--status-info-text);
+}
+
+.folder-activity-badge-neutral {
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
+}
+
+.folder-activity-badge-success {
+  background: var(--badge-completed-bg);
+  color: var(--badge-completed-text);
+}
+
+.folder-activity-badge-warning {
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
+}
+
+.folder-activity-badge-danger {
+  background: var(--badge-failed-bg);
+  color: var(--badge-failed-text);
+}
+
+.folder-activity-badge-info {
+  background: var(--badge-adapter-bg);
+  color: var(--badge-adapter-text);
+}
+
+/* ── Band 3: Unified News Feed (`mb.objects.mountList`) ──────────────── */
+
+.folder-activity-feed {
+  padding-block-start: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.folder-activity-feed-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.folder-activity-coverage {
+  color: var(--muted);
+}
+
+.folder-activity-kind-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-activity-feed-list-host {
+  min-width: 0;
+}
+
+.folder-activity-feed-list-host .mb-object-section-heading {
+  padding-inline: 0;
+}
+
+.folder-activity-feed-list-host .mb-object-row--wide-row {
+  padding-inline: 8px;
+}
+
+.folder-activity-feed-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-activity-feed-pill {
+  flex: none;
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--viz-border);
+  border-radius: var(--radius-tag);
+  background: var(--viz-surface);
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
+}
+
+.folder-activity-feed-actor-slot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.folder-activity-feed-detail {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-activity-children-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.folder-activity-child-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: var(--ui-row-height);
+  padding-inline: 6px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+}
+
+a.folder-activity-child-row:hover {
+  background: var(--hover-bg);
+}
+
+a.folder-activity-child-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-activity-child-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-activity-child-actor,
+.folder-activity-child-empty,
+.folder-activity-child-note {
+  color: var(--muted);
+}
+
+.folder-activity-child-empty,
+.folder-activity-child-note {
+  margin: 4px 6px 8px;
+}
+
+.folder-activity-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block-start: 4px;
+  color: var(--muted);
+}
+
+/* Explicit `[hidden]` override beats author `display: flex|grid|inline-flex` on every
+   conditional slot inside `.folder-activity`. */
+.folder-activity [hidden] {
+  display: none;
+}

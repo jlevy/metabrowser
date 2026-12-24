@@ -1253,6 +1253,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     }
 
     const bodySig = JSON.stringify({
+      id: profile.id,
       status: profile.status,
       errorMessage: profile.errorMessage,
       bio: profile.bio,
@@ -1658,6 +1659,30 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       sections.push(pullsSection);
     }
 
+    // Handoff to the Activity (`Y`) tab pre-filtered to this contributor.
+    if (profile.id) {
+      const actionsSection = doc.createElement("div");
+      actionsSection.className =
+        "folder-contributors-profile-section folder-contributors-profile-actions";
+      const activityFragment = `activity&actor=${encodeURIComponent(profile.id)}`;
+      const activityLink = doc.createElement("a");
+      activityLink.className = "btn folder-contributors-activity-link";
+      activityLink.setAttribute("href", `/view/#${activityFragment}`);
+      activityLink.textContent = "View all in Activity";
+      activityLink.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (!isPlainPrimaryClick(mouse)) {
+          return;
+        }
+        if (typeof mb.navigation?.open === "function") {
+          mouse.preventDefault();
+          void mb.navigation.open({ path: "", fragment: activityFragment }, { viewId: "activity" });
+        }
+      });
+      actionsSection.append(activityLink);
+      sections.push(actionsSection);
+    }
+
     profileBody.replaceChildren(...sections);
   }
 
@@ -1852,7 +1877,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       void mb.mountCounterpart(corner, currentPathname(), { view: "contributors" });
     } else if (claimedCounterpart) {
       claimedCounterpart = false;
-      void mb.mountCounterpart(corner, currentPathname());
+      void mb.mountCounterpart(corner, currentPathname(), { releaseView: "contributors" });
     }
   };
   const unsubActive =
@@ -1927,7 +1952,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         currentPathname() === mountedPagePath &&
         typeof mb.mountCounterpart === "function"
       ) {
-        void mb.mountCounterpart(corner, mountedPagePath);
+        void mb.mountCounterpart(corner, mountedPagePath, { releaseView: "contributors" });
       }
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {

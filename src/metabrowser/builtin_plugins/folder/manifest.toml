@@ -22,6 +22,15 @@ container_class = "content-body folder-overview-host"
 
 [[view]]
 kind = "folder"
+id = "activity"
+label = "Activity"
+key = "y"
+before = "treemap"
+directory_offer = "metabrowser.repository_context:offers_git_repo_root"
+container_class = "content-body folder-activity-host"
+
+[[view]]
+kind = "folder"
 id = "contributors"
 label = "Contributors"
 key = "c"
