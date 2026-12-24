@@ -1297,14 +1297,10 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         subNodes.push(handleSpan);
       }
       if (profile.isBot) {
-        const badge = doc.createElement("span");
-        badge.className = "file-header-badge folder-contributors-badge";
-        badge.textContent = "Bot";
+        const badge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
       } else if (isGithub && profile.unlinked) {
-        const badge = doc.createElement("span");
-        badge.className = "file-header-badge folder-contributors-badge";
-        badge.textContent = "Unlinked";
+        const badge = mb.statusBadge("Unlinked", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
       }
       profileSubEl.replaceChildren(...subNodes);

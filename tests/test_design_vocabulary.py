@@ -1733,6 +1733,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
         "folder/contributors.css",
         ".folder-contributors-search",
     ): "a toolbar search field aligned to the filter controls beside it",
+    ("folder/activity.css", ".folder-activity-feed-pill"): "a compact activity metadata tag",
 }
 # Who may set the micro size, a step under the controls': a mark, never running text.
 _MICRO_SIZE_ROLES: dict[tuple[str, str], str] = {

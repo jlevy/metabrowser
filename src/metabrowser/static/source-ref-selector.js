@@ -1741,6 +1741,7 @@
     if (!model.open) {
       return;
     }
+    syncPanelMaxHeight(parts);
     // The chip group's markup, kept up to date in place so focus stays on the chosen one.
     for (const [kind, tab] of Object.entries(parts.tabs)) {
       tab.setAttribute("aria-checked", String(kind === model.kind));
@@ -2090,6 +2091,20 @@
     if (item.dataset.pulls !== pullKey(row)) {
       drawPulls(item, row);
     }
+  }
+
+  /** @param {MetabrowserSourceRefSelectorParts} parts */
+  function syncPanelMaxHeight(parts) {
+    if (
+      parts.panel.hidden ||
+      typeof window === "undefined" ||
+      typeof parts.panel.getBoundingClientRect !== "function"
+    ) {
+      return;
+    }
+    const rect = parts.panel.getBoundingClientRect();
+    const available = Math.max(160, Math.floor(window.innerHeight - rect.top - 12));
+    parts.panel.style.setProperty("--source-ref-panel-max-height", `${available}px`);
   }
 
   /**
@@ -2845,6 +2860,16 @@
       /** @type {HTMLButtonElement[]} */ ([...parts.list.querySelectorAll("button")]);
     // A scroll draws the rows it brings near; a scroll event comes at most once a frame.
     parts.list.addEventListener("scroll", () => drawWindow(parts), { signal, passive: true });
+    window.addEventListener(
+      "resize",
+      () => {
+        if (!parts.panel.hidden) {
+          syncPanelMaxHeight(parts);
+          drawWindow(parts);
+        }
+      },
+      { signal },
+    );
     // While the list is open, Tab stays inside it, wrapping at either end, as in a dialog.
     // A key held with Command or Control is the browser's, as is one held with Option
     // other than Tab, which Safari moves focus with, so the trap keeps Option-Tab.
