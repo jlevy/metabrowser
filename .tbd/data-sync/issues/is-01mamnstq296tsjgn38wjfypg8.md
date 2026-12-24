@@ -5,7 +5,7 @@ title: Stabilize navigation history stack and add macOS native swipe/title-bar p
 kind: epic
 status: in_progress
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: antigravity-9c04149d@spud10.local
 labels: []
@@ -16,10 +16,11 @@ child_order_hints:
   - is-01mamps7gm4vap9cpv27wqwe3k
   - is-01mamps8eh81c036r14yze8twd
   - is-01mamps9c5jspmmbcps8dr3p0a
+  - is-01man78cp28p09ppjrkk5tzamb
 hold: null
 hold_until: null
 created_at: 2026-12-24T18:42:48.673Z
-updated_at: 2026-12-24T23:18:42.640Z
+updated_at: 2026-12-24T23:47:51.617Z
 started_at: 2026-12-24T19:01:54.605Z
 ---
 
