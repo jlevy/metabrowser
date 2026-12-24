@@ -635,8 +635,8 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-badge-neutral {
-  background: var(--viz-surface);
-  color: var(--muted);
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
 }
 
 .folder-activity-badge-success {
@@ -645,13 +645,13 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-badge-warning {
-  background: var(--viz-surface);
-  color: var(--status-warning-text);
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
 }
 
 .folder-activity-badge-danger {
-  background: var(--viz-surface);
-  color: var(--status-error-text);
+  background: var(--badge-failed-bg);
+  color: var(--badge-failed-text);
 }
 
 .folder-activity-badge-info {
