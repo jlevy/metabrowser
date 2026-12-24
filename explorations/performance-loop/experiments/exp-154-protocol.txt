@@ -1,0 +1,128 @@
+exp-154 protocol: Pulse, Activity, and Contributors Visual, Frontend, and Cache Performance
+Date: 2026-12-24
+Hypotheses: H122, H123
+Beads: mb-gmta, mb-qdt9, mb-8i9r
+
+1. SUBJECT AND BUILDS
+- Target checkout: public Metabrowser Git repository checkout ($TARGET, ~7,357 default-branch
+  commits, 14,203 all-branch commits, 1,660 commits in last 30 days, 1,116 local branches,
+  310 remote branches, 29 tags, 9 contributors).
+- Control build (BEFORE): commit a31f78dbe (before backend caching, refresh concurrency,
+  startup pre-warming, loading-slot guards, hidden pulls deferral, and idle prefetch).
+- Candidate build (AFTER): commit ebbbc453b0d734c92804ff1da7af62650d6f9bc8 (backend caching,
+  startup pre-warming, parallel activity refresh, ETag 304 polling, loading-slot signature
+  guards, hidden pulls deferral, and root idle preloading).
+- Warm-disk seed ($CACHE_SEED): read-only snapshot of a populated repository cache copied into
+  an ephemeral 0o700 cache directory for every server start and deleted on teardown. The seed
+  directory is never modified.
+- Browser: headless Google Chrome at viewport 1440x900, driven over raw Chrome DevTools
+  Protocol via explorations/performance-loop/pulse-activity-probe.mjs.
+
+2. MEASUREMENT REGIMES AND SCENARIOS
+2.1 Backend route matrix (explorations/performance-loop/pulse_activity_bench.py --mode backend)
+- Git subprocess microbenchmarks (3 runs each, median): for-each-ref, rev-list --count HEAD,
+  rev-list --count --all, pulse git log, 30d updates git log, 30d shortstat diff.
+- Route suite executed in Overview -> Pulse -> Activity -> Contributors order:
+  * GET /api/git/pulse?window=all&scope=default&include_churn=0&sync=0
+  * GET /api/git/pulse/commits?window=all&scope=default&sync=0
+  * GET /api/updates?window=30d&scope=default&limit=50 (Overview + Activity 2nd call)
+  * GET /api/updates?window=30d&scope=default&limit=5
+  * GET /api/plugin/github/repo-metadata and /api/plugin/github/contributors
+  * GET /api/git/pulse?window=30d&scope=default&include_churn=1&sync=0
+  * GET /api/git/pulse/commits?window=30d&scope=default&sync=0
+  * GET /api/source/refs?kind=branch and ?kind=tag; GET /api/git/refs
+  * GET /api/plugin/github/activity?window=30d and /api/plugin/github/releases
+  * GET /api/git/contributors?window=all&scope=default&sync=0
+  * GET /api/git/contributor?id=<top1>&scope=default&commits_limit=10&include_identities=0&sync=0
+- Cache regimes (3 runs each, median):
+  (1) Cold server + empty cache;
+  (2) Warm in-process server + empty GitHub cache;
+  (3) Cold server (t=0) + copied warm disk cache;
+  (4) Warm in-process server + copied warm disk cache;
+  (5) Cold server + copied warm disk cache after 3.0 s startup pre-warm settle, plus
+      If-None-Match -> 304 Not Modified probes on github/activity, github/releases, and updates;
+  (6) Opt-in --live-github controlled cold POST /api/plugin/github/{repo-metadata,activity,
+      releases,contributors}-refresh with If-None-Match polling and GET /api/plugin/github/gh-requests.
+
+2.2 Chrome navigation, visual-stability, and flicker scenarios (pulse-activity-probe.mjs)
+- Scenario A:  Cold server, empty cache; Overview -> dwell -> Activity -> Pulse -> Contributors.
+- Scenario B1: Cold server, copied stale warm disk cache; same full tab tour.
+- Scenario B2: Cold server, freshly refreshed warm disk cache (reusing B1's refreshed cache);
+               same full tab tour.
+- Scenario C:  Warm server, warm cache; full tab tour plus warm tab round-trip.
+- Scenario D1: Cold server, copied stale warm disk cache; exact 3,000 ms Overview dwell, then
+               trusted click on Activity (Y) with capture-phase DOM click timestamp.
+- Scenario D2: Cold server, empty cache; direct /view/#activity navigation.
+- Scenario D3: Cold server, copied stale warm disk cache; direct /view/#activity navigation.
+
+3. MULTI-COMPONENT WEIGHTED COMPOSITE SCORE (SCORE_RUBRIC_VERSION = 1)
+All active dimensions roll into a transparent 0-100 composite score (higher is better) defined
+in explorations/performance-loop/pulse_activity_bench.py:
+
+- visual_stability (25%):
+  * recreated_loading_total (30%): log_zero(good=0, poor=12, k=6.0) -- steep zero-tolerance penalty
+  * strobe_transitions_total (20%): log_zero(good=0, poor=20, k=2.0) -- rAF visible->hidden->visible
+  * breathing_span_ms (15%): log_zero(good=0, poor=6000, k=0.004)
+  * readme_jump_px (15%): log_zero(good=0, poor=300, k=0.05)
+  * max_tab_cls (15%): log_zero(good=0, poor=0.15, k=40.0)
+  * css_height_shift_px (5%): log_zero(good=0, poor=48, k=0.25)
+- overview_landing (20%):
+  * overview_git_pulse_ms (45%): log_range(good=300, poor=6000)
+  * overview_recent_activity_ms (35%): log_range(good=400, poor=6000)
+  * overview_repo_metadata_ms (20%): log_range(good=400, poor=8000)
+- tab_responsiveness (25%):
+  * activity_dwell_first_rows_ms (20%): log_range(good=50, poor=1000)
+  * activity_dwell_settled_ms (20%): log_range(good=250, poor=15000)
+  * activity_direct_settled_ms (15%): log_range(good=1000, poor=15000)
+  * pulse_churn_ms (15%): log_range(good=50, poor=2000)
+  * pulse_refs_and_releases_ms (15%): log_range(good=150, poor=10000)
+  * contributors_detail_ms (15%): log_range(good=30, poor=1500)
+- backend_serving (20%):
+  * post_prewarm_pulse_all_ms (15%): log_range(good=15, poor=2000)
+  * post_prewarm_pulse_churn_ms (15%): log_range(good=15, poor=1000)
+  * warm_updates_ms (25%): log_range(good=10, poor=400)
+  * duplicate_updates_count (10%): log_zero(good=0, poor=4, k=3.0)
+  * warm_refs_and_contributor_ms (10%): log_range(good=10, poor=200)
+  * warm_gh_activity_releases_ms (15%): log_range(good=10, poor=100)
+  * etag_304_wire_savings_ratio (10%): higher_better(poor=0.0, good=1.0)
+- provider_refresh (10%; excluded and active weights re-normalized to 1.0 when --live-github is omitted):
+  * activity_refresh_ms (35%): log_range(good=2000, poor=12000)
+  * releases_refresh_ms (25%): log_range(good=1200, poor=8000)
+  * gh_repeats_count (20%): log_zero(good=0, poor=6, k=2.0)
+  * gh_peak_in_flight (10%): higher_better(poor=1.0, good=2.0)
+  * gh_rate_limit_points (10%): log_range(good=6, poor=24)
+
+Anti-tradeoff guard:
+- Every report records min_component_score alongside weighted_score.
+- In paired --baseline-metab / --candidate-metab runs, any component dropping by > 2.0 points
+  is reported in component_regressions[] and fails anti_tradeoff_ok even if weighted_score rises.
+
+4. ACCEPTANCE CRITERIA AND DIAGNOSTIC CAVEATS
+Target criteria for H122 and H123:
+  (1) RECREATED_LOADING == 0 across A, B1, B2, C, D1, D2, D3.
+  (2) Overview README CLS == 0.000 on warm-server and startup-warmed cold-server opens.
+  (3) Warm GET /api/updates on a GitHub repo < 15 ms and 0 duplicate /api/updates in D1/D3.
+  (4) Cold POST /api/plugin/github/activity-refresh < 4.5 s with repeats == [] and peak_in_flight >= 2.
+  (5) D1 (3.0 s Overview dwell -> click Activity): first 50 rows < 50 ms, 0 breathing boxes on
+      Activity, and 0 late feed swap (Activity CLS == 0.000).
+  (6) Startup script budget unchanged (225,788 / 225,791 B, +0 B) and offline GET invariants intact.
+
+Comparability limits for exp-154 (recorded as verdict.decision: diagnostic):
+- BEFORE (a31f78dbe) and AFTER (ebbbc453b0d734c92804ff1da7af62650d6f9bc8) were captured in
+  sequential back-to-back sessions rather than interleaved pairs.
+- AFTER ran under higher desktop load (load average 18-21 during initial backend and A-D Run 1;
+  11.3 during D Run 2 and focused warm checks). Baseline Git subprocess medians were +9% to +65%
+  slower during AFTER (for-each-ref 115 -> 168 ms, rev-list --all 478 -> 629 ms, diff --shortstat
+  608 -> 1,002 ms), making AFTER latency gains conservative while explaining D1 Run 1 variance.
+- Steady-state D Run 2 is used for the rubric v1 summary; D Run 1 is retained in the prose and
+  annotations so load sensitivity stays visible.
+- Future acceptance rounds use interleaved --baseline-metab / --candidate-metab pairs via
+  explorations/performance-loop/pulse_activity_bench.py.
+
+5. COMPUTED RUBRIC V1 SCORES (BEFORE a31f78dbe vs AFTER ebbbc453b)
+- visual_stability   (25%):  5.4 -> 80.9  (+75.5)
+- overview_landing   (20%):  7.2 -> 50.7  (+43.5)
+- tab_responsiveness (25%): 15.7 -> 59.4  (+43.7)
+- backend_serving    (20%): 24.4 -> 91.8  (+67.4)
+- provider_refresh   (10%): 20.1 -> 85.7  (+65.6)
+- WEIGHTED COMPOSITE:       13.6 -> 72.1  (+58.5), min_component_score 5.4 -> 50.7, 0 regressions.
