@@ -3342,6 +3342,7 @@ type MetabrowserSearchFileResult = Readonly<{
 }>;
 
 type MetabrowserSearchPullState = "open" | "draft" | "closed" | "merged";
+type MetabrowserSearchIssueState = "open" | "completed" | "not_planned";
 
 type MetabrowserSearchPullResult = Readonly<{
   id: string;
@@ -3354,7 +3355,21 @@ type MetabrowserSearchPullResult = Readonly<{
   state: MetabrowserSearchPullState;
 }>;
 
-type MetabrowserSearchResult = MetabrowserSearchFileResult | MetabrowserSearchPullResult;
+type MetabrowserSearchIssueResult = Readonly<{
+  id: string;
+  kind: "issue";
+  label: string;
+  matchRanges: ReadonlyArray<Readonly<{ start: number; end: number }>>;
+  number: number;
+  providerId: string;
+  score: number;
+  state: MetabrowserSearchIssueState;
+}>;
+
+type MetabrowserSearchResult =
+  | MetabrowserSearchFileResult
+  | MetabrowserSearchPullResult
+  | MetabrowserSearchIssueResult;
 
 type MetabrowserSearchBatch = Readonly<{
   candidateCount?: number;
@@ -3426,6 +3441,7 @@ type MetabrowserSearchRuntime = Readonly<{
   /** Rows pull requests have after the files' cap. */
   PULL_QUERY_DELAY_MS: number;
   PULL_RESULT_LIMIT: number;
+  ISSUE_RESULT_LIMIT: number;
   createController(options?: { maxResults?: number }): MetabrowserSearchController;
   createLocalFileProvider(options: {
     catalog: MetabrowserKnownFileCatalogApi;
@@ -3436,6 +3452,10 @@ type MetabrowserSearchRuntime = Readonly<{
     yieldControl?: (signal: AbortSignal) => Promise<void>;
   }): MetabrowserSearchProvider;
   createPullProvider(options?: {
+    fetch?: typeof fetch;
+    maxResults?: number;
+  }): MetabrowserSearchProvider;
+  createIssueProvider(options?: {
     fetch?: typeof fetch;
     maxResults?: number;
   }): MetabrowserSearchProvider;
@@ -3486,6 +3506,7 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
     onOpen?(): void;
     openFile(path: string): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     openPull?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
+    openIssue?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     overlay: MetabrowserOverlayRuntime;
     resolveFocusFallback?(previous: HTMLElement | null): HTMLElement | null;
     shortcuts: MetabrowserShortcutRegistry;

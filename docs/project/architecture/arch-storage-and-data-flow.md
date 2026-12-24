@@ -447,8 +447,8 @@ Key concurrency invariants from first principles:
 | --- | --- | --- | --- | --- |
 | Tier A | Inherently immutable | Git objects and commits, `commit_attributions(oid)`, content-addressed `blobs/<sha256>.json`, content-keyed inert Markdown renders, PDF previews, `change-sizes` entries | Content hash or commit OID | Never refetched once stored; a format change uses a new key or misses cleanly without migration. |
 | Tier B | Ref-derived or file-derived | `PulseIndexService`, `FileAgesService`, `pull_manifest`, `softschema` collection snapshot | `(location.identity, ref_state)` or file `(path, size, mtime_ns)` | Recomputed incrementally (fast-forward `old_tip..new_tip`) or on a filename-hashed `_FORMAT` bump (`builtin_plugins/softschema/indexer.py`). |
-| Tier C | Mutable remote snapshots | `pulls`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | Each provider format has a store of its own ([Provider Stores](#provider-stores)), so builds with different shapes never open one catalog, and a new format’s store is carried from the one before it; Tier 2 blobs carry their own schema version and refetch on mismatch. |
-| Tier D | Ephemeral operational state | `pull_ops`, `repo_ops`, `gh_budget` rate holds, `RefreshCoordinator` tasks | Monotonic `observed_at` and `reader` | Decoupled from `checkpoint.revision` so probes and failures never churn list ETags or scroll state. |
+| Tier C | Mutable remote snapshots | `pulls`, `issues`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | Each provider format has a store of its own ([Provider Stores](#provider-stores)), so builds with different shapes never open one catalog, and a new format’s store is carried from the one before it; Tier 2 blobs carry their own schema version and refetch on mismatch. |
+| Tier D | Ephemeral operational state | `pull_ops`, `issue_ops`, `repo_ops`, `gh_budget` rate holds, `RefreshCoordinator` tasks | Monotonic `observed_at` and `reader` | Decoupled from `checkpoint.revision` so probes and failures never churn list ETags or scroll state. |
 
 ### Schema-Change Policy for the Provider Store
 
@@ -481,8 +481,9 @@ Accordingly:
   indexes or relational joins belong in `repo_ops` (paired with `ProviderBlobStore` when
   oversized) rather than minting a new SQLite table and `CATALOG_SCHEMA` version.
   Reserve `CATALOG_SCHEMA` bumps strictly for genuinely relational or indexed tables and
-  columns (such as `pulls_fts`, `commit_attributions`, or future `issues` tables), and
-  avoid adding intermediate migrations for unreleased schema revisions between releases.
+  columns (such as `pulls_fts`, `commit_attributions`, or `issues` / `issues_fts`
+  tables), and avoid adding intermediate migrations for unreleased schema revisions
+  between releases.
 
 ## First-Principles Choices vs. Historical Boundaries
 

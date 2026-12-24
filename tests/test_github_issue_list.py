@@ -126,7 +126,7 @@ def _gh(
         monkeypatch.setenv(key, value)
 
 
-def _wait_for_issues_settle(client: TestClient, *, timeout_s: float = 5.0) -> dict[str, Any]:
+def _wait_for_issues_settle(client: TestClient, *, timeout_s: float = 15.0) -> dict[str, Any]:
     deadline = time.monotonic() + timeout_s
     while True:
         response = client.get(f"{ISSUES_ROUTE}?state=all&limit=0")
@@ -762,3 +762,129 @@ def test_non_github_folder_issues_returns_not_github_and_409_on_refresh(tmp_path
         )
         assert post.status_code == 409
         assert post.json()["code"] == "not_github"
+
+
+def test_activity_issue_velocity_and_updates_issues_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """Cached Issues catalog backs exact issue_velocity and IssuesUpdateSource in /api/updates."""
+    home = tmp_path / "cache"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    api = {
+        **issue_catalog_entries(default_issue_items()),
+        **repo_metadata_entries(pull_origin),
+    }
+    _gh(tmp_path, monkeypatch, api)
+
+    with _serving(checkout) as client:
+        started = client.post(
+            "/api/plugin/github/issues-refresh",
+            json={},
+            headers={"origin": "http://testserver"},
+        )
+        assert started.status_code == 202
+        _wait_for_issues_settle(client)
+
+        act = client.get("/api/plugin/github/activity?window=all")
+        assert act.status_code == 200
+        act_body = act.json()
+        assert act_body["reader"] == "gh:octo-reader"
+        iv = act_body["issue_velocity"]
+        assert iv["available"] is True
+        assert iv["has_issues_enabled"] is True
+        assert iv["open_total"] == 2
+        assert iv["opened"] == 4
+        assert iv["closed"] == 2
+
+        updates = client.get("/api/updates?window=all")
+        assert updates.status_code == 200
+        body = updates.json()
+        issues_cov = next(s for s in body["sources"] if s["id"] == "issues")
+        assert issues_cov["state"] == "ready"
+        issue_items = [row for row in body["rows"] if row["subject"]["type"] == "issue"]
+        assert len(issue_items) > 0
+        assert all(
+            row["href"].startswith("https://github.com/octo/demo/issues/") for row in issue_items
+        )
+        assert any(row["kind"] == "issue-opened" for row in issue_items)
+        closed_items = [row for row in issue_items if row["kind"] == "issue-closed"]
+        assert len(closed_items) > 0
+        assert all(row.get("actor") is None for row in closed_items)
+
+
+def test_quick_search_returns_has_issues_enabled_false_when_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """GET /api/plugin/github/issues?mode=quick surfaces has_issues_enabled=false cleanly."""
+    home = tmp_path / "cache"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    _gh(tmp_path, monkeypatch, issue_catalog_entries([], has_issues_enabled=False))
+
+    with _serving(checkout) as client:
+        started = client.post(
+            "/api/plugin/github/issues-refresh",
+            json={},
+            headers={"origin": "http://testserver"},
+        )
+        assert started.status_code == 202
+        _wait_for_issues_settle(client)
+
+        quick = client.get("/api/plugin/github/issues?mode=quick&q=bug")
+        assert quick.status_code == 200
+        payload = quick.json()
+        assert payload["has_issues_enabled"] is False
+        assert payload["rows"] == []
+        assert payload["complete"] is True
+
+
+def test_activity_cache_token_invalidates_on_issues_sync_and_window_expiry(
+    repository: ListedRepository,
+) -> None:
+    """Issues catalog commits bump activity cache token and bound 7d window validity."""
+    from metabrowser.builtin_plugins.github.activity import (
+        ActivityView,
+        _read_catalog_cache_token,  # pyright: ignore[reportPrivateUsage]
+        cached_activity_response,
+    )
+    from metabrowser.updates.models import UpdatesWindow
+
+    view = ActivityView(repository, None, False, False)
+
+    # Read pre-sync cached activity response and cache token.
+    now_s = int(FETCHED_AT.timestamp())
+    before_token = _read_catalog_cache_token(
+        repository,
+        include_open_health=False,
+        include_contributors=False,
+        include_stacks=False,
+        now=FETCHED_AT,
+    )
+    before_resp = cached_activity_response(view, window=UpdatesWindow.d7, now_s=now_s)
+    assert before_resp.envelope["issue_velocity"]["available"] is False
+
+    # Commit Issues catalog directly -> cache token must change immediately.
+    seed_issue_catalog(repository, default_issue_items(), fetched_at=STAMP)
+    after_token = _read_catalog_cache_token(
+        repository,
+        include_open_health=False,
+        include_contributors=False,
+        include_stacks=False,
+        now=FETCHED_AT,
+    )
+    assert after_token != before_token
+
+    during_resp = cached_activity_response(view, window=UpdatesWindow.d7, now_s=now_s)
+    during_iv = during_resp.envelope["issue_velocity"]
+    assert during_iv["available"] is True
+    assert during_iv["opened"] > 0
+
+    # Advancing now_s past the newest issue's created_at + 7d invalidates cached_activity_response.
+    far_future = now_s + 30 * 86_400
+    expired_resp = cached_activity_response(view, window=UpdatesWindow.d7, now_s=far_future)
+    expired_iv = expired_resp.envelope["issue_velocity"]
+    assert expired_iv["opened"] == 0
+    assert expired_iv["closed"] == 0

@@ -1668,12 +1668,13 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |
 | `gh-requests` | `GET` | [What was asked of GitHub](#the-request-report), from the event log: the calls by lane, budget, and job, their cost, latency, and concurrency, how long each waited for a slot, which lanes went ahead of which, and which reads repeated |
 
-The plugin registers three views: `pull-request`, which the shell mounts at `/pull/<n>`,
+The plugin registers four views: `pull-request`, which the shell mounts at `/pull/<n>`,
 `/pull/<n>/conversation`, `/pull/<n>/files`, `/pull/<n>/guided`, and `/pull/<n>/checks`
 (`pull-page.js`); `pull-stack`, a native stack’s page at `/stack/<n>`,
 `/stack/<n>/guided`, `/stack/<n>/docs`, and `/stack/<n>/changes[/<path>]`
-(`stack-page.js`); and `pull-request-list`, the Pulls tab and `/pulls`
-(`pulls-panel.js`). Their visual rules are in the
+(`stack-page.js`); `pull-request-list`, the Pulls tab and `/pulls` (`pulls-panel.js` and
+`pulls-page.js`); and `issue-list`, the Issues tab and `/issues` (`issues-panel.js` and
+`issues-page.js`). Their visual rules are in the
 [interface reference](arch-plugin-github-interface.md#the-pulls-tab).
 
 ### The Stack Page

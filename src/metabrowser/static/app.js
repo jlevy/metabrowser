@@ -9893,8 +9893,12 @@ function initQuickFileFinder() {
   });
   quickFileSearchController.registerProvider(localProvider);
   const hasPulls = window.metabrowser.repository !== null;
+  const hasIssues = hasPulls && document.querySelector('[data-tab="issues"]') !== null;
   if (hasPulls) {
     quickFileSearchController.registerProvider(window.MetabrowserSearch.createPullProvider());
+  }
+  if (hasIssues) {
+    quickFileSearchController.registerProvider(window.MetabrowserSearch.createIssueProvider());
   }
   quickFilePalette = window.MetabrowserSearchPalette.create({
     controller: quickFileSearchController,
@@ -9903,7 +9907,10 @@ function initQuickFileFinder() {
     describeOpenFailure: window.MetabrowserNavigationRoute.openFailureOutcome,
     getCatalogSnapshot: () => knownFileCatalog.snapshot(),
     getFileIcon: getFileIcon,
-    maxRows: QUICK_FILE_RESULT_LIMIT + window.MetabrowserSearch.PULL_RESULT_LIMIT,
+    maxRows:
+      QUICK_FILE_RESULT_LIMIT +
+      window.MetabrowserSearch.PULL_RESULT_LIMIT +
+      (hasIssues ? window.MetabrowserSearch.ISSUE_RESULT_LIMIT : 0),
     onOpen: () => quickFileCatalogFeed?.release(),
     overlay: window.MetabrowserOverlay,
     // Coverage grows while the palette is open — the bulk feed lands, then
@@ -9914,6 +9921,35 @@ function initQuickFileFinder() {
       quickFileCatalogFeed?.onEventChange([{ op: "remove", path }]);
     },
     openPull: hasPulls ? openQuickSearchPull : undefined,
+    openIssue: hasIssues
+      ? (n) => {
+          const hasIssueView =
+            typeof window.metabrowser?.getRegisteredView === "function"
+              ? window.metabrowser.getRegisteredView("issue", "issue") !== null
+              : true;
+          if (!hasIssueView) {
+            const repo = window.METABROWSER_REPOSITORY_CONTEXT;
+            if (
+              repo &&
+              typeof repo.owner === "string" &&
+              typeof repo.name === "string" &&
+              typeof window.open === "function"
+            ) {
+              const host =
+                typeof repo.host === "string" && repo.host.length > 0 ? repo.host : "github.com";
+              window.open(
+                `https://${host}/${repo.owner}/${repo.name}/issues/${n}`,
+                "_blank",
+                "noopener,noreferrer",
+              );
+              return { status: "opened" };
+            }
+          }
+          return window.MetabrowserMainTabs?.openRoute?.(`/issue/${n}`)
+            ? { status: "opened" }
+            : { status: "cancelled" };
+        }
+      : undefined,
     openFile: (path) => {
       // Search hits can outlive deep inventory changes that are outside the
       // shallow event stream. Force the existing ETag path to confirm the file

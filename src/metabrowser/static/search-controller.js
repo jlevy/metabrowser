@@ -3,7 +3,9 @@
 (() => {
   const LOCAL_FILE_PROVIDER_ID = "local-known-files";
   const PULL_PROVIDER_ID = "cached-pull-requests";
+  const ISSUE_PROVIDER_ID = "cached-issues";
   const PULL_PROVIDER_PRIORITY = 15;
+  const ISSUE_PROVIDER_PRIORITY = 16;
   // The pause before the pull request lookup asks the server, which a query typed again
   // within it restarts: a typing pause, not a slow search. Quick Search's progress line
   // waits it out before its own quiet period (search-palette.js, `searchingQuietMs`).
@@ -14,6 +16,7 @@
   const PULL_RECHECK_DELAYS_MS = [180, 400, 800, 1_600, 3_000];
   const MAX_PULL_QUERY_LENGTH = 256;
   const PULL_STATES = /** @type {const} */ (["open", "draft", "closed", "merged"]);
+  const ISSUE_RESULT_LIMIT = 20;
   const PROVIDER_ACTIVATION_FALLBACK = "fallback";
   const PROVIDER_ACTIVATION_IMMEDIATE = "immediate";
   /** Default bounds for local result retention and cooperative scanning. */
@@ -34,7 +37,7 @@
    * below the rows already painted rather than ranked in among them, where it
    * replaced the rows under the reader's selection.
    */
-  const RESULT_KINDS = /** @type {const} */ (["file", "pull"]);
+  const RESULT_KINDS = /** @type {const} */ (["file", "pull", "issue"]);
   /**
    * Files keep the whole cap, and pull requests have this many rows of their own after
    * them. Being below the files, a late group moves no file row whatever the file count
@@ -117,6 +120,7 @@
    */
 
   /** @typedef {(typeof PULL_STATES)[number]} MetabrowserSearchPullState */
+  /** @typedef {"open" | "completed" | "not_planned"} MetabrowserSearchIssueState */
 
   /**
    * @typedef {object} MetabrowserSearchPullResult
@@ -130,7 +134,19 @@
    * @property {MetabrowserSearchPullState} state
    */
 
-  /** @typedef {MetabrowserSearchFileResult | MetabrowserSearchPullResult} MetabrowserSearchResult */
+  /**
+   * @typedef {object} MetabrowserSearchIssueResult
+   * @property {string} id
+   * @property {"issue"} kind
+   * @property {string} label
+   * @property {readonly Readonly<{start: number, end: number}>[]} matchRanges
+   * @property {number} number
+   * @property {string} providerId
+   * @property {number} score
+   * @property {MetabrowserSearchIssueState} state
+   */
+
+  /** @typedef {MetabrowserSearchFileResult | MetabrowserSearchPullResult | MetabrowserSearchIssueResult} MetabrowserSearchResult */
 
   /**
    * @typedef {object} MetabrowserSearchBatch
@@ -586,6 +602,223 @@
     });
   }
 
+  /**
+   * Search cached GitHub issues through the server's offline Quick Search index.
+   * Mirrors `createPullProvider`, stays strictly offline on GET, and stops querying once the
+   * repository reports `has_issues_enabled === false`.
+   *
+   * @param {{
+   *   fetch?: typeof fetch,
+   *   maxResults?: number,
+   * }} [options]
+   * @returns {MetabrowserSearchProvider}
+   */
+  function createIssueProvider(options = {}) {
+    const read = options.fetch || window.fetch.bind(window);
+    const maxResults = positiveInteger(options.maxResults, ISSUE_RESULT_LIMIT);
+    /** @type {Promise<void> | null} */
+    let warmRequest = null;
+    /** @type {number | null} */
+    let warmStatus = null;
+    let warmAfter = 0;
+    let issuesDisabled = false;
+
+    function warmCatalog() {
+      const now = Date.now();
+      if (issuesDisabled || warmRequest !== null || now < warmAfter) {
+        return false;
+      }
+      warmAfter = now + PULL_WARM_COOLDOWN_MS;
+      warmStatus = null;
+      warmRequest = Promise.resolve()
+        .then(() =>
+          read("/api/plugin/github/issues-refresh", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ background: true }),
+            signal: AbortSignal.timeout(PULL_WARM_TIMEOUT_MS),
+          }),
+        )
+        .then(
+          async (response) => {
+            warmStatus = response.status;
+            if (response.ok && typeof response.json === "function") {
+              try {
+                const payload = await response.json();
+                if (payload?.issues?.has_issues_enabled === false) {
+                  issuesDisabled = true;
+                }
+              } catch {
+                // Ignore non-JSON refresh bodies.
+              }
+            }
+          },
+          () => {
+            warmStatus = 0;
+          },
+        )
+        .finally(() => {
+          warmRequest = null;
+        });
+      return true;
+    }
+
+    /** @param {MetabrowserSearchRequest} request */
+    function supports(request) {
+      if (issuesDisabled) {
+        return false;
+      }
+      const query = request.query.trim();
+      return (
+        request.target === "all" &&
+        query.length > 0 &&
+        query.length <= MAX_PULL_QUERY_LENGTH * 2 &&
+        Array.from(query).length <= MAX_PULL_QUERY_LENGTH
+      );
+    }
+
+    /**
+     * @param {MetabrowserSearchRequest} request
+     * @param {MetabrowserSearchContext} context
+     * @param {AbortSignal} signal
+     * @returns {Promise<MetabrowserSearchBatch>}
+     */
+    async function search(request, context, signal) {
+      await defaultYieldControl(signal, PULL_QUERY_DELAY_MS);
+      throwIfAborted(signal);
+      const query = request.query.trim();
+      const params = new URLSearchParams({ mode: "quick", q: query });
+
+      /** @returns {Promise<{
+       *   rows: Array<{number: number, title: string, state: string, state_reason?: string | null}>,
+       *   has_issues_enabled?: boolean,
+       *   complete: boolean,
+       *   limited: boolean,
+       *   refreshing: boolean,
+       *   truncated: boolean,
+       * }>} */
+      async function lookup() {
+        const response = await read(`/api/plugin/github/issues?${params}`, { signal });
+        if (!response.ok) {
+          throw new Error("Could not search issues.");
+        }
+        return response.json();
+      }
+
+      const exactNumber = /^#?[0-9]+$/u.test(query);
+      const titlePattern = pullTitlePattern(query);
+
+      /** @param {Awaited<ReturnType<typeof lookup>>} body @returns {MetabrowserSearchBatch} */
+      function toBatch(body) {
+        if (body.has_issues_enabled === false) {
+          issuesDisabled = true;
+          return {
+            complete: true,
+            providerId: ISSUE_PROVIDER_ID,
+            results: [],
+            statusMessage: "",
+            truncated: false,
+          };
+        }
+        /** @type {MetabrowserSearchIssueResult[]} */
+        const results = (Array.isArray(body.rows) ? body.rows : [])
+          .slice(0, maxResults)
+          .flatMap((row, index) => {
+            if (
+              !Number.isSafeInteger(row.number) ||
+              row.number <= 0 ||
+              typeof row.title !== "string" ||
+              (row.state !== "open" && row.state !== "closed")
+            ) {
+              return [];
+            }
+            /** @type {MetabrowserSearchIssueState} */
+            const state =
+              row.state === "open"
+                ? "open"
+                : row.state_reason === "not_planned" || row.state_reason === "duplicate"
+                  ? "not_planned"
+                  : "completed";
+            return [
+              {
+                id: `issue:${row.number}`,
+                kind: "issue",
+                label: row.title,
+                matchRanges: titlePattern
+                  ? Array.from(row.title.matchAll(titlePattern), (match) => ({
+                      start: match.index,
+                      end: match.index + match[0].length,
+                    }))
+                  : [],
+                number: row.number,
+                providerId: ISSUE_PROVIDER_ID,
+                score: maxResults - index,
+                state,
+              },
+            ];
+          });
+        const statusMessage =
+          results.length > 0
+            ? `${results.length} ${results.length === 1 ? "issue" : "issues"} shown.`
+            : body.refreshing
+              ? "Issues are still loading. Try again shortly."
+              : "No matching issues.";
+        return {
+          complete: body.complete,
+          providerId: ISSUE_PROVIDER_ID,
+          results,
+          statusMessage,
+          truncated: body.truncated || (Array.isArray(body.rows) && body.rows.length > maxResults),
+        };
+      }
+
+      let body = await lookup();
+      throwIfAborted(signal);
+      if (body.has_issues_enabled === false) {
+        return toBatch(body);
+      }
+      if (
+        (!exactNumber || body.rows.length === 0) &&
+        (body.refreshing || !body.complete || (body.rows.length === 0 && !body.limited))
+      ) {
+        const asked = !body.refreshing && warmCatalog();
+        let mayHaveNewRows =
+          body.refreshing || asked || (warmRequest !== null && warmStatus === null);
+        let lastProgress = "";
+        for (const delayMs of PULL_RECHECK_DELAYS_MS) {
+          if (!mayHaveNewRows || (exactNumber && body.rows.length > 0)) {
+            break;
+          }
+          if (context.publishBatch && body.rows.length > 0) {
+            const progress = JSON.stringify(body);
+            if (progress !== lastProgress) {
+              lastProgress = progress;
+              context.publishBatch(toBatch(body));
+            }
+          }
+          await defaultYieldControl(signal, delayMs);
+          if (!body.refreshing && warmStatus !== null && warmStatus !== 202) {
+            break;
+          }
+          body = await lookup();
+          throwIfAborted(signal);
+          if (body.has_issues_enabled === false) {
+            return toBatch(body);
+          }
+          mayHaveNewRows = body.refreshing || (warmRequest !== null && warmStatus === null);
+        }
+      }
+      return toBatch(body);
+    }
+
+    return Object.freeze({
+      id: ISSUE_PROVIDER_ID,
+      priority: ISSUE_PROVIDER_PRIORITY,
+      search,
+      supports,
+    });
+  }
+
   /** @param {MetabrowserSearchResult} result @param {string} providerId */
   function freezeResult(result, providerId) {
     const ranges = Array.isArray(result.matchRanges)
@@ -621,12 +854,13 @@
           !rawResult ||
           (rawResult.kind === "file"
             ? typeof rawResult.path !== "string"
-            : rawResult.kind !== "pull")
+            : rawResult.kind !== "pull" && rawResult.kind !== "issue")
         ) {
           continue;
         }
         const result = freezeResult(rawResult, providerId);
-        const identity = result.kind === "file" ? `file:${result.path}` : `pull:${result.number}`;
+        const identity =
+          result.kind === "file" ? `file:${result.path}` : `${result.kind}:${result.number}`;
         const previous = byIdentity.get(identity);
         if (!previous) {
           byIdentity.set(identity, result);
@@ -661,7 +895,10 @@
     });
     let resultLimitTruncated = false;
     const results = RESULT_KINDS.flatMap((kind) => {
-      const limit = kind === "file" ? maxResults : Math.min(maxResults, PULL_RESULT_LIMIT);
+      const limit =
+        kind === "file"
+          ? maxResults
+          : Math.min(maxResults, kind === "issue" ? ISSUE_RESULT_LIMIT : PULL_RESULT_LIMIT);
       const group = allResults.filter((result) => result.kind === kind);
       resultLimitTruncated ||= group.length > limit;
       return group.slice(0, limit);
@@ -1078,9 +1315,11 @@
   }
 
   window.MetabrowserSearch = Object.freeze({
+    ISSUE_RESULT_LIMIT,
     PULL_QUERY_DELAY_MS,
     PULL_RESULT_LIMIT,
     createController,
+    createIssueProvider,
     createLocalFileProvider,
     createPullProvider,
     isExplicitPullQuery,

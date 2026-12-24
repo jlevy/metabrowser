@@ -1022,6 +1022,8 @@ export function describePulseView(
     ghAct?.issue_velocity && typeof ghAct.issue_velocity === "object"
       ? /** @type {Record<string, unknown>} */ (ghAct.issue_velocity)
       : null;
+  const issuesEnabled =
+    standing?.has_issues_enabled !== false && rawIssueVel?.has_issues_enabled !== false;
   const standingOpenIssues =
     typeof standing?.open_issues === "number" && Number.isFinite(standing.open_issues)
       ? Math.max(0, Math.trunc(standing.open_issues))
@@ -1659,14 +1661,17 @@ export function describePulseView(
         bars: prBars,
       }),
       issues: Object.freeze({
-        show: isGithub && (issueOpenTotal !== null || issuesOpened > 0 || issuesClosed > 0),
+        show:
+          isGithub &&
+          issuesEnabled &&
+          (issueOpenTotal !== null || issuesOpened > 0 || issuesClosed > 0),
         openTotal: issueOpenTotal,
         opened: issuesOpened,
         closed: issuesClosed,
         bounded: rawIssueVel?.bounded !== false,
         coversSince: issueCoversSince,
         coversSinceLabel: issueCoversEpoch !== null ? formatUtcDay(issueCoversEpoch) : null,
-        href: repoUrl ? safeHttpUrl(`${repoUrl.replace(/\/+$/, "")}/issues`) : null,
+        href: "/issues",
         bars: issueBars,
       }),
       refs: Object.freeze({

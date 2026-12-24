@@ -620,7 +620,9 @@ def _activity(_built: Built, result: Invocation) -> None:
     assert env["revision"]
     assert env["activity_items"] and env["event_items"]
     assert env["pull_velocity"]["available"] is True
-    assert env["issue_velocity"]["open_total"] == 5 and env["issue_velocity"]["bounded"] is True
+    assert env["issue_velocity"]["available"] is True
+    assert env["issue_velocity"]["open_total"] == 2
+    assert env["issue_velocity"]["bounded"] is False
     assert [r["tag_name"] for r in env["releases"]] == ["v1.2.0", "v1.1.0"]
 
 

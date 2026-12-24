@@ -1217,6 +1217,7 @@
   translate: 0 var(--text-icon-offset-y);
 }
 .github-pull-wide-state > .github-pull-state-icon > svg,
+.github-issue-wide-state > .github-issue-state-icon > svg,
 .github-pull-wide-readiness > .github-pull-readiness-icon > svg {
   translate: none;
 }
