@@ -5036,3 +5036,195 @@ def test_disclosure_chevron_wrappers_never_double_rotate() -> None:
                 prop = f"rotate: {rotate_prop}" if rotate_prop else f"transform: {transform}"
                 problems.append(f"{_sheet_name(sheet)} {selector}: {prop}")
     assert not problems, "\n".join(problems)
+
+
+_ICON_CLASS_RE = re.compile(r"\.[a-z][\w-]*(?:icon|glyph)(?![\w-])")
+_SVG_TYPE_RE = re.compile(r"(?:^|[\s>+~:(,])svg(?![\w-])")
+_TRANSLATE_FN_RE = re.compile(r"\btranslate(?:X|Y|Z|3d)?\(", re.IGNORECASE)
+
+
+def _expand_is_branches(selector: str) -> list[str]:
+    """Expand top-level `:is(a, b) > svg` style selectors into individual branches."""
+
+    match = re.search(r":is\(([^()]+)\)", selector)
+    if match is None:
+        return [selector]
+    prefix = selector[: match.start()]
+    suffix = selector[match.end() :]
+    return [
+        branch
+        for arg in match.group(1).split(",")
+        for branch in _expand_is_branches(f"{prefix}{arg.strip()}{suffix}")
+    ]
+
+
+def test_no_icon_has_double_vertical_offset() -> None:
+    """An icon gets one vertical alignment mechanism, never `vertical-align` plus `translate`.
+
+    `.github-pull-badge-glyph` and `svg.category-icon` previously combined a non-baseline
+    `vertical-align` with a `translate: 0 var(--text-icon-offset-y)` on the SVG itself,
+    pushing glyphs ~2px above the lowercase e-crossbar (`mb-n4hn`).
+    """
+
+    vertical_align_icons: set[str] = set()
+    svg_translate_icons: set[str] = set()
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            va = declarations.get("vertical-align", "")
+            if va and va not in {"baseline", "0", "0px"}:
+                for branch in _expand_is_branches(selector):
+                    compounds = _compounds(branch)
+                    subject = compounds[-1] if compounds else branch
+                    for cls in _ICON_CLASS_RE.findall(subject):
+                        vertical_align_icons.add(cls)
+            tr = declarations.get("translate", "")
+            tf = declarations.get("transform", "")
+            has_translate = (bool(tr) and tr.lower() not in {"none", "0", "0px", "0 0"}) or bool(
+                _TRANSLATE_FN_RE.search(tf)
+            )
+            if not has_translate:
+                continue
+            for branch in _expand_is_branches(selector):
+                # Scoped flex headings ignore vertical-align via align-self: center, and
+                # .link-destination-icon explicitly subtracts --link-icon-baseline-sink
+                # inside its local --text-icon-offset-y formula (test_text_icons_chrome.py).
+                if ".tree-section-heading" in branch or ".link-destination-icon" in branch:
+                    continue
+                if not _SVG_TYPE_RE.search(branch):
+                    continue
+                for cls in _ICON_CLASS_RE.findall(branch):
+                    svg_translate_icons.add(cls)
+    both = sorted(vertical_align_icons & svg_translate_icons)
+    assert not both, f"icon classes combine vertical-align and svg translate: {both}"
+
+
+_ZERO_BORDER_WIDTH = re.compile(r"^(?:0|0(?:\.\d+)?(?:px|rem|em)|none)$", re.IGNORECASE)
+
+
+def _has_visible_border(declarations: dict[str, str]) -> bool:
+    border = declarations.get("border", "").strip()
+    if border and border.lower() not in {"0", "none"}:
+        parts = border.split()
+        has_zero_width = any(_ZERO_BORDER_WIDTH.fullmatch(p) for p in parts)
+        has_transparent = "transparent" in border.lower()
+        if not has_zero_width and not has_transparent:
+            return True
+    width = declarations.get("border-width", "").strip()
+    style = declarations.get("border-style", "").strip().lower()
+    color = declarations.get("border-color", "").strip().lower()
+    return (
+        bool(width)
+        and not _ZERO_BORDER_WIDTH.fullmatch(width)
+        and style not in {"none", "hidden"}
+        and color != "transparent"
+    )
+
+
+def test_no_borderless_badge_uses_page_ground_fill() -> None:
+    """A badge cannot paint `--viz-surface` or `--bg` without a visible border."""
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        for selector, declarations in _rules_of(sheet):
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if "badge" not in subject:
+                continue
+            bg_values = [
+                declarations[prop]
+                for prop in ("background", "background-color")
+                if prop in declarations
+            ]
+            if not any("var(--viz-surface)" in val or "var(--bg)" in val for val in bg_values):
+                continue
+            if not _has_visible_border(declarations):
+                problems.append(
+                    f"{_sheet_name(sheet)} {selector}: background: {'; '.join(bg_values)}"
+                )
+    assert not problems, "\n".join(problems)
+
+
+def test_badge_live_reads_and_respects_reduced_motion() -> None:
+    """`.badge-live` binds its AA token pair and stops animating on reduced motion."""
+
+    live_rules = [d for sel, d in _rules_of(STATIC / "styles.css") if sel == ".badge-live"]
+    assert any(
+        d.get("color") == "var(--badge-live-text)"
+        and d.get("background") == "var(--file-age-fill-live)"
+        for d in live_rules
+    ), f".badge-live must bind --badge-live-text and --file-age-fill-live: {live_rules}"
+
+    for theme, tokens in _theme_tokens().items():
+        bg = _srgb(_resolved(tokens, "--bg"))
+        fill_base, alpha = _translucent_token(tokens, "--file-age-fill-live")
+        surface = _over(_srgb(fill_base), bg, alpha)
+        ink = _srgb(_resolved(tokens, "--badge-live-text"))
+        ratio = _ratio(_srgb_luminance(ink), _srgb_luminance(surface))
+        assert ratio >= _AA_TEXT, (
+            f"--badge-live-text in {theme} reads at {ratio:.2f}:1 on .badge-live"
+        )
+
+    reduced = _at_rule_rules("@media (prefers-reduced-motion: reduce)")
+    live_reduced = [
+        declarations
+        for selector, declarations in reduced
+        if selector == ".badge-live" or selector.startswith(".badge-live:")
+    ]
+    assert any(
+        d.get("animation") == "none" or d.get("animation-name") == "none" for d in live_reduced
+    ), ".badge-live must stop animating under prefers-reduced-motion: reduce"
+
+
+def test_inline_flex_badge_clusters_clip_without_breaking_baseline() -> None:
+    """Inline-flex badge rows use `overflow: clip`, never `overflow: hidden`."""
+
+    rules = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
+    for target in (".github-pull-stack-tally", ".github-pull-wide-labels"):
+        matching = [d for selector, d in rules if selector == target]
+        assert matching, f"missing rule for {target}"
+        for prop in ("overflow", "overflow-x", "overflow-y"):
+            values = [d[prop] for d in matching if prop in d]
+            assert "hidden" not in values, f"{target} sets {prop}: hidden"
+        assert any(d.get("overflow") == "clip" for d in matching), (
+            f"{target} must declare overflow: clip"
+        )
+
+
+# Existing literal-px SVG sizes tracked for cleanup under `mb-zueb`.
+_LITERAL_PX_SVG_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("styles.css", ".menu-seg svg"),
+        ("styles.css", ".git-ref-menu-caret > svg"),
+    }
+)
+_PX_LITERAL = re.compile(r"\b(?:\d+(?:\.\d+)?|\.\d+)px\b")
+_SVG_SIZE_PROPS = (
+    "width",
+    "height",
+    "min-width",
+    "max-width",
+    "min-height",
+    "max-height",
+    "inline-size",
+    "block-size",
+)
+
+
+def test_svg_icon_rules_use_size_tokens_not_px_literals() -> None:
+    """New SVG sizing rules must use icon tokens (`--icon-glyph`, etc.), not literal `px`."""
+
+    problems: list[str] = []
+    for sheet in _stylesheets():
+        name = _sheet_name(sheet)
+        for selector, declarations in _rules_of(sheet):
+            if (name, selector) in _LITERAL_PX_SVG_ALLOWLIST:
+                continue
+            compounds = _compounds(selector)
+            subject = compounds[-1] if compounds else selector
+            if not _SVG_TYPE_RE.search(subject):
+                continue
+            for prop in _SVG_SIZE_PROPS:
+                value = declarations.get(prop, "")
+                if _PX_LITERAL.search(value):
+                    problems.append(f"{name} {selector}: {prop}: {value}")
+    assert not problems, "\n".join(problems)
