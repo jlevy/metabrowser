@@ -848,7 +848,7 @@ Error: /api/git/pulse?window=invalid returned HTTP 400
 ## Test: per-commit `--numstat` bars (`/api/git/pulse/commits`)
 
 ```console
-$ metab plainroot --api '/api/git/pulse/commits?sync=1&now=1735689600'
+$ metab api '/api/git/pulse/commits?sync=1&now=1735689600' -C plainroot
 api: /api/git/pulse/commits?sync=1&now=1735689600
 status: 200
 {
@@ -859,7 +859,7 @@ status: 200
 ```
 
 ```console
-$ metab unbornroot --api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600'
+$ metab api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600' -C unbornroot
 api: /api/git/pulse/commits?window=30d&sync=1&now=1735689600
 status: 200
 {
@@ -888,7 +888,7 @@ status: 200
 ```
 
 ```console
-$ metab gitroot --api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600'
+$ metab api '/api/git/pulse/commits?window=30d&sync=1&now=1735689600' -C gitroot
 api: /api/git/pulse/commits?window=30d&sync=1&now=1735689600
 status: 200
 {
@@ -952,7 +952,7 @@ status: 200
 ```
 
 ```console
-$ metab gitroot --api '/api/git/pulse/commits?scope=all&sync=1&now=1735689600'
+$ metab api '/api/git/pulse/commits?scope=all&sync=1&now=1735689600' -C gitroot
 api: /api/git/pulse/commits?scope=all&sync=1&now=1735689600
 status: 200
 {
