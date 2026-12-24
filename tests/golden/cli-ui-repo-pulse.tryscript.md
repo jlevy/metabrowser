@@ -4,18 +4,22 @@ sandbox: false
 env:
   TZ: "UTC"
 ---
-# Golden Test: Root View-Header Repository Standing and Repository Pulse Overview Panel
+# Golden Test: Root View-Header Repository Standing and Overview Two-Section Split (`Pulse Overview` & `Recent Activity`)
 
 The root `.view-header` standing line (`RP-3 = A`, `static/view-header.js` and
-`static/plugin-sdk-views.js`) and the `Repository Pulse` Overview panel (`RP-1 = B`,
-`builtin_plugins/folder/repo-pulse-panel.js`, ordered ahead of `File Overview` via
-`overview-registry.js`) share one `"git-pulse"` (`revision`-scoped) and one
-`"repo-metadata"` (`repository`-scoped) projection in `mb.objects`. This browserless
-session pins compact count formatting, standing badge/license/release/CI description and
-provisional honesty, deterministic panel `order` sorting, pure local-Git vs GitHub pulse
-descriptions, single-POST background refresh, idempotent same-revision updates,
-image-preserving repaints, pin-switch scope isolation, and plain-folder zero-request
-exclusion on the exact production modules.
+`static/plugin-sdk-views.js`) and the sibling `Pulse Overview` (`repo.pulse`,
+`data-section="pulse-overview"`) and `Recent Activity` (`repo.recent-activity`,
+`data-section="recent-activity"`) Overview panels (amended `RP-1`,
+`builtin_plugins/folder/overview.js` and `builtin_plugins/folder/repo-pulse-panel.js`,
+ordered ahead of `File Overview` via `overview-registry.js`) share one `"git-pulse"`
+(`revision`-scoped), one `"updates"` (`revision`-scoped), and one `"repo-metadata"`
+(`repository`-scoped) projection in `mb.objects`. This browserless session pins compact
+count formatting, standing badge/license/release/CI description and provisional honesty,
+deterministic panel `order` sorting, pure local-Git vs GitHub pulse descriptions,
+single-POST background refresh, idempotent same-revision updates, image-preserving
+repaints, independent persisted collapse state, sibling heading actions, zero duplicate
+fetches, pin-switch scope isolation, and plain-folder zero-request exclusion on the
+exact production modules.
 
 ```console
 $ node tests/dom/repo-pulse-session.js
@@ -126,6 +130,7 @@ $ node tests/dom/repo-pulse-session.js
       "step": "panel order and pure describeRepoPulse (local Git vs GitHub)",
       "ordered": [
         "repo.pulse",
+        "repo.recent-activity",
         "folder.file-overview",
         "folder.readme"
       ],
@@ -899,6 +904,90 @@ $ node tests/dom/repo-pulse-session.js
         "microLabelCount": 0,
         "nonLinkableStackLinkable": false,
         "nonLinkableStackTag": "SPAN"
+      }
+    },
+    {
+      "step": "Overview two-section split: sibling Pulse Overview & Recent Activity, independent persisted collapse, heading actions, zero duplicate fetches",
+      "panelOrderIds": [
+        "repo.pulse",
+        "repo.recent-activity",
+        "folder.file-overview",
+        "folder.readme"
+      ],
+      "sectionNames": [
+        "pulse-overview",
+        "recent-activity",
+        null,
+        null
+      ],
+      "siblingSectionsNotNested": true,
+      "headingActions": {
+        "pulseLabel": "Full pulse",
+        "pulseHref": "/view/#pulse",
+        "pulseActionInsideToggle": false,
+        "recentLabel": "All activity",
+        "recentHref": "/view/#activity",
+        "recentActionInsideToggle": false
+      },
+      "pulseHasNoActivityRows": true,
+      "pulseHasBranchesAndReleasesCues": true,
+      "recentActivityTitles": [
+        "Split Pulse and Activity tabs",
+        "Published release v2.0.0"
+      ],
+      "sharedFetchCounts": {
+        "pulse": 1,
+        "updates": 1,
+        "meta": 1,
+        "ghContrib": 1
+      },
+      "navCalls": [
+        {
+          "target": {
+            "path": ""
+          },
+          "opts": {
+            "viewId": "pulse"
+          }
+        },
+        {
+          "target": {
+            "path": ""
+          },
+          "opts": {
+            "viewId": "activity"
+          }
+        },
+        {
+          "target": {
+            "path": "",
+            "fragment": "pulse-refs"
+          },
+          "opts": {
+            "viewId": "pulse"
+          }
+        },
+        {
+          "target": {
+            "path": "",
+            "fragment": "pulse-releases"
+          },
+          "opts": {
+            "viewId": "pulse"
+          }
+        }
+      ],
+      "afterCollapsePulse": {
+        "pulseExpanded": "false",
+        "recentExpanded": "true"
+      },
+      "afterRemount1": {
+        "pulseExpanded": "false",
+        "recentExpanded": "true"
+      },
+      "afterRemount2": {
+        "pulseExpanded": "true",
+        "recentExpanded": "false"
       }
     }
   ]

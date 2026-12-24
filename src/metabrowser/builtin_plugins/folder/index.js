@@ -5,7 +5,7 @@ import { createFileOverviewPanel } from "./file-overview-panel.js";
 import { createOverviewView } from "./overview.js";
 import { createFolderOverviewRegistry } from "./overview-registry.js";
 import { createReadmePanel } from "./readme-panel.js";
-import { createRepoPulsePanel } from "./repo-pulse-panel.js";
+import { createRepoPulsePanel, createRepoRecentActivityPanel } from "./repo-pulse-panel.js";
 import { createFolderRollupControls } from "./rollup-controls.js";
 import { createFolderRollupProjectionPool } from "./rollup-projection.js";
 import { registerTreemap } from "./treemap.js";
@@ -23,6 +23,7 @@ const rollupControls = createFolderRollupControls(mb);
 const rollupProjectionPool = createFolderRollupProjectionPool();
 mb.folderOverview = registry;
 registry.registerPanel("repo.pulse", createRepoPulsePanel(mb));
+registry.registerPanel("repo.recent-activity", createRepoRecentActivityPanel(mb));
 registry.registerPanel(
   "folder.file-overview",
   createFileOverviewPanel(mb, palette, rollupProjectionPool, rollupControls),

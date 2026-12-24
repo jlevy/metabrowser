@@ -16,7 +16,31 @@
 
 /* Its type and rule are the `.section-heading` it carries; only the space below is local. */
 .folder-overview-panel-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0 0 14px;
+}
+
+.folder-overview-panel-action {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--link);
+  font-weight: var(--weight-normal);
+  letter-spacing: 0;
+  text-transform: none;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.folder-overview-panel-action:hover {
+  text-decoration: underline;
+}
+
+.folder-overview-panel-action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .folder-overview-panel-toggle {

@@ -1,8 +1,17 @@
-// Repository Pulse: concise repository overview above File Overview and README (RP-1 = B).
+// Repository Pulse & Recent Activity Overview panels (amended RP-1):
+// two distinct sibling `mb.folderOverview` summary panels rendered above `File Overview`
+// and `README`:
+// 1. `repo.pulse` (`Pulse Overview`, `data-section="pulse-overview"`) — abbreviated
+//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail, shared KPI strip,
+//    compact stacked per-commit or bucketed commit timeline, and concise Top Contributors,
+//    Branches, and Releases summary.
+// 2. `repo.recent-activity` (`Recent Activity`, `data-section="recent-activity"`) —
+//    abbreviated projection of `Activity` (`Y`): top recent changes across commits, pull
+//    requests, releases, branches and tags, and issues from `/api/updates` using shared
+//    `pulse-digest-rows.js` rows.
 //
-// Reads the shared `mb.objects` projections (`"git-pulse"` and, on GitHub repositories,
-// `"repo-metadata"` plus any already-registered `"pulls"` collection), so root `.view-header`
-// and Overview share one live store record with zero duplicate fetches. Plain folders and
+// Both panels share `mb.objects` projections (`"git-pulse"`, `"updates"`, `"repo-metadata"`,
+// `"github-contributors"`, and `"pulls"`) with zero duplicate fetches. Plain folders and
 // subfolders return `null` from `resolve()` and issue zero requests.
 
 import {
@@ -32,9 +41,10 @@ import {
 } from "./pulse-timeline-chart.js";
 
 // Bounded Overview digest row counts (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md).
-// Five rows keep the two-column digest around 210–250 px so README stays visible on first paint.
+// Five rows keep each Overview section compact so README stays visible on first paint.
 export const OVERVIEW_TOP_CONTRIBUTORS = 5;
 export const OVERVIEW_RECENT_ITEMS = 5;
+export const OVERVIEW_ACTIVE_BRANCHES = 3;
 // Cap topic chips painted in the compact 15 rem Overview rail so up to 20 repository topics
 // stay concise and never push the rail taller than a typical Repository Pulse body.
 export const OVERVIEW_RAIL_MAX_TOPICS = 6;
@@ -166,7 +176,18 @@ function refreshOutcomeSdk() {
  *   href: string | null,
  *   external: boolean,
  *   action: "refs" | "pulls" | "releases" | null,
+ *   readyCount?: number | null,
+ *   failingCount?: number | null,
  * }>} RepoCountItem
+ * @typedef {Readonly<{
+ *   name: string,
+ *   oid: string,
+ *   shortId: string,
+ *   href: string,
+ *   isDefault: boolean,
+ *   updatedAt: string | null,
+ *   updatedEpoch: number | null,
+ * }>} ActiveBranchSummary
  * @typedef {Readonly<{
  *   state: "loading" | "ready" | "empty" | "not_repo" | "error",
  *   errorMessage: string | null,
@@ -217,6 +238,7 @@ function refreshOutcomeSdk() {
  *     }> | null,
  *   }>,
  *   counts: readonly RepoCountItem[],
+ *   activeBranches: readonly ActiveBranchSummary[],
  *   cadence: Readonly<{
  *     unit: import("./pulse-timeline-chart.js").TimelineBucketUnit,
  *     bucketStep: number,
@@ -675,6 +697,7 @@ export function describeRepoPulse(
       about,
       history: emptyHistory,
       counts: Object.freeze([]),
+      activeBranches: Object.freeze([]),
       cadence: emptyCadence,
       commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
@@ -697,6 +720,7 @@ export function describeRepoPulse(
       about,
       history: emptyHistory,
       counts: Object.freeze([]),
+      activeBranches: Object.freeze([]),
       cadence: emptyCadence,
       commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
@@ -713,6 +737,7 @@ export function describeRepoPulse(
       about,
       history: emptyHistory,
       counts: Object.freeze([]),
+      activeBranches: Object.freeze([]),
       cadence: emptyCadence,
       commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
@@ -729,6 +754,7 @@ export function describeRepoPulse(
       about,
       history: emptyHistory,
       counts: Object.freeze([]),
+      activeBranches: Object.freeze([]),
       cadence: emptyCadence,
       commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
@@ -749,6 +775,7 @@ export function describeRepoPulse(
       about,
       history: emptyHistory,
       counts: Object.freeze([]),
+      activeBranches: Object.freeze([]),
       cadence: emptyCadence,
       commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
@@ -878,6 +905,36 @@ export function describeRepoPulse(
       ? Math.max(0, Math.trunc(standing.open_pull_requests))
       : null;
   if (isGithub && openPullsCount !== null) {
+    let openReady = 0;
+    let openFailing = 0;
+    let hasReadiness = false;
+    if (Array.isArray(pullsSnapshot?.rows)) {
+      for (const raw of pullsSnapshot.rows) {
+        if (!raw || typeof raw !== "object") {
+          continue;
+        }
+        const rec = /** @type {Record<string, unknown>} */ (raw);
+        const readinessObj =
+          rec.readiness && typeof rec.readiness === "object"
+            ? /** @type {Record<string, unknown>} */ (rec.readiness)
+            : null;
+        const verdict =
+          typeof readinessObj?.verdict === "string"
+            ? readinessObj.verdict
+            : typeof rec.readiness === "string"
+              ? rec.readiness
+              : null;
+        if (!verdict) {
+          continue;
+        }
+        hasReadiness = true;
+        if (verdict === "ready") {
+          openReady += 1;
+        } else if (verdict === "checks_failing" || verdict === "queue_failing") {
+          openFailing += 1;
+        }
+      }
+    }
     counts.push(
       Object.freeze({
         kind: "pulls",
@@ -886,6 +943,8 @@ export function describeRepoPulse(
         href: "/pulls",
         external: false,
         action: "pulls",
+        readyCount: hasReadiness ? openReady : null,
+        failingCount: hasReadiness ? openFailing : null,
       }),
     );
   }
@@ -1449,6 +1508,36 @@ export function describeRepoPulse(
       ? Object.freeze(updatesMapped.slice(0, OVERVIEW_RECENT_ITEMS))
       : Object.freeze(activityCandidates.slice(0, OVERVIEW_RECENT_ITEMS));
 
+  const rawPulseBranches = Array.isArray(pulse.active_branches) ? pulse.active_branches : [];
+  /** @type {ActiveBranchSummary[]} */
+  const activeBranches = [];
+  for (const raw of rawPulseBranches) {
+    if (activeBranches.length >= OVERVIEW_ACTIVE_BRANCHES) {
+      break;
+    }
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    const oid = typeof rec.oid === "string" ? rec.oid.trim() : "";
+    if (!name || !oid) {
+      continue;
+    }
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    activeBranches.push(
+      Object.freeze({
+        name,
+        oid,
+        shortId: fmtCommit(oid),
+        href: "/view/#pulse-refs",
+        isDefault: rec.is_default === true || (defaultBranch !== null && name === defaultBranch),
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+      }),
+    );
+  }
+
   const state = commitsDefault === 0 && commitsAll === 0 ? "empty" : "ready";
   return Object.freeze({
     state,
@@ -1458,6 +1547,7 @@ export function describeRepoPulse(
     about,
     history,
     counts: Object.freeze(counts),
+    activeBranches: Object.freeze(activeBranches),
     cadence,
     commitBars,
     topContributors: Object.freeze({
@@ -1490,8 +1580,25 @@ function openMainSurface(mb, tabId, fallbackHref) {
   }
 }
 
+/** @param {MouseEvent} mouse @returns {boolean} */
+function isPlainPrimaryClick(mouse) {
+  return (
+    !mouse.defaultPrevented &&
+    mouse.button === 0 &&
+    !mouse.metaKey &&
+    !mouse.ctrlKey &&
+    !mouse.shiftKey &&
+    !mouse.altKey
+  );
+}
+
 /**
- * Mount the `Repository Pulse` Overview panel into *container*.
+ * Mount the `Pulse Overview` (`repo.pulse`, `data-section="pulse-overview"`) panel into *container*.
+ *
+ * Projects `Pulse` (`L`): About strip + wide-pane 15 rem right rail, shared KPI tally strip,
+ * compact stacked per-commit or bucketed commit timeline, and concise Top Contributors,
+ * Branches, and Releases summary. Recent activity renders in its own sibling panel
+ * (`repo.recent-activity`, `mountRepoRecentActivityPanel`).
  *
  * @param {HTMLElement} container
  * @param {{path?: string, raw?: unknown}} _context
@@ -1539,14 +1646,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   allContributorsLink.textContent = "All contributors";
   allContributorsLink.addEventListener("click", (event) => {
     const mouse = /** @type {MouseEvent} */ (event);
-    if (
-      mouse.defaultPrevented ||
-      mouse.button !== 0 ||
-      mouse.metaKey ||
-      mouse.ctrlKey ||
-      mouse.shiftKey ||
-      mouse.altKey
-    ) {
+    if (!isPlainPrimaryClick(mouse)) {
       return;
     }
     if (typeof mb.navigation?.open === "function") {
@@ -1559,39 +1659,63 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   contributorsList.className = "repo-pulse-list repo-pulse-contributors-list";
   contributorsCol.append(contributorsColHead, contributorsList);
 
-  const activityCol = doc.createElement("div");
-  activityCol.className = "repo-pulse-col repo-pulse-activity";
-  const activityColHead = doc.createElement("div");
-  activityColHead.className = "repo-pulse-col-head";
-  const activityHeading = doc.createElement("h3");
-  activityHeading.className = "section-heading repo-pulse-col-heading";
-  const fullActivityLink = doc.createElement("a");
-  fullActivityLink.className = "repo-pulse-col-action repo-pulse-full-activity";
-  fullActivityLink.setAttribute("href", "/view/#activity");
-  fullActivityLink.textContent = "Full activity";
-  fullActivityLink.addEventListener("click", (event) => {
+  const refsSummaryCol = doc.createElement("div");
+  refsSummaryCol.className = "repo-pulse-col repo-pulse-refs-summary";
+
+  const branchesSubCol = doc.createElement("div");
+  branchesSubCol.className = "repo-pulse-subcol repo-pulse-branches-summary";
+  branchesSubCol.hidden = true;
+  const branchesColHead = doc.createElement("div");
+  branchesColHead.className = "repo-pulse-col-head";
+  const branchesHeading = doc.createElement("h3");
+  branchesHeading.className = "section-heading repo-pulse-col-heading";
+  const allBranchesLink = doc.createElement("a");
+  allBranchesLink.className = "repo-pulse-col-action repo-pulse-all-branches";
+  allBranchesLink.setAttribute("href", "/view/#pulse-refs");
+  allBranchesLink.textContent = "All branches";
+  allBranchesLink.addEventListener("click", (event) => {
     const mouse = /** @type {MouseEvent} */ (event);
-    if (
-      mouse.defaultPrevented ||
-      mouse.button !== 0 ||
-      mouse.metaKey ||
-      mouse.ctrlKey ||
-      mouse.shiftKey ||
-      mouse.altKey
-    ) {
+    if (!isPlainPrimaryClick(mouse)) {
       return;
     }
     if (typeof mb.navigation?.open === "function") {
       mouse.preventDefault();
-      void mb.navigation.open({ path: "" }, { viewId: "activity" });
+      void mb.navigation.open({ path: "", fragment: "pulse-refs" }, { viewId: "pulse" });
     }
   });
-  activityColHead.append(activityHeading, fullActivityLink);
-  const activityList = doc.createElement("ul");
-  activityList.className = "repo-pulse-list repo-pulse-activity-list";
-  activityCol.append(activityColHead, activityList);
+  branchesColHead.append(branchesHeading, allBranchesLink);
+  const branchesList = doc.createElement("ul");
+  branchesList.className = "repo-pulse-list repo-pulse-branches-list";
+  branchesSubCol.append(branchesColHead, branchesList);
 
-  digestEl.append(contributorsCol, activityCol);
+  const releasesSubCol = doc.createElement("div");
+  releasesSubCol.className = "repo-pulse-subcol repo-pulse-releases-summary";
+  releasesSubCol.hidden = true;
+  const releasesColHead = doc.createElement("div");
+  releasesColHead.className = "repo-pulse-col-head";
+  const releasesHeading = doc.createElement("h3");
+  releasesHeading.className = "section-heading repo-pulse-col-heading";
+  const allReleasesLink = doc.createElement("a");
+  allReleasesLink.className = "repo-pulse-col-action repo-pulse-all-releases";
+  allReleasesLink.setAttribute("href", "/view/#pulse-releases");
+  allReleasesLink.textContent = "All releases";
+  allReleasesLink.addEventListener("click", (event) => {
+    const mouse = /** @type {MouseEvent} */ (event);
+    if (!isPlainPrimaryClick(mouse)) {
+      return;
+    }
+    if (typeof mb.navigation?.open === "function") {
+      mouse.preventDefault();
+      void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
+    }
+  });
+  releasesColHead.append(releasesHeading, allReleasesLink);
+  const releasesList = doc.createElement("ul");
+  releasesList.className = "repo-pulse-list repo-pulse-releases-list";
+  releasesSubCol.append(releasesColHead, releasesList);
+
+  refsSummaryCol.append(branchesSubCol, releasesSubCol);
+  digestEl.append(contributorsCol, refsSummaryCol);
   mainEl.append(noticeSlot, aboutEl, historyEl, digestEl);
   container.replaceChildren(mainEl, railEl);
 
@@ -1624,33 +1748,6 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       .catch(() => {});
   }
 
-  /**
-   * Shared `"updates"` projection (`window=30d&scope=default`) acquired once `git-pulse`
-   * confirms a live ready repository so switching Overview -> Activity reuses the warm cache
-   * with zero extra fetches and stale/error pages never fire speculative `/api/updates` calls.
-   *
-   * @type {MetabrowserProjectionHandle | null}
-   */
-  let updatesHandle = null;
-  /** @type {() => void} */
-  let unsubUpdates = () => {};
-  let lastAutoUpdatesRevision = mb.objects.scope().revision;
-
-  function ensureUpdatesHandle() {
-    if (updatesHandle || disposed) {
-      return;
-    }
-    try {
-      updatesHandle = mb.objects.projection({
-        name: "updates",
-        params: { window: "30d", scope: "default" },
-      });
-      lastAutoUpdatesRevision = mb.objects.scope().revision;
-      unsubUpdates = updatesHandle.subscribe(repaint);
-    } catch {
-      updatesHandle = null;
-    }
-  }
   /** @type {MetabrowserProjectionHandle | null} */
   let commitBarsHandle = null;
   /** @type {() => void} */
@@ -1692,14 +1789,12 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   }
 
   /**
-   * Preserved contributor and recent-activity row DOM caches so async repaints never recreate
-   * unchanged avatar `<img>` elements ("A Repaint Keeps Its Images").
+   * Preserved contributor row DOM cache so async repaints never recreate unchanged avatar
+   * `<img>` elements ("A Repaint Keeps Its Images").
    *
    * @type {Map<string, import("./pulse-digest-rows.js").TopContributorDomEntry>}
    */
   const contributorCache = new Map();
-  /** @type {Map<string, import("./pulse-digest-rows.js").RecentActivityDomEntry>} */
-  const recentCache = new Map();
 
   let disposed = false;
   let lastNoticeSig = "";
@@ -1707,7 +1802,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   let lastRailSig = "";
   let lastHistorySig = "";
   let lastContributorsSig = "";
-  let lastActivitySig = "";
+  let lastRefsSummarySig = "";
   /** @type {() => void} */
   let resolveInitial = () => {};
   const initialSettled = new Promise((resolve) => {
@@ -2033,14 +2128,33 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       },
     });
 
-    // 3. Pulls KPI (GitHub) -> Pulls (`P`)
+    // 3. Pulls KPI (GitHub) -> Pulls (`P`), with optional readiness tally when cached
     const pullsCount = countsByKind.get("pulls");
     if (pullsCount) {
+      /** @type {Array<Node | string>} */
+      const pullsSub = [];
+      if (typeof pullsCount.readyCount === "number" && pullsCount.readyCount > 0) {
+        pullsSub.push(
+          ...mb.countPartsNodes([{ number: mb.formatInteger(pullsCount.readyCount) }, " ready"]),
+        );
+      }
+      if (typeof pullsCount.failingCount === "number" && pullsCount.failingCount > 0) {
+        if (pullsSub.length > 0) {
+          pullsSub.push(...mb.countPartsNodes([" ", { separator: "·", spoken: ", " }, " "]));
+        }
+        pullsSub.push(
+          ...mb.countPartsNodes([
+            { number: mb.formatInteger(pullsCount.failingCount) },
+            " failing",
+          ]),
+        );
+      }
       kpiItems.push({
         key: "pulls",
         label: "Pulls",
         className: "repo-pulse-count-pulls",
         primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(pullsCount.count) }, " open"]),
+        secondaryNodes: pullsSub,
         href: pullsCount.href,
         onClick: () => openMainSurface(mb, "pulls", pullsCount.href),
       });
@@ -2248,16 +2362,140 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     paintTopContributorsList(mb, doc, contributorsList, top.rows, contributorCache);
   }
 
-  /** @param {RepoPulseDescription["recentActivity"]} recent */
-  function paintRecentActivity(recent) {
-    const sig = JSON.stringify(recent);
-    if (sig === lastActivitySig) {
+  /** @param {RepoPulseDescription} desc */
+  function paintRefsAndReleasesSummary(desc) {
+    const branchesCount = desc.counts.find((c) => c.kind === "branches")?.count ?? 0;
+    const latestRelease = desc.about.latestRelease;
+    const visibleBranches = desc.activeBranches.slice(
+      0,
+      latestRelease ? 2 : OVERVIEW_ACTIVE_BRANCHES,
+    );
+    const sig = JSON.stringify({
+      branchesCount,
+      visibleBranches,
+      latestRelease,
+    });
+    if (sig === lastRefsSummarySig) {
       return;
     }
-    lastActivitySig = sig;
+    lastRefsSummarySig = sig;
 
-    activityHeading.innerHTML = headingTallyHtml("Recent Activity", null);
-    paintRecentActivityList(mb, doc, activityList, recent.rows, recentCache);
+    if (visibleBranches.length > 0) {
+      branchesHeading.innerHTML = headingTallyHtml(
+        "Branches",
+        branchesCount > 0 ? mb.formatInteger(branchesCount) : null,
+      );
+      /** @type {HTMLLIElement[]} */
+      const branchNodes = [];
+      for (const branch of visibleBranches) {
+        const li = doc.createElement("li");
+        li.className = "pulse-digest-item repo-pulse-branch-item";
+        const row = doc.createElement("a");
+        row.className = "repo-pulse-cue-row repo-pulse-branch-row";
+        row.setAttribute("href", branch.href);
+        row.addEventListener("click", (event) => {
+          const mouse = /** @type {MouseEvent} */ (event);
+          if (!isPlainPrimaryClick(mouse)) {
+            return;
+          }
+          if (typeof mb.navigation?.open === "function") {
+            mouse.preventDefault();
+            void mb.navigation.open({ path: "", fragment: "pulse-refs" }, { viewId: "pulse" });
+          }
+        });
+        row.append(
+          createStaticRefChip(mb, doc, {
+            name: branch.name,
+            label: branch.name,
+            kind: "local",
+          }),
+        );
+        const shaEl = doc.createElement("code");
+        shaEl.className = "git-commit-sha repo-pulse-cue-meta";
+        shaEl.textContent = branch.shortId;
+        row.append(shaEl);
+        if (branch.updatedEpoch !== null) {
+          const ageWrap = doc.createElement("span");
+          ageWrap.className = "repo-pulse-cue-age";
+          ageWrap.append(
+            mb.ageLabel(branch.updatedEpoch, {
+              style: "relative",
+              tip: exactTimestampTip(mb, branch.updatedEpoch),
+            }),
+          );
+          row.append(ageWrap);
+        }
+        li.append(row);
+        branchNodes.push(li);
+      }
+      branchesList.replaceChildren(...branchNodes);
+      branchesSubCol.hidden = false;
+    } else {
+      branchesList.replaceChildren();
+      branchesSubCol.hidden = true;
+    }
+
+    if (latestRelease) {
+      releasesHeading.innerHTML = headingTallyHtml(
+        "Releases",
+        latestRelease.releasesTotal !== null && latestRelease.releasesTotal > 0
+          ? mb.formatInteger(latestRelease.releasesTotal)
+          : null,
+      );
+      const li = doc.createElement("li");
+      li.className = "pulse-digest-item repo-pulse-release-item";
+      const row = doc.createElement("a");
+      row.className = "repo-pulse-cue-row repo-pulse-release-row";
+      row.setAttribute("href", "/view/#pulse-releases");
+      row.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (!isPlainPrimaryClick(mouse)) {
+          return;
+        }
+        if (typeof mb.navigation?.open === "function") {
+          mouse.preventDefault();
+          void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
+        }
+      });
+      row.append(
+        createStaticRefChip(mb, doc, {
+          name: latestRelease.tagName,
+          label: latestRelease.tagName,
+          kind: "tag",
+        }),
+      );
+      if (latestRelease.title && latestRelease.title !== latestRelease.tagName) {
+        const titleEl = doc.createElement("span");
+        titleEl.className = "repo-pulse-cue-title";
+        titleEl.textContent = latestRelease.title;
+        row.append(titleEl);
+      }
+      if (latestRelease.isPrerelease) {
+        const badge = doc.createElement("span");
+        badge.className = "repo-pulse-cue-meta";
+        badge.textContent = "Pre-release";
+        row.append(badge);
+      }
+      if (latestRelease.publishedEpoch !== null) {
+        const ageWrap = doc.createElement("span");
+        ageWrap.className = "repo-pulse-cue-age";
+        ageWrap.append(
+          mb.ageLabel(latestRelease.publishedEpoch, {
+            style: "relative",
+            tip: exactTimestampTip(mb, latestRelease.publishedEpoch),
+          }),
+        );
+        row.append(ageWrap);
+      }
+      li.append(row);
+      releasesList.replaceChildren(li);
+      releasesSubCol.hidden = false;
+    } else {
+      releasesList.replaceChildren();
+      releasesSubCol.hidden = true;
+    }
+
+    refsSummaryCol.hidden = branchesSubCol.hidden && releasesSubCol.hidden;
   }
 
   let lastAutoPulseRevision = mb.objects.scope().revision;
@@ -2291,16 +2529,6 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         ? /** @type {Record<string, unknown>} */ (pulseObj.progress)
         : null;
     if (!pinStale && pulseObj && pulseObj.is_repo !== false && pulseProgress?.state === "ready") {
-      ensureUpdatesHandle();
-      if (
-        updatesHandle &&
-        updatesHandle.freshness() === "absent" &&
-        updatesHandle.get() === undefined &&
-        currentRevision !== lastAutoUpdatesRevision
-      ) {
-        lastAutoUpdatesRevision = currentRevision;
-        void updatesHandle.refresh().catch(() => {});
-      }
       if (canRequestCommitBars(pulseObj)) {
         ensureCommitBarsHandle();
         if (
@@ -2317,7 +2545,6 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       }
     }
     const pulseError = pulseHandle.error() ?? (pulseHandle.freshness() === "error" ? true : null);
-    const updatesSnap = updatesHandle?.get() ?? null;
     const commitBarsSnap = commitBarsHandle?.get() ?? null;
     const metaSnap =
       metadataHandle?.get() ??
@@ -2374,7 +2601,6 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       pinStale,
       githubContributorsSnapshot: ghContribSnap,
       mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
-      updatesSnapshot: updatesSnap,
       commitBarsSnapshot: commitBarsSnap,
     });
 
@@ -2391,16 +2617,19 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       railEl.hidden = true;
       historyEl.replaceChildren();
       contributorsList.replaceChildren();
-      activityList.replaceChildren();
+      branchesList.replaceChildren();
+      releasesList.replaceChildren();
+      branchesSubCol.hidden = true;
+      releasesSubCol.hidden = true;
+      refsSummaryCol.hidden = true;
       contributorCache.clear();
-      recentCache.clear();
       digestEl.hidden = true;
       lastNoticeSig = "";
       lastAboutSig = "";
       lastRailSig = "";
       lastHistorySig = "";
       lastContributorsSig = "";
-      lastActivitySig = "";
+      lastRefsSummarySig = "";
       resolveInitial();
       return;
     }
@@ -2414,11 +2643,16 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
     const showDigest =
       desc.state === "ready" &&
-      (desc.topContributors.rows.length > 0 || desc.recentActivity.rows.length > 0);
+      (desc.topContributors.rows.length > 0 ||
+        desc.activeBranches.length > 0 ||
+        desc.about.latestRelease !== null);
     digestEl.hidden = !showDigest;
     if (showDigest) {
-      paintContributors(desc.topContributors);
-      paintRecentActivity(desc.recentActivity);
+      contributorsCol.hidden = desc.topContributors.rows.length === 0;
+      if (desc.topContributors.rows.length > 0) {
+        paintContributors(desc.topContributors);
+      }
+      paintRefsAndReleasesSummary(desc);
     }
 
     if (desc.state !== "loading") {
@@ -2471,19 +2705,16 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     }
     unsubCatalog();
     releaseCommitBarsHandle();
-    unsubUpdates();
     unsubPulls();
     unsubRepoObj();
     unsubGhContrib();
     unsubMeta();
     unsubPulse();
-    updatesHandle?.release();
     pullsHandle?.release();
     githubContributorsHandle?.release();
     metadataHandle?.release();
     pulseHandle.release();
     contributorCache.clear();
-    recentCache.clear();
   }
 
   if (options.signal) {
@@ -2504,9 +2735,6 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       lastOverviewEnrichSig = "";
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
-      if (updatesHandle) {
-        jobs.push(updatesHandle.refresh().catch(() => undefined));
-      }
       if (commitBarsHandle) {
         jobs.push(commitBarsHandle.refresh().catch(() => undefined));
       }
@@ -2544,51 +2772,432 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 }
 
 /**
- * Create the `repo.pulse` Folder Overview panel spec (`RP-1 = B`: expanded above expanded
- * `File Overview` and `README`, collapsible, hidden on plain folders and subfolders).
+ * Mount the `Recent Activity` (`repo.recent-activity`, `data-section="recent-activity"`) panel
+ * into *container*.
+ *
+ * Projects `Activity` (`Y`): concise top `OVERVIEW_RECENT_ITEMS` recent changes across commits,
+ * pull requests, releases, branches and tags, and issues from `GET /api/updates` using shared
+ * `pulse-digest-rows.js` rows. Shares `mb.objects` projections (`"git-pulse"`, `"updates"`,
+ * `"repo-metadata"`, `"github-contributors"`, and `"pulls"`) with `Pulse Overview` and
+ * `Activity` (`Y`) with zero duplicate fetches.
+ *
+ * @param {HTMLElement} container
+ * @param {{path?: string, raw?: unknown}} _context
+ * @param {{root?: boolean, isGithub?: boolean}} data
+ * @param {MetabrowserPublicSdk} mb
+ * @param {{signal?: AbortSignal}} [options]
+ */
+export function mountRepoRecentActivityPanel(container, _context, data, mb, options = {}) {
+  const doc = container.ownerDocument ?? document;
+  container.classList.add("repo-recent-activity-body");
+  const isGithub = data?.isGithub === true;
+
+  const statusSlot = doc.createElement("div");
+  statusSlot.className = "repo-recent-activity-status";
+  statusSlot.hidden = true;
+
+  const activityList = doc.createElement("ul");
+  activityList.className = "repo-pulse-list repo-recent-activity-list";
+  activityList.hidden = true;
+
+  container.replaceChildren(statusSlot, activityList);
+
+  const pulseHandle = mb.objects.projection({
+    name: "git-pulse",
+    params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+  });
+  const metadataHandle = isGithub ? mb.objects.projection({ name: "repo-metadata" }) : null;
+  const githubContributorsHandle = isGithub
+    ? mb.objects.projection({ name: "github-contributors" })
+    : null;
+
+  /** @type {MetabrowserCollectionHandle | null} */
+  let pullsHandle = null;
+  if (isGithub) {
+    try {
+      pullsHandle = mb.objects.collection({ name: "pulls", params: { state: "open" } });
+    } catch {
+      pullsHandle = null;
+    }
+  }
+
+  /**
+   * Shared `"updates"` projection (`window=30d&scope=default`) acquired once `git-pulse`
+   * confirms a live ready repository so switching Overview -> Activity reuses the warm cache
+   * with zero extra fetches and stale/error pages never fire speculative `/api/updates` calls.
+   *
+   * @type {MetabrowserProjectionHandle | null}
+   */
+  let updatesHandle = null;
+  /** @type {() => void} */
+  let unsubUpdates = () => {};
+  let lastAutoUpdatesRevision = mb.objects.scope().revision;
+
+  function ensureUpdatesHandle() {
+    if (updatesHandle || disposed) {
+      return;
+    }
+    try {
+      updatesHandle = mb.objects.projection({
+        name: "updates",
+        params: { window: "30d", scope: "default" },
+      });
+      lastAutoUpdatesRevision = mb.objects.scope().revision;
+      unsubUpdates = updatesHandle.subscribe(repaint);
+    } catch {
+      updatesHandle = null;
+    }
+  }
+
+  /** @type {Map<string, import("./pulse-digest-rows.js").RecentActivityDomEntry>} */
+  const recentCache = new Map();
+
+  let disposed = false;
+  let lastStatusSig = "";
+  let lastActivitySig = "";
+  /** @type {() => void} */
+  let resolveInitial = () => {};
+  const initialSettled = new Promise((resolve) => {
+    resolveInitial = () => resolve(undefined);
+  });
+
+  let lastAutoPulseRevision = mb.objects.scope().revision;
+  let pinChangedEventSeen = window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
+
+  function repaint() {
+    if (disposed) {
+      return;
+    }
+    const pinStale =
+      pinChangedEventSeen || window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
+    const currentRevision = mb.objects.scope().revision;
+    if (
+      !pinStale &&
+      pulseHandle.freshness() === "absent" &&
+      pulseHandle.get() === undefined &&
+      currentRevision !== lastAutoPulseRevision
+    ) {
+      lastAutoPulseRevision = currentRevision;
+      void pulseHandle.refresh().catch(() => {});
+    }
+    const pulseSnap = pulseHandle.get() ?? null;
+    const pulseObj =
+      pulseSnap && typeof pulseSnap === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseSnap)
+        : null;
+    const pulseProgress =
+      pulseObj?.progress && typeof pulseObj.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseObj.progress)
+        : null;
+    if (!pinStale && pulseObj && pulseObj.is_repo !== false && pulseProgress?.state === "ready") {
+      ensureUpdatesHandle();
+      if (
+        updatesHandle &&
+        updatesHandle.freshness() === "absent" &&
+        updatesHandle.get() === undefined &&
+        currentRevision !== lastAutoUpdatesRevision
+      ) {
+        lastAutoUpdatesRevision = currentRevision;
+        void updatesHandle.refresh().catch(() => {});
+      }
+    }
+
+    const pulseError = pulseHandle.error() ?? (pulseHandle.freshness() === "error" ? true : null);
+    const updatesSnap = updatesHandle?.get() ?? null;
+    const metaSnap =
+      metadataHandle?.get() ??
+      (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
+    const pullsRows = pullsHandle ? pullsHandle.rows() : [];
+    const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
+    const ghContribSnap = githubContributorsHandle?.get() ?? null;
+
+    const desc = describeRepoPulse(pulseSnap, metaSnap, pullsSnap, {
+      isGithub,
+      repoContext: window.METABROWSER_REPOSITORY_CONTEXT,
+      formatInteger: mb.formatInteger,
+      shortCommit: mb.shortCommit,
+      pulseError,
+      pinStale,
+      githubContributorsSnapshot: ghContribSnap,
+      updatesSnapshot: updatesSnap,
+    });
+
+    const slot = container.closest(".folder-overview-panel");
+    if (desc.state === "not_repo") {
+      if (slot instanceof HTMLElement) {
+        slot.hidden = true;
+      }
+      statusSlot.replaceChildren();
+      statusSlot.hidden = true;
+      activityList.replaceChildren();
+      activityList.hidden = true;
+      recentCache.clear();
+      lastStatusSig = "";
+      lastActivitySig = "";
+      resolveInitial();
+      return;
+    }
+    if (slot instanceof HTMLElement) {
+      slot.hidden = false;
+    }
+
+    const updatesPending = Boolean(
+      updatesHandle && updatesHandle.freshness() === "pending" && updatesSnap === null,
+    );
+
+    if (desc.state === "loading" || (desc.recentActivity.rows.length === 0 && updatesPending)) {
+      activityList.hidden = true;
+      const sig = "loading";
+      if (sig !== lastStatusSig) {
+        lastStatusSig = sig;
+        const loading = mb.createLoadingProgress("missing", "Loading recent activity");
+        loading.classList.add("repo-recent-activity-loading");
+        statusSlot.replaceChildren(loading);
+        statusSlot.hidden = false;
+      }
+      return;
+    }
+
+    if (desc.state === "error") {
+      activityList.hidden = true;
+      const sig = JSON.stringify(["error", desc.errorMessage, desc.errorRetryable]);
+      if (sig !== lastStatusSig) {
+        lastStatusSig = sig;
+        const alert = doc.createElement("div");
+        alert.className = "notice repo-pulse-error";
+        alert.setAttribute("data-severity", "error");
+        alert.setAttribute("role", "alert");
+        const msg = doc.createElement("span");
+        msg.textContent = desc.errorMessage ?? "Could not load recent activity.";
+        alert.append(msg);
+        if (desc.errorRetryable) {
+          const retry = doc.createElement("button");
+          retry.type = "button";
+          retry.className = "btn";
+          retry.textContent = "Retry";
+          retry.addEventListener("click", () => {
+            void pulseHandle.refresh().catch(() => {});
+            void updatesHandle?.refresh().catch(() => {});
+          });
+          alert.append(retry);
+        }
+        statusSlot.replaceChildren(alert);
+        statusSlot.hidden = false;
+      }
+      resolveInitial();
+      return;
+    }
+
+    if (desc.state === "empty" || desc.recentActivity.rows.length === 0) {
+      activityList.hidden = true;
+      const sig = "empty";
+      if (sig !== lastStatusSig) {
+        lastStatusSig = sig;
+        const empty = doc.createElement("p");
+        empty.className = "repo-pulse-empty";
+        empty.textContent = "No recent activity yet in this repository.";
+        statusSlot.replaceChildren(empty);
+        statusSlot.hidden = false;
+      }
+      resolveInitial();
+      return;
+    }
+
+    statusSlot.hidden = true;
+    statusSlot.replaceChildren();
+    lastStatusSig = "";
+    activityList.hidden = false;
+
+    const activitySig = JSON.stringify(desc.recentActivity);
+    if (activitySig !== lastActivitySig) {
+      lastActivitySig = activitySig;
+      paintRecentActivityList(mb, doc, activityList, desc.recentActivity.rows, recentCache);
+    }
+
+    resolveInitial();
+  }
+
+  const onPinChanged = () => {
+    pinChangedEventSeen = true;
+    repaint();
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("metabrowser:pin-changed", onPinChanged);
+  }
+
+  const unsubPulse = pulseHandle.subscribe(repaint);
+  const unsubMeta = metadataHandle ? metadataHandle.subscribe(repaint) : () => {};
+  const unsubGhContrib = githubContributorsHandle
+    ? githubContributorsHandle.subscribe(repaint)
+    : () => {};
+  const unsubRepoObj = isGithub
+    ? mb.objects.subscribe({ type: "repository", id: "root" }, repaint)
+    : () => {};
+  const unsubPulls = pullsHandle ? pullsHandle.subscribe(repaint) : () => {};
+
+  repaint();
+
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let readyTimer;
+  const ready = Promise.race([
+    initialSettled,
+    new Promise((resolve) => {
+      readyTimer = setTimeout(resolve, FIRST_PULSE_WAIT_MS);
+    }),
+  ]).then(() => {
+    clearTimeout(readyTimer);
+  });
+
+  function dispose() {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    clearTimeout(readyTimer);
+    resolveInitial();
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("metabrowser:pin-changed", onPinChanged);
+    }
+    unsubUpdates();
+    unsubPulls();
+    unsubRepoObj();
+    unsubGhContrib();
+    unsubMeta();
+    unsubPulse();
+    updatesHandle?.release();
+    pullsHandle?.release();
+    githubContributorsHandle?.release();
+    metadataHandle?.release();
+    pulseHandle.release();
+    recentCache.clear();
+  }
+
+  if (options.signal) {
+    if (options.signal.aborted) {
+      dispose();
+    } else {
+      options.signal.addEventListener("abort", dispose, { once: true });
+    }
+  }
+
+  return Object.freeze({
+    dispose,
+    ready,
+    update() {
+      repaint();
+    },
+    async refresh() {
+      /** @type {Promise<unknown>[]} */
+      const jobs = [pulseHandle.refresh().catch(() => undefined)];
+      if (updatesHandle) {
+        jobs.push(updatesHandle.refresh().catch(() => undefined));
+      }
+      await Promise.all(jobs);
+    },
+  });
+}
+
+/**
+ * Shared root-repository resolution gate for `repo.pulse` and `repo.recent-activity`:
+ * returns `null` for non-root paths (`context.path !== ""`) and plain folders (`is_repo: false`).
+ *
+ * @param {{path?: string, raw?: unknown}} context
+ */
+export function resolveRepoRootPanel(context) {
+  if ((context.path || "") !== "") {
+    return null;
+  }
+  const rootKind = detectRootKind();
+  if (rootKind === "folder") {
+    return null;
+  }
+  const repoCtx = window.METABROWSER_REPOSITORY_CONTEXT;
+  const isGithub = Boolean(
+    repoCtx &&
+      typeof repoCtx === "object" &&
+      (typeof repoCtx.served_prefix !== "string" || repoCtx.served_prefix === "") &&
+      typeof repoCtx.owner === "string" &&
+      repoCtx.owner.length > 0 &&
+      typeof repoCtx.name === "string" &&
+      repoCtx.name.length > 0,
+  );
+  if (rootKind === null && !isGithub) {
+    return null;
+  }
+  return Object.freeze({
+    key: `repo-root:${isGithub ? "github" : "git"}`,
+    data: Object.freeze({ root: true, isGithub }),
+  });
+}
+
+/**
+ * Create the `repo.pulse` (`Pulse Overview`) Folder Overview panel spec (amended RP-1:
+ * expanded above `Recent Activity`, `File Overview`, and `README`, independently collapsible
+ * with persisted collapsed state, hidden on plain folders and subfolders).
  *
  * @param {MetabrowserPublicSdk} mb
  */
 export function createRepoPulsePanel(mb) {
   return Object.freeze({
-    label: "Repository Pulse",
+    label: "Pulse Overview",
+    sectionName: "pulse-overview",
     placement: /** @type {const} */ ("summary"),
     order: -10,
     presentation: /** @type {const} */ ("surface"),
     required: false,
     collapsible: true,
     defaultExpanded: true,
+    persistCollapsed: true,
     printable: false,
-    /** @param {{path?: string, raw?: unknown}} context */
-    resolve: (context) => {
-      if ((context.path || "") !== "") {
-        return null;
-      }
-      const rootKind = detectRootKind();
-      if (rootKind === "folder") {
-        return null;
-      }
-      const repoCtx = window.METABROWSER_REPOSITORY_CONTEXT;
-      const isGithub = Boolean(
-        repoCtx &&
-          typeof repoCtx === "object" &&
-          (typeof repoCtx.served_prefix !== "string" || repoCtx.served_prefix === "") &&
-          typeof repoCtx.owner === "string" &&
-          repoCtx.owner.length > 0 &&
-          typeof repoCtx.name === "string" &&
-          repoCtx.name.length > 0,
-      );
-      if (rootKind === null && !isGithub) {
-        return null;
-      }
-      return Object.freeze({
-        key: `repo-root:${isGithub ? "github" : "git"}`,
-        data: Object.freeze({ root: true, isGithub }),
-      });
-    },
+    headingAction: Object.freeze({
+      label: "Full pulse",
+      href: "/view/#pulse",
+      viewId: "pulse",
+      className: "repo-pulse-full-pulse",
+    }),
+    resolve: resolveRepoRootPanel,
     /** @param {HTMLElement} container @param {{path?: string, raw?: unknown}} context @param {unknown} data @param {{signal?: AbortSignal}} options */
     mount: (container, context, data, options) =>
       mountRepoPulsePanel(
+        container,
+        context,
+        /** @type {{root?: boolean, isGithub?: boolean}} */ (data ?? {}),
+        mb,
+        options,
+      ),
+  });
+}
+
+/**
+ * Create the `repo.recent-activity` (`Recent Activity`) Folder Overview panel spec (amended RP-1:
+ * sibling collapsible summary section immediately after `Pulse Overview` and above `File Overview`
+ * and `README`, independently collapsible with persisted collapsed state, hidden on plain folders
+ * and subfolders).
+ *
+ * @param {MetabrowserPublicSdk} mb
+ */
+export function createRepoRecentActivityPanel(mb) {
+  return Object.freeze({
+    label: "Recent Activity",
+    sectionName: "recent-activity",
+    placement: /** @type {const} */ ("summary"),
+    order: -5,
+    presentation: /** @type {const} */ ("surface"),
+    required: false,
+    collapsible: true,
+    defaultExpanded: true,
+    persistCollapsed: true,
+    printable: false,
+    headingAction: Object.freeze({
+      label: "All activity",
+      href: "/view/#activity",
+      viewId: "activity",
+      className: "repo-pulse-all-activity",
+    }),
+    resolve: resolveRepoRootPanel,
+    /** @param {HTMLElement} container @param {{path?: string, raw?: unknown}} context @param {unknown} data @param {{signal?: AbortSignal}} options */
+    mount: (container, context, data, options) =>
+      mountRepoRecentActivityPanel(
         container,
         context,
         /** @type {{root?: boolean, isGithub?: boolean}} */ (data ?? {}),

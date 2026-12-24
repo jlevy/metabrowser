@@ -1,18 +1,81 @@
 /** @typedef {{key: string, data: unknown} | null} PanelResolution */
 /** @typedef {{dispose: () => void, ready?: Promise<void>, refresh?: () => Promise<void>, update?: (context: {path?: string, raw?: unknown}, data: unknown) => void | Promise<void>}} PanelHandle */
-/** @typedef {{id: string, label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", collapsible?: boolean, defaultExpanded?: boolean, printable?: boolean, required?: boolean, classifyError?: (error: unknown) => {message: string, retryable: boolean}, resolve: (context: {path?: string, raw?: unknown}, options: {signal: AbortSignal}) => PanelResolution | Promise<PanelResolution>, mount: (container: HTMLElement, context: {path?: string, raw?: unknown}, data: unknown, options: {signal?: AbortSignal}) => void | PanelHandle | Promise<void | PanelHandle>}} PanelDescriptor */
+/** @typedef {{label: string, href: string, className?: string, viewId?: string, fragment?: string}} PanelHeadingAction */
+/** @typedef {{id: string, label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", collapsible?: boolean, defaultExpanded?: boolean, persistCollapsed?: boolean, sectionName?: string, headingAction?: PanelHeadingAction, printable?: boolean, required?: boolean, classifyError?: (error: unknown) => {message: string, retryable: boolean}, resolve: (context: {path?: string, raw?: unknown}, options: {signal: AbortSignal}) => PanelResolution | Promise<PanelResolution>, mount: (container: HTMLElement, context: {path?: string, raw?: unknown}, data: unknown, options: {signal?: AbortSignal}) => void | PanelHandle | Promise<void | PanelHandle>}} PanelDescriptor */
 /** @typedef {{descriptor: PanelDescriptor, slot: HTMLElement, body: HTMLElement, disposeDisclosure: () => void, generation: number, resolveController: AbortController | null, mountController: AbortController | null, handle: PanelHandle | null, key: string | null, retry: (() => void) | null, mounted: boolean}} PanelRecord */
 /** @typedef {{listPanels: () => ReadonlyArray<PanelDescriptor>}} PanelRegistry */
 
+export const OVERVIEW_COLLAPSED_PREF_KEY = "folder.overview.collapsed";
+
 let panelSlotSequence = 0;
 
-/** @param {PanelDescriptor} descriptor */
-export function createPanelSlot(descriptor) {
+/** @param {unknown} raw @returns {Record<string, boolean>} */
+function sanitizeCollapsedMap(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  /** @type {Record<string, boolean>} */
+  const out = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (
+      typeof key === "string" &&
+      key.length > 0 &&
+      key.length <= 64 &&
+      typeof value === "boolean"
+    ) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/** @param {MetabrowserPublicSdk | undefined} mb @param {string} panelId @returns {boolean | null} */
+function readPersistedCollapsed(mb, panelId) {
+  try {
+    if (mb?.prefs && typeof mb.prefs.get === "function") {
+      const map = sanitizeCollapsedMap(mb.prefs.get(OVERVIEW_COLLAPSED_PREF_KEY, null));
+      if (Object.hasOwn(map, panelId)) {
+        return map[panelId];
+      }
+    }
+  } catch {
+    // Unreadable preferences degrade cleanly to descriptor.defaultExpanded.
+  }
+  return null;
+}
+
+/**
+ * @param {MetabrowserPublicSdk | undefined} mb
+ * @param {string} panelId
+ * @param {boolean} collapsed
+ * @param {boolean} defaultCollapsed
+ */
+function writePersistedCollapsed(mb, panelId, collapsed, defaultCollapsed) {
+  try {
+    if (mb?.prefs && typeof mb.prefs.get === "function" && typeof mb.prefs.set === "function") {
+      const map = sanitizeCollapsedMap(mb.prefs.get(OVERVIEW_COLLAPSED_PREF_KEY, null));
+      if (collapsed === defaultCollapsed) {
+        delete map[panelId];
+      } else {
+        map[panelId] = collapsed;
+      }
+      mb.prefs.set(OVERVIEW_COLLAPSED_PREF_KEY, map);
+    }
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
+}
+
+/** @param {PanelDescriptor} descriptor @param {MetabrowserPublicSdk} [mb] */
+export function createPanelSlot(descriptor, mb) {
   const slotSequence = ++panelSlotSequence;
   const idStem = descriptor.id.replace(/[^a-zA-Z0-9_-]/g, "-");
   const slot = document.createElement("section");
   slot.className = `folder-overview-panel folder-overview-panel-${descriptor.presentation}`;
   slot.dataset.panelId = descriptor.id;
+  if (descriptor.sectionName) {
+    slot.dataset.section = descriptor.sectionName;
+  }
   slot.hidden = false;
   const heading = document.createElement("h2");
   heading.className = "section-heading folder-overview-panel-heading";
@@ -22,7 +85,8 @@ export function createPanelSlot(descriptor) {
   body.className = "folder-overview-panel-body";
   body.setAttribute("id", bodyId);
   const collapsible = descriptor.collapsible !== false;
-  let disposeDisclosure = () => {};
+  /** @type {Array<() => void>} */
+  const cleanups = [];
   if (collapsible) {
     const toggle = document.createElement("button");
     toggle.className = "folder-overview-panel-toggle section-disclosure-trigger disclosure-toggle";
@@ -30,7 +94,10 @@ export function createPanelSlot(descriptor) {
     toggle.textContent = descriptor.label;
     toggle.setAttribute("id", toggleId);
     toggle.setAttribute("aria-controls", bodyId);
-    let expanded = descriptor.defaultExpanded !== false;
+    const defaultExpanded = descriptor.defaultExpanded !== false;
+    const persistCollapsed = descriptor.persistCollapsed === true;
+    const persistedCollapsed = persistCollapsed ? readPersistedCollapsed(mb, descriptor.id) : null;
+    let expanded = persistedCollapsed !== null ? !persistedCollapsed : defaultExpanded;
     // The collapsed state is marked on the panel as well as the body: with the
     // body hidden, the heading's rule and trailing space are separating a
     // heading from the next heading rather than from any content, so the
@@ -44,9 +111,12 @@ export function createPanelSlot(descriptor) {
     const toggleDisclosure = () => {
       expanded = !expanded;
       applyExpanded();
+      if (persistCollapsed) {
+        writePersistedCollapsed(mb, descriptor.id, !expanded, !defaultExpanded);
+      }
     };
     toggle.addEventListener("click", toggleDisclosure);
-    disposeDisclosure = () => toggle.removeEventListener("click", toggleDisclosure);
+    cleanups.push(() => toggle.removeEventListener("click", toggleDisclosure));
     heading.append(toggle);
   } else {
     const label = document.createElement("span");
@@ -55,12 +125,52 @@ export function createPanelSlot(descriptor) {
     label.setAttribute("id", toggleId);
     heading.append(label);
   }
+  if (descriptor.headingAction) {
+    const action = descriptor.headingAction;
+    const actionLink = document.createElement("a");
+    actionLink.className = action.className
+      ? `folder-overview-panel-action ${action.className}`
+      : "folder-overview-panel-action";
+    actionLink.setAttribute("href", action.href);
+    actionLink.setAttribute("data-view-link", "");
+    actionLink.textContent = action.label;
+    /** @param {Event} event */
+    const onActionClick = (event) => {
+      const mouse = /** @type {MouseEvent} */ (event);
+      if (
+        mouse.defaultPrevented ||
+        mouse.button !== 0 ||
+        mouse.metaKey ||
+        mouse.ctrlKey ||
+        mouse.shiftKey ||
+        mouse.altKey
+      ) {
+        return;
+      }
+      if (action.viewId && typeof mb?.navigation?.open === "function") {
+        mouse.preventDefault();
+        const target = action.fragment ? { path: "", fragment: action.fragment } : { path: "" };
+        void mb.navigation.open(target, { viewId: action.viewId });
+        return;
+      }
+      if (typeof mb?.navigation?.openRoute === "function" && mb.navigation.openRoute(action.href)) {
+        mouse.preventDefault();
+      }
+    };
+    actionLink.addEventListener("click", onActionClick);
+    cleanups.push(() => actionLink.removeEventListener("click", onActionClick));
+    heading.append(actionLink);
+  }
   slot.setAttribute("aria-labelledby", toggleId);
   slot.append(heading, body);
   return {
     body,
     slot,
-    disposeDisclosure,
+    disposeDisclosure() {
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+    },
   };
 }
 
@@ -95,7 +205,7 @@ export function mountOverview(container, initialContext, mb, registry) {
 
   /** @type {Array<PanelRecord>} */
   const records = registry.listPanels().map((descriptor) => {
-    const elements = createPanelSlot(descriptor);
+    const elements = createPanelSlot(descriptor, mb);
     const loading = document.createElement("div");
     loading.className = "folder-overview-loading mb-delayed-loading";
     loading.setAttribute("aria-hidden", "true");

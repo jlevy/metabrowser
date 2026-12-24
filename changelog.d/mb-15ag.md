@@ -10,3 +10,14 @@
   Tags** (`#pulse-refs`); `Activity` (`Y`) opens directly on the day-grouped
   chronological feed with zero telemetry bands above it; and **View on GitHub** maps
   `Pulse` to `/pulse` and `Activity` to `/activity`.
+
+- **Overview two-section split (`Pulse Overview` and `Recent Activity`):** Replaced the
+  single Repository Pulse block above **File Overview** and **README** with two
+  independently collapsible, persisted sibling summary sections sharing `mb.objects`
+  projections with zero duplicate fetches: **Pulse Overview**
+  (`data-section="pulse-overview"`, **Full pulse** → `#pulse`) projecting `Pulse` (`L`)
+  with the About strip and 15 rem wide-pane rail, shared KPI strip, compact commit
+  timeline, and concise Top Contributors, Branches, and Releases cues, and **Recent
+  Activity** (`data-section="recent-activity"`, **All activity** → `#activity`)
+  projecting `Activity` (`Y`)’s top recent changes with zero README layout shift
+  ([Folder Overview Is a Panel Stack](docs/project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack)).

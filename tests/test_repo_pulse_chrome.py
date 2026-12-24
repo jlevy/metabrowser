@@ -1,4 +1,4 @@
-"""Root `.view-header-standing` and `Repository Pulse` Overview panel in headless Chrome.
+"""Root `.view-header-standing` and Overview `Pulse Overview` + `Recent Activity` panels in headless Chrome.
 
 Serves three live ``metab`` roots:
 1. A GitHub checkout backed by a deterministic fake ``gh`` answering ``RepoPulseMeta``
@@ -10,15 +10,19 @@ Serves three live ``metab`` roots:
 both light and dark themes:
 - zero layout shift of ``.view-header-standing``, ``.tab-bar``, and ``README`` when
   asynchronous GitHub standing arrives;
-- ``Repository Pulse`` expanded above expanded ``File Overview`` and ``README``
-  (``RP-1 = B``), both individually collapsible, aligned to ``--file-tab-padding-x`` and
-  ``--folder-overview-card-width``;
+- ``Pulse Overview`` (``data-section="pulse-overview"``, ``Full pulse`` -> ``#pulse``) and
+  ``Recent Activity`` (``data-section="recent-activity"``, ``All activity`` -> ``#activity``)
+  expanded as sibling collapsible sections above ``File Overview`` and ``README`` (amended
+  ``RP-1``), independently collapsible with persisted collapsed state across reloads, and
+  aligned to ``--file-tab-padding-x`` and ``--folder-overview-card-width``;
 - wide-band (``>= 70rem``) 15 rem right rail aligned with File Overview's legend rail and
-  clear of KPress's README TOC, stacking cleanly inline at narrow widths without overflow;
+  clear of ``Recent Activity`` and KPress's README TOC, stacking cleanly inline at narrow
+  widths without overflow;
 - root standing kept visible across root tabs (Overview -> Treemap -> Overview);
 - avatar ``<img>`` DOM identity preserved across async projection refresh repaints;
 - local-only Git repo degrading cleanly offline with zero GitHub metadata requests;
-- plain folder hiding ``repo.pulse`` with zero pulse or metadata requests.
+- plain folder hiding ``repo.pulse`` and ``repo.recent-activity`` with zero pulse, updates,
+  or metadata requests.
 """
 
 from __future__ import annotations
@@ -316,6 +320,7 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
     assert payload["githubShift"]["standingHeightDelta"] <= 0.5
     assert payload["githubShift"]["tabBarTopDelta"] <= 0.5
     assert payload["githubShift"]["readmeTopDelta"] <= 0.5
+    assert payload["persistedCollapse"]["ok"] is True
     assert payload["avatarPreserved"]["preserved"] is True
     assert payload["avatarPreserved"]["complete"] is True
     assert payload["themes"]["light"]["bg"] != payload["themes"]["dark"]["bg"]

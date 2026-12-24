@@ -403,9 +403,24 @@ Overview is one vertically ordered composition surface, not a fixed page templat
 Its panel registry lets a capability contribute a region without knowing which other
 regions are installed:
 
-- **Repository Pulse** (`repo.pulse`, `order: -10`) is a summary panel on Git repository
-  roots (local and GitHub) and starts expanded above File Overview.
+- **Pulse Overview** (`repo.pulse`, `order: -10`, `data-section="pulse-overview"`) is a
+  summary panel on Git repository roots (local and GitHub) that starts expanded above
+  **Recent Activity**, **File Overview**, and **README**, carrying a right-aligned
+  **Full pulse** heading action (`/view/#pulse`) and independent persisted collapsed
+  state (`folder.overview.collapsed`). It projects `Pulse` (`L`): About strip (with
+  wide-pane 15 rem right rail), shared KPI tally strip, compact stacked per-commit or
+  bucketed commit timeline, and concise Top Contributors, Branches, and Releases cues.
   It hides on plain folders and subfolders without issuing pulse or metadata requests.
+- **Recent Activity** (`repo.recent-activity`, `order: -5`,
+  `data-section="recent-activity"`) is a sibling summary panel on Git repository roots
+  that starts expanded directly below **Pulse Overview** and above **File Overview** and
+  **README**, carrying a right-aligned **All activity** heading action
+  (`/view/#activity`) and independent persisted collapsed state.
+  It projects `Activity` (`Y`) with the top `OVERVIEW_RECENT_ITEMS` rows from
+  `/api/updates` using shared `pulse-digest-rows.js` rows and shares `mb.objects`
+  projections with **Pulse Overview** with zero duplicate fetches.
+  It hides on plain folders and subfolders without issuing pulse, updates, or metadata
+  requests.
 - **File Overview** (`folder.file-overview`) is the required panel for every folder and
   starts expanded. It carries the rollup controls, the totals, and the detailed type
   distribution as one section.
@@ -428,12 +443,14 @@ Every contribution is a labelled semantic section.
 The composer renders the label as a visible, document-aligned
 [section heading](../../design-system.md#section-headings) above the panel body.
 Collapsible headings contain the shared section-disclosure trigger, with its gray
-trailing chevron and unchanged heading typography.
-Repository Pulse, File Overview, and README start expanded and collapse independently in
-place without disposing their mounted contents.
-File Overview uses the stable internal panel ID `folder.file-overview`. It owns the only
-Overview control row; shared state applies those choices to its own bodies and to
-Treemap.
+trailing chevron and unchanged heading typography, plus an optional right-aligned
+sibling action link (never nested inside the disclosure button).
+Pulse Overview, Recent Activity, File Overview, and README start expanded as sibling
+top-level sections and collapse independently in place without disposing their mounted
+contents; Pulse Overview and Recent Activity persist their collapsed state independently
+via `mb.prefs` (`folder.overview.collapsed`). File Overview uses the stable internal
+panel ID `folder.file-overview`. It owns the only Overview control row; shared state
+applies those choices to its own bodies and to Treemap.
 
 Panel bodies use one of two presentations:
 
@@ -569,14 +586,15 @@ none of its scripts, styles, or activity routes.
   `"github-contributors"` so open disclosures repaint when canonical identities arrive),
   `.git-ref` and `.git-commit-sha` pills, and keyset `Load more` pagination.
 - **Shared projections, Overview / Contributors handoffs, and counterpart routing.**
-  Overview’s `Repository Pulse` panel and `Activity` share the canonical `"updates"`
-  projection (`window=30d&scope=default`), so opening `Activity` (`Y`) or clicking
-  **Full activity** (`/view/#activity`) reuses the warm feed without a duplicate fetch.
-  `Contributors` (`C`) links each contributor profile to `/view/#activity&actor=<id>`,
-  and release feed rows jump cleanly to `Pulse` (`L`) at `/view/#pulse-releases`. While
-  `Activity` is active on a GitHub repository root, **View on GitHub** routes to
-  `/activity` via `/api/counterpart?page=/view/&view=activity` (restored on deactivate
-  and dispose), and incoming GitHub `/activity` URLs reduce to `/view/#activity`.
+  Overview’s `Recent Activity` panel (`repo.recent-activity`) and `Activity` share the
+  canonical `"updates"` projection (`window=30d&scope=default`), so opening `Activity`
+  (`Y`) or clicking **All activity** (`/view/#activity`) reuses the warm feed without a
+  duplicate fetch. `Contributors` (`C`) links each contributor profile to
+  `/view/#activity&actor=<id>`, and release feed rows jump cleanly to `Pulse` (`L`) at
+  `/view/#pulse-releases`. While `Activity` is active on a GitHub repository root,
+  **View on GitHub** routes to `/activity` via
+  `/api/counterpart?page=/view/&view=activity` (restored on deactivate and dispose), and
+  incoming GitHub `/activity` URLs reduce to `/view/#activity`.
 - **Refresh and avatar identity.** Manual refresh runs through the shell’s navigation
   Refresh (`1`), with no duplicate toolbar Refresh button; when `"github-activity"`
   settles with a newer revision, `"updates"` refreshes once automatically, and feed
@@ -603,11 +621,11 @@ tab and request none of its scripts, styles, or contributor routes.
   profile lookups and collapsible **Merged Git identities** disclosure (email addresses
   stay hidden until expanded via `include_identities=1`). Local-only Git repositories
   render offline with zero GitHub requests and no error banner.
-- **Overview drill-down and counterpart routing.** In `Repository Pulse`, Overview Top
-  Contributors applies the same GitHub identity merge (`mergeOverviewTopContributors`),
-  offers **All contributors** to open `Contributors` (`C`), and links each contributor
-  row to `/view/#contributor=<id>` (resolved both on initial mount and live
-  `metabrowser:navigation-fragment` updates).
+- **Overview drill-down and counterpart routing.** In `Pulse Overview` (`repo.pulse`),
+  Overview Top Contributors applies the same GitHub identity merge
+  (`mergeOverviewTopContributors`), offers **All contributors** to open `Contributors`
+  (`C`), and links each contributor row to `/view/#contributor=<id>` (resolved both on
+  initial mount and live `metabrowser:navigation-fragment` updates).
   While `Contributors` is active on a GitHub repository root, the header’s **View on
   GitHub** link points to `/graphs/contributors` via
   `/api/counterpart?page=/view/&view=contributors` and restores the repository root link

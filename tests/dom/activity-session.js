@@ -29,6 +29,7 @@ process.emitWarning = (warning, ...rest) => {
 
 const modelFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/activity-model.js");
 const viewFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/activity-view.js");
+const overviewFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/overview.js");
 const pulsePanelFile = path.join(
   repoRoot,
   "src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js",
@@ -908,6 +909,7 @@ async function main() {
   });
   const activityModel = await import(pathToFileURL(modelFile).href);
   const activityView = await import(pathToFileURL(viewFile).href);
+  const overviewMod = await import(pathToFileURL(overviewFile).href);
   const pulsePanel = await import(pathToFileURL(pulsePanelFile).href);
   const contributorsView = await import(pathToFileURL(contributorsViewFile).href);
   const objectListMod = await import(pathToFileURL(objectListFile).href);
@@ -1853,9 +1855,23 @@ async function main() {
       },
     };
 
-    const overviewEl = doc.createElement("div");
+    const pulseSlot = overviewMod.createPanelSlot(
+      { id: "repo.pulse", ...pulsePanel.createRepoPulsePanel(sharedMb) },
+      sharedMb,
+    );
+    const recentSlot = overviewMod.createPanelSlot(
+      { id: "repo.recent-activity", ...pulsePanel.createRepoRecentActivityPanel(sharedMb) },
+      sharedMb,
+    );
     const overviewHandle = pulsePanel.mountRepoPulsePanel(
-      overviewEl,
+      pulseSlot.body,
+      { path: "" },
+      { root: true, isGithub: true },
+      sharedMb,
+      {},
+    );
+    const recentHandle = pulsePanel.mountRepoRecentActivityPanel(
+      recentSlot.body,
       { path: "" },
       { root: true, isGithub: true },
       sharedMb,
@@ -1864,24 +1880,25 @@ async function main() {
     await new Promise((r) => setTimeout(r, 30));
     await turn();
 
-    const fullActivityEl = overviewEl.querySelector(".repo-pulse-full-activity");
-    const overviewReleasesCountLink = overviewEl.querySelector(".repo-pulse-count-releases");
-    const overviewRailReleaseLink = overviewEl.querySelector(".repo-pulse-rail-release-link");
-    const subheadings = overviewEl.querySelectorAll(".repo-pulse-col-heading");
-    const recentHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
-    const recentTitles = overviewEl
+    const allActivityEl = recentSlot.slot.querySelector(".repo-pulse-all-activity");
+    const overviewReleasesCountLink = pulseSlot.body.querySelector(".repo-pulse-count-releases");
+    const overviewRailReleaseLink = pulseSlot.body.querySelector(".repo-pulse-rail-release-link");
+    const recentHeadingHasTally = (
+      recentSlot.slot.querySelector(".folder-overview-panel-heading")?.innerHTML ?? ""
+    ).includes("heading-tally");
+    const recentTitles = recentSlot.body
       .querySelectorAll(".repo-pulse-activity-title")
       .map((el) => el.textContent.trim());
-    const recentRefChips = overviewEl
+    const recentRefChips = recentSlot.body
       .querySelectorAll(".repo-pulse-activity-row span.git-ref")
       .map((el) => el.textContent.trim());
-    const sparklineEl = overviewEl.querySelector(".repo-pulse-sparkline");
-    assert.ok(fullActivityEl && sparklineEl, "expected Full activity link and clickable sparkline");
+    const sparklineEl = pulseSlot.body.querySelector(".repo-pulse-sparkline");
+    assert.ok(allActivityEl && sparklineEl, "expected All activity link and clickable sparkline");
     assert.equal(overviewReleasesCountLink?.getAttribute("href"), "/view/#pulse-releases");
     assert.equal(overviewRailReleaseLink?.getAttribute("href"), "/view/#pulse-releases");
     overviewReleasesCountLink?.click();
     overviewRailReleaseLink?.click();
-    fullActivityEl.click();
+    allActivityEl.click();
     sparklineEl.click();
 
     // Switching Overview -> Activity on the SAME store reuses the warm `"updates"` projection (0 extra GET)!
@@ -1897,6 +1914,9 @@ async function main() {
     const updatesGetsAfterActivity = updatesGetCount;
     actHandle.dispose();
     overviewHandle.dispose();
+    recentHandle.dispose();
+    pulseSlot.disposeDisclosure();
+    recentSlot.disposeDisclosure();
 
     const contribEl = doc.createElement("div");
     const contribHandle = await contributorsView.renderContributorsView(
@@ -1922,7 +1942,7 @@ async function main() {
     steps.push({
       step: "overview shared updates upgrade, clickable sparkline, zero-duplicate switch, and contributors -> activity handoff",
       overview: {
-        fullActivityHref: fullActivityEl.getAttribute("href"),
+        allActivityHref: allActivityEl.getAttribute("href"),
         releasesCountHref: overviewReleasesCountLink?.getAttribute("href") ?? null,
         railReleaseHref: overviewRailReleaseLink?.getAttribute("href") ?? null,
         recentHeadingHasTally,

@@ -282,7 +282,7 @@ $ node tests/dom/activity-session.js
     {
       "step": "overview shared updates upgrade, clickable sparkline, zero-duplicate switch, and contributors -> activity handoff",
       "overview": {
-        "fullActivityHref": "/view/#activity",
+        "allActivityHref": "/view/#activity",
         "releasesCountHref": "/view/#pulse-releases",
         "railReleaseHref": "/view/#pulse-releases",
         "recentHeadingHasTally": false,

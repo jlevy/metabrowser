@@ -1,19 +1,24 @@
-// Root `.view-header-standing` (RP-3 = A) and `Repository Pulse` Overview panel (RP-1 = B)
-// verified in real headless Chrome against live `metab` servers (GitHub checkout, local-only
-// Git repository, and plain folder).
+// Root `.view-header-standing` (RP-3 = A) and Overview two-section split (`Pulse Overview`
+// and `Recent Activity`, amended RP-1) verified in real headless Chrome against live `metab`
+// servers (GitHub checkout, local-only Git repository, and plain folder).
 //
 //   node tests/dom/repo-pulse-chrome.mjs <profile dir> <plan json>
 //
 // Checks in both light and dark themes:
 // - Root `.view-header-standing` renders stars, forks, watchers, license, release, CI with
 //   zero layout shift of `.tab-bar` and `README` before vs after async `repo-metadata` arrival.
-// - `Repository Pulse` renders above expanded `File Overview` and `README`, both individually
-//   collapsible, aligned to `--file-tab-padding-x` / `--folder-overview-card-width`.
+// - `Pulse Overview` (`data-section="pulse-overview"`, `Full pulse` -> `#pulse`) and
+//   `Recent Activity` (`data-section="recent-activity"`, `All activity` -> `#activity`) render
+//   as sibling collapsible sections above `File Overview` and `README`, aligned to
+//   `--file-tab-padding-x` / `--folder-overview-card-width`, with independent persisted
+//   collapsed state across reloads.
 // - Wide-band (`>= 70rem`) 15 rem right rail aligns with File Overview's legend rail and
-//   clears KPress's README TOC; narrow band stacks cleanly with zero horizontal overflow.
+//   clears `Recent Activity` and KPress's README TOC; narrow band stacks cleanly with zero
+//   horizontal overflow.
 // - Avatar `<img>` DOM identity is preserved across async projection refresh repaints.
 // - Local-only Git root degrades cleanly offline with zero GitHub metadata requests; plain
-//   folder hides `repo.pulse` with zero pulse or metadata requests.
+//   folder hides both `repo.pulse` and `repo.recent-activity` with zero pulse, updates, or
+//   metadata requests.
 import assert from "node:assert/strict";
 import path from "node:path";
 
@@ -80,16 +85,22 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const { pane, tab, view } = shown;
   const standing = pane.querySelector(":scope > .view-header .view-header-standing");
   const tabBar = pane.querySelector(":scope > .tab-bar");
-  const visiblePanels = [...view.querySelectorAll(".folder-overview-panel")].filter((p) => !p.hidden);
+  const visiblePanels = [...view.querySelectorAll(":scope > .folder-overview-stack > .folder-overview-panel")].filter((p) => !p.hidden);
   const panelInfo = visiblePanels.map((p) => {
     const heading = p.querySelector(":scope > .folder-overview-panel-heading");
-    const toggle = p.querySelector(":scope > .folder-overview-panel-heading .folder-overview-panel-toggle");
+    const toggle = p.querySelector(":scope > .folder-overview-panel-heading > .folder-overview-panel-toggle");
+    const action = p.querySelector(":scope > .folder-overview-panel-heading > .folder-overview-panel-action");
     const body = p.querySelector(":scope > .folder-overview-panel-body");
     const hRect = heading?.getBoundingClientRect();
     const bRect = body?.getBoundingClientRect();
     return {
+      panelId: p.dataset.panelId ?? null,
+      section: p.dataset.section ?? null,
       label: toggle?.textContent?.trim() ?? "",
       expanded: toggle?.getAttribute("aria-expanded") ?? null,
+      actionLabel: action?.textContent?.trim() ?? null,
+      actionHref: action?.getAttribute("href") ?? null,
+      actionInsideToggle: Boolean(toggle && action && toggle.contains(action)),
       textX: textX(toggle),
       headingRight: hRect ? hRect.right : null,
       bodyHeight: bRect ? bRect.height : null,
@@ -97,6 +108,8 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   });
   const readmeProse = view.querySelector(".folder-overview-panel-document .kpress-prose");
   const readmeCard = view.querySelector(".folder-overview-panel-document .kpress-long-text");
+  const pulsePanel = view.querySelector('.folder-overview-panel[data-section="pulse-overview"]');
+  const recentPanel = view.querySelector('.folder-overview-panel[data-section="recent-activity"]');
   const pulseRail = view.querySelector(".repo-pulse-body .repo-pulse-rail");
   const pulseMain = view.querySelector(".repo-pulse-body .repo-pulse-main");
   const legendRail = view.querySelector(".file-overview-body .file-type-summary-share");
@@ -105,6 +118,7 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const tabBarRect = tabBar?.getBoundingClientRect() ?? null;
   const readmeRect = readmeProse?.getBoundingClientRect() ?? null;
   const cardRect = readmeCard?.getBoundingClientRect() ?? null;
+  const recentPanelRect = recentPanel?.getBoundingClientRect() ?? null;
   const pulseRailRect = pulseRail && !pulseRail.hidden ? pulseRail.getBoundingClientRect() : null;
   const pulseMainRect = pulseMain?.getBoundingClientRect() ?? null;
   const legendRailRect = legendRail?.getBoundingClientRect() ?? null;
@@ -137,6 +151,10 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
         }
       : null,
     pulseMainBottom: pulseMainRect ? pulseMainRect.bottom : null,
+    recentPanelTop: recentPanelRect ? recentPanelRect.top : null,
+    pulseHasActivityRows: Boolean(pulsePanel?.querySelector(".repo-pulse-activity-row")),
+    pulseBranchRows: pulsePanel?.querySelectorAll(".repo-pulse-branch-row").length ?? 0,
+    pulseReleaseRows: pulsePanel?.querySelectorAll(".repo-pulse-release-row").length ?? 0,
     legendRail: legendRailRect
       ? {
           left: legendRailRect.left,
@@ -391,15 +409,39 @@ try {
   assert.equal(afterLight.starsTip, "12,400 stars");
   assert.equal(afterLight.ciState, "success");
 
-  // Panel ordering (RP-1 = B), default expansion, and alignment checks.
+  // Panel ordering (amended RP-1), sibling sections, heading actions, default expansion, and alignment.
   assert.deepEqual(
     afterLight.panels.map((p) => p.label),
-    ["Repository Pulse", "File Overview", "README"],
+    ["Pulse Overview", "Recent Activity", "File Overview", "README"],
   );
+  assert.deepEqual(
+    afterLight.panels.map((p) => p.section),
+    ["pulse-overview", "recent-activity", null, null],
+  );
+  assert.equal(afterLight.panels[0].actionLabel, "Full pulse");
+  assert.equal(afterLight.panels[0].actionHref, "/view/#pulse");
+  assert.equal(afterLight.panels[0].actionInsideToggle, false);
+  assert.equal(afterLight.panels[1].actionLabel, "All activity");
+  assert.equal(afterLight.panels[1].actionHref, "/view/#activity");
+  assert.equal(afterLight.panels[1].actionInsideToggle, false);
   assert.equal(afterLight.panels[0].expanded, "true");
   assert.equal(afterLight.panels[1].expanded, "true");
+  assert.equal(afterLight.panels[2].expanded, "true");
   assert.ok(afterLight.panels[0].bodyHeight > 80);
   assert.ok(afterLight.panels[1].bodyHeight > 80);
+  assert.ok(afterLight.panels[2].bodyHeight > 80);
+  assert.equal(
+    afterLight.pulseHasActivityRows,
+    false,
+    "Pulse Overview must not render recent activity rows",
+  );
+  assert.ok(afterLight.pulseBranchRows >= 1, "expected branch summary cue in Pulse Overview");
+  assert.equal(
+    afterLight.pulseReleaseRows,
+    1,
+    "expected latest release summary cue in Pulse Overview",
+  );
+  assert.ok(afterLight.recentRows >= 1, "expected recent activity rows in Recent Activity panel");
   for (const panel of afterLight.panels) {
     assert.ok(
       Math.abs(panel.textX - afterLight.tabX) <= TOLERANCE_PX,
@@ -411,8 +453,12 @@ try {
     );
   }
 
-  // Wide-band 15 rem right rail aligns with File Overview's legend rail and clears KPress TOC.
+  // Wide-band 15 rem right rail aligns with File Overview's legend rail and clears Recent Activity & KPress TOC.
   assert.ok(afterLight.pulseRail && afterLight.legendRail && afterLight.tocRail);
+  assert.ok(
+    afterLight.pulseRail.bottom <= afterLight.recentPanelTop + TOLERANCE_PX,
+    `pulse rail bottom ${afterLight.pulseRail.bottom} overlapped Recent Activity top ${afterLight.recentPanelTop}`,
+  );
   const expectedRailPx = 15 * afterLight.colors.remPx;
   assert.ok(
     Math.abs(afterLight.pulseRail.width - expectedRailPx) <= 1.0,
@@ -493,8 +539,9 @@ try {
   assert.equal(hiddenInvariant.digestHiddenDisplay, "none");
   assert.equal(hiddenInvariant.digestHiddenHeight, 0);
 
-  // ── 2. Independent collapsibility of Repository Pulse and File Overview ──
+  // ── 2. Independent collapsibility & persisted collapsed state across reloads ──
   await within("collapse_toggle", budgets.interact, async () => {
+    // Collapse Pulse Overview only: Recent Activity and File Overview stay expanded.
     await d.evaluate(`(() => {
       const toggles = [...document.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")];
       toggles[0].click();
@@ -505,12 +552,39 @@ try {
           const panels = [...document.querySelectorAll(".folder-overview-panel:not([hidden])")];
           const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
           const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
-          return panels[0].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "false" && b0 < 1 && b1 > 50;
+          const b2 = panels[2].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          return (
+            panels[0].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "false" &&
+            panels[1].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "true" &&
+            b0 < 1 && b1 > 50 && b2 > 50
+          );
         })()`,
         budgets.interact * 1000,
       ),
-      "Repository Pulse did not collapse independently",
+      "Pulse Overview did not collapse independently of Recent Activity and File Overview",
     );
+
+    // Reload page: Pulse Overview stays collapsed while Recent Activity stays expanded!
+    await navigate(`${githubBase}/view/`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const shown = ${COMMITTED_OVERVIEW};
+          if (!shown) return false;
+          const panels = [...shown.view.querySelectorAll(".folder-overview-panel:not([hidden])")];
+          if (panels.length < 4) return false;
+          const t0 = panels[0].querySelector(".folder-overview-panel-toggle")?.getAttribute("aria-expanded");
+          const t1 = panels[1].querySelector(".folder-overview-panel-toggle")?.getAttribute("aria-expanded");
+          const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          return t0 === "false" && t1 === "true" && b0 < 1 && b1 > 50;
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "Pulse Overview collapsed state did not persist independently across reload",
+    );
+
+    // Re-expand Pulse Overview and collapse Recent Activity independently.
     await d.evaluate(`(() => {
       const toggles = [...document.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")];
       toggles[0].click();
@@ -522,12 +596,39 @@ try {
           const panels = [...document.querySelectorAll(".folder-overview-panel:not([hidden])")];
           const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
           const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
-          return panels[0].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "true" && b0 > 50 && b1 < 1;
+          return (
+            panels[0].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "true" &&
+            panels[1].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "false" &&
+            b0 > 50 && b1 < 1
+          );
         })()`,
         budgets.interact * 1000,
       ),
-      "File Overview did not collapse independently",
+      "Recent Activity did not collapse independently",
     );
+
+    // Reload page: Recent Activity stays collapsed while Pulse Overview stays expanded!
+    await navigate(`${githubBase}/view/`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const shown = ${COMMITTED_OVERVIEW};
+          if (!shown) return false;
+          const panels = [...shown.view.querySelectorAll(".folder-overview-panel:not([hidden])")];
+          if (panels.length < 4) return false;
+          const t0 = panels[0].querySelector(".folder-overview-panel-toggle")?.getAttribute("aria-expanded");
+          const t1 = panels[1].querySelector(".folder-overview-panel-toggle")?.getAttribute("aria-expanded");
+          const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
+          const hasDesc = Boolean(shown.view.querySelector(".repo-pulse-description"));
+          return t0 === "true" && t1 === "false" && b0 > 50 && b1 < 1 && hasDesc;
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "Recent Activity collapsed state did not persist independently across reload",
+    );
+
+    // Re-expand Recent Activity to restore clean default expanded state.
     await d.evaluate(`(() => {
       const toggles = [...document.querySelectorAll(".folder-overview-panel:not([hidden]) .folder-overview-panel-toggle")];
       toggles[1].click();
@@ -536,12 +637,17 @@ try {
       await d.waitFor(
         `(() => {
           const panels = [...document.querySelectorAll(".folder-overview-panel:not([hidden])")];
-          return panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height > 50;
+          return (
+            panels[1].querySelector(".folder-overview-panel-toggle").getAttribute("aria-expanded") === "true" &&
+            panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height > 50 &&
+            Boolean(document.querySelector(".file-overview-body .file-type-summary-legend-item"))
+          );
         })()`,
         budgets.interact * 1000,
       ),
-      "File Overview did not re-expand",
+      "Recent Activity did not re-expand cleanly",
     );
+    report.persistedCollapse = { ok: true };
   });
 
   // ── 3. Standing persists across root tabs (Overview -> Treemap -> Overview) and refreshes on Treemap ──
@@ -736,7 +842,12 @@ try {
     false,
     "local-only Git repo should show no GitHub error notice",
   );
-  assert.deepEqual(localCheck.panels, ["Repository Pulse", "File Overview", "README"]);
+  assert.deepEqual(localCheck.panels, [
+    "Pulse Overview",
+    "Recent Activity",
+    "File Overview",
+    "README",
+  ]);
   assert.equal(
     localGithubReqs.length,
     0,
@@ -772,7 +883,9 @@ try {
   const plainPulseReqs = recordedUrls.filter(
     (u) =>
       u.startsWith(plainFolderBase) &&
-      (u.includes("/api/git/pulse") || u.includes("/api/plugin/github/repo-metadata")),
+      (u.includes("/api/git/pulse") ||
+        u.includes("/api/updates") ||
+        u.includes("/api/plugin/github/repo-metadata")),
   );
   assert.equal(plainCheck.hasStanding, false, "plain folder should not emit standing row");
   assert.deepEqual(plainCheck.panels, ["File Overview", "README"]);

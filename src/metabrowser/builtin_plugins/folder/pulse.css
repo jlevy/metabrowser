@@ -1,11 +1,12 @@
-/* Repository Pulse Overview panel (RP-1 = B) and shared Pulse/Activity/Contributors widgets.
-   Loaded via `manifest.toml` `extra_styles` so Overview, Pulse, Activity, and Contributors share
-   one KPI tally strip (`.pulse-kpi-strip`), one responsive timeline axis (`.pulse-timeline`),
-   and one digest row grammar (`.pulse-digest-*`) with zero extra requests and zero startup
-   script bytes. Pulse-tab-only rules live in `pulse-tab.css` (loaded on demand by
-   `pulse-view.js`). Overview shares the reading column (`--folder-overview-card-width` /
-   `--folder-overview-text-inset`) and docks its About rail into the same 15 rem wide-band track
-   as File Overview's legend and KPress's README table of contents (`overview.css`). */
+/* Pulse Overview & Recent Activity Overview panels (amended RP-1) and shared
+   Pulse/Activity/Contributors widgets. Loaded via `manifest.toml` `extra_styles` so Overview,
+   Pulse, Activity, and Contributors share one KPI tally strip (`.pulse-kpi-strip`), one
+   responsive timeline axis (`.pulse-timeline`), and one digest row grammar (`.pulse-digest-*`)
+   with zero extra requests and zero startup script bytes. Pulse-tab-only rules live in
+   `pulse-tab.css` (loaded on demand by `pulse-view.js`). Overview shares the reading column
+   (`--folder-overview-card-width` / `--folder-overview-text-inset`) and docks Pulse Overview's
+   About rail into the same 15 rem wide-band track as File Overview's legend and KPress's README
+   table of contents (`overview.css`). */
 
 .repo-pulse-body {
   display: flex;
@@ -616,8 +617,8 @@ a.pulse-commit-bracket--stack:hover {
   }
 }
 
-/* ── Shared digest rows (`pulse-digest-rows.js`) & Overview two-column split ──
-   Two-column `Top Contributors | Recent Activity` spreads 50/50 at wide/regular reading
+/* ── Shared digest rows (`pulse-digest-rows.js`) & Pulse Overview two-column split ──
+   Two-column `Top Contributors | Branches & Releases` spreads 50/50 at wide/regular reading
    widths (`>= 48rem`) and stacks cleanly into one vertical column below `48rem` so row
    titles, ref chips, normalized actors, and right-aligned ages keep full legibility. */
 .repo-pulse-digest {
@@ -998,7 +999,96 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 /* Explicit `[hidden]` override beats author `display: flex|grid` on `.repo-pulse-rail`,
-   `.repo-pulse-digest`, and every other conditional slot inside `.repo-pulse-body`. */
-.repo-pulse-body [hidden] {
+   `.repo-pulse-digest`, and every other conditional slot inside `.repo-pulse-body` and
+   `.repo-recent-activity-body`. */
+.repo-pulse-body [hidden],
+.repo-recent-activity-body [hidden] {
   display: none;
+}
+
+/* Concise Branches & Releases right column inside `Pulse Overview`. */
+.repo-pulse-refs-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.repo-pulse-subcol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.repo-pulse-cue-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.repo-pulse-cue-row:hover {
+  background: var(--hover-bg);
+}
+
+.repo-pulse-cue-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-cue-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-pulse-cue-meta {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Positioning only — age color, weight, and numerals belong solely to `.age-*`. */
+.repo-pulse-cue-age {
+  flex: none;
+  margin-inline-start: auto;
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* ── Sibling `Recent Activity` Overview panel (`repo.recent-activity`) ──
+   Abbreviated projection of `Activity` (`Y`): shares `--folder-overview-card-width` and
+   `--folder-overview-text-inset` with `Pulse Overview`, `File Overview`, and `README`,
+   reserving line-unit height for `OVERVIEW_RECENT_ITEMS` (5 rows + 4px gaps) so async
+   `/api/updates` and `repo-metadata` arrivals produce 0 px README CLS. */
+.repo-recent-activity-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  min-width: 0;
+}
+
+.repo-recent-activity-list {
+  min-height: calc(var(--ui-row-height) * 5 + 16px);
+}
+
+.repo-recent-activity-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5 + 16px);
+  margin: 0;
+}
+
+@container kpress-doc (width < 36rem) {
+  .repo-recent-activity-body .pulse-digest-activity-actor {
+    max-width: 8rem;
+  }
 }

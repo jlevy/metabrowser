@@ -1873,17 +1873,27 @@ type FolderOverviewMountHandle<T> = Readonly<{
   dispose(): void;
   update?(context: MetabrowserRenderContext, data: T): void | Promise<void>;
 }>;
+type FolderOverviewPanelHeadingAction = Readonly<{
+  className?: string;
+  fragment?: string;
+  href: string;
+  label: string;
+  viewId?: string;
+}>;
 type FolderOverviewPanelSpec<T> = Readonly<{
   collapsible?: boolean;
   classifyError?(error: unknown): FolderOverviewPanelError;
-  label: string;
   defaultExpanded?: boolean;
+  headingAction?: FolderOverviewPanelHeadingAction;
+  label: string;
   mount(
     container: HTMLElement,
     context: MetabrowserRenderContext,
     data: T,
     options: { signal?: AbortSignal },
   ): undefined | FolderOverviewMountHandle<T> | Promise<undefined | FolderOverviewMountHandle<T>>;
+  order?: number;
+  persistCollapsed?: boolean;
   placement: FolderOverviewPanelPlacement;
   presentation: FolderOverviewPanelPresentation;
   printable?: boolean;
@@ -1892,6 +1902,7 @@ type FolderOverviewPanelSpec<T> = Readonly<{
     context: MetabrowserRenderContext,
     options: { signal: AbortSignal },
   ): FolderOverviewResolution<T> | Promise<FolderOverviewResolution<T>>;
+  sectionName?: string;
 }>;
 type FolderOverviewPanelDescriptor<T> = Readonly<FolderOverviewPanelSpec<T> & { id: string }>;
 type FolderOverviewRegistry = Readonly<{
