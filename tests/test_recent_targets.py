@@ -826,6 +826,67 @@ def test_a_setting_that_names_no_directory_is_one_sentence_not_a_traceback(
     assert f"{RECORD_ENV}=0" in caplog.messages[0]
 
 
+def test_record_quietly_reports_newer_format_with_upgrade_guidance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A newer recent-targets format warns to upgrade Metabrowser, not to turn recording off,
+    and returns the notice so serve mode can echo it to stderr."""
+
+    config = tmp_path / "config"
+    config.mkdir(mode=0o700)
+    store = config / STORE_FILE
+    store.write_text("format: mf99\ntargets: []\n", encoding="utf-8")
+    store.chmod(0o600)
+    before = store.read_bytes()
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(config))
+    monkeypatch.delenv(RECORD_ENV, raising=False)
+
+    with caplog.at_level(logging.WARNING, logger="metabrowser.recent_targets"):
+        notice = record_quietly("folder", "/work/a")
+
+    assert notice is not None
+    assert "Upgrade Metabrowser" in notice
+    assert RECORD_ENV not in notice
+    assert len(caplog.records) == 1
+    assert caplog.messages[0] == notice
+    assert store.read_bytes() == before
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX pipes")
+def test_serve_prints_stderr_warning_for_newer_recent_targets_format(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starting a server against a newer recent-targets file emits a stderr warning."""
+
+    from unittest.mock import patch
+
+    from tests.held_port import listener_on
+
+    served = tmp_path / "served"
+    served.mkdir()
+    (served / "README.md").write_text("# Hi\n", encoding="utf-8")
+    config = tmp_path / "config"
+    config.mkdir(mode=0o700)
+    store = config / STORE_FILE
+    store.write_text("format: mf99\ntargets: []\n", encoding="utf-8")
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(config))
+    monkeypatch.setenv(RECORD_ENV, "1")
+    with (
+        patch("metabrowser.cli.serve._QuietForceExitServer"),
+        patch(
+            "metabrowser.cli.serve.listen_on_available_local_port",
+            return_value=listener_on(18765),
+        ),
+    ):
+        result = CliRunner().invoke(
+            _cli, ["serve", str(served), "--no-open", "--host", "127.0.0.1", "--port", "18765"]
+        )
+    assert result.exit_code == 0, result.output
+    assert "Upgrade Metabrowser" in result.stderr
+    assert RECORD_ENV not in result.stderr
+    assert store.read_text(encoding="utf-8") == "format: mf99\ntargets: []\n"
+
+
 def test_a_folder_that_is_gone_is_forgotten_through_a_link_above_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

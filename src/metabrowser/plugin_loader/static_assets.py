@@ -24,10 +24,14 @@ import importlib
 import json
 import logging
 import mimetypes
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from inspect import isawaitable, iscoroutinefunction
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from metabrowser.cache.layout import FutureLayoutFormatError
 
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
@@ -318,6 +322,31 @@ def _make_data_hook_handler(
                 if isawaitable(result):
                     result = await result
         except Exception as exc:
+            layout_mod = sys.modules.get("metabrowser.cache.layout")
+            if layout_mod is not None and isinstance(exc, layout_mod.FutureLayoutFormatError):
+                future = cast("FutureLayoutFormatError", exc)
+                kind = "configuration" if future.storage == "configuration" else "cache"
+                LOG.warning(
+                    "metabrowser data-hook %s/%s refused future %s format (%s > %s)",
+                    plugin.name,
+                    route,
+                    kind,
+                    future.found,
+                    future.supported,
+                )
+                return JSONResponse(
+                    {
+                        "error": (
+                            f"Metabrowser's {kind} was written by a newer release. "
+                            "Upgrade Metabrowser to read it."
+                        ),
+                        "detail": str(future),
+                        "code": "future_format",
+                        "found": future.found,
+                        "supported": future.supported,
+                    },
+                    status_code=409,
+                )
             LOG.exception(
                 "metabrowser data-hook %s/%s raised %s",
                 plugin.name,

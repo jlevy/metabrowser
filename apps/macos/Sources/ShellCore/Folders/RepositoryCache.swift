@@ -14,6 +14,8 @@ public nonisolated enum RepositoryCache {
     public enum Answer: Equatable, Sendable {
         case cached
         case notCached
+        /// The cache directory uses a format newer than this `metab` release reads.
+        case futureFormat(found: String?, supported: String?, message: String)
         /// The route could not be read, so the app asks, as for a repository not cached.
         case unknown(String)
     }
@@ -53,6 +55,8 @@ public nonisolated enum RepositoryCache {
         case next(String)
         /// Not on any page.
         case end
+        /// The cache directory uses a format newer than this `metab` release reads.
+        case futureFormat(found: String?, supported: String?, message: String)
         case unreadable(String)
     }
 
@@ -60,6 +64,16 @@ public nonisolated enum RepositoryCache {
         if let launchError = result.launchError { return .unreadable("could not run: \(launchError)") }
         if result.timedOut { return .unreadable("did not answer within \(RuntimeDiscovery.versionTimeout)") }
         guard result.succeeded else {
+            if case .success(let foundData) = JSONAnswer.object(in: result.output),
+               let object = try? JSONSerialization.jsonObject(with: foundData) as? [String: Any],
+               object["code"] as? String == "future_format"
+            {
+                let found = object["found"] as? String
+                let supported = object["supported"] as? String
+                let message = (object["error"] as? String)
+                    ?? "This Metabrowser cache directory uses a format newer than this metab release reads."
+                return .futureFormat(found: found, supported: supported, message: message)
+            }
             let status = result.status.map { "\(ExitStatus(waitStatus: $0))" } ?? "no exit status"
             return .unreadable("\(status): \(result.output.last ?? "no output")")
         }
@@ -97,6 +111,8 @@ public nonisolated enum RepositoryCache {
                 guard slug != after else { return .unknown("the route repeated a page") }
                 after = slug
             case .unreadable(let reason): return .unknown(reason)
+            case .futureFormat(let found, let supported, let message):
+                return .futureFormat(found: found, supported: supported, message: message)
             }
         }
         return .unknown("the cache lists more than \(maximumPages * pageLimit) sources")

@@ -625,6 +625,18 @@ exit: 0
 --- stderr ---
 --- contract ---
 cache-sources/next-page
+# metab api '/api/cache/sources?limit=100' --root <ROOT>/support --json
+exit: 1
+--- stdout ---
+{
+  "code": "future_format",
+  "found": "f05",
+  "supported": "f04",
+  "error": "<text>"
+}
+--- stderr ---
+--- contract ---
+cache-sources-future-format
 # METABROWSER_STATE_DIR=<ROOT>/events-state metab logs list --limit 1 --json
 exit: 0
 --- stdout ---

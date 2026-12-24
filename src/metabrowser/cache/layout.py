@@ -132,6 +132,7 @@ class FutureLayoutFormatError(Exception):
         )
         self.found: str = found
         self.supported: str = supported
+        self.storage: Literal["cache", "configuration"] = storage
 
 
 class LayoutError(Exception):

@@ -972,7 +972,41 @@ def test_the_route_says_a_missing_log_is_absent(tmp_path: Path) -> None:
         None,
         [],
     )
+    assert answer["skipped_other_version"] == 0
+    assert answer["foreign_versions"] == {}
     assert answer["writing"] is None
+
+
+def test_parse_lines_with_stats_and_read_log_report_foreign_versions(
+    tmp_path: Path,
+) -> None:
+    data = b"\n".join(
+        [
+            b'{"v": 1, "ts": "2026-11-19T21:00:00Z", "event": "end", "kind": "request", "name": "ok"}',
+            b'{"v": 2, "ts": "2026-11-19T21:00:01Z", "event": "end", "kind": "request", "name": "v2"}',
+            b'{"v": 2, "ts": "2026-11-19T21:00:02Z", "event": "end", "kind": "request", "name": "v2b"}',
+            b'{"v": true, "event": "mark"}',
+            b'{"truncated": ',
+        ]
+    )
+    parsed = event_log.parse_lines_with_stats(data)
+    assert len(parsed.records) == 1
+    assert parsed.skipped_other_version == 3
+    assert parsed.foreign_versions == {"2": 2, "True": 1}
+
+    state = tmp_path / "state"
+    home.ensure_storage_root(state)
+    home.ensure_private_directory(state, event_log.EVENTS_DIRECTORY)
+    directory = state / event_log.EVENTS_DIRECTORY
+    segment = directory / "events-20261119T210000Z-p100-000.jsonl"
+    segment.write_bytes(data + b"\n")
+    segment.chmod(0o600)
+
+    status, answer = read_log(parse_query({}), state=state, directory=directory)
+    assert status == 200
+    assert answer["scanned"] == 1
+    assert answer["skipped_other_version"] == 3
+    assert answer["foreign_versions"] == {"2": 2, "True": 1}
 
 
 if sys.platform == "win32":  # pragma: no cover

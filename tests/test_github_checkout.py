@@ -1276,10 +1276,18 @@ def test_existing_checkout_source_refuses_unknown_cache_before_writing(
     before = snapshot(isolated.home)
     config_before = snapshot(config.parent)
     assert before and config_before
+    expected_state = "newer_cache" if damage in ("future", "config_future") else "cache_unwritable"
     with pytest.raises(PullDataError) as refused:
         asyncio.run(checkout_module.claim_source(repository))
-    assert refused.value.state == "cache_unwritable"
-    assert str(refused.value) == "the repository could not be recorded in the cache"
+    assert refused.value.state == expected_state
+    if expected_state == "newer_cache":
+        if damage == "config_future":
+            assert "METABROWSER_CONFIG_DIR" in str(refused.value)
+            assert "--cache-clear" not in str(refused.value)
+        else:
+            assert "Upgrade metab" in str(refused.value)
+    else:
+        assert str(refused.value) == "the repository could not be recorded in the cache"
 
     from metabrowser.builtin_plugins.github import pull_list_refresh, pull_list_route
 
@@ -1289,11 +1297,11 @@ def test_existing_checkout_source_refuses_unknown_cache_before_writing(
     monkeypatch.setattr(pull_list_refresh, "active_account", no_account)
     with pytest.raises(PullDataError) as list_refused:
         asyncio.run(pull_list_refresh.refresh_pull_list(repository, "all"))
-    assert list_refused.value.state == "cache_unwritable"
+    assert list_refused.value.state == expected_state
     view = pull_list_route.ListView(repository, None, False)
     envelope = pull_list_route.pull_list_envelope(view, pull_list_route.ListWindow("all"))
     assert envelope["last_refresh"] is not None
-    assert envelope["last_refresh"]["outcome"] == "cache_unwritable"
+    assert envelope["last_refresh"]["outcome"] == expected_state
     assert not pull_list_route.refresh_wanted(view, pull_list_route.RefreshRequest("all"))
     assert snapshot(isolated.home) == before
     assert snapshot(config.parent) == config_before
@@ -1323,7 +1331,7 @@ def test_existing_checkout_source_refuses_unknown_cache_before_writing(
     view = pull_files_route.FilesView(7, repository, None, False, None)
     envelope = pull_files_route.pull_files_envelope(view, pull_files_route.FilesWindow(7))
     assert envelope["last_refresh"] is not None
-    assert envelope["last_refresh"]["outcome"] == "cache_unwritable"
+    assert envelope["last_refresh"]["outcome"] == expected_state
     assert envelope["last_refresh"]["message"] == str(refused.value)
     assert envelope["last_refresh"]["reset_at"] == reset_at
     assert (
@@ -1344,3 +1352,91 @@ def test_existing_checkout_source_refuses_unknown_cache_before_writing(
         view, pull_files_route.FilesRefreshRequest(7, False)
     )
     assert due is True
+
+
+def test_future_layout_format_propagates_from_checkout_helpers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """``FutureLayoutFormatError`` is never swallowed into ``None`` or ``cache_unwritable``."""
+
+    from metabrowser import server
+    from metabrowser.builtin_plugins.github import checkout as checkout_module
+    from metabrowser.builtin_plugins.github.gh_lists import PullDataError
+    from metabrowser.cache.layout import FutureLayoutFormatError
+    from metabrowser.cache.urls import GitSource
+    from tests.cache_home_fixture import build_future_home
+
+    home = tmp_path / "future-home"
+    build_future_home(home)
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    source = GitSource("https", "url", CANONICAL)
+
+    with pytest.raises(FutureLayoutFormatError):
+        checkout_module._cached_store(source, home)  # pyright: ignore[reportPrivateUsage]
+
+    server._set_root_dir(checkout)  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(FutureLayoutFormatError):
+        checkout_module.resolve_served_checkout(server.app)
+
+    repository = checkout_module.CheckoutRepository(
+        home, "demo-slug", "octo", "demo", source, checkout
+    )
+    with pytest.raises(PullDataError) as caught:
+        checkout_module._claim_source(repository)  # pyright: ignore[reportPrivateUsage]
+    assert caught.value.state == "newer_cache"
+    assert "Upgrade metab" in str(caught.value)
+
+
+def test_future_layout_format_routes_and_ref_pulls_degrade_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pull_origin: Origin,
+) -> None:
+    """HTTP routes return 409 ``future_format`` and optional ref badges return ``None``."""
+
+    import logging
+
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.builtin_plugins.github.ref_pulls import served_ref_pulls
+    from tests.cache_home_fixture import build_future_home
+
+    home = tmp_path / "future-home"
+    build_future_home(home)
+    before = {
+        str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()
+    }
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    server._set_root_dir(checkout)  # pyright: ignore[reportPrivateUsage]
+
+    captured: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            captured.append(record.getMessage())
+
+    ref_logger = logging.getLogger("metabrowser.builtin_plugins.github.ref_pulls")
+    handler = _Capture(level=logging.WARNING)
+    ref_logger.addHandler(handler)
+    try:
+        result = asyncio.run(served_ref_pulls(server.app))
+    finally:
+        ref_logger.removeHandler(handler)
+    assert result is None
+    assert any("newer format" in message for message in captured)
+
+    with TestClient(server.app) as client:
+        response = client.get("/api/plugin/github/pulls")
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "future_format"
+    assert "found" in body
+    assert "supported" in body
+    assert "Upgrade Metabrowser" in body["error"]
+    after = {
+        str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()
+    }
+    assert after == before

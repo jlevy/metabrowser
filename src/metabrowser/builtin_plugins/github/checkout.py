@@ -49,6 +49,7 @@ from metabrowser import event_log
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
     PullDataState,
+    newer_cache,
     refresh_outcome_for_error,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
@@ -204,7 +205,7 @@ def resolve_served_checkout(app: Any) -> CheckoutRepository | None:
     key = _served_key(app)
     if key is None:
         return None
-    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError
+    from metabrowser.cache.layout import LayoutError
     from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
     remembered, resolved = _remembered_checkout(key)
@@ -213,7 +214,6 @@ def resolve_served_checkout(app: Any) -> CheckoutRepository | None:
     try:
         resolved = _resolve(Path(key[0]), Path(key[1]))
     except (
-        FutureLayoutFormatError,
         LayoutError,
         PrivateStorageError,
         StorageDirectoryError,
@@ -256,7 +256,7 @@ def _cached_store(source: GitSource, home: Path) -> PublishedSource | None:
     from metabrowser.cache.acquire import AcquisitionError, cached_source
     from metabrowser.cache.atomic import RecordError
     from metabrowser.cache.identity import SlugCollisionError, StoreKeyCollisionError
-    from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError
+    from metabrowser.cache.layout import LayoutError
     from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
     try:
@@ -267,7 +267,6 @@ def _cached_store(source: GitSource, home: Path) -> PublishedSource | None:
         SlugCollisionError,
         StoreKeyCollisionError,
         LayoutError,
-        FutureLayoutFormatError,
         PrivateStorageError,
         StorageDirectoryError,
         OSError,
@@ -327,7 +326,8 @@ async def claim_source(repository: ListedRepository) -> ListedRepository:
 
     The filesystem operation runs in a worker. A disambiguated slug is adopted by every
     checkout of this source without replacing held records or an active acquisition.
-    A read never calls this operation. Cache refusals become safe ``cache_unwritable``.
+    A read never calls this operation. Cache refusals become safe ``cache_unwritable``,
+    except future-format refusals which become ``newer_cache``.
     """
     if not isinstance(repository, CheckoutRepository):
         return repository
@@ -372,12 +372,24 @@ def _claim_source(repository: CheckoutRepository) -> CheckoutRepository:
 
     try:
         home, slug = publish_unattached_source(repository.git_source, repository.home)
+    except FutureLayoutFormatError as exc:
+        if exc.storage == "configuration":
+            raise PullDataError(
+                "newer_cache",
+                f"configuration uses format {exc.found}, supported up to {exc.supported}; "
+                "Upgrade Metabrowser or set METABROWSER_CONFIG_DIR to a separate directory",
+            ) from exc
+        raise newer_cache(
+            "cache layout",
+            f"format {exc.found}, supported up to {exc.supported}",
+            source=repository.source,
+            checkout=repository.checkout,
+        ) from exc
     except (
         OSError,
         PrivateStorageError,
         StorageDirectoryError,
         LayoutError,
-        FutureLayoutFormatError,
         RecordError,
         LockBusyError,
         SlugCollisionError,

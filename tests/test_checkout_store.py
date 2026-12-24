@@ -1166,3 +1166,40 @@ def test_a_checkout_that_could_not_lend_is_tried_again_on_the_idle_timer(
     finally:
         release.set()
     assert attempts == ["acquire", "acquire"]
+
+
+def test_future_layout_format_is_reported_as_newer_cache_without_retry(
+    folder: _Folder,
+) -> None:
+    """A cache written by a newer release fails with ``newer_cache``, is not swallowed by
+    ``_cached``, and is not retried unasked by the server's idle timer."""
+
+    from metabrowser.cache.layout import FutureLayoutFormatError
+    from tests.cache_home_fixture import build_future_home
+
+    build_future_home(folder.home)
+    origin = checkout_store._read_origin(folder.checkout)  # pyright: ignore[reportPrivateUsage]
+    assert origin is not None and origin.source is not None and origin.home is not None
+
+    with pytest.raises(FutureLayoutFormatError):
+        checkout_store._cached(origin.source, origin.home)  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(CheckoutStoreError) as caught:
+        asyncio.run(
+            checkout_store.acquire_checkout_store(
+                origin.source, home=origin.home, checkout=folder.checkout
+            )
+        )
+    assert caught.value.code == "newer_cache"
+    assert str(caught.value) == "format f05 is newer than supported f04"
+
+    server._set_root_dir(folder.checkout)  # pyright: ignore[reportPrivateUsage]
+    serve_checkout_store()
+    with TestClient(server.app) as client:
+        deadline = time.monotonic() + 30
+        while (state := _refs(client, "remote")["origin"])["state"] != "absent":
+            assert time.monotonic() < deadline, state
+            time.sleep(0.05)
+        assert state["reason"] == "newer_cache"
+        assert "Upgrade Metabrowser" in state["detail"]
+        assert state["refreshing"] is False

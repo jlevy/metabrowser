@@ -629,3 +629,28 @@ def test_the_failures_lead_with_the_servers_cause_and_list_the_pages_reports_apa
         assert any(
             e["name"] == example["name"] and e["ts"] == example["ts"] for e in found["events"]
         ), (example, found["events"])
+
+
+def test_summarize_failures_counts_foreign_version_lines(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    home.ensure_storage_root(state)
+    home.ensure_private_directory(state, event_log.EVENTS_DIRECTORY)
+    directory = state / event_log.EVENTS_DIRECTORY
+    segment = directory / "events-20261119T214500Z-p7070-000.jsonl"
+    segment.write_bytes(
+        b'{"v": 99, "ts": "2026-11-19T21:45:00Z", "event": "end", "kind": "job", "name": "future"}\n'
+    )
+    segment.chmod(0o600)
+    written = datetime(2026, 11, 19, 21, 45, 0, tzinfo=UTC).timestamp()
+    os.utime(segment, (written, written))
+
+    answer = summarize_failures(
+        state=state,
+        directory=directory,
+        since=datetime(2026, 11, 19, 21, 0, tzinfo=UTC),
+        until=None,
+        kinds=(),
+    )
+    assert answer["scanned"] == 0
+    assert answer["skipped_other_version"] == 1
+    assert answer["foreign_versions"] == {"99": 1}

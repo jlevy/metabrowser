@@ -97,6 +97,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 13,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -198,6 +202,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 2,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -317,6 +325,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 3,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -450,6 +462,10 @@ status: 200
   "file": "events-20261119T210201Z-p4242-000.jsonl",
   "scanned": 13,
   "matched": 4,
+  "skipped_other_version": 1,
+  "foreign_versions": {
+    "2": 1
+  },
   "events": [
     {
       "v": 1,
@@ -573,6 +589,8 @@ status: 200
   "file": "events-20261118T090000Z-p17-000.jsonl",
   "scanned": 3,
   "matched": 1,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "events": [
     {
       "v": 1,
@@ -644,6 +662,8 @@ status: 200
   "file": null,
   "scanned": 0,
   "matched": 0,
+  "skipped_other_version": 0,
+  "foreign_versions": {},
   "events": [],
   "open": []
 }

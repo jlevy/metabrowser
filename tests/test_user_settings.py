@@ -394,15 +394,50 @@ def test_runtime_and_full_reader_both_require_the_operator_config_envelope() -> 
 
 
 def test_future_config_format_is_refused_without_a_write() -> None:
+    from metabrowser.config_file import ConfigSettingError, configured_value
+
     update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(path.read_text().replace("format: f01", "format: f99"))
     previous = path.read_bytes()
     with pytest.raises(CLIError, match="unsupported configuration format"):
         inventory_max_files()
+    with pytest.raises(ConfigSettingError, match="upgrade Metabrowser"):
+        configured_value(
+            "inventory_max_files",
+            "fix it",
+            "default",
+            configuration_directory(),
+            portable=False,
+        )
     with pytest.raises(CLIError, match="Upgrade Metabrowser"):
         update_config_setting("inventory_max_files", None)
     assert path.read_bytes() == previous
+
+
+def test_non_portable_config_allows_matching_or_absent_format() -> None:
+    from metabrowser.config_file import configured_value
+
+    update_config_setting("inventory_max_files", "7")
+    path = configuration_directory() / CONFIG_RECORD
+    assert configured_value(
+        "inventory_max_files",
+        "fix it",
+        "default",
+        configuration_directory(),
+        portable=False,
+    ) == (path, 7)
+    without_format = "\n".join(
+        line for line in path.read_text().splitlines() if not line.startswith("  format:")
+    )
+    path.write_text(without_format + "\n")
+    assert configured_value(
+        "inventory_max_files",
+        "fix it",
+        "default",
+        configuration_directory(),
+        portable=False,
+    ) == (path, 7)
 
 
 def test_waiting_writer_rereads_config_under_its_lock(monkeypatch: pytest.MonkeyPatch) -> None:
