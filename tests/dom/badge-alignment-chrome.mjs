@@ -88,6 +88,20 @@ const HTML = `<!doctype html>
     <span class="github-pull-wide-labels" id="wide-labels"><span class="github-pull-label">bug</span></span>
     <span style="font-family: var(--font-mono); line-height: 2.2;"><span class="file-header-badge" id="mono-parent">Mono</span></span>
   </div>
+  <div class="row" id="tiers">
+    <span class="file-header-badge file-header-badge-compact badge-running" id="fh-compact">New</span>
+    <span class="git-ref git-ref-local" id="ref-compact"><span class="git-ref-label">main</span></span>
+    <span class="git-ref git-ref-local git-ref-standard" id="ref-standard"><span class="git-ref-label">main</span></span>
+    <span class="git-ref git-ref-local" id="ref-compact-desc"><span class="git-ref-label">fix/buggy_pipe</span></span>
+    <span class="git-ref git-ref-local git-ref-standard" id="ref-standard-desc"><span class="git-ref-label">fix/buggy_pipe</span></span>
+    <details class="github-pull-stack-disclosure"><summary class="btn github-pull-stack-trigger disclosure-toggle" id="stack-trigger"><span class="github-pull-stack-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></span><span class="github-pull-stack-position">12/12</span></summary></details>
+    <span class="chip-group counterpart-group" id="cp-group"><a class="chip counterpart-open"><span class="counterpart-label">View on GitHub</span></a></span>
+    <button type="button" class="btn table-live-pill" id="live-pill">Live</button>
+  </div>
+  <ul class="github-pull-checks" id="checks-grid">
+    <li><span class="file-header-badge github-pull-badge github-pull-tone" data-tone="success">Success</span><span class="github-pull-check-said" id="check-said-1"><span>lint</span></span></li>
+    <li><span class="file-header-badge github-pull-badge github-pull-tone" data-tone="danger">Checks failing</span><span class="github-pull-check-said" id="check-said-2"><span>chrome</span></span></li>
+  </ul>
 </body>
 </html>`;
 
@@ -195,6 +209,9 @@ const PROBE = `(() => {
       cardBadge: boxMetrics("card-head-badge", ".actor-name"),
       cardBadgeBaseDelta: baselineDelta("card-head-badge", ".actor-name", ".github-pull-badge"),
       guideHead: boxMetrics("guide-head", ".github-pull-badge"),
+      guideHeadBadgeMarginStart: getComputedStyle(
+        document.querySelector("#guide-head > .github-pull-badge"),
+      ).marginInlineStart,
       guideHeadBaseDelta: baselineDelta("guide-head", ".github-pull-badge", "span:last-child"),
       diffBar: boxMetrics("diff-bar", ".diff-file-path"),
       diffBarKindDelta: baselineDelta("diff-bar", ".diff-file-path", ".diff-file-kind"),
@@ -223,6 +240,76 @@ const PROBE = `(() => {
       const el = document.getElementById("vt-badge");
       return { scrollW: el.scrollWidth, clientW: el.clientWidth };
     })(),
+    tiers: {
+      fhCompactH: +document.getElementById("fh-compact").getBoundingClientRect().height.toFixed(2),
+      refCompact: boxMetrics("ref-compact", ".git-ref-label"),
+      refStandard: boxMetrics("ref-standard", ".git-ref-label"),
+      refCompactDesc: (() => {
+        const el = document.getElementById("ref-compact-desc");
+        const label = el.querySelector(".git-ref-label");
+        const elRect = el.getBoundingClientRect();
+        const labelRect = label.getBoundingClientRect();
+        const p = probe(label);
+        const cs = getComputedStyle(label);
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+        const descent = ctx.measureText(label.textContent).actualBoundingBoxDescent;
+        return {
+          ...boxMetrics("ref-compact-desc", ".git-ref-label"),
+          elOverflows: el.scrollHeight > el.clientHeight + 0.5,
+          labelExceedsChip: labelRect.height > elRect.height + 0.5,
+          descenderClearance: +(labelRect.bottom - p.base).toFixed(2),
+          chipBottomClearance: +(elRect.bottom - p.base).toFixed(2),
+          descent: +descent.toFixed(2),
+        };
+      })(),
+      refStandardDesc: (() => {
+        const el = document.getElementById("ref-standard-desc");
+        const label = el.querySelector(".git-ref-label");
+        const elRect = el.getBoundingClientRect();
+        const labelRect = label.getBoundingClientRect();
+        const p = probe(label);
+        const cs = getComputedStyle(label);
+        const ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+        const descent = ctx.measureText(label.textContent).actualBoundingBoxDescent;
+        return {
+          ...boxMetrics("ref-standard-desc", ".git-ref-label"),
+          elOverflows: el.scrollHeight > el.clientHeight + 0.5,
+          labelExceedsChip: labelRect.height > elRect.height + 0.5,
+          descenderClearance: +(labelRect.bottom - p.base).toFixed(2),
+          chipBottomClearance: +(elRect.bottom - p.base).toFixed(2),
+          descent: +descent.toFixed(2),
+        };
+      })(),
+      stackTrigger: (() => {
+        const el = document.getElementById("stack-trigger");
+        const br = el.getBoundingClientRect();
+        const svgEl = el.querySelector("svg");
+        const svg = svgEl.getBoundingClientRect();
+        const pos = probe(el.querySelector(".github-pull-stack-position"));
+        const innerMid = (br.top + parseFloat(getComputedStyle(el).borderTopWidth) + br.bottom - parseFloat(getComputedStyle(el).borderBottomWidth)) / 2;
+        return {
+          h: +br.height.toFixed(2),
+          svgW: +svg.width.toFixed(2),
+          svgH: +svg.height.toFixed(2),
+          svgTranslate: getComputedStyle(svgEl).translate,
+          svgMidErr: +((svg.top + svg.bottom) / 2 - innerMid).toFixed(2),
+          capMidErr: +(pos.base - pos.cap / 2 - innerMid).toFixed(2),
+        };
+      })(),
+      cpGroupH: +document.getElementById("cp-group").getBoundingClientRect().height.toFixed(2),
+      livePillH: +document.getElementById("live-pill").getBoundingClientRect().height.toFixed(2),
+      checkLeftDelta: +(
+        document.getElementById("check-said-2").getBoundingClientRect().left -
+        document.getElementById("check-said-1").getBoundingClientRect().left
+      ).toFixed(2),
+      checkBadgeWidthDelta: (() => {
+        const badges = [...document.querySelectorAll("#checks-grid > li > .github-pull-badge")];
+        const widths = badges.map((el) => el.getBoundingClientRect().width);
+        return +(Math.max(...widths) - Math.min(...widths)).toFixed(2);
+      })(),
+    },
     cleanFontLoaded: [...document.fonts].some(
       (f) => f.family.includes("Source Sans 3") && f.status === "loaded",
     ),
@@ -341,6 +428,73 @@ try {
         `${label} .tree-container-badge "VT" clips (${m.vtBadge.scrollW} > ${m.vtBadge.clientW})`,
       );
       const fhTitle = m.badges.find((b) => b.id === "fh-title");
+      assert.equal(fhTitle.outerH, 20, `${label} .file-header-badge standard height`);
+      assert.equal(m.tiers.fhCompactH, 16, `${label} .file-header-badge-compact height`);
+      assert.equal(
+        m.headers.guideHeadBadgeMarginStart,
+        "0px",
+        `${label} #guide-head leading badge should not have margin-inline-start`,
+      );
+      assert.equal(m.tiers.refCompact.outerH, 16, `${label} .git-ref compact height`);
+      assert.equal(m.tiers.refStandard.outerH, 18, `${label} .git-ref-standard height`);
+      assert.equal(m.tiers.refCompactDesc.outerH, 16, `${label} .git-ref compact descender height`);
+      assert.equal(
+        m.tiers.refStandardDesc.outerH,
+        18,
+        `${label} .git-ref-standard descender height`,
+      );
+      for (const [name, ref] of [
+        [".git-ref compact descender", m.tiers.refCompactDesc],
+        [".git-ref-standard descender", m.tiers.refStandardDesc],
+      ]) {
+        assert(!ref.elOverflows, `${label} ${name} chip overflows vertically`);
+        assert(!ref.labelExceedsChip, `${label} ${name} label exceeds chip height`);
+        assert(
+          ref.descenderClearance >= Math.min(ref.descent, ref.chipBottomClearance) - 0.25,
+          `${label} ${name} clips descender ink inside chip (clearance ${ref.descenderClearance}px < min(descent ${ref.descent}px, chip ${ref.chipBottomClearance}px))`,
+        );
+        if (appFont === "clean" || name === ".git-ref-standard descender") {
+          assert(
+            ref.descenderClearance >= ref.descent - 0.25,
+            `${label} ${name} clips descender ink (clearance ${ref.descenderClearance}px < descent ${ref.descent}px)`,
+          );
+        }
+        assert(Math.abs(ref.capMidErr) <= 0.35, `${label} ${name} capMidErr ${ref.capMidErr}px`);
+      }
+      assert(
+        Math.abs(m.tiers.refCompact.capMidErr) <= 0.35,
+        `${label} .git-ref compact capMidErr ${m.tiers.refCompact.capMidErr}px`,
+      );
+      assert(
+        Math.abs(m.tiers.refStandard.capMidErr) <= 0.35,
+        `${label} .git-ref-standard capMidErr ${m.tiers.refStandard.capMidErr}px`,
+      );
+      assert.equal(m.tiers.stackTrigger.h, 20, `${label} .github-pull-stack-trigger height`);
+      assert.equal(m.tiers.stackTrigger.svgW, 12, `${label} stack trigger icon width`);
+      assert.equal(m.tiers.stackTrigger.svgH, 12, `${label} stack trigger icon height`);
+      assert.equal(
+        m.tiers.stackTrigger.svgTranslate,
+        "none",
+        `${label} stack trigger icon translate should be none`,
+      );
+      assert(
+        Math.abs(m.tiers.stackTrigger.svgMidErr) <= 0.5,
+        `${label} stack trigger icon center offset ${m.tiers.stackTrigger.svgMidErr}px`,
+      );
+      assert(
+        Math.abs(m.tiers.stackTrigger.capMidErr) <= 0.5,
+        `${label} stack trigger text center offset ${m.tiers.stackTrigger.capMidErr}px`,
+      );
+      assert.equal(m.tiers.cpGroupH, 24, `${label} .counterpart-group height`);
+      assert.equal(m.tiers.livePillH, 24, `${label} .table-live-pill height`);
+      assert(
+        Math.abs(m.tiers.checkLeftDelta) <= 0.5,
+        `${label} .github-pull-checks column misaligned by ${m.tiers.checkLeftDelta}px`,
+      );
+      assert(
+        m.tiers.checkBadgeWidthDelta <= 0.5,
+        `${label} .github-pull-checks badge widths differ by ${m.tiers.checkBadgeWidthDelta}px`,
+      );
       assert.equal(m.monoBadge.fontFamily, m.bodyFont, `${label} .file-header-badge inherits mono`);
       assert.equal(
         m.monoBadge.outerH,

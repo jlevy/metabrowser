@@ -794,6 +794,9 @@
 .github-pull-commit .github-pull-age {
   line-height: inherit;
 }
+.github-pull-card-head:not(.github-pull-guide-card-head) > .github-pull-badge:not(:first-child) {
+  margin-inline-start: 4px;
+}
 .github-pull-card-head:last-child {
   border-bottom: 0;
 }
@@ -1062,15 +1065,31 @@
   margin-block-start: calc(var(--github-pull-rhythm) - var(--github-pull-gap));
 }
 .github-pull-checks {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 8px;
   list-style: none;
 }
 .github-pull-checks li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: var(--body-font-size);
+}
+.github-pull-checks > li > .github-pull-badge {
+  justify-self: stretch;
+  text-align: center;
+}
+.github-pull-check-said {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 8px;
-  padding: 3px 0;
-  font-size: var(--body-font-size);
+  grid-column: 2;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .github-pull-checks .github-pull-external-action {
   color: var(--muted);
@@ -1756,7 +1775,10 @@
 .github-pull-stack-trigger {
   display: inline-flex;
   align-items: center;
-  gap: var(--tree-icon-gap);
+  gap: 4px;
+  block-size: var(--badge-height);
+  padding: 0 var(--tag-padding-inline);
+  line-height: calc(var(--badge-height) - 2 * var(--btn-border-width));
   list-style: none;
   font-variant-numeric: var(--tabular-numerals);
 }
@@ -1814,11 +1836,20 @@
 }
 .github-pull-stack-trigger > .github-pull-stack-icon {
   flex: none;
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+}
+.github-pull-stack-trigger > .github-pull-stack-icon > svg {
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+  translate: none;
 }
 .github-pull-stack-trigger > .github-pull-stack-position {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-box: trim-both cap alphabetic;
+  padding-block: 4px;
 }
 /* Another stack named in a badge: the Layers glyph before its number, at the text's
    size, so the number never reads as the row's own pull request number. */
@@ -1826,7 +1857,7 @@
   display: inline-block;
   width: 1em;
   height: 1em;
-  margin-inline-end: 1px;
+  margin-inline-end: 3px;
   vertical-align: -0.125em;
 }
 .github-pull-stack-other svg {
