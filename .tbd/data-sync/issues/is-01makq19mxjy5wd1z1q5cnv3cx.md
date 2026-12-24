@@ -1,0 +1,15 @@
+---
+type: is
+id: is-01makq19mxjy5wd1z1q5cnv3cx
+title: Update CLI docs, skill, changelog fragment, tests, and goldens for Phase 3 output formats; verify, review, merge, and reinstall
+kind: task
+status: open
+priority: 1
+version: 1
+spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+labels: []
+dependencies: []
+parent_id: is-01makq17gqvcg7b3bw02cdwhcs
+created_at: 2026-12-24T09:45:07.484Z
+updated_at: 2026-12-24T09:45:07.484Z
+---
