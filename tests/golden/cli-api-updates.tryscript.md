@@ -45,7 +45,7 @@ are literal.
 ## Test: plain folder returns empty unsupported envelope
 
 ```console
-$ metab plainroot --api '/api/updates?window=30d&sync=1&now=1735689600'
+$ metab api '/api/updates?window=30d&sync=1&now=1735689600' -C plainroot
 api: /api/updates?window=30d&sync=1&now=1735689600
 status: 200
 {
@@ -80,7 +80,7 @@ status: 200
 ## Test: unborn HEAD returns ready empty envelope
 
 ```console
-$ metab unbornroot --api '/api/updates?window=30d&sync=1&now=1735689600'
+$ metab api '/api/updates?window=30d&sync=1&now=1735689600' -C unbornroot
 api: /api/updates?window=30d&sync=1&now=1735689600
 status: 200
 {
@@ -115,7 +115,7 @@ status: 200
 ## Test: default 30d window feed on default branch
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&sync=1&now=1735689600'
+$ metab api '/api/updates?window=30d&scope=default&sync=1&now=1735689600' -C gitroot
 api: /api/updates?window=30d&scope=default&sync=1&now=1735689600
 status: 200
 {
@@ -257,7 +257,7 @@ status: 200
 ## Test: kinds filter narrows rows while preserving pre-kind counts_by_kind
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&kinds=tag-created&sync=1&now=1735689600'
+$ metab api '/api/updates?window=30d&scope=default&kinds=tag-created&sync=1&now=1735689600' -C gitroot
 api: /api/updates?window=30d&scope=default&kinds=tag-created&sync=1&now=1735689600
 status: 200
 {
@@ -323,7 +323,7 @@ status: 200
 ## Test: all-time all-branches scope with actor filter
 
 ```console
-$ metab gitroot --api '/api/updates?window=all&scope=all&actor=git:5ff860bf1190&sync=1&now=1735689600'
+$ metab api '/api/updates?window=all&scope=all&actor=git:5ff860bf1190&sync=1&now=1735689600' -C gitroot
 api: /api/updates?window=all&scope=all&actor=git:5ff860bf1190&sync=1&now=1735689600
 status: 200
 {
@@ -386,7 +386,7 @@ status: 200
 ## Test: half-open bucket narrowing
 
 ```console
-$ metab gitroot --api '/api/updates?bucket_start=2024-12-10T12:00:00Z&bucket_end=2024-12-11T00:00:00Z&sync=1&now=1735689600'
+$ metab api '/api/updates?bucket_start=2024-12-10T12:00:00Z&bucket_end=2024-12-11T00:00:00Z&sync=1&now=1735689600' -C gitroot
 api: /api/updates?bucket_start=2024-12-10T12:00:00Z&bucket_end=2024-12-11T00:00:00Z&sync=1&now=1735689600
 status: 200
 {
@@ -452,7 +452,7 @@ status: 200
 ## Test: keyset pagination with limit=2
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&limit=2&sync=1&now=1735689600'
+$ metab api '/api/updates?window=30d&scope=default&limit=2&sync=1&now=1735689600' -C gitroot
 api: /api/updates?window=30d&scope=default&limit=2&sync=1&now=1735689600
 status: 200
 {
@@ -541,7 +541,7 @@ status: 200
 ```
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600'
+$ metab api '/api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600' -C gitroot
 api: /api/updates?window=30d&scope=default&limit=2&after=v1:9e1a63c15f55ed6a:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&sync=1&now=1735689600
 status: 200
 {
@@ -632,7 +632,7 @@ status: 200
 ## Test: single item lookup returns 200 for existing event and 404 for absent id
 
 ```console
-$ metab gitroot --api '/api/updates/item?type=event&id=ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z&now=1735689600'
+$ metab api '/api/updates/item?type=event&id=ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z&now=1735689600' -C gitroot
 api: /api/updates/item?type=event&id=ref/refs/tags/v1.0.0/tag-created@2024-12-28T09:30:00Z&now=1735689600
 status: 200
 {
@@ -670,7 +670,7 @@ status: 200
 ```
 
 ```console
-$ metab gitroot --api '/api/updates/item?type=event&id=ref/refs/tags/missing/tag-created@2024-12-28T09:30:00Z&now=1735689600'
+$ metab api '/api/updates/item?type=event&id=ref/refs/tags/missing/tag-created@2024-12-28T09:30:00Z&now=1735689600' -C gitroot
 api: /api/updates/item?type=event&id=ref/refs/tags/missing/tag-created@2024-12-28T09:30:00Z&now=1735689600
 status: 404
 {
@@ -684,7 +684,7 @@ Error: /api/updates/item?type=event&id=ref/refs/tags/missing/tag-created@2024-12
 ## Test: malformed cursor returns 400 invalid_param
 
 ```console
-$ metab gitroot --api '/api/updates?after=not-a-valid-cursor&now=1735689600'
+$ metab api '/api/updates?after=not-a-valid-cursor&now=1735689600' -C gitroot
 api: /api/updates?after=not-a-valid-cursor&now=1735689600
 status: 400
 {
@@ -699,7 +699,7 @@ Error: /api/updates?after=not-a-valid-cursor&now=1735689600 returned HTTP 400
 ## Test: stale generation cursor returns 409 updates_stale
 
 ```console
-$ metab gitroot --api '/api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600'
+$ metab api '/api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600' -C gitroot
 api: /api/updates?window=30d&scope=default&after=v1:0000000000000000:WyIyMDI0LTEyLTI4VDA5OjAwOjAwWiIsImV2ZW50IiwiOGEyNDdhMjAxZGE2ODE2OTVmMTM3ZmYyNjViOGNjOTMiXQ&now=1735689600
 status: 409
 {
