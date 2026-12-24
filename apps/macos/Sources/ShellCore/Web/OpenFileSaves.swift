@@ -73,7 +73,9 @@ public nonisolated enum OpenFileSaves {
             }
         }
         throw OpenFileFailure(
-            name: original, reason: "no app on this Mac opens it, and Downloads already holds a file of every name it could be saved under")
+            name: original,
+            reason: "no app on this Mac opens it, and Downloads already holds too many copies of that name. "
+                + "Move or rename them and try again")
     }
 
     /// What one try made of its name.
@@ -135,9 +137,9 @@ public nonisolated enum OpenFileSaves {
                 reason: "no app on this Mac opens it, and Metabrowser is not allowed to save to Downloads. "
                     + "Allow it in System Settings > Privacy & Security > Files & Folders")
         }
-        let because = String(cString: strerror(code))
+        WebLog.app.error("save to Downloads failed for \(name, privacy: .public): errno \(code) (\(String(cString: strerror(code)), privacy: .public))")
         return OpenFileFailure(
-            name: name, reason: "no app on this Mac opens it, and it could not be saved to Downloads (\(because))")
+            name: name, reason: "no app on this Mac opens it, and a copy could not be saved to Downloads")
     }
 }
 

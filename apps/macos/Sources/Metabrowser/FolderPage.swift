@@ -537,7 +537,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
                 do {
                     _ = try await NSWorkspace.shared.open(file, configuration: NSWorkspace.OpenConfiguration())
                 } catch {
-                    report(OpenFileFailure(name: name, reason: "no app opened it (\(error.localizedDescription))"), in: window)
+                    AppLog.app.error("open in default app failed for \(name, privacy: .public): \(error, privacy: .public)")
+                    report(OpenFileFailure(name: name, reason: "no app on this Mac opened it"), in: window)
                 }
             }
         case .saveToDownloads(let file):
@@ -765,8 +766,9 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let cancelled = (error as NSError).code == NSURLErrorCancelled
         guard reveal.reports(failureOf: navigation, cancelled: cancelled) else { return }
+        AppLog.app.error("page load failed: \(error, privacy: .public)")
         status.phase = .failed(ServerFailure(
-            summary: "The page did not load: \(error.localizedDescription)", recentOutput: []))
+            summary: "Could not load this page. Use Retry to restart the folder’s server.", recentOutput: []))
         container.showsStatus = true
     }
 

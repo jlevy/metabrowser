@@ -62,8 +62,9 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
+            WebLog.app.error("could not create copy folder for \(name, privacy: .public): \(error, privacy: .public)")
             return finished(.failure(OpenFileFailure(
-                name: name, reason: "there is no place to keep a copy (\(error.localizedDescription))")))
+                name: name, reason: "a copy could not be saved")))
         }
         // The delegate is set in the completion handler, as `DownloadTests` explains:
         // WebKit asks for a destination as soon as the response arrives.
@@ -82,7 +83,8 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
         guard var entry = pending[key] else { return completionHandler(nil) }
         if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) {
             // Declined: the failure that follows reports it.
-            entry.declined = "the folder’s server answered \(HTTPURLResponse.localizedString(forStatusCode: status)) (\(status))"
+            WebLog.app.error("open download refused for \(entry.name, privacy: .public): HTTP \(status)")
+            entry.declined = "the folder’s server did not provide it"
             pending[key] = entry
             return completionHandler(nil)
         }
@@ -106,8 +108,9 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
         } catch let refused as OpenFileFailure {
             failure = refused
         } catch {
+            WebLog.app.error("could not seal copy for \(entry.name, privacy: .public): \(error, privacy: .public)")
             failure = OpenFileFailure(
-                name: entry.name, reason: "its copy could not be made read-only (\(error.localizedDescription))")
+                name: entry.name, reason: "its copy could not be prepared")
         }
         try? FileManager.default.removeItem(at: entry.folder)
         entry.finished(.failure(failure))
@@ -118,7 +121,10 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
     public func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         guard let entry = pending.removeValue(forKey: ObjectIdentifier(download)) else { return }
         try? FileManager.default.removeItem(at: entry.folder)
-        let reason = entry.declined ?? "its download failed (\(error.localizedDescription))"
+        if entry.declined == nil {
+            WebLog.app.error("open download failed for \(entry.name, privacy: .public): \(error, privacy: .public)")
+        }
+        let reason = entry.declined ?? "its download did not finish"
         entry.finished(.failure(OpenFileFailure(name: entry.name, reason: reason)))
     }
 

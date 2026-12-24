@@ -140,8 +140,11 @@ private struct FailureView: View {
                     .symbolRenderingMode(.multicolor)
                 Text(failure.summary).textSelection(.enabled)
                 Link("Installation and troubleshooting on GitHub", destination: ProjectLinks.installationGuide)
-                Text("Recent server output").font(.caption).foregroundStyle(.secondary)
-                RecentOutput(lines: failure.recentOutput)
+                if !failure.recentOutput.isEmpty {
+                    DisclosureGroup("Recent server output") {
+                        RecentOutput(lines: failure.recentOutput)
+                    }
+                }
             }
             HStack {
                 Button("Retry", action: retry).keyboardShortcut(.defaultAction)

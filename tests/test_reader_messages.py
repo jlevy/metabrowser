@@ -56,6 +56,7 @@ class Record(TypedDict):
     functions: list[str]
     callee: str
     caught: bool
+    exception: bool
 
 
 @dataclass(frozen=True)
@@ -103,7 +104,6 @@ LIST_TAG = frozenset({"ul", "ol", "li"})
 NOTICE_MARKUP_LIST = re.compile(
     r"""class=\\?["'][^"']*\bnotice\b[^"']*["'][\s\S]*<(?:ul|ol|li)\b"""
 )
-ERROR_NAME = re.compile(r"^(?:String\()?(?:err|error|e|exc|exception|caught|thrown)(?:\.|\))")
 # What a failure's detail is called when it is appended: its text, or the status or code
 # a server answered.
 DETAIL_EXPRESSION = re.compile(
@@ -189,10 +189,10 @@ def rule_list_in_notice(record: Record) -> bool:
 
 
 def rule_exception_text(record: Record) -> bool:
-    """A caught exception's own message, stack, or `String()` read outside a console call,
+    """An exception's own message, stack, or `String()` read outside a console call,
     or the exception itself written into text."""
     return record["kind"] in ("access", "stringified", "caught-value") and (
-        record["caught"] or bool(ERROR_NAME.match(record["text"]))
+        record["caught"] or record["exception"]
     )
 
 
@@ -388,7 +388,12 @@ PLANTED: dict[str, list[str]] = {
     ],
     "exception-text": [
         "try { run(); } catch (failure) { note.textContent = failure.message; }",
-        "function show(error) { note.textContent = String(error); }",
+        "try { run(); } catch (e) { const problem = e; note.textContent = problem.message; }",
+        "function show(problem) { note.textContent = problem.message; }\n"
+        "try { run(); } catch (e) { show(e); }",
+        "/** @param {Error} problem */\nfunction show(problem) { note.textContent = problem.message; }",
+        "/** @param {Error} problem */\nfunction show(problem) { note.textContent = String(problem); }",
+        "try { run(); } catch (e) { const { message } = e; note.textContent = message; }",
         "try { run(); } catch (err) { note.textContent = `Could not load the log ${err}`; }",
         "try { run(); } catch (problem) { note.textContent = problem; }",
         'load().catch((why) => { note.textContent = "Could not load. " + why; });',
@@ -448,6 +453,16 @@ def test_what_no_reader_sees_is_not_a_message(tmp_path: Path) -> None:
             'import { x } from "./docs/plan.md";',
             'note.textContent = "No files were modified in the past week.";',
             "note.textContent = `Showing ${shown} of ${total} files.`;",
+            # A plain-object JSDoc @type cast overrides exception taint (navigation.js).
+            "function describeFailure(error) {\n"
+            "  const described = /** @type {{message?: unknown, summary?: unknown}} */ (error ?? {});\n"
+            '  const answered = typeof described.summary === "string" && described.summary !== "";\n'
+            '  const said = answered ? described.message : "";\n'
+            '  return { detail: typeof said === "string" && said ? said : "" };\n'
+            "}\n"
+            "try { run(); } catch (err) { describeFailure(err); }",
+            # An untyped non-caught parameter named `error` is not an exception by name alone.
+            "function formatRecord(error) { return error.message; }",
         ]
     )
     assert _plant(tmp_path, "clean", source) == []
@@ -1153,6 +1168,7 @@ def _server_record(node: ast.Constant | ast.JoinedStr, module: Path, function: s
         functions=[function],
         callee="",
         caught=False,
+        exception=False,
     )
 
 
@@ -1268,3 +1284,417 @@ def test_the_server_text_rules_pass_a_plain_sentence(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert list(server_text_findings([module], _defined_classes([module]))) == []
+
+
+# -- macOS Swift reader messages follow the guide ---------------------------------------
+
+MACOS_SOURCES = REPO_ROOT / "apps" / "macos" / "Sources"
+
+_SWIFT_LOG_CALL = re.compile(r"\b(?:AppLog|WebLog|\w*Log)\.\w+\.\w+\(|\bLogger\(")
+_SWIFT_ERROR_DETAIL = re.compile(r"\.localizedDescription\b|\bstrerror\s*\(")
+_SWIFT_READER_SINK = re.compile(
+    r"\b(?:OpenFileFailure|DownloadFailure|ServerFailure)\s*\("
+    r"|\.\s*(?:messageText|informativeText)\s*="
+    r"|\blocation\.stringValue\s*="
+    r"|\brefuse\s*\("
+)
+_SWIFT_DECL = re.compile(
+    r"^\s*(?:(?:@[A-Za-z_][A-Za-z0-9_]*|public|private|fileprivate|internal|static|nonisolated"
+    r"|override|mutating|convenience|required|final|indirect)\s+)*"
+    r"(?:(?:func|struct|class|enum|actor|extension)\s+([A-Za-z_][A-Za-z0-9_]*)|(init)\s*[(<])"
+)
+
+# Pre-existing macOS entries outside the scope of mb-dhiw (log/diagnostic helpers and
+# AppDelegate alerts). An entry that no longer matches fails
+# test_every_swift_allowlist_entry_is_still_needed.
+_APP_DELEGATE_OUT_OF_SCOPE = (
+    "AppDelegate.swift alerts are outside mb-dhiw; revise them alongside AppDelegate work"
+)
+_DIAGNOSTIC_ERROR = (
+    "internal diagnostic or log description, not an Open/Download/page-load reader alert"
+)
+SWIFT_ALLOWLIST: dict[tuple[str, str, str], str] = {
+    ("Metabrowser/AppDelegate.swift", "appended-detail", "request"): _APP_DELEGATE_OUT_OF_SCOPE,
+    ("Metabrowser/AppDelegate.swift", "appended-detail", "openLogsFolder"): (
+        _APP_DELEGATE_OUT_OF_SCOPE
+    ),
+    ("Metabrowser/AppDelegate.swift", "appended-detail", "openCacheFolder"): (
+        _APP_DELEGATE_OUT_OF_SCOPE
+    ),
+    ("Metabrowser/AppDelegate.swift", "mechanics", "askToClone"): _APP_DELEGATE_OUT_OF_SCOPE,
+    ("Metabrowser/AppDelegate.swift", "mechanics", "openCacheFolder"): _APP_DELEGATE_OUT_OF_SCOPE,
+    ("Metabrowser/AppDelegate.swift", "mechanics", "askWhichWebsiteDataToClear"): (
+        _APP_DELEGATE_OUT_OF_SCOPE
+    ),
+    ("Metabrowser/AppDelegate.swift", "swift-error-detail", "openLogsFolder"): (
+        _APP_DELEGATE_OUT_OF_SCOPE
+    ),
+    ("Metabrowser/AppDelegate.swift", "swift-error-detail", "openCacheFolder"): (
+        _APP_DELEGATE_OUT_OF_SCOPE
+    ),
+    ("ShellCore/Folders/FolderIdentity.swift", "swift-error-detail", "fetch"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Folders/SourceLink.swift", "swift-error-detail", "open"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Folders/SourceLink.swift", "swift-error-detail", "ask"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Logs/ChildLog.swift", "swift-error-detail", "append"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Logs/ServerLog.swift", "swift-error-detail", "init"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Logs/ServerLog.swift", "swift-error-detail", "prepare"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Logs/ServerLogLease.swift", "swift-error-detail", "claim"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Setup/ExecutableTrust.swift", "swift-error-detail", "check"): _DIAGNOSTIC_ERROR,
+    ("ShellCore/Supervision/ServerProcess.swift", "swift-error-detail", "SpawnError"): (
+        _DIAGNOSTIC_ERROR
+    ),
+}
+
+
+def _strip_swift_comments(source: str) -> list[tuple[int, str]]:
+    """Return `(lineno, code)` pairs with `//` and nested `/* ... */` comments stripped."""
+    result: list[tuple[int, str]] = []
+    block_depth = 0
+    in_multiline = False
+    for lineno, raw in enumerate(source.splitlines(), start=1):
+        out: list[str] = []
+        i = 0
+        length = len(raw)
+        in_string = False
+        while i < length:
+            ch = raw[i]
+            nxt = raw[i + 1] if i + 1 < length else ""
+            if block_depth > 0:
+                if ch == "/" and nxt == "*":
+                    block_depth += 1
+                    i += 2
+                    continue
+                if ch == "*" and nxt == "/":
+                    block_depth -= 1
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if in_multiline:
+                if raw[i : i + 3] == '"""':
+                    out.append('"""')
+                    in_multiline = False
+                    i += 3
+                    continue
+                out.append(ch)
+                i += 1
+                continue
+            if in_string:
+                out.append(ch)
+                if ch == "\\" and i + 1 < length:
+                    out.append(raw[i + 1])
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_string = False
+                i += 1
+                continue
+            if ch == "/" and nxt == "/":
+                break
+            if ch == "/" and nxt == "*":
+                block_depth += 1
+                i += 2
+                continue
+            if raw[i : i + 3] == '"""':
+                out.append('"""')
+                in_multiline = True
+                i += 3
+                continue
+            if ch == '"':
+                in_string = True
+            out.append(ch)
+            i += 1
+        result.append((lineno, "".join(out)))
+    return result
+
+
+def _paren_delta(code: str) -> int:
+    """Net `(` minus `)` count outside double-quoted string literals."""
+    delta = 0
+    in_string = False
+    in_multiline = False
+    i = 0
+    length = len(code)
+    while i < length:
+        if in_multiline:
+            if code[i : i + 3] == '"""':
+                in_multiline = False
+                i += 3
+                continue
+            i += 1
+            continue
+        ch = code[i]
+        if in_string:
+            if ch == "\\" and i + 1 < length:
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+        else:
+            if code[i : i + 3] == '"""':
+                in_multiline = True
+                i += 3
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "(":
+                delta += 1
+            elif ch == ")":
+                delta -= 1
+        i += 1
+    return delta
+
+
+def _swift_string_literals(code: str) -> list[tuple[str, list[str]]]:
+    """Extract single-line double-quoted Swift strings as `(text, expressions)` pairs.
+
+    Each `\\(...)` interpolation becomes `${…}` in `text` and its expression source is
+    appended to `expressions`, matching the shape expected by `SERVER_TEXT_RULES`.
+    """
+    literals: list[tuple[str, list[str]]] = []
+    i = 0
+    length = len(code)
+    while i < length:
+        if code[i] != '"':
+            i += 1
+            continue
+        i += 1
+        pieces: list[str] = []
+        expressions: list[str] = []
+        while i < length and code[i] != '"':
+            if code[i] == "\\" and i + 1 < length:
+                nxt = code[i + 1]
+                if nxt == "(":
+                    i += 2
+                    depth = 1
+                    start = i
+                    while i < length and depth > 0:
+                        if code[i] == '"':
+                            i += 1
+                            while i < length and code[i] != '"':
+                                if code[i] == "\\" and i + 1 < length:
+                                    i += 2
+                                    continue
+                                i += 1
+                            i += 1
+                            continue
+                        if code[i] == "(":
+                            depth += 1
+                        elif code[i] == ")":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        i += 1
+                    expressions.append(code[start:i])
+                    pieces.append(_PLACEHOLDER)
+                    i += 1
+                    continue
+                pieces.append(nxt)
+                i += 2
+                continue
+            pieces.append(code[i])
+            i += 1
+        literals.append(("".join(pieces), expressions))
+        i += 1
+    return literals
+
+
+def _swift_relative(path: Path) -> str:
+    if path.is_relative_to(MACOS_SOURCES):
+        return path.relative_to(MACOS_SOURCES).as_posix()
+    return path.name
+
+
+def _swift_record(
+    path: Path, lineno: int, function: str, text: str, expressions: list[str]
+) -> Record:
+    return Record(
+        file=str(path),
+        line=lineno,
+        kind="template" if expressions else "string",
+        text=text,
+        expressions=expressions,
+        context="text",
+        functions=[function],
+        callee="",
+        caught=False,
+        exception=False,
+    )
+
+
+def swift_findings(files: Iterable[Path]) -> list[Finding]:
+    """Scan Swift source files for raw error details and reader-sink text violations."""
+    findings: list[Finding] = []
+    for path in files:
+        rel = _swift_relative(path)
+        function = "<module>"
+        log_depth = 0
+        sink_call_depth = 0
+        in_sink_assignment = False
+        lines = _strip_swift_comments(path.read_text(encoding="utf-8"))
+        for idx, (lineno, code) in enumerate(lines):
+            if log_depth > 0:
+                delta = _paren_delta(code)
+                if log_depth + delta > 0:
+                    log_depth += delta
+                    continue
+                # Closing line of multi-line log call: skip only up to the matching `)`.
+                depth = log_depth
+                in_str = False
+                end = len(code)
+                j = 0
+                while j < len(code) and depth > 0:
+                    if in_str:
+                        if code[j] == "\\" and j + 1 < len(code):
+                            j += 2
+                            continue
+                        if code[j] == '"':
+                            in_str = False
+                    elif code[j] == '"':
+                        in_str = True
+                    elif code[j] == "(":
+                        depth += 1
+                    elif code[j] == ")":
+                        depth -= 1
+                        if depth == 0:
+                            end = j + 1
+                            break
+                    j += 1
+                log_depth = 0
+                code = code[end:]
+            while (log_match := _SWIFT_LOG_CALL.search(code)) is not None:
+                tail = code[log_match.start() :]
+                depth = 0
+                in_str = False
+                end = len(tail)
+                j = 0
+                opened = False
+                while j < len(tail):
+                    if in_str:
+                        if tail[j] == "\\" and j + 1 < len(tail):
+                            j += 2
+                            continue
+                        if tail[j] == '"':
+                            in_str = False
+                    elif tail[j] == '"':
+                        in_str = True
+                    elif tail[j] == "(":
+                        depth += 1
+                        opened = True
+                    elif tail[j] == ")":
+                        depth -= 1
+                        if opened and depth == 0:
+                            end = j + 1
+                            break
+                    j += 1
+                if opened and depth > 0:
+                    log_depth = depth
+                    code = code[: log_match.start()]
+                    break
+                code = code[: log_match.start()] + code[log_match.start() + end :]
+            decl = _SWIFT_DECL.match(code)
+            if decl:
+                function = decl.group(1) or decl.group(2)
+            stripped = code.strip()
+            if _SWIFT_ERROR_DETAIL.search(code):
+                findings.append(
+                    Finding("swift-error-detail", f"{rel}:{lineno}", stripped, function)
+                )
+            sink_match = _SWIFT_READER_SINK.search(code)
+            scan_literals = sink_call_depth > 0 or in_sink_assignment or bool(sink_match)
+            next_starts_plus = idx + 1 < len(lines) and lines[idx + 1][1].lstrip().startswith("+")
+            if sink_match:
+                if sink_match.group(0).rstrip().endswith("("):
+                    tail = code[sink_match.start() :]
+                    sink_call_depth = max(0, _paren_delta(tail))
+                else:
+                    in_sink_assignment = stripped.endswith(("=", "+")) or next_starts_plus
+            elif sink_call_depth > 0:
+                sink_call_depth = max(0, sink_call_depth + _paren_delta(code))
+            elif in_sink_assignment:
+                in_sink_assignment = stripped.endswith("+") or next_starts_plus
+            if scan_literals:
+                for text, expressions in _swift_string_literals(code):
+                    record = _swift_record(path, lineno, function, text, expressions)
+                    for rule, applies in SERVER_TEXT_RULES.items():
+                        if applies(record):
+                            findings.append(Finding(rule, f"{rel}:{lineno}", text, function))
+    return findings
+
+
+def swift_sources() -> list[Path]:
+    return sorted(MACOS_SOURCES.rglob("*.swift"))
+
+
+@pytest.fixture(scope="module")
+def shipped_swift_findings() -> list[Finding]:
+    return swift_findings(swift_sources())
+
+
+def test_macos_reader_messages_follow_the_guide(shipped_swift_findings: list[Finding]) -> None:
+    offenders = [str(f) for f in shipped_swift_findings if f.key not in SWIFT_ALLOWLIST]
+    assert not offenders, (
+        "macOS reader messages break docs/design-system-messages.md; log technical errors "
+        "and show one calm statement with at most one remedy:\n  " + "\n  ".join(offenders)
+    )
+
+
+def test_every_swift_allowlist_entry_is_still_needed(
+    shipped_swift_findings: list[Finding],
+) -> None:
+    found = {f.key for f in shipped_swift_findings}
+    stale = sorted(" ".join(key) for key in SWIFT_ALLOWLIST if key not in found)
+    assert not stale, (
+        "remove these Swift allowlist entries, which no longer match:\n  " + "\n  ".join(stale)
+    )
+
+
+SWIFT_PLANTED: dict[str, list[str]] = {
+    "swift-error-detail": [
+        'func show(_ error: any Error) { label.stringValue = "No: \\(error.localizedDescription)" }',
+        "func reason(_ code: Int32) -> String { String(cString: strerror(code)) }",
+    ],
+    "mechanics": [
+        'func show() { alert.informativeText = "The worker queue timed out." }',
+    ],
+    "http-status": [
+        'func show(_ status: Int) { alert.informativeText = "Server returned (HTTP \\(status))." }',
+    ],
+    "appended-detail": [
+        'func show(_ reason: String) { alert.informativeText = "Could not open: \\(reason)." }',
+    ],
+    "tone": [
+        'func show() { alert.informativeText = "Failed to load the file. Please retry." }',
+    ],
+    "too-many-sentences": [
+        'func show() { alert.informativeText = "This failed. It broke. Try again later." }',
+    ],
+}
+
+
+@pytest.mark.parametrize("rule", sorted(SWIFT_PLANTED))
+def test_swift_reader_message_rules_fail_on_planted_violations(tmp_path: Path, rule: str) -> None:
+    for index, source in enumerate(SWIFT_PLANTED[rule]):
+        swift_file = tmp_path / f"planted_{rule}_{index}.swift"
+        swift_file.write_text(source, encoding="utf-8")
+        found = {f.rule for f in swift_findings([swift_file])}
+        assert rule in found, f"{rule} did not fire on {source!r}; it found {sorted(found)}"
+
+
+def test_swift_scan_ignores_comments_and_log_lines(tmp_path: Path) -> None:
+    source = "\n".join(
+        [
+            "// error.localizedDescription and strerror(code) in a comment",
+            "/* block comment with error.localizedDescription",
+            "   and HTTP 500 */",
+            'AppLog.app.error("failed: \\(error.localizedDescription)")',
+            "AppLog.app.error(",
+            '    "multi-line: \\(error.localizedDescription)")',
+            'WebLog.app.error("strerror: \\(String(cString: strerror(code)))")',
+            'let log = Logger(subsystem: "io.example", category: "app")',
+            'func show() { alert.informativeText = "Could not load this page." }',
+        ]
+    )
+    swift_file = tmp_path / "clean.swift"
+    swift_file.write_text(source, encoding="utf-8")
+    assert swift_findings([swift_file]) == []
