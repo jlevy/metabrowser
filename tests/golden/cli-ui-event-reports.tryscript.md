@@ -58,6 +58,16 @@ $ node tests/dom/event-reports-session.js
   "settings": {
     "log": true,
     "off_reason": null,
+    "health": {
+      "role": "served",
+      "policy": "enabled",
+      "policy_source": "default",
+      "writer": "recording",
+      "segment": "events-20261119T210201Z-p4242-000.jsonl",
+      "reason": null,
+      "last_error": null,
+      "retry_in_s": null
+    },
     "route": "/api/event-log/client",
     "header": "x-metabrowser-client",
     "slow_ms": 2000,
@@ -651,14 +661,47 @@ $ node tests/dom/event-reports-session.js
     ],
     "the log off": [
       {
-        "heading": "The event log is off on this server",
-        "items": []
+        "heading": "Event logging is disabled on this server",
+        "items": [
+          "Structured event recording is disabled on this server.",
+          "Unset METABROWSER_EVENT_LOG, or set it to 1, and restart the server to record events."
+        ]
+      }
+    ],
+    "paused after a write failure, saved files readable": [
+      {
+        "heading": "Event recording is paused on this server",
+        "items": [
+          "Event recording is paused after a write failure. Serving continues and writing retries automatically.",
+          "Next retry in 4.0 s.",
+          "Saved log files remain readable below, but records from the paused interval are missing."
+        ]
+      }
+    ],
+    "startup failure, saved files readable": [
+      {
+        "heading": "Event logging is unavailable on this server",
+        "items": [
+          "This server’s structured event log could not be started. Serving continues without it.",
+          "Saved log files remain readable below, but they do not cover this server’s activity."
+        ]
+      }
+    ],
+    "one-shot command with saved files": [
+      {
+        "heading": "No live event-log writer in this command",
+        "items": [
+          "This answer comes from a one-shot command rather than a running server.",
+          "Saved log files are shown below."
+        ]
       }
     ],
     "neither route answered": [
       {
         "heading": "The event log could not be read",
-        "items": []
+        "items": [
+          "The event log did not answer, so its health is unknown."
+        ]
       }
     ],
     "nothing on record": [
@@ -679,16 +722,6 @@ $ node tests/dom/event-reports-session.js
           "route": "/api/event-log?client=k3v9q2zx&limit=200",
           "accept": "application/json",
           "signal": false
-        },
-        {
-          "route": "/api/event-log/failures",
-          "accept": "application/json",
-          "signal": true
-        },
-        {
-          "route": "/api/event-log?client=k3v9q2zx&limit=200",
-          "accept": "application/json",
-          "signal": true
         }
       ],
       "painted": [
@@ -714,20 +747,36 @@ $ node tests/dom/event-reports-session.js
       "left opener’s pending node after abort": true,
       "the routes unreachable, no page": [
         "The event log could not be read",
+        "  The event log did not answer, so its health is unknown.",
         "links: Failures as JSON -> /api/event-log/failures (_blank, noopener)"
       ],
       "the log off on this server": {
         "painted": [
-          "The event log is off on this server",
-          "  Nothing this server does is recorded, so there is nothing to show here."
+          "Event logging is disabled on this server",
+          "  Structured event recording is disabled on this server.",
+          "  Unset METABROWSER_EVENT_LOG, or set it to 1, and restart the server to record events.",
+          "  Saved log files exist on disk, but they do not cover new operations while disabled.",
+          "links: Failures as JSON -> /api/event-log/failures (_blank, noopener); This page’s records as JSON -> /api/event-log?client=k3v9q2zx&limit=200 (_blank, noopener)"
         ],
-        "asked": 0
+        "asked": 2
       },
       "the log off with its reason": [
-        "The event log is off on this server",
-        "  Nothing this server does is recorded, so there is nothing to show here.",
-        "  Why: the folder this server shows is the event log's own, and recording its requests would change the files on screen"
-      ]
+        "Event logging is suppressed on this server",
+        "  Structured event recording is suppressed so browsing the log directory does not change it.",
+        "  Saved log files remain readable below, but new operations are not recorded here.",
+        "links: Failures as JSON -> /api/event-log/failures (_blank, noopener); This page’s records as JSON -> /api/event-log?client=k3v9q2zx&limit=200 (_blank, noopener)"
+      ],
+      "bootstrap off still queries live health": {
+        "asked": 2,
+        "painted": [
+          "Event recording is paused on this server",
+          "  Event recording is paused after a write failure. Serving continues and writing retries automatically.",
+          "  Next retry in 2.0 s.",
+          "  Saved log files remain readable below, but records from the paused interval are missing.",
+          "links: Failures as JSON -> /api/event-log/failures (_blank, noopener)",
+          "event-log-details-open: Browse the whole log in Metabrowser: metab --event-log"
+        ]
+      }
     }
   },
   "serverTiming": {

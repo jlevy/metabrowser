@@ -486,7 +486,33 @@ def test_the_settings_say_why_there_is_no_log(tmp_path: Path) -> None:
         event_log.close_log()
     assert off["log"] is False
     assert off["off_reason"] == "METABROWSER_EVENT_LOG turns it off"
-    assert browser_settings(long_lived=())["off_reason"] is None, "closed: no reason is kept"
+    assert off["health"] == {
+        "role": "served",
+        "policy": "disabled",
+        "policy_source": "environment",
+        "writer": "not_started",
+        "segment": None,
+        "reason": "METABROWSER_EVENT_LOG turns it off",
+        "last_error": None,
+        "retry_in_s": None,
+    }
+    closed = browser_settings(long_lived=())
+    assert closed["off_reason"] is None, "closed: no reason is kept"
+    assert closed["health"]["role"] == "one_shot"
+
+
+def test_the_settings_keep_log_true_during_a_transient_write_pause(
+    sink: event_log.EventLog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    monkeypatch.setattr(os, "write", lambda _fd, _data: 0)
+    event_log.mark("lifecycle", "pause.check")
+    paused = browser_settings(long_lived=())
+    assert paused["log"] is True
+    assert paused["off_reason"] is None
+    assert paused["health"]["writer"] == "paused"
+    assert paused["health"]["policy"] == "enabled"
 
 
 # ── the client ID joins the page's records to the server's ────

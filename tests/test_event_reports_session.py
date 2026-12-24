@@ -59,7 +59,15 @@ def sink(tmp_path: Path) -> Generator[event_log.EventLog]:
 
 def test_the_sessions_settings_are_the_ones_the_shell_serves(sink: event_log.EventLog) -> None:
     told = _node()
-    assert told["settings"] == browser_settings(long_lived=server.LONG_LIVED_PATHS)
+    expected = browser_settings(long_lived=server.LONG_LIVED_PATHS)
+    actual = told["settings"]
+    assert sink.path is not None
+    assert expected["health"]["segment"] == sink.path.name
+    assert actual["health"]["segment"].startswith("events-")
+    assert {**actual, "health": {**actual["health"], "segment": None}} == {
+        **expected,
+        "health": {**expected["health"], "segment": None},
+    }
 
 
 def test_every_body_the_page_sends_is_accepted_whole(

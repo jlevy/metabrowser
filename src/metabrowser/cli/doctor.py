@@ -26,9 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
-``event_log``  Whether a server writes its event log, where, and what it leaves    warning
-               out; an environment that turns it off, or a state directory that
-               cannot hold it, is a warning
+``event_log``  This environment's event-log policy, saved storage, and what a    warning
+               server leaves out; an environment that turns it off, or a state
+               directory that cannot hold it, is a warning
 =============  ==================================================================  =========
 
 A ``problem`` makes the doctor exit 1, and the report's ``problems`` lists it, the
@@ -873,13 +873,14 @@ def cache_check(*, app_path: str | None = None) -> Check:
 
 
 def event_log_check() -> Check:
-    """The event log: whether a server writes one, where, and what it leaves out.
+    """The event log: what this environment's policy allows and what saved storage exists.
 
     An environment that turns it off is a warning, since no latency or failure is then
-    recorded (the owner's aim is that they always are). So is a state directory that
-    cannot hold it. The check reads the environment of the process that runs it, and a
-    server in a folder inside the events directory writes none whatever the environment
-    says, which a detail states and the page's Details names when it happens
+    recorded by servers launched with it. So is a state directory that cannot hold it.
+    Doctor reads only the environment of the process that runs it and saved storage on
+    disk; it never claims a live server is currently recording. A server in a folder
+    inside the events directory suppresses event logging whatever the environment says,
+    which a detail states and the page's Details names when it happens
     (:func:`metabrowser.event_log.off_reason`).
     """
 
@@ -900,31 +901,70 @@ def event_log_check() -> Check:
             (("source", source),),
             _directory_remedy("METABROWSER_STATE_DIR", source),
         )
-    details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
-    if not event_log.enabled_by_environment():
+    health = event_log.health()
+    details: list[tuple[str, str]] = [
+        ("directory", _shown(directory)),
+        ("source", source),
+        ("policy", f"{health.policy} ({health.policy_source})"),
+    ]
+    if health.policy == "disabled":
+        if directory.is_dir():
+            try:
+                segments = len(event_log.list_files(directory))
+                details.append(("segments", str(segments)))
+            except OSError:
+                pass
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         return Check(
             "event_log",
             heading,
             "warning",
-            f"{event_log.ENABLE_ENV} turns the event log off, so no latency or failure is recorded",
+            f"{event_log.ENABLE_ENV} disables structured event logging in this environment; "
+            "Doctor does not observe running servers",
             tuple(details),
-            Remedy(f"Unset {event_log.ENABLE_ENV}, or set it to 1."),
+            Remedy(f"Unset {event_log.ENABLE_ENV}, or set it to 1, then restart the server."),
         )
     details.append(
         (
             "not recorded",
-            "a server whose folder is the events directory or inside it writes no log, "
-            "so that browsing the log does not change it; every other server writes one",
+            "a server whose folder is the events directory or inside it suppresses event "
+            "logging so browsing the log does not change it; an ancestor folder suppresses "
+            "only requests for the log's own files",
         )
     )
     if directory.is_dir():
-        segments = sum(1 for _ in directory.glob("events-*.jsonl"))
-        details.append(("segments", str(segments)))
+        try:
+            segments = len(event_log.list_files(directory))
+            details.append(("segments", str(segments)))
+        except OSError:
+            pass
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         return Check(
-            "event_log", heading, "ok", "a server writes an event log here", tuple(details)
+            "event_log",
+            heading,
+            "ok",
+            "this environment allows event logging and saved storage exists here; "
+            "Doctor does not check whether a live server is recording",
+            tuple(details),
         )
     blocked = _not_creatable(directory)
     if blocked is not None:
+        details.append(
+            (
+                "scope",
+                "this process's environment and saved storage; does not observe a running server",
+            )
+        )
         summary = f"the event log's directory does not exist, and metab cannot create it: {blocked}"
         return Check(
             "event_log",
@@ -937,7 +977,13 @@ def event_log_check() -> Check:
                 "METABROWSER_STATE_DIR to a private directory you own."
             ),
         )
-    summary = "no event log is written yet; the first server creates its directory"
+    details.append(
+        (
+            "scope",
+            "this process's environment and saved storage; does not observe a running server",
+        )
+    )
+    summary = "this environment allows event logging; no saved event-log directory exists yet"
     return Check("event_log", heading, "ok", summary, tuple(details))
 
 

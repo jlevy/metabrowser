@@ -32,6 +32,16 @@ const ORIGIN = "http://localhost:8411";
 const SETTINGS = Object.freeze({
   log: true,
   off_reason: null,
+  health: Object.freeze({
+    role: "served",
+    policy: "enabled",
+    policy_source: "default",
+    writer: "recording",
+    segment: "events-20261119T210201Z-p4242-000.jsonl",
+    reason: null,
+    last_error: null,
+    retry_in_s: null,
+  }),
   route: "/api/event-log/client",
   header: "x-metabrowser-client",
   slow_ms: 2000,
@@ -736,8 +746,19 @@ async function story() {
  * that never ended, started by the page's request; GitHub unreachable at one address; and
  * the page's own wait that never completed.
  */
+const RECORDING_HEALTH = Object.freeze({
+  role: "served",
+  policy: "enabled",
+  policy_source: "default",
+  writer: "recording",
+  segment: "events-20261119T213500Z-p5151-000.jsonl",
+  reason: null,
+  last_error: null,
+  retry_in_s: null,
+});
 const FAILURES = {
   state: "present",
+  health: RECORDING_HEALTH,
   since: "2026-11-19T21:00:00Z",
   failures: 4,
   causes: [
@@ -768,6 +789,7 @@ const FAILURES = {
 };
 const PAGE_LOG = {
   state: "present",
+  health: RECORDING_HEALTH,
   open: [
     { kind: "loop", name: "event loop", age_ms: 12, client: null },
     { kind: "job", name: "checkout._pull_job", age_ms: 61_004, client: `${PAGE}-3` },
@@ -830,16 +852,106 @@ async function details(api) {
       })),
     "the log off": api.detailLines(
       api.describeDetails(
-        { state: "absent", causes: [] },
-        { state: "absent", open: [], events: [] },
+        {
+          state: "absent",
+          health: {
+            role: "served",
+            policy: "disabled",
+            policy_source: "environment",
+            writer: "not_started",
+            segment: null,
+            reason: "METABROWSER_EVENT_LOG turns it off",
+            last_error: null,
+            retry_in_s: null,
+          },
+          causes: [],
+        },
+        {
+          state: "absent",
+          health: {
+            role: "served",
+            policy: "disabled",
+            policy_source: "environment",
+            writer: "not_started",
+            segment: null,
+            reason: "METABROWSER_EVENT_LOG turns it off",
+            last_error: null,
+            retry_in_s: null,
+          },
+          open: [],
+          events: [],
+        },
+        options,
+      ),
+    ),
+    "paused after a write failure, saved files readable": api.detailLines(
+      api.describeDetails(
+        { state: "present", causes: [], probe: null },
+        {
+          state: "present",
+          health: {
+            role: "served",
+            policy: "enabled",
+            policy_source: "default",
+            writer: "paused",
+            segment: null,
+            reason: null,
+            last_error: "OSError: No space left on device",
+            retry_in_s: 4.0,
+          },
+          open: [],
+          events: [],
+        },
+        options,
+      ),
+    ),
+    "startup failure, saved files readable": api.detailLines(
+      api.describeDetails(
+        { state: "present", causes: [], probe: null },
+        {
+          state: "present",
+          health: {
+            role: "served",
+            policy: "startup_failed",
+            policy_source: "startup",
+            writer: "unavailable",
+            segment: null,
+            reason: "it could not be opened: PermissionError",
+            last_error: "PermissionError",
+            retry_in_s: null,
+          },
+          open: [],
+          events: [],
+        },
+        options,
+      ),
+    ),
+    "one-shot command with saved files": api.detailLines(
+      api.describeDetails(
+        { state: "present", causes: [], probe: null },
+        {
+          state: "present",
+          health: {
+            role: "one_shot",
+            policy: "enabled",
+            policy_source: "default",
+            writer: "not_started",
+            segment: null,
+            reason: null,
+            last_error: null,
+            retry_in_s: null,
+          },
+          open: [],
+          events: [],
+        },
         options,
       ),
     ),
     "neither route answered": api.detailLines(api.describeDetails(null, null, options)),
     "nothing on record": api.detailLines(
       api.describeDetails(
-        { state: "present", causes: [], probe: null },
-        { state: "present", open: [], events: [] },
+        { state: "present", health: RECORDING_HEALTH, causes: [], probe: null },
+        { state: "present", health: RECORDING_HEALTH, open: [], events: [] },
         options,
       ),
     ),
@@ -867,7 +979,7 @@ async function details(api) {
   await painting;
   out.panel = {
     "kept opener’s pending node while reading": keptPending,
-    asked,
+    asked: [...asked],
     painted: panel.outline().map((text) => text.replace(/ · \d{1,2}:\d\d:\d\d.*$/, " · <time>")),
   };
   // A server the macOS app started: its window has no terminal, so Details names the menu.
@@ -910,28 +1022,120 @@ async function details(api) {
     },
   );
   out.panel["the routes unreachable, no page"] = failing.outline();
-  // A server that writes no log: the panel says so and reads nothing, since what the log
-  // directory holds is an earlier server's (A8, review A of #629).
+  // Details always queries current /api/event-log health even when the server is off or
+  // suppressed, so saved evidence and live health never freeze at bootstrap.
+  const disabledHealth = {
+    role: "served",
+    policy: "disabled",
+    policy_source: "environment",
+    writer: "not_started",
+    segment: null,
+    reason: "METABROWSER_EVENT_LOG turns it off",
+    last_error: null,
+    retry_in_s: null,
+  };
   const off = new Node("div");
   const askedBefore = asked.length;
-  await api.showDetails(off, { client: PAGE }, { fetch: fetchImpl, slowMs: 2000, log: false });
+  await api.showDetails(
+    off,
+    { client: PAGE },
+    {
+      fetch: async (route, init) => {
+        asked.push({ route, accept: init.headers.accept, signal: init.signal !== undefined });
+        return {
+          ok: true,
+          json: async () => ({
+            state: "present",
+            health: disabledHealth,
+            causes: [],
+            open: [],
+            events: [],
+          }),
+        };
+      },
+      slowMs: 2000,
+    },
+  );
   out.panel["the log off on this server"] = {
     painted: off.outline(),
     asked: asked.length - askedBefore,
+  };
+  const suppressedHealth = {
+    role: "served",
+    policy: "suppressed",
+    policy_source: "served_directory",
+    writer: "not_started",
+    segment: null,
+    reason:
+      "the folder this server shows is the event log's own, and recording its requests would change the files on screen",
+    last_error: null,
+    retry_in_s: null,
   };
   const reasoned = new Node("div");
   await api.showDetails(
     reasoned,
     { client: PAGE },
     {
-      fetch: fetchImpl,
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({
+          state: "present",
+          health: suppressedHealth,
+          causes: [],
+          open: [],
+          events: [],
+        }),
+      }),
       slowMs: 2000,
-      log: false,
-      offReason:
-        "the folder this server shows is the event log's own, and recording its requests would change the files on screen",
     },
   );
   out.panel["the log off with its reason"] = reasoned.outline();
+  // Bootstrap settings said off, yet opening Details still queries live health and shows
+  // the current paused/recovered writer state.
+  const recovered = new Node("div");
+  let liveAsked = 0;
+  const offBootstrap = load({
+    METABROWSER_SETTINGS: {
+      EVENT_REPORTS: { ...SETTINGS, log: false, off_reason: "METABROWSER_EVENT_LOG turns it off" },
+    },
+    metabrowser: {},
+    location: { origin: ORIGIN, pathname: "/pull/7" },
+    fetch: async () => {
+      liveAsked += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          state: "present",
+          health: {
+            role: "served",
+            policy: "enabled",
+            policy_source: "default",
+            writer: "paused",
+            segment: null,
+            reason: null,
+            last_error: "OSError: disk full",
+            retry_in_s: 2.0,
+          },
+          causes: [],
+          open: [],
+          events: [],
+        }),
+      };
+    },
+    performance: { now: clock().now },
+    setTimeout: clock().setTimeout,
+    clearTimeout: clock().clearTimeout,
+    document: {
+      createElement: (tag) => new Node(tag),
+      visibilityState: "visible",
+      addEventListener: () => {},
+    },
+  });
+  await offBootstrap.metabrowser.eventReports.showDetails(recovered, { client: PAGE });
+  out.panel["bootstrap off still queries live health"] = {
+    asked: liveAsked,
+    painted: recovered.outline(),
+  };
   return out;
 }
 

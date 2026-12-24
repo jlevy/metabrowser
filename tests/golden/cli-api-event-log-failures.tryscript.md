@@ -39,6 +39,16 @@ status: 200
   "schema_version": 1,
   "directory": "[CWD]/state/events",
   "state": "present",
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "since": "2026-11-19T21:00:00Z",
   "until": null,
   "kinds": [],
@@ -225,6 +235,16 @@ status: 200
   "schema_version": 1,
   "directory": "[CWD]/state/events",
   "state": "present",
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "since": "2026-11-19T21:00:00Z",
   "until": null,
   "kinds": [
@@ -354,6 +374,16 @@ status: 200
   "schema_version": 1,
   "directory": "[CWD]/state/events",
   "state": "present",
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "since": "2026-11-19T21:00:00Z",
   "until": "2026-11-19T21:41:00Z",
   "kinds": [
@@ -440,6 +470,16 @@ status: 200
   "directory": "[CWD]/state/events",
   "state": "present",
   "writing": null,
+  "health": {
+    "role": "one_shot",
+    "policy": "disabled",
+    "policy_source": "environment",
+    "writer": "not_started",
+    "segment": null,
+    "reason": "METABROWSER_EVENT_LOG turns it off",
+    "last_error": null,
+    "retry_in_s": null
+  },
   "bounds": {
     "max_file_bytes": 2097152,
     "max_total_bytes": 33554432,
