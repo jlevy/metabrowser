@@ -270,7 +270,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+  "record_revision": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -286,7 +286,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=9&left=<base>&right=<closed_head>&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 9,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -318,6 +318,16 @@ status: 200
       ],
       "author": null,
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -557,12 +567,12 @@ status: 200
   ],
   "guide": {
     "number": 8,
-    "revision": "f4e61e54ea6acf066c241e6ffb434eadd7188c3de9848c1d4dc3ed3166ba4b25"
+    "revision": "87e28400bda53f98697c3712561bc4cae5d977c98630c9fce2be3fdb20d3f672"
   },
   "github_url": "https://github.com/octo/demo/pull/9",
   "probe": {
     "number": 9,
-    "held": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+    "held": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
     "every_s": 5.0
   },
   "moved": null
@@ -1035,12 +1045,12 @@ status: 200
   ],
   "guide": {
     "number": 10,
-    "revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+    "revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43"
   },
   "github_url": "https://github.com/octo/demo/pull/10",
   "probe": {
     "number": 10,
-    "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+    "held": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
     "every_s": 5.0
   },
   "moved": {
@@ -1391,12 +1401,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": null
@@ -1490,12 +1500,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "925c6a3e91bbc24ddb81c526c1103d8aee9a06f09fb1744396091bff8afabf40"
+    "revision": "669f403c2875622695db6a3a6a4806d0399516dd933fe4b41b2835b78c4ddc22"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "925c6a3e91bbc24ddb81c526c1103d8aee9a06f09fb1744396091bff8afabf40",
+    "held": "669f403c2875622695db6a3a6a4806d0399516dd933fe4b41b2835b78c4ddc22",
     "every_s": 5.0
   },
   "moved": {
@@ -1607,12 +1617,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": {
@@ -1724,12 +1734,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": null
@@ -1832,12 +1842,12 @@ status: 200
   ],
   "guide": {
     "number": 7,
-    "revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672"
+    "revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1"
   },
   "github_url": "https://github.com/octo/demo/pull/7",
   "probe": {
     "number": 7,
-    "held": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+    "held": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
     "every_s": 5.0
   },
   "moved": null

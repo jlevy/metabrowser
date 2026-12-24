@@ -10,9 +10,16 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
 
-from metabrowser.builtin_plugins.github import gh_budget, pulls
+from metabrowser.builtin_plugins.github import gh_budget, provider_format, pulls
 from metabrowser.builtin_plugins.github.gh import GhError, gh_graphql
 from metabrowser.builtin_plugins.github.gh_lists import (
     UnreadableItemError,
@@ -28,24 +35,42 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PULL_RECORD_BLOB_KIND,
     PullRecord,
     Timestamp,
-    cut_text,
+    github_https_url,
+    normalize_reactions,
 )
 from metabrowser.builtin_plugins.github.pull_route import cached_pull_record
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
+from metabrowser.builtin_plugins.github.timeline_events import (
+    MAX_SUBJECT_BYTES,
+    PULL_ONLY_TIMELINE_NODES_FRAGMENT,
+    PULL_TIMELINE_ITEM_TYPES,
+    SHARED_TIMELINE_NODES_FRAGMENT,
+    CommentEnrichment,
+    ReviewThreadState,
+    TimelineEvent,
+    parse_closing_issues,
+    parse_review_threads,
+    parse_timeline_node,
+    timeline_event_key,
+)
 from metabrowser.builtin_plugins.github.urls import parse_repository_url
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
 from metabrowser.cache.provider_blobs import BlobMeta, select_blob_meta
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
+from metabrowser.objects.common import LinkedEntityRef, ReactionGroup
 
 # Public timeline samples and the 50/100 request comparison are in the Pulls plan.
 PAGE_SIZE: Final = 100
 MAX_PAGES: Final = 2
-MAX_PROVIDER_BYTES: Final = 96 * 1024
-MAX_SIDECAR_BYTES: Final = 128 * 1024
-MAX_SUBJECT_BYTES: Final = 240
+MAX_PROVIDER_BYTES: Final = 192 * 1024
+MAX_SIDECAR_BYTES: Final = 256 * 1024
 TIMEOUT_S: Final = 12
+# Projection version hashed into ``_discussion_revision`` so expanded timelines (resolved
+# review threads, closing issues, comment edit/minimized metadata, PR body reactions, and
+# all 29 timeline event types) replace cached v1 sidecars on upgrade.
+PULL_TIMELINE_PROJECTION: Final = provider_format.PULL_TIMELINE_PROJECTION
 # How long a page waits before it asks again for a timeline the budget refused. The
 # refusal costs GitHub nothing, so the wait only bounds the page's own asks: a freshness
 # window, since the process's ceiling frees a minute's spending at a time, and a hold or
@@ -54,7 +79,51 @@ TIMEOUT_S: Final = 12
 HELD_RETRY_S: Final = int(FRESHNESS_WINDOW_S)
 _GRAPHQL_MAX_NUMBER: Final = (1 << 31) - 1
 
-_QUERY: Final = """
+_TIMELINE_ITEMS_SELECTION: Final = (
+    f"""      timelineItems(first: 100, after: $cursor,
+        itemTypes: [{PULL_TIMELINE_ITEM_TYPES}]) {{
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{"""
+    + SHARED_TIMELINE_NODES_FRAGMENT
+    + PULL_ONLY_TIMELINE_NODES_FRAGMENT
+    + """
+        }
+      }"""
+)
+
+_QUERY: Final = (
+    """
+query MetabrowserPullTimeline($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  viewer { login }
+  rateLimit { cost }
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    pullRequest(number: $number) {
+      number baseRefName headRefOid lastEditedAt
+      reactionGroups { content reactors { totalCount } }
+      closingIssuesReferences(first: 20) {
+        nodes { number title state stateReason url repository { nameWithOwner } }
+      }
+      reviewThreads(first: 100) {
+        nodes {
+          isResolved isOutdated
+          resolvedBy { __typename login avatar_url:avatarUrl(size:40) }
+          comments(first: 1) { nodes { fullDatabaseId } }
+        }
+      }
+"""
+    + _TIMELINE_ITEMS_SELECTION
+    + """
+    }
+  }
+}
+"""
+)
+
+# Page-2 continuation query omitting single-shot PR details already read on page 1 so
+# GraphQL complexity points and response bytes are not billed twice.
+_CONTINUATION_QUERY: Final = (
+    """
 query MetabrowserPullTimeline($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   viewer { login }
   rateLimit { cost }
@@ -62,20 +131,14 @@ query MetabrowserPullTimeline($owner: String!, $name: String!, $number: Int!, $c
     nameWithOwner
     pullRequest(number: $number) {
       number baseRefName headRefOid
-      timelineItems(first: 100, after: $cursor,
-        itemTypes: [PULL_REQUEST_COMMIT, ISSUE_COMMENT, PULL_REQUEST_REVIEW]) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          __typename
-          ... on PullRequestCommit { commit { oid messageHeadline committedDate } }
-          ... on IssueComment { fullDatabaseId }
-          ... on PullRequestReview { fullDatabaseId state }
-        }
-      }
+"""
+    + _TIMELINE_ITEMS_SELECTION
+    + """
     }
   }
 }
 """
+)
 
 type _Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -90,31 +153,44 @@ class TimelineRequest(_Model):
     cached_only: bool = False
 
 
-class _Commit(_Model):
-    kind: Literal["commit"] = "commit"
-    oid: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
-    subject: Annotated[str, StringConstraints(max_length=MAX_SUBJECT_BYTES)]
-    committed_at: Timestamp | None
-
-
-class _Discussion(_Model):
-    kind: Literal["comment", "review"]
-    id: Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,19}$")]
-
-
-type _Event = Annotated[_Commit | _Discussion, Field(discriminator="kind")]
-
-
 class _Timeline(_Model):
     record_revision: _Revision
     state: Literal["complete", "partial", "unavailable"]
-    events: tuple[_Event, ...] = Field(default=(), max_length=PAGE_SIZE * MAX_PAGES)
+    events: tuple[TimelineEvent, ...] = Field(default=(), max_length=PAGE_SIZE * MAX_PAGES)
+    review_threads: tuple[ReviewThreadState, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
+    closing_issues: tuple[LinkedEntityRef, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
+    comment_meta: dict[str, CommentEnrichment] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    description_edited_at: Timestamp | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    description_reactions: tuple[ReactionGroup, ...] = Field(
+        default=(), exclude_if=lambda value: not value
+    )
     retryable: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
     # Set when the budget refused the read: how long the page waits before it asks again,
     # which it does for as long as the answer says so (:data:`HELD_RETRY_S`).
     retry_after_s: int | None = Field(
         default=None, ge=1, le=3600, exclude_if=lambda value: value is None
     )
+
+    @field_validator("closing_issues")
+    @classmethod
+    def _validate_closing_issues(
+        cls, value: tuple[LinkedEntityRef, ...]
+    ) -> tuple[LinkedEntityRef, ...]:
+        for item in value:
+            if item.repository is None:
+                if item.href != f"/issue/{item.number}":
+                    raise ValueError(f"unexpected local closing issue href: {item.href!r}")
+            elif github_https_url(item.href) is None:
+                raise ValueError(f"unsafe cross-repo closing issue href: {item.href!r}")
+        return value
 
 
 class _StoredTimeline(_Model):
@@ -123,16 +199,27 @@ class _StoredTimeline(_Model):
 
 
 def _discussion_revision(record: PullRecord) -> str:
-    # These are the inputs the projection orders. Edits to displayed text, checks, or
-    # a comparison leave their provider order intact. A base tip advance is also safe.
+    # Includes the projection version plus PR lifecycle/metadata and comment update
+    # timestamps so upgraded caches replace legacy timelines and non-comment changes
+    # (thread resolution, closing issues, labels, renames, state/draft transitions, and
+    # comment edits) invalidate the cached timeline sidecar while local body/base-tip
+    # mutations that leave updated_at intact still reuse the ordered discussion.
     identity = (
+        PULL_TIMELINE_PROJECTION,
         record.source,
         record.number,
         record.reader,
         record.pull.base.ref,
         record.pull.head.sha,
-        [(comment.id, comment.created_at) for comment in record.issue_comments],
+        record.pull.state,
+        record.pull.draft,
+        record.pull.merged,
+        record.pull.title,
+        record.pull.updated_at,
+        [(label.name, label.color) for label in record.pull.labels],
+        [(comment.id, comment.created_at, comment.updated_at) for comment in record.issue_comments],
         [(review.id, review.submitted_at) for review in record.reviews if review.submitted_at],
+        [(comment.id, comment.updated_at) for comment in record.review_comments],
     )
     return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
@@ -151,33 +238,19 @@ def unavailable(
     )
 
 
-def _event(raw: object) -> _Event | None:
-    node = as_dict(raw)
-    kind = node["__typename"]
-    if kind == "PullRequestCommit":
-        commit = as_dict(node["commit"])
-        subject = commit["messageHeadline"]
-        if not isinstance(subject, str):
-            raise ValueError("invalid commit subject")
-        subject, _ = cut_text(subject, MAX_SUBJECT_BYTES)
-        return _Commit(
-            oid=commit["oid"],
-            subject=subject.partition("\n")[0],
-            committed_at=commit.get("committedDate"),
-        )
-    if kind == "PullRequestReview" and node["state"] == "PENDING":
-        return None
-    if kind not in ("IssueComment", "PullRequestReview"):
-        raise ValueError("invalid timeline event")
-    ident = node["fullDatabaseId"]
-    if type(ident) is int:
-        ident = str(ident)
-    return _Discussion(kind="comment" if kind == "IssueComment" else "review", id=ident)
-
-
 def _page(
-    data: dict[str, Any], record: PullRecord, cursor: str | None
-) -> tuple[list[_Event], str | None]:
+    data: dict[str, Any],
+    record: PullRecord,
+    cursor: str | None,
+    comment_meta: dict[str, CommentEnrichment],
+) -> tuple[
+    list[TimelineEvent],
+    str | None,
+    tuple[ReviewThreadState, ...],
+    tuple[LinkedEntityRef, ...],
+    str | None,
+    tuple[ReactionGroup, ...],
+]:
     repository = as_dict(data["repository"])
     request = as_dict(repository["pullRequest"])
     # GitHub's answer for the name is the repository, renamed or not; the pull request's
@@ -195,14 +268,37 @@ def _page(
     nodes = page["nodes"]
     if not isinstance(nodes, list) or len(nodes) > PAGE_SIZE:
         raise ValueError("invalid timeline page")
-    events = [event for raw in nodes if (event := _event(raw)) is not None]
+    same_repo = str(repository.get("nameWithOwner") or "")
+    events = [
+        event
+        for raw in nodes
+        if (
+            event := parse_timeline_node(
+                raw, comment_meta=comment_meta, strict_unknown=True, same_repo=same_repo
+            )
+        )
+        is not None
+    ]
+    threads = parse_review_threads(request.get("reviewThreads")) if cursor is None else ()
+    closing = (
+        parse_closing_issues(request.get("closingIssuesReferences"), same_repo=same_repo)
+        if cursor is None
+        else ()
+    )
+    reactions = normalize_reactions(request.get("reactionGroups")) if cursor is None else ()
+    raw_edited = request.get("lastEditedAt") if cursor is None else None
+    edited = (
+        raw_edited
+        if isinstance(raw_edited, str) and len(raw_edited) == 20 and raw_edited.endswith("Z")
+        else None
+    )
     info = as_dict(page["pageInfo"])
     more = info["hasNextPage"]
     if type(more) is not bool:
         raise ValueError("invalid timeline pagination")
     following = info.get("endCursor")
     if not more:
-        return events, None
+        return events, None, threads, closing, edited, reactions
     if (
         not nodes
         or not isinstance(following, str)
@@ -210,22 +306,29 @@ def _page(
         or following == cursor
     ):
         raise ValueError("timeline cursor did not advance")
-    return events, following
+    return events, following, threads, closing, edited, reactions
 
 
 async def _project(
     owner: str, name: str, record: PullRecord, ask: TimelineRequest, *, deadline: float
 ) -> _Timeline:
-    events: list[_Event] = []
+    events: list[TimelineEvent] = []
     seen: set[tuple[str, str]] = set()
+    comment_meta: dict[str, CommentEnrichment] = {}
+    review_threads: tuple[ReviewThreadState, ...] = ()
+    closing_issues: tuple[LinkedEntityRef, ...] = ()
+    description_edited_at: str | None = None
+    description_reactions: tuple[ReactionGroup, ...] = ()
     cursor = None
     for _ in range(MAX_PAGES):
+        query = _QUERY if cursor is None else _CONTINUATION_QUERY
         try:
             async with asyncio.timeout_at(deadline):
                 data = await gh_graphql(
-                    _QUERY,
+                    query,
                     {"owner": owner, "name": name, "number": ask.number, "cursor": cursor},
                     max_bytes=MAX_PROVIDER_BYTES,
+                    now=pulls.utc_now(),
                 )
         except (GhError, TimeoutError) as exc:
             if isinstance(exc, GhError) and exc.state != "network_error":
@@ -234,11 +337,26 @@ async def _project(
                 record_revision=ask.record_revision,
                 state="unavailable" if cursor is None else "partial",
                 events=tuple(events),
+                review_threads=review_threads,
+                closing_issues=closing_issues,
+                comment_meta=comment_meta,
+                description_edited_at=description_edited_at,
+                description_reactions=description_reactions,
                 retryable=True,
             )
-        page, cursor = _page(data, record, cursor)
+        page, cursor, threads, closing, edited, reactions = _page(
+            data, record, cursor, comment_meta
+        )
+        if threads and not review_threads:
+            review_threads = threads
+        if closing and not closing_issues:
+            closing_issues = closing
+        if edited is not None:
+            description_edited_at = edited
+        if reactions and not description_reactions:
+            description_reactions = reactions
         for event in page:
-            key = (event.kind, event.oid if isinstance(event, _Commit) else event.id)
+            key = timeline_event_key(event)
             if key not in seen:
                 seen.add(key)
                 events.append(event)
@@ -248,6 +366,11 @@ async def _project(
         record_revision=ask.record_revision,
         state="complete" if cursor is None else "partial",
         events=tuple(events),
+        review_threads=review_threads,
+        closing_issues=closing_issues,
+        comment_meta=comment_meta,
+        description_edited_at=description_edited_at,
+        description_reactions=description_reactions,
     )
 
 
@@ -395,3 +518,19 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
         return unavailable(ask)
     finally:
         gate.release()
+
+
+__all__ = [
+    "HELD_RETRY_S",
+    "MAX_PAGES",
+    "MAX_PROVIDER_BYTES",
+    "MAX_SIDECAR_BYTES",
+    "MAX_SUBJECT_BYTES",
+    "PAGE_SIZE",
+    "PULL_TIMELINE_BLOB_KIND",
+    "PULL_TIMELINE_PROJECTION",
+    "TIMEOUT_S",
+    "TimelineRequest",
+    "read_timeline",
+    "unavailable",
+]

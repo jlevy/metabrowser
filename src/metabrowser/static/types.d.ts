@@ -6296,6 +6296,7 @@ declare global {
     | "not_logged_in"
     | "rate_limited"
     | "not_found_or_private"
+    | "is_pull_request"
     | "network_error"
     | "github_unavailable"
     | "gh_failed"

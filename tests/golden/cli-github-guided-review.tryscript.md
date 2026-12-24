@@ -35,7 +35,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "911c08462f932807a3a396fe6c4189005f2a1c1eb30e9c7d787dd008be378622",
+  "record_revision": "a2ad9a81efa16d8e2a5b3b2799940acb73a05b4543200e85e63d8831a6beed33",
   "state": "ready",
   "comparison": {
     "merge_base": "f92fd713acd521d4ebb62fb9f345ec927b8b6d1b",
@@ -243,7 +243,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7&step=2
 status: 200
 {
-  "record_revision": "911c08462f932807a3a396fe6c4189005f2a1c1eb30e9c7d787dd008be378622",
+  "record_revision": "a2ad9a81efa16d8e2a5b3b2799940acb73a05b4543200e85e63d8831a6beed33",
   "state": "ready",
   "comparison": {
     "merge_base": "f92fd713acd521d4ebb62fb9f345ec927b8b6d1b",
@@ -523,7 +523,7 @@ pull_request: 8 (merged; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=8
 status: 200
 {
-  "record_revision": "d02d5b302d16801a3d54d6b2f747a4c864d5bd41396470700af9f891ace510c7",
+  "record_revision": "58ce8b24637ec6ec7c78ee3ff888d503f2507a4e7acf53af591d6181207c1520",
   "state": "stale",
   "stale": {
     "guide": {
@@ -736,7 +736,7 @@ pull_request: 9 (closed; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=9
 status: 200
 {
-  "record_revision": "0bce3b28b4245dfa8df4b4e527c11d1e10b4db0d03de4f6c85463500dc84195c",
+  "record_revision": "8ecaa4ca338cebbc2f93f75351d187eb2832a6f629a1ee64d8566da2cfd1ed2d",
   "state": "invalid",
   "message": "Use one guided-review block in the pull request description."
 }
@@ -751,7 +751,7 @@ pull_request: 10 (draft; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=10
 status: 200
 {
-  "record_revision": "641c13ea31b757850edb1a7975ac1051b58a9e221bb96e4d9e3451fd7b8d8c45",
+  "record_revision": "0b3212c24fd2abfd523eddb59128c6b3d48076c51da3b6ba7557134d4a885a94",
   "state": "absent"
 }
 ? 0
@@ -768,7 +768,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7&step=3
 status: 200
 {
-  "record_revision": "911c08462f932807a3a396fe6c4189005f2a1c1eb30e9c7d787dd008be378622",
+  "record_revision": "a2ad9a81efa16d8e2a5b3b2799940acb73a05b4543200e85e63d8831a6beed33",
   "state": "step_not_found"
 }
 ? 0
@@ -1023,7 +1023,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "c94ee740113511383ac512893aba5474a9abbaf0682d5c2c1d14e0c34d88f6fa",
+  "record_revision": "ea126aa23336ac7bd024d8d02a05afdea25c9fcf0d902a8ec688d36b75537100",
   "state": "invalid",
   "message": "The guided-review block does not satisfy the v1 SoftSchema at items.0.items."
 }
@@ -1043,7 +1043,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "557044960be2266bdad47509035304e96c7f570d96c1890412966fdb93f9e3c4",
+  "record_revision": "04139204b05900544f07f1033d4b93b7b7a251440425ff83fc270d58f1ba7f7a",
   "state": "invalid",
   "message": "The guided-review block does not satisfy the v1 SoftSchema at items.0.items.0."
 }
@@ -1067,7 +1067,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "31d028cdc733dea569075a47a94209cbb6266d1147431af192171b7a4a77954d",
+  "record_revision": "07178a395b25a40848ef31c9d16403970d27ef86c508c5a0968ed0722051ab6c",
   "state": "invalid",
   "message": "This guide has more than 40 steps and groups."
 }
@@ -1305,7 +1305,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "d00da76d39499e284b2695500cae02e0880e399033092773f2120feb35158c62",
+  "record_revision": "cccdd9feaede66236987b2d2994ed22fd3a90f125e404e88bc6c953160a1e265",
   "state": "invalid",
   "message": "The guided-review block does not satisfy the v1 SoftSchema at items.1.references.0.end_line."
 }
@@ -1325,7 +1325,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "663b2ed2aac1c04f2cb6254ed7b3a99e1607e2b2ef681373d8ee62693c3e9026",
+  "record_revision": "10b943c0c933e72251aaec37f84902ded291a0d24bbb27fddb3b17b4d707c231",
   "state": "invalid",
   "message": "The guided-review block does not satisfy the v1 SoftSchema at items.1.references.0.path."
 }
@@ -1345,7 +1345,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "32aafedf49b0e5b2e7084d128ad1865a9f34646300742476f507f9a6689842fd",
+  "record_revision": "c185d92ca53faa2962a88eec17642890014f08bd2e046e6a776e5fa277047fd7",
   "state": "invalid",
   "message": "The guided-review block does not satisfy the v1 SoftSchema at items.1.references.0.pull."
 }
@@ -1365,7 +1365,7 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 api: /api/plugin/github/guided-review?number=7
 status: 200
 {
-  "record_revision": "73c9168b67a25f6610b7bb98608e1704fe74caadfd6391ae35e5821a7ff59a31",
+  "record_revision": "8bf126b2092ce7d02398c25e2e7a45b4cf71d203ae925c3a7c676be6ad432ff9",
   "state": "invalid",
   "message": "The guided-review block does not satisfy the v1 SoftSchema at items.1.references.0.commit."
 }

@@ -476,15 +476,16 @@ extra requests.
 - **`GET /api/plugin/github/pulls`:** Adopts `catalog_query.py` and upgraded
   `PullRequestSummary` rows plus cached `facets`.
 - **`GET /api/plugin/github/pull` and `POST /api/plugin/github/pull-refresh`:** Upgrade
-  to `PULL_RECORD_SCHEMA = 4` / `PULL_RECORD_PROJECTION = 3` carrying `assignees`,
-  `requested_reviewers`, `requested_teams`, `milestone`, `closing_issues`,
-  `participants`, `reactions`, `author_association`, `last_edited_at`, `is_minimized`,
-  `minimized_reason`, `locked`, `active_lock_reason`, and `review_threads` resolution
-  state (`is_resolved`, `is_outdated`, `resolved_by`). Existing conditional REST reads
-  supply assignees, requested reviewers/teams, milestone, lock state, reactions, and
-  author association at **zero extra REST calls**; one 1-point GraphQL read supplies
-  `closingIssuesReferences`, `participants`, `lastEditedAt`, `isMinimized`, and
-  `reviewThreads`.
+  to `PULL_RECORD_SCHEMA = 3` / `PULL_RECORD_PROJECTION = 3` carrying `assignees`,
+  `requested_reviewers`, `requested_teams`, `milestone`, `participants`, comment
+  `reactions`, `author_association`, `author_is_bot`, `locked`, `active_lock_reason`,
+  and comment permalinks from the existing conditional REST reads at **zero extra REST
+  calls**, while GraphQL `PullCore` (`reactionGroups`) and `MetabrowserPullTimeline`
+  carry PR description `reactions` (`description_reactions`), `closing_issues`,
+  `review_threads` resolution state (`is_resolved`, `is_outdated`, `resolved_by`),
+  `description_edited_at`, and per-comment `last_edited_at`/`is_minimized`/
+  `minimized_reason` inside the existing 1-point GraphQL timeline query (preserving
+  `request_count = 6` and `POINTS_PER_RECORD = 4`).
 - **`POST /api/plugin/github/pull-timeline`:** Expands `itemTypes` to include
   `PULL_REQUEST_COMMIT`, `ISSUE_COMMENT`, `PULL_REQUEST_REVIEW`, `CLOSED_EVENT`,
   `REOPENED_EVENT`, `MERGED_EVENT`, `CONVERT_TO_DRAFT_EVENT`, `READY_FOR_REVIEW_EVENT`,

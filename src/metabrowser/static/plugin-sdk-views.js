@@ -6252,6 +6252,13 @@
       noticeVisible: false,
       severity: "error",
     }),
+    is_pull_request: Object.freeze({
+      text: "This number is a pull request, not an issue.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: false,
+      severity: "warning",
+    }),
     not_github: Object.freeze({
       text: "This repository is not hosted on github.com.",
       autoPause: true,

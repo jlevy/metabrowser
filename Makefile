@@ -297,6 +297,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_github_pulls_priority.py \
 	tests/test_guided_review_route.py \
 	tests/test_github_pull_list.py \
+	tests/test_github_issue_record.py \
 	tests/test_pulls_nav.py \
 	tests/test_checkout_overlay.py \
 	tests/test_checkout_overlay_storage.py \

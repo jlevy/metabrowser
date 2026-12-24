@@ -2175,20 +2175,197 @@ async def pull_files_refresh_handler(request: Request) -> JSONResponse:
     return JSONResponse(answer, status_code=_REFRESH_STATUS[started], headers=_NO_STORE)
 
 
+async def issue_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/issue?number=<n>`` — strictly offline cached issue record."""
+
+    from metabrowser.builtin_plugins.github.issue_prefetch import note_issue_viewed
+    from metabrowser.builtin_plugins.github.issue_route import (
+        IssueRequestError,
+        issue_answer,
+        issue_envelope_etag,
+        issue_verified_header,
+        issue_view,
+        requested_issue_number,
+    )
+
+    try:
+        number = requested_issue_number(request.query_params)
+    except IssueRequestError as exc:
+        return _invalid_request(str(exc))
+    warm = request.query_params.get("warm")
+    if warm not in (None, "1"):
+        return _invalid_request('"warm" is 1')
+    await _resolve(request)
+    view = issue_view(request.app, number)
+    envelope, _freshness, stamp = await asyncio.to_thread(issue_answer, view)
+    if view.repository is not None:
+        start_for_pages()
+        if warm is None:
+            note_issue_viewed(view.coordinator, view.repository.source, number)
+    if view.kept is not None:
+        view.kept.saw_record(envelope["fetched_at"])
+    etag = issue_envelope_etag(envelope, stamp)
+    headers = {
+        **_NO_STORE,
+        "etag": etag,
+        **issue_verified_header(envelope, scanning=view.catalog_scanning),
+    }
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(dict(envelope), headers=headers)
+
+
+async def issue_refresh_handler(request: Request) -> JSONResponse:
+    """``POST /api/plugin/github/issue-refresh`` — start or join one issue's refresh."""
+
+    from metabrowser import event_log
+    from metabrowser.builtin_plugins.github.issue_route import (
+        IssueRequestError,
+        issue_answer,
+        issue_refresh_request,
+        issue_status_route,
+        issue_view,
+        refresh_answer_issue,
+        start_issue_refresh,
+    )
+
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = issue_refresh_request(body)
+    except IssueRequestError as exc:
+        return _invalid_request(str(exc))
+    span = event_log.current()
+    span.set(issue_number=ask.number, retry=ask.retry)
+    await _resolve(request)
+    view = issue_view(request.app, ask.number)
+    if view.repository is None or view.coordinator is None:
+        span.set(refresh="not_github")
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+        )
+    with _whose(ask.retry):
+        started = await start_issue_refresh(view, ask)
+    span.set(refresh=started)
+    after = issue_view(request.app, ask.number)
+    envelope, _freshness, _stamp = await asyncio.to_thread(issue_answer, after)
+    if after.kept is not None:
+        after.kept.saw_record(envelope["fetched_at"])
+    answer: dict[str, Any] = {
+        "refresh": started,
+        "issue": refresh_answer_issue(envelope, ask.held),
+        "status_route": issue_status_route(ask.number),
+    }
+    return JSONResponse(answer, status_code=_REFRESH_STATUS[started], headers=_NO_STORE)
+
+
+async def issue_markdown_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/issue-markdown?number=<n>&part=<part>`` — offline inert render."""
+
+    from metabrowser.builtin_plugins.github.issue_markdown import render_issue_part
+    from metabrowser.builtin_plugins.github.issue_route import (
+        IssueRequestError,
+        issue_view,
+        requested_issue_number,
+    )
+
+    try:
+        number = requested_issue_number(request.query_params)
+    except IssueRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = issue_view(request.app, number)
+    answer = await unless_disconnected(
+        request,
+        render_issue_part(view, request.query_params.get("part", "")),
+    )
+    if answer is None:
+        return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
+    status_code, body = answer
+    return JSONResponse(body, status_code=status_code, headers=_NO_STORE)
+
+
+async def issue_timeline_handler(request: Request) -> JSONResponse:
+    """``POST /api/plugin/github/issue-timeline`` — bounded cached issue timeline projection."""
+
+    from pydantic import ValidationError
+
+    from metabrowser.builtin_plugins.github.issue_timeline import (
+        IssueTimelineRequest,
+        read_issue_timeline,
+        unavailable_issue_timeline,
+    )
+    from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = IssueTimelineRequest.model_validate(body)
+    except ValidationError:
+        return _invalid_request('an issue timeline request requires "number" and "record_revision"')
+    await _resolve(request)
+    repository = served_repository(request.app)
+    answer = unavailable_issue_timeline(ask)
+    if repository is not None:
+        gate = getattr(request.app.state, "github_issue_timeline_gate", None)
+        if gate is None:
+            gate = request.app.state.github_issue_timeline_gate = asyncio.Lock()
+        read = await unless_disconnected(request, read_issue_timeline(repository, ask, gate))
+        if read is not None:
+            answer = read
+    if (refusal := pin_changed_response(request.headers.get(PIN_HEADER))) is not None:
+        return refusal
+    return JSONResponse(answer.model_dump(mode="json"), headers=_NO_STORE)
+
+
+async def issues_prefetch_handler(request: Request) -> JSONResponse:
+    """``GET`` / ``POST /api/plugin/github/issues-prefetch`` — visible-first issue prefetch lane."""
+
+    from metabrowser.builtin_plugins.github.issue_prefetch import (
+        IssuePrefetchRequestError,
+        issue_prefetch_request,
+        issue_prefetch_snapshot,
+        request_issue_prefetch,
+    )
+    from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+    from metabrowser.mirror_refresh import refresh_coordinator
+
+    await _resolve(request)
+    repository = served_repository(request.app)
+    coordinator = refresh_coordinator(request.app)
+    if request.method == "GET":
+        return JSONResponse(issue_prefetch_snapshot(coordinator, repository), headers=_NO_STORE)
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = issue_prefetch_request(body)
+    except IssuePrefetchRequestError as exc:
+        return _invalid_request(str(exc))
+    if repository is None or coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+        )
+    started, snapshot = request_issue_prefetch(coordinator, repository, ask)
+    status = 202 if started in ("started", "joined") else 200
+    return JSONResponse(
+        {"prefetch": started, "lane": snapshot}, status_code=status, headers=_NO_STORE
+    )
+
+
 __all__ = [
     "MAX_REFRESH_REQUEST_BYTES",
     "guided_review_handler",
-    "pull_files_handler",
-    "pull_files_summary_handler",
-    "pull_files_refresh_handler",
-    "pull_handler",
-    "pull_markdown_handler",
-    "pull_refresh_handler",
-    "pull_comparison_handler",
-    "pull_rendered_diff_handler",
-    "pull_size_handler",
-    "pull_statuses_handler",
+    "issue_handler",
+    "issue_markdown_handler",
+    "issue_refresh_handler",
+    "issue_timeline_handler",
     "issues_handler",
+    "issues_prefetch_handler",
     "issues_refresh_handler",
     "pulls_handler",
     "pulls_prefetch_handler",

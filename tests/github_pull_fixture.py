@@ -183,6 +183,10 @@ if args[:1] == ["api"]:
             path = exact if exact in scenario["api"] else "graphql:contributor-users"
         elif fields.get("query", "").lstrip().startswith("query MetabrowserPullTimeline("):
             path = "graphql:timeline:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
+        elif fields.get("query", "").lstrip().startswith("query MetabrowserIssueTimeline("):
+            path = "graphql:issue-timeline:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
+        elif fields.get("query", "").lstrip().startswith("query IssueEnrichment("):
+            path = "graphql:issue-enrichment:" + fields.get("number", "missing")
         elif fields.get("query", "").startswith("query PullStatus("):
             path = "graphql:status:" + fields.get("number", "missing") + ":" + fields.get("cursor", "start")
         elif fields.get("query", "").startswith("query PullStatuses("):
@@ -3119,6 +3123,206 @@ def seed_issue_catalog(
     return state
 
 
+def issue_record_entries(*, reader: str = READER, repository_id: str = "R_demo") -> dict[str, Any]:
+    """Synthetic REST and GraphQL responses for issue #101 (detail, comments, enrichment, timeline)."""
+    avatar = "https://avatars.githubusercontent.com/u/9919?v=4"
+    issue_path = "repos/octo/demo/issues/101"
+    comments_path = "repos/octo/demo/issues/101/comments?per_page=100&page=1"
+    enrich_key = "graphql:issue-enrichment:101"
+    timeline_key = "graphql:issue-timeline:101:start"
+    issue_body = {
+        "number": 101,
+        "title": "feat: add GitHub Issues browsing tab",
+        "body": "Add a read-only **Issues** tab alongside Pulls.\n\nTracks #99 and pull request #7.",
+        "state": "open",
+        "state_reason": None,
+        "labels": [
+            {"name": "enhancement", "color": "2700af", "description": "New feature or request"},
+            {"name": "ui", "color": "0e8a16", "description": "User interface"},
+        ],
+        "user": {"login": "maintainer", "avatar_url": avatar, "type": "User"},
+        "author_association": "OWNER",
+        "assignees": [{"login": "maintainer", "avatar_url": avatar, "type": "User"}],
+        "milestone": {
+            "number": 1,
+            "title": "v1.3",
+            "state": "open",
+            "due_on": "2026-11-01T00:00:00Z",
+            "open_issues": 2,
+            "closed_issues": 1,
+        },
+        "type": {"name": "Feature", "color": "blue", "description": "A new capability"},
+        "reactions": {
+            "+1": 6,
+            "-1": 0,
+            "laugh": 0,
+            "hooray": 2,
+            "confused": 0,
+            "heart": 1,
+            "rocket": 0,
+            "eyes": 0,
+        },
+        "comments": 1,
+        "locked": False,
+        "active_lock_reason": None,
+        "created_at": "2026-09-16T10:00:00Z",
+        "updated_at": "2026-09-16T18:00:00Z",
+        "closed_at": None,
+        "closed_by": None,
+        "sub_issues_summary": {"total": 2, "completed": 1},
+        "html_url": "https://github.com/octo/demo/issues/101",
+    }
+    comments_body = [
+        {
+            "id": 910001,
+            "user": {"login": "contributor", "avatar_url": avatar, "type": "User"},
+            "author_association": "CONTRIBUTOR",
+            "body": "Looks great! Ready to review in #7.",
+            "reactions": {"+1": 2, "heart": 1},
+            "html_url": "https://github.com/octo/demo/issues/101#issuecomment-910001",
+            "created_at": "2026-09-16T12:30:00Z",
+            "updated_at": "2026-09-16T12:45:00Z",
+        }
+    ]
+    enrichment_body = {
+        "data": {
+            "viewer": {"login": reader},
+            "rateLimit": {"cost": 1},
+            "repository": {
+                "id": repository_id,
+                "nameWithOwner": "octo/demo",
+                "issue": {
+                    "number": 101,
+                    "isPinned": False,
+                    "lastEditedAt": "2026-09-16T11:00:00Z",
+                    "issueType": {
+                        "name": "Feature",
+                        "color": "BLUE",
+                        "description": "A new capability",
+                    },
+                    "parent": None,
+                    "subIssuesSummary": {"total": 2, "completed": 1},
+                    "subIssues": {
+                        "nodes": [
+                            {
+                                "number": 99,
+                                "title": "docs: document local SQLite WAL layout",
+                                "state": "CLOSED",
+                                "stateReason": "COMPLETED",
+                                "url": "https://github.com/octo/demo/issues/99",
+                            },
+                            {
+                                "number": 102,
+                                "title": "fix: handle empty cache directory cleanly",
+                                "state": "OPEN",
+                                "stateReason": None,
+                                "url": "https://github.com/octo/demo/issues/102",
+                            },
+                        ]
+                    },
+                    "closedByPullRequestsReferences": {
+                        "nodes": [
+                            {
+                                "number": 7,
+                                "title": "Count to two",
+                                "state": "OPEN",
+                                "isDraft": False,
+                                "merged": False,
+                                "url": "https://github.com/octo/demo/pull/7",
+                                "repository": {"nameWithOwner": "octo/demo"},
+                            }
+                        ]
+                    },
+                    "participants": {
+                        "nodes": [
+                            {"__typename": "User", "login": "maintainer", "avatar_url": avatar},
+                            {"__typename": "User", "login": "contributor", "avatar_url": avatar},
+                        ]
+                    },
+                    "comments": {
+                        "nodes": [
+                            {
+                                "fullDatabaseId": "910001",
+                                "lastEditedAt": "2026-09-16T12:45:00Z",
+                                "isMinimized": False,
+                                "minimizedReason": None,
+                            }
+                        ]
+                    },
+                },
+            },
+        }
+    }
+    timeline_body = {
+        "data": {
+            "viewer": {"login": reader},
+            "rateLimit": {"cost": 1},
+            "repository": {
+                "id": repository_id,
+                "nameWithOwner": "octo/demo",
+                "issue": {
+                    "number": 101,
+                    "lastEditedAt": "2026-09-16T11:00:00Z",
+                    "timelineItems": {
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        "nodes": [
+                            {
+                                "__typename": "LabeledEvent",
+                                "id": "LE_101_1",
+                                "createdAt": "2026-09-16T10:05:00Z",
+                                "actor": {
+                                    "__typename": "User",
+                                    "login": "maintainer",
+                                    "avatar_url": avatar,
+                                },
+                                "label": {
+                                    "name": "enhancement",
+                                    "color": "2700af",
+                                    "description": "New feature or request",
+                                },
+                            },
+                            {
+                                "__typename": "IssueComment",
+                                "fullDatabaseId": "910001",
+                                "lastEditedAt": "2026-09-16T12:45:00Z",
+                                "isMinimized": False,
+                                "minimizedReason": None,
+                            },
+                            {
+                                "__typename": "CrossReferencedEvent",
+                                "id": "CRE_101_7",
+                                "createdAt": "2026-09-16T14:00:00Z",
+                                "willCloseTarget": True,
+                                "actor": {
+                                    "__typename": "User",
+                                    "login": "contributor",
+                                    "avatar_url": avatar,
+                                },
+                                "source": {
+                                    "__typename": "PullRequest",
+                                    "number": 7,
+                                    "title": "Count to two",
+                                    "state": "OPEN",
+                                    "isDraft": False,
+                                    "merged": False,
+                                    "url": "https://github.com/octo/demo/pull/7",
+                                    "repository": {"nameWithOwner": "octo/demo"},
+                                },
+                            },
+                        ],
+                    },
+                },
+            },
+        }
+    }
+    return {
+        issue_path: ok(issue_path, issue_body),
+        comments_path: ok(comments_path, comments_body),
+        enrich_key: ok(enrich_key, enrichment_body),
+        timeline_key: ok(timeline_key, timeline_body),
+    }
+
+
 def _install_issues_golden_fixture(directory: Path) -> None:
     """Install fake-gh + checkout + plainroot for ``cli-github-issues.tryscript.md``."""
     origin = build_origin(directory)
@@ -3129,6 +3333,8 @@ def _install_issues_golden_fixture(directory: Path) -> None:
     (directory / "empty.json").write_text("{}\n", encoding="utf-8")
     api = {
         **issue_catalog_entries(default_issue_items()),
+        **issue_record_entries(),
+        **label_entries(),
         **repo_metadata_entries(origin),
     }
     install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
@@ -3144,6 +3350,7 @@ def scenario(origin: Origin) -> dict[str, Any]:
         **lists,
         **catalog_entries(items),
         **issue_catalog_entries(default_issue_items()),
+        **issue_record_entries(),
         **label_entries(),
         **repo_metadata_entries(origin),
         **contributor_profiles_entries(origin),

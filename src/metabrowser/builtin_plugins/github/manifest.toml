@@ -105,6 +105,39 @@ route = "issues-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_refresh_handler"
 methods = ["POST"]
 
+# One GitHub issue's cached record, by number, with typed absent/pending/current/stale
+# state, labels lookup, and pull-request redirect hint. Strictly offline; never calls gh.
+[[data_hook]]
+route = "issue"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_handler"
+methods = ["GET"]
+
+# Start or join one issue's conditional REST + optional 1-point GraphQL enrichment refresh.
+[[data_hook]]
+route = "issue-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_refresh_handler"
+methods = ["POST"]
+
+# One text of a cached issue record (body or issue_comment/<id>) rendered offline as inert
+# HTML through KPress in the server's Markdown child. Never calls gh.
+[[data_hook]]
+route = "issue-markdown"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_markdown_handler"
+methods = ["GET"]
+
+# A selected issue's bounded Conversation timeline projection, cached in ProviderBlobStore
+# separately from the discussion record and sharing timeline event models with pull-timeline.
+[[data_hook]]
+route = "issue-timeline"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issue_timeline_handler"
+methods = ["POST"]
+
+# Background issue prefetch: reports or replaces the visible-first speculative issue queue.
+[[data_hook]]
+route = "issues-prefetch"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_prefetch_handler"
+methods = ["GET", "POST"]
+
 # Optional native stack membership. Reads never discover tooling or contact GitHub.
 [[data_hook]]
 route = "stacks"

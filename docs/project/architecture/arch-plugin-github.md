@@ -1643,6 +1643,11 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `pulls-refresh` | `POST` | The catalog job, and the scan of every open pull request’s status when it is due |
 | `issues` | `GET` | A filtered, sorted Issues catalog window with facets, or Quick Search completions with `mode=quick` |
 | `issues-refresh` | `POST` | The resumable Issues catalog scan and bounded closed-issue backfill job |
+| `issue` | `GET` | One cached GitHub issue’s envelope, labels lookup, and pull-request redirect hint |
+| `issue-refresh` | `POST` | That issue’s conditional REST and optional 1-point GraphQL enrichment refresh |
+| `issue-markdown` | `GET` | One text of a cached issue record (`body` or `issue_comment/<id>`), rendered inert |
+| `issue-timeline` | `POST` | Conversation’s bounded timeline of comments, lifecycle, label, assignment, and cross-reference events |
+| `issues-prefetch` | `GET`, `POST` | The background issue prefetch lane’s report, or a new speculative queue for it |
 | `pull-files` | `GET` | A pull request’s changed files |
 | `pull-files-refresh` | `POST` | That list’s refresh |
 | `pull-files-summary` | `GET` | What each named pull request’s cached list of changed files sums to, for its row’s change line |

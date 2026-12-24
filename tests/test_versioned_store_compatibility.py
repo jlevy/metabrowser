@@ -26,6 +26,9 @@ _NON_FAIL_CLOSED_MODULES: dict[str, str] = {
     "metabrowser.builtin_plugins.github.issue_catalog": (
         "ISSUE_CHECKPOINT_SCHEMA versions the issue_checkpoint row stored inside pull_catalog.sqlite3 (CATALOG_SCHEMA)"
     ),
+    "metabrowser.builtin_plugins.github.issue_record": (
+        "ISSUE_RECORD_SCHEMA versions disposable per-issue record cache payloads replaced on mismatch"
+    ),
     "metabrowser.builtin_plugins.github.provider_format": (
         "holds payload schema version constants for lazy format_id() computation; the catalog store itself is registered in VERSIONED_STORES"
     ),
