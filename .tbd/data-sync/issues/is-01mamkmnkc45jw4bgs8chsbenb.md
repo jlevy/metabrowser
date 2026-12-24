@@ -3,10 +3,11 @@ type: is
 id: is-01mamkmnkc45jw4bgs8chsbenb
 title: "P1.4: Shared github-list-chrome.js, issues-panel.js, issues-page.js on mountList, and /pulls list parity upgrades"
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies:
   - type: blocks
@@ -14,6 +15,9 @@ dependencies:
   - type: blocks
     target: is-01mamkmqsrpawwy9ym6f3rkkz3
 parent_id: is-01ma7gv981qj12njsytmqckv4s
+hold: null
+hold_until: null
 created_at: 2026-12-24T18:05:02.443Z
-updated_at: 2026-12-24T18:05:04.695Z
+updated_at: 2026-12-24T19:13:50.899Z
+started_at: 2026-12-24T19:13:50.899Z
 ---
