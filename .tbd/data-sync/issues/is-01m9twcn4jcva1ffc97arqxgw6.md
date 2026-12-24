@@ -5,7 +5,7 @@ title: Repository pulse, contributors, activity feed, and comprehensive overview
 kind: epic
 status: in_progress
 priority: 2
-version: 50
+version: 51
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -77,6 +77,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1189
     at: 2026-12-24T15:28:30.565Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1191
+    at: 2026-12-24T18:02:35.153Z
 delegate: antigravity-f9c9953b@macbookpro
 labels: []
 dependencies: []
@@ -109,7 +112,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-14T18:17:41.766Z
-updated_at: 2026-12-24T17:52:53.553Z
+updated_at: 2026-12-24T18:02:35.155Z
 started_at: 2026-12-15T15:50:54.666Z
 ---
 Approved 5-phase plan (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md, PR #1124): GitHub-parity repository standing in root .view-header (RP-3), expanded Repository Pulse above File Overview and README (RP-1=B), Activity (Y) and Contributors (C) root tabs with cached/refreshed GitHub profiles (RP-2, RP-4, RP-5), and phased read-only GitHub Issues (I, OD-8, superseding mb-9rrc). Builds natively on Object Model Phase 1 (Track Order A, OD-7) and live CATALOG_SCHEMA = 6 WAL + ProviderBlobStore (extending at CATALOG_SCHEMA = 7+).
