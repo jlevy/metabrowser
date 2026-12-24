@@ -2755,7 +2755,7 @@ async function main() {
           reason: null,
           freshness: "current",
           refreshing: false,
-          last_refresh: { outcome: "succeeded" },
+          last_refresh: { outcome: "succeeded", at: "2026-12-20T15:55:00Z" },
           attributions_by_git_id: {
             "git:aaaaaaaaaaaa": "OctoAlice",
             "git:bbbbbbbbbbbb": "OctoAlice",
