@@ -66,6 +66,7 @@ from metabrowser.updates.registry import (
     UpdateSourceResult,
     registered_update_source_providers,
     registered_update_sources,
+    source_cache_token,
 )
 from metabrowser.updates.sources import core_update_sources, resolve_default_branch
 
@@ -356,6 +357,29 @@ async def _gather_extra_sources(request: Request, *, is_repo: bool) -> tuple[Upd
     return tuple(collected)
 
 
+async def _collect_extra_tokens(
+    extra_sources: tuple[UpdateSource, ...], query: UpdateSourceRequest
+) -> tuple[tuple[str, str], ...] | None:
+    """Read lightweight cache tokens for every extra source, or ``None`` if any declines."""
+    if not extra_sources:
+        return ()
+    try:
+        raw_tokens = await asyncio.gather(
+            *(source_cache_token(source, query) for source in extra_sources)
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        log.warning("update source cache_token failed: %s", type(exc).__name__)
+        return None
+    pairs: list[tuple[str, str]] = []
+    for source, token in zip(extra_sources, raw_tokens, strict=True):
+        if token is None:
+            return None
+        pairs.append((source.id, token))
+    return tuple(pairs)
+
+
 def _etag_json_response(
     request: Request, scope_prefix: str, payload: dict[str, object]
 ) -> Response:
@@ -468,10 +492,26 @@ async def api_updates(request: Request) -> Response:
         return _etag_json_response(request, "updates\0plain", payload)
 
     extra_sources = await _gather_extra_sources(request, is_repo=True)
-    # Pure local-Git fast path memoizes settled responses under ref_state in route_memo.
+    # Memoize under ref_state (+ each extra source's read-only cache_token when all supply one).
     bucket_key = "" if bucket_model is None else f"{bucket_model.start}..{bucket_model.end}"
+    token_query = UpdateSourceRequest(
+        location=location,
+        repo_context=context,
+        window=window,
+        scope=scope,
+        since_s=since_s,
+        until_s=until_s,
+        now_s=now_s,
+        default_branch=None,
+        served_ref=served_ref,
+        sync=sync,
+        ref_state=state,
+    )
+    extra_tokens: tuple[tuple[str, str], ...] | None = (
+        await _collect_extra_tokens(extra_sources, token_query) if state is not None else None
+    )
     memo_key: tuple[str, ...] | None = None
-    if not extra_sources and state is not None:
+    if state is not None and extra_tokens is not None:
         memo_key = (
             "updates",
             location.identity,
@@ -486,6 +526,7 @@ async def api_updates(request: Request) -> Response:
             served_ref or "",
             clock_key,
             state,
+            *(f"{src_id}={tok}" for src_id, tok in extra_tokens),
         )
         kept = kept_answer(request, memo_key)
         if kept is not None:
@@ -529,7 +570,18 @@ async def api_updates(request: Request) -> Response:
         )
 
     payload = outcome.response.to_wire()
-    if memo_key is not None and outcome.response.complete and await ref_state(location) == state:
+    # Keep answers when no source failed and neither Git refs nor extra-source state moved
+    # mid-compose. Pending/stale GitHub sources are safe to memoize because their cache_token
+    # moves the instant a refresh commits or a freshness TTL expires.
+    memoizable = (
+        memo_key is not None
+        and all(src.state != "failed" for src in outcome.response.sources)
+        and await ref_state(location) == state
+    )
+    if memoizable and extra_sources:
+        after_tokens = await _collect_extra_tokens(extra_sources, token_query)
+        memoizable = after_tokens == extra_tokens
+    if memoizable:
         return keep_answer(request, memo_key, payload)
 
     return _etag_json_response(request, f"updates\0{location.identity}", payload)

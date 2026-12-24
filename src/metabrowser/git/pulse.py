@@ -5238,17 +5238,30 @@ class PulseIndexService:
         ):
             remaining = self._max_commits - len(prior.commit_timestamps)
             if remaining > 0:
-                delta = await _stream_log_walk(
-                    location,
-                    stdin_revisions=(head_oid, f"^{prior.head_oid}"),
-                    head_oid=head_oid,
-                    max_commits=remaining,
-                    prefix_stride=self._prefix_commits,
-                    timeout_s=self._walk_timeout_s,
-                    boundary=boundary,
-                    on_first_commit=on_first,
-                    on_checkpoint=on_checkpoint,
+                delta_commits_all_task = asyncio.create_task(
+                    self._resolve_commits_all_concurrent(
+                        location=location,
+                        head_oid=head_oid,
+                        state=state,
+                    )
                 )
+                try:
+                    delta = await _stream_log_walk(
+                        location,
+                        stdin_revisions=(head_oid, f"^{prior.head_oid}"),
+                        head_oid=head_oid,
+                        max_commits=remaining,
+                        prefix_stride=self._prefix_commits,
+                        timeout_s=self._walk_timeout_s,
+                        boundary=boundary,
+                        on_first_commit=on_first,
+                        on_checkpoint=on_checkpoint,
+                    )
+                except BaseException:
+                    delta_commits_all_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await delta_commits_all_task
+                    raise
                 if not delta.truncated:
                     spliced = _splice_first_parent_chain(
                         head_oid,
@@ -5307,11 +5320,11 @@ class PulseIndexService:
                         ]
                         shallow_since = min(shallow_candidates) if shallow_candidates else None
                         commits_default = len(merged_ts)
-                        commits_all = await self._resolve_commits_all(
-                            location=location,
-                            head_oid=head_oid,
-                            commits_default=commits_default,
-                            state=state,
+                        raw_delta_all = await delta_commits_all_task
+                        commits_all = (
+                            commits_default
+                            if isinstance(raw_delta_all, _PulseSameAsDefault)
+                            else raw_delta_all
                         )
                         generation = _index_generation(
                             scope=PulseScope.default,
@@ -5357,34 +5370,52 @@ class PulseIndexService:
                             ),
                             True,
                         )
+                # Delta walk was truncated or could not splice: cancel unused commits_all prefetch
+                # before falling through to the full cold walk.
+                delta_commits_all_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await delta_commits_all_task
 
-        # Cold single-pass streaming walk of ``[head_oid]``.
-        walk = await _stream_log_walk(
-            location,
-            stdin_revisions=(head_oid,) if head_oid is not None else (),
-            head_oid=head_oid,
-            max_commits=self._max_commits,
-            prefix_stride=self._prefix_commits,
-            timeout_s=self._walk_timeout_s,
-            boundary=boundary,
-            on_first_commit=on_first,
-            on_checkpoint=on_checkpoint,
+        # Cold single-pass streaming walk of ``[head_oid]``, overlapping ``git rev-list --count``
+        # for ``commits_all`` so the two independent Git processes execute concurrently.
+        commits_all_task = asyncio.create_task(
+            self._resolve_commits_all_concurrent(
+                location=location,
+                head_oid=head_oid,
+                state=state,
+            )
         )
-        fp_oids, fp_ts, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
-        shallow_since = walk.min_boundary_ts
-        if shallow and shallow_since is None and boundary:
-            shallow_since = await _probe_shallow_since(location, boundary)
+        try:
+            walk = await _stream_log_walk(
+                location,
+                stdin_revisions=(head_oid,) if head_oid is not None else (),
+                head_oid=head_oid,
+                max_commits=self._max_commits,
+                prefix_stride=self._prefix_commits,
+                timeout_s=self._walk_timeout_s,
+                boundary=boundary,
+                on_first_commit=on_first,
+                on_checkpoint=on_checkpoint,
+            )
+            fp_oids, fp_ts, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
+            shallow_since = walk.min_boundary_ts
+            if shallow and shallow_since is None and boundary:
+                shallow_since = await _probe_shallow_since(location, boundary)
 
-        if walk.truncated and head_oid is not None:
-            commits_default = await _rev_list_count(location, (head_oid,))
-        else:
-            commits_default = len(walk.commit_timestamps)
+            if walk.truncated and head_oid is not None:
+                commits_default = await _rev_list_count(location, (head_oid,))
+            else:
+                commits_default = len(walk.commit_timestamps)
 
-        commits_all = await self._resolve_commits_all(
-            location=location,
-            head_oid=head_oid,
-            commits_default=commits_default,
-            state=state,
+            raw_commits_all = await commits_all_task
+        except BaseException:
+            commits_all_task.cancel()
+            with contextlib.suppress(BaseException):
+                await commits_all_task
+            raise
+
+        commits_all = (
+            commits_default if isinstance(raw_commits_all, _PulseSameAsDefault) else raw_commits_all
         )
         latest = walk.head_commit or walk.newest_commit
         generation = _index_generation(
@@ -5524,14 +5555,13 @@ class PulseIndexService:
             False,
         )
 
-    async def _resolve_commits_all(
+    async def _resolve_commits_all_concurrent(
         self,
         *,
         location: GitLocation,
         head_oid: str | None,
-        commits_default: int | None,
         state: str | None,
-    ) -> int | None:
+    ) -> int | None | _PulseSameAsDefault:
         if state is not None:
             existing_all = self._ready.get((location.identity, PulseScope.all))
             if existing_all is not None and existing_all.state_token == state:
@@ -5544,8 +5574,21 @@ class PulseIndexService:
         if not targets:
             return 0
         if head_oid is not None and set(targets) == {head_oid}:
-            return commits_default
+            return _COMMITS_ALL_SAME_AS_DEFAULT
         return await _rev_list_count(location, targets)
+
+    async def _resolve_commits_all(
+        self,
+        *,
+        location: GitLocation,
+        head_oid: str | None,
+        commits_default: int | None,
+        state: str | None,
+    ) -> int | None:
+        raw = await self._resolve_commits_all_concurrent(
+            location=location, head_oid=head_oid, state=state
+        )
+        return commits_default if isinstance(raw, _PulseSameAsDefault) else raw
 
     async def _resolve_commits_default(
         self,
@@ -5572,6 +5615,13 @@ class PulseIndexService:
         if set(all_targets) == {head_oid}:
             return commits_all
         return await _rev_list_count(location, (head_oid,))
+
+
+class _PulseSameAsDefault:
+    """Sentinel indicating ``scope=all`` targets equal ``{head_oid}`` so ``commits_all == commits_default``."""
+
+
+_COMMITS_ALL_SAME_AS_DEFAULT: Final = _PulseSameAsDefault()
 
 
 @dataclass

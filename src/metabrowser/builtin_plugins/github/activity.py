@@ -36,7 +36,9 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -55,14 +57,18 @@ from pydantic import (
 )
 
 from metabrowser import kpress_adapter
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
     ContributorProfile,
     git_id_from_email_hash,
 )
-from metabrowser.builtin_plugins.github.gh import GhResponse
+from metabrowser.builtin_plugins.github.gh import (
+    GhResponse,
+    invalidate_account_cache,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     PageTooLargeError,
     PullDataError,
@@ -118,6 +124,7 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
 )
 from metabrowser.cache.locks import run_lock_section
+from metabrowser.cache.paths import source_pulls_catalog
 from metabrowser.commit_ids import short_commit
 from metabrowser.config_file import (
     EMPTY_CONTRIBUTOR_ALIASES,
@@ -128,6 +135,7 @@ from metabrowser.config_file import (
 )
 from metabrowser.diff.markdown_projection_worker import InertRenderRefused
 from metabrowser.git.wire import is_full_revision
+from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 from metabrowser.objects.common import (
@@ -140,6 +148,7 @@ from metabrowser.objects.common import (
     format_utc_timestamp,
     parse_utc_timestamp,
 )
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.settings import (
     REPO_ACTIVITY_BRANCHES_MAX,
     REPO_ACTIVITY_COMMIT_GROUPS_MAX_PULLS,
@@ -413,14 +422,71 @@ class ActivityEnvelope(TypedDict):
 # A refused cache write still backs off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
 
+# Bounded in-process response memo for ``GET /api/plugin/github/activity``, keyed by
+# validated query parameters, refreshing flags, and a lightweight read-only SQLite +
+# unwritten + freshness token. Eliminates full SQLite scans, Pydantic validation, and
+# 207 KB JSON re-encoding during 250 ms polling and tab revisits.
+_ACTIVITY_MEMO_MAX_ENTRIES: Final[int] = 32
+_ACTIVITY_MEMO_LOCK: Final = threading.Lock()
 
-def _clear_caches_for_source(home: str, _slug: str) -> None:
+
+@dataclass(frozen=True, slots=True)
+class _ActivityMemoEntry:
+    envelope: ActivityEnvelope
+    etag: str
+    stamp: PullRefreshStamp | None
+    freshness_window_s: float
+    cached_fresh_s: float
+    cached_body: bytes
+    valid_min_s: int
+    valid_max_s: int
+
+
+@dataclass(frozen=True, slots=True)
+class CachedActivityAnswer:
+    """Memoized ``GET /api/plugin/github/activity`` answer ready for 304 or 200 delivery."""
+
+    etag: str
+    fresh_s: float
+    cached_fresh_s: float
+    cached_body: bytes
+    envelope: ActivityEnvelope
+
+    def body_bytes(self) -> bytes:
+        if self.fresh_s == self.cached_fresh_s:
+            return self.cached_body
+        updated = dict(self.envelope)
+        updated["fresh_for_s"] = self.fresh_s
+        return json.dumps(updated, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+_ACTIVITY_MEMO: OrderedDict[tuple[object, ...], _ActivityMemoEntry] = OrderedDict()
+
+
+def _clear_activity_memo(home: str | None = None, slug: str | None = None) -> None:
+    with _ACTIVITY_MEMO_LOCK:
+        if home is None:
+            _ACTIVITY_MEMO.clear()
+            return
+        stale = [
+            key for key in _ACTIVITY_MEMO if key[0] == home and (slug is None or key[1] == slug)
+        ]
+        for key in stale:
+            _ACTIVITY_MEMO.pop(key, None)
+
+
+def _clear_caches_for_source(home: str, slug: str) -> None:
     _UNWRITTEN.clear_home(home)
+    _clear_activity_memo(home, slug)
 
 
 def forget() -> None:
-    """Forget every unwritten outcome remembered by this process; for tests."""
+    """Forget every unwritten outcome and memoized response in this process; for tests."""
     _UNWRITTEN.clear()
+    _clear_activity_memo()
+
+
+register_root_callback(_clear_activity_memo)
 
 
 def activity_job_key(source: str) -> str:
@@ -1764,7 +1830,8 @@ async def refresh_repo_activity(
         repository = await claim_source(repository)
         async with slot if slot is not None else contextlib.nullcontext():
             await _check_hold(repository)
-            login = await active_account()
+            with reuse_verified_account(now=pull_list.utc_now()):
+                login = await active_account()
             reader = f"gh:{login}"
 
             prior = await asyncio.to_thread(
@@ -1786,13 +1853,44 @@ async def refresh_repo_activity(
                 else None
             )
 
-            act_resp, act_full_page = await _fetch_bounded_rest_page(
-                repository,
-                "activity",
-                etag=prior_act_etag,
-                subject="repository activity",
+            async def _fetch_endpoint(
+                endpoint: str, etag: str | None, subject: str
+            ) -> tuple[GhResponse, bool, str]:
+                resp, full_page = await _fetch_bounded_rest_page(
+                    repository, endpoint, etag=etag, subject=subject
+                )
+                return resp, full_page, utc_stamp(pull_list.utc_now())
+
+            act_task = asyncio.ensure_future(
+                _fetch_endpoint("activity", prior_act_etag, "repository activity")
             )
-            act_checked_at = utc_stamp(pull_list.utc_now())
+            ev_task = asyncio.ensure_future(
+                _fetch_endpoint("events", prior_ev_etag, "repository events")
+            )
+            fetches = (act_task, ev_task)
+            try:
+                await asyncio.gather(*fetches, return_exceptions=True)
+            except BaseException:
+                for task in fetches:
+                    task.cancel()
+                await asyncio.gather(*fetches, return_exceptions=True)
+                raise
+            # Surface any rate-limit refusal first so a secondary error never hides a hold;
+            # otherwise preserve deterministic activity-then-events failure precedence.
+            exceptions = [exc for task in fetches if (exc := task.exception()) is not None]
+            rate_exc = next(
+                (
+                    exc
+                    for exc in exceptions
+                    if isinstance(exc, PullDataError) and exc.state == "rate_limited"
+                ),
+                None,
+            )
+            if rate_exc is not None:
+                raise rate_exc
+            act_resp, act_full_page, act_checked_at = act_task.result()
+            ev_resp, ev_full_page, ev_checked_at = ev_task.result()
+
             if act_resp.status == 304:
                 if not act_full_page or prior_act_etag is None:
                     raise unconditional_304()
@@ -1811,13 +1909,6 @@ async def refresh_repo_activity(
                 )
                 new_act_etag = _valid_etag(act_resp.etag) if act_full_page else None
 
-            ev_resp, ev_full_page = await _fetch_bounded_rest_page(
-                repository,
-                "events",
-                etag=prior_ev_etag,
-                subject="repository events",
-            )
-            ev_checked_at = utc_stamp(pull_list.utc_now())
             poll_interval = _parse_poll_interval(
                 ev_resp.headers,
                 prior_payload.events_poll_interval_s if prior_payload is not None else None,
@@ -1840,12 +1931,15 @@ async def refresh_repo_activity(
                 )
                 new_ev_etag = _valid_etag(ev_resp.etag) if ev_full_page else None
 
-            # Verify no account switch occurred during the REST reads (0-cost conditional /user).
-            if await active_account() != login:
-                raise PullDataError(
-                    "account_changed",
-                    "GitHub account changed while reading repository activity",
-                )
+            # Verify no account switch occurred during the REST reads; within the short TTL
+            # on unchanged gh config/hosts.yml this returns immediately without spawning gh.
+            with reuse_verified_account(now=pull_list.utc_now()):
+                if await active_account() != login:
+                    invalidate_account_cache()
+                    raise PullDataError(
+                        "account_changed",
+                        "GitHub account changed while reading repository activity",
+                    )
 
         now = utc_stamp(pull_list.utc_now())
         payload, _encoded = _fit_payload(
@@ -2389,6 +2483,435 @@ def envelope_etag(envelope: ActivityEnvelope) -> str:
     return build_scoped_etag(f"activity-{digest[:32]}")
 
 
+_TOKEN_READ_OPCODES: Final[int] = 50_000
+
+
+def _stat_pair(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _stamp_signature(stamp: PullRefreshStamp | None) -> tuple[object, ...] | None:
+    if stamp is None:
+        return None
+    return (stamp.outcome, stamp.at, stamp.reader, stamp.reset_at, stamp.message)
+
+
+def _read_catalog_cache_token(
+    repository: ListedRepository,
+    *,
+    include_open_health: bool,
+    include_contributors: bool,
+    include_stacks: bool,
+    catalog_refreshing: bool = False,
+    branches: Sequence[str] = (),
+) -> str | None:
+    """Lightweight, strictly read-only token of every input read for *repository*.
+
+    Executes one small metadata query inside :func:`catalog_read_snapshot` (zero full
+    row JSON decoding, zero writes, zero schema changes) combined with file stats,
+    in-memory unwritten outcomes, live freshness/hold transition flags, and optional
+    alias/branch-pull tokens. Returns ``None`` on transient/unreadable SQLite errors so
+    callers safely bypass memoization.
+    """
+    db_path = repository.home / source_pulls_catalog(repository.slug)
+    wal_path = Path(f"{db_path}-wal")
+    db_stat = _stat_pair(db_path)
+    wal_stat = _stat_pair(wal_path)
+    now_dt = pull_list.utc_now()
+    unwritten = _UNWRITTEN.last_refresh(repository.home, repository.source, None)
+    unwritten_sig = _stamp_signature(unwritten)
+    meta_unwritten_sig = _stamp_signature(
+        repo_metadata._UNWRITTEN.last_refresh(  # pyright: ignore[reportPrivateUsage]
+            repository.home, repository.source, None
+        )
+    )
+    unwritten_fresh = snapshot_freshness(unwritten, REPO_ACTIVITY_FRESH_FOR_S) > 0
+    unwritten_hold = unwritten is not None and pull_list.rate_limit_holds(unwritten, now=now_dt)
+    alias_digest = _active_aliases(repository).digest if include_contributors else ""
+    ref_pulls_token = (
+        ref_pulls_of(repository, refreshing=catalog_refreshing).token if branches else ""
+    )
+
+    def probe(
+        db: sqlite3.Connection, version: int, checkpoint: CatalogState | None
+    ) -> dict[str, Any]:
+        cp_sig: object = None
+        if checkpoint is not None and checkpoint.source == repository.source:
+            cp_sig = [
+                checkpoint.reader,
+                checkpoint.epoch,
+                checkpoint.revision,
+                checkpoint.watermark,
+                bool(checkpoint.done["all"]),
+                checkpoint.totals["open"],
+                checkpoint.cached["all"],
+            ]
+
+        act_rows_meta: list[list[object]] = []
+        active_stamps: list[PullRefreshStamp] = []
+        row_order: list[
+            tuple[tuple[str, str, int, int, int], PullRefreshStamp, int | None, bool]
+        ] = []
+        if version >= 5:
+            raw_act = db.execute(
+                "SELECT key, version, updated_at, length(body), rowid, "
+                "json_extract(body, '$.revision'), "
+                "json_extract(body, '$.observed_at'), "
+                "json_extract(body, '$.seq'), "
+                "json_extract(body, '$.last_refresh'), "
+                "json_extract(body, '$.payload.events_poll_interval_s'), "
+                "(json_type(body, '$.payload') = 'object') "
+                "FROM repo_ops WHERE key >= ? AND key < ? ORDER BY key",
+                (_REPO_ACTIVITY_OP_PREFIX, _REPO_ACTIVITY_OP_UPPER),
+            ).fetchall()
+            for (
+                key,
+                op_ver,
+                op_upd,
+                body_len,
+                rowid,
+                rev,
+                obs_at,
+                seq,
+                raw_stamp_json,
+                poll_s,
+                has_payload,
+            ) in raw_act:
+                act_rows_meta.append(
+                    [key, op_ver, op_upd, body_len, rowid, rev, obs_at, seq, bool(has_payload)]
+                )
+                if isinstance(raw_stamp_json, str):
+                    with contextlib.suppress(ValueError, ValidationError):
+                        parsed_stamp = PullRefreshStamp.model_validate(
+                            normalize_persisted_stamp_outcome(json.loads(raw_stamp_json))
+                        )
+                        active_stamps.append(parsed_stamp)
+                        reader = (
+                            key.removeprefix(_REPO_ACTIVITY_OP_PREFIX)
+                            if isinstance(key, str)
+                            else ""
+                        )
+                        order_key = (
+                            obs_at if isinstance(obs_at, str) else "",
+                            parsed_stamp.at,
+                            seq if (type(seq) is int and seq >= 0) else 0,
+                            rowid if type(rowid) is int else 0,
+                            1 if reader else 0,
+                        )
+                        clean_poll = (
+                            poll_s
+                            if (
+                                type(poll_s) is int
+                                and _MIN_POLL_INTERVAL_S <= poll_s <= _MAX_POLL_INTERVAL_S
+                            )
+                            else None
+                        )
+                        row_order.append((order_key, parsed_stamp, clean_poll, bool(has_payload)))
+
+            op_keys = (
+                (_LIST_REFRESH_ALL_KEY, STATUSES_SCAN_OP_KEY)
+                if include_open_health
+                else (_LIST_REFRESH_ALL_KEY,)
+            )
+            placeholders = ",".join("?" for _ in op_keys)
+            side_ops = db.execute(
+                f"SELECT key, version, updated_at, length(body) FROM repo_ops "
+                f"WHERE key IN ({placeholders}) ORDER BY key",
+                op_keys,
+            ).fetchall()
+        else:
+            side_ops = []
+
+        active_hold = _pick_longest_active_hold(active_stamps, now=now_dt)
+        latest_entry = max(row_order, key=lambda item: item[0]) if row_order else None
+        durable_stamp = (
+            active_hold
+            if active_hold is not None
+            else (latest_entry[1] if latest_entry is not None else None)
+        )
+        effective_stamp = _UNWRITTEN.last_refresh(repository.home, repository.source, durable_stamp)
+        # Pick the poll interval of the active reader's row if present.
+        active_poll_s: int | None = None
+        if latest_entry is not None and latest_entry[3]:
+            active_poll_s = latest_entry[2]
+        if effective_stamp is not None and effective_stamp.reader is not None:
+            for item in row_order:
+                if item[1].reader == effective_stamp.reader and item[3]:
+                    active_poll_s = item[2]
+                    break
+        freshness_window = (
+            max(REPO_ACTIVITY_FRESH_FOR_S, float(active_poll_s))
+            if active_poll_s is not None
+            else REPO_ACTIVITY_FRESH_FOR_S
+        )
+        is_fresh = snapshot_freshness(effective_stamp, freshness_window) > 0
+        hold_active = active_hold is not None or unwritten_hold
+
+        pulls_sig: object = None
+        if version >= 6 and cp_sig is not None:
+            pulls_sig = list(
+                db.execute(
+                    "SELECT count(*), coalesce(max(updated_at), ''), coalesce(max(number), 0) "
+                    "FROM pulls"
+                ).fetchone()
+            )
+
+        status_sig: object = None
+        if include_open_health and version >= 3 and cp_sig is not None:
+            status_sig = list(
+                db.execute(
+                    "SELECT count(*), coalesce(max(observed_at), ''), coalesce(max(number), 0) "
+                    "FROM pull_status"
+                ).fetchone()
+            )
+
+        meta_sig: list[list[object]] = []
+        if version >= 7:
+            meta_sig = [
+                list(row)
+                for row in db.execute(
+                    "SELECT reader, revision, observed_at, rowid FROM repo_metadata "
+                    "WHERE source = ? ORDER BY reader",
+                    (repository.source,),
+                ).fetchall()
+            ]
+
+        contrib_sig: object = None
+        if include_contributors and version >= 8:
+            prof = db.execute(
+                "SELECT count(*), coalesce(max(observed_at), ''), coalesce(max(rowid), 0) "
+                "FROM contributor_profiles WHERE source = ?",
+                (repository.source,),
+            ).fetchone()
+            attr = db.execute(
+                "SELECT count(*), coalesce(max(resolved_at), ''), coalesce(max(rowid), 0) "
+                "FROM commit_attributions WHERE source = ?",
+                (repository.source,),
+            ).fetchone()
+            contrib_sig = [list(prof), list(attr)]
+
+        stacks_sig: object = None
+        if include_stacks and version >= 5:
+            stack_blobs = [
+                list(row)
+                for row in db.execute(
+                    "SELECT entity_key, revision, blob_sha256, byte_size, observed_at "
+                    "FROM blob_meta WHERE kind = 'pull_stacks' ORDER BY entity_key"
+                ).fetchall()
+            ]
+            stack_op = db.execute(
+                "SELECT version, updated_at FROM repo_ops WHERE key = 'stacks_refresh'"
+            ).fetchone()
+            stacks_sig = [stack_blobs, list(stack_op) if stack_op is not None else None]
+
+        return {
+            "v": version,
+            "cp": cp_sig,
+            "act": act_rows_meta,
+            "ops": [list(r) for r in side_ops],
+            "pulls": pulls_sig,
+            "status": status_sig,
+            "meta": meta_sig,
+            "contrib": contrib_sig,
+            "stacks": stacks_sig,
+            "fresh": is_fresh,
+            "hold": hold_active,
+        }
+
+    try:
+        db_part: object = catalog_read_snapshot(
+            repository.home,
+            repository.slug,
+            probe,
+            default=None,
+            strict=True,
+            read_opcodes=_TOKEN_READ_OPCODES,
+        )
+    except FileNotFoundError:
+        db_part = {"absent": True, "fresh": unwritten_fresh, "hold": unwritten_hold}
+    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        return None
+
+    full = {
+        "db_stat": db_stat,
+        "wal_stat": wal_stat,
+        "db": db_part,
+        "unwritten": unwritten_sig,
+        "meta_unwritten": meta_unwritten_sig,
+        "aliases": alias_digest,
+        "ref_pulls": ref_pulls_token,
+    }
+    encoded = json.dumps(full, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:32]
+
+
+def _window_validity_bounds(
+    snapshot: ActivitySnapshot,
+    window: UpdatesWindow,
+    effective_now: int,
+) -> tuple[int, int]:
+    """Exact ``[valid_min_s, valid_max_s]`` range where ``now_s`` yields identical window filtering."""
+    duration = WINDOW_SECONDS[window]
+    if duration is None:
+        return 0, _MAX_NOW_EPOCH
+    since_s = max(0, effective_now - duration)
+    # Never reuse a narrower SQLite ``updated_at >= since_s`` scan if a clock moves backwards.
+    valid_min = effective_now
+    valid_max = _MAX_NOW_EPOCH
+
+    def _bound(ts_iso: str | None) -> None:
+        nonlocal valid_min, valid_max
+        if ts_iso is None:
+            return
+        try:
+            ts = _epoch_of(ts_iso)
+        except ValueError:
+            return
+        if ts > effective_now:
+            valid_max = min(valid_max, ts - 1)
+        elif ts >= since_s:
+            valid_min = max(valid_min, ts)
+            valid_max = min(valid_max, ts + duration)
+        else:
+            valid_min = max(valid_min, ts + duration + 1)
+
+    payload = snapshot.activity_row.payload if snapshot.activity_row is not None else None
+    if payload is not None:
+        for act_item in payload.activity_items:
+            _bound(act_item.timestamp)
+        for ev_item in payload.event_items:
+            _bound(ev_item.timestamp)
+    if snapshot.pulls_available:
+        for row in snapshot.pull_rows:
+            _bound(row.created_at)
+            _bound(row.merged_at)
+            _bound(row.closed_at)
+            _bound(row.updated_at)
+    return valid_min, valid_max
+
+
+def cached_activity_response(
+    view: ActivityView,
+    *,
+    window: UpdatesWindow = UpdatesWindow.d30,
+    now_s: int | None = None,
+    branches: Sequence[str] = (),
+) -> CachedActivityAnswer:
+    """Return a memoized ``GET /api/plugin/github/activity`` answer (ETag + encoded body)."""
+    repository = view.repository
+    effective_now = now_s if now_s is not None else int(pull_list.utc_now().timestamp())
+    branch_tuple = tuple(branches)
+    if repository is None:
+        env = build_activity_envelope(
+            view, _empty_snapshot(), window=window, now_s=effective_now, branches=branch_tuple
+        )
+        etag = envelope_etag(env)
+        body = json.dumps(dict(env), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return CachedActivityAnswer(
+            etag=etag,
+            fresh_s=env["fresh_for_s"],
+            cached_fresh_s=env["fresh_for_s"],
+            cached_body=body,
+            envelope=env,
+        )
+
+    token = _read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=False,
+        include_stacks=True,
+        catalog_refreshing=view.catalog_refreshing,
+        branches=branch_tuple,
+    )
+    memo_key: tuple[object, ...] | None = None
+    if token is not None:
+        memo_key = (
+            str(repository.home),
+            repository.slug,
+            repository.source,
+            window.value,
+            branch_tuple,
+            view.refreshing,
+            view.catalog_refreshing,
+            f"now:{now_s}" if now_s is not None else "live",
+            token,
+        )
+        with _ACTIVITY_MEMO_LOCK:
+            entry = _ACTIVITY_MEMO.get(memo_key)
+            if entry is not None and (
+                now_s is not None or (entry.valid_min_s <= effective_now <= entry.valid_max_s)
+            ):
+                _ACTIVITY_MEMO.move_to_end(memo_key)
+                fresh_s = snapshot_freshness(entry.stamp, entry.freshness_window_s)
+                return CachedActivityAnswer(
+                    etag=entry.etag,
+                    fresh_s=fresh_s,
+                    cached_fresh_s=entry.cached_fresh_s,
+                    cached_body=entry.cached_body,
+                    envelope=entry.envelope,
+                )
+
+    since_s = _window_since_s(window, effective_now)
+    snapshot = read_activity_snapshot(
+        repository,
+        since_s=since_s,
+        include_open_health=True,
+        include_contributors=False,
+        include_stacks=True,
+    )
+    env = build_activity_envelope(
+        view, snapshot, window=window, now_s=effective_now, branches=branch_tuple
+    )
+    etag = envelope_etag(env)
+    body = json.dumps(dict(env), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+    if memo_key is not None and not snapshot.pulls_degraded:
+        after_token = _read_catalog_cache_token(
+            repository,
+            include_open_health=True,
+            include_contributors=False,
+            include_stacks=True,
+            catalog_refreshing=view.catalog_refreshing,
+            branches=branch_tuple,
+        )
+        if after_token == token:
+            stamp = last_refresh(repository.home, repository.source, snapshot)
+            payload = snapshot.activity_row.payload if snapshot.activity_row is not None else None
+            freshness_window_s = effective_freshness_s(payload)
+            valid_min_s, valid_max_s = (
+                (0, _MAX_NOW_EPOCH)
+                if now_s is not None
+                else _window_validity_bounds(snapshot, window, effective_now)
+            )
+            entry = _ActivityMemoEntry(
+                envelope=env,
+                etag=etag,
+                stamp=stamp,
+                freshness_window_s=freshness_window_s,
+                cached_fresh_s=env["fresh_for_s"],
+                cached_body=body,
+                valid_min_s=valid_min_s,
+                valid_max_s=valid_max_s,
+            )
+            with _ACTIVITY_MEMO_LOCK:
+                _ACTIVITY_MEMO[memo_key] = entry
+                _ACTIVITY_MEMO.move_to_end(memo_key)
+                while len(_ACTIVITY_MEMO) > _ACTIVITY_MEMO_MAX_ENTRIES:
+                    _ACTIVITY_MEMO.popitem(last=False)
+
+    return CachedActivityAnswer(
+        etag=etag,
+        fresh_s=env["fresh_for_s"],
+        cached_fresh_s=env["fresh_for_s"],
+        cached_body=body,
+        envelope=env,
+    )
+
+
 def start_refresh(
     view: ActivityView,
     ask: ActivityRefreshRequest,
@@ -2403,7 +2926,7 @@ def start_refresh(
         return "joined"
     if not wanted:
         return "not_due"
-    slot = coordinator.selected_slot() if ask.retry else coordinator.slot()
+    slot = coordinator.selected_pulse_slot() if ask.retry else coordinator.pulse_slot()
     return coordinator.start(
         key,
         partial(
@@ -2500,10 +3023,31 @@ class _SharedUpdatesSnapshot:
         self._lock = asyncio.Lock()
         self._key: tuple[int | None, int | None, int, UpdatesWindow] | None = None
         self._snapshot: ActivitySnapshot | None = None
+        self._token_task: asyncio.Task[str | None] | None = None
 
     @property
     def repository(self) -> ListedRepository:
         return self._repository
+
+    async def cache_token(self) -> str | None:
+        """Share one lightweight read-only catalog probe across concurrent callers in a wave."""
+        task = self._token_task
+        if task is None or task.done():
+            task = asyncio.create_task(
+                asyncio.to_thread(
+                    _read_catalog_cache_token,
+                    self._repository,
+                    include_open_health=False,
+                    include_contributors=True,
+                    include_stacks=False,
+                )
+            )
+            self._token_task = task
+        try:
+            return await asyncio.shield(task)
+        finally:
+            if task.done() and self._token_task is task:
+                self._token_task = None
 
     async def read(self, query: UpdateSourceRequest) -> ActivitySnapshot:
         key = (query.since_s, query.until_s, query.now_s, query.window)
@@ -2589,6 +3133,10 @@ class PullRequestsUpdateSource:
     @property
     def kinds(self) -> frozenset[str]:
         return frozenset({"opened", "merged", "closed"})
+
+    async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+        del query
+        return await self._shared.cache_token()
 
     async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
         snap = await self._shared.read(query)
@@ -2782,6 +3330,10 @@ class GithubActivityUpdateSource:
                 "changes-requested",
             }
         )
+
+    async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+        del query
+        return await self._shared.cache_token()
 
     async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
         snap = await self._shared.read(query)
@@ -3276,6 +3828,7 @@ __all__ = [
     "ActivitySnapshot",
     "ActivityType",
     "ActivityView",
+    "CachedActivityAnswer",
     "EventItem",
     "GithubActivityUpdateSource",
     "NormalizedEventType",
@@ -3288,6 +3841,7 @@ __all__ = [
     "activity_refresh_request",
     "activity_view",
     "build_activity_envelope",
+    "cached_activity_response",
     "compute_activity_revision",
     "effective_freshness_s",
     "envelope_etag",

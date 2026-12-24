@@ -2724,3 +2724,256 @@ def test_activity_commit_groups_excludes_claimed_merge_oids_and_checks_pre_slice
     assert by_num[503]["merge_commit_oid"] is None
     # Pre-slice collision check saw #9 alongside #10, so #10 refused the ambiguous `oid_burst_b`!
     assert by_num[10]["merge_commit_oid"] is None
+
+
+def test_refresh_repo_activity_runs_activity_and_events_concurrently_with_single_account_check(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    log_path = _install_gh(tmp_path, monkeypatch, activity_entries())
+    real_gh_api = gh_lists.gh_api
+    in_flight = 0
+    peak_in_flight = 0
+    both_entered = asyncio.Event()
+
+    async def barrier_gh_api(path: str, *args: Any, **kwargs: Any) -> gh.GhResponse:
+        nonlocal in_flight, peak_in_flight
+        if path in (ACTIVITY_PATH, EVENTS_PATH):
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            if in_flight >= 2:
+                both_entered.set()
+            try:
+                await asyncio.wait_for(both_entered.wait(), timeout=5.0)
+                return await real_gh_api(path, *args, **kwargs)
+            finally:
+                in_flight -= 1
+        return await real_gh_api(path, *args, **kwargs)
+
+    monkeypatch.setattr(gh_lists, "gh_api", barrier_gh_api)
+    asyncio.run(refresh_repo_activity(repository))
+
+    assert peak_in_flight == 2
+    # Pre-fetch + post-fetch share one verified `gh api user` call within ACCOUNT_VERIFY_TTL_S.
+    user_calls = [call for call in logged_gh_calls(log_path) if call.startswith("gh api user")]
+    assert len(user_calls) == 1
+
+    rec = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec is not None and rec.payload is not None
+    assert rec.last_refresh.outcome == "succeeded"
+
+    # Error precedence: rate_limited on /events takes priority over generic failure on /activity.
+    reset_at = utc_stamp(FETCHED_AT + timedelta(seconds=900))
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 10)
+
+    async def rate_limited_events(path: str, *_args: Any, **_kwargs: Any) -> gh.GhResponse:
+        if path == ACTIVITY_PATH:
+            raise gh.GhError("upstream 500", state="gh_failed")
+        raise gh.GhError("rate limited", state="rate_limited", reset_at=reset_at)
+
+    monkeypatch.setattr(gh_lists, "gh_api", rate_limited_events)
+    asyncio.run(refresh_repo_activity(repository, retry=True))
+    held = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert held is not None
+    assert held.last_refresh.outcome == "rate_limited"
+    assert held.last_refresh.reset_at == reset_at
+
+
+@needs_git
+def test_post_activity_refresh_speculative_budget_and_dedicated_pulse_slot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # 1. Exhaust speculative core budget -> speculative POST returns 200 not_due,
+        # while interactive POST still returns 202 started.
+        gh_budget.note_account(READER)
+        with gh_budget.speculative():
+            gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=fixed_clock[0])
+
+        spec = client.post("/api/plugin/github/activity-refresh", json={"speculative": True})
+        assert spec.status_code == 200
+        assert spec.json()["refresh"] == "not_due"
+
+        # 2. Saturate ALL primary catalog/mirror slots -> activity-refresh still runs via pulse_slot!
+        from metabrowser.mirror_refresh import MAX_CONCURRENT_REFRESHES, refresh_coordinator
+
+        async def run_with_saturated_primary_slots() -> None:
+            coord = refresh_coordinator(app)
+            assert coord is not None
+            entered_holders = [asyncio.Event() for _ in range(MAX_CONCURRENT_REFRESHES)]
+            release_holders = asyncio.Event()
+
+            async def hold_primary_slot(ev: asyncio.Event) -> None:
+                async with coord.slot():
+                    ev.set()
+                    await release_holders.wait()
+
+            holders = [asyncio.create_task(hold_primary_slot(ev)) for ev in entered_holders]
+            for ev in entered_holders:
+                await asyncio.wait_for(ev.wait(), timeout=5.0)
+            try:
+                view = activity.activity_view(app)
+                assert view.repository is not None
+                started = activity.start_refresh(
+                    view, activity.ActivityRefreshRequest(retry=False), wanted=True
+                )
+                assert started == "started"
+                deadline = time.monotonic() + 5.0
+                while coord.running(activity.activity_job_key(view.repository.source)):
+                    assert time.monotonic() < deadline, "activity refresh starved by primary slots"
+                    await asyncio.sleep(0.01)
+                rec = read_repo_activity(
+                    view.repository.home, view.repository.slug, view.repository.source
+                )
+                assert rec is not None and rec.last_refresh.outcome == "succeeded"
+            finally:
+                release_holders.set()
+                await asyncio.gather(*holders)
+
+        # Warm the served repository binding first, then test slot isolation on the app loop.
+        assert client.get(ACTIVITY_ROUTE).status_code == 200
+        assert client.portal is not None
+        client.portal.call(run_with_saturated_primary_slots)
+
+
+@needs_git
+def test_activity_route_memo_304_and_updates_github_route_memo_invalidation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    from metabrowser.updates import routes as updates_routes
+
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # 1. Cold/pending GitHub repo: GET /api/updates STILL hits route_memo (even with complete=False)
+        # and invalidates immediately once activity data lands on disk.
+        compose_calls = 0
+        real_compose = updates_routes.compose_updates
+
+        async def counted_compose(*args: Any, **kwargs: Any) -> Any:
+            nonlocal compose_calls
+            compose_calls += 1
+            return await real_compose(*args, **kwargs)
+
+        monkeypatch.setattr(updates_routes, "compose_updates", counted_compose)
+
+        u_cold1 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_cold1.status_code == 200
+        assert compose_calls == 1
+        etag_cold = u_cold1.headers["etag"]
+
+        u_cold2 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_cold2.status_code == 200
+        assert u_cold2.headers["etag"] == etag_cold
+        assert compose_calls == 1
+
+        u_cold_304 = client.get(
+            f"/api/updates?window=30d&now={NOW_S}", headers={"If-None-Match": etag_cold}
+        )
+        assert u_cold_304.status_code == 304
+        assert compose_calls == 1
+
+        # Seed activity on disk -> both /api/updates and /api/plugin/github/activity see the new data.
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+        served_repo = served_repository(app)
+        assert served_repo is not None
+        _seed_sample_activity(served_repo)
+        _seed_sample_metadata(served_repo)
+
+        u_warm1 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_warm1.status_code == 200
+        assert u_warm1.headers["etag"] != etag_cold
+        assert compose_calls == 2
+
+        u_warm2 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_warm2.status_code == 200
+        assert compose_calls == 2
+
+        u_warm_304 = client.get(
+            f"/api/updates?window=30d&now={NOW_S}",
+            headers={"If-None-Match": u_warm1.headers["etag"]},
+        )
+        assert u_warm_304.status_code == 304
+        assert compose_calls == 2
+
+        # 2. GET /api/plugin/github/activity memoizes both 200 and 304 without re-reading SQLite.
+        snap_calls = 0
+        real_read = activity.read_activity_snapshot
+
+        def counted_read(*args: Any, **kwargs: Any) -> Any:
+            nonlocal snap_calls
+            snap_calls += 1
+            return real_read(*args, **kwargs)
+
+        monkeypatch.setattr(activity, "read_activity_snapshot", counted_read)
+
+        a1 = client.get(f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}")
+        assert a1.status_code == 200
+        assert a1.json()["state"] == "current"
+        etag_a1 = a1.headers["etag"]
+        assert snap_calls == 1
+
+        a_304 = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}", headers={"If-None-Match": etag_a1}
+        )
+        assert a_304.status_code == 304
+        assert snap_calls == 1
+
+        a2 = client.get(f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}")
+        assert a2.status_code == 200
+        assert a2.headers["etag"] == etag_a1
+        assert snap_calls == 1
+
+        # 3. Advancing past REPO_ACTIVITY_TTL_S invalidates BOTH activity memo and /api/updates memo!
+        fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 10)
+        a_stale = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}", headers={"If-None-Match": etag_a1}
+        )
+        assert a_stale.status_code == 200
+        assert a_stale.json()["state"] == "stale"
+        assert a_stale.headers["etag"] != etag_a1
+        assert snap_calls == 2
+
+        u_stale = client.get(
+            f"/api/updates?window=30d&now={NOW_S}",
+            headers={"If-None-Match": u_warm1.headers["etag"]},
+        )
+        assert u_stale.status_code == 200
+        assert compose_calls == 3
+        assert snap_calls == 3
+
+        # 4. Publishing a newer activity revision invalidates immediately.
+        later_stamp = utc_stamp(fixed_clock[0])
+        _seed_sample_activity(served_repo, fetched_at=later_stamp)
+        a_fresh = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}",
+            headers={"If-None-Match": a_stale.headers["etag"]},
+        )
+        assert a_fresh.status_code == 200
+        assert a_fresh.json()["state"] == "current"
+        assert snap_calls == 4
+
+        u_fresh = client.get(
+            f"/api/updates?window=30d&now={NOW_S}",
+            headers={"If-None-Match": u_stale.headers["etag"]},
+        )
+        assert u_fresh.status_code == 200
+        assert compose_calls == 4
