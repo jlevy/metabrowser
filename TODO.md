@@ -25,12 +25,15 @@ merged changes that have yet to ship.
 | Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, and readiness verdicts ship. Workload tuning and checking a guide before publication remain open. |
 | Quick Search | [File search](docs/project/specs/active/plan-2026-07-17-scalable-file-search.md) (`mb-qlsx`). File and pull-request completions ship. Server-side filename and full-text providers remain open. |
 | Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-aumr`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), and [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`). Tables and structured views ship. Isolation, model changes, and large-collection work remain active. |
-| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`), [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`), and [status messages, error surfacing, and compatibility rigor](docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md) (`mb-wsly`, `mb-i070`). Catalogs, session views, event reports, and Pulls operational status ship. Complete refresh copy, `Details` in operational status, writer health, in-UI `cache-clear` reset, and cache-wide Doctor compatibility checks remain open. |
+| Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, event reports, Pulls operational status, `Details`, truthful writer health, in-UI reset, and Doctor compatibility checks ship. Measurement and timeline follow-ups remain open. |
 | Verification and CI | [Functional UI parity](docs/project/specs/active/plan-2026-09-10-functional-ui-cli-parity.md) (`mb-n9xg`) and [Fast CI](docs/project/specs/active/plan-2026-11-16-fast-ci.md) (`mb-3mqe`). The parity gates and measured CI sharding ship. Remaining coverage, runtime costs, and branch protection stay open. |
 | Demos | [Shared demo toolkit](docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md) (`mb-jg41`). The demo adapter runs against the vidtk preview. |
 
 ## Follow-Ups to Delivered Work
 
+- [Status messages, error surfacing, and compatibility rigor](docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+  has landed in formal stacks #1159, #1176, and #1180 (`mb-wsly` closed; separate
+  earlier follow-ups `mb-bgev` and `mb-y7x1` remain tracked independently).
 - [Subcommand CLI redesign and systematic output formats](docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md)
   and
   [global CLI settings](docs/project/specs/done/plan-2026-11-30-global-cli-settings.md)

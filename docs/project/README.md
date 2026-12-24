@@ -109,12 +109,6 @@ Implementation, review, and measurement work currently tracked.
   matrix including `make test-macos` on `macos-26`; and isolated, cache-free,
   rehearsable Python (`v*` tag-triggered, zero `contents: write`) and macOS release
   pipelines
-- [Status messages, error surfacing, and compatibility rigor](specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
-  roll-up stability and cleanup pass (`mb-wsly`, `mb-i070`, `mb-i2i1`, `mb-3u8i`)
-  covering complete reader-safe GitHub refresh copy, `Details` in
-  `mountOperationalStatus`, pausing non-transient retries, in-UI `cache-clear` reset,
-  truthful event-log writer health (`mb-71qm`), and cache-wide CLI-vs-data compatibility
-  checks in `metab --doctor`, macOS **Help > Check Setup…**, and `metab --cache-list`
 - [Repository pulse, contributors, activity feed, issues, and comprehensive overviews](specs/active/plan-2026-12-14-repository-pulse-and-overview.md):
   in progress (`mb-6xlj`; `RP-1`–`RP-5` settled); Object Model Phase 1 (`mb-ihv9`) and
   Repository Pulse Phases 1–2 (`mb-8e71`, `mb-is25`, `CATALOG_SCHEMA = 8`) are merged on
@@ -151,10 +145,10 @@ Implementation, review, and measurement work currently tracked.
   review, now shipped, and a `metab` check of a draft guide, still to build
 - [A structured event log](specs/active/plan-2026-11-19-structured-event-log.md): Phase
   1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
-  `metab --event-log`, macOS **Help > Open Event Log**, and Pulls operational status
-  (`mb-fos2`) shipped; remaining `Details` rollout, writer-health, and measurement
-  follow-ups stay under `mb-i2i1` and
-  [status messages, error surfacing, and compatibility rigor](specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+  `metab --event-log`, macOS **Help > Open Event Log**, Pulls operational status
+  (`mb-fos2`), `Details` rollout, and truthful writer health shipped (see
+  [status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md));
+  remaining measurement and timeline follow-ups stay under `mb-i2i1`
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
   in progress (`mb-g5d8`, `mb-aumr`); Phase 1 (`mb-ihv9`) is merged on `main`
   (`CATALOG_SCHEMA = 8` after Repository Pulse Phases 1–2), with Phases 2–4 (`mb-w4wu`,
@@ -214,6 +208,13 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
+  Phases 1–3 merged to `main` in formal stacks #1159 (`8b29a1270`), #1176 (`07ba16f6a`),
+  and #1180 (`bf2e9efbf`), closing `mb-wsly` and shipping the total outcome policy map,
+  mandatory `Details` on the bumped `PLUGIN_SDK_VERSION`, paused retries, in-UI
+  `Reset saved data`, truthful event-log writer health, `VersionedStore` compatibility
+  checks in `metab doctor` and `metab cache list`, and macOS HTTP 409 handling.
 
 - [Holistic redesign of the `metab` CLI](specs/done/plan-2026-12-23-metab-cli-redesign.md):
   Phases 1–3 merged to `main` in #1169, #1170, and #1182 (`mb-p573` and `mb-anv9`

@@ -5,12 +5,13 @@
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
 **Status:** Phase 1 foundations, event-loop (`loop`) spans, Phase 2 event-log views,
-`metab --event-log`, macOS **Help > Open Event Log**, and Pulls operational status
-(`mb-fos2`) have landed on `main` (including #618, #629, #633, #634, and #1022).
-Remaining `Details` rollout, writer-health, and measurement follow-ups remain open under
-`mb-i2i1` and are rolled up into
-[Status Messages, Error Surfacing, and Compatibility Rigor](plan-2026-12-23-status-errors-and-compatibility-rigor.md).
-Bead `mb-wr5e` tracked the original log, server-side records, and `/api/event-log`.
+`metab --event-log`, macOS **Help > Open Event Log**, Pulls operational status
+(`mb-fos2`), `Details` rollout (`mb-9yfn`, `mb-3hm4`), and truthful writer health
+(`mb-71qm`) have landed on `main` (including #618, #629, #633, #634, #1022, and
+[Status Messages, Error Surfacing, and Compatibility Rigor](../done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)).
+Remaining measurement and timeline follow-ups (`mb-x3x1`, `mb-nhf2`, `mb-fqy1`,
+`mb-9n0x`, `mb-7uqr`) stay open under `mb-i2i1`. Bead `mb-wr5e` tracked the original
+log, server-side records, and `/api/event-log`.
 
 ## Overview
 
@@ -54,9 +55,9 @@ when another request is available.
 Status of the Pulls operational-status integration: `mountOperationalStatus`,
 `#nav-operational-status`, `pulls-panel.js`, and structured `action=refresh` /
 `scope=github.pulls` log records landed in #1022 (`mb-fos2`). Wiring `Details` into
-`mountOperationalStatus` and the remaining surfaces is tracked in
-[Status Messages, Error Surfacing, and Compatibility Rigor](plan-2026-12-23-status-errors-and-compatibility-rigor.md)
-(`mb-9yfn`).
+`mountOperationalStatus` and the remaining surfaces landed in
+[Status Messages, Error Surfacing, and Compatibility Rigor](../done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
+(Stacks #1159, #1176, and #1180).
 
 Project the existing typed Pulls refresh outcome into the shared status surface
 (`mb-fos2`). Record the completed operation in the current JSON Lines log with its
