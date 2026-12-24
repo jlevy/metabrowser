@@ -5,7 +5,7 @@ title: "Badge, chip, and icon system: optical alignment, size/corner semantics, 
 kind: epic
 status: in_progress
 priority: 2
-version: 21
+version: 22
 spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
@@ -28,10 +28,10 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-24T20:34:54.898Z
+updated_at: 2026-12-24T20:53:37.304Z
 started_at: 2026-12-24T17:43:10.431Z
 ---
 
 ## Notes
 
-Stack #1194 (#1192, #1193) merged at 3316d5a40. Consolidated 7-PR formal Stack #1197 open and ready for user review (DO NOT MERGE yet): #1195 (mb-4j6k), #1196 (mb-8p74), #1198 (mb-0rkx, mb-ryee, mb-8us2, mb-r0vi), #1199 (mb-y6tt), #1206 (mb-sfyk), #1207 (mb-4wzw, mb-i490), #1208 (mb-zueb). Watching CI to green across all 7 PRs.
+Stack #1194 (#1192, #1193) merged at 3316d5a40. Complete 7-PR formal Stack #1197 is OPEN, READY FOR REVIEW, and 7/7 CI GREEN (DO NOT MERGE until user approves): #1195 (mb-4j6k), #1196 (mb-8p74), #1198 (mb-0rkx, mb-ryee, mb-8us2, mb-r0vi), #1199 (mb-y6tt), #1206 (mb-sfyk), #1207 (mb-4wzw, mb-i490), #1208 (mb-zueb). Local preview live on http://127.0.0.1:8411/view/.
