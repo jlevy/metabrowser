@@ -408,7 +408,12 @@ $ node tests/dom/pulse-session.js
       "releasesRefreshingNotifications": 2,
       "releasesSettledState": "current",
       "releasesSettledRev": "rel-2",
-      "pullsKpiImmediatelyAvailable": true
+      "pullsKpiImmediatelyAvailable": true,
+      "repoMetadataSpeculativeNoLoopPosts": 1,
+      "releasesMidReadUpgradePosts": [
+        {}
+      ],
+      "pulseStylesheetRetrySucceeded": true
     }
   ]
 }

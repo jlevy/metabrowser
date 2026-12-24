@@ -324,3 +324,7 @@ def test_activity_flicker_kill_duplicate_updates_race_and_304_etag_polling(
     assert step["refreshingNotificationCount"] == 2
     assert step["settledState"] == "current"
     assert step["settledRev"] == "rev-2"
+    assert step["midReadUpgradePosts"] == [{}]
+    assert step["concurrentSpecPostAborted"] is True
+    assert step["stylesheetRetrySucceeded"] is True
+    assert step["switchedUpdatesKeyRefreshed"] is True

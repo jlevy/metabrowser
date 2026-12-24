@@ -5639,7 +5639,7 @@
         void runProjection(retained, false, acquireOptions).catch(() => {});
       } else if (wasIdle && !retained.inFlight) {
         retained.source.onResume?.(retained.value, acquireOptions);
-      } else if (isReused && !wasIdle && !retained.inFlight) {
+      } else if (isReused && !wasIdle) {
         retained.source.onAcquire?.(retained.value, acquireOptions);
       }
 
@@ -8247,6 +8247,7 @@
       let disposed = false;
       let autoRefreshAttempted = false;
       let autoRefreshWasSpeculative = false;
+      let nonSpeculativeDemanded = false;
       /** @type {unknown} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -8312,6 +8313,10 @@
         if (activeController !== null) {
           activeController.abort();
           activeController = null;
+        }
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
         }
         pollCount = 0;
       }
@@ -8410,7 +8415,7 @@
 
       /** @param {number} token */
       function schedulePoll(token) {
-        if (disposed || token !== runToken) {
+        if (disposed || token !== runToken || pollTimer !== null) {
           return;
         }
         if (pollCount >= maxPolls) {
@@ -8531,7 +8536,7 @@
           if (refreshing) {
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
-            const speculative = acquireOptions?.speculative === true;
+            const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
             void startBackgroundRefresh(token, speculative ? { speculative: true } : {});
@@ -8542,6 +8547,7 @@
           cancelWork();
           autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = true;
           const token = runToken;
           const opts =
             options && typeof options === "object"
@@ -8651,6 +8657,7 @@
           }
         },
         onIdle() {
+          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
             autoRefreshWasSpeculative = false;
@@ -8671,17 +8678,20 @@
             snapshot &&
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const token = runToken;
           const speculative = acquireOptions?.speculative === true;
+          if (!speculative) {
+            nonSpeculativeDemanded = true;
+          }
           if (refreshing) {
-            schedulePoll(token);
+            schedulePoll(runToken);
           } else if (
             (!autoRefreshAttempted || (!speculative && autoRefreshWasSpeculative)) &&
             shouldAutoRefresh(snapshot)
           ) {
+            cancelWork();
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, speculative ? { speculative: true } : {});
+            void startBackgroundRefresh(runToken, speculative ? { speculative: true } : {});
           }
         },
         /**
@@ -8692,20 +8702,27 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          if (autoRefreshAttempted && autoRefreshWasSpeculative && shouldAutoRefresh(snapshot)) {
+          nonSpeculativeDemanded = true;
+          if (autoRefreshAttempted && autoRefreshWasSpeculative) {
+            const currentSnap = snapshot ?? lastSnapshot;
             autoRefreshWasSpeculative = false;
-            void startBackgroundRefresh(runToken, {});
+            if (shouldAutoRefresh(currentSnap)) {
+              cancelWork();
+              void startBackgroundRefresh(runToken, {});
+            }
           }
         },
         onInvalidate() {
           autoRefreshAttempted = false;
           autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
+          nonSpeculativeDemanded = false;
           lastEtag = null;
           cancelWork();
         },
@@ -8759,6 +8776,7 @@
       let disposed = false;
       let autoRefreshAttempted = false;
       let autoRefreshWasSpeculative = false;
+      let nonSpeculativeDemanded = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -9134,11 +9152,11 @@
         if (refreshing) {
           schedulePoll(token);
         } else if (!autoRefreshAttempted) {
-          const speculative = acquireOptions?.speculative === true;
+          const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
           const body = autoRefreshBody(snapshot, speculative);
           if (body !== null) {
             autoRefreshAttempted = true;
-            autoRefreshWasSpeculative = body.speculative === true;
+            autoRefreshWasSpeculative = speculative;
             void startBackgroundRefresh(token, body);
           }
         }
@@ -9241,6 +9259,7 @@
           cancelWork();
           autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = true;
           const token = runToken;
           const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
@@ -9396,6 +9415,7 @@
           }
         },
         onIdle() {
+          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
             autoRefreshWasSpeculative = false;
@@ -9417,16 +9437,25 @@
             snapshot &&
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const token = runToken;
           const speculative = acquireOptions?.speculative === true;
+          if (!speculative) {
+            nonSpeculativeDemanded = true;
+          }
           if (refreshing) {
-            schedulePoll(token);
-          } else if (!autoRefreshAttempted || (!speculative && autoRefreshWasSpeculative)) {
+            schedulePoll(runToken);
+          } else if (!autoRefreshAttempted) {
             const body = autoRefreshBody(snapshot, speculative);
             if (body !== null) {
               autoRefreshAttempted = true;
-              autoRefreshWasSpeculative = body.speculative === true;
-              void startBackgroundRefresh(token, body);
+              autoRefreshWasSpeculative = speculative;
+              void startBackgroundRefresh(runToken, body);
+            }
+          } else if (!speculative && autoRefreshWasSpeculative) {
+            const body = autoRefreshBody(snapshot, false);
+            autoRefreshWasSpeculative = false;
+            if (body !== null && body.speculative !== true) {
+              cancelWork();
+              void startBackgroundRefresh(runToken, body);
             }
           }
         },
@@ -9438,10 +9467,13 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
+          nonSpeculativeDemanded = true;
           if (autoRefreshAttempted && autoRefreshWasSpeculative) {
-            const body = autoRefreshBody(snapshot, false);
-            if (body !== null) {
-              autoRefreshWasSpeculative = false;
+            const currentSnap = snapshot ?? lastSnapshot;
+            const body = autoRefreshBody(currentSnap, false);
+            autoRefreshWasSpeculative = false;
+            if (body !== null && body.speculative !== true) {
+              cancelWork();
               void startBackgroundRefresh(runToken, body);
             }
           }
@@ -9449,12 +9481,14 @@
         onInvalidate() {
           autoRefreshAttempted = false;
           autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
+          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();

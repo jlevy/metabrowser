@@ -416,7 +416,8 @@ $ node tests/dom/contributors-session.js
     },
     {
       "step": "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
-      "recreatedLoading": 0
+      "recreatedLoading": 0,
+      "stylesheetRetrySucceeded": true
     }
   ]
 }

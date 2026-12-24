@@ -338,3 +338,6 @@ def test_pulse_flicker_kill_304_etag_releases_and_warm_activity_reuse(
     assert step["releasesSettledState"] == "current"
     assert step["releasesSettledRev"] == "rel-2"
     assert step["pullsKpiImmediatelyAvailable"] is True
+    assert step["repoMetadataSpeculativeNoLoopPosts"] == 1
+    assert step["releasesMidReadUpgradePosts"] == [{}]
+    assert step["pulseStylesheetRetrySucceeded"] is True

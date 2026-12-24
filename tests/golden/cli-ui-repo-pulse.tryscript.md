@@ -1116,6 +1116,18 @@ $ node tests/dom/repo-pulse-session.js
         "releasesPostBody": null,
         "githubRequestCount": 4
       },
+      "ghRateLimited": {
+        "preloadedSheets": [
+          "pulse-tab.css",
+          "activity.css",
+          "contributors.css"
+        ],
+        "warmedPulse30dChurn": true,
+        "warmedContributors": true,
+        "activityPostBody": null,
+        "releasesPostBody": null,
+        "githubRequestCount": 2
+      },
       "localGitRoot": {
         "preloadedSheets": [
           "pulse-tab.css",

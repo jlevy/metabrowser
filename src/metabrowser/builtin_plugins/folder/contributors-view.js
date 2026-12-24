@@ -54,6 +54,7 @@ export function ensureContributorsStyles(doc) {
       typeof doc.querySelector === "function"
         ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
         : null;
+    let failedSync = false;
     if (existing) {
       if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
         settledSheets.add(doc);
@@ -70,9 +71,26 @@ export function ensureContributorsStyles(doc) {
             settledSheets.add(doc);
             resolve();
           };
+          const onError = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            failedSync = true;
+            clearTimeout(cap);
+            if (loadedSheets.get(doc) === pending) {
+              loadedSheets.delete(doc);
+            }
+            if (typeof existing.remove === "function") {
+              existing.remove();
+            } else {
+              existing.parentNode?.removeChild(existing);
+            }
+            resolve();
+          };
           const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
           existing.addEventListener("load", finish, { once: true });
-          existing.addEventListener("error", finish, { once: true });
+          existing.addEventListener("error", onError, { once: true });
         });
       }
     } else if (!doc.head || typeof doc.createElement !== "function") {
@@ -98,14 +116,33 @@ export function ensureContributorsStyles(doc) {
             settledSheets.add(doc);
             resolve();
           };
+          const onError = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            failedSync = true;
+            clearTimeout(cap);
+            if (loadedSheets.get(doc) === pending) {
+              loadedSheets.delete(doc);
+            }
+            if (typeof link.remove === "function") {
+              link.remove();
+            } else {
+              link.parentNode?.removeChild(link);
+            }
+            resolve();
+          };
           const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
           link.addEventListener("load", finish, { once: true });
-          link.addEventListener("error", finish, { once: true });
+          link.addEventListener("error", onError, { once: true });
           doc.head.append(link);
         });
       }
     }
-    loadedSheets.set(doc, pending);
+    if (!failedSync) {
+      loadedSheets.set(doc, pending);
+    }
   }
   return pending;
 }

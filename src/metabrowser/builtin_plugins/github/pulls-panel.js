@@ -7063,7 +7063,11 @@ export function mountPullsPanel(container, ctx, mb) {
       return page?.canRefresh?.() === true ? page.refresh?.() : undefined;
     }),
     refreshParts?.provide("pulls", () => {
-      startPanelWork(panelShown);
+      if (!panelStarted) {
+        return startPanelWork(panelShown).then(() =>
+          windowDisposed ? undefined : controller.refresh(),
+        );
+      }
       return controller.refresh();
     }),
     refreshParts?.provideTooltip?.("page", () => refreshPage()?.refreshDetail?.() ?? null),
@@ -7365,6 +7369,8 @@ export function mountPullsPanel(container, ctx, mb) {
   /** @type {ReturnType<typeof watchStacks> | null} */
   let activeStacks = null;
   let panelStarted = false;
+  /** @type {Promise<unknown> | null} */
+  let initialStartPromise = null;
   /** @type {number | null} */
   let hiddenStartTimer = null;
   /** @type {(() => void) | null} */
@@ -7423,10 +7429,13 @@ export function mountPullsPanel(container, ctx, mb) {
     return Boolean(updatesSnap && typeof updatesSnap === "object");
   }
 
-  /** @param {boolean} visibleNow */
+  /**
+   * @param {boolean} visibleNow
+   * @returns {Promise<unknown>}
+   */
   function startPanelWork(visibleNow) {
     if (panelStarted || windowDisposed) {
-      return;
+      return initialStartPromise ?? Promise.resolve();
     }
     panelStarted = true;
     clearHiddenStartWait();
@@ -7443,7 +7452,8 @@ export function mountPullsPanel(container, ctx, mb) {
       refreshAhead,
       requests,
     );
-    void controller.start({ shown: visibleNow, refreshAhead });
+    initialStartPromise = controller.start({ shown: visibleNow, refreshAhead });
+    return initialStartPromise;
   }
 
   const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";

@@ -418,7 +418,13 @@ $ node tests/dom/activity-session.js
       "ifNoneMatchCount": 3,
       "refreshingNotificationCount": 2,
       "settledState": "current",
-      "settledRev": "rev-2"
+      "settledRev": "rev-2",
+      "midReadUpgradePosts": [
+        {}
+      ],
+      "concurrentSpecPostAborted": true,
+      "stylesheetRetrySucceeded": true,
+      "switchedUpdatesKeyRefreshed": true
     }
   ]
 }

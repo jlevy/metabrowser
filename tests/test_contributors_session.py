@@ -296,3 +296,4 @@ def test_contributors_flicker_kill_preserves_loading_node(
         "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks"
     ]
     assert step["recreatedLoading"] == 0
+    assert step["stylesheetRetrySucceeded"] is True

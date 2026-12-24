@@ -120,8 +120,8 @@ function notifyOverviewPrimarySettled(mb) {
 }
 
 /**
- * Whether a GitHub projection snapshot currently carries a refresh-outcome hold (`autoPause`)
- * or `not_github` status so idle speculative warming stays silent.
+ * Whether a GitHub projection snapshot currently carries a refresh-outcome hold (`autoPause`),
+ * an active `rate_limited` hold, or `not_github` status so idle speculative warming stays silent.
  *
  * @param {unknown} snapshot
  * @returns {boolean}
@@ -144,7 +144,23 @@ function isGitHubSnapshotAutoPaused(snapshot) {
       ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
       : null;
   const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  return refreshOutcomePolicy(outcome)?.autoPause === true;
+  if (refreshOutcomePolicy(outcome)?.autoPause === true) {
+    return true;
+  }
+  if (reason === "rate_limited" || outcome === "rate_limited") {
+    const rawReset =
+      typeof rec.rate_limit_reset_at === "string" && rec.rate_limit_reset_at
+        ? rec.rate_limit_reset_at
+        : typeof last?.reset_at === "string" && last.reset_at
+          ? last.reset_at
+          : null;
+    if (!rawReset) {
+      return true;
+    }
+    const resetMs = Date.parse(rawReset);
+    return !Number.isFinite(resetMs) || resetMs > Date.now();
+  }
+  return false;
 }
 
 /**

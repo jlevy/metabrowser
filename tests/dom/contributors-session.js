@@ -2291,12 +2291,13 @@ async function main() {
     let loadingPreserved = false;
     try {
       let releaseContributors = () => {};
+      const contributorsGate = new Promise((resolve) => {
+        releaseContributors = resolve;
+      });
       const flickerFetch = async (url) => {
         const u = String(url);
         if (u.startsWith("/api/git/contributors")) {
-          await new Promise((resolve) => {
-            releaseContributors = resolve;
-          });
+          await contributorsGate;
           return makeResponse(200, SAMPLE_GIT_ENV);
         }
         if (u.startsWith("/api/git/contributor?")) {
@@ -2332,10 +2333,22 @@ async function main() {
         pagePath: "/view/",
         debounceMs: 0,
       });
+      const waitForCondition = async (predicate, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() >= deadline) {
+            throw new Error(`Timed out waiting for ${label}`);
+          }
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        await turn();
+      };
       const loadingBefore = container.querySelector(".folder-contributors-loading");
       assert.ok(loadingBefore, "expected initial Contributors loading block while pending");
-      await new Promise((r) => setTimeout(r, 25));
-      await turn();
+      await waitForCondition(
+        () => flickerStore.peekProjection({ name: "github-contributors" }) !== undefined,
+        "github-contributors settled while git-contributors pending",
+      );
       const loadingAfter = container.querySelector(".folder-contributors-loading");
       loadingPreserved = Boolean(loadingBefore) && loadingBefore === loadingAfter;
       assert.equal(
@@ -2344,9 +2357,55 @@ async function main() {
         "Contributors loading block must keep DOM node identity",
       );
       releaseContributors();
-      await new Promise((r) => setTimeout(r, 20));
-      await turn();
+      await waitForCondition(
+        () => !container.querySelector(".folder-contributors-loading"),
+        "Contributors loading cleared",
+      );
       handle.dispose();
+
+      // A4: ensureContributorsStyles retries cleanly after stylesheet <link> load error.
+      const contribSheetLinks = [];
+      const contribSheetDoc = {
+        head: {
+          append(node) {
+            contribSheetLinks.push(node);
+            if (contribSheetLinks.length === 1) {
+              queueMicrotask(() => node._emit("error"));
+            } else {
+              node.sheet = {};
+              queueMicrotask(() => node._emit("load"));
+            }
+          },
+        },
+        querySelector() {
+          return contribSheetLinks.find((n) => n._connected) ?? null;
+        },
+        createElement() {
+          const listeners = new Map();
+          const el = {
+            rel: "",
+            href: "",
+            sheet: null,
+            _connected: true,
+            addEventListener(type, fn) {
+              listeners.set(type, fn);
+            },
+            remove() {
+              el._connected = false;
+            },
+            _emit(type) {
+              listeners.get(type)?.();
+            },
+          };
+          return el;
+        },
+      };
+      await viewMod.ensureContributorsStyles(contribSheetDoc);
+      assert.equal(contribSheetLinks.length, 1);
+      assert.equal(contribSheetLinks[0]._connected, false);
+      await viewMod.ensureContributorsStyles(contribSheetDoc);
+      assert.equal(contribSheetLinks.length, 2);
+      assert.equal(contribSheetLinks[1]._connected, true);
     } finally {
       globalThis.window = prevWindow;
       globalThis.document = prevDocument;
@@ -2355,6 +2414,7 @@ async function main() {
     steps.push({
       step: "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
       recreatedLoading: loadingPreserved ? 0 : 1,
+      stylesheetRetrySucceeded: true,
     });
   }
 
