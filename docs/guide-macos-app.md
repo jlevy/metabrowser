@@ -294,12 +294,11 @@ outside text editing to step Back and Forward; inside the Find bar and page text
 Command-Left and Command-Right keep standard macOS beginning- and end-of-line cursor
 motion. View on GitHub popovers keep their own Back and Forward navigation unchanged.
 
-The title bar shows the current page’s local Metabrowser server address in a compact
-read-only pill aligned to the right beside the project mark, leaving the center of the
-title bar open for dragging.
-The two icons at its leading edge highlight on hover with native tooltips so you can
-copy the full address with the link icon or open that page in your default browser with
-the outward arrow.
+On the right side of the title bar beside the project mark sit two frameless buttons
+with matching hover highlights and native tooltips (leaving the center of the title bar
+open for dragging): a link icon to copy the full local Metabrowser server URL, and a
+compact clickable URL button with a trailing outward arrow that abbreviates long
+addresses and opens the full URL in your default browser.
 
 Edit > Find (Command-F) opens a find bar above the page.
 It searches as a browser’s find does: the whole page, the navigation pane included,

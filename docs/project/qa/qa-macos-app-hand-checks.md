@@ -704,9 +704,10 @@ check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
    translucent rounded-square edge chevron tracks your fingers without shifting the
    sidebar or window frame, pulling back cancels cleanly, and releasing past the
    threshold navigates immediately.
-   Hover the Back/Forward arrows (both enabled and disabled) and the URL bar’s link and
-   outward-arrow icons to confirm the hover pills and native tooltips
-   (`Back (⌘← or ⌘[)`, `Forward (⌘→ or ⌘])`, `Copy local URL`,
+   Hover the Back/Forward arrows (both enabled and disabled), the link copy icon, and
+   the unified clickable URL + trailing outward-arrow button on the right of the title
+   bar to confirm consistent hover highlights, pointing-hand cursors, and native
+   tooltips (`Back (⌘← or ⌘[)`, `Forward (⌘→ or ⌘])`, `Copy local URL`,
    `Open in default browser`). Open a wide split diff or wide CSV table, scroll
    horizontally into it, and confirm a two-finger horizontal scroll moves the content
    instead of hijacking Back/Forward mid-scroll.

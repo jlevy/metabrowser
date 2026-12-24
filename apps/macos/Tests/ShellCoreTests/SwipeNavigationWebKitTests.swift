@@ -287,6 +287,8 @@ private final class SwipeProbeWatcher: NSObject, WKNavigationDelegate {
         #expect(bar.copy.toolTip == "Copy local URL")
         #expect(bar.openInBrowser.toolTip == "Open in default browser")
         #expect(bar.copy.contentTintColor == .secondaryLabelColor)
+        #expect(bar.openInBrowser.addressLabel.textColor == .secondaryLabelColor)
+        #expect(bar.openInBrowser.arrowView.contentTintColor == .secondaryLabelColor)
 
         bar.copy.mouseEntered(with: NSEvent())
         #expect(bar.copy.isHovered)
@@ -294,6 +296,19 @@ private final class SwipeProbeWatcher: NSObject, WKNavigationDelegate {
         bar.copy.mouseExited(with: NSEvent())
         #expect(!bar.copy.isHovered)
         #expect(bar.copy.contentTintColor == .secondaryLabelColor)
+
+        // Hovering the unified URL + arrow button strengthens both URL text and arrow ink together,
+        // and clicking anywhere over its label or arrow hits the single button.
+        bar.openInBrowser.mouseEntered(with: NSEvent())
+        #expect(bar.openInBrowser.isHovered)
+        #expect(bar.openInBrowser.addressLabel.textColor == .labelColor)
+        #expect(bar.openInBrowser.arrowView.contentTintColor == .labelColor)
+        #expect(bar.openInBrowser.hitTest(NSPoint(x: bar.openInBrowser.frame.minX + 12, y: bar.openInBrowser.frame.midY)) === bar.openInBrowser)
+        #expect(bar.openInBrowser.hitTest(NSPoint(x: bar.openInBrowser.frame.maxX - 8, y: bar.openInBrowser.frame.midY)) === bar.openInBrowser)
+        bar.openInBrowser.mouseExited(with: NSEvent())
+        #expect(!bar.openInBrowser.isHovered)
+        #expect(bar.openInBrowser.addressLabel.textColor == .secondaryLabelColor)
+        #expect(bar.openInBrowser.arrowView.contentTintColor == .secondaryLabelColor)
 
         // Clicking Copy temporarily flips its tooltip to "Copied" alongside the checkmark.
         bar.showCopied()

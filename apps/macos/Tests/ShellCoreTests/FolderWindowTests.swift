@@ -241,8 +241,7 @@ import WebKit
         let mark = try #require(
             window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
         ).view
-        let field = try #require(navigation.subviews.compactMap { $0 as? NSBox }.first)
-        let address = try #require(navigation.subviews.compactMap { $0 as? NSTextField }.first)
+        let address = navigation.openInBrowser.addressLabel
         #expect(!address.isEditable && !address.isSelectable)
         #expect(address.font?.pointSize == 13)
         #expect(navigation.openInBrowser.target === controller.page)
@@ -262,26 +261,27 @@ import WebKit
 
             let center = (window.frame.height + window.contentLayoutRect.maxY) / 2
             let tolerance = 1 / window.backingScaleFactor
-            for view in [navigation.chooser, navigation.back, navigation.forward, field, navigation.copy,
-                         navigation.openInBrowser, address, mark] {
+            for view in [navigation.chooser, navigation.back, navigation.forward, navigation.copy,
+                         navigation.openInBrowser, address, navigation.openInBrowser.arrowView, mark] {
                 #expect(abs(view.convert(view.bounds, to: nil).midY - center) <= tolerance)
             }
             let arrowSpacing = max(navigation.back.frame.minX, navigation.forward.frame.minX)
                 - min(navigation.back.frame.maxX, navigation.forward.frame.maxX)
             #expect(arrowSpacing == 5)
-            let iconSpacing = max(navigation.copy.frame.minX, navigation.openInBrowser.frame.minX)
+            let pairSpacing = max(navigation.copy.frame.minX, navigation.openInBrowser.frame.minX)
                 - min(navigation.copy.frame.maxX, navigation.openInBrowser.frame.maxX)
-            #expect(iconSpacing == 4)
+            #expect(pairSpacing == 2)
             #expect(address.frame.width >= 65)
-            #expect(field.frame.width <= NavigationTitleBar.maxFieldWidth)
+            #expect(navigation.openInBrowser.arrowView.frame.minX >= address.frame.maxX)
+            #expect(navigation.openInBrowser.frame.width <= NavigationTitleBar.maxURLButtonWidth)
             let compact = width == window.minSize.width
             #expect(address.stringValue == (compact ? path : url.absoluteString))
-            #expect(address.accessibilityHelp() == url.absoluteString)
+            #expect(navigation.openInBrowser.accessibilityHelp() == url.absoluteString)
             if !compact {
-                #expect(abs(field.frame.maxX - navigation.bounds.maxX) <= tolerance)
-                #expect(field.frame.minX > navigation.forward.frame.maxX + 20)
+                #expect(abs(navigation.openInBrowser.frame.maxX - navigation.bounds.maxX) <= tolerance)
+                #expect(navigation.copy.frame.minX > navigation.forward.frame.maxX + 20)
                 let dragPoint = NSPoint(
-                    x: (navigation.forward.frame.maxX + field.frame.minX) / 2,
+                    x: (navigation.forward.frame.maxX + navigation.copy.frame.minX) / 2,
                     y: navigation.bounds.midY)
                 #expect(navigation.hitTest(navigation.convert(dragPoint, to: navigation.superview)) == nil)
             }
