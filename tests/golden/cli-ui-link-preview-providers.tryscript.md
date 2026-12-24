@@ -63,7 +63,9 @@ $ node tests/dom/link-preview-providers-session.js
     "commit",
     "file",
     "folder",
-    "pulls"
+    "pulls",
+    "issue",
+    "issues"
   ],
   "summaries": {
     "a pull request, open": {
@@ -636,6 +638,98 @@ $ node tests/dom/link-preview-providers-session.js
       "known": null,
       "summary": null,
       "asked": []
+    },
+    "an issue, open": {
+      "subject": {
+        "kind": "issue",
+        "number": 101
+      },
+      "known": null,
+      "summary": {
+        "title": "Track read-only issue views",
+        "state": "open"
+      },
+      "asked": [
+        "GET /api/plugin/github/issues?q=101&mode=quick"
+      ]
+    },
+    "an issue, completed": {
+      "subject": {
+        "kind": "issue",
+        "number": 102
+      },
+      "known": null,
+      "summary": {
+        "title": "Add issue state glyphs",
+        "state": "completed"
+      },
+      "asked": [
+        "GET /api/plugin/github/issues?q=102&mode=quick"
+      ]
+    },
+    "an issue, not planned": {
+      "subject": {
+        "kind": "issue",
+        "number": 103
+      },
+      "known": null,
+      "summary": {
+        "title": "Skip legacy widget",
+        "state": "not_planned"
+      },
+      "asked": [
+        "GET /api/plugin/github/issues?q=103&mode=quick"
+      ]
+    },
+    "an issue link that names a cached pull request": {
+      "subject": {
+        "kind": "issue",
+        "number": 15
+      },
+      "known": null,
+      "summary": {
+        "title": "docs: the rule for tooltips on links",
+        "state": "merged"
+      },
+      "asked": [
+        "GET /api/plugin/github/issues?q=15&mode=quick",
+        "GET /api/plugin/github/pulls?q=15"
+      ]
+    },
+    "an issue the catalog does not hold": {
+      "subject": {
+        "kind": "issue",
+        "number": 999
+      },
+      "known": null,
+      "summary": null,
+      "asked": [
+        "GET /api/plugin/github/issues?q=999&mode=quick",
+        "GET /api/plugin/github/pulls?q=999"
+      ]
+    },
+    "the open issue again": {
+      "subject": {
+        "kind": "issue",
+        "number": 101
+      },
+      "known": {
+        "title": "Track read-only issue views",
+        "state": "open"
+      },
+      "summary": {
+        "title": "Track read-only issue views",
+        "state": "open"
+      },
+      "asked": []
+    },
+    "the issues list": {
+      "subject": {
+        "kind": "issues"
+      },
+      "known": null,
+      "summary": null,
+      "asked": []
     }
   },
   "prefetches": {
@@ -664,6 +758,40 @@ $ node tests/dom/link-preview-providers-session.js
       "asked": [],
       "assets": [
         "pull-request"
+      ],
+      "counterparts": []
+    },
+    "an issue": {
+      "subject": {
+        "kind": "issue",
+        "number": 101
+      },
+      "asked": [
+        "GET /api/plugin/github/issue?number=101&warm=1"
+      ],
+      "assets": [
+        "issue"
+      ],
+      "counterparts": []
+    },
+    "the same issue again": {
+      "subject": {
+        "kind": "issue",
+        "number": 101
+      },
+      "asked": [],
+      "assets": [
+        "issue"
+      ],
+      "counterparts": []
+    },
+    "the issues list": {
+      "subject": {
+        "kind": "issues"
+      },
+      "asked": [],
+      "assets": [
+        "issue-list"
       ],
       "counterparts": []
     },
@@ -831,7 +959,15 @@ $ node tests/dom/link-preview-providers-session.js
     "GET /api/file?path=g1-ZG9jcw%2Fg1-Z3VpZGUubWQ&metadata=1",
     "GET /api/file?path=g1-ZG9jcw&metadata=1",
     "GET /api/file?path=g1-ZG9jcw%2Fg1-b2xkLWd1aWRlLm1k&metadata=1",
+    "GET /api/plugin/github/issues?q=101&mode=quick",
+    "GET /api/plugin/github/issues?q=102&mode=quick",
+    "GET /api/plugin/github/issues?q=103&mode=quick",
+    "GET /api/plugin/github/issues?q=15&mode=quick",
+    "GET /api/plugin/github/pulls?q=15",
+    "GET /api/plugin/github/issues?q=999&mode=quick",
+    "GET /api/plugin/github/pulls?q=999",
     "GET /api/plugin/github/pull?number=12&warm=1",
+    "GET /api/plugin/github/issue?number=101&warm=1",
     "GET /api/git/commit/5ed518dc01e604da80e752ddd5ee4de4b6e14bd1",
     "GET /api/plugin/diff/comparison?revision=5ed518dc01e604da80e752ddd5ee4de4b6e14bd1",
     "GET /api/git/commit/837bda622f37d716397d71eac1ca8abb7263e01f",

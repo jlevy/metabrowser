@@ -22,7 +22,7 @@ from typing import Any, Final, NotRequired, TypedDict
 from weakref import WeakKeyDictionary
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list, pull_list_route
 from metabrowser.builtin_plugins.github.catalog_query import (
     CatalogFacets,
     CatalogFilterQuery,
@@ -57,7 +57,6 @@ from metabrowser.builtin_plugins.github.pull_list_route import (
     ListRefreshWanted,
     ListState,
     RefreshRequest,
-    served_repository,
 )
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.refresh_metrics import RefreshTiming
@@ -131,7 +130,7 @@ class IssueListView:
 
 
 def issue_list_view(app: Any) -> IssueListView:
-    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    repository, coordinator = pull_list_route.served_repository(app), refresh_coordinator(app)
     probe = (
         list_probe(coordinator, repository.source)
         if repository is not None and coordinator is not None

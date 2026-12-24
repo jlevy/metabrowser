@@ -73,6 +73,16 @@
       "refreshing": false
     }
   },
+  "pulls?q=999": {
+    "status": 200,
+    "body": {
+      "rows": [],
+      "complete": true,
+      "limited": false,
+      "truncated": false,
+      "refreshing": false
+    }
+  },
   "pull?number=12&warm=1": {
     "status": 200,
     "body": {
@@ -106,6 +116,104 @@
       "checks": null,
       "status_unavailable": null,
       "no_store": true
+    }
+  },
+  "issues?q=101&mode=quick": {
+    "status": 200,
+    "body": {
+      "rows": [
+        {
+          "number": 101,
+          "title": "Track read-only issue views",
+          "state": "open",
+          "state_reason": null
+        }
+      ],
+      "complete": true,
+      "limited": false,
+      "truncated": false,
+      "has_issues_enabled": true,
+      "refreshing": false
+    }
+  },
+  "issues?q=102&mode=quick": {
+    "status": 200,
+    "body": {
+      "rows": [
+        {
+          "number": 102,
+          "title": "Add issue state glyphs",
+          "state": "closed",
+          "state_reason": "completed"
+        }
+      ],
+      "complete": true,
+      "limited": false,
+      "truncated": false,
+      "has_issues_enabled": true,
+      "refreshing": false
+    }
+  },
+  "issues?q=103&mode=quick": {
+    "status": 200,
+    "body": {
+      "rows": [
+        {
+          "number": 103,
+          "title": "Skip legacy widget",
+          "state": "closed",
+          "state_reason": "not_planned"
+        }
+      ],
+      "complete": true,
+      "limited": false,
+      "truncated": false,
+      "has_issues_enabled": true,
+      "refreshing": false
+    }
+  },
+  "issues?q=999&mode=quick": {
+    "status": 200,
+    "body": {
+      "rows": [],
+      "complete": true,
+      "limited": false,
+      "truncated": false,
+      "has_issues_enabled": true,
+      "refreshing": false
+    }
+  },
+  "issues?q=15&mode=quick": {
+    "status": 200,
+    "body": {
+      "rows": [],
+      "complete": true,
+      "limited": false,
+      "truncated": false,
+      "has_issues_enabled": true,
+      "refreshing": false
+    }
+  },
+  "issue?number=101&warm=1": {
+    "status": 200,
+    "body": {
+      "state": "absent",
+      "reason": "not_cached",
+      "source": "https://github.com/octo/demo",
+      "number": 101,
+      "has_issues_enabled": true,
+      "fetched_at": null,
+      "verified_at": null,
+      "verified_by": null,
+      "changed": false,
+      "record_revision": null,
+      "fresh_for_s": 60.0,
+      "probe_every_s": null,
+      "refreshing": false,
+      "last_refresh": null,
+      "record": null,
+      "repository_labels": [],
+      "labels_pending": false
     }
   },
   "commit": {

@@ -365,3 +365,37 @@ def test_activity_mount_settlement_after_overview_preload_and_stale_load_more_re
     assert step["freshPage2Calls"] == 1
     assert step["rowsAfterStaleLoadMore"] == 4
     assert step["spuriousPage2AfterSupersede"] == 0
+
+
+def test_activity_model_issue_url_localization_verifies_repo_number_and_anchor() -> None:
+    require_node()
+    model_path = ROOT / "src" / "metabrowser" / "builtin_plugins" / "folder" / "activity-model.js"
+    script = (
+        f"import({json.dumps(model_path.as_uri())}).then((m) => {{\n"
+        "  const base = { type: 'event', kind: 'issue-comment', title: 'Comment', updated_at: '2026-12-20T00:00:00Z', subject: { type: 'issue', id: '42' } };\n"
+        "  const repo = { owner: 'octo', name: 'demo' };\n"
+        "  const out = {\n"
+        "    sameRepo: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/42#issuecomment-910001' }, { repository: repo }),\n"
+        "    crossRepo: m.describeFeedRow({ ...base, href: 'https://github.com/other/repo/issues/42#issuecomment-910001' }, { repository: repo }),\n"
+        "    wrongNumber: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/99' }, { repository: repo }),\n"
+        "    zeroAnchor: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/42#issuecomment-0' }, { repository: repo }),\n"
+        "    noRepo: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/42' }),\n"
+        "  };\n"
+        "  process.stdout.write(JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, { href: v.href, external: v.external }]))));\n"
+        "});\n"
+    )
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "sameRepo": {"href": "/issue/42#issuecomment-910001", "external": False},
+        "crossRepo": {
+            "href": "https://github.com/other/repo/issues/42#issuecomment-910001",
+            "external": True,
+        },
+        "wrongNumber": {"href": "https://github.com/octo/demo/issues/99", "external": True},
+        "zeroAnchor": {
+            "href": "https://github.com/octo/demo/issues/42#issuecomment-0",
+            "external": True,
+        },
+        "noRepo": {"href": "https://github.com/octo/demo/issues/42", "external": True},
+    }

@@ -10890,6 +10890,9 @@ export function mountPullPage(container, ctx, mb) {
         place?.keeper.land();
       }
       rememberLanded();
+      if (shown?.tab === "" && window.location.hash) {
+        scrollToCommentFragment(body, mb, listening.signal);
+      }
     },
     /**
      * History arrived at this route. Its saved position takes priority over a file start,
@@ -10902,6 +10905,9 @@ export function mountPullPage(container, ctx, mb) {
       wantedFile = place?.keeper.snapshot().holding ? null : (route.file ?? null);
       landFile();
       rememberLanded();
+      if (shown?.tab === "" && window.location.hash) {
+        scrollToCommentFragment(body, mb, listening.signal);
+      }
     },
     /** History is about to leave this entry: write its place now. */
     flush() {

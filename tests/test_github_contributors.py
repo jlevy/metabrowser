@@ -2268,3 +2268,130 @@ def test_effective_batch_logins_scopes_global_aliases_to_repo_commit_attribution
         contributors._effective_batch_logins(repo, targeted_ask)  # pyright: ignore[reportPrivateUsage]
         == ("clicked-login",)
     )
+
+
+def test_sqlite_issues_join_explain_query_plan_and_recent_issues(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contributors snapshot joins cached v9 ``issues`` via ``issues_author_number``."""
+    from tests.github_pull_fixture import seed_issue_catalog
+
+    issue_items: list[dict[str, Any]] = [
+        {
+            "number": 101,
+            "title": "Open issue by octocat",
+            "state": "open",
+            "state_reason": None,
+            "user": {"login": "octocat", "type": "User"},
+            "created_at": "2026-09-10T10:00:00Z",
+            "updated_at": "2026-09-16T10:00:00Z",
+            "closed_at": None,
+            "comments": 3,
+            "labels": [],
+            "assignees": [],
+            "milestone": None,
+            "locked": False,
+            "html_url": f"{CANONICAL}/issues/101",
+        },
+        {
+            "number": 102,
+            "title": "Completed issue by octocat",
+            "state": "closed",
+            "state_reason": "completed",
+            "user": {"login": "octocat", "type": "User"},
+            "created_at": "2026-09-11T10:00:00Z",
+            "updated_at": "2026-09-16T11:00:00Z",
+            "closed_at": "2026-09-16T11:00:00Z",
+            "comments": 1,
+            "labels": [],
+            "assignees": [],
+            "milestone": None,
+            "locked": False,
+            "html_url": f"{CANONICAL}/issues/102",
+        },
+        {
+            "number": 103,
+            "title": "Not planned issue by octocat",
+            "state": "closed",
+            "state_reason": "not_planned",
+            "user": {"login": "octocat", "type": "User"},
+            "created_at": "2026-09-12T10:00:00Z",
+            "updated_at": "2026-09-16T12:00:00Z",
+            "closed_at": "2026-09-16T12:00:00Z",
+            "comments": 0,
+            "labels": [],
+            "assignees": [],
+            "milestone": None,
+            "locked": False,
+            "html_url": f"{CANONICAL}/issues/103",
+        },
+        {
+            "number": 104,
+            "title": "Maintainer issue",
+            "state": "open",
+            "state_reason": None,
+            "user": {"login": "maintainer", "type": "User"},
+            "created_at": "2026-09-13T10:00:00Z",
+            "updated_at": "2026-09-16T13:00:00Z",
+            "closed_at": None,
+            "comments": 2,
+            "labels": [],
+            "assignees": [],
+            "milestone": None,
+            "locked": False,
+            "html_url": f"{CANONICAL}/issues/104",
+        },
+    ]
+    seed_issue_catalog(repository, issue_items, reader=READER, fetched_at=STAMP)
+
+    # Verify SQLite uses ``issues_author_number`` for both targeted counts and recent_issues.
+    with sqlite3.connect(_catalog_path(repository)) as db:
+        plan_counts = " ".join(
+            str(r[3])
+            for r in db.execute(
+                "EXPLAIN QUERY PLAN SELECT MIN(author), COUNT(*) FROM issues "
+                "WHERE author COLLATE NOCASE IN (?) GROUP BY author COLLATE NOCASE",
+                ("octocat",),
+            ).fetchall()
+        )
+        assert "INDEX issues_author_number" in plan_counts
+        plan_recent = " ".join(
+            str(r[3])
+            for r in db.execute(
+                "EXPLAIN QUERY PLAN SELECT number, body FROM issues "
+                "WHERE author = ? COLLATE NOCASE ORDER BY number DESC LIMIT ?",
+                ("octocat", 10),
+            ).fetchall()
+        )
+        assert "USING INDEX issues_author_number" in plan_recent
+
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    summary = contributors_envelope(view)
+    assert summary["issues_limited"] is False
+    assert summary["recent_issues"] == []
+    assert summary["issues_by_login"]["octocat"] == {
+        "open": 1,
+        "completed": 1,
+        "not_planned": 1,
+        "closed": 2,
+        "total": 3,
+    }
+    assert summary["issues_by_login"]["maintainer"] == {
+        "open": 1,
+        "completed": 0,
+        "not_planned": 0,
+        "closed": 0,
+        "total": 1,
+    }
+
+    targeted = contributors_envelope(view, login="OCTOCAT", recent_limit=2)
+    assert list(targeted["issues_by_login"]) == ["octocat"]
+    assert [i["number"] for i in targeted["recent_issues"]] == [103, 102]
+    assert targeted["recent_issues"][0]["href"] == "/issue/103"
+    assert targeted["recent_issues"][0]["state_reason"] == "not_planned"
+    assert targeted["recent_issues"][1]["href"] == "/issue/102"
+    assert targeted["recent_issues"][1]["state_reason"] == "completed"
+
+    monkeypatch.setattr(contributors, "_CONTRIBUTOR_PULLS_SCAN_ROWS", 2)
+    limited = contributors_envelope(view)
+    assert limited["issues_limited"] is True

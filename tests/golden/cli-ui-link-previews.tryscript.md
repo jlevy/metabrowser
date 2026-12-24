@@ -150,6 +150,19 @@ $ node tests/dom/link-previews-session.js
    }
   },
   {
+   "label": "an issue",
+   "subject": {
+    "kind": "issue",
+    "number": 3
+   }
+  },
+  {
+   "label": "the issues list",
+   "subject": {
+    "kind": "issues"
+   }
+  },
+  {
    "label": "a file on the served branch",
    "subject": {
     "kind": "file",
@@ -614,6 +627,16 @@ $ node tests/dom/link-previews-session.js
    "label": "a long GitHub address keeps its repository and heading",
    "linkText": "design",
    "text": "github.com/octo/demo/blob/main/section/section/section/section/section/sec…section/section/design.md#decisions"
+  },
+  {
+   "label": "an issue",
+   "linkText": "#101",
+   "preview": {
+    "title": "Track issue views",
+    "state": "open"
+   },
+   "html": "<div class=\"tip-name link-card-name\"><span class=\"link-card-mark\" aria-hidden=\"true\"><span class=\"github-issue-state-icon\" data-state=\"open\" aria-hidden=\"true\"><svg data-glyph=\"open\"></svg></span></span><span>Issue #101</span></div><div class=\"link-card-title\">Track issue views</div>",
+   "text": "[open] Issue #101 | Track issue views"
   },
   {
    "label": "not a subject",

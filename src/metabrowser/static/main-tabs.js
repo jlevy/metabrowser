@@ -505,6 +505,9 @@
         void revealAtAddress("open", { again: true }).catch((error) => {
           console.error("Could not reveal the opened address", error);
         });
+        if (hash) {
+          window.dispatchEvent(new Event("hashchange"));
+        }
         return true;
       }
       deps.flushPull();

@@ -67,7 +67,10 @@ status: 200
   "profiles": {},
   "pulls_by_login": {},
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -105,7 +108,10 @@ status: 200
   "profiles": {},
   "pulls_by_login": {},
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -146,7 +152,10 @@ status: 202
       }
     },
     "pulls_limited": false,
-    "recent_pulls": []
+    "recent_pulls": [],
+    "issues_by_login": {},
+    "issues_limited": false,
+    "recent_issues": []
   },
   "status_route": "/api/plugin/github/contributors"
 }
@@ -220,7 +229,10 @@ status: 200
     }
   },
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -299,7 +311,10 @@ status: 200
     }
   },
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -381,7 +396,10 @@ status: 200
       "merged_at": "2026-09-12T14:00:00Z",
       "readiness": null
     }
-  ]
+  ],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -462,7 +480,10 @@ status: 200
       }
     },
     "pulls_limited": false,
-    "recent_pulls": []
+    "recent_pulls": [],
+    "issues_by_login": {},
+    "issues_limited": false,
+    "recent_issues": []
   },
   "status_route": "/api/plugin/github/contributors"
 }
@@ -501,7 +522,10 @@ status: 200
   "profiles": {},
   "pulls_by_login": {},
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```

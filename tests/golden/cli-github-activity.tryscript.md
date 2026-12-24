@@ -975,7 +975,7 @@ status: 200
     {
       "type": "event",
       "id": "issue/101/issue-opened@2026-09-16T14:00:00Z",
-      "href": "https://github.com/octo/demo/issues/101",
+      "href": "/issue/101",
       "title": "Investigate cache latency",
       "updated_at": "2026-09-16T14:00:00Z",
       "actor": {

@@ -1522,6 +1522,20 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       );
     }
 
+    if (profile.metrics.issues && profile.metrics.issues.total > 0) {
+      addMetric(
+        "Issues",
+        mb.countPartsNodes([
+          { number: mb.formatInteger(profile.metrics.issues.open) },
+          " open ",
+          { separator: "·", spoken: ", " },
+          " ",
+          { number: mb.formatInteger(profile.metrics.issues.closed) },
+          " closed",
+        ]),
+      );
+    }
+
     if (profile.metrics.firstCommitLabel) {
       addMetric("First commit", [doc.createTextNode(profile.metrics.firstCommitLabel)]);
     }
@@ -1699,6 +1713,43 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       }
       pullsSection.append(pullsHeading, pullsList);
       sections.push(pullsSection);
+    }
+
+    // Recent Issues linking to `/issue/<n>` via shared `renderDigestLinkRow`.
+    if (profile.recentIssues.length > 0) {
+      const issuesSection = doc.createElement("div");
+      issuesSection.className = "folder-contributors-profile-section";
+      const issuesHeading = doc.createElement("h2");
+      issuesHeading.className = "section-heading folder-contributors-profile-heading";
+      issuesHeading.innerHTML = headingTallyHtml(
+        "Recent Issues",
+        mb.formatInteger(profile.recentIssues.length),
+      );
+      const issuesList = doc.createElement("ul");
+      issuesList.className = "pulse-digest-list folder-contributors-links-list";
+      for (const issue of profile.recentIssues) {
+        const stateEl = doc.createElement("span");
+        stateEl.className = `folder-contributors-issue-state folder-contributors-issue-state-${issue.displayState}`;
+        stateEl.textContent =
+          issue.displayState === "not_planned" ? "not planned" : issue.displayState;
+        const numEl = doc.createElement("span");
+        numEl.className = "folder-contributors-pr-number";
+        numEl.textContent = `#${mb.formatInteger(issue.number)}`;
+        issuesList.append(
+          renderDigestLinkRow(mb, doc, {
+            href: issue.href,
+            itemClassName: "pulse-digest-item folder-contributors-link-item",
+            rowClassName: "folder-contributors-pr-row",
+            title: issue.title,
+            titleClassName: "folder-contributors-pr-title",
+            ageClassName: "folder-contributors-pr-age",
+            updatedEpoch: issue.updatedEpoch,
+            leadNodes: [stateEl, numEl],
+          }),
+        );
+      }
+      issuesSection.append(issuesHeading, issuesList);
+      sections.push(issuesSection);
     }
 
     // Handoff to the Activity (`Y`) tab pre-filtered to this contributor.

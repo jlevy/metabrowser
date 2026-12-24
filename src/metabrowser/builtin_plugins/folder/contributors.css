@@ -773,6 +773,22 @@
   color: var(--muted);
 }
 
+.folder-contributors-issue-state {
+  white-space: nowrap;
+}
+
+.folder-contributors-issue-state-open {
+  color: var(--status-success-text);
+}
+
+.folder-contributors-issue-state-completed {
+  color: var(--status-merged-text);
+}
+
+.folder-contributors-issue-state-not_planned {
+  color: var(--muted);
+}
+
 .folder-contributors-readiness {
   white-space: nowrap;
 }

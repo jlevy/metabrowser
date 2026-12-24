@@ -111,6 +111,7 @@
    * claim, mount, and history callbacks.
    *
    * @template {{
+   *   activate?: () => void,
    *   flush?: () => void,
    *   ready?: Promise<void>,
    *   cancelPending?: () => void,
@@ -165,6 +166,7 @@
         if (deps.pathname() !== href) {
           (route.replace ? deps.replaceHref : deps.pushHref)(href);
         }
+        current.handle?.activate?.();
         return { status: "opened" };
       }
       if (route.replace) {
@@ -180,6 +182,11 @@
      * @returns {Promise<{status: "opened" | "cancelled"}>}
      */
     async function show(route) {
+      const current = shown();
+      if (current !== null && current.number === route.number) {
+        current.handle?.activate?.();
+        return { status: "opened" };
+      }
       const prev = active;
       if (prev !== null) {
         prev.handle?.flush?.();
@@ -228,6 +235,9 @@
       const current = shown();
       const action = issueHistoryAction(pathname, current?.number ?? null, heldTarget);
       if (action === null) {
+        if (!heldTarget && current !== null && parseIssue(pathname)?.number === current.number) {
+          current.handle?.activate?.();
+        }
         return null;
       }
       if (action.action === "list") {

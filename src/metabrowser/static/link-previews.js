@@ -78,9 +78,9 @@
   // ── Vocabulary ─────────────────────────────────────────────────
 
   /** @type {ReadonlySet<string>} */
-  const KINDS = new Set(["pull", "stack", "commit", "file", "folder", "pulls"]);
+  const KINDS = new Set(["pull", "stack", "commit", "file", "folder", "pulls", "issue", "issues"]);
   /** @type {ReadonlySet<string>} */
-  const STATES = new Set(["open", "closed", "merged", "draft"]);
+  const STATES = new Set(["open", "closed", "merged", "draft", "completed", "not_planned"]);
   const COMMIT_HREF = /^\/commit\/([0-9a-f]{40})$/;
   const VIEW_PREFIX = "/view/";
   // What an image the page does not load becomes, its address in its tooltip
@@ -171,17 +171,22 @@
   let current = null;
 
   /**
-   * The github plugin's `pullStateIcon`, once its exports have loaded, which the first
-   * summary that gives a state asks for, as static/source-ref-selector.js does.
+   * The github plugin's `pullStateIcon` and `issueStateIcon`, once its exports have loaded,
+   * which the first summary that gives a state asks for, as static/source-ref-selector.js does.
    *
    * @type {MetabrowserGithubPullStateIcon | null}
    */
   let drawPullState = null;
+  /** @type {MetabrowserGithubIssueStateIcon | null} */
+  let drawIssueState = null;
   /** @type {"idle" | "loading" | "loaded" | "failed"} */
   let stateGlyphs = "idle";
   /** A pull request's mark by its state, or "" for none known, as decorated (`pullMark`). */
   /** @type {Map<string, string>} */
   const pullMarks = new Map();
+  /** An issue's mark by its 3-way state, or "" for none known, as decorated (`issueMark`). */
+  /** @type {Map<string, string>} */
+  const issueMarks = new Map();
 
   // ── What a target names ────────────────────────────────────────
 
@@ -294,6 +299,15 @@
     }
     if (target.localization === "pulls" && target.href === "/pulls") {
       return Object.freeze({ kind: "pulls" });
+    }
+    if (target.localization === "issue" && target.issue) {
+      if (!Number.isSafeInteger(target.issue.number) || target.issue.number < 1) {
+        return null;
+      }
+      return Object.freeze({ kind: "issue", number: target.issue.number });
+    }
+    if (target.localization === "issues" && target.href === "/issues") {
+      return Object.freeze({ kind: "issues" });
     }
     return null;
   }
@@ -517,6 +531,10 @@
       parts = [`Stack #${target.number}`, target.file ? TAB_NAMES.files : "", target.file];
     } else if (target.kind === "pulls") {
       parts = ["Pull requests"];
+    } else if (target.kind === "issue") {
+      parts = [`Issue #${target.number}`];
+    } else if (target.kind === "issues") {
+      parts = ["Issues"];
     } else if (target.kind === "folder") {
       parts = [`${target.path === "" ? rootName() : target.path}/`];
     } else if (target.kind === "external") {
@@ -559,6 +577,11 @@
     let style = "";
     if (target.kind === "pull") {
       markup = pullMark(target.number, answer?.state ?? null);
+    } else if (target.kind === "issue") {
+      markup =
+        answer?.state === "merged" || answer?.state === "draft" || answer?.state === "closed"
+          ? pullMark(target.number, answer.state)
+          : issueMark(target.number, answer?.state ?? null);
     } else if (target.kind === "stack") {
       markup = sdk?.pulseGlyph?.("layers") ?? "";
     } else if (target.kind === "external") {
@@ -585,8 +608,10 @@
    */
   function pullMark(number, state) {
     const draw = drawPullState;
-    /** @type {"" | NonNullable<Preview["state"]>} The state drawn, or "" for the neutral mark. */
-    const shown = state == null || draw === null ? "" : state;
+    const validPull =
+      state === "open" || state === "closed" || state === "merged" || state === "draft";
+    /** @type {"" | "open" | "closed" | "merged" | "draft"} */
+    const shown = !validPull || draw === null ? "" : state;
     const kept = pullMarks.get(shown);
     if (kept !== undefined) {
       return kept;
@@ -607,6 +632,51 @@
     const markup = probe.lastElementChild?.innerHTML ?? "";
     if (markup) {
       pullMarks.set(shown, markup);
+    }
+    return markup;
+  }
+
+  /**
+   * An issue's mark as `decorateExternalLink` draws it on the issue's github.com address,
+   * with its 3-way state glyph (`open`, `completed`, `not_planned`) from the github plugin
+   * once loaded, and the neutral issue mark otherwise.
+   *
+   * @param {number} number
+   * @param {Preview["state"] | null} state
+   */
+  function issueMark(number, state) {
+    const draw = drawIssueState;
+    /** @type {"" | "open" | "completed" | "not_planned"} */
+    let shown = "";
+    if (draw !== null) {
+      if (state === "open") {
+        shown = "open";
+      } else if (state === "not_planned") {
+        shown = "not_planned";
+      } else if (state === "completed" || state === "closed") {
+        shown = "completed";
+      }
+    }
+    const kept = issueMarks.get(shown);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const sdk = window.metabrowser;
+    const repository = sdk?.repository;
+    if (typeof sdk?.decorateExternalLink !== "function" || !repository) {
+      return "";
+    }
+    const probe = document.createElement("a");
+    const owner = encodeURIComponent(repository.owner);
+    const name = encodeURIComponent(repository.name);
+    probe.setAttribute("href", `https://github.com/${owner}/${name}/issues/${number}`);
+    sdk.decorateExternalLink(
+      probe,
+      shown === "" || draw === null ? {} : { icon: draw(shown, { named: false }) },
+    );
+    const markup = probe.lastElementChild?.innerHTML ?? "";
+    if (markup) {
+      issueMarks.set(shown, markup);
     }
     return markup;
   }
@@ -670,7 +740,14 @@
       case "folder":
         return typeof target.path === "string" && Object.hasOwn(OPENS, String(target.opens));
       case "pulls":
+      case "issues":
         return true;
+      case "issue":
+        return (
+          typeof target.number === "number" &&
+          Number.isSafeInteger(target.number) &&
+          target.number >= 1
+        );
       case "external":
         return (
           typeof target.url === "string" && typeof target.host === "string" && target.host !== ""
@@ -1192,11 +1269,14 @@
   }
 
   /**
-   * Ask again for the card of a rest on a pull request, now that its state's glyph can be
-   * drawn: a tooltip still waiting takes it, one already up stays.
+   * Ask again for the card of a rest on a pull request or issue, now that its state's glyph
+   * can be drawn: a tooltip still waiting takes it, one already up stays.
    */
   function refreshPulls() {
-    if (current !== null && current.entry.subject.kind === "pull") {
+    if (
+      current !== null &&
+      (current.entry.subject.kind === "pull" || current.entry.subject.kind === "issue")
+    ) {
       show(current);
     }
   }
@@ -1213,10 +1293,18 @@
     stateGlyphs = "loading";
     void mb.plugins.load(STATE_GLYPH_PLUGIN).then(
       (exports) => {
-        const draw = /** @type {{pullStateIcon?: unknown}} */ (exports).pullStateIcon;
-        stateGlyphs = typeof draw === "function" ? "loaded" : "failed";
-        if (typeof draw === "function") {
-          drawPullState = /** @type {MetabrowserGithubPullStateIcon} */ (draw);
+        const record = /** @type {{pullStateIcon?: unknown, issueStateIcon?: unknown}} */ (exports);
+        const pullDraw = record.pullStateIcon;
+        const issueDraw = record.issueStateIcon;
+        stateGlyphs =
+          typeof pullDraw === "function" || typeof issueDraw === "function" ? "loaded" : "failed";
+        if (typeof pullDraw === "function") {
+          drawPullState = /** @type {MetabrowserGithubPullStateIcon} */ (pullDraw);
+        }
+        if (typeof issueDraw === "function") {
+          drawIssueState = /** @type {MetabrowserGithubIssueStateIcon} */ (issueDraw);
+        }
+        if (stateGlyphs === "loaded") {
           refreshPulls();
         }
       },
