@@ -191,8 +191,66 @@ try {
       const box = document.querySelector(".header-path").getBoundingClientRect();
       return { x: Math.round(box.left + Math.min(box.width / 2, 30)), y: Math.round(box.top + box.height / 2) };
     })()`);
-  // Far from the name, over the main pane, where no tooltip answers.
-  const AWAY = { x: 900, y: 700 };
+  // A point on static navigation chrome, outside the main view frame and `.header-path`,
+  // verified to hit no control or tooltip target so view changes in `#preview-pane` cannot
+  // place tooltip-bearing content under the parked pointer.
+  const away = async () => {
+    const point = await evaluate(`(() => {
+      const forbidden = [
+        "#preview-pane",
+        ".preview-frame",
+        ".header-path",
+        ".resize-handle",
+        "[data-tip-text]",
+        "[data-tip-html]",
+        "[data-tip-type]",
+        ".tree-item",
+        ".treemap-cell",
+        ".breakdown-segment",
+        ".file-type-summary-fill",
+        "a",
+        "button",
+        "input",
+        "select",
+        "[role='button']",
+        "[role='tab']",
+      ].join(", ");
+      const candidates = [];
+      const header = document.querySelector(".app-header");
+      if (header) {
+        const box = header.getBoundingClientRect();
+        if (box.width > 10 && box.height > 2) {
+          candidates.push(
+            { x: Math.floor(box.left) + 1, y: Math.floor(box.top) + 1 },
+            { x: Math.floor(box.right) - 6, y: Math.floor(box.top) + 1 },
+            { x: Math.floor(box.left) + 1, y: Math.ceil(box.bottom) - 2 },
+          );
+        }
+      }
+      const tabBar = document.querySelector(".nav-tab-bar");
+      if (tabBar) {
+        const box = tabBar.getBoundingClientRect();
+        if (box.width > 10 && box.height > 2) {
+          candidates.push({
+            x: Math.floor(box.right) - 6,
+            y: Math.round(box.top + box.height / 2),
+          });
+        }
+      }
+      candidates.push({ x: 1, y: window.innerHeight - 1 });
+      for (const candidate of candidates) {
+        const hit = document.elementFromPoint(candidate.x, candidate.y);
+        if (hit && hit.closest(forbidden) === null) {
+          return candidate;
+        }
+      }
+      return null;
+    })()`);
+    if (!point) {
+      throw new Error("no tooltip-free parking point found outside #preview-pane and .header-path");
+    }
+    return point;
+  };
 
   /**
    * Record every frame of the main pane from now until Home has drawn the root, so a blank
@@ -317,7 +375,7 @@ try {
 
   // Holding Shift reveals `0` on the name: a keycap over the name's own end, inside the
   // header, and in the revealed strip.
-  await pointer("mouseMoved", { x: 900, y: 700 });
+  await pointer("mouseMoved", await away());
   await evaluate("document.activeElement?.blur?.()");
   await send("Input.dispatchKeyEvent", {
     type: "rawKeyDown",
@@ -458,7 +516,7 @@ try {
   await pointer("mousePressed", at);
   await pointer("mouseReleased", at);
   await isFresh("a click from the Pulls list", fresh);
-  await pointer("mouseMoved", AWAY);
+  await pointer("mouseMoved", await away());
 
   // ── 2. `0` from a file's Source view, the Files tab worked on ─
   await evaluate(`document.querySelector('#tab-files .tree-item[data-path="README.md"]').click()`);
