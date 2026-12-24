@@ -618,9 +618,9 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 /* ── Shared digest rows (`pulse-digest-rows.js`) & Pulse Overview two-column split ──
-   Two-column `Top Contributors | Branches & Releases` spreads 50/50 at wide/regular reading
-   widths (`>= 48rem`) and stacks cleanly into one vertical column below `48rem` so row
-   titles, ref chips, normalized actors, and right-aligned ages keep full legibility. */
+   Two-column `Top Contributors | Branches` spreads 50/50 at wide/regular reading widths
+   (`>= 48rem`) and stacks cleanly into one vertical column below `48rem` so row titles,
+   ref chips, normalized actors, share bars, and right-aligned ages keep full legibility. */
 .repo-pulse-digest {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -691,22 +691,39 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .pulse-digest-item,
-.repo-pulse-contributor-item,
 .repo-pulse-activity-item {
+  min-width: 0;
+}
+
+/* Shared 4-track grid aligns every row's 44px share bar, commit count, and relative age
+   into vertical columns across varying digit counts and age label widths (`mb-rq3c`). */
+.repo-pulse-contributors-list,
+.pulse-digest-contributors-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px auto auto;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.repo-pulse-contributor-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   min-width: 0;
 }
 
 .pulse-digest-contributor-row,
 .repo-pulse-contributor-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px auto auto;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: 8px;
   min-height: var(--ui-row-height);
   padding-inline: 4px;
   color: var(--text);
   text-decoration: none;
   border-radius: var(--radius-chrome);
+  min-width: 0;
 }
 
 .pulse-digest-contributor-row:hover,
@@ -903,18 +920,14 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .repo-pulse-rail-label {
+  display: inline-flex;
+  align-items: baseline;
   font-size: var(--label-font-size);
   font-weight: var(--label-font-weight);
   letter-spacing: var(--label-letter-spacing);
   text-transform: var(--label-text-transform);
   color: var(--label-color);
-}
-
-.repo-pulse-rail-value {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text);
+  white-space: nowrap;
 }
 
 .repo-pulse-rail-link {
@@ -935,10 +948,79 @@ a.pulse-commit-bracket--stack:hover {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Latest-release chip link aligns vertically with its adjacent relative age in the About rail. */
+/* Recent releases list in the right rail (`mb-jc4v`): full-width stacked block in both
+   the 15 rem wide rail and narrow inline flow, with a shared 2-track grid keeping every
+   notched tag chip truncated safely on the left and every relative age flush right. */
+.repo-pulse-rail-releases {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+}
+
+.repo-pulse-rail-releases-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.repo-pulse-rail-releases-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.repo-pulse-rail-release-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
 .repo-pulse-rail-release-link {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.repo-pulse-rail-release-link:hover {
+  background: var(--hover-bg);
+}
+
+.repo-pulse-rail-release-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-rail-release-tag {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  align-items: center;
+  min-width: 0;
+}
+
+/* Positioning only — age color, weight, and numerals belong solely to `.age-*`
+   (`docs/design-system.md`, "Age" and "Ages End the Row"). */
+.repo-pulse-rail-release-age {
+  text-align: end;
+  white-space: nowrap;
 }
 
 .repo-pulse-topic {
@@ -1006,21 +1088,7 @@ a.pulse-commit-bracket--stack:hover {
   display: none;
 }
 
-/* Concise Branches & Releases right column inside `Pulse Overview`. */
-.repo-pulse-refs-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.repo-pulse-subcol {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
+/* Concise Branches right column inside `Pulse Overview`. */
 .repo-pulse-cue-row {
   display: flex;
   align-items: center;
@@ -1040,14 +1108,6 @@ a.pulse-commit-bracket--stack:hover {
 .repo-pulse-cue-row:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
-}
-
-.repo-pulse-cue-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .repo-pulse-cue-meta {

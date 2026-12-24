@@ -196,6 +196,18 @@ const MEASURE_CONTRIBUTORS = `(() => {
     areaRows: [...view.querySelectorAll(".folder-contributors-area-row")].map(
       (el) => el.textContent?.replace(/\\s+/g, " ").trim() ?? "",
     ),
+    areaTrackAlignment: (() => {
+      const rects = [...view.querySelectorAll(".folder-contributors-area-track")].map((el) =>
+        el.getBoundingClientRect(),
+      );
+      const lefts = rects.map((r) => r.left);
+      const rights = rects.map((r) => r.right);
+      return {
+        count: rects.length,
+        maxLeftDelta: lefts.length >= 2 ? Math.max(...lefts) - Math.min(...lefts) : 0,
+        maxRightDelta: rights.length >= 2 ? Math.max(...rights) - Math.min(...rights) : 0,
+      };
+    })(),
     commitHrefs: [...view.querySelectorAll(".folder-contributors-commit-row")].map((el) =>
       el.getAttribute("href"),
     ),
@@ -441,6 +453,12 @@ try {
   assert.ok(
     light.maxWidthDelta <= TOLERANCE_PX,
     `sparkline bucket width drifted from aggregate timeline by ${light.maxWidthDelta}px`,
+  );
+  assert.ok(
+    light.areaTrackAlignment.count >= 2 &&
+      light.areaTrackAlignment.maxLeftDelta <= TOLERANCE_PX &&
+      light.areaTrackAlignment.maxRightDelta <= TOLERANCE_PX,
+    `Contributors Top Touched Areas share bars drifted: ${JSON.stringify(light.areaTrackAlignment)}`,
   );
   assert.ok(
     light.paneOverflowPx <= 1,

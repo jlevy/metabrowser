@@ -601,6 +601,7 @@ export function patchPreservedActorIdentity(mb, doc, slot, state, actor, options
  * @param {{onSelect?: (id: string) => void}} [options]
  */
 export function paintTopContributorsList(mb, doc, listEl, rows, cache, options = {}) {
+  listEl.classList.add("pulse-digest-contributors-list");
   /** @type {Set<string>} */
   const activeIds = new Set();
   /** @type {HTMLLIElement[]} */

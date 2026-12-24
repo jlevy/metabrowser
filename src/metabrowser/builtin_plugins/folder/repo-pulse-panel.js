@@ -2,9 +2,10 @@
 // two distinct sibling `mb.folderOverview` summary panels rendered above `File Overview`
 // and `README`:
 // 1. `repo.pulse` (`Pulse Overview`, `data-section="pulse-overview"`) — abbreviated
-//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail, shared KPI strip,
-//    compact stacked per-commit or bucketed commit timeline, and concise Top Contributors,
-//    Branches, and Releases summary.
+//    projection of `Pulse` (`L`): About strip + wide-pane 15 rem rail (homepage, topics,
+//    recent releases with ages, community files), shared KPI strip, compact stacked
+//    per-commit or bucketed commit timeline, and concise Top Contributors and Branches
+//    summary.
 // 2. `repo.recent-activity` (`Recent Activity`, `data-section="recent-activity"`) —
 //    abbreviated projection of `Activity` (`Y`): top recent changes across commits, pull
 //    requests, releases, branches and tags, and issues from `/api/updates` using shared
@@ -44,7 +45,8 @@ import {
 // Five rows keep each Overview section compact so README stays visible on first paint.
 export const OVERVIEW_TOP_CONTRIBUTORS = 5;
 export const OVERVIEW_RECENT_ITEMS = 5;
-export const OVERVIEW_ACTIVE_BRANCHES = 3;
+export const OVERVIEW_ACTIVE_BRANCHES = 5;
+export const OVERVIEW_RECENT_RELEASES = 5;
 // Cap topic chips painted in the compact 15 rem Overview rail so up to 20 repository topics
 // stay concise and never push the rail taller than a typical Repository Pulse body.
 export const OVERVIEW_RAIL_MAX_TOPICS = 6;
@@ -189,6 +191,14 @@ function refreshOutcomeSdk() {
  *   updatedEpoch: number | null,
  * }>} ActiveBranchSummary
  * @typedef {Readonly<{
+ *   tagName: string,
+ *   title: string,
+ *   publishedAt: string | null,
+ *   publishedEpoch: number | null,
+ *   href: string | null,
+ *   isPrerelease: boolean,
+ * }>} OverviewReleaseSummary
+ * @typedef {Readonly<{
  *   state: "loading" | "ready" | "empty" | "not_repo" | "error",
  *   errorMessage: string | null,
  *   errorRetryable: boolean,
@@ -204,15 +214,9 @@ function refreshOutcomeSdk() {
  *     description: string | null,
  *     homepage: Readonly<{url: string, label: string}> | null,
  *     topics: readonly string[],
- *     latestRelease: Readonly<{
- *       tagName: string,
- *       title: string,
- *       publishedAt: string | null,
- *       publishedEpoch: number | null,
- *       href: string | null,
- *       releasesTotal: number | null,
- *       isPrerelease: boolean,
- *     }> | null,
+ *     releasesTotal: number | null,
+ *     recentReleases: readonly OverviewReleaseSummary[],
+ *     latestRelease: OverviewReleaseSummary | null,
  *     communityFiles: readonly CommunityFileLink[],
  *     hasRail: boolean,
  *   }>,
@@ -465,6 +469,41 @@ export function detectRootKind(doc) {
 }
 
 /**
+ * Parse one non-draft release record from `repo-metadata` (`meta.releases` or
+ * `standing.latest_release`).
+ *
+ * @param {unknown} raw
+ * @returns {OverviewReleaseSummary | null}
+ */
+function parseOverviewRelease(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const rel = /** @type {Record<string, unknown>} */ (raw);
+  if (rel.is_draft === true) {
+    return null;
+  }
+  const tagName = typeof rel.tag_name === "string" ? rel.tag_name.trim() : "";
+  if (!tagName) {
+    return null;
+  }
+  const publishedAt =
+    typeof rel.published_at === "string" && rel.published_at
+      ? rel.published_at
+      : typeof rel.updated_at === "string" && rel.updated_at
+        ? rel.updated_at
+        : null;
+  return Object.freeze({
+    tagName,
+    title: typeof rel.title === "string" && rel.title.trim() ? rel.title.trim() : tagName,
+    publishedAt,
+    publishedEpoch: parseUtcEpochSeconds(publishedAt),
+    href: safeHttpUrl(rel.url ?? rel.href),
+    isPrerelease: rel.is_prerelease === true,
+  });
+}
+
+/**
  * Pure model describing every band of the `Repository Pulse` Overview panel from the shared
  * `"git-pulse"` projection, `"repo-metadata"` projection / canonical repository object, and
  * optional cached `"pulls"` collection.
@@ -611,40 +650,46 @@ export function describeRepoPulse(
           .slice(0, 20),
       )
     : Object.freeze([]);
-  let latestRelease = null;
-  if (standing?.latest_release && typeof standing.latest_release === "object") {
-    const rel = /** @type {Record<string, unknown>} */ (standing.latest_release);
-    const tagName = typeof rel.tag_name === "string" ? rel.tag_name.trim() : "";
-    if (tagName) {
-      const publishedAt =
-        typeof rel.published_at === "string" && rel.published_at
-          ? rel.published_at
-          : typeof rel.updated_at === "string" && rel.updated_at
-            ? rel.updated_at
-            : null;
-      const releasesTotal =
-        typeof standing.releases_total === "number" && Number.isFinite(standing.releases_total)
-          ? Math.trunc(standing.releases_total)
-          : null;
-      latestRelease = Object.freeze({
-        tagName,
-        title: typeof rel.title === "string" && rel.title.trim() ? rel.title.trim() : tagName,
-        publishedAt,
-        publishedEpoch: parseUtcEpochSeconds(publishedAt),
-        href: safeHttpUrl(rel.url ?? rel.href),
-        releasesTotal,
-        isPrerelease: rel.is_prerelease === true,
-      });
+  /** @type {OverviewReleaseSummary[]} */
+  const recentReleasesList = [];
+  /** @type {Set<string>} */
+  const seenReleaseTags = new Set();
+  const rawMetaReleases = Array.isArray(meta?.releases) ? meta.releases : [];
+  for (const rawRel of rawMetaReleases) {
+    if (recentReleasesList.length >= OVERVIEW_RECENT_RELEASES) {
+      break;
+    }
+    const parsed = parseOverviewRelease(rawRel);
+    if (!parsed || seenReleaseTags.has(parsed.tagName)) {
+      continue;
+    }
+    seenReleaseTags.add(parsed.tagName);
+    recentReleasesList.push(parsed);
+  }
+  if (recentReleasesList.length === 0) {
+    const fallbackLatest = parseOverviewRelease(standing?.latest_release);
+    if (fallbackLatest) {
+      recentReleasesList.push(fallbackLatest);
     }
   }
+  const recentReleases = Object.freeze(recentReleasesList);
+  const latestRelease = recentReleases[0] ?? null;
+  const releasesTotal =
+    typeof meta?.releases_total === "number" && Number.isFinite(meta.releases_total)
+      ? Math.max(0, Math.trunc(meta.releases_total))
+      : typeof standing?.releases_total === "number" && Number.isFinite(standing.releases_total)
+        ? Math.max(0, Math.trunc(standing.releases_total))
+        : null;
   const communityFiles = detectCommunityFiles(options.rootFiles);
   const hasRail = Boolean(
-    homepage || topics.length > 0 || latestRelease || communityFiles.length > 0,
+    homepage || topics.length > 0 || recentReleases.length > 0 || communityFiles.length > 0,
   );
   const about = Object.freeze({
     description,
     homepage,
     topics,
+    releasesTotal,
+    recentReleases,
     latestRelease,
     communityFiles,
     hasRail,
@@ -887,13 +932,12 @@ export function describeRepoPulse(
       action: "refs",
     }),
   );
-  if (typeof standing?.releases_total === "number" && Number.isFinite(standing.releases_total)) {
-    const releasesCount = Math.max(0, Math.trunc(standing.releases_total));
+  if (releasesTotal !== null) {
     counts.push(
       Object.freeze({
         kind: "releases",
-        count: releasesCount,
-        label: releasesCount === 1 ? "release" : "releases",
+        count: releasesTotal,
+        label: releasesTotal === 1 ? "release" : "releases",
         href: "/view/#pulse-releases",
         external: false,
         action: "releases",
@@ -1595,10 +1639,10 @@ function isPlainPrimaryClick(mouse) {
 /**
  * Mount the `Pulse Overview` (`repo.pulse`, `data-section="pulse-overview"`) panel into *container*.
  *
- * Projects `Pulse` (`L`): About strip + wide-pane 15 rem right rail, shared KPI tally strip,
- * compact stacked per-commit or bucketed commit timeline, and concise Top Contributors,
- * Branches, and Releases summary. Recent activity renders in its own sibling panel
- * (`repo.recent-activity`, `mountRepoRecentActivityPanel`).
+ * Projects `Pulse` (`L`): About strip + wide-pane 15 rem right rail (with recent releases
+ * and ages), shared KPI tally strip, compact stacked per-commit or bucketed commit timeline,
+ * and concise Top Contributors and Branches summary. Recent activity renders in its own
+ * sibling panel (`repo.recent-activity`, `mountRepoRecentActivityPanel`).
  *
  * @param {HTMLElement} container
  * @param {{path?: string, raw?: unknown}} _context
@@ -1659,12 +1703,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   contributorsList.className = "repo-pulse-list repo-pulse-contributors-list";
   contributorsCol.append(contributorsColHead, contributorsList);
 
-  const refsSummaryCol = doc.createElement("div");
-  refsSummaryCol.className = "repo-pulse-col repo-pulse-refs-summary";
-
-  const branchesSubCol = doc.createElement("div");
-  branchesSubCol.className = "repo-pulse-subcol repo-pulse-branches-summary";
-  branchesSubCol.hidden = true;
+  const branchesCol = doc.createElement("div");
+  branchesCol.className = "repo-pulse-col repo-pulse-branches";
+  branchesCol.hidden = true;
   const branchesColHead = doc.createElement("div");
   branchesColHead.className = "repo-pulse-col-head";
   const branchesHeading = doc.createElement("h3");
@@ -1686,36 +1727,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   branchesColHead.append(branchesHeading, allBranchesLink);
   const branchesList = doc.createElement("ul");
   branchesList.className = "repo-pulse-list repo-pulse-branches-list";
-  branchesSubCol.append(branchesColHead, branchesList);
+  branchesCol.append(branchesColHead, branchesList);
 
-  const releasesSubCol = doc.createElement("div");
-  releasesSubCol.className = "repo-pulse-subcol repo-pulse-releases-summary";
-  releasesSubCol.hidden = true;
-  const releasesColHead = doc.createElement("div");
-  releasesColHead.className = "repo-pulse-col-head";
-  const releasesHeading = doc.createElement("h3");
-  releasesHeading.className = "section-heading repo-pulse-col-heading";
-  const allReleasesLink = doc.createElement("a");
-  allReleasesLink.className = "repo-pulse-col-action repo-pulse-all-releases";
-  allReleasesLink.setAttribute("href", "/view/#pulse-releases");
-  allReleasesLink.textContent = "All releases";
-  allReleasesLink.addEventListener("click", (event) => {
-    const mouse = /** @type {MouseEvent} */ (event);
-    if (!isPlainPrimaryClick(mouse)) {
-      return;
-    }
-    if (typeof mb.navigation?.open === "function") {
-      mouse.preventDefault();
-      void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
-    }
-  });
-  releasesColHead.append(releasesHeading, allReleasesLink);
-  const releasesList = doc.createElement("ul");
-  releasesList.className = "repo-pulse-list repo-pulse-releases-list";
-  releasesSubCol.append(releasesColHead, releasesList);
-
-  refsSummaryCol.append(branchesSubCol, releasesSubCol);
-  digestEl.append(contributorsCol, refsSummaryCol);
+  digestEl.append(contributorsCol, branchesCol);
   mainEl.append(noticeSlot, aboutEl, historyEl, digestEl);
   container.replaceChildren(mainEl, railEl);
 
@@ -1802,7 +1816,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   let lastRailSig = "";
   let lastHistorySig = "";
   let lastContributorsSig = "";
-  let lastRefsSummarySig = "";
+  let lastBranchesSig = "";
   /** @type {() => void} */
   let resolveInitial = () => {};
   const initialSettled = new Promise((resolve) => {
@@ -1895,7 +1909,8 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     const railSig = JSON.stringify({
       homepage: about.homepage,
       topics: about.topics,
-      latestRelease: about.latestRelease,
+      releasesTotal: about.releasesTotal,
+      recentReleases: about.recentReleases,
       communityFiles: about.communityFiles,
     });
     if (railSig === lastRailSig) {
@@ -1943,52 +1958,85 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       }
       railNodes.push(section);
     }
-    if (about.latestRelease) {
-      const section = doc.createElement("div");
-      section.className = "repo-pulse-rail-group repo-pulse-rail-release";
-      const label = doc.createElement("span");
-      label.className = "repo-pulse-rail-label";
-      label.textContent = "Release";
-      const value = doc.createElement("span");
-      value.className = "repo-pulse-rail-value";
-      const link = doc.createElement("a");
-      link.className = "repo-pulse-rail-link repo-pulse-rail-release-link";
-      link.setAttribute("href", "/view/#pulse-releases");
-      link.append(
-        createStaticRefChip(mb, doc, {
-          name: about.latestRelease.tagName,
-          label: about.latestRelease.tagName,
-          kind: "tag",
-        }),
-      );
-      link.addEventListener("click", (event) => {
+    if (about.recentReleases.length > 0) {
+      /** @param {Event} event */
+      const openPulseReleases = (event) => {
         const mouse = /** @type {MouseEvent} */ (event);
-        if (
-          mouse.defaultPrevented ||
-          mouse.button !== 0 ||
-          mouse.metaKey ||
-          mouse.ctrlKey ||
-          mouse.shiftKey ||
-          mouse.altKey
-        ) {
+        if (!isPlainPrimaryClick(mouse)) {
           return;
         }
         if (typeof mb.navigation?.open === "function") {
           mouse.preventDefault();
           void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
         }
-      });
-      value.append(link);
-      if (about.latestRelease.publishedEpoch !== null) {
-        const age = mb.ageLabel(about.latestRelease.publishedEpoch, {
-          style: "relative",
-          tip: exactTimestampTip(mb, about.latestRelease.publishedEpoch),
-        });
-        if (age.textContent) {
-          value.append(doc.createTextNode(" "), age);
+      };
+
+      const section = doc.createElement("div");
+      section.className = "repo-pulse-rail-group repo-pulse-rail-releases";
+
+      const head = doc.createElement("div");
+      head.className = "repo-pulse-rail-releases-head";
+      const label = doc.createElement("span");
+      label.className = "repo-pulse-rail-label";
+      label.innerHTML = headingTallyHtml(
+        "Releases",
+        about.releasesTotal !== null && about.releasesTotal > 0
+          ? mb.formatInteger(about.releasesTotal)
+          : null,
+      );
+      const allLink = doc.createElement("a");
+      allLink.className = "repo-pulse-rail-link repo-pulse-all-releases";
+      allLink.setAttribute("href", "/view/#pulse-releases");
+      allLink.textContent = "All releases";
+      allLink.addEventListener("click", openPulseReleases);
+      head.append(label, allLink);
+
+      const list = doc.createElement("ul");
+      list.className = "repo-pulse-rail-releases-list";
+      for (const rel of about.recentReleases) {
+        const li = doc.createElement("li");
+        li.className = "repo-pulse-rail-release-item";
+        const link = doc.createElement("a");
+        link.className = "repo-pulse-rail-release-link";
+        link.setAttribute("href", "/view/#pulse-releases");
+        const tipTitle =
+          rel.title && rel.title !== rel.tagName
+            ? rel.isPrerelease
+              ? `${rel.title} (Pre-release)`
+              : rel.title
+            : rel.isPrerelease
+              ? `${rel.tagName} (Pre-release)`
+              : null;
+        if (tipTitle) {
+          link.setAttribute("data-tip-text", tipTitle);
         }
+        link.addEventListener("click", openPulseReleases);
+
+        const tagSlot = doc.createElement("span");
+        tagSlot.className = "repo-pulse-rail-release-tag";
+        tagSlot.append(
+          createStaticRefChip(mb, doc, {
+            name: rel.tagName,
+            label: rel.tagName,
+            kind: "tag",
+          }),
+        );
+        const ageSlot = doc.createElement("span");
+        ageSlot.className = "repo-pulse-rail-release-age";
+        if (rel.publishedEpoch !== null) {
+          ageSlot.append(
+            mb.ageLabel(rel.publishedEpoch, {
+              style: "relative",
+              tip: exactTimestampTip(mb, rel.publishedEpoch),
+            }),
+          );
+        }
+        link.append(tagSlot, ageSlot);
+        li.append(link);
+        list.append(li);
       }
-      section.append(label, value);
+
+      section.append(head, list);
       railNodes.push(section);
     }
     if (about.communityFiles.length > 0) {
@@ -2363,22 +2411,17 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   }
 
   /** @param {RepoPulseDescription} desc */
-  function paintRefsAndReleasesSummary(desc) {
+  function paintBranchesSummary(desc) {
     const branchesCount = desc.counts.find((c) => c.kind === "branches")?.count ?? 0;
-    const latestRelease = desc.about.latestRelease;
-    const visibleBranches = desc.activeBranches.slice(
-      0,
-      latestRelease ? 2 : OVERVIEW_ACTIVE_BRANCHES,
-    );
+    const visibleBranches = desc.activeBranches;
     const sig = JSON.stringify({
       branchesCount,
       visibleBranches,
-      latestRelease,
     });
-    if (sig === lastRefsSummarySig) {
+    if (sig === lastBranchesSig) {
       return;
     }
-    lastRefsSummarySig = sig;
+    lastBranchesSig = sig;
 
     if (visibleBranches.length > 0) {
       branchesHeading.innerHTML = headingTallyHtml(
@@ -2429,73 +2472,11 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         branchNodes.push(li);
       }
       branchesList.replaceChildren(...branchNodes);
-      branchesSubCol.hidden = false;
+      branchesCol.hidden = false;
     } else {
       branchesList.replaceChildren();
-      branchesSubCol.hidden = true;
+      branchesCol.hidden = true;
     }
-
-    if (latestRelease) {
-      releasesHeading.innerHTML = headingTallyHtml(
-        "Releases",
-        latestRelease.releasesTotal !== null && latestRelease.releasesTotal > 0
-          ? mb.formatInteger(latestRelease.releasesTotal)
-          : null,
-      );
-      const li = doc.createElement("li");
-      li.className = "pulse-digest-item repo-pulse-release-item";
-      const row = doc.createElement("a");
-      row.className = "repo-pulse-cue-row repo-pulse-release-row";
-      row.setAttribute("href", "/view/#pulse-releases");
-      row.addEventListener("click", (event) => {
-        const mouse = /** @type {MouseEvent} */ (event);
-        if (!isPlainPrimaryClick(mouse)) {
-          return;
-        }
-        if (typeof mb.navigation?.open === "function") {
-          mouse.preventDefault();
-          void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
-        }
-      });
-      row.append(
-        createStaticRefChip(mb, doc, {
-          name: latestRelease.tagName,
-          label: latestRelease.tagName,
-          kind: "tag",
-        }),
-      );
-      if (latestRelease.title && latestRelease.title !== latestRelease.tagName) {
-        const titleEl = doc.createElement("span");
-        titleEl.className = "repo-pulse-cue-title";
-        titleEl.textContent = latestRelease.title;
-        row.append(titleEl);
-      }
-      if (latestRelease.isPrerelease) {
-        const badge = doc.createElement("span");
-        badge.className = "repo-pulse-cue-meta";
-        badge.textContent = "Pre-release";
-        row.append(badge);
-      }
-      if (latestRelease.publishedEpoch !== null) {
-        const ageWrap = doc.createElement("span");
-        ageWrap.className = "repo-pulse-cue-age";
-        ageWrap.append(
-          mb.ageLabel(latestRelease.publishedEpoch, {
-            style: "relative",
-            tip: exactTimestampTip(mb, latestRelease.publishedEpoch),
-          }),
-        );
-        row.append(ageWrap);
-      }
-      li.append(row);
-      releasesList.replaceChildren(li);
-      releasesSubCol.hidden = false;
-    } else {
-      releasesList.replaceChildren();
-      releasesSubCol.hidden = true;
-    }
-
-    refsSummaryCol.hidden = branchesSubCol.hidden && releasesSubCol.hidden;
   }
 
   let lastAutoPulseRevision = mb.objects.scope().revision;
@@ -2618,10 +2599,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       historyEl.replaceChildren();
       contributorsList.replaceChildren();
       branchesList.replaceChildren();
-      releasesList.replaceChildren();
-      branchesSubCol.hidden = true;
-      releasesSubCol.hidden = true;
-      refsSummaryCol.hidden = true;
+      branchesCol.hidden = true;
       contributorCache.clear();
       digestEl.hidden = true;
       lastNoticeSig = "";
@@ -2629,7 +2607,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       lastRailSig = "";
       lastHistorySig = "";
       lastContributorsSig = "";
-      lastRefsSummarySig = "";
+      lastBranchesSig = "";
       resolveInitial();
       return;
     }
@@ -2643,16 +2621,14 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
     const showDigest =
       desc.state === "ready" &&
-      (desc.topContributors.rows.length > 0 ||
-        desc.activeBranches.length > 0 ||
-        desc.about.latestRelease !== null);
+      (desc.topContributors.rows.length > 0 || desc.activeBranches.length > 0);
     digestEl.hidden = !showDigest;
     if (showDigest) {
       contributorsCol.hidden = desc.topContributors.rows.length === 0;
       if (desc.topContributors.rows.length > 0) {
         paintContributors(desc.topContributors);
       }
-      paintRefsAndReleasesSummary(desc);
+      paintBranchesSummary(desc);
     }
 
     if (desc.state !== "loading") {

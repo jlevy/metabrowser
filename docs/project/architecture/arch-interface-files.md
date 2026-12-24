@@ -408,8 +408,9 @@ regions are installed:
   **Recent Activity**, **File Overview**, and **README**, carrying a right-aligned
   **Full pulse** heading action (`/view/#pulse`) and independent persisted collapsed
   state (`folder.overview.collapsed`). It projects `Pulse` (`L`): About strip (with
-  wide-pane 15 rem right rail), shared KPI tally strip, compact stacked per-commit or
-  bucketed commit timeline, and concise Top Contributors, Branches, and Releases cues.
+  wide-pane 15 rem right rail carrying homepage, topics, recent releases with ages, and
+  community files), shared KPI tally strip, compact stacked per-commit or bucketed
+  commit timeline, and concise Top Contributors and Branches cues.
   It hides on plain folders and subfolders without issuing pulse or metadata requests.
 - **Recent Activity** (`repo.recent-activity`, `order: -5`,
   `data-section="recent-activity"`) is a sibling summary panel on Git repository roots

@@ -155,6 +155,54 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     pulseHasActivityRows: Boolean(pulsePanel?.querySelector(".repo-pulse-activity-row")),
     pulseBranchRows: pulsePanel?.querySelectorAll(".repo-pulse-branch-row").length ?? 0,
     pulseReleaseRows: pulsePanel?.querySelectorAll(".repo-pulse-release-row").length ?? 0,
+    railReleases: (() => {
+      const group = pulseRail?.querySelector(".repo-pulse-rail-releases");
+      if (!group) return null;
+      const rows = [...group.querySelectorAll(".repo-pulse-rail-release-link")].map((linkEl) => {
+        const r = linkEl.getBoundingClientRect();
+        const ageEl = linkEl.querySelector(".repo-pulse-rail-release-age > span");
+        return {
+          tag: linkEl.querySelector(".git-ref-label")?.textContent?.trim() ?? "",
+          href: linkEl.getAttribute("href"),
+          rowTip: linkEl.getAttribute("data-tip-text"),
+          ageText: ageEl?.textContent?.trim() ?? "",
+          ageTip: ageEl?.getAttribute("data-tip-text") ?? null,
+          left: r.left,
+          right: r.right,
+          width: r.width,
+        };
+      });
+      return {
+        headingText:
+          group.querySelector(".repo-pulse-rail-label")?.textContent?.replace(/\\s+/g, " ").trim() ??
+          "",
+        allReleasesHref:
+          group.querySelector(".repo-pulse-all-releases")?.getAttribute("href") ?? null,
+        rows,
+      };
+    })(),
+    contributorTracks: (() => {
+      const rows = [...view.querySelectorAll(".repo-pulse-contributor-row")].map((rowEl) => {
+        const track = rowEl.querySelector(".pulse-digest-share-track");
+        const rect = track?.getBoundingClientRect();
+        return {
+          commitsText: rowEl.querySelector(".repo-pulse-contributor-commits")?.textContent?.trim() ?? "",
+          ageText: rowEl.querySelector(".repo-pulse-contributor-age")?.textContent?.trim() ?? "",
+          left: rect ? rect.left : null,
+          right: rect ? rect.right : null,
+          width: rect ? rect.width : null,
+        };
+      });
+      const lefts = rows.map((r) => r.left).filter((v) => typeof v === "number");
+      const rights = rows.map((r) => r.right).filter((v) => typeof v === "number");
+      return {
+        rows,
+        maxLeftDelta: lefts.length >= 2 ? Math.max(...lefts) - Math.min(...lefts) : 0,
+        maxRightDelta: rights.length >= 2 ? Math.max(...rights) - Math.min(...rights) : 0,
+        distinctCommitTexts: [...new Set(rows.map((r) => r.commitsText).filter(Boolean))],
+        distinctAgeTexts: [...new Set(rows.map((r) => r.ageText).filter(Boolean))],
+      };
+    })(),
     legendRail: legendRailRect
       ? {
           left: legendRailRect.left,
@@ -435,11 +483,66 @@ try {
     false,
     "Pulse Overview must not render recent activity rows",
   );
-  assert.ok(afterLight.pulseBranchRows >= 1, "expected branch summary cue in Pulse Overview");
+  assert.equal(
+    afterLight.pulseBranchRows,
+    3,
+    `expected clean Branches column with 3 active branches, got ${afterLight.pulseBranchRows}`,
+  );
   assert.equal(
     afterLight.pulseReleaseRows,
-    1,
-    "expected latest release summary cue in Pulse Overview",
+    0,
+    "digestEl must not duplicate a Releases column beside the right rail",
+  );
+  assert.ok(afterLight.railReleases, "expected Releases list in Pulse right rail");
+  assert.ok(
+    afterLight.railReleases.headingText.includes("7"),
+    `expected Releases rail tally 7, got: ${afterLight.railReleases.headingText}`,
+  );
+  assert.equal(afterLight.railReleases.allReleasesHref, "/view/#pulse-releases");
+  const expectedRailReleaseTags = [
+    "v1.2.0",
+    "v1.1.0",
+    "v1.0.0",
+    "v0.9.0-rc.1",
+    "v0.8.0-preview-release-long-tag",
+  ];
+  assert.deepEqual(
+    afterLight.railReleases.rows.map((r) => r.tag),
+    expectedRailReleaseTags,
+    `expected 5 non-draft rail releases, got ${JSON.stringify(afterLight.railReleases.rows)}`,
+  );
+  for (const relRow of afterLight.railReleases.rows) {
+    assert.equal(relRow.href, "/view/#pulse-releases");
+    assert.ok(relRow.ageText.length > 0, `release ${relRow.tag} missing visible age`);
+    assert.ok(relRow.ageTip, `release ${relRow.tag} missing exact timestamp tooltip`);
+    assert.ok(
+      relRow.right <= afterLight.pulseRail.right + 1.0,
+      `release ${relRow.tag} overflowed right rail (${relRow.right} > ${afterLight.pulseRail.right})`,
+    );
+  }
+  assert.equal(afterLight.railReleases.rows[0].rowTip, "Demo 1.2.0");
+  assert.equal(afterLight.railReleases.rows[2].rowTip, null);
+  assert.equal(afterLight.railReleases.rows[3].rowTip, "Release Candidate 1 (Pre-release)");
+
+  // Contributor share-bar vertical alignment invariant (`mb-rq3c`) across differing commit
+  // digit counts (12 / 3 / 1) and relative age label widths.
+  assert.equal(afterLight.contributorTracks.rows.length, 5);
+  assert.ok(
+    afterLight.contributorTracks.distinctCommitTexts.includes("12") &&
+      afterLight.contributorTracks.distinctCommitTexts.includes("1"),
+    `expected multi-digit and single-digit commit counts, got ${JSON.stringify(afterLight.contributorTracks.distinctCommitTexts)}`,
+  );
+  assert.ok(
+    afterLight.contributorTracks.distinctAgeTexts.length >= 3,
+    `expected distinct contributor age labels, got ${JSON.stringify(afterLight.contributorTracks.distinctAgeTexts)}`,
+  );
+  assert.ok(
+    afterLight.contributorTracks.maxLeftDelta <= TOLERANCE_PX,
+    `wide contributor share bars drifted horizontally (left delta=${afterLight.contributorTracks.maxLeftDelta}px): ${JSON.stringify(afterLight.contributorTracks.rows)}`,
+  );
+  assert.ok(
+    afterLight.contributorTracks.maxRightDelta <= TOLERANCE_PX,
+    `wide contributor share bars drifted horizontally (right delta=${afterLight.contributorTracks.maxRightDelta}px): ${JSON.stringify(afterLight.contributorTracks.rows)}`,
   );
   assert.ok(afterLight.recentRows >= 1, "expected recent activity rows in Recent Activity panel");
   for (const panel of afterLight.panels) {
@@ -483,8 +586,8 @@ try {
   assert.equal(afterLight.topicChips, 7, "expected 6 visible topics plus +4 more chip");
   assert.equal(afterLight.topicMoreText, "+4 more");
   assert.ok(
-    afterLight.stackedCommitBars === 5 && afterLight.stackedAddSegs >= 5,
-    `expected 5 stacked commit bars on bounded Overview repo, got bars=${afterLight.stackedCommitBars} addSegs=${afterLight.stackedAddSegs}`,
+    afterLight.stackedCommitBars === 20 && afterLight.stackedAddSegs >= 20,
+    `expected 20 stacked commit bars on bounded Overview repo, got bars=${afterLight.stackedCommitBars} addSegs=${afterLight.stackedAddSegs}`,
   );
   assert.ok(
     afterLight.cadenceCaption?.includes("commits · additions / deletions / merges") &&
@@ -723,6 +826,16 @@ try {
     Math.abs(afterDark.pulseRail.left - afterDark.legendRail.left) <= TOLERANCE_PX,
     "dark theme pulse rail drifted from legend rail",
   );
+  assert.deepEqual(
+    afterDark.railReleases?.rows.map((r) => r.tag),
+    expectedRailReleaseTags,
+    "dark theme rail releases drifted",
+  );
+  assert.ok(
+    afterDark.contributorTracks.maxLeftDelta <= TOLERANCE_PX &&
+      afterDark.contributorTracks.maxRightDelta <= TOLERANCE_PX,
+    `dark theme contributor share bars drifted: ${JSON.stringify(afterDark.contributorTracks)}`,
+  );
 
   // Switch back to light and check narrow-band (900px) stacking with 0 horizontal overflow.
   await cdp.send("Emulation.setEmulatedMedia", {
@@ -736,6 +849,23 @@ try {
   assert.ok(
     narrow.pulseRail && narrow.pulseRail.top >= narrow.pulseMainBottom - 1.5,
     `narrow pulse rail did not stack below main (${narrow.pulseRail?.top} < ${narrow.pulseMainBottom})`,
+  );
+  assert.deepEqual(
+    narrow.railReleases?.rows.map((r) => r.tag),
+    expectedRailReleaseTags,
+    "narrow viewport rail releases drifted",
+  );
+  for (const relRow of narrow.railReleases.rows) {
+    assert.ok(relRow.ageText.length > 0, `narrow release ${relRow.tag} missing age`);
+    assert.ok(
+      relRow.right <= narrow.pulseRail.right + 1.0,
+      `narrow release ${relRow.tag} overflowed rail (${relRow.right} > ${narrow.pulseRail.right})`,
+    );
+  }
+  assert.ok(
+    narrow.contributorTracks.maxLeftDelta <= TOLERANCE_PX &&
+      narrow.contributorTracks.maxRightDelta <= TOLERANCE_PX,
+    `narrow contributor share bars drifted: ${JSON.stringify(narrow.contributorTracks)}`,
   );
   assert.ok(
     narrow.visibleAxisTicks.length >= 1,
@@ -800,6 +930,56 @@ try {
     );
     report.avatarPreserved = avatarCheck;
   });
+
+  // ── 5b. Clicking a release row in Overview's right rail opens Pulse (L) at #pulse-releases ──
+  await within("rail_release_nav", budgets.interact, async () => {
+    await d.evaluate(`document.querySelector(".repo-pulse-rail-release-link")?.click()`);
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const pane = document.querySelector(".preview-pane");
+          const active = pane?.querySelector(":scope > .tab-bar > .tab-btn.active");
+          const view = pane?.querySelector(':scope > [data-active-view="true"]');
+          if (!active || active.dataset.tab !== "pulse" || !view) return false;
+          const toggle = view.querySelector(".folder-pulse-releases .folder-pulse-section-toggle");
+          const body = view.querySelector(".folder-pulse-releases .folder-pulse-section-body");
+          const tags = [...view.querySelectorAll(".folder-pulse-releases .git-ref-label")].map((el) =>
+            el.textContent?.trim(),
+          );
+          return (
+            toggle?.getAttribute("aria-expanded") === "true" &&
+            body?.hidden === false &&
+            tags.includes("v1.2.0")
+          );
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "clicking a rail release row did not open Pulse (L) with Releases expanded",
+    );
+    report.railReleases = {
+      tags: afterLight.railReleases.rows.map((r) => r.tag),
+      ages: afterLight.railReleases.rows.map((r) => r.ageText),
+      headingText: afterLight.railReleases.headingText,
+      clickNavigatedToPulseReleases: true,
+    };
+  });
+
+  report.contributorShareAlignment = {
+    wide: {
+      maxLeftDelta: Number(afterLight.contributorTracks.maxLeftDelta.toFixed(2)),
+      maxRightDelta: Number(afterLight.contributorTracks.maxRightDelta.toFixed(2)),
+      commitTexts: afterLight.contributorTracks.rows.map((r) => r.commitsText),
+      ageTexts: afterLight.contributorTracks.rows.map((r) => r.ageText),
+    },
+    dark: {
+      maxLeftDelta: Number(afterDark.contributorTracks.maxLeftDelta.toFixed(2)),
+      maxRightDelta: Number(afterDark.contributorTracks.maxRightDelta.toFixed(2)),
+    },
+    narrow: {
+      maxLeftDelta: Number(narrow.contributorTracks.maxLeftDelta.toFixed(2)),
+      maxRightDelta: Number(narrow.contributorTracks.maxRightDelta.toFixed(2)),
+    },
+  };
 
   // ── 6. Local-only Git repo degrades cleanly offline (0 GitHub metadata requests) ──
   // Unload `githubBase` before clearing `recordedUrls` and scope network checks to the

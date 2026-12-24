@@ -16,8 +16,10 @@
   independently collapsible, persisted sibling summary sections sharing `mb.objects`
   projections with zero duplicate fetches: **Pulse Overview**
   (`data-section="pulse-overview"`, **Full pulse** → `#pulse`) projecting `Pulse` (`L`)
-  with the About strip and 15 rem wide-pane rail, shared KPI strip, compact commit
-  timeline, and concise Top Contributors, Branches, and Releases cues, and **Recent
-  Activity** (`data-section="recent-activity"`, **All activity** → `#activity`)
-  projecting `Activity` (`Y`)’s top recent changes with zero README layout shift
+  with the About strip and 15 rem wide-pane rail (homepage, topics, the last several
+  releases with relative ages, and community files), shared KPI strip, compact commit
+  timeline, and concise Top Contributors (with aligned share bars) and Branches cues,
+  and **Recent Activity** (`data-section="recent-activity"`, **All activity** →
+  `#activity`) projecting `Activity` (`Y`)’s top recent changes with zero README layout
+  shift
   ([Folder Overview Is a Panel Stack](docs/project/architecture/arch-interface-files.md#folder-overview-is-a-panel-stack)).

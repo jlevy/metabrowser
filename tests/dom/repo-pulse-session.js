@@ -748,6 +748,98 @@ async function main() {
       { isGithub: true, formatInteger: mb.formatInteger },
     );
 
+    const githubMultiReleaseDesc = pulseMod.describeRepoPulse(
+      pulseData,
+      {
+        ...githubMeta,
+        releases_total: 8,
+        releases: [
+          {
+            type: "release",
+            id: "RE_draft",
+            tag_name: "v1.3.0-draft",
+            title: "Draft 1.3.0",
+            published_at: "2024-12-28T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.3.0-draft",
+            is_prerelease: false,
+            is_draft: true,
+          },
+          {
+            type: "release",
+            id: "RE_6",
+            tag_name: "v1.2.0",
+            title: "Demo 1.2.0",
+            published_at: "2024-12-27T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.2.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_dup",
+            tag_name: "v1.2.0",
+            title: "Duplicate 1.2.0",
+            published_at: "2024-12-26T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.2.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_5",
+            tag_name: "v1.1.0",
+            title: "Demo 1.1.0",
+            published_at: "2024-12-20T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.1.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_4",
+            tag_name: "v1.0.0",
+            title: "v1.0.0",
+            published_at: "2024-12-10T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.0.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_3",
+            tag_name: "v0.9.0-rc.1",
+            title: "Release Candidate 1",
+            published_at: "2024-12-01T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v0.9.0-rc.1",
+            is_prerelease: true,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_2",
+            tag_name: "v0.8.0",
+            title: "Demo 0.8.0",
+            published_at: "2024-11-20T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v0.8.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_1",
+            tag_name: "v0.7.0",
+            title: "Demo 0.7.0",
+            published_at: "2024-11-01T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v0.7.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+        ],
+      },
+      pullsSnap,
+      { isGithub: true, rootFiles, formatInteger: mb.formatInteger },
+    );
+
     steps.push({
       step: "panel order and pure describeRepoPulse (local Git vs GitHub)",
       ordered,
@@ -773,6 +865,18 @@ async function main() {
         homepage: githubDesc.about.homepage,
         topics: githubDesc.about.topics,
         hasRail: githubDesc.about.hasRail,
+        fallbackRecentReleaseTags: githubDesc.about.recentReleases.map((r) => r.tagName),
+        fallbackReleasesTotal: githubDesc.about.releasesTotal,
+        multiRecentReleases: githubMultiReleaseDesc.about.recentReleases.map((r) => ({
+          tagName: r.tagName,
+          title: r.title,
+          isPrerelease: r.isPrerelease,
+          hasPublishedEpoch: r.publishedEpoch !== null,
+        })),
+        multiLatestMatchesFirst:
+          githubMultiReleaseDesc.about.latestRelease?.tagName ===
+          githubMultiReleaseDesc.about.recentReleases[0]?.tagName,
+        multiReleasesTotal: githubMultiReleaseDesc.about.releasesTotal,
         counts: githubDesc.counts.map((c) => `${c.kind}:${c.count}:${c.href ?? "none"}`),
         recentKinds: githubDesc.recentActivity.rows.map((r) => `${r.kind}:${r.href}`),
       },
@@ -3715,6 +3819,12 @@ async function main() {
                   updated_at: "2026-12-19T12:00:00Z",
                   is_default: false,
                 },
+                {
+                  name: "feat/rail",
+                  oid: "2222222234567890abcdef1234567890abcdef12",
+                  updated_at: "2026-12-18T12:00:00Z",
+                  is_default: false,
+                },
               ],
               top_contributors: [
                 {
@@ -3783,7 +3893,7 @@ async function main() {
                   description: "Repository overview.",
                   open_pull_requests: 2,
                   open_issues: 3,
-                  releases_total: 2,
+                  releases_total: 7,
                   latest_release: {
                     tag_name: "v2.0.0",
                     title: "Release 2.0",
@@ -3793,7 +3903,65 @@ async function main() {
                   },
                 },
               },
-              releases: [],
+              releases_total: 7,
+              releases: [
+                {
+                  tag_name: "v2.1.0-draft",
+                  title: "Draft 2.1",
+                  published_at: "2026-12-21T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v2.1.0-draft",
+                  is_prerelease: false,
+                  is_draft: true,
+                },
+                {
+                  tag_name: "v2.0.0",
+                  title: "Release 2.0",
+                  published_at: "2026-12-20T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v2.0.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.9.0",
+                  title: "Release 1.9",
+                  published_at: "2026-12-15T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.9.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.8.0",
+                  title: "v1.8.0",
+                  published_at: "2026-12-01T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.8.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.7.0-rc.1",
+                  title: "Release 1.7 RC1",
+                  published_at: "2026-11-20T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.7.0-rc.1",
+                  is_prerelease: true,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.6.0",
+                  title: "Release 1.6",
+                  published_at: "2026-11-01T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.6.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.5.0",
+                  title: "Release 1.5",
+                  published_at: "2026-10-15T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.5.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+              ],
             });
           }
           if (u.startsWith("/api/plugin/github/contributors")) {
@@ -3908,6 +4076,29 @@ async function main() {
       recentAction.dispatchEvent(clickEvent());
       pulseSlot.querySelector(".repo-pulse-all-branches")?.dispatchEvent(clickEvent());
       pulseSlot.querySelector(".repo-pulse-all-releases")?.dispatchEvent(clickEvent());
+      const railReleaseLinks = pulseSlot.querySelectorAll(".repo-pulse-rail-release-link");
+      railReleaseLinks[0]?.dispatchEvent(clickEvent());
+      const railReleasesLabelHtml =
+        pulseSlot
+          .querySelector(".repo-pulse-rail-releases")
+          ?.querySelector(".repo-pulse-rail-label")?.innerHTML ?? "";
+      const railReleasesSummary = {
+        hasTally7:
+          railReleasesLabelHtml.includes("heading-tally") && railReleasesLabelHtml.includes("7"),
+        allReleasesHref:
+          pulseSlot.querySelector(".repo-pulse-all-releases")?.getAttribute("href") ?? null,
+        rows: railReleaseLinks.map((linkEl) => {
+          const ageChild =
+            linkEl.querySelector(".repo-pulse-rail-release-age")?.children[0] ?? null;
+          return {
+            tag: linkEl.querySelector(".git-ref-label")?.textContent?.trim() ?? "",
+            href: linkEl.getAttribute("href"),
+            rowTip: linkEl.getAttribute("data-tip-text"),
+            hasAgeText: Boolean(ageChild?.textContent?.trim()),
+            ageHasTip: Boolean(ageChild?.getAttribute("data-tip-text")),
+          };
+        }),
+      };
 
       // Collapse Pulse Overview independently -> Recent Activity remains expanded and persists across remount.
       pulseToggle.dispatchEvent(clickEvent());
@@ -3963,9 +4154,10 @@ async function main() {
           recentActionInsideToggle: recentToggle.contains(recentAction),
         },
         pulseHasNoActivityRows: pulseSlot.querySelectorAll(".repo-pulse-activity-row").length === 0,
-        pulseHasBranchesAndReleasesCues:
-          pulseSlot.querySelectorAll(".repo-pulse-branch-row").length === 2 &&
-          pulseSlot.querySelectorAll(".repo-pulse-release-row").length === 1,
+        pulseDigestHasNoReleaseRows:
+          pulseSlot.querySelectorAll(".repo-pulse-release-row").length === 0,
+        pulseBranchRows: pulseSlot.querySelectorAll(".repo-pulse-branch-row").length,
+        railReleases: railReleasesSummary,
         recentActivityTitles: recentSlot
           .querySelectorAll(".repo-pulse-activity-title")
           .map((el) => el.textContent.trim()),

@@ -192,6 +192,44 @@ $ node tests/dom/repo-pulse-session.js
           "python"
         ],
         "hasRail": true,
+        "fallbackRecentReleaseTags": [
+          "v1.2.0"
+        ],
+        "fallbackReleasesTotal": 3,
+        "multiRecentReleases": [
+          {
+            "tagName": "v1.2.0",
+            "title": "Demo 1.2.0",
+            "isPrerelease": false,
+            "hasPublishedEpoch": true
+          },
+          {
+            "tagName": "v1.1.0",
+            "title": "Demo 1.1.0",
+            "isPrerelease": false,
+            "hasPublishedEpoch": true
+          },
+          {
+            "tagName": "v1.0.0",
+            "title": "v1.0.0",
+            "isPrerelease": false,
+            "hasPublishedEpoch": true
+          },
+          {
+            "tagName": "v0.9.0-rc.1",
+            "title": "Release Candidate 1",
+            "isPrerelease": true,
+            "hasPublishedEpoch": true
+          },
+          {
+            "tagName": "v0.8.0",
+            "title": "Demo 0.8.0",
+            "isPrerelease": false,
+            "hasPublishedEpoch": true
+          }
+        ],
+        "multiLatestMatchesFirst": true,
+        "multiReleasesTotal": 8,
         "counts": [
           "branches:3:/view/#pulse-refs",
           "tags:2:/view/#pulse-refs",
@@ -930,7 +968,49 @@ $ node tests/dom/repo-pulse-session.js
         "recentActionInsideToggle": false
       },
       "pulseHasNoActivityRows": true,
-      "pulseHasBranchesAndReleasesCues": true,
+      "pulseDigestHasNoReleaseRows": true,
+      "pulseBranchRows": 3,
+      "railReleases": {
+        "hasTally7": true,
+        "allReleasesHref": "/view/#pulse-releases",
+        "rows": [
+          {
+            "tag": "v2.0.0",
+            "href": "/view/#pulse-releases",
+            "rowTip": "Release 2.0",
+            "hasAgeText": true,
+            "ageHasTip": true
+          },
+          {
+            "tag": "v1.9.0",
+            "href": "/view/#pulse-releases",
+            "rowTip": "Release 1.9",
+            "hasAgeText": true,
+            "ageHasTip": true
+          },
+          {
+            "tag": "v1.8.0",
+            "href": "/view/#pulse-releases",
+            "rowTip": null,
+            "hasAgeText": true,
+            "ageHasTip": true
+          },
+          {
+            "tag": "v1.7.0-rc.1",
+            "href": "/view/#pulse-releases",
+            "rowTip": "Release 1.7 RC1 (Pre-release)",
+            "hasAgeText": true,
+            "ageHasTip": true
+          },
+          {
+            "tag": "v1.6.0",
+            "href": "/view/#pulse-releases",
+            "rowTip": "Release 1.6",
+            "hasAgeText": true,
+            "ageHasTip": true
+          }
+        ]
+      },
       "recentActivityTitles": [
         "Split Pulse and Activity tabs",
         "Published release v2.0.0"
@@ -962,6 +1042,15 @@ $ node tests/dom/repo-pulse-session.js
           "target": {
             "path": "",
             "fragment": "pulse-refs"
+          },
+          "opts": {
+            "viewId": "pulse"
+          }
+        },
+        {
+          "target": {
+            "path": "",
+            "fragment": "pulse-releases"
           },
           "opts": {
             "viewId": "pulse"
