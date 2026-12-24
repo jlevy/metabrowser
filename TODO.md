@@ -31,6 +31,12 @@ merged changes that have yet to ship.
 
 ## Follow-Ups to Delivered Work
 
+- [Subcommand CLI redesign and systematic output formats](docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md)
+  and
+  [global CLI settings](docs/project/specs/done/plan-2026-11-30-global-cli-settings.md)
+  have landed (`mb-p573`, `mb-anv9`, and `mb-ctmg` closed).
+  Publish the next CLI minor release first, then qualify and ship the matching macOS app
+  release.
 - [Cache cleanup](docs/project/specs/done/plan-2026-12-01-cache-cleanup-cli.md),
   [directory content for plugins](docs/project/specs/done/plan-2026-11-30-directory-content-for-plugins.md),
   and

@@ -4,8 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** In review.
-Bead `mb-ctmg` tracks implementation.
+**Status:** Done — Shipped in #1056 (`mb-ctmg` closed) and unified with `open_in` and
+`present_browser` under `metab config` in #1169 and #1170.
 
 ## Goal
 
@@ -19,7 +19,7 @@ Real cost depends on path lengths, the tree shape, cached projections, and the o
 servers running on the machine.
 A workstation with more memory can use a higher budget.
 Startup time and whole-tree delivery can still limit usability, which the
-[load-time plan](plan-2026-08-21-load-time-performance.md) measures.
+[load-time plan](../active/plan-2026-08-21-load-time-performance.md) measures.
 
 ## CLI and Storage
 

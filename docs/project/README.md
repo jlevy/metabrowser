@@ -19,8 +19,8 @@ The [architecture overview](../metabrowser-architecture.md) follows a request fr
 target to a page. Each subsystem document below identifies the implementation and its
 status.
 
-- [CLI](architecture/arch-cli.md): modes, the serve lifecycle, in-process `--api`
-  dispatch, remote tunnels, and process exit
+- [CLI](architecture/arch-cli.md): subcommands, the serve lifecycle, in-process `api`
+  dispatch, remote tunnels, output formats, and process exit
 - [Server and content](architecture/arch-server-and-content.md): request flow, safe
   paths, validators, and the content-trust model
 - [Threat model](architecture/arch-threat-model.md): assets, adversaries, trust
@@ -101,12 +101,6 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
-- [Holistic redesign of the `metab` CLI](specs/active/plan-2026-12-23-metab-cli-redesign.md):
-  approved research audit and subcommand-redesign plan (`mb-p573`) diagnosing the
-  current flat CLI’s 20 modes (default serve plus 19 mode flags), output-format schisms,
-  option collisions, and startup tax, and specifying a composable, `tbd`-inspired
-  subcommand architecture with explicit `<target>`, top-level `fetch`, unified `--json`,
-  `config`, `cache`, `recent`, `plugins`, `logs`, `docs`, and `help`
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
@@ -203,8 +197,6 @@ Implementation, review, and measurement work currently tracked.
   remains
 - [Git status and working-tree diffs](specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md):
   a draft for read-only status groups and working-tree comparisons
-- [Global CLI settings and inventory capacity](specs/active/plan-2026-11-30-global-cli-settings.md):
-  sparse operator settings, an adjustable file discovery budget, and how to verify it
 - [End-to-end load time, from the CLI to first paint](specs/active/plan-2026-08-21-load-time-performance.md):
   on-demand assets and progressive inventory are shipped; broader load-time goals remain
 - [General diff rendering](specs/active/plan-2026-08-17-general-diff-rendering.md): the
@@ -222,6 +214,17 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Holistic redesign of the `metab` CLI](specs/done/plan-2026-12-23-metab-cli-redesign.md):
+  Phases 1–3 merged to `main` in #1169, #1170, and #1182 (`mb-p573` and `mb-anv9`
+  closed), replacing the 20-mode flat CLI with 17 lazy-loaded subcommands, unified
+  `metab config`, lockstep macOS app contract cutover, systematic
+  `--format text|json|yaml` (`--json`/`--yaml`), and compact colorized terminal tables.
+
+- [Global CLI settings and inventory capacity](specs/done/plan-2026-11-30-global-cli-settings.md):
+  Declarative `config.yml` settings registry and `inventory_max_files` shipped in #1056
+  (`mb-ctmg` closed) and unified with `open_in` and `present_browser` under
+  `metab config` in #1169 and #1170.
 
 - [Automatic live updates by construction](specs/done/plan-2026-12-14-automatic-live-updates.md):
   shared SDK primitives, structural vocabulary guardrails, and automatic in-place

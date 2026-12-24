@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (with Antigravity)
 
-**Status:** Approved — Owner decisions recorded 2026-12-23.
+**Status:** Done — Phases 1–3 merged to `main` (PRs #1153, #1169, #1170, #1182; epics
+`mb-p573` and `mb-anv9` closed).
 
 ## Overview
 
@@ -818,7 +819,7 @@ and `apps/macos/metab-contract.toml` remain unchanged).
   `-v`/`--verbose` for wrapped hook route names, and apply semantic `Palette` styling
   (TTY / `--color always` only) across `plugins list|show`, `config show`, `cache list`,
   `logs list`, `recent list`, `docs`, and `doctor`.
-- [ ] **Docs, changelog, tests, and goldens (`mb-392e`):** Update
+- [x] **Docs, changelog, tests, and goldens (`mb-392e`):** Update
   `docs/reference-cli.md`, `docs/project/architecture/arch-cli.md`, changelog fragment,
   parametrized CLI tests (including lazy-import verification for PyYAML), and affected
   tryscript goldens; pass `make verify`, PR review, merge, and local reinstall.
@@ -898,7 +899,7 @@ Owner decisions recorded 2026-12-23 (no open questions remain):
 - [App Contract Architecture](../../architecture/arch-app-contract.md)
 - [Working With Agents](../../../guide-working-with-agents.md)
 - [Global CLI Settings Plan](plan-2026-11-30-global-cli-settings.md)
-- [Open-Anything Plan](plan-2026-11-17-open-anything-from-cli-and-app.md)
+- [Open-Anything Plan](../active/plan-2026-11-17-open-anything-from-cli-and-app.md)
 - Related open beads: `mb-1t99`, `mb-j6zd`, `mb-iktn`, `mb-4brq`, `mb-1cpe`, `mb-tcub`,
   `mb-6n8j`, `mb-ycjx`, `mb-i2xz`, `mb-92d9`
 

@@ -249,7 +249,7 @@ in serving the whole known tree at once rather than in the route itself.
 
 The million-file run reported `status=truncated files=500000`, with half that corpus
 outside discovery coverage.
-The [global settings plan](plan-2026-11-30-global-cli-settings.md) provides an
+The [global settings plan](../done/plan-2026-11-30-global-cli-settings.md) provides an
 intentional operator override for that coverage budget.
 Raising it does not resolve the projection costs measured here or the independent
 browser view limits; larger-tree responsiveness remains this plan’s work.
