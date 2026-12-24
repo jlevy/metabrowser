@@ -177,6 +177,7 @@ against one that did.
 | exp-151 | [CLI 0.17.0 Installed Comparison After Startup Stylesheet Preparation](experiments/exp-151-cli-0170-startup-stylesheet-release-comparison.md) | H57 | `browser_ttfb_ms` | accepted |
 | exp-152 | [CLI 0.17.0 Installed Comparison With Rendered Comparison Changes](experiments/exp-152-cli-0170-rendered-comparison-release-hold.md) | H57 | `browser_ttfb_ms` | unresolved |
 | exp-153 | [CLI 0.17.0 Eight-Host Startup Comparison](experiments/exp-153-cli-0170-eight-host-startup-comparison.md) | H57 | `browser_first_row_ms` | unresolved |
+| exp-154 | [Pulse, Activity, and Contributors Visual, Frontend, and Cache Performance](experiments/exp-154-pulse-activity-visual-and-cache-perf.md) | H122, H123 | `pulse_activity_weighted_score` | diagnostic |
 
 ## Absolute numbers, per condition
 
