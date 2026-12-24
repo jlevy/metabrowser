@@ -789,6 +789,21 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/activity",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/activity-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/cache-clear",
       "methods": [
         "POST"
@@ -962,6 +977,14 @@ status: 200
       "path": "/api/plugin/github/pulls-refresh",
       "methods": [
         "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/release-markdown",
+      "methods": [
+        "GET",
+        "HEAD"
       ],
       "kind": "api"
     },
@@ -1317,7 +1340,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 115
+  "count": 118
 }
 ? 0
 ```

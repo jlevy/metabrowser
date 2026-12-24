@@ -372,6 +372,7 @@ def _build(root: Path, origin: Origin) -> Built:
             f"{ROUTES}/contributors-refresh",
             {"sample_oids": [origin["topic"]], "logins": ["maintainer"]},
         )
+        _post(root, f"{ROUTES}/activity-refresh", {})
         envelope = run_metab(["api", f"{ROUTES}/pull?number=7", "-C", CANONICAL]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
@@ -598,6 +599,24 @@ def _contributors(_built: Built, result: Invocation) -> None:
     assert env["attributions_by_oid"] and env["attributions_by_git_id"]
 
 
+def _activity(_built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] in {"current", "stale"} and env["freshness"] in {"current", "stale"}
+    assert env["revision"]
+    assert env["activity_items"] and env["event_items"]
+    assert env["pull_velocity"]["available"] is True
+    assert env["issue_velocity"]["open_total"] == 5 and env["issue_velocity"]["bounded"] is True
+    assert [r["tag_name"] for r in env["releases"]] == ["v1.2.0", "v1.1.0"]
+
+
+def _release_markdown(_built: Built, result: Invocation) -> None:
+    rendered = answer(result)
+    assert rendered["release_id"] == "RE_kwDOdemo0002"
+    assert rendered["tag_name"] == "v1.2.0"
+    assert "Bug fixes and polish." in rendered["html"]
+    assert rendered["truncated"] is False
+
+
 def _markdown(built: Built, result: Invocation) -> None:
     rendered = answer(result)
     assert (rendered["record_revision"], rendered["part"]) == (built.revision, "body")
@@ -722,6 +741,20 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
         _contributors,
     ),
     Drawn(
+        "Repository activity, KPIs, and releases",
+        "Overview tab",
+        "activity",
+        _fixed("window=all"),
+        _activity,
+    ),
+    Drawn(
+        "Release notes Markdown",
+        "Overview tab",
+        "release-markdown",
+        _fixed("id=RE_kwDOdemo0002"),
+        _release_markdown,
+    ),
+    Drawn(
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
     Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
@@ -810,6 +843,7 @@ JOBS: Final[dict[str, str]] = {
     "labels-refresh": "starts the label set's read",
     "repo-metadata-refresh": "starts the repository metadata snapshot's read",
     "contributors-refresh": "starts the batched contributor identity and profile refresh job",
+    "activity-refresh": "starts the conditional-ETag repository activity and events refresh job",
     "pulls-prefetch": "reports or replaces the background lane's queue, from memory",
     "cache-clear": "removes the plugin's files for the repository",
     "status": "runs gh auth status, the GitHub status check, which reads no repository",

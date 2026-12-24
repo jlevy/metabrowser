@@ -1,0 +1,3102 @@
+"""Cached GitHub repository activity, bounded events, velocity KPIs, release Markdown,
+and ``/api/updates`` provider sources stored in ``repo_ops``.
+
+``POST /api/plugin/github/activity-refresh`` fetches page 1 of
+``repos/{owner}/{repo}/activity?per_page=100`` and ``repos/{owner}/{repo}/events?per_page=100``
+through :mod:`.gh` with conditional ``If-None-Match`` ETags (``304 Not Modified`` spends
+zero rate-limit points and leaves the content-derived ``revision`` unchanged), rolling-merges
+normalized rows into ``repo_ops`` (under ``key = "repo_activity:<reader>"``) inside the
+unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``), decoupled from
+``checkpoint.revision`` and isolated per ``reader`` (``gh:<login>``).
+
+``GET /api/plugin/github/activity`` reads strictly from disk and in-process memory in one
+read-only SQLite snapshot with zero filesystem side effects and never calls ``gh``: it
+combines window-filtered ``repo_ops`` activity rows, ``pulls`` velocity KPIs (indexed via
+``pulls_updated_number`` plus ``pull_status`` readiness), ``repo_metadata`` releases and
+exact open issue counts, bounded issue velocity from ``/events``, and optional linked
+pull-request chips for up to :data:`~metabrowser.settings.REPO_ACTIVITY_BRANCHES_MAX`
+repeated ``branch`` query parameters via :mod:`.ref_pulls`.
+
+``GET /api/plugin/github/release-markdown`` renders cached release notes (inline excerpt or
+Tier 2 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` blob) offline as inert
+HTML through :func:`.pull_text_render.render_inert_markdown`.
+
+:func:`github_update_sources` supplies :class:`PullRequestsUpdateSource` (``pull-requests``)
+and :class:`GithubActivityUpdateSource` (``github-activity``) lazily to
+:meth:`.provider.GithubProvider.update_sources`, sharing one request-scoped read-only
+SQLite snapshot per ``GET /api/updates`` request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import re
+import sqlite3
+import urllib.parse
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+from typing import Annotated, Any, Final, Literal, TypedDict
+
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictBool,
+    ValidationError,
+    field_validator,
+)
+
+from metabrowser import kpress_adapter
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github.avatars import avatar_url
+from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
+from metabrowser.builtin_plugins.github.contributors import (
+    ContributorProfile,
+    git_id_from_email_hash,
+)
+from metabrowser.builtin_plugins.github.gh import GhResponse
+from metabrowser.builtin_plugins.github.gh_lists import (
+    PageTooLargeError,
+    PullDataError,
+    active_account,
+    get_response,
+    login_of,
+    response_json,
+    unconditional_304,
+    utc_stamp,
+)
+from metabrowser.builtin_plugins.github.pull_catalog import (
+    CatalogState,
+    NewerCatalogError,
+    UnknownCatalogError,
+    catalog_read_snapshot,
+    catalog_refusal,
+    catalog_write_tx,
+    select_repo_op,
+    upsert_repo_op,
+)
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository, PullListRow
+from metabrowser.builtin_plugins.github.pull_list_route import catalog_job_key, served_repository
+from metabrowser.builtin_plugins.github.pull_readiness import readiness
+from metabrowser.builtin_plugins.github.pull_record import (
+    PullRefreshStamp,
+    cut_escaped,
+    normalize_persisted_stamp_outcome,
+    note_refresh_outcome,
+    parse_refresh_stamp_json,
+)
+from metabrowser.builtin_plugins.github.pull_status import PullStatus, describes
+from metabrowser.builtin_plugins.github.pull_status_scan import STATUSES_SCAN_OP_KEY, ScanStamp
+from metabrowser.builtin_plugins.github.pull_statuses_route import unscanned
+from metabrowser.builtin_plugins.github.pull_text_render import render_inert_markdown
+from metabrowser.builtin_plugins.github.ref_pulls import ref_pulls_of
+from metabrowser.builtin_plugins.github.repo_metadata import (
+    REPO_METADATA_MAX_PAYLOAD_BYTES,
+    ReleaseSummary,
+    RepoMetadataPayload,
+    read_release_notes,
+    read_repo_metadata,
+    safe_http_url,
+)
+from metabrowser.builtin_plugins.github.repo_metadata import (
+    last_refresh as repo_metadata_last_refresh,
+)
+from metabrowser.builtin_plugins.github.repository_snapshot import (
+    FAILURES,
+    Unwritten,
+    check_hold,
+    failure_stamp,
+    rate_hold,
+    record_failure,
+    source_matches,
+)
+from metabrowser.builtin_plugins.github.repository_snapshot import (
+    remaining_freshness as snapshot_freshness,
+)
+from metabrowser.cache.locks import run_lock_section
+from metabrowser.commit_ids import short_commit
+from metabrowser.diff.markdown_projection_worker import InertRenderRefused
+from metabrowser.git.wire import is_full_revision
+from metabrowser.http_caching import build_scoped_etag
+from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
+from metabrowser.objects.common import (
+    Actor,
+    CommitSha,
+    ObjectHeader,
+    Reference,
+    UtcTimestamp,
+    derive_pull_request_state,
+    format_utc_timestamp,
+    parse_utc_timestamp,
+)
+from metabrowser.settings import (
+    REPO_ACTIVITY_BRANCHES_MAX,
+    REPO_ACTIVITY_EVENTS_MAX_ITEMS,
+    REPO_ACTIVITY_MAX_ITEMS,
+    REPO_ACTIVITY_PULLS_LIMIT,
+    REPO_ACTIVITY_TTL_S,
+    UPDATES_COMMENT_GAP_S,
+    UPDATES_GAP_S,
+)
+from metabrowser.updates.models import (
+    WINDOW_SECONDS,
+    SourceCoverage,
+    SourceState,
+    UpdatesWindow,
+)
+from metabrowser.updates.registry import (
+    UpdateChange,
+    UpdateSource,
+    UpdateSourceRequest,
+    UpdateSourceResult,
+)
+
+ACTIVITY_ROUTE: Final = "/api/plugin/github/activity"
+REPO_ACTIVITY_FRESH_FOR_S: Final[float] = REPO_ACTIVITY_TTL_S
+REPO_ACTIVITY_MAX_EVENTS: Final[int] = REPO_ACTIVITY_EVENTS_MAX_ITEMS
+ACTIVITY_PULLS_SCAN_CAP: Final[int] = REPO_ACTIVITY_PULLS_LIMIT
+# Hard cap on serialized ``RepoActivityPayload`` inside ``repo_ops`` (``repo_activity:<reader>``),
+# matching ``REPO_METADATA_MAX_PAYLOAD_BYTES`` with 32 KiB headroom below
+# ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB) for outer record metadata.
+REPO_ACTIVITY_MAX_PAYLOAD_BYTES: Final[int] = 128 * 1024
+# Hard cap on one serialized ``repo_ops.body`` row (8 KiB headroom below 160 KiB SQLite value cap).
+_REPO_ACTIVITY_ROW_MAX_BYTES: Final[int] = 152 * 1024
+# Covers ``repo_ops`` + ``pulls`` (2,000 rows, ~8k-20k opcodes) + ``pull_status`` +
+# ``repo_metadata`` + ``commit_attributions`` + ``contributor_profiles`` in one RO snapshot
+# with >10x headroom.
+ACTIVITY_READ_OPCODES: Final[int] = 500_000
+REPO_ACTIVITY_SCHEMA_VERSION: Final[int] = 1
+
+_REPO_ACTIVITY_OP_PREFIX: Final = "repo_activity:"
+# Exact exclusive upper bound for B-tree range scan over ``repo_ops(key)`` (':' is 0x3A, ';' is 0x3B).
+_REPO_ACTIVITY_OP_UPPER: Final = "repo_activity;"
+_ETAG_RE: Final = re.compile(pull_list.ETAG_PATTERN)
+_ACTIVITY_PAGE_SIZES: Final[tuple[int, ...]] = (100, 50, 25, 10, 1)
+
+_OPEN_STATUS_SCAN_CAP: Final[int] = 500
+_MAX_PROFILE_PAYLOAD_BYTES: Final[int] = 16 * 1024
+_MAX_TITLE_BYTES: Final[int] = 512
+_MAX_REF_BYTES: Final[int] = 512
+_MAX_BRANCH_LEN: Final[int] = 256
+_MAX_NOW_EPOCH: Final[int] = 253_402_300_799
+_MIN_POLL_INTERVAL_S: Final[int] = 60
+_MAX_POLL_INTERVAL_S: Final[int] = 3_600
+_LIST_REFRESH_ALL_KEY: Final = "list_refresh:all"
+
+_SAFE_RELEASE_ID_RE: Final = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
+_QUERY_KEYS: Final = frozenset({"window", "now", "branch"})
+_SINGLE_QUERY_KEYS: Final = frozenset({"window", "now"})
+_RELEASE_MD_QUERY_KEYS: Final = frozenset({"id"})
+_REFRESH_BODY_KEYS: Final = frozenset({"retry", "speculative"})
+_ZERO_SHA_40: Final = "0" * 40
+_ZERO_SHA_64: Final = "0" * 64
+
+type ActivityType = Literal[
+    "push",
+    "force_push",
+    "branch_creation",
+    "branch_deletion",
+    "pr_merge",
+    "merge_queue_merge",
+]
+_ACTIVITY_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "push",
+        "force_push",
+        "branch_creation",
+        "branch_deletion",
+        "pr_merge",
+        "merge_queue_merge",
+    }
+)
+
+type NormalizedEventType = Literal[
+    "CreateEvent",
+    "DeleteEvent",
+    "IssuesEvent",
+    "IssueCommentEvent",
+    "PullRequestEvent",
+    "PullRequestReviewEvent",
+    "ReleaseEvent",
+]
+
+type SafeHttpUrl = Annotated[str | None, BeforeValidator(safe_http_url)]
+
+
+class ActivityRequestError(ValueError):
+    """Raised when query parameters or a POST refresh body fail strict validation."""
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def _sanitize_actor(actor: Actor | None) -> Actor | None:
+    """Enforce ``avatars.avatar_url`` validation on both write and cache read."""
+    if actor is None:
+        return None
+    clean_avatar = avatar_url(actor.avatar_url)
+    if clean_avatar == actor.avatar_url:
+        return actor
+    return actor.model_copy(update={"avatar_url": clean_avatar})
+
+
+class ActivityItem(_Model):
+    """One normalized row from GitHub's ``GET repos/{o}/{r}/activity`` endpoint."""
+
+    id: int = Field(ge=1)
+    activity_type: ActivityType
+    ref: str = Field(min_length=1, max_length=_MAX_REF_BYTES)
+    before: CommitSha | None = None
+    after: CommitSha | None = None
+    timestamp: UtcTimestamp
+    actor: Actor | None = None
+
+    @field_validator("actor", mode="after")
+    @classmethod
+    def _validate_actor_avatar(cls, value: Actor | None) -> Actor | None:
+        return _sanitize_actor(value)
+
+
+class EventItem(_Model):
+    """One normalized high-signal row from GitHub's ``GET repos/{o}/{r}/events`` endpoint."""
+
+    id: str = Field(min_length=1, max_length=64)
+    event_type: NormalizedEventType
+    action: str | None = Field(default=None, max_length=64)
+    ref: str | None = Field(default=None, max_length=_MAX_REF_BYTES)
+    ref_type: Literal["branch", "tag"] | None = None
+    number: int | None = Field(default=None, ge=1)
+    title: str | None = Field(default=None, max_length=_MAX_TITLE_BYTES)
+    url: SafeHttpUrl = None
+    merge_commit_sha: CommitSha | None = None
+    state_reason: str | None = Field(default=None, max_length=64)
+    review_state: Literal["approved", "changes_requested", "commented"] | None = None
+    is_pull_request: StrictBool = False
+    is_prerelease: StrictBool = False
+    comment_id: int | None = Field(default=None, ge=1)
+    timestamp: UtcTimestamp
+    actor: Actor | None = None
+
+    @field_validator("actor", mode="after")
+    @classmethod
+    def _validate_actor_avatar(cls, value: Actor | None) -> Actor | None:
+        return _sanitize_actor(value)
+
+
+class RepoActivityPayload(_Model):
+    """Serialized JSON payload persisted inside ``repo_ops`` under ``repo_activity:<reader>``."""
+
+    schema_version: Literal[1] = REPO_ACTIVITY_SCHEMA_VERSION
+    fetched_at: UtcTimestamp
+    activity_checked_at: UtcTimestamp | None = None
+    events_checked_at: UtcTimestamp | None = None
+    activity_covers_since: UtcTimestamp | None = None
+    events_covers_since: UtcTimestamp | None = None
+    events_poll_interval_s: int | None = Field(
+        default=None, ge=_MIN_POLL_INTERVAL_S, le=_MAX_POLL_INTERVAL_S
+    )
+    activity_items: tuple[ActivityItem, ...] = Field(default=(), max_length=REPO_ACTIVITY_MAX_ITEMS)
+    event_items: tuple[EventItem, ...] = Field(default=(), max_length=REPO_ACTIVITY_MAX_EVENTS)
+
+
+@dataclass(frozen=True, slots=True)
+class RepoActivityRecord:
+    """One persisted ``repo_activity:<reader>`` row from ``repo_ops``, decoded and validated."""
+
+    reader: str
+    source: str
+    revision: str
+    activity_etag: str | None
+    events_etag: str | None
+    payload: RepoActivityPayload | None
+    last_refresh: PullRefreshStamp
+    observed_at: str
+    seq: int = 0
+    rowid: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityQuery:
+    """Validated query parameters for ``GET /api/plugin/github/activity``."""
+
+    window: UpdatesWindow = UpdatesWindow.d30
+    now_s: int | None = None
+    branches: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityRefreshRequest:
+    """Validated JSON body for ``POST /api/plugin/github/activity-refresh``."""
+
+    retry: bool = False
+    speculative: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ActivitySnapshot:
+    """Consistent read-only snapshot across ``repo_ops`` (``repo_activity:<reader>``), ``pulls``,
+    ``repo_metadata``, ``pull_status``, and (optionally) contributor tables in one SQLite
+    transaction."""
+
+    active_reader: str | None
+    activity_row: RepoActivityRecord | None
+    durable_stamp: PullRefreshStamp | None
+    active_hold: PullRefreshStamp | None
+    catalog_rate_hold: PullRefreshStamp | None
+    checkpoint: CatalogState | None
+    pulls_available: bool
+    pulls_degraded: bool
+    pulls_limited: bool
+    pull_rows: tuple[PullListRow, ...]
+    open_ready: int
+    open_failing: int
+    releases: tuple[ReleaseSummary, ...]
+    releases_total: int | None
+    open_issues: int | None
+    metadata_revision: str
+    actor_map: dict[str, Actor]
+    actor_aliases: dict[str, frozenset[str]]
+    profiles_by_cf: dict[str, ContributorProfile]
+
+
+@dataclass(frozen=True, slots=True)
+class ActivityView:
+    repository: ListedRepository | None
+    coordinator: RefreshCoordinator | None
+    refreshing: bool
+    catalog_refreshing: bool
+
+
+class ActivityEnvelope(TypedDict):
+    state: Literal["current", "stale", "absent", "not_github"]
+    reason: str | None
+    freshness: Literal["current", "stale", "absent"]
+    source: str | None
+    reader: str | None
+    window: str
+    fetched_at: str | None
+    fresh_for_s: float
+    revision: str | None
+    refreshing: bool
+    last_refresh: dict[str, Any] | None
+    covers_since: dict[str, str | None]
+    activity_items: list[dict[str, Any]]
+    event_items: list[dict[str, Any]]
+    releases: list[dict[str, Any]]
+    releases_total: int | None
+    pull_velocity: dict[str, Any]
+    issue_velocity: dict[str, Any]
+    branch_pulls: dict[str, list[dict[str, Any]]]
+
+
+# A refused cache write still backs off in this process (:class:`.Unwritten`).
+_UNWRITTEN: Final = Unwritten()
+
+
+def _clear_caches_for_source(home: str, _slug: str) -> None:
+    _UNWRITTEN.clear_home(home)
+
+
+def forget() -> None:
+    """Forget every unwritten outcome remembered by this process; for tests."""
+    _UNWRITTEN.clear()
+
+
+def activity_job_key(source: str) -> str:
+    """The refresh coordinator key for a repository's activity snapshot."""
+    return f"{source}:activity"
+
+
+# ── Query & request body validation ───────────────────────────────────────────
+
+
+def parse_activity_query(params: Any) -> ActivityQuery:
+    """Validate ``GET /api/plugin/github/activity`` query parameters strictly.
+
+    Accepts optional single-valued ``window`` and ``now``, plus repeatable ``branch`` query
+    parameters (each carrying one literal branch name with no comma splitting so valid Git
+    branch names containing commas such as ``release/1,2`` pass through intact).
+    """
+    keys = set(params.keys())
+    unknown = sorted(keys - _QUERY_KEYS)
+    if unknown:
+        raise ActivityRequestError(
+            f'unknown query parameter "{unknown[0]}"; only "window", "now", and "branch" are accepted'
+        )
+    if hasattr(params, "getlist"):
+        for name in _SINGLE_QUERY_KEYS:
+            if len(params.getlist(name)) > 1:
+                raise ActivityRequestError(f'"{name}" may be named only once')
+
+    raw_window = params.get("window")
+    window = UpdatesWindow.d30
+    if raw_window is not None and raw_window != "":
+        if not isinstance(raw_window, str):
+            raise ActivityRequestError('"window" must be a valid time window')
+        try:
+            window = UpdatesWindow(raw_window)
+        except ValueError as exc:
+            allowed = ", ".join(member.value for member in UpdatesWindow)
+            raise ActivityRequestError(f'"window" must be one of: {allowed}') from exc
+
+    raw_now = params.get("now")
+    now_s: int | None = None
+    if raw_now is not None and raw_now != "":
+        if not isinstance(raw_now, str):
+            raise ActivityRequestError('"now" must be an integer Unix timestamp in seconds')
+        try:
+            parsed_now = int(raw_now)
+        except ValueError as exc:
+            raise ActivityRequestError(
+                '"now" must be an integer Unix timestamp in seconds'
+            ) from exc
+        if parsed_now < 0 or parsed_now > _MAX_NOW_EPOCH:
+            raise ActivityRequestError('"now" is outside the supported UTC timestamp range')
+        now_s = parsed_now
+
+    raw_branches: list[object] = []
+    if hasattr(params, "getlist"):
+        raw_branches = list(params.getlist("branch"))
+    elif "branch" in params:
+        raw_branch_value = params["branch"]
+        if isinstance(raw_branch_value, str):
+            raw_branches = [raw_branch_value]
+        elif isinstance(raw_branch_value, Sequence) and not isinstance(
+            raw_branch_value, (bytes, bytearray)
+        ):
+            raw_branches = list(raw_branch_value)
+        else:
+            raise ActivityRequestError('"branch" must name one or more branch strings')
+
+    if len(raw_branches) > REPO_ACTIVITY_BRANCHES_MAX:
+        raise ActivityRequestError(
+            f'"branch" accepts at most {REPO_ACTIVITY_BRANCHES_MAX} branch names'
+        )
+
+    branches: list[str] = []
+    seen: set[str] = set()
+    for raw_name in raw_branches:
+        if not isinstance(raw_name, str):
+            raise ActivityRequestError('"branch" contains an invalid branch name')
+        if (
+            not raw_name
+            or raw_name != raw_name.strip()
+            or len(raw_name) > _MAX_BRANCH_LEN
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_name)
+        ):
+            raise ActivityRequestError('"branch" contains an invalid branch name')
+        if raw_name not in seen:
+            seen.add(raw_name)
+            branches.append(raw_name)
+
+    return ActivityQuery(window=window, now_s=now_s, branches=tuple(branches))
+
+
+def parse_release_markdown_query(params: Any) -> str:
+    """Validate ``GET /api/plugin/github/release-markdown?id=<release_id>`` query parameters."""
+    keys = set(params.keys())
+    unknown = sorted(keys - _RELEASE_MD_QUERY_KEYS)
+    if unknown:
+        raise ActivityRequestError(f'unknown query parameter "{unknown[0]}"; only "id" is accepted')
+    if hasattr(params, "getlist") and len(params.getlist("id")) > 1:
+        raise ActivityRequestError('"id" may be named only once')
+    raw_id = params.get("id")
+    if not isinstance(raw_id, str) or _SAFE_RELEASE_ID_RE.fullmatch(raw_id) is None:
+        raise ActivityRequestError('name a valid release "id"')
+    return raw_id
+
+
+def activity_refresh_request(body: Mapping[str, object]) -> ActivityRefreshRequest:
+    """Validate ``POST /api/plugin/github/activity-refresh`` JSON request body."""
+    unknown = sorted(set(body) - _REFRESH_BODY_KEYS)
+    if unknown:
+        raise ActivityRequestError(
+            'an activity refresh accepts only optional booleans "retry" and "speculative"'
+        )
+    retry = body.get("retry", False)
+    if type(retry) is not bool:
+        raise ActivityRequestError('"retry" must be a boolean')
+    speculative = body.get("speculative", False)
+    if type(speculative) is not bool:
+        raise ActivityRequestError('"speculative" must be a boolean')
+    return ActivityRefreshRequest(retry=retry, speculative=speculative)
+
+
+# ── Parsing & normalization of GitHub REST payloads ───────────────────────────
+
+
+def _normalize_timestamp(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    try:
+        return format_utc_timestamp(parsed)
+    except ValueError:
+        return None
+
+
+def _normalize_sha(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip().lower()
+    if candidate in (_ZERO_SHA_40, _ZERO_SHA_64):
+        return None
+    return candidate if is_full_revision(candidate) else None
+
+
+def _parse_rest_actor(raw: object) -> Actor | None:
+    if not isinstance(raw, Mapping):
+        return None
+    login = login_of(raw)
+    if login is None:
+        return None
+    avatar = avatar_url(raw.get("avatar_url"))
+    raw_type = raw.get("type")
+    is_bot = (
+        (isinstance(raw_type, str) and raw_type.lower() == "bot")
+        or login.endswith("[bot]")
+        or (avatar is not None and "/in/" in avatar)
+    )
+    return Actor(
+        name=login,
+        login=login,
+        avatar_url=avatar,
+        is_bot=is_bot,
+        contributor_id=f"gh:{login}",
+    )
+
+
+def _optional_short_text(value: object, max_bytes: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    return cut_escaped(cleaned, max_bytes)[0]
+
+
+def _positive_int(value: object) -> int | None:
+    return value if type(value) is int and value >= 1 else None
+
+
+def parse_activity_items(raw_items: Sequence[object]) -> tuple[ActivityItem, ...]:
+    """Validate, normalize, deduplicate, and bound rows from ``repos/{o}/{r}/activity``."""
+    by_id: dict[int, ActivityItem] = {}
+    for raw in raw_items:
+        if not isinstance(raw, Mapping):
+            continue
+        item_id = _positive_int(raw.get("id"))
+        raw_type = raw.get("activity_type")
+        raw_ref = _optional_short_text(raw.get("ref"), _MAX_REF_BYTES)
+        timestamp = _normalize_timestamp(raw.get("timestamp"))
+        if (
+            item_id is None
+            or not isinstance(raw_type, str)
+            or raw_type not in _ACTIVITY_TYPES
+            or raw_ref is None
+            or timestamp is None
+        ):
+            continue
+        activity_type: ActivityType = raw_type  # type: ignore[assignment]
+        item = ActivityItem(
+            id=item_id,
+            activity_type=activity_type,
+            ref=raw_ref,
+            before=_normalize_sha(raw.get("before")),
+            after=_normalize_sha(raw.get("after")),
+            timestamp=timestamp,
+            actor=_parse_rest_actor(raw.get("actor")),
+        )
+        by_id[item.id] = item
+    ordered = sorted(by_id.values(), key=lambda i: (i.timestamp, i.id), reverse=True)
+    return tuple(ordered[:REPO_ACTIVITY_MAX_ITEMS])
+
+
+def _parse_single_event(raw: object) -> EventItem | None:
+    if not isinstance(raw, Mapping):
+        return None
+    raw_id = raw.get("id")
+    if not isinstance(raw_id, str) or not raw_id.strip() or len(raw_id.strip()) > 64:
+        return None
+    event_id = raw_id.strip()
+    event_type = raw.get("type")
+    timestamp = _normalize_timestamp(raw.get("created_at"))
+    payload = raw.get("payload")
+    if not isinstance(event_type, str) or timestamp is None or not isinstance(payload, Mapping):
+        return None
+    actor = _parse_rest_actor(raw.get("actor"))
+
+    if event_type in ("CreateEvent", "DeleteEvent"):
+        ref_type = payload.get("ref_type")
+        ref = _optional_short_text(payload.get("ref"), _MAX_REF_BYTES)
+        if ref_type not in ("branch", "tag") or ref is None:
+            return None
+        ev_type: Literal["CreateEvent", "DeleteEvent"] = (
+            "CreateEvent" if event_type == "CreateEvent" else "DeleteEvent"
+        )
+        return EventItem(
+            id=event_id,
+            event_type=ev_type,
+            ref=ref,
+            ref_type=ref_type,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    if event_type == "IssuesEvent":
+        action = payload.get("action")
+        issue = payload.get("issue")
+        if action not in ("opened", "closed", "reopened") or not isinstance(issue, Mapping):
+            return None
+        number = _positive_int(issue.get("number"))
+        if number is None:
+            return None
+        state_reason = _optional_short_text(issue.get("state_reason"), 64)
+        return EventItem(
+            id=event_id,
+            event_type="IssuesEvent",
+            action=action,
+            number=number,
+            title=_optional_short_text(issue.get("title"), _MAX_TITLE_BYTES),
+            url=safe_http_url(issue.get("html_url")),
+            state_reason=state_reason,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    if event_type == "IssueCommentEvent":
+        action = payload.get("action")
+        issue = payload.get("issue")
+        comment = payload.get("comment")
+        if action != "created" or not isinstance(issue, Mapping):
+            return None
+        number = _positive_int(issue.get("number"))
+        if number is None:
+            return None
+        comment_url = (
+            safe_http_url(comment.get("html_url")) if isinstance(comment, Mapping) else None
+        )
+        comment_id = _positive_int(comment.get("id")) if isinstance(comment, Mapping) else None
+        is_pr = isinstance(issue.get("pull_request"), Mapping)
+        return EventItem(
+            id=event_id,
+            event_type="IssueCommentEvent",
+            action="created",
+            number=number,
+            title=_optional_short_text(issue.get("title"), _MAX_TITLE_BYTES),
+            url=comment_url or safe_http_url(issue.get("html_url")),
+            is_pull_request=is_pr,
+            comment_id=comment_id,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    if event_type == "PullRequestEvent":
+        action = payload.get("action")
+        pr = payload.get("pull_request")
+        if action not in ("opened", "closed", "reopened") or not isinstance(pr, Mapping):
+            return None
+        number = _positive_int(pr.get("number")) or _positive_int(payload.get("number"))
+        if number is None:
+            return None
+        merged = pr.get("merged") is True
+        merge_oid = _normalize_sha(pr.get("merge_commit_sha")) if merged else None
+        normalized_action = "merged" if (action == "closed" and merged) else action
+        return EventItem(
+            id=event_id,
+            event_type="PullRequestEvent",
+            action=normalized_action,
+            number=number,
+            title=_optional_short_text(pr.get("title"), _MAX_TITLE_BYTES),
+            url=safe_http_url(pr.get("html_url")),
+            merge_commit_sha=merge_oid,
+            is_pull_request=True,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    if event_type == "PullRequestReviewEvent":
+        action = payload.get("action")
+        review = payload.get("review")
+        pr = payload.get("pull_request")
+        if action != "submitted" or not isinstance(review, Mapping) or not isinstance(pr, Mapping):
+            return None
+        number = _positive_int(pr.get("number"))
+        raw_state = review.get("state")
+        if number is None or not isinstance(raw_state, str):
+            return None
+        lowered = raw_state.lower()
+        if lowered not in ("approved", "changes_requested", "commented"):
+            return None
+        review_state: Literal["approved", "changes_requested", "commented"] = lowered  # type: ignore[assignment]
+        return EventItem(
+            id=event_id,
+            event_type="PullRequestReviewEvent",
+            action="submitted",
+            number=number,
+            title=_optional_short_text(pr.get("title"), _MAX_TITLE_BYTES),
+            url=safe_http_url(review.get("html_url")) or safe_http_url(pr.get("html_url")),
+            review_state=review_state,
+            is_pull_request=True,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    if event_type == "ReleaseEvent":
+        action = payload.get("action")
+        rel = payload.get("release")
+        if action != "published" or not isinstance(rel, Mapping):
+            return None
+        tag_name = _optional_short_text(rel.get("tag_name"), _MAX_REF_BYTES)
+        if tag_name is None:
+            return None
+        title = _optional_short_text(rel.get("name"), _MAX_TITLE_BYTES) or tag_name
+        return EventItem(
+            id=event_id,
+            event_type="ReleaseEvent",
+            action="published",
+            ref=tag_name,
+            ref_type="tag",
+            title=title,
+            url=safe_http_url(rel.get("html_url")),
+            is_prerelease=rel.get("prerelease") is True,
+            timestamp=timestamp,
+            actor=actor,
+        )
+
+    return None
+
+
+def parse_event_items(raw_items: Sequence[object]) -> tuple[EventItem, ...]:
+    """Validate, normalize, deduplicate, and bound high-signal rows from ``repos/{o}/{r}/events``."""
+    by_id: dict[str, EventItem] = {}
+    for raw in raw_items:
+        parsed = _parse_single_event(raw)
+        if parsed is not None:
+            by_id[parsed.id] = parsed
+    ordered = sorted(by_id.values(), key=lambda i: (i.timestamp, i.id), reverse=True)
+    return tuple(ordered[:REPO_ACTIVITY_MAX_EVENTS])
+
+
+def merge_activity_items(
+    prior: Sequence[ActivityItem], incoming: Sequence[ActivityItem]
+) -> tuple[ActivityItem, ...]:
+    """Rolling-merge normalized ``/activity`` rows by ``id``, newest-first, capped."""
+    by_id: dict[int, ActivityItem] = {item.id: item for item in prior}
+    for item in incoming:
+        by_id[item.id] = item
+    ordered = sorted(by_id.values(), key=lambda i: (i.timestamp, i.id), reverse=True)
+    return tuple(ordered[:REPO_ACTIVITY_MAX_ITEMS])
+
+
+def merge_event_items(
+    prior: Sequence[EventItem], incoming: Sequence[EventItem]
+) -> tuple[EventItem, ...]:
+    """Rolling-merge normalized ``/events`` rows by ``id``, newest-first, capped."""
+    by_id: dict[str, EventItem] = {item.id: item for item in prior}
+    for item in incoming:
+        by_id[item.id] = item
+    ordered = sorted(by_id.values(), key=lambda i: (i.timestamp, i.id), reverse=True)
+    return tuple(ordered[:REPO_ACTIVITY_MAX_EVENTS])
+
+
+def compute_activity_revision(
+    activity_items: Sequence[ActivityItem],
+    event_items: Sequence[EventItem],
+) -> str:
+    """Content-derived SHA-256 hex digest over normalized activity & event items alone."""
+    canonical = {
+        "activity_items": [item.model_dump(mode="json") for item in activity_items],
+        "event_items": [item.model_dump(mode="json") for item in event_items],
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _fit_payload(
+    *,
+    fetched_at: str,
+    activity_checked_at: str | None,
+    events_checked_at: str | None,
+    events_poll_interval_s: int | None,
+    activity_items: Sequence[ActivityItem],
+    event_items: Sequence[EventItem],
+) -> tuple[RepoActivityPayload, str]:
+    """Build ``RepoActivityPayload`` bounded strictly inside ``REPO_ACTIVITY_MAX_PAYLOAD_BYTES``."""
+    act = list(activity_items[:REPO_ACTIVITY_MAX_ITEMS])
+    ev = list(event_items[:REPO_ACTIVITY_MAX_EVENTS])
+    while True:
+        act_covers = min((item.timestamp for item in act), default=None)
+        ev_covers = min((item.timestamp for item in ev), default=None)
+        payload = RepoActivityPayload(
+            fetched_at=fetched_at,
+            activity_checked_at=activity_checked_at,
+            events_checked_at=events_checked_at,
+            activity_covers_since=act_covers,
+            events_covers_since=ev_covers,
+            events_poll_interval_s=events_poll_interval_s,
+            activity_items=tuple(act),
+            event_items=tuple(ev),
+        )
+        encoded = payload.model_dump_json()
+        if len(encoded.encode("utf-8")) <= REPO_ACTIVITY_MAX_PAYLOAD_BYTES:
+            return payload, encoded
+        if not act and not ev:
+            raise ValueError("repository activity payload exceeds its cache bound")
+        if len(ev) >= len(act) and ev:
+            ev.pop()
+        elif act:
+            act.pop()
+
+
+def _parse_poll_interval(headers: Mapping[str, str], prior: int | None) -> int | None:
+    raw = headers.get("x-poll-interval", "").strip()
+    if raw.isdigit():
+        return max(_MIN_POLL_INTERVAL_S, min(_MAX_POLL_INTERVAL_S, int(raw)))
+    return prior
+
+
+# ── SQLite WAL storage, rate-hold safety, and RO snapshot projection ──────────
+
+
+def _is_strictly_newer_timestamp(existing_at: str, incoming_at: str) -> bool:
+    try:
+        return pull_list.parse_stamp(existing_at) > pull_list.parse_stamp(incoming_at)
+    except ValueError:
+        return existing_at > incoming_at
+
+
+def _activity_op_key(reader: str) -> str:
+    """``repo_ops`` key for one reader's activity row (bare ``""`` for pre-account failures)."""
+    return f"{_REPO_ACTIVITY_OP_PREFIX}{reader}"
+
+
+def _valid_etag(value: object) -> str | None:
+    """Return *value* when it matches ``gh_api``'s ETag grammar, else ``None``."""
+    if (
+        isinstance(value, str)
+        and "\n" not in value
+        and "\r" not in value
+        and _ETAG_RE.fullmatch(value) is not None
+    ):
+        return value
+    return None
+
+
+def _row_order_key(row: RepoActivityRecord) -> tuple[str, str, int, int, int]:
+    """Deterministic freshness order with monotonic ``seq``, SQLite ``rowid``, and authenticated tie-break."""
+    return (
+        row.observed_at,
+        row.last_refresh.at,
+        row.seq,
+        row.rowid,
+        1 if row.reader else 0,
+    )
+
+
+def _decode_op_row(
+    key: object, body: object, rowid: object, *, source: str
+) -> RepoActivityRecord | None:
+    if (
+        not isinstance(key, str)
+        or not key.startswith(_REPO_ACTIVITY_OP_PREFIX)
+        or not isinstance(body, str)
+        or type(rowid) is not int
+        or len(body.encode("utf-8")) > _REPO_ACTIVITY_ROW_MAX_BYTES
+    ):
+        return None
+    key_reader = key.removeprefix(_REPO_ACTIVITY_OP_PREFIX)
+    try:
+        raw = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    reader = raw.get("reader")
+    row_source = raw.get("source")
+    revision = raw.get("revision")
+    observed_at = raw.get("observed_at")
+    if (
+        raw.get("schema_version") != REPO_ACTIVITY_SCHEMA_VERSION
+        or not isinstance(reader, str)
+        or reader != key_reader
+        or not isinstance(row_source, str)
+        or row_source != source
+        or not isinstance(revision, str)
+        or not isinstance(observed_at, str)
+    ):
+        return None
+    try:
+        stamp = PullRefreshStamp.model_validate(
+            normalize_persisted_stamp_outcome(raw.get("last_refresh"))
+        )
+    except (ValueError, ValidationError):
+        return None
+    raw_seq = raw.get("seq", 0)
+    seq = raw_seq if (type(raw_seq) is int and raw_seq >= 0) else 0
+    activity_etag = _valid_etag(raw.get("activity_etag"))
+    events_etag = _valid_etag(raw.get("events_etag"))
+    payload: RepoActivityPayload | None = None
+    raw_payload = raw.get("payload")
+    if raw_payload is not None:
+        try:
+            payload = RepoActivityPayload.model_validate(raw_payload)
+        except (ValueError, ValidationError):
+            payload = None
+    return RepoActivityRecord(
+        reader=reader,
+        source=row_source,
+        revision=revision if payload is not None else "",
+        activity_etag=activity_etag,
+        events_etag=events_etag,
+        payload=payload,
+        last_refresh=stamp,
+        observed_at=observed_at,
+        seq=seq,
+        rowid=rowid,
+    )
+
+
+def _select_all_rows(db: sqlite3.Connection, *, source: str) -> list[RepoActivityRecord]:
+    rows = db.execute(
+        "SELECT key, body, rowid FROM repo_ops WHERE key >= ? AND key < ?",
+        (_REPO_ACTIVITY_OP_PREFIX, _REPO_ACTIVITY_OP_UPPER),
+    ).fetchall()
+    parsed: list[RepoActivityRecord] = []
+    for key, body, rowid in rows:
+        decoded = _decode_op_row(key, body, rowid, source=source)
+        if decoded is not None:
+            parsed.append(decoded)
+    return parsed
+
+
+def _pick_longest_active_hold(
+    stamps: Sequence[PullRefreshStamp], *, now: datetime
+) -> PullRefreshStamp | None:
+    """Return the active rate-limit hold with the latest ``reset_at``, or ``None``."""
+    holding = [stamp for stamp in stamps if pull_list.rate_limit_holds(stamp, now=now)]
+    if not holding:
+        return None
+    return max(
+        holding,
+        key=lambda stamp: (
+            pull_list.parse_stamp(stamp.reset_at) if stamp.reset_at is not None else now,
+            stamp.at,
+        ),
+    )
+
+
+def _active_durable_hold(
+    rows: Sequence[RepoActivityRecord], *, now: datetime
+) -> PullRefreshStamp | None:
+    return _pick_longest_active_hold([row.last_refresh for row in rows], now=now)
+
+
+def _active_rate_hold(
+    rows: Sequence[RepoActivityRecord],
+    *,
+    home: Path,
+    source: str,
+    now: datetime,
+    catalog_stamp: PullRefreshStamp | None = None,
+) -> PullRefreshStamp | None:
+    """Check active rate-limit holds across ALL ``repo_activity:<reader>`` rows in ``repo_ops``
+    (including bare ``""``), ``_UNWRITTEN``, and optionally the ``pulls`` catalog hold."""
+    candidates = [row.last_refresh for row in rows]
+    unwritten = _UNWRITTEN.last_refresh(home, source, None)
+    if unwritten is not None:
+        candidates.append(unwritten)
+    if catalog_stamp is not None:
+        candidates.append(catalog_stamp)
+    return _pick_longest_active_hold(candidates, now=now)
+
+
+def _read_list_refresh_in_tx(db: sqlite3.Connection) -> PullRefreshStamp | None:
+    row = select_repo_op(db, _LIST_REFRESH_ALL_KEY)
+    if row is None:
+        return None
+    try:
+        return parse_refresh_stamp_json(row.body)
+    except (ValueError, ValidationError):
+        return None
+
+
+def _read_scan_stamp_in_tx(db: sqlite3.Connection) -> ScanStamp | None:
+    row = select_repo_op(db, STATUSES_SCAN_OP_KEY)
+    if row is None:
+        return None
+    try:
+        return ScanStamp.model_validate_json(row.body)
+    except (ValueError, ValidationError):
+        return None
+
+
+def _row_status(number: int, head: object, observed_at: object, body: object) -> PullStatus | None:
+    if not isinstance(body, str):
+        return None
+    try:
+        status = PullStatus.model_validate_json(body)
+    except (ValueError, ValidationError):
+        return None
+    if (status.number, status.head, status.observed_at) != (number, head, observed_at):
+        return None
+    return status
+
+
+def _read_repo_metadata_in_tx(
+    db: sqlite3.Connection, *, reader: str, source: str
+) -> tuple[tuple[ReleaseSummary, ...], int | None, int | None, str]:
+    row = db.execute(
+        "SELECT revision, payload_json FROM repo_metadata WHERE reader = ? AND source = ?",
+        (reader, source),
+    ).fetchone()
+    if row is None:
+        return (), None, None, ""
+    rev, payload_json = row
+    if (
+        not isinstance(rev, str)
+        or not isinstance(payload_json, str)
+        or not payload_json
+        or len(payload_json.encode("utf-8")) > REPO_METADATA_MAX_PAYLOAD_BYTES
+    ):
+        return (), None, None, ""
+    try:
+        payload = RepoMetadataPayload.model_validate_json(payload_json)
+    except (ValueError, ValidationError):
+        return (), None, None, ""
+    return (
+        payload.releases,
+        payload.releases_total,
+        payload.repository.standing.open_issues,
+        rev,
+    )
+
+
+def _read_contributors_in_tx(
+    db: sqlite3.Connection, *, reader: str, source: str
+) -> tuple[dict[str, Actor], dict[str, frozenset[str]], dict[str, ContributorProfile]]:
+    profiles_by_cf: dict[str, ContributorProfile] = {}
+    for (payload_json,) in db.execute(
+        "SELECT payload_json FROM contributor_profiles "
+        "WHERE reader = ? AND source = ? AND payload_json != ''",
+        (reader, source),
+    ).fetchall():
+        if (
+            not isinstance(payload_json, str)
+            or len(payload_json.encode("utf-8")) > _MAX_PROFILE_PAYLOAD_BYTES
+        ):
+            continue
+        try:
+            profile = ContributorProfile.model_validate_json(payload_json)
+        except (ValueError, ValidationError):
+            continue
+        profiles_by_cf[profile.login.casefold()] = profile
+
+    actor_map: dict[str, Actor] = {}
+    aliases_mut: dict[str, set[str]] = {}
+    for attr_login, email_hash in db.execute(
+        "SELECT login, email_hash FROM commit_attributions "
+        "WHERE reader = ? AND source = ? AND status = 'resolved' "
+        "AND login IS NOT NULL AND email_hash != '' "
+        "ORDER BY resolved_at DESC, oid ASC",
+        (reader, source),
+    ).fetchall():
+        if not isinstance(attr_login, str) or not attr_login or not isinstance(email_hash, str):
+            continue
+        git_id = git_id_from_email_hash(email_hash)
+        if git_id is None:
+            continue
+        profile = profiles_by_cf.get(attr_login.casefold())
+        canonical_login = profile.login if profile is not None else attr_login
+        if git_id not in actor_map:
+            actor_map[git_id] = Actor(
+                name=(profile.name or canonical_login) if profile is not None else canonical_login,
+                login=canonical_login,
+                avatar_url=avatar_url(profile.avatar_url) if profile is not None else None,
+                is_bot=(
+                    profile.is_bot if profile is not None else canonical_login.endswith("[bot]")
+                ),
+                contributor_id=f"gh:{canonical_login}",
+            )
+        aliases_mut.setdefault(f"gh:{canonical_login}", set()).add(git_id)
+
+    actor_aliases = {key: frozenset(values) for key, values in sorted(aliases_mut.items())}
+    return dict(sorted(actor_map.items())), actor_aliases, profiles_by_cf
+
+
+def _window_since_s(window: UpdatesWindow, now_s: int) -> int | None:
+    duration = WINDOW_SECONDS[window]
+    if duration is None:
+        return None
+    return max(0, now_s - duration)
+
+
+def _empty_snapshot() -> ActivitySnapshot:
+    return ActivitySnapshot(
+        active_reader=None,
+        activity_row=None,
+        durable_stamp=None,
+        active_hold=None,
+        catalog_rate_hold=None,
+        checkpoint=None,
+        pulls_available=False,
+        pulls_degraded=False,
+        pulls_limited=False,
+        pull_rows=(),
+        open_ready=0,
+        open_failing=0,
+        releases=(),
+        releases_total=None,
+        open_issues=None,
+        metadata_revision="",
+        actor_map={},
+        actor_aliases={},
+        profiles_by_cf={},
+    )
+
+
+def _read_snapshot_in_tx(
+    db: sqlite3.Connection,
+    version: int,
+    checkpoint: CatalogState | None,
+    *,
+    home: Path,
+    source: str,
+    since_s: int | None,
+    include_open_health: bool,
+    include_contributors: bool,
+    forced_reader: str | None = None,
+) -> ActivitySnapshot:
+    now_dt = pull_list.utc_now()
+    all_rows = _select_all_rows(db, source=source) if version >= 5 else []
+    row_by_reader = {row.reader: row for row in all_rows}
+    catalog_stamp = _read_list_refresh_in_tx(db) if version >= 5 else None
+    catalog_hold = (
+        catalog_stamp
+        if catalog_stamp is not None and pull_list.rate_limit_holds(catalog_stamp, now=now_dt)
+        else None
+    )
+
+    active_hold = _active_durable_hold(all_rows, now=now_dt)
+    latest_row = max(all_rows, key=_row_order_key) if all_rows else None
+    durable_stamp = (
+        active_hold
+        if active_hold is not None
+        else (latest_row.last_refresh if latest_row is not None else None)
+    )
+    effective_stamp = _UNWRITTEN.last_refresh(home, source, durable_stamp)
+
+    active_reader: str | None = forced_reader
+    activity_row: RepoActivityRecord | None = None
+    if active_reader is not None:
+        activity_row = row_by_reader.get(active_reader)
+    elif effective_stamp is not None and effective_stamp.reader is not None:
+        active_reader = effective_stamp.reader
+        activity_row = row_by_reader.get(active_reader)
+    else:
+        payload_rows = [row for row in all_rows if row.reader and row.payload is not None]
+        if payload_rows:
+            activity_row = max(payload_rows, key=_row_order_key)
+            active_reader = activity_row.reader
+        elif checkpoint is not None and checkpoint.source == source:
+            active_reader = checkpoint.reader
+        elif version >= 7:
+            meta_row = db.execute(
+                "SELECT reader FROM repo_metadata WHERE source = ? AND reader != '' "
+                "ORDER BY observed_at DESC, rowid DESC LIMIT 1",
+                (source,),
+            ).fetchone()
+            if meta_row is not None and isinstance(meta_row[0], str) and meta_row[0]:
+                active_reader = meta_row[0]
+        if active_reader is None and version >= 8:
+            attr_row = db.execute(
+                "SELECT reader FROM commit_attributions WHERE source = ? AND reader != '' "
+                "ORDER BY resolved_at DESC, rowid DESC LIMIT 1",
+                (source,),
+            ).fetchone()
+            if attr_row is not None and isinstance(attr_row[0], str) and attr_row[0]:
+                active_reader = attr_row[0]
+
+    releases: tuple[ReleaseSummary, ...] = ()
+    releases_total: int | None = None
+    open_issues: int | None = None
+    metadata_revision = ""
+    if version >= 7 and active_reader is not None:
+        releases, releases_total, open_issues, metadata_revision = _read_repo_metadata_in_tx(
+            db, reader=active_reader, source=source
+        )
+
+    actor_map: dict[str, Actor] = {}
+    actor_aliases: dict[str, frozenset[str]] = {}
+    profiles_by_cf: dict[str, ContributorProfile] = {}
+    if include_contributors and version >= 8 and active_reader is not None:
+        actor_map, actor_aliases, profiles_by_cf = _read_contributors_in_tx(
+            db, reader=active_reader, source=source
+        )
+
+    pulls_available = False
+    pulls_degraded = False
+    pulls_limited = False
+    pull_rows: list[PullListRow] = []
+    open_ready = 0
+    open_failing = 0
+
+    if (
+        version >= 6
+        and checkpoint is not None
+        and checkpoint.source == source
+        and active_reader is not None
+        and checkpoint.reader == active_reader
+    ):
+        try:
+            since_iso = None if since_s is None else format_utc_timestamp(since_s)
+            if since_iso is not None:
+                raw_pulls = db.execute(
+                    "SELECT number, state, updated_at, body, merged_at "
+                    "FROM pulls WHERE updated_at >= ? "
+                    "ORDER BY updated_at DESC, number DESC LIMIT ?",
+                    (since_iso, ACTIVITY_PULLS_SCAN_CAP + 1),
+                ).fetchall()
+            else:
+                raw_pulls = db.execute(
+                    "SELECT number, state, updated_at, body, merged_at "
+                    "FROM pulls ORDER BY updated_at DESC, number DESC LIMIT ?",
+                    (ACTIVITY_PULLS_SCAN_CAP + 1,),
+                ).fetchall()
+            pulls_limited = len(raw_pulls) > ACTIVITY_PULLS_SCAN_CAP
+            for number, _state, _updated_at, body, _merged_at in raw_pulls[
+                :ACTIVITY_PULLS_SCAN_CAP
+            ]:
+                if not isinstance(body, str):
+                    continue
+                try:
+                    parsed_row = PullListRow.model_validate_json(body)
+                except (ValueError, ValidationError):
+                    continue
+                if parsed_row.number == number:
+                    pull_rows.append(parsed_row)
+
+            if include_open_health:
+                scan_stamp = _read_scan_stamp_in_tx(db) if version >= 5 else None
+                for number, body, head, obs_at, status_body in db.execute(
+                    "SELECT p.number, p.body, s.head, s.observed_at, s.body "
+                    "FROM pulls p JOIN pull_status s ON s.number = p.number "
+                    "WHERE p.state = 'open' "
+                    "ORDER BY p.updated_at DESC, p.number DESC LIMIT ?",
+                    (_OPEN_STATUS_SCAN_CAP,),
+                ):
+                    if type(number) is not int or not isinstance(body, str):
+                        continue
+                    try:
+                        pr_row = PullListRow.model_validate_json(body)
+                    except (ValueError, ValidationError):
+                        continue
+                    if pr_row.number != number or pr_row.head_oid is None:
+                        continue
+                    kept_status = _row_status(number, head, obs_at, status_body)
+                    if (
+                        kept_status is None
+                        or unscanned(kept_status, scan_stamp)
+                        or not describes(
+                            kept_status, head=pr_row.head_oid, base_ref=pr_row.base_ref
+                        )
+                    ):
+                        continue
+                    shown_state = derive_pull_request_state(
+                        state=pr_row.state, draft=pr_row.draft, merged_at=pr_row.merged_at
+                    )
+                    verdict = readiness(
+                        state=shown_state,
+                        head=pr_row.head_oid,
+                        base_ref=pr_row.base_ref,
+                        status=kept_status,
+                        html_url=f"{source}/pull/{pr_row.number}",
+                    )
+                    if verdict is None:
+                        continue
+                    if verdict.verdict == "ready":
+                        open_ready += 1
+                    elif verdict.verdict in ("checks_failing", "queue_failing") or any(
+                        req.kind == "checks" and req.status == "unmet"
+                        for req in verdict.requirements
+                    ):
+                        open_failing += 1
+            pulls_available = True
+        except sqlite3.OperationalError as exc:
+            if "interrupted" not in str(exc).lower():
+                raise
+            # Degrade pulls stats gracefully rather than discarding cached repo_ops activity / metadata.
+            pulls_available = False
+            pulls_degraded = True
+            pulls_limited = True
+            pull_rows = []
+            open_ready = 0
+            open_failing = 0
+
+    return ActivitySnapshot(
+        active_reader=active_reader,
+        activity_row=activity_row,
+        durable_stamp=durable_stamp,
+        active_hold=active_hold,
+        catalog_rate_hold=catalog_hold,
+        checkpoint=checkpoint if (checkpoint is not None and checkpoint.source == source) else None,
+        pulls_available=pulls_available,
+        pulls_degraded=pulls_degraded,
+        pulls_limited=pulls_limited,
+        pull_rows=tuple(pull_rows),
+        open_ready=open_ready,
+        open_failing=open_failing,
+        releases=releases,
+        releases_total=releases_total,
+        open_issues=open_issues,
+        metadata_revision=metadata_revision,
+        actor_map=actor_map,
+        actor_aliases=actor_aliases,
+        profiles_by_cf=profiles_by_cf,
+    )
+
+
+def read_activity_snapshot(
+    repository: ListedRepository | None,
+    *,
+    since_s: int | None = None,
+    include_open_health: bool = True,
+    include_contributors: bool = False,
+    reader: str | None = None,
+) -> ActivitySnapshot:
+    """Read activity, pulls velocity, metadata releases, and optional contributor maps in ONE RO snapshot."""
+    if repository is None:
+        return _empty_snapshot()
+    return catalog_read_snapshot(
+        repository.home,
+        repository.slug,
+        lambda db, version, state: _read_snapshot_in_tx(
+            db,
+            version,
+            state,
+            home=repository.home,
+            source=repository.source,
+            since_s=since_s,
+            include_open_health=include_open_health,
+            include_contributors=include_contributors,
+            forced_reader=reader,
+        ),
+        default=_empty_snapshot(),
+        read_opcodes=ACTIVITY_READ_OPCODES,
+    )
+
+
+def read_repo_activity(
+    home: Path,
+    slug: str,
+    source: str,
+    *,
+    reader: str | None = None,
+) -> RepoActivityRecord | None:
+    """Read one ``repo_activity:<reader>`` row strictly read-only with zero filesystem side effects."""
+
+    def query(
+        db: sqlite3.Connection, version: int, _state: CatalogState | None
+    ) -> RepoActivityRecord | None:
+        if version < 5:
+            return None
+        rows = _select_all_rows(db, source=source)
+        if reader is not None:
+            return next((r for r in rows if r.reader == reader), None)
+        if not rows:
+            return None
+        return max(rows, key=_row_order_key)
+
+    return catalog_read_snapshot(home, slug, query, default=None)
+
+
+def last_refresh(
+    home: Path, source: str, snapshot: ActivitySnapshot | None = None
+) -> PullRefreshStamp | None:
+    durable = snapshot.durable_stamp if snapshot is not None else None
+    return _UNWRITTEN.last_refresh(home, source, durable)
+
+
+def effective_freshness_s(payload: RepoActivityPayload | None) -> float:
+    if payload is not None and payload.events_poll_interval_s is not None:
+        return max(REPO_ACTIVITY_FRESH_FOR_S, float(payload.events_poll_interval_s))
+    return REPO_ACTIVITY_FRESH_FOR_S
+
+
+def remaining_freshness(
+    stamp: PullRefreshStamp | None, payload: RepoActivityPayload | None = None
+) -> float:
+    return snapshot_freshness(stamp, effective_freshness_s(payload))
+
+
+def _rate_hold_from_snapshot(
+    repository: ListedRepository, snapshot: ActivitySnapshot
+) -> PullRefreshStamp | None:
+    now = pull_list.utc_now()
+    candidates: list[PullRefreshStamp] = []
+    if snapshot.active_hold is not None:
+        candidates.append(snapshot.active_hold)
+    unwritten = _UNWRITTEN.last_refresh(repository.home, repository.source, None)
+    if unwritten is not None:
+        candidates.append(unwritten)
+    if snapshot.catalog_rate_hold is not None:
+        candidates.append(snapshot.catalog_rate_hold)
+    return _pick_longest_active_hold(candidates, now=now)
+
+
+def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
+    def query(
+        db: sqlite3.Connection, version: int, _state: CatalogState | None
+    ) -> PullRefreshStamp | None:
+        rows = _select_all_rows(db, source=repository.source) if version >= 5 else []
+        catalog_stamp = _read_list_refresh_in_tx(db) if version >= 5 else None
+        return _active_rate_hold(
+            rows,
+            home=repository.home,
+            source=repository.source,
+            now=pull_list.utc_now(),
+            catalog_stamp=catalog_stamp,
+        )
+
+    own = catalog_read_snapshot(repository.home, repository.slug, query, default=None)
+    if own is not None:
+        return own
+    return rate_hold(repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None))
+
+
+def refresh_wanted_from_snapshot(
+    repository: ListedRepository,
+    snapshot: ActivitySnapshot,
+    *,
+    retry: bool = False,
+    speculative: bool = False,
+) -> bool:
+    """Decide whether a refresh is due using an already-read snapshot (zero extra SQLite reads)."""
+    if _rate_hold_from_snapshot(repository, snapshot) is not None:
+        return False
+    if retry:
+        return True
+    stamp = last_refresh(repository.home, repository.source, snapshot)
+    payload = snapshot.activity_row.payload if snapshot.activity_row is not None else None
+    if remaining_freshness(stamp, payload) > 0:
+        return False
+    return gh_budget.admission(("core",), now=pull_list.utc_now(), speculative=speculative).admitted
+
+
+def refresh_wanted(
+    repository: ListedRepository, *, retry: bool = False, speculative: bool = False
+) -> bool:
+    """Whether an ask reads repository activity from GitHub now. Blocking, never calls ``gh``."""
+    snapshot = read_activity_snapshot(
+        repository, since_s=None, include_open_health=False, include_contributors=False
+    )
+    return refresh_wanted_from_snapshot(repository, snapshot, retry=retry, speculative=speculative)
+
+
+def publish_repo_activity(
+    repository: ListedRepository,
+    *,
+    reader: str | None,
+    payload: RepoActivityPayload | None,
+    revision: str,
+    activity_etag: str | None,
+    events_etag: str | None,
+    stamp: PullRefreshStamp,
+) -> bool:
+    """Commit ``repo_activity:<reader>`` in ``repo_ops`` atomically under WAL ``BEGIN IMMEDIATE``
+    with cross-key rate-hold safety, monotonic ``observed_at`` and ``seq``, and last-known-good
+    preservation."""
+    source_matches(repository)
+    payload_dict: dict[str, Any] | None = None
+    if payload is not None:
+        if not reader:
+            raise ValueError("a successful repository activity payload requires a reader")
+        if len(payload.model_dump_json().encode("utf-8")) > REPO_ACTIVITY_MAX_PAYLOAD_BYTES:
+            raise ValueError("repository activity exceeds its cache bound")
+        payload_dict = payload.model_dump(mode="json")
+    clean_activity_etag = _valid_etag(activity_etag)
+    clean_events_etag = _valid_etag(events_etag)
+    target_reader = reader if reader is not None else ""
+    home, slug = repository.home, repository.slug
+
+    def apply(db: sqlite3.Connection) -> bool:
+        source_matches(repository)
+        all_rows = _select_all_rows(db, source=repository.source)
+        existing_target = next((row for row in all_rows if row.reader == target_reader), None)
+        next_seq = max((row.seq for row in all_rows), default=0) + 1
+        now_utc = pull_list.utc_now()
+        active_rate_hold = stamp.outcome == "rate_limited" and pull_list.rate_limit_holds(
+            stamp, now=now_utc
+        )
+        # Check ALL repo_activity:* rows (bare "" AND reader-scoped keys) + _UNWRITTEN so no
+        # writer can ever shadow an active rate-limit hold.
+        existing_any_hold = _active_rate_hold(
+            all_rows, home=home, source=repository.source, now=now_utc
+        )
+        if existing_any_hold is not None and not active_rate_hold:
+            return False
+        if (
+            active_rate_hold
+            and existing_target is not None
+            and pull_list.rate_limit_holds(existing_target.last_refresh, now=now_utc)
+            and existing_target.last_refresh.reset_at is not None
+            and stamp.reset_at is not None
+            and _is_strictly_newer_timestamp(existing_target.last_refresh.reset_at, stamp.reset_at)
+        ):
+            # Never shorten an existing active rate-limit hold on the same key.
+            return False
+        if (
+            existing_target is not None
+            and not active_rate_hold
+            and _is_strictly_newer_timestamp(existing_target.observed_at, stamp.at)
+        ):
+            return False
+
+        if payload_dict is not None:
+            final_revision = revision
+            final_activity_etag = clean_activity_etag
+            final_events_etag = clean_events_etag
+            final_payload_dict: dict[str, Any] | None = payload_dict
+        elif existing_target is not None and existing_target.payload is not None:
+            # Preserve last-known-good payload, revision, and validated ETags on failure.
+            final_revision = existing_target.revision
+            final_activity_etag = _valid_etag(existing_target.activity_etag)
+            final_events_etag = _valid_etag(existing_target.events_etag)
+            final_payload_dict = existing_target.payload.model_dump(mode="json")
+        else:
+            final_revision = ""
+            final_activity_etag = None
+            final_events_etag = None
+            final_payload_dict = None
+
+        observed_at = stamp.at
+        if active_rate_hold:
+            for row in all_rows:
+                if _is_strictly_newer_timestamp(row.observed_at, observed_at):
+                    observed_at = row.observed_at
+        elif existing_target is not None and _is_strictly_newer_timestamp(
+            existing_target.observed_at, observed_at
+        ):
+            observed_at = existing_target.observed_at
+
+        encoded_body = json.dumps(
+            {
+                "schema_version": REPO_ACTIVITY_SCHEMA_VERSION,
+                "reader": target_reader,
+                "source": repository.source,
+                "revision": final_revision,
+                "activity_etag": final_activity_etag,
+                "events_etag": final_events_etag,
+                "payload": final_payload_dict,
+                "last_refresh": stamp.model_dump(mode="json"),
+                "observed_at": observed_at,
+                "seq": next_seq,
+            },
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        if len(encoded_body.encode("utf-8")) > _REPO_ACTIVITY_ROW_MAX_BYTES:
+            raise ValueError("repository activity exceeds its cache bound")
+
+        upsert_repo_op(db, _activity_op_key(target_reader), encoded_body, updated_at=observed_at)
+        if target_reader and payload_dict is not None and not active_rate_hold:
+            # Prune non-rate-limiting bare "" failure rows once an authenticated payload commits
+            # (active holds were already checked above).
+            db.execute("DELETE FROM repo_ops WHERE key = ?", (_activity_op_key(""),))
+        return True
+
+    committed = catalog_write_tx(home, slug, apply, source_label=repository.source)
+    if committed:
+        _UNWRITTEN.written(repository)
+    return committed
+
+
+async def _check_hold(repository: ListedRepository) -> None:
+    await check_hold(partial(_rate_hold, repository))
+
+
+async def _fetch_bounded_rest_page(
+    repository: ListedRepository,
+    endpoint: str,
+    *,
+    etag: str | None,
+    subject: str,
+) -> tuple[GhResponse, bool]:
+    """Fetch page 1 of a REST list endpoint, stepping down ``per_page`` on :class:`PageTooLargeError`.
+
+    Sends ``If-None-Match`` only on the full ``per_page=100`` attempt; if even ``per_page=1``
+    exceeds ``GH_API_MAX_BYTES``, raises :class:`PullDataError` (``record_too_large``) so the
+    caller records a backoff stamp and preserves the last-known-good snapshot.
+    """
+    for per_page in _ACTIVITY_PAGE_SIZES:
+        await _check_hold(repository)
+        full_page = per_page == _ACTIVITY_PAGE_SIZES[0]
+        try:
+            resp = await get_response(
+                f"repos/{repository.owner}/{repository.repo}/{endpoint}?per_page={per_page}",
+                etag=etag if full_page else None,
+                now=pull_list.utc_now(),
+            )
+        except PageTooLargeError as exc:
+            if per_page == _ACTIVITY_PAGE_SIZES[-1]:
+                raise PullDataError(
+                    "record_too_large",
+                    f"GitHub's {subject} response is larger than Metabrowser can read",
+                ) from exc
+            continue
+        return resp, full_page
+    raise AssertionError("unreachable")
+
+
+async def refresh_repo_activity(
+    repository: ListedRepository,
+    *,
+    slot: contextlib.AbstractAsyncContextManager[None] | None = None,
+    retry: bool = False,
+    speculative: bool = False,
+) -> None:
+    """Refresh repository ``/activity`` and ``/events`` via conditional-ETag REST calls."""
+    if not await asyncio.to_thread(
+        refresh_wanted, repository, retry=retry, speculative=speculative
+    ):
+        return
+    reader: str | None = None
+    try:
+        refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
+        if refusal is not None:
+            kind, why = refusal
+            if kind == "newer":
+                raise NewerCatalogError(why)
+            raise UnknownCatalogError(why)
+
+        repository = await claim_source(repository)
+        async with slot if slot is not None else contextlib.nullcontext():
+            await _check_hold(repository)
+            login = await active_account()
+            reader = f"gh:{login}"
+
+            prior = await asyncio.to_thread(
+                read_repo_activity,
+                repository.home,
+                repository.slug,
+                repository.source,
+                reader=reader,
+            )
+            prior_payload = prior.payload if prior is not None else None
+            prior_act_etag = (
+                _valid_etag(prior.activity_etag)
+                if (prior is not None and prior_payload is not None)
+                else None
+            )
+            prior_ev_etag = (
+                _valid_etag(prior.events_etag)
+                if (prior is not None and prior_payload is not None)
+                else None
+            )
+
+            act_resp, act_full_page = await _fetch_bounded_rest_page(
+                repository,
+                "activity",
+                etag=prior_act_etag,
+                subject="repository activity",
+            )
+            act_checked_at = utc_stamp(pull_list.utc_now())
+            if act_resp.status == 304:
+                if not act_full_page or prior_act_etag is None:
+                    raise unconditional_304()
+                merged_activity = prior_payload.activity_items if prior_payload is not None else ()
+                new_act_etag: str | None = prior_act_etag
+            else:
+                act_raw = response_json(act_resp)
+                if not isinstance(act_raw, list):
+                    raise PullDataError(
+                        "gh_failed", "GitHub answered with an activity list Metabrowser cannot read"
+                    )
+                incoming_activity = parse_activity_items(act_raw)
+                merged_activity = merge_activity_items(
+                    prior_payload.activity_items if prior_payload is not None else (),
+                    incoming_activity,
+                )
+                new_act_etag = _valid_etag(act_resp.etag) if act_full_page else None
+
+            ev_resp, ev_full_page = await _fetch_bounded_rest_page(
+                repository,
+                "events",
+                etag=prior_ev_etag,
+                subject="repository events",
+            )
+            ev_checked_at = utc_stamp(pull_list.utc_now())
+            poll_interval = _parse_poll_interval(
+                ev_resp.headers,
+                prior_payload.events_poll_interval_s if prior_payload is not None else None,
+            )
+            if ev_resp.status == 304:
+                if not ev_full_page or prior_ev_etag is None:
+                    raise unconditional_304()
+                merged_events = prior_payload.event_items if prior_payload is not None else ()
+                new_ev_etag: str | None = prior_ev_etag
+            else:
+                ev_raw = response_json(ev_resp)
+                if not isinstance(ev_raw, list):
+                    raise PullDataError(
+                        "gh_failed", "GitHub answered with an events list Metabrowser cannot read"
+                    )
+                incoming_events = parse_event_items(ev_raw)
+                merged_events = merge_event_items(
+                    prior_payload.event_items if prior_payload is not None else (),
+                    incoming_events,
+                )
+                new_ev_etag = _valid_etag(ev_resp.etag) if ev_full_page else None
+
+            # Verify no account switch occurred during the REST reads (0-cost conditional /user).
+            if await active_account() != login:
+                raise PullDataError(
+                    "account_changed",
+                    "GitHub account changed while reading repository activity",
+                )
+
+        now = utc_stamp(pull_list.utc_now())
+        payload, _encoded = _fit_payload(
+            fetched_at=now,
+            activity_checked_at=act_checked_at,
+            events_checked_at=ev_checked_at,
+            events_poll_interval_s=poll_interval,
+            activity_items=merged_activity,
+            event_items=merged_events,
+        )
+        revision = compute_activity_revision(payload.activity_items, payload.event_items)
+        stamp = PullRefreshStamp(outcome="succeeded", at=now, reader=reader)
+        await run_lock_section(
+            partial(
+                publish_repo_activity,
+                repository,
+                reader=reader,
+                payload=payload,
+                revision=revision,
+                activity_etag=new_act_etag,
+                events_etag=new_ev_etag,
+                stamp=stamp,
+            )
+        )
+        return
+    except FAILURES as exc:
+        stamp = failure_stamp(
+            exc,
+            repository,
+            reader=reader,
+            subject="the repository's activity",
+            unavailable="The repository's activity is unavailable",
+        )
+        note_refresh_outcome(stamp)
+    await record_failure(
+        partial(
+            publish_repo_activity,
+            repository,
+            reader=reader,
+            payload=None,
+            revision="",
+            activity_etag=None,
+            events_etag=None,
+            stamp=stamp,
+        ),
+        repository,
+        stamp,
+        _UNWRITTEN,
+    )
+
+
+# ── Envelope builders & coordinator helpers ───────────────────────────────────
+
+
+def _epoch_of(timestamp: str) -> int:
+    return int(parse_utc_timestamp(timestamp).timestamp())
+
+
+def _in_window(ts_iso: str | None, *, since_s: int | None, now_s: int, unbounded: bool) -> bool:
+    if ts_iso is None:
+        return False
+    try:
+        ts = _epoch_of(ts_iso)
+    except ValueError:
+        return False
+    if since_s is not None and ts < since_s:
+        return False
+    return not (not unbounded and ts > now_s)
+
+
+def _in_query_bounds(ts: int, query: UpdateSourceRequest) -> bool:
+    if query.since_s is not None and ts < query.since_s:
+        return False
+    if query.until_s is not None:
+        return ts < query.until_s
+    return not (query.window is not UpdatesWindow.all and ts > query.now_s)
+
+
+def _project_release_wire(release: ReleaseSummary) -> dict[str, Any]:
+    dumped = release.model_dump(mode="json")
+    clean_url = safe_http_url(dumped.get("url"))
+    clean_href = safe_http_url(dumped.get("href")) or "/view/"
+    clean_actor = _sanitize_actor(release.actor)
+    dumped["url"] = clean_url
+    dumped["href"] = clean_href
+    dumped["actor"] = clean_actor.model_dump(mode="json") if clean_actor is not None else None
+    dumped["has_notes"] = bool(release.notes_excerpt or release.notes_blob_key)
+    dumped["notes_spilled"] = bool(release.notes_blob_key)
+    return dumped
+
+
+def activity_view(app: Any) -> ActivityView:
+    repository, coordinator = served_repository(app), refresh_coordinator(app)
+    refreshing = bool(
+        repository is not None
+        and coordinator is not None
+        and coordinator.running(activity_job_key(repository.source))
+    )
+    catalog_refreshing = bool(
+        repository is not None
+        and coordinator is not None
+        and coordinator.running(catalog_job_key(repository.source))
+    )
+    return ActivityView(repository, coordinator, refreshing, catalog_refreshing)
+
+
+def _compute_envelope_revision(
+    *,
+    activity_items: Sequence[Mapping[str, Any]],
+    event_items: Sequence[Mapping[str, Any]],
+    releases: Sequence[Mapping[str, Any]],
+    releases_total: int | None,
+    pull_velocity: Mapping[str, Any],
+    issue_velocity: Mapping[str, Any],
+    branch_pulls: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> str:
+    canonical = {
+        "activity_items": list(activity_items),
+        "event_items": list(event_items),
+        "releases": list(releases),
+        "releases_total": releases_total,
+        "pull_velocity": dict(pull_velocity),
+        "issue_velocity": dict(issue_velocity),
+        "branch_pulls": {k: list(v) for k, v in sorted(branch_pulls.items())},
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_activity_envelope(
+    view: ActivityView,
+    snapshot: ActivitySnapshot,
+    *,
+    window: UpdatesWindow = UpdatesWindow.d30,
+    now_s: int | None = None,
+    branches: Sequence[str] = (),
+) -> ActivityEnvelope:
+    """Project a pre-read :class:`ActivitySnapshot` into ``GET /api/plugin/github/activity``."""
+    repository = view.repository
+    empty_pull_velocity: dict[str, Any] = {
+        "available": False,
+        "opened": 0,
+        "merged": 0,
+        "closed": 0,
+        "open_total": 0,
+        "open_ready": 0,
+        "open_failing": 0,
+        "limited": False,
+    }
+    empty_issue_velocity: dict[str, Any] = {
+        "open_total": None,
+        "opened": 0,
+        "closed": 0,
+        "bounded": True,
+        "covers_since": None,
+    }
+    if repository is None:
+        return ActivityEnvelope(
+            state="not_github",
+            reason="not_github",
+            freshness="absent",
+            source=None,
+            reader=None,
+            window=window.value,
+            fetched_at=None,
+            fresh_for_s=0.0,
+            revision=None,
+            refreshing=False,
+            last_refresh=None,
+            covers_since={"activity": None, "events": None},
+            activity_items=[],
+            event_items=[],
+            releases=[],
+            releases_total=None,
+            pull_velocity=empty_pull_velocity,
+            issue_velocity=empty_issue_velocity,
+            branch_pulls={},
+        )
+
+    effective_now = now_s if now_s is not None else int(pull_list.utc_now().timestamp())
+    since_s = _window_since_s(window, effective_now)
+    unbounded = window is UpdatesWindow.all
+
+    stamp = last_refresh(repository.home, repository.source, snapshot)
+    last_refresh_wire = stamp.model_dump(exclude={"reader"}) if stamp is not None else None
+    payload = snapshot.activity_row.payload if snapshot.activity_row is not None else None
+    fresh_s = remaining_freshness(stamp, payload)
+
+    filtered_activity: list[dict[str, Any]] = []
+    filtered_events: list[dict[str, Any]] = []
+    issues_opened = 0
+    issues_closed = 0
+    if payload is not None:
+        for act_item in payload.activity_items:
+            if _in_window(
+                act_item.timestamp, since_s=since_s, now_s=effective_now, unbounded=unbounded
+            ):
+                filtered_activity.append(act_item.model_dump(mode="json"))
+        for ev_item in payload.event_items:
+            if _in_window(
+                ev_item.timestamp, since_s=since_s, now_s=effective_now, unbounded=unbounded
+            ):
+                filtered_events.append(ev_item.model_dump(mode="json"))
+                if ev_item.event_type == "IssuesEvent":
+                    if ev_item.action == "opened":
+                        issues_opened += 1
+                    elif ev_item.action == "closed":
+                        issues_closed += 1
+
+    releases_wire = [_project_release_wire(rel) for rel in snapshot.releases]
+
+    pr_opened = 0
+    pr_merged = 0
+    pr_closed = 0
+    if snapshot.pulls_available:
+        for row in snapshot.pull_rows:
+            if _in_window(
+                row.created_at, since_s=since_s, now_s=effective_now, unbounded=unbounded
+            ):
+                pr_opened += 1
+            if row.merged_at is not None and _in_window(
+                row.merged_at, since_s=since_s, now_s=effective_now, unbounded=unbounded
+            ):
+                pr_merged += 1
+            elif (
+                row.state == "closed"
+                and row.merged_at is None
+                and _in_window(
+                    row.closed_at, since_s=since_s, now_s=effective_now, unbounded=unbounded
+                )
+            ):
+                pr_closed += 1
+
+    open_total = (
+        snapshot.checkpoint.totals["open"]
+        if (snapshot.pulls_available and snapshot.checkpoint is not None)
+        else 0
+    )
+    pulls_partial = (
+        snapshot.pulls_available
+        and snapshot.checkpoint is not None
+        and not snapshot.checkpoint.done["all"]
+    )
+    pull_velocity: dict[str, Any] = {
+        "available": snapshot.pulls_available,
+        "opened": pr_opened,
+        "merged": pr_merged,
+        "closed": pr_closed,
+        "open_total": open_total,
+        "open_ready": snapshot.open_ready if snapshot.pulls_available else 0,
+        "open_failing": snapshot.open_failing if snapshot.pulls_available else 0,
+        "limited": snapshot.pulls_limited or pulls_partial,
+    }
+    issue_velocity: dict[str, Any] = {
+        "open_total": snapshot.open_issues,
+        "opened": issues_opened,
+        "closed": issues_closed,
+        "bounded": True,
+        "covers_since": payload.events_covers_since if payload is not None else None,
+    }
+
+    branch_pulls: dict[str, list[dict[str, Any]]] = {}
+    if branches:
+        if snapshot.pulls_available:
+            rp = ref_pulls_of(repository, refreshing=view.catalog_refreshing)
+            for name in branches:
+                branch_pulls[name] = [dict(entry) for entry in rp.pulls(name)]
+        else:
+            for name in branches:
+                branch_pulls[name] = []
+
+    covers_since: dict[str, str | None] = {
+        "activity": payload.activity_covers_since if payload is not None else None,
+        "events": payload.events_covers_since if payload is not None else None,
+    }
+
+    has_any_data = (
+        payload is not None
+        or snapshot.pulls_available
+        or bool(releases_wire)
+        or snapshot.open_issues is not None
+    )
+    if not has_any_data:
+        reason = (
+            stamp.outcome if (stamp is not None and stamp.outcome != "succeeded") else "not_cached"
+        )
+        return ActivityEnvelope(
+            state="absent",
+            reason=reason,
+            freshness="absent",
+            source=repository.source,
+            reader=None,
+            window=window.value,
+            fetched_at=None,
+            fresh_for_s=fresh_s,
+            revision=None,
+            refreshing=view.refreshing,
+            last_refresh=last_refresh_wire,
+            covers_since=covers_since,
+            activity_items=[],
+            event_items=[],
+            releases=[],
+            releases_total=None,
+            pull_velocity=pull_velocity,
+            issue_velocity=issue_velocity,
+            branch_pulls=branch_pulls,
+        )
+
+    is_current = (
+        payload is not None and fresh_s > 0 and stamp is not None and stamp.outcome == "succeeded"
+    )
+    freshness: Literal["current", "stale"] = "current" if is_current else "stale"
+    revision = _compute_envelope_revision(
+        activity_items=filtered_activity,
+        event_items=filtered_events,
+        releases=releases_wire,
+        releases_total=snapshot.releases_total,
+        pull_velocity=pull_velocity,
+        issue_velocity=issue_velocity,
+        branch_pulls=branch_pulls,
+    )
+    return ActivityEnvelope(
+        state=freshness,
+        reason=None,
+        freshness=freshness,
+        source=repository.source,
+        reader=snapshot.active_reader,
+        window=window.value,
+        fetched_at=payload.fetched_at if payload is not None else None,
+        fresh_for_s=fresh_s,
+        revision=revision,
+        refreshing=view.refreshing,
+        last_refresh=last_refresh_wire,
+        covers_since=covers_since,
+        activity_items=filtered_activity,
+        event_items=filtered_events,
+        releases=releases_wire,
+        releases_total=snapshot.releases_total,
+        pull_velocity=pull_velocity,
+        issue_velocity=issue_velocity,
+        branch_pulls=branch_pulls,
+    )
+
+
+def activity_envelope(
+    view: ActivityView,
+    *,
+    window: UpdatesWindow = UpdatesWindow.d30,
+    now_s: int | None = None,
+    branches: Sequence[str] = (),
+) -> ActivityEnvelope:
+    """Read one RO snapshot and project the ``GET /api/plugin/github/activity`` envelope."""
+    effective_now = now_s if now_s is not None else int(pull_list.utc_now().timestamp())
+    since_s = _window_since_s(window, effective_now)
+    snapshot = read_activity_snapshot(
+        view.repository,
+        since_s=since_s,
+        include_open_health=True,
+        include_contributors=False,
+    )
+    return build_activity_envelope(
+        view, snapshot, window=window, now_s=effective_now, branches=branches
+    )
+
+
+def envelope_etag(envelope: ActivityEnvelope) -> str:
+    """Scoped ETag omitting the ``fresh_for_s`` countdown (expiry moves ``state``)."""
+    stable = {key: value for key, value in envelope.items() if key != "fresh_for_s"}
+    digest = hashlib.sha256(
+        json.dumps(stable, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return build_scoped_etag(f"activity-{digest[:32]}")
+
+
+def start_refresh(
+    view: ActivityView,
+    ask: ActivityRefreshRequest,
+    *,
+    wanted: bool,
+) -> Literal["started", "joined", "not_due"]:
+    """Start or join the single-flight repository activity refresh job."""
+    repository, coordinator = view.repository, view.coordinator
+    assert repository is not None and coordinator is not None
+    key = activity_job_key(repository.source)
+    if coordinator.running(key):
+        return "joined"
+    if not wanted:
+        return "not_due"
+    slot = coordinator.selected_slot() if ask.retry else coordinator.slot()
+    return coordinator.start(
+        key,
+        partial(
+            refresh_repo_activity,
+            repository,
+            slot=slot,
+            retry=ask.retry,
+            speculative=ask.speculative,
+        ),
+        network=False,
+    )
+
+
+# ── Offline Release Notes Inert Markdown ──────────────────────────────────────
+
+
+def _find_release(payload: RepoMetadataPayload, release_id: str) -> ReleaseSummary | None:
+    for rel in payload.releases:
+        if rel.id == release_id:
+            return rel
+    latest = payload.repository.standing.latest_release
+    if latest is not None and latest.id == release_id:
+        return latest
+    return None
+
+
+async def render_release_markdown(
+    repository: ListedRepository | None,
+    release_id: str,
+) -> tuple[int, dict[str, Any], str | None]:
+    """Render one cached release's Markdown notes offline as inert HTML.
+
+    Reads strictly from ``repo_metadata`` and Tier 2 ``ProviderBlobStore`` with zero disk
+    writes and never invokes ``gh``. Returns ``(status_code, payload, scoped_etag)``.
+    """
+    if repository is None:
+        return (
+            409,
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            None,
+        )
+
+    def _load() -> tuple[ReleaseSummary, str, str, bool] | None:
+        record = read_repo_metadata(repository.home, repository.slug, repository.source)
+        stamp = repo_metadata_last_refresh(repository.home, repository.source, record)
+        reader_mismatch = (
+            record is not None
+            and stamp is not None
+            and stamp.reader is not None
+            and stamp.reader != record.reader
+        )
+        if record is None or record.payload is None or reader_mismatch:
+            return None
+        release = _find_release(record.payload, release_id)
+        if release is None:
+            return None
+        if release.notes_blob_key is not None:
+            blob = read_release_notes(
+                repository.home,
+                repository.slug,
+                release.notes_blob_key,
+                reader=record.reader,
+            )
+            if blob is not None:
+                return release, record.revision, blob.description, bool(blob.truncated)
+            return release, record.revision, release.notes_excerpt or "", True
+        return release, record.revision, release.notes_excerpt or "", False
+
+    loaded = await asyncio.to_thread(_load)
+    if loaded is None:
+        return (
+            404,
+            {
+                "error": "Release not found.",
+                "code": "release_not_found",
+            },
+            None,
+        )
+
+    release, revision, text, truncated = loaded
+    encoded_tag = urllib.parse.quote(release.tag_name, safe="/")
+    link_base = safe_http_url(release.url) or f"{repository.source}/releases/tag/{encoded_tag}"
+    if text.strip():
+        try:
+            html = await render_inert_markdown(
+                text,
+                source_path=f"release-{release.id}.md",
+                cache_scope=f"release:{release.id}",
+                link_base=link_base,
+                mark_path_relative=True,
+            )
+        except InertRenderRefused as refused:
+            return refused.http_status, {**refused.payload(), "release_id": release.id}, None
+        except (kpress_adapter.KPressInvalidRequestError, kpress_adapter.KPressRenderError) as exc:
+            return (
+                422,
+                {"error": f"the text could not be rendered: {exc}", "code": "render_failed"},
+                None,
+            )
+    else:
+        html = ""
+
+    assets = await asyncio.to_thread(kpress_adapter.document_stylesheets)
+    body: dict[str, Any] = {
+        "release_id": release.id,
+        "tag_name": release.tag_name,
+        "revision": revision,
+        "truncated": truncated,
+        "html": html,
+        "assets": assets,
+    }
+    digest = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    etag = build_scoped_etag(f"release-markdown-{digest[:32]}")
+    return 200, body, etag
+
+
+# ── /api/updates Provider Sources ─────────────────────────────────────────────
+
+
+class _SharedUpdatesSnapshot:
+    """Request-scoped RO snapshot shared by ``PullRequestsUpdateSource`` and ``GithubActivityUpdateSource``."""
+
+    def __init__(self, repository: ListedRepository) -> None:
+        self._repository = repository
+        self._lock = asyncio.Lock()
+        self._key: tuple[int | None, int | None, int, UpdatesWindow] | None = None
+        self._snapshot: ActivitySnapshot | None = None
+
+    @property
+    def repository(self) -> ListedRepository:
+        return self._repository
+
+    async def read(self, query: UpdateSourceRequest) -> ActivitySnapshot:
+        key = (query.since_s, query.until_s, query.now_s, query.window)
+        async with self._lock:
+            if self._snapshot is not None and self._key == key:
+                return self._snapshot
+            snap = await asyncio.to_thread(
+                read_activity_snapshot,
+                self._repository,
+                since_s=query.since_s,
+                include_open_health=False,
+                include_contributors=True,
+            )
+            self._key = key
+            self._snapshot = snap
+            return snap
+
+
+def _pr_actor(row: PullListRow, profiles_by_cf: Mapping[str, ContributorProfile]) -> Actor | None:
+    if not row.author:
+        return None
+    profile = profiles_by_cf.get(row.author.casefold())
+    if profile is not None:
+        return Actor(
+            name=profile.name or profile.login,
+            login=profile.login,
+            avatar_url=avatar_url(profile.avatar_url),
+            is_bot=profile.is_bot,
+            contributor_id=f"gh:{profile.login}",
+        )
+    clean_avatar = avatar_url(row.author_avatar_url)
+    return Actor(
+        name=row.author,
+        login=row.author,
+        avatar_url=clean_avatar,
+        is_bot=row.author.endswith("[bot]")
+        or (clean_avatar is not None and "/in/" in clean_avatar),
+        contributor_id=f"gh:{row.author}",
+    )
+
+
+def _event_merge_oids(payload: RepoActivityPayload | None) -> dict[int, str]:
+    if payload is None:
+        return {}
+    mapping: dict[int, str] = {}
+    for item in payload.event_items:
+        if (
+            item.event_type == "PullRequestEvent"
+            and item.action == "merged"
+            and item.number is not None
+            and item.merge_commit_sha is not None
+            and item.number not in mapping
+        ):
+            mapping[item.number] = item.merge_commit_sha
+    return mapping
+
+
+def _short_token(prefix: str, payload: object) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return f"{prefix}:{hashlib.sha256(encoded).hexdigest()[:16]}"
+
+
+class PullRequestsUpdateSource:
+    """``pull-requests`` source for ``GET /api/updates`` backed by cached WAL ``pulls`` + contributor maps."""
+
+    def __init__(self, shared: _SharedUpdatesSnapshot) -> None:
+        self._shared = shared
+
+    @property
+    def id(self) -> str:
+        return "pull-requests"
+
+    @property
+    def kinds(self) -> frozenset[str]:
+        return frozenset({"opened", "merged", "closed"})
+
+    async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+        snap = await self._shared.read(query)
+        actor_token = _short_token(
+            "actors",
+            {
+                "map": {k: v.model_dump(mode="json") for k, v in snap.actor_map.items()},
+                "aliases": {k: sorted(v) for k, v in snap.actor_aliases.items()},
+            },
+        )
+        if snap.pulls_degraded:
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="failed", reason="query_interrupted"),
+                token=f"failed:query_interrupted:{actor_token}",
+                actor_map=snap.actor_map,
+                actor_aliases=snap.actor_aliases,
+            )
+        if not snap.pulls_available or snap.checkpoint is None:
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="pending", reason="not_cached"),
+                token=f"pending:{actor_token}",
+                actor_map=snap.actor_map,
+                actor_aliases=snap.actor_aliases,
+            )
+
+        activity_payload = snap.activity_row.payload if snap.activity_row is not None else None
+        merge_oids = _event_merge_oids(activity_payload)
+
+        changes: list[UpdateChange] = []
+        for row in snap.pull_rows:
+            actor = _pr_actor(row, snap.profiles_by_cf)
+            subject = Reference(type="pull-request", id=str(row.number))
+            href = f"/pull/{row.number}"
+
+            try:
+                created_at_s = _epoch_of(row.created_at)
+            except ValueError:
+                created_at_s = None
+            if created_at_s is not None and _in_query_bounds(created_at_s, query):
+                changes.append(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=subject,
+                        at=created_at_s,
+                        kind="opened",
+                        title=row.title,
+                        href=href,
+                        actor=actor,
+                        clumping=False,
+                        detail={
+                            "number": row.number,
+                            "base_ref": row.base_ref,
+                            "head_ref": row.head_ref,
+                            "draft": row.draft,
+                        },
+                        tie_key=f"pr:{row.number}:opened",
+                        pull_number=row.number,
+                        pull_head_oid=row.head_oid,
+                        pull_base_ref=row.base_ref,
+                    )
+                )
+
+            if row.merged_at is not None:
+                try:
+                    merged_at_s = _epoch_of(row.merged_at)
+                except ValueError:
+                    merged_at_s = None
+                if merged_at_s is not None and _in_query_bounds(merged_at_s, query):
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=subject,
+                            at=merged_at_s,
+                            kind="merged",
+                            title=row.title,
+                            href=href,
+                            actor=actor,
+                            clumping=False,
+                            detail={
+                                "number": row.number,
+                                "base_ref": row.base_ref,
+                                "head_ref": row.head_ref,
+                            },
+                            tie_key=f"pr:{row.number}:merged",
+                            merge_commit_oid=merge_oids.get(row.number),
+                            pull_number=row.number,
+                            pull_head_oid=row.head_oid,
+                            pull_base_ref=row.base_ref,
+                        )
+                    )
+            elif row.state == "closed" and row.closed_at is not None:
+                try:
+                    closed_at_s = _epoch_of(row.closed_at)
+                except ValueError:
+                    closed_at_s = None
+                if closed_at_s is not None and _in_query_bounds(closed_at_s, query):
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=subject,
+                            at=closed_at_s,
+                            kind="closed",
+                            title=row.title,
+                            href=href,
+                            actor=actor,
+                            clumping=False,
+                            detail={
+                                "number": row.number,
+                                "base_ref": row.base_ref,
+                                "head_ref": row.head_ref,
+                            },
+                            tie_key=f"pr:{row.number}:closed",
+                            pull_number=row.number,
+                            pull_head_oid=row.head_oid,
+                            pull_base_ref=row.base_ref,
+                        )
+                    )
+
+        catalog_incomplete = not snap.checkpoint.done["all"]
+        covers_since: str | None = None
+        if snap.pulls_limited or catalog_incomplete:
+            if snap.pull_rows:
+                covers_since = min(row.updated_at for row in snap.pull_rows)
+            elif catalog_incomplete:
+                covers_since = snap.checkpoint.watermark
+
+        token = _short_token(
+            "prs",
+            {
+                "done_all": bool(snap.checkpoint.done["all"]),
+                "limited": snap.pulls_limited,
+                "watermark": snap.checkpoint.watermark,
+                "rows": [
+                    [
+                        row.number,
+                        row.state,
+                        row.draft,
+                        row.title,
+                        row.author,
+                        row.created_at,
+                        row.updated_at,
+                        row.merged_at,
+                        row.closed_at,
+                        row.head_oid,
+                        row.base_ref,
+                        row.head_ref,
+                    ]
+                    for row in snap.pull_rows
+                ],
+                "merge_oids": sorted(merge_oids.items()),
+                "actors": actor_token,
+            },
+        )
+        return UpdateSourceResult(
+            coverage=SourceCoverage(
+                id=self.id,
+                state="ready",
+                covers_since=covers_since,
+            ),
+            changes=tuple(changes),
+            truncated=snap.pulls_limited or catalog_incomplete,
+            token=token,
+            actor_map=snap.actor_map,
+            actor_aliases=snap.actor_aliases,
+        )
+
+
+class GithubActivityUpdateSource:
+    """``github-activity`` source for ``GET /api/updates`` backed by ``repo_ops``
+    (``repo_activity:<reader>``) + ``repo_metadata``."""
+
+    def __init__(self, shared: _SharedUpdatesSnapshot) -> None:
+        self._shared = shared
+
+    @property
+    def id(self) -> str:
+        return "github-activity"
+
+    @property
+    def kinds(self) -> frozenset[str]:
+        return frozenset(
+            {
+                "push",
+                "force-push",
+                "branch-created",
+                "branch-deleted",
+                "merged",
+                "opened",
+                "closed",
+                "tag-created",
+                "release",
+                "issue-opened",
+                "issue-closed",
+                "issue-comment",
+                "comment",
+                "approved",
+                "changes-requested",
+            }
+        )
+
+    async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+        snap = await self._shared.read(query)
+        repo = self._shared.repository
+        stamp = last_refresh(repo.home, repo.source, snap)
+        payload = snap.activity_row.payload if snap.activity_row is not None else None
+        fresh_s = remaining_freshness(stamp, payload)
+
+        changes: list[UpdateChange] = []
+        seen_release_tags: set[str] = set()
+
+        # 1. Releases from repo_metadata (non-draft).
+        for rel in snap.releases:
+            if rel.is_draft or rel.published_at is None:
+                continue
+            seen_release_tags.add(rel.tag_name)
+            try:
+                published_s = _epoch_of(rel.published_at)
+            except ValueError:
+                continue
+            if not _in_query_bounds(published_s, query):
+                continue
+            clean_url = safe_http_url(rel.url)
+            rel_href = clean_url or "/view/"
+            changes.append(
+                UpdateChange(
+                    source_id=self.id,
+                    subject=Reference(type="release", id=rel.id),
+                    at=published_s,
+                    kind="release",
+                    title=rel.title,
+                    href=rel_href,
+                    actor=_sanitize_actor(rel.actor),
+                    clumping=False,
+                    detail={
+                        "release_id": rel.id,
+                        "tag_name": rel.tag_name,
+                        "is_prerelease": rel.is_prerelease,
+                        "has_notes": bool(rel.notes_excerpt or rel.notes_blob_key),
+                        **({"url": clean_url} if clean_url is not None else {}),
+                    },
+                    tie_key=f"release:{rel.id}",
+                )
+            )
+
+        # 2. Activity and event items from cached repo_activity:<reader> in repo_ops.
+        if payload is not None:
+            for item in payload.activity_items:
+                try:
+                    at_s = _epoch_of(item.timestamp)
+                except ValueError:
+                    continue
+                if not _in_query_bounds(at_s, query):
+                    continue
+                ref_id = item.ref if item.ref.startswith("refs/") else f"refs/heads/{item.ref}"
+                branch = ref_id.removeprefix("refs/heads/")
+                commit_href = f"/commit/{item.after}" if item.after else "/view/"
+
+                if item.activity_type == "push":
+                    member = (
+                        Reference(type="commit", id=item.after)
+                        if item.after is not None
+                        else Reference(type="ref", id=f"{ref_id}@{item.id}")
+                    )
+                    summary = (
+                        ObjectHeader(
+                            type="commit",
+                            id=item.after,
+                            href=commit_href,
+                            title=f"Push to {branch} ({short_commit(item.after)})",
+                            updated_at=item.timestamp,
+                            actor=item.actor,
+                        )
+                        if item.after is not None
+                        else None
+                    )
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="ref", id=ref_id),
+                            at=at_s,
+                            kind="push",
+                            title=f"Push to {branch}",
+                            update_title=f"Pushes to {branch}",
+                            href=commit_href,
+                            update_href=commit_href,
+                            actor=item.actor,
+                            clumping=True,
+                            gap_s=UPDATES_GAP_S,
+                            count_key="pushes",
+                            member=member,
+                            member_summary=summary,
+                            detail={
+                                "ref": ref_id,
+                                "branch": branch,
+                                "before": item.before,
+                                "after": item.after,
+                                "activity_id": item.id,
+                            },
+                            tie_key=f"activity:{item.id}",
+                        )
+                    )
+                elif item.activity_type == "force_push":
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="ref", id=ref_id),
+                            at=at_s,
+                            kind="force-push",
+                            title=f"Force-pushed {branch}",
+                            href=commit_href,
+                            actor=item.actor,
+                            clumping=False,
+                            detail={
+                                "ref": ref_id,
+                                "branch": branch,
+                                "before": item.before,
+                                "after": item.after,
+                                "activity_id": item.id,
+                            },
+                            tie_key=f"activity:{item.id}",
+                        )
+                    )
+                elif item.activity_type == "branch_creation":
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="ref", id=ref_id),
+                            at=at_s,
+                            kind="branch-created",
+                            title=f"Created branch {branch}",
+                            href=commit_href,
+                            actor=item.actor,
+                            clumping=False,
+                            detail={
+                                "ref": ref_id,
+                                "branch": branch,
+                                "after": item.after,
+                                "activity_id": item.id,
+                            },
+                            tie_key=f"activity:{item.id}",
+                        )
+                    )
+                elif item.activity_type == "branch_deletion":
+                    del_href = f"/commit/{item.before}" if item.before else "/view/"
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="ref", id=ref_id),
+                            at=at_s,
+                            kind="branch-deleted",
+                            title=f"Deleted branch {branch}",
+                            href=del_href,
+                            actor=item.actor,
+                            clumping=False,
+                            detail={
+                                "ref": ref_id,
+                                "branch": branch,
+                                "before": item.before,
+                                "activity_id": item.id,
+                            },
+                            tie_key=f"activity:{item.id}",
+                        )
+                    )
+                elif item.activity_type in ("pr_merge", "merge_queue_merge"):
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="ref", id=ref_id),
+                            at=at_s,
+                            kind="merged",
+                            title=f"Merged pull request into {branch}",
+                            href=commit_href,
+                            actor=item.actor,
+                            clumping=False,
+                            detail={
+                                "ref": ref_id,
+                                "branch": branch,
+                                "before": item.before,
+                                "after": item.after,
+                                "activity_type": item.activity_type,
+                                "activity_id": item.id,
+                            },
+                            tie_key=f"activity:{item.id}",
+                            merge_commit_oid=item.after,
+                            pull_base_ref=branch,
+                            is_activity_merge=True,
+                        )
+                    )
+
+            for ev in payload.event_items:
+                try:
+                    at_s = _epoch_of(ev.timestamp)
+                except ValueError:
+                    continue
+                if not _in_query_bounds(at_s, query):
+                    continue
+                if ev.event_type == "CreateEvent" and ev.ref_type == "tag" and ev.ref:
+                    tag_ref = f"refs/tags/{ev.ref}"
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="ref", id=tag_ref),
+                            at=at_s,
+                            kind="tag-created",
+                            title=f"Tag {ev.ref}",
+                            href=ev.url or "/view/",
+                            actor=ev.actor,
+                            clumping=False,
+                            detail={
+                                "ref": tag_ref,
+                                "tag_name": ev.ref,
+                                "event_id": ev.id,
+                            },
+                            tie_key=f"event:{ev.id}",
+                        )
+                    )
+                elif (
+                    ev.event_type == "IssuesEvent"
+                    and ev.action in ("opened", "closed", "reopened")
+                    and ev.number is not None
+                ):
+                    issue_kind = "issue-closed" if ev.action == "closed" else "issue-opened"
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="issue", id=str(ev.number)),
+                            at=at_s,
+                            kind=issue_kind,
+                            title=ev.title or f"Issue #{ev.number}",
+                            href=ev.url or "/view/",
+                            actor=ev.actor,
+                            clumping=False,
+                            detail={
+                                "number": ev.number,
+                                "action": ev.action,
+                                **(
+                                    {"state_reason": ev.state_reason}
+                                    if ev.state_reason is not None
+                                    else {}
+                                ),
+                                **({"url": ev.url} if ev.url is not None else {}),
+                            },
+                            tie_key=f"event:{ev.id}",
+                        )
+                    )
+                elif (
+                    ev.event_type == "IssueCommentEvent"
+                    and ev.action == "created"
+                    and ev.number is not None
+                ):
+                    comment_ref_id = f"comment/{ev.comment_id or ev.id}"
+                    actor_label = (
+                        ev.actor.login
+                        if (ev.actor is not None and ev.actor.login)
+                        else "contributor"
+                    )
+                    if ev.is_pull_request:
+                        subj = Reference(type="pull-request", id=str(ev.number))
+                        c_kind = "comment"
+                        c_href = f"/pull/{ev.number}"
+                        c_title = ev.title or f"Pull request #{ev.number}"
+                        u_title = (
+                            f"Comments on #{ev.number}: {ev.title}"
+                            if ev.title
+                            else f"Comments on pull request #{ev.number}"
+                        )
+                    else:
+                        subj = Reference(type="issue", id=str(ev.number))
+                        c_kind = "issue-comment"
+                        c_href = ev.url or "/view/"
+                        c_title = ev.title or f"Issue #{ev.number}"
+                        u_title = (
+                            f"Comments on issue #{ev.number}: {ev.title}"
+                            if ev.title
+                            else f"Comments on issue #{ev.number}"
+                        )
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=subj,
+                            at=at_s,
+                            kind=c_kind,
+                            title=c_title,
+                            update_title=u_title,
+                            href=c_href,
+                            update_href=c_href,
+                            actor=ev.actor,
+                            clumping=True,
+                            gap_s=UPDATES_COMMENT_GAP_S,
+                            count_key="comments",
+                            member=Reference(type="event", id=comment_ref_id),
+                            member_summary=ObjectHeader(
+                                type="event",
+                                id=comment_ref_id,
+                                href=ev.url or c_href,
+                                title=f"Comment by {actor_label}",
+                                updated_at=ev.timestamp,
+                                actor=ev.actor,
+                            ),
+                            detail={
+                                "number": ev.number,
+                                **({"url": ev.url} if ev.url is not None else {}),
+                            },
+                            tie_key=f"event:{ev.id}",
+                        )
+                    )
+                elif (
+                    ev.event_type == "PullRequestReviewEvent"
+                    and ev.action == "submitted"
+                    and ev.number is not None
+                    and ev.review_state is not None
+                ):
+                    pr_subj = Reference(type="pull-request", id=str(ev.number))
+                    pr_href = f"/pull/{ev.number}"
+                    pr_title = ev.title or f"Pull request #{ev.number}"
+                    if ev.review_state in ("approved", "changes_requested"):
+                        rev_kind = (
+                            "approved" if ev.review_state == "approved" else "changes-requested"
+                        )
+                        changes.append(
+                            UpdateChange(
+                                source_id=self.id,
+                                subject=pr_subj,
+                                at=at_s,
+                                kind=rev_kind,
+                                title=pr_title,
+                                href=pr_href,
+                                actor=ev.actor,
+                                clumping=False,
+                                detail={"number": ev.number, "review_state": ev.review_state},
+                                tie_key=f"event:{ev.id}",
+                            )
+                        )
+                    else:
+                        changes.append(
+                            UpdateChange(
+                                source_id=self.id,
+                                subject=pr_subj,
+                                at=at_s,
+                                kind="comment",
+                                title=pr_title,
+                                update_title=f"Comments on #{ev.number}: {pr_title}",
+                                href=pr_href,
+                                update_href=pr_href,
+                                actor=ev.actor,
+                                clumping=True,
+                                gap_s=UPDATES_COMMENT_GAP_S,
+                                count_key="comments",
+                                member=Reference(type="event", id=f"review/{ev.id}"),
+                                member_summary=ObjectHeader(
+                                    type="event",
+                                    id=f"review/{ev.id}",
+                                    href=ev.url or pr_href,
+                                    title=f"Review comment on #{ev.number}",
+                                    updated_at=ev.timestamp,
+                                    actor=ev.actor,
+                                ),
+                                detail={"number": ev.number, "review_state": "commented"},
+                                tie_key=f"event:{ev.id}",
+                            )
+                        )
+                elif (
+                    ev.event_type == "PullRequestEvent"
+                    and not snap.pulls_available
+                    and ev.number is not None
+                    and ev.action in ("opened", "merged", "closed", "reopened")
+                ):
+                    pr_kind = "opened" if ev.action == "reopened" else ev.action
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="pull-request", id=str(ev.number)),
+                            at=at_s,
+                            kind=pr_kind,
+                            title=ev.title or f"Pull request #{ev.number}",
+                            href=f"/pull/{ev.number}",
+                            actor=ev.actor,
+                            clumping=False,
+                            detail={"number": ev.number},
+                            tie_key=f"event:{ev.id}",
+                            merge_commit_oid=ev.merge_commit_sha,
+                            pull_number=ev.number,
+                        )
+                    )
+                elif (
+                    ev.event_type == "ReleaseEvent"
+                    and ev.action == "published"
+                    and ev.ref is not None
+                    and ev.ref not in seen_release_tags
+                ):
+                    seen_release_tags.add(ev.ref)
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=Reference(type="release", id=ev.ref),
+                            at=at_s,
+                            kind="release",
+                            title=ev.title or ev.ref,
+                            href=ev.url or "/view/",
+                            actor=ev.actor,
+                            clumping=False,
+                            detail={
+                                "tag_name": ev.ref,
+                                "is_prerelease": ev.is_prerelease,
+                                "has_notes": False,
+                                **({"url": ev.url} if ev.url is not None else {}),
+                            },
+                            tie_key=f"event:{ev.id}",
+                        )
+                    )
+
+        covers_since: str | None = None
+        if payload is not None:
+            bounds = [
+                ts
+                for ts in (payload.activity_covers_since, payload.events_covers_since)
+                if ts is not None
+            ]
+            if bounds:
+                covers_since = max(bounds)
+
+        state: SourceState
+        reason: str | None = None
+        supersedes: frozenset[tuple[str, str]] = frozenset()
+        if payload is None:
+            if stamp is not None and stamp.outcome != "succeeded":
+                state = "failed"
+                reason = stamp.outcome
+            else:
+                state = "pending"
+                reason = "not_cached"
+        elif fresh_s > 0 and (stamp is None or stamp.outcome == "succeeded"):
+            state = "ready"
+            supersedes = frozenset({("refs", "ref-moved")})
+        else:
+            state = "stale"
+            reason = (
+                stamp.outcome if (stamp is not None and stamp.outcome != "succeeded") else "stale"
+            )
+
+        actor_token = _short_token(
+            "actors",
+            {
+                "map": {k: v.model_dump(mode="json") for k, v in snap.actor_map.items()},
+                "aliases": {k: sorted(v) for k, v in snap.actor_aliases.items()},
+            },
+        )
+        activity_rev = snap.activity_row.revision if snap.activity_row is not None else ""
+        token = _short_token(
+            "gh-activity",
+            {
+                "state": state,
+                "activity_rev": activity_rev,
+                "metadata_rev": snap.metadata_revision,
+                "actors": actor_token,
+            },
+        )
+        return UpdateSourceResult(
+            coverage=SourceCoverage(
+                id=self.id,
+                state=state,
+                covers_since=covers_since,
+                reason=reason,
+            ),
+            changes=tuple(changes),
+            truncated=False,
+            token=token,
+            actor_map=snap.actor_map,
+            actor_aliases=snap.actor_aliases,
+            supersedes_kinds=supersedes,
+        )
+
+
+async def github_update_sources(app: Any) -> tuple[UpdateSource, ...]:
+    """Return ``(PullRequestsUpdateSource, GithubActivityUpdateSource)`` for a GitHub repo, else ``()``."""
+    await ensure_resolved(app)
+    repository = served_repository(app)
+    if repository is None:
+        return ()
+    shared = _SharedUpdatesSnapshot(repository)
+    return (PullRequestsUpdateSource(shared), GithubActivityUpdateSource(shared))
+
+
+__all__ = [
+    "ACTIVITY_PULLS_SCAN_CAP",
+    "ACTIVITY_READ_OPCODES",
+    "ACTIVITY_ROUTE",
+    "REPO_ACTIVITY_FRESH_FOR_S",
+    "REPO_ACTIVITY_MAX_EVENTS",
+    "REPO_ACTIVITY_MAX_PAYLOAD_BYTES",
+    "REPO_ACTIVITY_SCHEMA_VERSION",
+    "ActivityEnvelope",
+    "ActivityItem",
+    "ActivityQuery",
+    "ActivityRefreshRequest",
+    "ActivityRequestError",
+    "ActivitySnapshot",
+    "ActivityType",
+    "ActivityView",
+    "EventItem",
+    "GithubActivityUpdateSource",
+    "NormalizedEventType",
+    "PullRequestsUpdateSource",
+    "RepoActivityPayload",
+    "RepoActivityRecord",
+    "SafeHttpUrl",
+    "activity_envelope",
+    "activity_job_key",
+    "activity_refresh_request",
+    "activity_view",
+    "build_activity_envelope",
+    "compute_activity_revision",
+    "effective_freshness_s",
+    "envelope_etag",
+    "forget",
+    "github_update_sources",
+    "last_refresh",
+    "merge_activity_items",
+    "merge_event_items",
+    "parse_activity_items",
+    "parse_activity_query",
+    "parse_event_items",
+    "parse_release_markdown_query",
+    "publish_repo_activity",
+    "read_activity_snapshot",
+    "read_repo_activity",
+    "refresh_repo_activity",
+    "refresh_wanted",
+    "refresh_wanted_from_snapshot",
+    "remaining_freshness",
+    "render_release_markdown",
+    "start_refresh",
+]

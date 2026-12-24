@@ -296,8 +296,9 @@ class GithubProvider:
         return await served_ref_pulls(app)
 
     async def update_sources(self, app: Any) -> tuple[UpdateSource, ...]:
-        del app
-        return ()
+        from metabrowser.builtin_plugins.github.activity import github_update_sources
+
+        return await github_update_sources(app)
 
     def repository_context(
         self, source_url: str, *, revision: str, branch: str | None

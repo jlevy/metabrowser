@@ -2225,6 +2225,306 @@ def _install_contributors_golden_fixture(directory: Path) -> None:
     install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
 
 
+ACTIVITY_PATH: Final = "repos/octo/demo/activity?per_page=100"
+EVENTS_PATH: Final = "repos/octo/demo/events?per_page=100"
+
+
+def activity_entries(
+    origin: Origin | None = None,
+    *,
+    activity_items: list[dict[str, Any]] | None = None,
+    event_items: list[dict[str, Any]] | None = None,
+    poll_interval: int = 60,
+) -> dict[str, Any]:
+    """Fake-gh REST entries for ``repos/octo/demo/activity`` and ``repos/octo/demo/events``."""
+    base_oid = origin["base"] if origin is not None else "b111111111111111111111111111111111111111"
+    topic_oid = (
+        origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    )
+    fork_oid = (
+        origin["fork_head"] if origin is not None else "d222222222222222222222222222222222222222"
+    )
+    maintainer_actor = {
+        "login": "maintainer",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4",
+    }
+    octocat_actor = {
+        "login": "octocat",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+    }
+    default_activity: list[dict[str, Any]] = [
+        {
+            "id": 9003,
+            "activity_type": "push",
+            "ref": f"refs/heads/{DEFAULT_BRANCH}",
+            "before": base_oid,
+            "after": topic_oid,
+            "timestamp": "2026-09-16T17:30:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 9002,
+            "activity_type": "pr_merge",
+            "ref": f"refs/heads/{DEFAULT_BRANCH}",
+            "before": base_oid,
+            "after": topic_oid,
+            "timestamp": "2026-09-15T12:00:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 9001,
+            "activity_type": "branch_creation",
+            "ref": "refs/heads/topic",
+            "before": "0" * 40,
+            "after": fork_oid,
+            "timestamp": "2026-09-14T09:00:00Z",
+            "actor": octocat_actor,
+        },
+    ]
+    default_events: list[dict[str, Any]] = [
+        {
+            "id": "ev-3004",
+            "type": "CreateEvent",
+            "created_at": "2026-09-16T15:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {"ref_type": "tag", "ref": "v1.2.0"},
+        },
+        {
+            "id": "ev-3003",
+            "type": "IssuesEvent",
+            "created_at": "2026-09-16T14:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "opened",
+                "issue": {
+                    "number": 101,
+                    "title": "Investigate cache latency",
+                    "html_url": f"{CANONICAL}/issues/101",
+                },
+            },
+        },
+        {
+            "id": "ev-3002",
+            "type": "IssuesEvent",
+            "created_at": "2026-09-15T16:30:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "closed",
+                "issue": {
+                    "number": 99,
+                    "title": "Fix header spacing",
+                    "html_url": f"{CANONICAL}/issues/99",
+                    "state_reason": "completed",
+                },
+            },
+        },
+        {
+            "id": "ev-3001",
+            "type": "IssueCommentEvent",
+            "created_at": "2026-09-16T16:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 7,
+                    "title": "Add greeting message",
+                    "html_url": f"{CANONICAL}/pull/7",
+                    "pull_request": {"url": "https://api.github.com/repos/octo/demo/pulls/7"},
+                },
+                "comment": {
+                    "id": 5001,
+                    "html_url": f"{CANONICAL}/pull/7#issuecomment-5001",
+                },
+            },
+        },
+    ]
+    return {
+        ACTIVITY_PATH: ok(
+            ACTIVITY_PATH,
+            default_activity if activity_items is None else activity_items,
+        ),
+        EVENTS_PATH: ok(
+            EVENTS_PATH,
+            default_events if event_items is None else event_items,
+            {"X-Poll-Interval": str(poll_interval)},
+        ),
+    }
+
+
+def _install_activity_golden_fixture(directory: Path) -> None:
+    """Install fake-gh for ``cli-github-activity.tryscript.md``."""
+    checkout = directory / "checkout"
+    oids: list[str] = []
+    if (checkout / ".git").exists():
+        rev = subprocess.run(
+            ["git", "-C", str(checkout), "rev-list", "--reverse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=git_env(directory),
+        )
+        oids = [line.strip() for line in rev.stdout.splitlines() if line.strip()]
+    base_oid = oids[0] if oids else "1" * 40
+    merge_oid = oids[1] if len(oids) > 1 else base_oid
+    alice = contributor_user_node(
+        "octocat",
+        user_id="U_octocat",
+        name="The Octocat",
+        avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+        bio="Demo repository maintainer.",
+        company="@octo",
+        location="San Francisco",
+        website_url="https://example.com/octocat",
+        followers=42,
+        public_repos=18,
+        created_at="2015-01-01T00:00:00Z",
+    )
+    commit_map = {
+        base_oid: {
+            "oid": base_oid,
+            "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+        },
+        merge_oid: {
+            "oid": merge_oid,
+            "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
+        },
+    }
+    golden_items = [
+        {
+            **head_item(42, "feat/activity", "Add activity dashboard", state="open"),
+            "base": {"ref": "main", "sha": "0" * 40, "repo": {"full_name": "octo/demo"}},
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-15T10:00:00Z",
+            "updated_at": "2026-09-16T18:00:00Z",
+        },
+        {
+            **head_item(41, "feat/search", "Add search index", state="closed", merged=True),
+            "base": {"ref": "main", "sha": "0" * 40, "repo": {"full_name": "octo/demo"}},
+            "user": {
+                "login": "octocat",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "created_at": "2026-09-15T08:00:00Z",
+            "updated_at": "2026-09-16T12:00:00Z",
+            "merged_at": "2026-09-16T12:00:00Z",
+            "closed_at": "2026-09-16T12:00:00Z",
+        },
+    ]
+    octocat_actor = {
+        "login": "octocat",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+    }
+    maintainer_actor = {
+        "login": "maintainer",
+        "type": "User",
+        "avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4",
+    }
+    act_items = [
+        {
+            "id": 8103,
+            "activity_type": "push",
+            "ref": "refs/heads/feat/activity",
+            "before": base_oid,
+            "after": merge_oid,
+            "timestamp": "2026-09-16T16:30:00Z",
+            "actor": maintainer_actor,
+        },
+        {
+            "id": 8102,
+            "activity_type": "pr_merge",
+            "ref": "refs/heads/main",
+            "before": base_oid,
+            "after": merge_oid,
+            "timestamp": "2026-09-16T12:00:00Z",
+            "actor": octocat_actor,
+        },
+        {
+            "id": 8101,
+            "activity_type": "branch_creation",
+            "ref": "refs/heads/feat/activity",
+            "before": "0" * 40,
+            "after": merge_oid,
+            "timestamp": "2026-09-15T10:00:00Z",
+            "actor": octocat_actor,
+        },
+    ]
+    ev_items = [
+        {
+            "id": "ev-9104",
+            "type": "PullRequestEvent",
+            "created_at": "2026-09-16T12:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "closed",
+                "number": 41,
+                "pull_request": {
+                    "number": 41,
+                    "title": "Add search index",
+                    "html_url": f"{CANONICAL}/pull/41",
+                    "merged": True,
+                    "merge_commit_sha": merge_oid,
+                },
+            },
+        },
+        {
+            "id": "ev-9103",
+            "type": "IssuesEvent",
+            "created_at": "2026-09-16T14:00:00Z",
+            "actor": octocat_actor,
+            "payload": {
+                "action": "opened",
+                "issue": {
+                    "number": 101,
+                    "title": "Investigate cache latency",
+                    "html_url": f"{CANONICAL}/issues/101",
+                },
+            },
+        },
+        {
+            "id": "ev-9102",
+            "type": "IssueCommentEvent",
+            "created_at": "2026-09-16T17:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 42,
+                    "title": "Add activity dashboard",
+                    "html_url": f"{CANONICAL}/pull/42",
+                    "pull_request": {"url": "https://api.github.com/repos/octo/demo/pulls/42"},
+                },
+                "comment": {
+                    "id": 7001,
+                    "html_url": f"{CANONICAL}/pull/42#issuecomment-7001",
+                },
+            },
+        },
+        {
+            "id": "ev-9101",
+            "type": "CreateEvent",
+            "created_at": "2026-09-16T15:00:00Z",
+            "actor": maintainer_actor,
+            "payload": {"ref_type": "tag", "ref": "v1.2.0"},
+        },
+    ]
+    meta_data = repo_metadata_data(
+        release_notes="## Highlights\n\n- Added **activity** feed and *release notes*."
+    )
+    api = {
+        **contributor_profiles_entries(commits=commit_map),
+        **catalog_entries(golden_items),
+        "graphql:repo-metadata": ok("graphql:repo-metadata", {"data": meta_data}),
+        **activity_entries(activity_items=act_items, event_items=ev_items),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
 def scenario(origin: Origin) -> dict[str, Any]:
     """Signed in as :data:`READER`, answering every read of pull requests 7 to 10."""
 
@@ -2237,6 +2537,7 @@ def scenario(origin: Origin) -> dict[str, Any]:
         **label_entries(),
         **repo_metadata_entries(origin),
         **contributor_profiles_entries(origin),
+        **activity_entries(origin),
     }
     return {"auth": account(), "api": answers, "api_failure": None}
 
@@ -2896,6 +3197,8 @@ if __name__ == "__main__":
         )
     elif len(sys.argv) == 3 and sys.argv[2] == "--contributors-fake-gh":
         _install_contributors_golden_fixture(Path(sys.argv[1]).resolve())
+    elif len(sys.argv) == 3 and sys.argv[2] == "--activity-fake-gh":
+        _install_activity_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--checkout":
         build_checkout_home(Path(sys.argv[1]).resolve())
     elif (

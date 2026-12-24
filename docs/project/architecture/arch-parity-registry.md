@@ -56,8 +56,8 @@ registered, any other status, and a golden that never runs the route.
 | `/api/git/commit` | covered | `api` | `cli-api-git.tryscript.md` |
 | `/api/git/commit-markdown` | covered | `api` | `cli-api-git-commit-markdown.tryscript.md` |
 | `/api/git/commit-size` | covered | `api` | `cli-api-git-commit-size.tryscript.md` |
-| `/api/updates` | covered | `api` | `cli-api-updates.tryscript.md` |
-| `/api/updates/item` | covered | `api` | `cli-api-updates.tryscript.md` |
+| `/api/updates` | covered | `api` | `cli-api-updates.tryscript.md`, `cli-github-activity.tryscript.md` |
+| `/api/updates/item` | covered | `api` | `cli-api-updates.tryscript.md`, `cli-github-activity.tryscript.md` |
 | `/api/kpress/render` | covered | `api`, `api --data` | `cli-api-shell.tryscript.md`, `cli-api-untrusted-markdown.tryscript.md`, `cli-api-render-diagnostics.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md`, `cli-api-pin-frontmatter.tryscript.md` |
 | `/api/kpress/export` | covered | `api --data` | `cli-api-shell.tryscript.md` |
 | `/api/plugin/agents/charts` | covered | `api` | `cli-api-agent-logs.tryscript.md`, `cli-api-plugins.tryscript.md` |
@@ -102,6 +102,9 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/github/repo-metadata-refresh` | covered | `api --data` | `cli-github-repo-metadata.tryscript.md` |
 | `/api/plugin/github/contributors` | covered | `api` | `cli-github-contributors.tryscript.md` |
 | `/api/plugin/github/contributors-refresh` | covered | `api --data` | `cli-github-contributors.tryscript.md` |
+| `/api/plugin/github/activity` | covered | `api` | `cli-github-activity.tryscript.md` |
+| `/api/plugin/github/activity-refresh` | covered | `api --data` | `cli-github-activity.tryscript.md` |
+| `/api/plugin/github/release-markdown` | covered | `api` | `cli-github-activity.tryscript.md` |
 | `/api/plugin/github/pull-files` | covered | `api` | `cli-github-pull-files.tryscript.md`, `cli-github-pull-files-refresh.txt`, `cli-github-pull-file-anchor.txt` |
 | `/api/plugin/github/pull-files-refresh` | covered | `api` | `cli-github-pull-files.tryscript.md`, `cli-github-pull-files-refresh.txt`, `cli-github-pull-files-failures.txt` |
 | `/api/plugin/github/pull-files-summary` | covered | `api` | `cli-github-pull-files-summary.txt` |
@@ -293,6 +296,9 @@ interaction session and fails when a named function did not execute.
 | `github.pull-statuses` | data | `/api/plugin/github/pull-statuses` | `owned-route` | `metab api '/api/plugin/github/pull-statuses?numbers=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,999' -C https://github.com/octo/demo` | `cli-github-pull-statuses.txt` |
 | `github.repo-metadata` | data | `/api/plugin/github/repo-metadata` | `owned-route` | `metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config` | `cli-github-repo-metadata.tryscript.md` |
 | `github.contributors` | data | `/api/plugin/github/contributors` | `owned-route` | `metab api /api/plugin/github/contributors -C checkout --cache-dir home --config-dir config` | `cli-github-contributors.tryscript.md` |
+| `github.activity` | data | `/api/plugin/github/activity` | `owned-route` | `metab api '/api/plugin/github/activity?window=30d&now=1789689600&branch=main&branch=feat/activity' -C checkout --cache-dir home --config-dir config` | `cli-github-activity.tryscript.md` |
+| `github.release-markdown` | data | `/api/plugin/github/release-markdown` | `owned-route` | `metab api '/api/plugin/github/release-markdown?id=RE_kwDOdemo0002' -C checkout --cache-dir home --config-dir config` | `cli-github-activity.tryscript.md` |
+| `updates.github-enrichment` | data | `/api/updates` | `owned-route` | `metab api '/api/updates?window=30d&scope=default&sync=1&now=1789689600' -C checkout --cache-dir home --config-dir config` | `cli-github-activity.tryscript.md` |
 | `github.pull-checks-tab` | interaction | `builtin_plugins/github/pull-page.js#mountPullPage`, `builtin_plugins/github/pull-page.js#checksInOrder`, `builtin_plugins/github/pull-page.js#checksSummary`, `builtin_plugins/github/pull-page.js#checkLabel`, `builtin_plugins/github/pull-readiness.js#readinessBadge`, `builtin_plugins/github/pull-readiness.js#requirementBadge`, `builtin_plugins/github/pull-readiness.js#checkBadge`, `builtin_plugins/github/pull-readiness.js#readinessSizers` | `/api/plugin/github/pull` | `node tests/dom/github-pull-page-mount-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |
 | `github.pull-readiness-page` | interaction | `builtin_plugins/github/pull-page.js#describePull`, `builtin_plugins/github/pull-page.js#readinessModel`, `builtin_plugins/github/pull-page.js#bucketsSummary`, `builtin_plugins/github/pull-readiness.js#statusWord` | `/api/plugin/github/pull` | `node tests/dom/github-pull-readiness-session.js` | `cli-ui-github-pull-readiness.tryscript.md` |
 | `github.pull-late-waits` | interaction | `builtin_plugins/github/pull-page.js#noteSummaryWait`, `builtin_plugins/github/pull-page.js#reportedWait`, `builtin_plugins/github/pull-page.js#detailsToggle`, `builtin_plugins/github/pull-page.js#openDetails`, `builtin_plugins/github/pull-page.js#failureQuery` | `/api/event-log`, `/api/event-log/failures` | `node tests/dom/github-pull-page-mount-behavior.js` | `cli-ui-github-pull-page.tryscript.md` |

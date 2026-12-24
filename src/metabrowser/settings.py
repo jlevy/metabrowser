@@ -743,6 +743,43 @@ UPDATES_COMMITS_CAP: Final[int] = 1_000
 # across 1,451 refs runs in 62.6 ms median (62.3–67.6 ms, 312 KB).
 UPDATES_REFS_CAP: Final[int] = 200
 
+# Consecutive-change burst gap (seconds) for clumping pull-request and issue comment
+# threads in ``GET /api/updates``. Thirty minutes groups one active review conversation
+# while separating distinct discussion rounds.
+UPDATES_COMMENT_GAP_S: Final[int] = 1_800
+
+# Automatic freshness TTL (seconds) for cached GitHub ``/activity`` and ``/events``
+# snapshots in ``repo_ops`` (``repo_activity:<reader>``;
+# ``builtin_plugins/github/activity.py``). Three minutes comfortably exceeds GitHub's
+# default 60 s ``X-Poll-Interval`` while respecting any larger ``X-Poll-Interval``
+# header GitHub returns; revisits use conditional ETags (``304 Not Modified`` = 0
+# rate-limit points).
+REPO_ACTIVITY_TTL_S: Final[float] = 180.0
+
+# Rolling cap for normalized ``/repos/{o}/{r}/activity`` rows retained per reader in
+# ``repo_ops`` (``repo_activity:<reader>``; ~35 KB JSON, well inside the 128 KiB payload cap).
+REPO_ACTIVITY_MAX_ITEMS: Final[int] = 150
+
+# Rolling cap for normalized high-signal ``/repos/{o}/{r}/events`` rows retained per
+# reader in ``repo_ops`` (``repo_activity:<reader>``; ~40 KB JSON, well inside the 128 KiB
+# payload cap).
+REPO_ACTIVITY_EVENTS_MAX_ITEMS: Final[int] = 150
+
+# Bounded SQLite scan limit over ``pulls`` via ``pulls_updated_number`` for pull-request
+# lifecycle events and window velocity KPIs in ``builtin_plugins/github/activity.py``.
+# Measured 2026-12-21 on macOS WAL SQLite catalogs of 50,000 and 250,000 pull requests:
+# ``SEARCH/SCAN pulls USING INDEX pulls_updated_number`` at LIMIT 2,000 runs in
+# 0.79–1.96 ms (~8,000–20,000 SQLite opcodes), strictly O(LIMIT) independent of catalog
+# size and 25x inside ``ACTIVITY_READ_OPCODES`` (500,000).
+REPO_ACTIVITY_PULLS_LIMIT: Final[int] = 2_000
+
+# Maximum repeated ``branch`` query parameters accepted by
+# ``GET /api/plugin/github/activity?branch=...`` to attach linked pull-request chips via
+# ``ref_pulls.ref_pulls_of`` (~0.3 ms warm LRU hit, < 1 KB JSON vs ~250–300 KB for
+# ``/api/source/refs?kind=branch``). Matches the 20 active branches returned by
+# ``GET /api/git/pulse``.
+REPO_ACTIVITY_BRANCHES_MAX: Final[int] = 20
+
 
 # ── Remote images ────────────────────────────────────────────
 
@@ -902,6 +939,11 @@ __all__ = [
     "RECENT_MAX_LIMIT",
     "RECENT_RECLUSTER_DEBOUNCE_MS",
     "RECENT_WINDOW_SECONDS",
+    "REPO_ACTIVITY_BRANCHES_MAX",
+    "REPO_ACTIVITY_EVENTS_MAX_ITEMS",
+    "REPO_ACTIVITY_MAX_ITEMS",
+    "REPO_ACTIVITY_PULLS_LIMIT",
+    "REPO_ACTIVITY_TTL_S",
     "ROLLUP_BODY_CACHE_BYTES",
     "ROLLUP_BODY_CACHE_ENTRIES",
     "ROLLUP_DEFAULT_DEPTH",
@@ -925,6 +967,7 @@ __all__ = [
     "TEXT_PREVIEW_MAX_CHUNK_BYTES",
     "TEXT_PREVIEW_REQUEST_MAX_BYTES",
     "TREE_AUTO_EXPAND_FALLBACK_ROWS",
+    "UPDATES_COMMENT_GAP_S",
     "UPDATES_COMMITS_CAP",
     "UPDATES_DEFAULT_LIMIT",
     "UPDATES_GAP_S",

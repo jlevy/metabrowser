@@ -275,7 +275,8 @@ by [Markdown Views](arch-diff-pipeline.md#markdown-views)), `github/pull-size`,
 `github/stacks`, `github/stacks-refresh`, `github/stack-change`, `github/stack`,
 `github/stack-comparison`, `github/labels`, `github/labels-refresh`,
 `github/repo-metadata`, `github/repo-metadata-refresh`, `github/contributors`,
-`github/contributors-refresh`, `github/cache-clear`, `github/status`, and
+`github/contributors-refresh`, `github/activity`, `github/activity-refresh`,
+`github/release-markdown`, `github/cache-clear`, `github/status`, and
 `github/gh-requests`, what the event log says the servers asked of GitHub
 ([GitHub Pull Requests](arch-plugin-github.md)).
 

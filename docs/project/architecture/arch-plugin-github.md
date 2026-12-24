@@ -263,7 +263,7 @@ and layout migration alone.
 | --- | --- | --- |
 | `catalog.sqlite3` (`checkpoint`, `pulls`, `pulls_fts`, `pull_status`) | The repository catalog with indexed scalar columns, external-content FTS5 search index, and each pull request’s newest operational status | `pull_catalog.py` |
 | `catalog.sqlite3` (`pull_ops`) | Per-PR operational rows: `record_refresh`, `record_timing`, `files_refresh`, `status_refresh`, `check_probes`, `pull_snapshots`, and `stack_snapshots` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_snapshot_cache.py`, `pull_stack_retained.py` |
-| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, and `contributors_refresh*` | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py`, `contributors.py` |
+| `catalog.sqlite3` (`repo_ops`) | Per-repository operational rows: `cores_refresh`, `list_refresh:<filter>`, `catalog_timing`, `catalog_vacuum`, `statuses_scan`, `contributors_refresh*`, and `repo_activity:<reader>` (per-reader normalized `/activity` and bounded `/events` snapshots, ETags, and refresh stamps) | `pull_core_cache.py`, `pull_list.py`, `pull_catalog.py`, `pull_status_scan.py`, `contributors.py`, `activity.py` |
 | `catalog.sqlite3` (`repo_metadata`) | Per-reader repository standing (stars, forks, watchers, visibility, license, topics, open issue and pull-request counts, default-branch CI state) and recent releases | `repo_metadata.py` |
 | `catalog.sqlite3` (`commit_attributions`, `contributor_profiles`) | Per-reader commit-OID-to-GitHub-login attributions (storing SHA-256 `email_hash` matching local `git:<12-hex>` IDs, never raw personal email) and bounded GitHub user profiles | `contributors.py` |
 | `catalog.sqlite3` (`blob_meta`) + `blobs/<h[0:2]>/<h>.json` | Content-addressed Tier 2 JSON blobs: `pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, and `release-notes` | `pull_record.py`, `pull_list.py`, `pull_status_store.py`, `pull_core_cache.py`, `pull_timeline.py`, `pull_stacks.py`, `pull_labels.py`, `repo_metadata.py`, `repository_snapshot.py` |
@@ -1219,6 +1219,67 @@ read-only caches.
   (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
   behind background batches.
 
+## Repository Activity and Release Notes
+
+`activity.py` keeps per-reader normalized GitHub repository activity and bounded events
+in `repo_ops` (`catalog.sqlite3`, under `repo_activity:<reader>`), decoupled from
+`checkpoint.revision`, with an in-process `Unwritten` fallback for read-only caches.
+
+- **Conditional-ETag REST refresh.** `POST activity-refresh` accepts a closed JSON body
+  (`retry`, `speculative`), reads one read-only snapshot before starting so a `200`
+  `not_due` answer performs a single SQLite read, and runs single-flight per repository
+  under `activity_job_key`. It fetches `repos/{owner}/{repo}/activity?per_page=100` and
+  `repos/{owner}/{repo}/events?per_page=100` through `gh.py` under `gh_budget` and
+  `gh_lanes`, sending validated stored `If-None-Match` validators (`ETAG_PATTERN`) so
+  `304 Not Modified` costs zero rate-limit points and leaves the content-derived
+  `revision` unchanged; oversized responses (`PageTooLargeError`) step down `per_page`
+  unconditionally and record `record_too_large` backoff if even `per_page=1` overflows.
+  New items rolling-merge with prior items capped by `REPO_ACTIVITY_MAX_ITEMS`,
+  `REPO_ACTIVITY_EVENTS_MAX_ITEMS` (`settings.py`), and
+  `REPO_ACTIVITY_MAX_PAYLOAD_BYTES` (`activity.py`), honor clamped `X-Poll-Interval`
+  headers alongside `REPO_ACTIVITY_TTL_S`, validate external URLs and avatars on write
+  and cache read (`SafeHttpUrl`, `avatar_url`, `_sanitize_actor`), enforce cross-key
+  active `rate_hold` safety across all `repo_activity:*` rows (including bare
+  empty-reader rows), `_UNWRITTEN`, and catalog `list_refresh:all`, enforce monotonic
+  `observed_at` and `seq`, and preserve the reader’s last-known-good snapshot on
+  failure.
+- **Offline activity and velocity projection.** `GET activity` accepts optional
+  `window`, `now`, and repeatable `branch` (up to `REPO_ACTIVITY_BRANCHES_MAX` literal
+  branch names with no comma splitting) and reads strictly from disk or in-process
+  unwritten state in one bounded read-only SQLite snapshot (`ACTIVITY_READ_OPCODES`)
+  with zero filesystem side effects on quiescent or read-only caches (including
+  un-upgraded v5, v6, and v7 catalogs).
+  It projects window-filtered `activity_items` and `event_items`, `repo_metadata`
+  releases (with actor avatar sanitization), `pull_velocity` (scanned over
+  `pulls_updated_number` up to `REPO_ACTIVITY_PULLS_LIMIT`, marked `limited` whenever
+  the scan cap is reached or `checkpoint.done["all"]` is false, and joined with
+  `pull_status` readiness, degrading gracefully on an interrupted
+  `sqlite3.OperationalError` without discarding cached activity or metadata),
+  `issue_velocity` (exact `open_total` from `repo_metadata` plus bounded `opened` and
+  `closed` counts from `/events` marked `bounded: true`), and linked pull-request chips
+  per named branch (`branch_pulls`) gated on `pulls_available` through
+  `ref_pulls.ref_pulls_of`. Its scoped ETag (`envelope_etag`) omits the `fresh_for_s`
+  countdown.
+- **Offline inert release notes.** `GET release-markdown?id=<release_id>` reads cached
+  release notes from `repo_metadata` (inline `notes_excerpt` or Tier 2
+  `ProviderBlobStore` spillover via `read_release_notes`) with zero disk writes, renders
+  inert HTML through `render_inert_markdown` in `pull_text_render.py`, and answers
+  `{release_id, tag_name, revision, truncated, html, assets}` with a scoped ETag (`304`
+  on match), `404` when absent, `409` on a non-GitHub root, or `422` on render refusal.
+- **Unified `/api/updates` sources.** `GithubProvider.update_sources` (`provider.py`)
+  lazily imports `activity:github_update_sources` only when `/api/updates` serves a Git
+  repository, keeping plain-folder startup free of GitHub modules.
+  On a GitHub repository it returns `PullRequestsUpdateSource` (`pull-requests`, reading
+  cached `pulls` without extra API calls, reporting `truncated` and `covers_since` when
+  the scan cap is reached or `checkpoint.done["all"]` is false, and supplying
+  `actor_map` and `actor_aliases` from `commit_attributions` and `contributor_profiles`)
+  and `GithubActivityUpdateSource` (`github-activity`, projecting `repo_ops` activity
+  and `repo_metadata` releases, forwarding `actor_map` and `actor_aliases`, emitting
+  `is_activity_merge` merge OIDs for Tier 1 squash-merge pairing, reporting
+  `covers_since`, and superseding fallback `("refs", "ref-moved")` via
+  `supersedes_kinds` while `state` is `ready`), sharing one request-scoped read-only
+  SQLite snapshot.
+
 ## Background Prefetch
 
 The
@@ -1434,6 +1495,9 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `repo-metadata-refresh` | `POST` | The repository standing and releases job |
 | `contributors` | `GET` | Cached GitHub commit attributions, contributor user profiles, and catalog pull-request stats |
 | `contributors-refresh` | `POST` | Batched commit-attribution and contributor-profile refresh job |
+| `activity` | `GET` | Cached GitHub repository activity, bounded events, pull-request and issue velocity KPIs, releases, and branch pull-request chips |
+| `activity-refresh` | `POST` | Conditional-ETag repository activity and events refresh job |
+| `release-markdown` | `GET` | Cached GitHub release notes rendered offline as inert HTML |
 | `pulls-prefetch` | `GET`, `POST` | The background lane’s report, or a new queue for it |
 | `cache-clear` | `POST` | Removal of the plugin’s records for the repository |
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |
