@@ -29,7 +29,9 @@ Usage: metab [OPTIONS] COMMAND [ARGS]...
   terminal.
 
 Global Options:
-  --json               Output structured JSON to stdout.
+  --format <fmt>       Output format: text, json, yaml (default: text).
+  --json               Output structured JSON (shorthand for --format json).
+  --yaml               Output structured YAML (shorthand for --format yaml).
   --color <when>       Colorize output: auto, always, never (default: auto).
   --cache-dir <path>   Override repository cache directory (METABROWSER_CACHE_DIR).
   --config-dir <path>  Override configuration directory (METABROWSER_CONFIG_DIR).

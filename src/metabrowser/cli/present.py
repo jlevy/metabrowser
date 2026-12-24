@@ -87,6 +87,8 @@ from urllib.parse import urlsplit
 
 import typer
 
+from metabrowser.cli.core.context import OutputFormat
+from metabrowser.cli.core.output import format_structured
 from metabrowser.cli.exit_codes import (
     PRESENT_BLOCKED_EXIT_CODE,
     PRESENT_NO_APP_EXIT_CODE,
@@ -1539,8 +1541,11 @@ def doctor_open_in() -> DoctorOpenIn:
 # ── Reporting ───────────────────────────────────────────────────────
 
 
-def _print_json(payload: dict[str, object]) -> None:
-    typer.echo(json.dumps(payload, indent=2))
+def _print_structured(payload: dict[str, object], output_format: OutputFormat) -> None:
+    if output_format == "json":
+        typer.echo(json.dumps(payload, indent=2))
+    else:
+        typer.echo(format_structured(payload, output_format))
 
 
 def _exit(code: int) -> NoReturn:
@@ -1578,13 +1583,19 @@ def _report(
 
 
 def _refuse(
-    refusal: Refusal, *, as_json: bool, dry_run: bool, preference: OpenInPreference | None
+    refusal: Refusal,
+    *,
+    output_format: OutputFormat,
+    dry_run: bool,
+    preference: OpenInPreference | None,
 ) -> NoReturn:
-    if as_json:
+    if output_format != "text":
         if dry_run or preference is None:
-            _print_json({**refusal.as_json(), "decision": None})
+            _print_structured({**refusal.as_json(), "decision": None}, output_format)
         else:
-            _print_json(_report(None, refusal, refusal.code, refusal.message, preference))
+            _print_structured(
+                _report(None, refusal, refusal.code, refusal.message, preference), output_format
+            )
     else:
         typer.echo(f"Error: {refusal.message} ({refusal.code})", err=True)
     _exit(PRESENT_REFUSED_EXIT_CODE)
@@ -1634,9 +1645,11 @@ def _settings(
     return preference, present_bundle_ids(app_bundle_id)
 
 
-def _print_decision(target: Presentable, decision: Decision, *, as_json: bool) -> None:
-    if as_json:
-        _print_json({**target.as_json(), "decision": decision.as_json()})
+def _print_decision(
+    target: Presentable, decision: Decision, *, output_format: OutputFormat
+) -> None:
+    if output_format != "text":
+        _print_structured({**target.as_json(), "decision": decision.as_json()}, output_format)
         return
     lines = [
         *_target_lines(target),
@@ -1654,7 +1667,7 @@ def _dry_run(
     *,
     local: bool,
     path: str,
-    as_json: bool,
+    output_format: OutputFormat,
     open_in: str | None,
     app_bundle_id: str | None,
 ) -> None:
@@ -1673,7 +1686,7 @@ def _dry_run(
         unreadable = str(exc)
     target = resolve_target(value, path, local=local)
     if isinstance(target, Refusal):
-        _refuse(target, as_json=as_json, dry_run=True, preference=None)
+        _refuse(target, output_format=output_format, dry_run=True, preference=None)
     if settings is None:
         decision = Decision(None, "none", "preference_unreadable", unreadable or "unreadable", None)
     else:
@@ -1684,7 +1697,7 @@ def _dry_run(
             decision = Decision(
                 decision.preference, "none", "preference_unreadable", str(exc), decision.finding
             )
-    _print_decision(target, decision, as_json=as_json)
+    _print_decision(target, decision, output_format=output_format)
 
 
 def run_present(
@@ -1693,7 +1706,7 @@ def run_present(
     local: bool,
     path: str,
     dry_run: bool,
-    as_json: bool,
+    output_format: OutputFormat = "text",
     app_bundle_id: str | None,
     open_in: str | None = None,
 ) -> None:
@@ -1708,7 +1721,7 @@ def run_present(
             value,
             local=local,
             path=path,
-            as_json=as_json,
+            output_format=output_format,
             open_in=open_in,
             app_bundle_id=app_bundle_id,
         )
@@ -1716,7 +1729,7 @@ def run_present(
     preference, bundle_ids = _settings(open_in, app_bundle_id)
     target = resolve_target(value, path, local=local)
     if isinstance(target, Refusal):
-        _refuse(target, as_json=as_json, dry_run=False, preference=preference)
+        _refuse(target, output_format=output_format, dry_run=False, preference=preference)
     decision = allow_browser(decide(target, preference, bundle_ids))
     if decision.delivers_to == "browser":
         delivery = serve_detached(target, value, path, fallback=decision.fallback)
@@ -1734,8 +1747,11 @@ def run_present(
         # A decision for the app, or for nowhere, follows looking for the app.
         assert decision.finding is not None
         delivery = send_to_app(target, decision.finding)
-    if as_json:
-        _print_json(_report(delivery, target, delivery.code, delivery.message, preference))
+    if output_format != "text":
+        _print_structured(
+            _report(delivery, target, delivery.code, delivery.message, preference),
+            output_format,
+        )
     elif delivery.delivered_to == "none":
         where = "served" if delivery.code in {"server_failed", "browser_off"} else "sent to the app"
         typer.echo(f"Error: not {where}: {delivery.message} ({delivery.code})", err=True)

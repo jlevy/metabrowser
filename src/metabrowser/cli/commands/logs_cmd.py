@@ -37,18 +37,23 @@ def _logs_list(
 
     listing = event_log_listing(limit=limit)
     output = OutputManager(context)
-    if output.as_json:
-        output.json_data(listing)
-        return
-    from metabrowser.invisible_chars import display_segment
 
-    output.text(f"Event log: {display_segment(os.fsencode(listing['directory']))}")
-    files = listing["files"]
-    if not files:
-        output.text("No event log segments.")
-        return
-    for entry in files:
-        output.text(f"{entry['name']}  {entry['size_bytes']:,} bytes  pid={entry['pid']}")
+    def _render_text() -> None:
+        from metabrowser.invisible_chars import display_segment
+
+        p = output.stdout_palette
+        output.text(f"{p.title('Event log:')} {display_segment(os.fsencode(listing['directory']))}")
+        files = listing["files"]
+        if not files:
+            output.text(p.dim("No event log segments."))
+            return
+        for entry in files:
+            pid_label = f"pid={entry['pid']}"
+            output.text(
+                f"{p.command(entry['name'])}  {entry['size_bytes']:,} bytes  {p.dim(pid_label)}"
+            )
+
+    output.data(listing, _render_text)
 
 
 def _logs_path(ctx: typer.Context) -> None:
@@ -58,12 +63,13 @@ def _logs_path(ctx: typer.Context) -> None:
 
     directory = configured_event_log_directory()
     output = OutputManager(context)
-    if output.as_json:
-        output.json_data({"directory": str(directory), "exists": directory.is_dir()})
-        return
-    from metabrowser.invisible_chars import display_segment
 
-    output.text(display_segment(os.fsencode(directory)))
+    def _render_text() -> None:
+        from metabrowser.invisible_chars import display_segment
+
+        output.text(display_segment(os.fsencode(directory)))
+
+    output.data({"directory": str(directory), "exists": directory.is_dir()}, _render_text)
 
 
 def _logs_open(
@@ -102,7 +108,7 @@ def _logs_open(
         local=True,
         path=newest_segment(log_dir),
         dry_run=dry_run,
-        as_json=context.as_json,
+        output_format=context.output_format,
         app_bundle_id=app_bundle_id,
         open_in=open_in,
     )
@@ -143,7 +149,7 @@ def _logs_serve(
     ),
 ) -> None:
     """Serve Metabrowser's own event log directory at its newest segment."""
-    context = prepare_command_context(ctx, allow_json=False, use_cache_lease=True)
+    context = prepare_command_context(ctx, allow_format=False, use_cache_lease=True)
     from metabrowser.cli.event_log_cli import event_log_directory, newest_segment
 
     log_dir = event_log_directory()

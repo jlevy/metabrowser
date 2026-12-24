@@ -29,12 +29,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-import json
+import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
 
+from metabrowser.cli.core.context import CommandContext
+from metabrowser.cli.core.output import OutputManager, Palette
 from metabrowser.cli.plugin_paths import resolve_extra_plugin_dirs
 from metabrowser.errors import CLIError
 from metabrowser.keymap import check_view_keys
@@ -46,19 +48,12 @@ if TYPE_CHECKING:
     from metabrowser.cli.doctor import Check
 
 
-def _format_table(rows: list[list[str]], headers: list[str]) -> str:
-    """Render a plain-text table (no external dep). Right-pad columns to width."""
-    widths = [len(h) for h in headers]
-    for row in rows:
-        for i, cell in enumerate(row):
-            if len(cell) > widths[i]:
-                widths[i] = len(cell)
-    fmt = "  ".join("{:<" + str(w) + "}" for w in widths)
-    lines = [fmt.format(*headers)]
-    lines.append("  ".join("-" * w for w in widths))
-    for row in rows:
-        lines.append(fmt.format(*row))
-    return "\n".join(lines)
+def _dim_dash(cell: str, palette: Palette) -> str:
+    return palette.dim(cell) if cell == "-" else cell
+
+
+def _style_source(cell: str, palette: Palette) -> str:
+    return palette.dim(cell) if cell == "builtin" else palette.option(cell)
 
 
 def _active_data_hooks(plugin: LoadedPlugin) -> list[DataHookSpec]:
@@ -156,24 +151,34 @@ def _echo_discovery_errors(errors: list[str]) -> None:
         typer.echo(f"  • {error}", err=True)
 
 
-def list_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = False) -> None:
-    """List every discovered plugin (name, source, kinds, view count, hooks)."""
+def list_plugins(
+    plugins_dir: list[Path] | None = None,
+    *,
+    output: OutputManager | None = None,
+    verbose: bool = False,
+) -> None:
+    """List every discovered plugin (name, source, kinds, view count, hook count)."""
     extra = resolve_extra_plugin_dirs(plugins_dir)
     result = discover_plugins(extra_dirs=extra)
+    out = output if output is not None else OutputManager(CommandContext())
 
-    if as_json:
-        out = {
+    if out.is_structured:
+        payload = {
             "plugins": [_plugin_summary(plugin) for plugin in result.plugins],
             "errors": result.errors,
         }
-        typer.echo(json.dumps(out, indent=2))
+        out.structured_data(payload)
         if result.errors:
             raise typer.Exit(code=1)
         return
 
     rows: list[list[str]] = []
+    verbose_hooks: list[tuple[str, list[str]]] = []
     for p in result.plugins:
         kinds = sorted({k.id for k in p.manifest.kind})
+        active_hooks = _active_data_hooks(p)
+        if verbose and active_hooks:
+            verbose_hooks.append((p.name, [h.route for h in active_hooks]))
         rows.append(
             [
                 p.name,
@@ -181,23 +186,54 @@ def list_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = False
                 ",".join(kinds) if kinds else "-",
                 ",".join(p.manifest.plugin.requires) or "-",
                 str(len(p.manifest.view)),
-                ",".join(h.route for h in _active_data_hooks(p)) or "-",
+                str(len(active_hooks)) if active_hooks else "-",
             ]
         )
     headers = ["NAME", "SOURCE", "KINDS", "REQUIRES", "VIEWS", "HOOKS"]
     if rows:
-        typer.echo(_format_table(rows, headers))
+        out.table(
+            headers,
+            rows,
+            alignments=("left", "left", "left", "left", "right", "right"),
+            cell_styles=(
+                lambda cell, pal: pal.command(cell),
+                _style_source,
+                _dim_dash,
+                _dim_dash,
+                _dim_dash,
+                _dim_dash,
+            ),
+        )
+        if verbose and verbose_hooks:
+            pal = out.stdout_palette
+            out.text("")
+            out.text(pal.title("Data hooks:"))
+            for plugin_name, routes in verbose_hooks:
+                wrapped = textwrap.fill(
+                    ", ".join(routes),
+                    width=88,
+                    initial_indent="    ",
+                    subsequent_indent="    ",
+                )
+                out.text(f"  {pal.command(plugin_name)}:")
+                out.text(wrapped)
     else:
-        typer.echo("(no plugins discovered)")
+        out.text(out.stdout_palette.dim("(no plugins discovered)"))
     if result.errors:
         _echo_discovery_errors(result.errors)
         raise typer.Exit(code=1)
 
 
-def show_plugin(name: str, plugins_dir: list[Path] | None = None, *, as_json: bool = False) -> None:
+def show_plugin(
+    name: str,
+    plugins_dir: list[Path] | None = None,
+    *,
+    output: OutputManager | None = None,
+) -> None:
     """Print the full resolved manifest for one plugin."""
     extra = resolve_extra_plugin_dirs(plugins_dir)
     result = discover_plugins(extra_dirs=extra)
+    out = output if output is not None else OutputManager(CommandContext())
 
     plugin = next((p for p in result.plugins if p.name == name), None)
     if plugin is None:
@@ -205,70 +241,67 @@ def show_plugin(name: str, plugins_dir: list[Path] | None = None, *, as_json: bo
         message = (
             f"plugin '{name}' not discovered. Found: {', '.join(names) if names else '(none)'}"
         )
-        if as_json:
-            typer.echo(
-                json.dumps(
-                    {"error": message, "discovery_errors": result.errors},
-                    indent=2,
-                ),
+        if out.is_structured:
+            out.structured_data(
+                {"error": message, "discovery_errors": result.errors},
                 err=True,
             )
             raise typer.Exit(code=1)
         raise CLIError(message)
 
-    if as_json:
-        typer.echo(
-            json.dumps(
-                {"plugin": _plugin_details(plugin), "errors": result.errors},
-                indent=2,
-            )
-        )
+    if out.is_structured:
+        out.structured_data({"plugin": _plugin_details(plugin), "errors": result.errors})
         if result.errors:
             raise typer.Exit(code=1)
         return
 
-    typer.echo(f"name:            {plugin.name}")
-    typer.echo(f"display_name:    {plugin.manifest.plugin.display_name or '(none)'}")
-    typer.echo(f"version:         {plugin.manifest.plugin.version}")
-    typer.echo(f"sdk_version:     {plugin.manifest.plugin.sdk_version}")
-    typer.echo(f"source:          {plugin.source}")
-    typer.echo(f"static_root:     {plugin.static_root}")
-    typer.echo(f"requires:        {', '.join(plugin.manifest.plugin.requires) or '(none)'}")
-    typer.echo(f"python_requires: {', '.join(plugin.manifest.plugin.python_requires) or '(none)'}")
-    typer.echo("")
-    typer.echo("kinds:")
+    pal = out.stdout_palette
+    out.text(f"{pal.dim('name:')}            {pal.command(plugin.name)}")
+    out.text(f"{pal.dim('display_name:')}    {plugin.manifest.plugin.display_name or '(none)'}")
+    out.text(f"{pal.dim('version:')}         {plugin.manifest.plugin.version}")
+    out.text(f"{pal.dim('sdk_version:')}     {plugin.manifest.plugin.sdk_version}")
+    out.text(f"{pal.dim('source:')}          {_style_source(plugin.source, pal)}")
+    out.text(f"{pal.dim('static_root:')}     {plugin.static_root}")
+    out.text(
+        f"{pal.dim('requires:')}        {', '.join(plugin.manifest.plugin.requires) or '(none)'}"
+    )
+    out.text(
+        f"{pal.dim('python_requires:')} {', '.join(plugin.manifest.plugin.python_requires) or '(none)'}"
+    )
+    out.text("")
+    out.text(pal.title("kinds:"))
     for k in plugin.manifest.kind:
         match = k.match.model_dump(exclude_none=True)
-        typer.echo(f"  - id={k.id} priority={k.priority} match={match}")
-    typer.echo("")
-    typer.echo("views:")
+        out.text(f"  - id={k.id} priority={k.priority} match={match}")
+    out.text("")
+    out.text(pal.title("views:"))
     for v in plugin.manifest.view:
         notes = ["default"] if v.default else []
         if v.key is not None:
             notes.append(f"key {v.key.upper()}")
         suffix = f" ({', '.join(notes)})" if notes else ""
-        typer.echo(f"  - {v.kind}/{v.id} '{v.label}'{suffix}")
-    typer.echo("")
-    typer.echo("data hooks:")
+        out.text(f"  - {v.kind}/{v.id} '{v.label}'{suffix}")
+    out.text("")
+    out.text(pal.title("data hooks:"))
     active_hooks = _active_data_hooks(plugin)
     disabled_hooks = _disabled_data_hooks(plugin)
     for h in active_hooks:
         methods = ",".join(h.methods)
-        typer.echo(f"  - {h.route} [{methods}] -> {h.sidekick}")
+        out.text(f"  - {h.route} [{methods}] -> {h.sidekick}")
     if disabled_hooks:
         routes = ", ".join(h.route for h in disabled_hooks)
-        typer.echo(f"  (disabled for operator-directory plugins: {routes})")
+        out.text(f"  (disabled for operator-directory plugins: {routes})")
     elif not active_hooks:
-        typer.echo("  (none)")
+        out.text("  (none)")
     if plugin.manifest.table_source:
-        typer.echo("")
-        typer.echo("table sources:")
+        out.text("")
+        out.text(pal.title("table sources:"))
         for spec in plugin.manifest.table_source:
-            typer.echo(f"  - {spec.kind} -> {spec.adapter}")
-    typer.echo("")
-    typer.echo("assets in static_root:")
+            out.text(f"  - {spec.kind} -> {spec.adapter}")
+    out.text("")
+    out.text(pal.title("assets in static_root:"))
     for asset in _plugin_assets(plugin):
-        typer.echo(f"  - {asset}")
+        out.text(f"  - {asset}")
     if result.errors:
         _echo_discovery_errors(result.errors)
         raise typer.Exit(code=1)
@@ -381,7 +414,11 @@ def _provider_sections() -> tuple[ProviderStatus, ...]:
     return asyncio.run(provider_statuses())
 
 
-def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = False) -> None:
+def doctor_plugins(
+    plugins_dir: list[Path] | None = None,
+    *,
+    output: OutputManager | None = None,
+) -> None:
     """Validate every discovered plugin and the packaged cache record contracts, report
     where ``--present`` opens a target, report each repository provider's tools, such as
     GitHub CLI's sign-in, and run the setup checks of :mod:`metabrowser.cli.doctor`.
@@ -486,7 +523,8 @@ def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = Fal
     )
     problems.extend(check.problem for check in checks[2:] if check.problem is not None)
 
-    if as_json:
+    out = output if output is not None else OutputManager(CommandContext())
+    if out.is_structured:
         report: dict[str, object] = {
             "ok": not problems,
             "plugin_count": len(result.plugins),
@@ -495,7 +533,7 @@ def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = Fal
         }
         report.update((section.name, dict(section.report)) for section in providers)
         report["checks"] = [check.to_json() for check in checks]
-        typer.echo(json.dumps(report, indent=2))
+        out.structured_data(report)
         if problems:
             raise typer.Exit(code=1)
         return
@@ -504,19 +542,21 @@ def doctor_plugins(plugins_dir: list[Path] | None = None, *, as_json: bool = Fal
     # prints the other checks after the provider sections.
     setup = checks[2:]
     if problems:
-        typer.echo(f"metab doctor: {len(problems)} problem(s):", err=True)
+        err_pal = out.stderr_palette
+        typer.echo(err_pal.error(f"metab doctor: {len(problems)} problem(s):"), err=True)
         for problem in problems:
             typer.echo(f"  • {problem}", err=True)
         _echo_requirements(requirements, err=True)
-        _echo_sections(providers, setup, err=True)
+        _echo_sections(providers, setup, err=True, palette=err_pal)
         raise typer.Exit(code=1)
 
     # A run with a problem writes nothing to stdout, so the preference's line is part of
     # the answer of a clean one.
-    typer.echo(open_in.line)
-    typer.echo(f"metab doctor: {len(result.plugins)} plugin(s) OK")
+    out_pal = out.stdout_palette
+    out.text(open_in.line)
+    out.text(out_pal.success(f"metab doctor: {len(result.plugins)} plugin(s) OK"))
     _echo_requirements(requirements, err=False)
-    _echo_sections(providers, setup, err=False)
+    _echo_sections(providers, setup, err=False, palette=out_pal)
 
 
 def requirement_details(plugins: list[LoadedPlugin]) -> tuple[tuple[str, str], ...]:
@@ -541,14 +581,38 @@ def _echo_requirements(requirements: tuple[tuple[str, str], ...], *, err: bool) 
         typer.echo(f"  {name}: {value}", err=err)
 
 
+def _style_check_line(line: str, state: str, palette: Palette) -> str:
+    if not palette.enabled:
+        return line
+    prefix, sep, rest = line.partition(f": {state}: ")
+    if not sep:
+        return line
+    styled_state = (
+        palette.success(state)
+        if state == "ok"
+        else palette.warn(state)
+        if state == "warning"
+        else palette.error(state)
+    )
+    return f"{palette.bold(prefix)}: {styled_state}: {rest}"
+
+
 def _echo_sections(
-    providers: tuple[ProviderStatus, ...], checks: tuple[Check, ...], *, err: bool
+    providers: tuple[ProviderStatus, ...],
+    checks: tuple[Check, ...],
+    *,
+    err: bool,
+    palette: Palette | None = None,
 ) -> None:
+    pal = palette if palette is not None else Palette(enabled=False)
     for section in providers:
         for line in section.lines:
             typer.echo(line, err=err)
     for check in checks:
-        for line in check.lines():
+        lines = check.lines()
+        if lines:
+            typer.echo(_style_check_line(lines[0], check.state, pal), err=err)
+        for line in lines[1:]:
             typer.echo(line, err=err)
 
 

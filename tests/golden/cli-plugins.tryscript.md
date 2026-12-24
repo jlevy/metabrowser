@@ -28,25 +28,25 @@ The setup checks that end the report depend on the host, so they are elided here
 ```console
 $ metab plugins list
 NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
--------------  -------  ----------------------  -----------------------  -----  -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-agents         builtin  agent-log,agent-thread  structured               8      charts,catalog,sessions,session,records,live
-binary         builtin  -                       -                        1      chunk
-delimited      builtin  delimited               table                    2      -
-diff           builtin  diff                    structured,pdf,markdown  1      document,children,comparison
-event-log      builtin  event-log               agents                   5      timeline,slowest,kinds,errors
-folder         builtin  -                       markdown                 3      -
-fsqlite        builtin  sqlite-store            sqlite,table             3      info,schema,children
-github         builtin  -                       markdown,diff            3      pull,pull-refresh,pull-cores-prepare,pull-comparison,pull-image,pull-rendered-diff,pull-size,pull-timeline,pull-markdown,guided-review,pulls,pulls-refresh,stacks,stacks-refresh,stack-change,stack,stack-comparison,labels,labels-refresh,repo-metadata,repo-metadata-refresh,contributors,contributors-refresh,pull-files,pull-files-summary,pull-statuses,pull-files-refresh,pulls-prefetch,cache-clear,status,gh-requests
-html           builtin  html                    -                        2      -
-image          builtin  -                       -                        1      -
-markdown       builtin  markdown,mermaid        pdf                      4      -
-pdf            builtin  pdf                     -                        1      preview,preview-image
-softschema     builtin  -                       structured,table         1      collection
-sqlite         builtin  sqlite                  table                    3      info,schema,children
-structured     builtin  structured              table                    3      parsed
-table          builtin  -                       -                        0      tables,schema,rows,record,card
-text           builtin  -                       -                        1      -
-unknown-jsonl  builtin  -                       agents                   2      -
+-------------  -------  ----------------------  -----------------------  -----  -----
+agents         builtin  agent-log,agent-thread  structured                   8      6
+binary         builtin  -                       -                            1      1
+delimited      builtin  delimited               table                        2      -
+diff           builtin  diff                    structured,pdf,markdown      1      3
+event-log      builtin  event-log               agents                       5      4
+folder         builtin  -                       markdown                     3      -
+fsqlite        builtin  sqlite-store            sqlite,table                 3      3
+github         builtin  -                       markdown,diff                3     31
+html           builtin  html                    -                            2      -
+image          builtin  -                       -                            1      -
+markdown       builtin  markdown,mermaid        pdf                          4      -
+pdf            builtin  pdf                     -                            1      2
+softschema     builtin  -                       structured,table             1      1
+sqlite         builtin  sqlite                  table                        3      3
+structured     builtin  structured              table                        3      1
+table          builtin  -                       -                            0      5
+text           builtin  -                       -                            1      -
+unknown-jsonl  builtin  -                       agents                       2      -
 ? 0
 ```
 

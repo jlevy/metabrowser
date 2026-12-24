@@ -1008,12 +1008,34 @@ $ metab open notes --dry-run --json 2>&1
 ```
 
 ```console
-$ metab open notes --dry-run --format yaml 2>&1
+$ metab open notes --dry-run --format bogus 2>&1
 Usage: metab open [OPTIONS] [TARGET]
 Try 'metab open --help' for help.
 
-Error: No such option: --format
+Error: Invalid value for --format: 'bogus' is not one of text, json, yaml
 ? 2
+```
+
+```console
+$ metab open notes --dry-run --yaml
+kind: folder
+is_root: true
+root: [CWD]/notes
+page: /view/
+handoff:
+- [CWD]/notes
+refusal: null
+decision:
+  delivers_to: browser
+  open_in: browser
+  open_in_source: environment
+  bundle_id: null
+  bundle_path: null
+  code: browser_preferred
+  reason: open_in is browser, so --present looks for no app and starts a metab server
+    for the target that opens it in a browser
+  fallback: null
+? 0
 ```
 
 ```console
@@ -1045,7 +1067,7 @@ $ metab open notes --dry-run --port 9000 2>&1
 Usage: metab open [OPTIONS] [TARGET]
 Try 'metab open --help' for help.
 
-Error: No such option: --port (Possible options: --color, --path)
+Error: No such option: --port (Possible options: --color, --format, --path)
 ? 2
 ```
 

@@ -745,52 +745,84 @@ subcommands via `--help` rather than appending root-only `--version`, plus
 
 ## Implementation Plan
 
-Two focused phases keep the migration atomic per contract boundary without introducing
-temporary dual-CLI shims.
+Phases 1 and 2 shipped the subcommand cutover atomically in PRs #1169 and #1170 (stack
+`#1171`). Phase 3 extends the CLI backward-compatibly with systematic output formats
+(`text`, `json`, `yaml`) and clean, colorized terminal tables.
 
 ### Phase 1: Core Subcommand CLI, Unified Output/Config, and Lazy Architecture
 
-- [ ] Build `src/metabrowser/cli/core/` (`context.py`, `output.py`, `help.py`,
+- [x] Build `src/metabrowser/cli/core/` (`context.py`, `output.py`, `help.py`,
   `options.py`, `target.py`) with `tbd`-style grouped unboxed help, `--color` /
   `NO_COLOR` / `FORCE_COLOR` policy, terminal sanitization, and `PipeTrackingStream`
   broken-pipe handling.
-- [ ] Extend `src/metabrowser/user_settings.py` so `open_in` and `present_browser` join
+- [x] Extend `src/metabrowser/user_settings.py` so `open_in` and `present_browser` join
   `inventory_max_files` in the declarative settings registry (keeping `open_in.py`’s
   fast read path for `metab open --dry-run`).
-- [ ] Implement `src/metabrowser/cli/app.py` and `src/metabrowser/cli/commands/*.py`
+- [x] Implement `src/metabrowser/cli/app.py` and `src/metabrowser/cli/commands/*.py`
   with lazy handler imports for all 17 top-level commands/groups (`open`, `serve`,
   `remote`, `fetch`, `show`, `api`, `walk`, `diff`, `config`, `cache`, `recent`,
   `plugins`, `logs`, `doctor`, `check`, `docs`, `help`).
-- [ ] Fix `cli/diff_cli.py` error prefix/exit code (`CLIError` → exit `1`) and
+- [x] Fix `cli/diff_cli.py` error prefix/exit code (`CLIError` → exit `1`) and
   `cli/remote.py` (`metab serve ...`, `--port`, `<host>:<path>` support, reject
   `--zone`/`--project` without `--gcp`), and update `cli/present.py` detached serve
   invocation (`metab serve ...`).
-- [ ] Update `cli/entrypoint.py` to route through `cli/app.py` and delete the legacy
+- [x] Update `cli/entrypoint.py` to route through `cli/app.py` and delete the legacy
   `_metab()` monolith and its `_MODE_OPTIONS` / `_MODE_LABELS` / `_OPTION_LABELS`
   tables.
-- [ ] Add focused CLI unit tests covering every subcommand, global option (`--json`,
+- [x] Add focused CLI unit tests covering every subcommand, global option (`--json`,
   `--color`, `NO_COLOR`), lazy-import budget (proving `version`, `open --dry-run`,
   `logs list`, `recent list`, `config show` do not import `uvicorn`/`server`), broken
   pipes, and error exit codes.
 
 ### Phase 2: Lockstep Contract, Parity, Goldens, Skill, and Documentation Migration
 
-- [ ] Update `apps/macos/metab-contract.toml`, the 10 Swift callers in
+- [x] Update `apps/macos/metab-contract.toml`, the 10 Swift callers in
   `apps/macos/Sources/ShellCore/` (including `Setup/MetabVersion.swift`),
   `apps/macos/Tests/ShellCoreTests/`, `apps/macos/Resources/Info.plist`
   (`MetabrowserMinimumMetab`), `devtools/check_app_contract.py` (`probe_commands`,
   `accepts`, and `_probe_problems`), and `tests/golden/app-contract.txt` in lockstep.
-- [ ] Update `devtools/check_parity.py`, `devtools/check_distribution.py`, and
+- [x] Update `devtools/check_parity.py`, `devtools/check_distribution.py`, and
   `src/metabrowser/static/app.js` (the inventory-cap hint).
-- [ ] Update `tests/test_cli*.py` and regenerate/verify all CLI golden transcripts under
+- [x] Update `tests/test_cli*.py` and regenerate/verify all CLI golden transcripts under
   `tests/golden/`.
-- [ ] Update `skills/metabrowser/SKILL.md`, `docs/reference-cli.md`,
+- [x] Update `skills/metabrowser/SKILL.md`, `docs/reference-cli.md`,
   `docs/project/architecture/arch-cli.md`, `docs/agent-*.md`, `docs/guide-*.md`,
   `README.md`, and add changelog fragments in `changelog.d/` and
   `apps/macos/changelog.d/`.
-- [ ] Close superseded CLI-cruft beads (`mb-1t99`, `mb-j6zd`, `mb-iktn`, `mb-4brq`,
-  `mb-1cpe`, and `mb-6n8j`, superseded by Settled Decision #1) and run the full
-  `make verify` + macOS Swift test gates.
+- [x] Close superseded CLI-cruft beads (`mb-1t99`, `mb-j6zd`, `mb-iktn`, `mb-4brq`,
+  `mb-6n8j`) and run the full `make verify` + macOS Swift test gates.
+
+### Phase 3: Systematic Output Formats (`text` | `json` | `yaml`) & Colorized Terminal Tables
+
+Tracked under epic `mb-anv9` (`mb-60er`, `mb-9e92`, `mb-nz2a`, `mb-392e`). Fully
+backward-compatible with Phase 1–2 (`--json` payloads, exit codes, non-TTY ASCII output,
+and `apps/macos/metab-contract.toml` remain unchanged).
+
+- [x] **Core format model and table renderer (`mb-60er`):** Add global
+  `--format <text|json|yaml>` (default `text`), `--json` shorthand, and `--yaml`
+  shorthand in `cli/core/context.py` and `cli/core/options.py`; reject conflicting flag
+  combinations (`--json --yaml`, `--json --format yaml`, etc.)
+  with exit `2`; suppress ANSI color for both `json` and `yaml`; add lazy-imported YAML
+  serialization and a shared ANSI-aware, zero-trailing-whitespace table renderer
+  (`render_table` / `OutputManager.table`) in `cli/core/output.py`.
+- [x] **Uniform command wiring (`mb-9e92`):** Wire `text` / `json` / `yaml` through all
+  13 structured commands (`plugins list|show`, `config show|get|set|reset`,
+  `cache list|clean`, `recent list`, `logs list|path|open`, `show`, `api`, `walk`,
+  `diff`, `doctor`, `open`, `fetch`, `docs`); drop duplicate local `--format` options on
+  `api` and `walk`; enforce exit `2` rejection of `--format`, `--json`, and `--yaml` on
+  all 8 text-only commands (`serve`, `remote`, `check`, `help`,
+  `recent add|forget|clear`, `logs serve`).
+- [x] **Compact `plugins list` and colorized terminal polish (`mb-nz2a`):** Redesign
+  `metab plugins list` to display a right-aligned `HOOKS` count instead of a 493-column
+  comma-separated hook list (fitting ≤ 88 columns with zero trailing spaces), add
+  `-v`/`--verbose` for full hook route names, and apply semantic `Palette` styling (TTY
+  / `--color always` only) across `plugins list|show`, `config show`, `logs list`,
+  `recent list`, and `doctor`.
+- [x] **Docs, changelog, tests, and goldens (`mb-392e`):** Update
+  `docs/reference-cli.md`, `docs/project/architecture/arch-cli.md`,
+  `skills/metabrowser/SKILL.md`, changelog fragment, parametrized CLI tests (including
+  lazy-import verification for PyYAML), and affected tryscript goldens; pass
+  `make verify`, PR review, merge, and local reinstall.
 
 * * *
 

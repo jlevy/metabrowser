@@ -9,6 +9,7 @@ import typer
 
 from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import attach_global_options, prepare_command_context
+from metabrowser.cli.core.output import OutputManager
 
 
 def _doctor_action(
@@ -25,7 +26,7 @@ def _doctor_action(
     context = prepare_command_context(ctx)
     from metabrowser.cli.plugins import doctor_plugins
 
-    doctor_plugins(plugins_dir, as_json=context.as_json)
+    doctor_plugins(plugins_dir, output=OutputManager(context))
 
 
 def build_doctor_command() -> Any:

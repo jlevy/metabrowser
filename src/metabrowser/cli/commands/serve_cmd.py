@@ -106,7 +106,7 @@ def _serve_action(
     ),
 ) -> None:
     """Serve a target on a local HTTP server until stopped."""
-    context = prepare_command_context(ctx, allow_json=False, use_cache_lease=True)
+    context = prepare_command_context(ctx, allow_format=False, use_cache_lease=True)
     resolved_target, log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="serve"
     )
@@ -163,4 +163,4 @@ def build_serve_command() -> Any:
     app = typer.Typer(rich_markup_mode=None, add_completion=False)
     app.command(name="serve", cls=MetabCommand)(_serve_action)
     cmd = typer.main.get_command(app)
-    return attach_global_options(cmd, allow_json=False)
+    return attach_global_options(cmd, allow_format=False)

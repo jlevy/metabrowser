@@ -288,9 +288,6 @@ def run_diff(
     patch_path: str | None,
     check: bool,
 ) -> None:
-    if fmt == "yaml":
-        # Silence would claim success while printing the wrong format.
-        _fail("--format yaml is not supported in diff mode; use text or json")
     document = _build_document(root, spec)
     if check:
         _check_apply(root, document)
@@ -301,5 +298,10 @@ def run_diff(
     if fmt == "json":
         json.dump(dump_document(document), sys.stdout, indent=2, sort_keys=True)
         sys.stdout.write("\n")
+        return
+    if fmt == "yaml":
+        from metabrowser.cli.core.output import format_yaml
+
+        typer.echo(format_yaml(dump_document(document), sort_keys=True))
         return
     _print_text(document)

@@ -21,8 +21,8 @@ from metabrowser.cli.common import PipeTrackingStream, silence_broken_pipe
 from metabrowser.cli.core.context import (
     CommandContext,
     color_option_from_argv,
-    json_flag_in_argv,
     should_colorize,
+    structured_format_in_argv,
 )
 from metabrowser.cli.core.help import LazyCommandSpec, MetabGroup
 from metabrowser.cli.core.options import attach_global_options
@@ -220,10 +220,10 @@ def run_cli(argv: list[str], *, prog_name: str | None = None) -> None:
         return stdout.broken_pipe or stderr.broken_pipe
 
     initial_color = color_option_from_argv(argv)
-    initial_json = json_flag_in_argv(argv)
+    initial_structured = structured_format_in_argv(argv)
     initial_ctx = CommandContext(color=initial_color)
     stdout_tty = bool(getattr(original_stdout, "isatty", lambda: False)())
-    click_color = should_colorize(initial_color, is_tty=stdout_tty, as_json=initial_json)
+    click_color = should_colorize(initial_color, is_tty=stdout_tty, as_json=initial_structured)
 
     try:
         try:
@@ -237,7 +237,7 @@ def run_cli(argv: list[str], *, prog_name: str | None = None) -> None:
         except CLIError as exc:
             emit_error(
                 str(exc),
-                as_json=initial_ctx.as_json,
+                output_format=initial_ctx.output_format,
                 color=initial_ctx.color,
             )
             raise SystemExit(1) from None

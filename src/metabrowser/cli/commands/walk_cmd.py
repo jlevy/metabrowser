@@ -16,14 +16,6 @@ from metabrowser.cli.core.options import (
 from metabrowser.cli.core.target import require_local_target, resolve_target_or_event_log
 
 
-def _validate_format_option(value: str | None) -> str | None:
-    if value is None:
-        return None
-    from metabrowser.cli.walk_cli import validate_format
-
-    return validate_format(value)
-
-
 def _validate_detail_option(value: str) -> str:
     from metabrowser.cli.walk_cli import validate_detail
 
@@ -59,14 +51,6 @@ def _walk_action(
         "--path",
         metavar="<subtree>",
         help="Subtree for a JSON/YAML all-at-once tree envelope.",
-        show_default=False,
-    ),
-    fmt: str | None = typer.Option(
-        None,
-        "--format",
-        metavar="<fmt>",
-        callback=_validate_format_option,
-        help="Output format: text, json, or yaml (default: text; `--json` selects json).",
         show_default=False,
     ),
     stream: bool = typer.Option(
@@ -136,17 +120,12 @@ def _walk_action(
     )
     from metabrowser.cli.walk_cli import run_walk
 
-    if context.as_json:
-        if fmt is not None and fmt != "json":
-            ctx.fail(f"--json conflicts with --format {fmt}")
-        effective_fmt = "json"
-    else:
-        effective_fmt = fmt if fmt is not None else "text"
+    effective_fmt = context.output_format
 
     if effective_fmt != "text" and is_option_explicit(ctx, "detail"):
         ctx.fail("--detail is only valid with text output")
     if effective_fmt == "text" and is_option_explicit(ctx, "stream") and stream:
-        ctx.fail("--stream requires --json or --format json|yaml")
+        ctx.fail("--stream requires --json, --yaml, or --format json|yaml")
 
     root_path = require_local_target(ctx, resolved_target, command_label="walk")
     if max_files is None:

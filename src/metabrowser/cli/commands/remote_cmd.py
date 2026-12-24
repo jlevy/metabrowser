@@ -166,7 +166,7 @@ def _remote_action(
     ),
 ) -> None:
     """Serve a remote directory through an SSH or GCP tunnel."""
-    prepare_command_context(ctx, allow_json=False)
+    prepare_command_context(ctx, allow_format=False)
     if not gcp:
         if is_option_explicit(ctx, "zone"):
             ctx.fail("--zone requires --gcp")
@@ -194,4 +194,4 @@ def build_remote_command() -> Any:
     app = typer.Typer(rich_markup_mode=None, add_completion=False)
     app.command(name="remote", cls=MetabCommand)(_remote_action)
     cmd = typer.main.get_command(app)
-    return attach_global_options(cmd, allow_json=False)
+    return attach_global_options(cmd, allow_format=False)

@@ -12,7 +12,6 @@ sees for every selection.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 from collections.abc import Mapping
@@ -515,21 +514,18 @@ def _emit_show(
     model: str,
     fmt: str,
 ) -> None:
-    if fmt == "json":
-        typer.echo(
-            json.dumps(
-                {
-                    "show": display_path,
-                    "route": shown_route,
-                    "object": {"type": obj.type, "id": obj.id} if obj is not None else None,
-                    "kind": kind,
-                    "views": views,
-                    "model": model,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-        )
+    if fmt in ("json", "yaml"):
+        from metabrowser.cli.core.output import format_structured
+
+        payload = {
+            "show": display_path,
+            "route": shown_route,
+            "object": {"type": obj.type, "id": obj.id} if obj is not None else None,
+            "kind": kind,
+            "views": views,
+            "model": model,
+        }
+        typer.echo(format_structured(payload, "yaml" if fmt == "yaml" else "json"))
         return
     object_line = "none" if obj is None else (f"{obj.type} {obj.id}" if obj.id else obj.type)
     typer.echo(f"show: {display_path}")
