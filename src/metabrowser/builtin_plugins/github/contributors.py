@@ -52,7 +52,11 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, 
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
-from metabrowser.builtin_plugins.github.gh import gh_graphql
+from metabrowser.builtin_plugins.github.gh import (
+    gh_graphql,
+    invalidate_account_cache,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
     UnreadableItemError,
@@ -635,6 +639,7 @@ def _verify_viewer_and_repository(
     if viewer is None:
         raise UnreadableItemError
     if viewer != expected_login:
+        invalidate_account_cache()
         raise PullDataError(
             "account_changed",
             "GitHub account changed while reading contributor profiles",
@@ -1613,7 +1618,8 @@ async def refresh_contributors(
         repository = await claim_source(repository)
         async with slot if slot is not None else contextlib.nullcontext():
             await _check_hold(repository)
-            login = await active_account()
+            with reuse_verified_account(now=pull_list.utc_now()):
+                login = await active_account()
             reader = f"gh:{login}"
             due_oids, due_logins = await asyncio.to_thread(
                 filter_due_targets,
@@ -1976,7 +1982,7 @@ def start_refresh(
         live = _prune_live_login_keys(coordinator, repository.source)
         if len(live) >= MAX_CONTRIBUTOR_LOGIN_JOBS:
             return "too_many"
-    slot = coordinator.selected_slot() if ask.bypasses_floor else coordinator.slot()
+    slot = coordinator.selected_pulse_slot() if ask.bypasses_floor else coordinator.pulse_slot()
     started = coordinator.start(
         key,
         partial(

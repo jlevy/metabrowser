@@ -1538,3 +1538,121 @@ def test_repo_metadata_publish_skips_redundant_updates_for_releases_only_spilled
         repository.home, repository.slug, "release-RE_kwDOrel0001", reader=f"gh:{READER}"
     )
     assert still_there is not None and "Spilled release detail line." in still_there.description
+
+
+@needs_git
+def test_releases_single_account_check_speculative_budget_and_route_memo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    checkout = tmp_path / "checkout"
+    _init_git_repo_with_plain_tags(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    log_path = _install_gh(tmp_path, monkeypatch, releases_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # 1. Speculative POST respects SPECULATIVE_CORE_PER_HOUR while interactive POST starts.
+        gh_budget.note_account(READER)
+        with gh_budget.speculative():
+            gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=fixed_clock[0])
+
+        spec = client.post("/api/plugin/github/releases-refresh", json={"speculative": True})
+        assert spec.status_code == 200
+        assert spec.json()["refresh"] == "not_due"
+
+        started = client.post("/api/plugin/github/releases-refresh", json={})
+        assert started.status_code == 202
+        assert started.json()["refresh"] == "started"
+        settled = _wait_idle(client, RELEASES_ROUTE)
+        assert settled["state"] == "current"
+
+        # Pre-fetch + post-fetch share one `gh api user` call within ACCOUNT_VERIFY_TTL_S.
+        user_calls = [call for call in logged_gh_calls(log_path) if call.startswith("gh api user")]
+        assert len(user_calls) == 1
+
+        # 2. GET /api/plugin/github/releases memoizes 200 and 304 without re-reading SQLite/blobs.
+        snap_calls = 0
+        real_read = releases.read_releases_snapshot
+
+        def counted_read(*args: Any, **kwargs: Any) -> Any:
+            nonlocal snap_calls
+            snap_calls += 1
+            return real_read(*args, **kwargs)
+
+        monkeypatch.setattr(releases, "read_releases_snapshot", counted_read)
+        releases.forget()
+
+        r1 = client.get(f"{RELEASES_ROUTE}?limit=10")
+        assert r1.status_code == 200
+        etag1 = r1.headers["etag"]
+        assert snap_calls == 1
+
+        r304 = client.get(f"{RELEASES_ROUTE}?limit=10", headers={"If-None-Match": etag1})
+        assert r304.status_code == 304
+        assert snap_calls == 1
+
+        r2 = client.get(f"{RELEASES_ROUTE}?limit=10")
+        assert r2.status_code == 200
+        assert r2.headers["etag"] == etag1
+        assert snap_calls == 1
+
+        # 3. Advancing past REPO_RELEASES_FRESH_FOR_S invalidates the memo cleanly.
+        fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_RELEASES_FRESH_FOR_S + 10)
+        r_stale = client.get(f"{RELEASES_ROUTE}?limit=10", headers={"If-None-Match": etag1})
+        assert r_stale.status_code == 200
+        assert r_stale.json()["state"] == "stale"
+        assert r_stale.headers["etag"] != etag1
+        assert snap_calls == 2
+
+
+@needs_git
+def test_releases_absent_catalog_unwritten_rate_hold_expiry_and_freshness_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    """A3 + A7: Unwritten rate-limit holds on an absent catalog invalidate immediately on expiry."""
+    checkout = tmp_path / "checkout"
+    _init_git_repo_with_plain_tags(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _install_gh(tmp_path, monkeypatch, releases_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # Warm repository resolution while catalog.sqlite3 does NOT exist yet.
+        assert client.get(RELEASES_ROUTE).status_code == 200
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+        from metabrowser.cache.paths import source_pulls_catalog
+
+        repo = served_repository(app)
+        assert repo is not None
+        assert not (repo.home / source_pulls_catalog(repo.slug)).exists()
+
+        reset_at = utc_stamp(FETCHED_AT + timedelta(seconds=120))
+        releases._UNWRITTEN.remember(
+            repo,
+            PullRefreshStamp(
+                outcome="rate_limited",
+                at=utc_stamp(FETCHED_AT),
+                reader=f"gh:{READER}",
+                reset_at=reset_at,
+                message="rate limited",
+            ),
+        )
+
+        r_held = client.get(RELEASES_ROUTE)
+        assert r_held.status_code == 200
+        assert r_held.json()["rate_limit_reset_at"] == reset_at
+        etag_held = r_held.headers["etag"]
+
+        # While still held, conditional GET returns 304.
+        assert client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held}).status_code == 304
+
+        # Once clock passes reset_at, conditional GET MUST return 200 with cleared reset_at!
+        fixed_clock[0] = FETCHED_AT + timedelta(seconds=180)
+        r_expired = client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held})
+        assert r_expired.status_code == 200
+        assert r_expired.json()["rate_limit_reset_at"] is None
+        assert r_expired.headers["etag"] != etag_held

@@ -103,6 +103,12 @@ FRESHNESS_WINDOW_S: Final = 60.0
 # the store run one at a time (:class:`StoreTurn`), so two lets a list's refresh proceed
 # beside one without letting a burst of requests open unbounded connections to one host.
 MAX_CONCURRENT_REFRESHES: Final = 2
+# Separate bounded slot pool for lightweight repository Pulse/Overview/Activity/Releases/
+# Contributors refreshes. Measured 2026-12-24 on jlevy/metabrowser (mb-gmta): sharing the
+# two primary slots with a cold 32 s ``pulls-refresh`` queued ``contributors-refresh``
+# for 17.6 s and delayed ``activity-refresh``. Two dedicated slots prevent catalog/mirror
+# work from starving visible Pulse tabs while keeping host concurrency tightly bounded.
+MAX_CONCURRENT_PULSE_REFRESHES: Final = 2
 # Pull requests whose refresh may be queued or running at once. Past it a request is
 # refused and starts nothing, since the numbers are request text; the attended one may run
 # one over. Each job takes its turn at the store alone, so they run one after another.
@@ -1048,8 +1054,14 @@ class RefreshCoordinator:
     and from no ask of an earlier job or of a start that was refused.
     """
 
-    def __init__(self, *, limit: int = MAX_CONCURRENT_REFRESHES) -> None:
+    def __init__(
+        self,
+        *,
+        limit: int = MAX_CONCURRENT_REFRESHES,
+        pulse_limit: int = MAX_CONCURRENT_PULSE_REFRESHES,
+    ) -> None:
         self._semaphore = NetworkSlots(limit)
+        self._pulse_semaphore = NetworkSlots(pulse_limit)
         self._jobs: dict[str, asyncio.Task[None]] = {}
         self._closed = False
         # The keys of jobs a request joined after they were told to stop, each to be
@@ -1215,6 +1227,26 @@ class RefreshCoordinator:
             yield
         finally:
             self._semaphore.release()
+
+    def pulse_slot(self) -> NetworkSlots:
+        """One of the dedicated slots for repository Pulse/Activity/Releases/Contributors jobs.
+
+        Isolated from :meth:`slot` so a long catalog or mirror refresh cannot starve
+        lightweight repository overview and tab refreshes, while still recording
+        ``queued_ms`` on the span via :class:`NetworkSlots`.
+        """
+
+        return self._pulse_semaphore
+
+    @asynccontextmanager
+    async def selected_pulse_slot(self) -> AsyncGenerator[None]:
+        """Give a reader-initiated Pulse/Activity/Releases retry the next dedicated slot."""
+
+        await self._pulse_semaphore.acquire(selected=True)
+        try:
+            yield
+        finally:
+            self._pulse_semaphore.release()
 
     async def drain(self, *, timeout_s: float) -> None:
         """Wait until no job is left, at most *timeout_s* in all, for a one-shot command.
@@ -2555,6 +2587,7 @@ async def drain_refreshes(app: Any, *, timeout_s: float) -> None:
 
 __all__ = [
     "FRESHNESS_WINDOW_S",
+    "MAX_CONCURRENT_PULSE_REFRESHES",
     "MAX_CONCURRENT_REFRESHES",
     "MAX_FIRST_IN_A_ROW",
     "MAX_PULL_JOBS",

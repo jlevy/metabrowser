@@ -1537,9 +1537,8 @@ async def activity_handler(request: Request) -> Response:
 
     from metabrowser.builtin_plugins.github.activity import (
         ActivityRequestError,
-        activity_envelope,
         activity_view,
-        envelope_etag,
+        cached_activity_response,
         parse_activity_query,
     )
 
@@ -1549,18 +1548,17 @@ async def activity_handler(request: Request) -> Response:
         return _invalid_request(str(exc))
     await _resolve(request)
     view = activity_view(request.app)
-    envelope = await asyncio.to_thread(
-        activity_envelope,
+    answer = await asyncio.to_thread(
+        cached_activity_response,
         view,
         window=query.window,
         now_s=query.now_s,
         branches=query.branches,
     )
-    etag = envelope_etag(envelope)
-    headers = {**_NO_STORE, "etag": etag}
-    if matches_if_none_match(request, etag):
+    headers = {**_NO_STORE, "etag": answer.etag}
+    if matches_if_none_match(request, answer.etag):
         return Response(status_code=304, headers=headers)
-    return JSONResponse(dict(envelope), headers=headers)
+    return Response(answer.body_bytes(), media_type="application/json", headers=headers)
 
 
 async def activity_refresh_handler(request: Request) -> Response:
@@ -1693,9 +1691,8 @@ async def releases_handler(request: Request) -> Response:
     from metabrowser.builtin_plugins.github.releases import (
         ReleasesRequestError,
         StaleReleasesCursorError,
-        envelope_etag,
+        cached_releases_response,
         parse_releases_query,
-        releases_envelope,
         releases_view,
     )
 
@@ -1706,7 +1703,7 @@ async def releases_handler(request: Request) -> Response:
     await _resolve(request)
     view = releases_view(request.app)
     try:
-        envelope = await asyncio.to_thread(releases_envelope, view, query=query)
+        answer = await asyncio.to_thread(cached_releases_response, view, query=query)
     except StaleReleasesCursorError as exc:
         return JSONResponse(
             {"error": str(exc), "code": "releases_stale"},
@@ -1715,11 +1712,10 @@ async def releases_handler(request: Request) -> Response:
         )
     except ReleasesRequestError as exc:
         return _invalid_request(str(exc))
-    etag = envelope_etag(envelope)
-    headers = {**_NO_STORE, "etag": etag}
-    if matches_if_none_match(request, etag):
+    headers = {**_NO_STORE, "etag": answer.etag}
+    if matches_if_none_match(request, answer.etag):
         return Response(status_code=304, headers=headers)
-    return JSONResponse(dict(envelope), headers=headers)
+    return Response(answer.body_bytes(), media_type="application/json", headers=headers)
 
 
 async def releases_refresh_handler(request: Request) -> Response:

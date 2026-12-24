@@ -48,6 +48,7 @@ import hashlib
 import json
 import logging
 import os
+from collections.abc import Sequence
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -76,7 +77,7 @@ from metabrowser.content_errors import ContentReadError, content_error_wire
 from metabrowser.git.process import GitError, GitLocation
 from metabrowser.git.ref_state import owned_ref_state, ref_state
 from metabrowser.git.repo import repo_info, repo_info_for_refs
-from metabrowser.git.route_memo import observed_answer
+from metabrowser.git.route_memo import GIT_ANSWERS, observed_answer
 from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.mirror_refresh import (
@@ -908,6 +909,18 @@ def _served_mirror(request: Request, capability: str) -> MirrorSession:
     return mirror
 
 
+def _switchable_for_app(app: Any, capability: str) -> MirrorSession | CheckoutRevisions:
+    """What lists refs and switches the pin for *app*: the served mirror, or the served checkout."""
+
+    mirror = mirror_session(app)
+    if mirror is not None and as_git_revision_subject(get_source_session().subject) is not None:
+        return mirror
+    checkout = checkout_revisions()
+    if checkout is None:
+        raise UnsupportedSourceCapabilityError(capability)
+    return checkout
+
+
 def _switchable(request: Request, capability: str) -> MirrorSession | CheckoutRevisions:
     """What lists refs and switches the pin here: the served mirror, or the served checkout.
 
@@ -916,13 +929,89 @@ def _switchable(request: Request, capability: str) -> MirrorSession | CheckoutRe
     :class:`UnsupportedSourceCapabilityError`.
     """
 
-    mirror = mirror_session(request.app)
-    if mirror is not None and as_git_revision_subject(get_source_session().subject) is not None:
-        return mirror
-    checkout = checkout_revisions()
-    if checkout is None:
-        raise UnsupportedSourceCapabilityError(capability)
-    return checkout
+    return _switchable_for_app(request.app, capability)
+
+
+async def warm_source_refs(app: Any, kinds: Sequence[RefKind] = ("branch", "tag")) -> int:
+    """Pre-warm ``GET /api/source/refs`` memos for *kinds* in :data:`GIT_ANSWERS`.
+
+    Strictly read-only; called only from startup pre-warming on confirmed repository roots
+    so plain folders and subfolders never import provider modules or touch the cache.
+    Returns the number of ref lists stored in :data:`GIT_ANSWERS`.
+    """
+    try:
+        source = _switchable_for_app(app, "refs")
+    except UnsupportedSourceCapabilityError:
+        return 0
+    of_checkout = isinstance(source, CheckoutRevisions)
+    subject = as_git_revision_subject(get_source_session().subject)
+    store = checkout_store(app) if of_checkout else None
+    if store is not None:
+        try:
+            await store.ensure_open()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("source refs warm skipped store open: %s", type(exc).__name__)
+
+    from metabrowser.cache.providers import ref_pulls_for
+
+    warmed = 0
+    for kind in kinds:
+        if kind not in (_CHECKOUT_REF_KINDS if of_checkout else _MIRROR_REF_KINDS):
+            continue
+        pulls: RefPulls | None = None
+        if kind != "tag":
+            try:
+                pulls = await ref_pulls_for(app)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("source refs warm skipped ref pulls: %s", type(exc).__name__)
+
+        async def _observe(k: RefKind = kind, p: RefPulls | None = pulls) -> _RefObservation:
+            if isinstance(source, CheckoutRevisions):
+                return await _observe_checkout_refs(
+                    source, store, kind=k, query="", subject=subject, pulls=p
+                )
+            return await _observe_mirror_refs(
+                source, cast("GitRevisionSubject", subject), kind=k, query="", pulls=p
+            )
+
+        try:
+            before = await _observe()
+            key = before.memo_key()
+            if key is None:
+                continue
+            if GIT_ANSWERS.get(key) is not None:
+                warmed += 1
+                continue
+            if isinstance(source, CheckoutRevisions):
+                head, listed = await source.list_refs(kind, origin_default_ref=before.marked_ref)
+                tree = before.working_tree
+                if tree is not None and head != tree["head"]:
+                    continue
+            else:
+                listed = await source.mirror.list_refs(kind, default_ref=before.marked_ref)
+            body = await asyncio.to_thread(
+                _encoded_refs,
+                listed,
+                subject,
+                kind=kind,
+                query="",
+                working_tree=before.working_tree,
+                pulls=pulls,
+                origin=before.origin,
+            )
+            after = await _observe()
+            if before == after:
+                GIT_ANSWERS.put(key, body)
+                warmed += 1
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("source refs warm failed for kind=%s: %s", kind, type(exc).__name__)
+    return warmed
 
 
 class _BadRequestError(Exception):
@@ -1744,4 +1833,5 @@ __all__ = [
     "source_refs",
     "source_status",
     "view_on_pin",
+    "warm_source_refs",
 ]

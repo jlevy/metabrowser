@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from typing import Any
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -76,7 +77,7 @@ from metabrowser.git.pulse import (
 )
 from metabrowser.git.ref_state import owned_ref_state, ref_state
 from metabrowser.git.repo import RepoContext, repo_info, repo_info_for_refs
-from metabrowser.git.route_memo import answer_tag, keep_answer, kept_answer
+from metabrowser.git.route_memo import GIT_ANSWERS, answer_tag, keep_answer, kept_answer
 from metabrowser.git.wire import GitRepoInfo, is_full_revision
 from metabrowser.http_caching import etag_headers, matches_if_none_match
 from metabrowser.repository_context import is_checkout_root
@@ -1039,6 +1040,190 @@ async def prepare_initial_history() -> None:
             span.note_failure(type(exc).__name__)
         else:
             span.set(prepared=prepared)
+
+
+async def prepare_initial_pulse(app: Any = None) -> None:
+    """Pre-warm repository Pulse index, 30d churn, refs, and #1 contributor on server startup.
+
+    Strictly gated on checkout roots (or pinned mirrors), mirroring
+    :func:`prepare_initial_history`: plain folders, subdirectories of checkouts, and
+    one-shot CLI invocations never run this task or touch any repository cache.
+    """
+
+    try:
+        location = session_git_location()
+    except UnsupportedSourceCapabilityError:
+        return
+    if location.cwd is not None and not await asyncio.to_thread(is_checkout_root, location.cwd):
+        return
+
+    with event_log.span("job", "git.pulse_prepare", announce=True) as span:
+        resolved = await _resolve_pulse_context(location)
+        if isinstance(resolved, JSONResponse):
+            span.set(prepared=False, reason="not_repo")
+            return
+        context, state, served_ref = resolved
+        if state is None or context.head.get("unborn"):
+            span.set(prepared=False, reason="no_history")
+            return
+        try:
+            if await _use_unborn_shortcut(location, context, PulseScope.default, state):
+                span.set(prepared=False, reason="unborn")
+                return
+        except GitError as exc:
+            span.note_failure(type(exc).__name__)
+            return
+
+        service = current_pulse_service()
+
+        # Step 1: Warm default-scope all-time Pulse index + Overview route memo.
+        try:
+            now_all = int(time.time())
+            all_payload = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=now_all,
+                state=state,
+                served_ref=served_ref,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("startup pulse index warm failed: %s", type(exc).__name__)
+            span.note_failure(type(exc).__name__)
+            return
+
+        if all_payload.progress.state is not PulseProgressState.ready:
+            span.set(prepared=False, reason="index_not_ready")
+            return
+
+        if await ref_state(location) == state:
+            all_key = (
+                "pulse",
+                location.identity,
+                PulseScope.default.value,
+                PulseWindow.all.value,
+                "0",
+                served_ref or "",
+                "all",
+                state,
+            )
+            GIT_ANSWERS.put(all_key, bytes(JSONResponse(all_payload.model_dump(mode="json")).body))
+
+        # Step 2: Pre-warm 30d net churn into PulseIndexService._churn_cache + route memo.
+        churn_warmed = False
+        try:
+            now_30d = min(_MAX_PULSE_NOW_EPOCH, ((int(time.time()) // 60) + 1) * 60)
+            churn_payload = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.d30,
+                include_churn=True,
+                sync=True,
+                now=now_30d,
+                state=state,
+                served_ref=served_ref,
+            )
+            transient_churn = churn_payload.churn.reason in (
+                PulseChurnReason.too_costly,
+                PulseChurnReason.git_failed,
+            )
+            if (
+                churn_payload.progress.state is PulseProgressState.ready
+                and not transient_churn
+                and await ref_state(location) == state
+            ):
+                churn_key = (
+                    "pulse",
+                    location.identity,
+                    PulseScope.default.value,
+                    PulseWindow.d30.value,
+                    "1",
+                    served_ref or "",
+                    f"min:{now_30d // 60}",
+                    state,
+                )
+                GIT_ANSWERS.put(
+                    churn_key,
+                    bytes(JSONResponse(churn_payload.model_dump(mode="json")).body),
+                )
+                churn_warmed = True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.debug("startup 30d churn warm failed: %s", type(exc).__name__)
+
+        # Step 3a: Warm /api/source/refs (branch and tag memos) when serving an app.
+        refs_warmed = 0
+        if app is not None:
+            try:
+                from metabrowser.source_routes import warm_source_refs
+
+                refs_warmed = await warm_source_refs(app, ("branch", "tag"))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("startup source refs warm failed: %s", type(exc).__name__)
+
+        # Step 3b: Warm the #1 contributor's detail memo (recent commits + top areas).
+        contributor_warmed = False
+        if all_payload.top_contributors:
+            top_id = all_payload.top_contributors[0].id
+            try:
+                detail_result = await service.get_contributor_detail(
+                    location=location,
+                    context=context,
+                    contributor_ids=(top_id,),
+                    scope=PulseScope.default,
+                    commits_limit=CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT,
+                    include_identities=False,
+                    sync=True,
+                    state=state,
+                    served_ref=served_ref,
+                )
+                if detail_result is not None:
+                    detail_payload, used_other_gen = detail_result
+                    transient_areas = detail_payload.areas_unavailable_reason in (
+                        "too_costly",
+                        "git_failed",
+                    )
+                    if (
+                        detail_payload.progress.state is PulseProgressState.ready
+                        and not transient_areas
+                        and await ref_state(location) == state
+                    ):
+                        detail_key = (
+                            "contributor",
+                            location.identity,
+                            PulseScope.default.value,
+                            top_id,
+                            str(CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT),
+                            "0",
+                            served_ref or "",
+                            used_other_gen,
+                            state,
+                        )
+                        GIT_ANSWERS.put(
+                            detail_key,
+                            bytes(JSONResponse(detail_payload.model_dump(mode="json")).body),
+                        )
+                        contributor_warmed = True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.debug("startup top contributor warm failed: %s", type(exc).__name__)
+
+        span.set(
+            prepared=True,
+            churn_warmed=churn_warmed,
+            refs_warmed=refs_warmed,
+            contributor_warmed=contributor_warmed,
+        )
 
 
 async def api_git_log(request: Request) -> Response:

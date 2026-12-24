@@ -33,15 +33,21 @@ HTTP status and what it cost there, the same number :mod:`.gh_budget` counts;
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
+import hmac
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
-from collections.abc import Mapping, Sequence
+import time
+import weakref
+from collections.abc import Generator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -885,6 +891,8 @@ async def gh_api(path: str, *, etag: str | None = None, now: datetime | None = N
     if refused is not None:
         if refused.state == "rate_limited":
             gh_budget.hold(refused.reset_at, now=moment)
+        elif refused.state == "not_logged_in":
+            invalidate_account_cache()
         raise refused
     return response
 
@@ -1008,6 +1016,8 @@ async def gh_graphql(
     if refused is not None:
         if refused.state == "rate_limited":
             gh_budget.hold(refused.reset_at, now=moment)
+        elif refused.state == "not_logged_in":
+            invalidate_account_cache()
         raise refused
     if read.json_error is not None:
         raise GhError("GitHub answered with something other than JSON") from read.json_error
@@ -1202,6 +1212,19 @@ async def gh_active_account(*, timeout_s: float = GH_TIMEOUT_S) -> GhAccount:
     raise _failure_without_response(completed)
 
 
+# How long a verified ``gh api user`` login may be reused within one process when a caller
+# opts into TTL reuse (:func:`reuse_verified_account` or ``gh_account(max_age_s=...)``).
+# Measured 2026-12-24 on jlevy/metabrowser (mb-gmta): spawning ``gh`` + TLS for conditional
+# ``gh api user`` took 1.2–2.0 s even on HTTP 304 (0 rate-limit points), accounting for
+# 5 of 11 calls (~7.5–9.0 s) across the four Pulse/Activity/Releases/Metadata refresh jobs.
+# Fifteen seconds covers one burst of sibling refresh jobs while keying on ``gh``'s binary
+# stamp, configuration env, ``hosts.yml`` stat (which ``gh auth switch`` rewrites), and
+# token env presence so an account switch still invalidates immediately.
+ACCOUNT_VERIFY_TTL_S: Final[float] = 15.0
+_ACCOUNT_CONFIG_ENV: Final[tuple[str, ...]] = ("HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR")
+_MAX_VERIFIED_ACCOUNTS: Final[int] = 8
+
+
 @dataclass(frozen=True, slots=True)
 class _KnownLogin:
     """The login GitHub last named for a host's token, and that answer's ETag."""
@@ -1210,41 +1233,117 @@ class _KnownLogin:
     login: str
 
 
+@dataclass(frozen=True, slots=True)
+class _VerifiedAccount:
+    """One verified login from ``gh api user`` with its monotonic and wall timestamps."""
+
+    login: str
+    verified_monotonic: float
+    verified_wall: datetime | None
+
+
+@dataclass(slots=True)
+class _AccountFlight:
+    """One in-flight ``gh_account`` verification shared by concurrent callers on a loop."""
+
+    task: asyncio.Task[str]
+    waiters: int = 0
+
+
+type _AccountCacheKey = tuple[object, ...]
+type _AccountFlightKey = tuple[int, _AccountCacheKey]
+
 # By host, though github.com is the only one read: this process's last ``200`` from
 # ``gh api user``. A switch to another account sends its token with the old ETag. That
 # ETag names another account's body, so GitHub should answer ``200`` with the new login;
 # this follows from what an ETag is and was not measured, the machine that measured the
 # ``304`` having one account.
 _KNOWN_LOGINS: dict[str, _KnownLogin] = {}
+_VERIFIED_ACCOUNTS: dict[_AccountCacheKey, _VerifiedAccount] = {}
+_account_generation: int = 0
+_ACCOUNT_IN_FLIGHT: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[_AccountFlightKey, _AccountFlight]
+] = weakref.WeakKeyDictionary()
+_ACCOUNT_REUSE_CTX: ContextVar[tuple[float, datetime | None]] = ContextVar(
+    "metabrowser_gh_account_reuse", default=(0.0, None)
+)
+# Process-ephemeral random 256-bit key used to HMAC environment tokens into cache keys so
+# swapping GH_TOKEN/GITHUB_TOKEN from Token A to Token B invalidates immediately while raw
+# token bytes are never stored, exposed in reprs, or persisted.
+_PROCESS_TOKEN_KEY: Final[bytes] = secrets.token_bytes(32)
+
+
+def _file_stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _gh_hosts_path() -> Path | None:
+    config_dir = os.environ.get("GH_CONFIG_DIR")
+    if config_dir:
+        return Path(config_dir) / "hosts.yml"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return Path(xdg) / "gh" / "hosts.yml"
+    home = os.environ.get("HOME")
+    if home:
+        return Path(home) / ".config" / "gh" / "hosts.yml"
+    return None
+
+
+def _account_cache_key() -> _AccountCacheKey:
+    """Identity of the active ``gh`` executable, config, and keyed token digests (never raw tokens)."""
+
+    exe = gh_executable()
+    exe_stamp = _file_stamp(Path(exe)) if exe is not None else None
+    configuration = tuple(os.environ.get(name) for name in _ACCOUNT_CONFIG_ENV)
+    hosts_path = _gh_hosts_path()
+    hosts_stamp = _file_stamp(hosts_path) if hosts_path is not None else None
+    tokens = tuple(
+        hmac.digest(_PROCESS_TOKEN_KEY, value.encode("utf-8"), "sha256")
+        if (value := os.environ.get(name))
+        else None
+        for name in ENVIRONMENT_TOKENS
+    )
+    return (exe, exe_stamp, *configuration, hosts_stamp, *tokens)
+
+
+def invalidate_account_cache() -> None:
+    """Drop short-TTL verified logins so the next check asks GitHub (and ignores older flights)."""
+
+    global _account_generation
+    _VERIFIED_ACCOUNTS.clear()
+    _account_generation += 1
 
 
 def forget_account() -> None:
-    """Forget the login GitHub last named, as a new process knows none; for tests."""
+    """Forget the login GitHub last named and any verified TTL entries; for tests."""
 
     _KNOWN_LOGINS.clear()
+    invalidate_account_cache()
 
 
-async def gh_account() -> str:
-    """The login of the github.com account gh is signed in to, from ``gh api user``.
+@contextlib.contextmanager
+def reuse_verified_account(
+    ttl_s: float = ACCOUNT_VERIFY_TTL_S, *, now: datetime | None = None
+) -> Generator[None]:
+    """Allow :func:`gh_account` calls inside this block to reuse a verified login for *ttl_s*.
 
-    The request carries the ETag of this process's last answer, and a ``304`` means the
-    same login. GitHub does not count a ``304`` against the rate limit, where
-    ``gh auth status`` spent one ``core`` call each time: on 2026-11-22 with gh 2.98.0 a
-    conditional ``gh api user`` answered ``304`` in 4 of 4 trials and moved the account's
-    ``used`` by 0 in 3 of them, the fourth by 1 with another client spending beside it,
-    and ``gh auth status`` moved it by 1 in 3 of 3
-    (docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md). Every
-    job's account check is this one; :func:`gh_active_account` is the status check's,
-    since only ``gh auth status`` reports the token's source and scopes.
-
-    Either answer names the account to :mod:`.gh_budget`. Two failures ask
-    ``gh auth status`` instead, so each ends as it did before this check was conditional.
-    When gh or GitHub says no account is signed in, it says why: a refused token in an
-    environment variable, or the sign-in command. When GitHub cannot be reached, it
-    names the account gh has saved, which needs no network, so a switch of account is
-    still seen offline; the read that follows then fails for the network itself.
+    *now*, when given, is checked alongside the monotonic clock so tests advancing a
+    caller's fake UTC clock past *ttl_s* expire the entry cleanly without real sleeps.
     """
 
+    token = _ACCOUNT_REUSE_CTX.set((max(0.0, ttl_s), now))
+    try:
+        yield
+    finally:
+        _ACCOUNT_REUSE_CTX.reset(token)
+
+
+async def _fetch_account(*, key: _AccountCacheKey, generation: int, now: datetime | None) -> str:
     known = _KNOWN_LOGINS.get(GH_HOSTNAME)
     try:
         response = await gh_api(ACCOUNT_PATH, etag=known.etag if known else None)
@@ -1253,6 +1352,8 @@ async def gh_account() -> str:
             raise GhError("GitHub would not name the account gh is signed in to") from exc
         if exc.state not in {"not_logged_in", "network_error"}:
             raise
+        if exc.state == "not_logged_in":
+            invalidate_account_cache()
         account = await gh_active_account()
         if exc.state == "network_error":
             return account.login
@@ -1273,8 +1374,115 @@ async def gh_account() -> str:
             _KNOWN_LOGINS[GH_HOSTNAME] = _KnownLogin(response.etag, login)
         else:
             _KNOWN_LOGINS.pop(GH_HOSTNAME, None)
+    if generation == _account_generation:
+        if len(_VERIFIED_ACCOUNTS) >= _MAX_VERIFIED_ACCOUNTS and key not in _VERIFIED_ACCOUNTS:
+            _VERIFIED_ACCOUNTS.clear()
+        _VERIFIED_ACCOUNTS[key] = _VerifiedAccount(
+            login=login,
+            verified_monotonic=time.monotonic(),
+            verified_wall=now if now is not None else datetime.now(UTC),
+        )
     gh_budget.note_account(login)
     return login
+
+
+async def gh_account(
+    *,
+    max_age_s: float | None = None,
+    force: bool = False,
+    now: datetime | None = None,
+) -> str:
+    """The login of the github.com account gh is signed in to, from ``gh api user``.
+
+    The request carries the ETag of this process's last answer, and a ``304`` means the
+    same login. GitHub does not count a ``304`` against the rate limit, where
+    ``gh auth status`` spent one ``core`` call each time: on 2026-11-22 with gh 2.98.0 a
+    conditional ``gh api user`` answered ``304`` in 4 of 4 trials and moved the account's
+    ``used`` by 0 in 3 of them, the fourth by 1 with another client spending beside it,
+    and ``gh auth status`` moved it by 1 in 3 of 3
+    (docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md). Every
+    job's account check is this one; :func:`gh_active_account` is the status check's,
+    since only ``gh auth status`` reports the token's source and scopes.
+
+    Concurrent calls on one event loop with the same ``gh`` binary and configuration
+    coalesce behind a single in-flight ``gh api user`` subprocess. When *max_age_s* is
+    positive (or inside :func:`reuse_verified_account`) and *force* is false, a recently
+    verified login for the unchanged binary, configuration env, and ``hosts.yml`` stat is
+    returned immediately without spawning ``gh``. Passing ``force=True`` invalidates any
+    cached verification and runs a fresh check.
+
+    Either answer names the account to :mod:`.gh_budget`. Two failures ask
+    ``gh auth status`` instead, so each ends as it did before this check was conditional.
+    When gh or GitHub says no account is signed in, it says why: a refused token in an
+    environment variable, or the sign-in command. When GitHub cannot be reached, it
+    names the account gh has saved, which needs no network, so a switch of account is
+    still seen offline; the read that follows then fails for the network itself.
+    """
+
+    if force:
+        invalidate_account_cache()
+        effective_ttl = 0.0
+        effective_now = now
+    elif max_age_s is not None:
+        effective_ttl = max(0.0, max_age_s)
+        effective_now = now
+    else:
+        ctx_ttl, ctx_now = _ACCOUNT_REUSE_CTX.get()
+        effective_ttl = ctx_ttl
+        effective_now = now if now is not None else ctx_now
+
+    key = _account_cache_key()
+    if effective_ttl > 0.0:
+        cached = _VERIFIED_ACCOUNTS.get(key)
+        if cached is not None:
+            mono_age = time.monotonic() - cached.verified_monotonic
+            mono_ok = 0.0 <= mono_age < effective_ttl
+            wall_ok = (
+                effective_now is None
+                or cached.verified_wall is None
+                or abs((effective_now - cached.verified_wall).total_seconds()) < effective_ttl
+            )
+            if mono_ok and wall_ok:
+                gh_budget.note_account(cached.login)
+                return cached.login
+
+    generation = _account_generation
+    loop = asyncio.get_running_loop()
+    flights = _ACCOUNT_IN_FLIGHT.setdefault(loop, {})
+    flight_key: _AccountFlightKey = (generation, key)
+    flight = flights.get(flight_key)
+    if flight is None or flight.task.done() or flight.task.cancelling() > 0:
+        flight = _AccountFlight(
+            task=loop.create_task(_fetch_account(key=key, generation=generation, now=effective_now))
+        )
+        flights[flight_key] = flight
+    flight.waiters += 1
+    try:
+        login = await asyncio.shield(flight.task)
+    except asyncio.CancelledError:
+        flight.waiters -= 1
+        if flight.waiters == 0 and not flight.task.done():
+            # Evict the dying flight BEFORE cancelling/awaiting it so concurrent callers
+            # arriving during subprocess teardown never attach to a cancelling task.
+            if flights.get(flight_key) is flight:
+                del flights[flight_key]
+            flight.task.cancel()
+            with contextlib.suppress(BaseException):
+                await flight.task
+        elif flight.task.done() and flights.get(flight_key) is flight:
+            del flights[flight_key]
+        raise
+    except BaseException:
+        flight.waiters -= 1
+        if flight.task.done() and flights.get(flight_key) is flight:
+            del flights[flight_key]
+        raise
+    else:
+        flight.waiters -= 1
+        if flight.task.done() and flights.get(flight_key) is flight:
+            del flights[flight_key]
+        gh_budget.note_account(login)
+        return login
 
 
 # ``gh --version`` prints ``gh version 2.98.0 (2026-08-20)`` and then a release link.
@@ -1299,6 +1507,7 @@ async def gh_version(*, timeout_s: float) -> str | None:
 
 __all__ = [
     "ACCOUNT_PATH",
+    "ACCOUNT_VERIFY_TTL_S",
     "ENVIRONMENT_TOKENS",
     "GH_API_MAX_BYTES",
     "GH_API_TIMEOUT_S",
@@ -1322,10 +1531,12 @@ __all__ = [
     "gh_environment",
     "gh_executable",
     "gh_version",
+    "invalidate_account_cache",
     "loggable_args",
     "parse_active_account",
     "parse_included_response",
     "rate_limit_reset",
     "replace_token_step",
+    "reuse_verified_account",
     "run_gh",
 ]

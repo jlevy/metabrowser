@@ -2449,3 +2449,242 @@ def test_pulse_commits_async_indexing_returns_indexing_reason(
         assert body.reason is PulseCommitBarsReason.indexing
         assert body.commits == ()
         release.set()
+
+
+def test_compute_default_index_overlaps_log_walk_and_rev_list_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+    _commit(repo, "b.txt", "2\n", "c2", when="2024-12-15T10:00:00Z")
+    _git(repo, "checkout", "-qb", "feature")
+    _commit(repo, "f.txt", "3\n", "c-feat", when="2024-12-16T10:00:00Z")
+    _git(repo, "checkout", "-q", "main")
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        context, _info = await git_repo.repo_info(location)
+        assert context is not None
+        state = await ref_state_module.ref_state(location)
+
+        real_walk = pulse_module._stream_log_walk
+        real_count = pulse_module._rev_list_count
+        in_flight = 0
+        peak_in_flight = 0
+        both_entered = asyncio.Event()
+
+        async def barrier_walk(*args: Any, **kwargs: Any) -> Any:
+            nonlocal in_flight, peak_in_flight
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            if in_flight >= 2:
+                both_entered.set()
+            try:
+                await asyncio.wait_for(both_entered.wait(), timeout=5.0)
+                return await real_walk(*args, **kwargs)
+            finally:
+                in_flight -= 1
+
+        async def barrier_count(*args: Any, **kwargs: Any) -> Any:
+            nonlocal in_flight, peak_in_flight
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            if in_flight >= 2:
+                both_entered.set()
+            try:
+                await asyncio.wait_for(both_entered.wait(), timeout=5.0)
+                return await real_count(*args, **kwargs)
+            finally:
+                in_flight -= 1
+
+        monkeypatch.setattr(pulse_module, "_stream_log_walk", barrier_walk)
+        monkeypatch.setattr(pulse_module, "_rev_list_count", barrier_count)
+
+        service = PulseIndexService()
+        try:
+            resp = await service.get_pulse(
+                location=location,
+                context=context,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state,
+                served_ref="main",
+            )
+            assert peak_in_flight == 2
+            assert resp.progress.state is PulseProgressState.ready
+            assert resp.totals.commits_default == 2
+            assert resp.totals.commits_all == 3
+        finally:
+            await service.close_all()
+
+    asyncio.run(scenario())
+
+
+def test_prepare_initial_pulse_warms_root_checkout_and_skips_plain_folders_and_subfolders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git.routes import prepare_initial_pulse
+
+    # 1. Root Git checkout: pre-warms Pulse index, 30d churn, source/refs, and #1 contributor.
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "src/app.py", "print(1)\n", "first", when="2024-12-20T10:00:00Z")
+    _commit(repo, "src/app.py", "print(2)\n", "second", when="2024-12-28T10:00:00Z")
+    _git(repo, "tag", "v1.0.0")
+    sub = repo / "src"
+    assert sub.is_dir()
+
+    fixed_now = 1735689610.0  # 2025-01-01T00:00:10Z -> ceiling 2025-01-01T00:01:00Z
+    monkeypatch.setattr("metabrowser.git.routes.time.time", lambda: fixed_now)
+
+    with _serving(repo) as client:
+        assert client.portal is not None
+        client.portal.call(prepare_initial_pulse, app)
+        service = client.portal.call(pulse_module.current_pulse_service)
+        location = GitLocation.filesystem(repo)
+        assert (location.identity, PulseScope.default) in service._ready
+        assert len(service._churn_cache) == 1
+
+        # All warmed routes answer straight from GIT_ANSWERS with zero Git subprocess spawns!
+        async def forbid_git(*_args: Any, **_kwargs: Any) -> Any:
+            raise AssertionError("warmed route unexpectedly invoked Git")
+
+        monkeypatch.setattr(git_process, "run_git_at", forbid_git)
+        monkeypatch.setattr(pulse_module, "run_git_at", forbid_git)
+        monkeypatch.setattr(pulse_module, "spawn_git_at", forbid_git)
+
+        r_all = client.get("/api/git/pulse?window=all&sync=1")
+        assert r_all.status_code == 200
+        assert r_all.json()["totals"]["commits_default"] == 2
+        top_id = r_all.json()["top_contributors"][0]["id"]
+
+        r_30d = client.get("/api/git/pulse?window=30d&include_churn=1&sync=1")
+        assert r_30d.status_code == 200
+        assert r_30d.json()["churn"]["state"] == "ready"
+
+        r_branches = client.get("/api/source/refs?kind=branch")
+        assert r_branches.status_code == 200
+        assert any(row["name"] == "main" for row in r_branches.json()["refs"])
+
+        r_tags = client.get("/api/source/refs?kind=tag")
+        assert r_tags.status_code == 200
+        assert any(row["name"] == "v1.0.0" for row in r_tags.json()["refs"])
+
+        r_contrib = client.get(f"/api/git/contributor?id={top_id}")
+        assert r_contrib.status_code == 200
+        assert r_contrib.json()["contributor"]["id"] == top_id
+
+    # 2. Plain folder and subdirectory of a Git checkout: complete no-op with 0 Git spawns!
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    def _make_git_guard(target_dir: Path, spawned: list[object]) -> Any:
+        async def record_git(*args: Any, **kwargs: Any) -> Any:
+            spawned.append((args, kwargs))
+            raise AssertionError(f"prepare_initial_pulse must not invoke Git on {target_dir}")
+
+        return record_git
+
+    for target_dir in (plain, sub):
+        _forget_everything()
+        spawned: list[object] = []
+        record_git = _make_git_guard(target_dir, spawned)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(git_process, "run_git_at", record_git)
+            mp.setattr(pulse_module, "run_git_at", record_git)
+            mp.setattr(pulse_module, "spawn_git_at", record_git)
+            with _serving(target_dir) as target_client:
+                assert target_client.portal is not None
+                target_client.portal.call(prepare_initial_pulse, app)
+                assert spawned == []
+                assert len(GIT_ANSWERS) == 0
+                assert target_client.portal.call(pulse_module.current_pulse_service)._ready == {}
+
+
+def test_delta_walk_cancellation_at_commits_all_cancels_and_reaps_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A6: Cancelling _compute_default_index while awaiting delta_commits_all_task cancels it."""
+    import contextlib
+
+    repo = _init_repo(tmp_path / "repo")
+    _commit(repo, "a.txt", "1\n", "c1", when="2024-12-10T10:00:00Z")
+    _commit(repo, "b.txt", "2\n", "c2", when="2024-12-15T10:00:00Z")
+
+    async def scenario() -> None:
+        location = GitLocation.filesystem(repo)
+        service = PulseIndexService()
+        try:
+            ctx1, _ = await git_repo.repo_info(location)
+            assert ctx1 is not None
+            state1 = await ref_state_module.ref_state(location)
+            await service.get_pulse(
+                location=location,
+                context=ctx1,
+                scope=PulseScope.default,
+                window=PulseWindow.all,
+                include_churn=False,
+                sync=True,
+                now=1735689600,
+                state=state1,
+                served_ref="main",
+            )
+
+            # Advance HEAD by one fast-forward commit so the next build enters the delta walk.
+            _commit(repo, "c.txt", "3\n", "c3", when="2024-12-16T10:00:00Z")
+            state2 = await ref_state_module.ref_state(location)
+            ctx2, _ = await git_repo.repo_info_for_refs(location, state2)
+            assert ctx2 is not None
+            assert ctx2.head["revision"] != ctx1.head["revision"]
+
+            walk_finished = asyncio.Event()
+            count_started = asyncio.Event()
+            count_cancelled = False
+            real_walk = pulse_module._stream_log_walk
+
+            async def tracking_walk(*args: Any, **kwargs: Any) -> Any:
+                res = await real_walk(*args, **kwargs)
+                walk_finished.set()
+                return res
+
+            async def hanging_commits_all(*_args: Any, **_kwargs: Any) -> Any:
+                nonlocal count_cancelled
+                count_started.set()
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    count_cancelled = True
+                    raise
+                raise AssertionError("unreachable")
+
+            monkeypatch.setattr(pulse_module, "_stream_log_walk", tracking_walk)
+            monkeypatch.setattr(service, "_resolve_commits_all_concurrent", hanging_commits_all)
+
+            build_task = asyncio.create_task(
+                service.get_pulse(
+                    location=location,
+                    context=ctx2,
+                    scope=PulseScope.default,
+                    window=PulseWindow.all,
+                    include_churn=False,
+                    sync=True,
+                    now=1735689600,
+                    state=state2,
+                    served_ref="main",
+                )
+            )
+            await asyncio.wait_for(walk_finished.wait(), timeout=5.0)
+            await asyncio.wait_for(count_started.wait(), timeout=5.0)
+            # Yield once so the delta walk reaches `await delta_commits_all_task`.
+            await asyncio.sleep(0)
+            await service.close_all()
+            with contextlib.suppress(BaseException):
+                await build_task
+            assert count_cancelled is True
+        finally:
+            await service.close_all()
+
+    asyncio.run(scenario())

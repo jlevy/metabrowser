@@ -41,7 +41,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
-from metabrowser.builtin_plugins.github.gh import gh_graphql
+from metabrowser.builtin_plugins.github.gh import (
+    gh_graphql,
+    invalidate_account_cache,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
     UnreadableItemError,
@@ -581,6 +585,7 @@ def parse_repo_pulse_meta(
     if viewer is None:
         raise UnreadableItemError
     if viewer != expected_login:
+        invalidate_account_cache()
         raise PullDataError(
             "account_changed",
             "GitHub account changed while reading repository metadata",
@@ -1165,7 +1170,8 @@ async def refresh_repo_metadata(
         repository = await claim_source(repository)
         async with slot if slot is not None else contextlib.nullcontext():
             await _check_hold(repository)
-            login = await active_account()
+            with reuse_verified_account(now=pull_list.utc_now()):
+                login = await active_account()
             reader = f"gh:{login}"
             await _check_hold(repository)
             data = await gh_graphql(
@@ -1327,9 +1333,10 @@ def start_refresh(
         return "joined"
     if not wanted:
         return "not_due"
+    slot = coordinator.selected_pulse_slot() if retry else coordinator.pulse_slot()
     return coordinator.start(
         key,
-        partial(refresh_repo_metadata, repository, slot=coordinator.slot(), retry=retry),
+        partial(refresh_repo_metadata, repository, slot=slot, retry=retry),
         network=False,
     )
 

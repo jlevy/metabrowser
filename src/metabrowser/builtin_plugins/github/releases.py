@@ -33,6 +33,8 @@ import hashlib
 import json
 import re
 import sqlite3
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,9 +44,13 @@ from typing import Any, Final, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
+from metabrowser.builtin_plugins.github.gh import (
+    invalidate_account_cache,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     PageTooLargeError,
     PullDataError,
@@ -114,20 +120,23 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
 )
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import source_pulls_blobs
+from metabrowser.cache.paths import source_pulls_blobs, source_pulls_catalog
 from metabrowser.cache.provider_blobs import (
     BlobMeta,
     StagedBlob,
     blob_is_referenced,
+    blob_relative_path,
     blob_still_staged,
     select_blob_meta,
     stat_blob_mtime_ns,
     unlink_unreferenced_blob_best_effort,
     upsert_blob_meta,
 )
+from metabrowser.home import PrivateStorageError
 from metabrowser.http_caching import build_scoped_etag
 from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 from metabrowser.objects.common import Actor, UtcTimestamp, format_utc_timestamp
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.settings import (
     REPO_RELEASES_DEFAULT_LIMIT,
     REPO_RELEASES_MAX_ITEMS,
@@ -136,6 +145,7 @@ from metabrowser.settings import (
     REPO_RELEASES_PAGE_SIZE,
     REPO_RELEASES_TTL_S,
 )
+from metabrowser.storage_lease import cache_use_epoch
 
 RELEASES_ROUTE: Final = "/api/plugin/github/releases"
 REPO_RELEASES_BLOB_KIND: Final = "repo_releases"
@@ -295,14 +305,95 @@ class ReleasesEnvelope(TypedDict):
 # A refused cache write still backs off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
 
+# Bounded in-process response memo for ``GET /api/plugin/github/releases``, avoiding repeated
+# Tier 2 blob reads, Pydantic validation, and JSON serialization during polling and revisits.
+_RELEASES_MEMO_MAX_ENTRIES: Final[int] = 32
+_RELEASES_MEMO_LOCK: Final = threading.Lock()
 
-def _clear_caches_for_source(home: str, _slug: str) -> None:
+
+@dataclass(frozen=True, slots=True)
+class _ReleasesMemoEntry:
+    envelope: ReleasesEnvelope
+    etag: str
+    stamp: PullRefreshStamp | None
+    cached_fresh_s: float
+    cached_body: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class CachedReleasesAnswer:
+    """Memoized ``GET /api/plugin/github/releases`` answer ready for 304 or 200 delivery."""
+
+    etag: str
+    fresh_s: float
+    cached_fresh_s: float
+    cached_body: bytes
+    envelope: ReleasesEnvelope
+
+    def body_bytes(self) -> bytes:
+        if self.fresh_s == self.cached_fresh_s:
+            return self.cached_body
+        updated = dict(self.envelope)
+        updated["fresh_for_s"] = self.fresh_s
+        return json.dumps(updated, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+_RELEASES_MEMO: OrderedDict[tuple[object, ...], _ReleasesMemoEntry] = OrderedDict()
+
+_RELEASES_PROBE_CACHE_MAX_ENTRIES: Final[int] = 32
+_RELEASES_PROBE_CACHE_LOCK: Final = threading.Lock()
+_ABSENT_CATALOG: Final = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _ReleasesDbProbeSummary:
+    static_part: dict[str, Any]
+    rel_rows: tuple[RepoReleasesRecord, ...]
+    latest_row: RepoReleasesRecord | None
+    catalog_stamp: PullRefreshStamp | None
+    blob_rows: tuple[tuple[object, ...], ...]
+
+
+_RELEASES_PROBE_CACHE: OrderedDict[tuple[object, ...], _ReleasesDbProbeSummary] = OrderedDict()
+
+
+def _clear_releases_memo(home: str | None = None, slug: str | None = None) -> None:
+    with _RELEASES_MEMO_LOCK:
+        if home is None:
+            _RELEASES_MEMO.clear()
+        else:
+            stale = [
+                key for key in _RELEASES_MEMO if key[0] == home and (slug is None or key[1] == slug)
+            ]
+            for key in stale:
+                _RELEASES_MEMO.pop(key, None)
+    with _RELEASES_PROBE_CACHE_LOCK:
+        if home is None:
+            _RELEASES_PROBE_CACHE.clear()
+        else:
+            prefix = str(Path(home) / source_pulls_catalog(slug)) if slug is not None else home
+            stale_probes = [
+                key
+                for key in _RELEASES_PROBE_CACHE
+                if isinstance(key[0], str)
+                and (key[0] == prefix if slug is not None else key[0].startswith(prefix))
+            ]
+            for key in stale_probes:
+                _RELEASES_PROBE_CACHE.pop(key, None)
+
+
+def _clear_caches_for_source(home: str, slug: str) -> None:
     _UNWRITTEN.clear_home(home)
+    _clear_releases_memo(home, slug)
 
 
 def forget() -> None:
-    """Forget every unwritten outcome remembered by this process; for tests."""
+    """Forget every unwritten outcome and memoized response in this process; for tests."""
     _UNWRITTEN.clear()
+    _clear_releases_memo()
+
+
+register_root_callback(_clear_releases_memo)
 
 
 def releases_job_key(source: str) -> str:
@@ -1675,7 +1766,8 @@ async def refresh_repo_releases(
         repository = await claim_source(repository)
         async with slot if slot is not None else contextlib.nullcontext():
             await _check_hold(repository)
-            login = await active_account()
+            with reuse_verified_account(now=pull_list.utc_now()):
+                login = await active_account()
             reader = f"gh:{login}"
 
         _prior_row, prior_blob = await asyncio.to_thread(
@@ -1739,11 +1831,13 @@ async def refresh_repo_releases(
 
         async with slot if slot is not None else contextlib.nullcontext():
             await _check_hold(repository)
-            if await active_account() != login:
-                raise PullDataError(
-                    "account_changed",
-                    "GitHub account changed while reading repository releases",
-                )
+            with reuse_verified_account(now=pull_list.utc_now()):
+                if await active_account() != login:
+                    invalidate_account_cache()
+                    raise PullDataError(
+                        "account_changed",
+                        "GitHub account changed while reading repository releases",
+                    )
 
         now = utc_stamp(pull_list.utc_now())
         blob, blob_bytes, kept_spilled, kept_digests = _fit_releases_blob(
@@ -2023,6 +2117,267 @@ def envelope_etag(envelope: ReleasesEnvelope) -> str:
     return build_scoped_etag(f"releases-{digest[:32]}")
 
 
+_RELEASES_TOKEN_OPCODES: Final[int] = 50_000
+
+
+def _stat_pair(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _stamp_signature(stamp: PullRefreshStamp | None) -> tuple[object, ...] | None:
+    if stamp is None:
+        return None
+    return (stamp.outcome, stamp.at, stamp.reader, stamp.reset_at, stamp.message)
+
+
+def _freshness_at(stamp: PullRefreshStamp | None, freshness_s: float, *, now: datetime) -> float:
+    """Seconds remaining at *now* before *stamp* ages past *freshness_s*."""
+    if stamp is None:
+        return 0.0
+    age = (now - pull_list.parse_stamp(stamp.at)).total_seconds()
+    return max(0.0, min(freshness_s, freshness_s - age))
+
+
+def _read_releases_cache_token(
+    repository: ListedRepository, *, now: datetime | None = None
+) -> str | None:
+    """Lightweight read-only token for ``GET /api/plugin/github/releases`` memoization."""
+    db_path = repository.home / source_pulls_catalog(repository.slug)
+    wal_path = Path(f"{db_path}-wal")
+    shm_path = Path(f"{db_path}-shm")
+    db_stat = _stat_pair(db_path)
+    wal_stat = _stat_pair(wal_path)
+    shm_stat = _stat_pair(shm_path)
+    cache_epoch = cache_use_epoch(repository.home)
+    now_dt = now if now is not None else pull_list.utc_now()
+    unwritten = _UNWRITTEN.last_refresh(repository.home, repository.source, None)
+    meta_unwritten = repo_metadata._UNWRITTEN.last_refresh(  # pyright: ignore[reportPrivateUsage]
+        repository.home, repository.source, None
+    )
+    blobs_dir = source_pulls_blobs(repository.slug)
+
+    def probe(
+        db: sqlite3.Connection, version: int, _checkpoint: CatalogState | None
+    ) -> _ReleasesDbProbeSummary:
+        data_version = int(db.execute("PRAGMA data_version").fetchone()[0])
+        probe_key: tuple[object, ...] = (
+            str(db_path),
+            cache_epoch,
+            id(db),
+            data_version,
+            db_stat,
+            wal_stat,
+            shm_stat,
+            version,
+            repository.source,
+        )
+        with _RELEASES_PROBE_CACHE_LOCK:
+            cached_summary = _RELEASES_PROBE_CACHE.get(probe_key)
+            if cached_summary is not None:
+                _RELEASES_PROBE_CACHE.move_to_end(probe_key)
+                return cached_summary
+
+        rel_rows = _select_all_rows(db, source=repository.source) if version >= 5 else []
+        catalog_stamp = _read_list_refresh_in_tx(db) if version >= 5 else None
+        latest_row = max(rel_rows, key=_row_order_key) if rel_rows else None
+        blob_rows: tuple[tuple[object, ...], ...] = ()
+        if version >= 5:
+            blob_rows = tuple(
+                tuple(row)
+                for row in db.execute(
+                    "SELECT entity_key, revision, blob_sha256, byte_size, observed_at "
+                    "FROM blob_meta WHERE kind = ? ORDER BY entity_key",
+                    (REPO_RELEASES_BLOB_KIND,),
+                ).fetchall()
+            )
+        meta_rows: list[list[object]] = []
+        if version >= 7:
+            meta_rows = [
+                list(row)
+                for row in db.execute(
+                    "SELECT reader, revision, observed_at, rowid FROM repo_metadata "
+                    "WHERE source = ? ORDER BY reader",
+                    (repository.source,),
+                ).fetchall()
+            ]
+        summary = _ReleasesDbProbeSummary(
+            static_part={
+                "v": version,
+                "rows": [
+                    [
+                        r.reader,
+                        r.revision,
+                        r.observed_at,
+                        r.seq,
+                        r.rowid,
+                        _stamp_signature(r.last_refresh),
+                    ]
+                    for r in sorted(rel_rows, key=lambda r: r.reader)
+                ],
+                "meta": meta_rows,
+            },
+            rel_rows=tuple(rel_rows),
+            latest_row=latest_row,
+            catalog_stamp=catalog_stamp,
+            blob_rows=blob_rows,
+        )
+        with _RELEASES_PROBE_CACHE_LOCK:
+            _RELEASES_PROBE_CACHE[probe_key] = summary
+            _RELEASES_PROBE_CACHE.move_to_end(probe_key)
+            while len(_RELEASES_PROBE_CACHE) > _RELEASES_PROBE_CACHE_MAX_ENTRIES:
+                _RELEASES_PROBE_CACHE.popitem(last=False)
+        return summary
+
+    try:
+        summary_or_absent: object = catalog_read_snapshot(
+            repository.home,
+            repository.slug,
+            probe,
+            default=_ABSENT_CATALOG,
+            strict=True,
+            read_opcodes=_RELEASES_TOKEN_OPCODES,
+        )
+    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        return None
+
+    if summary_or_absent is _ABSENT_CATALOG:
+        unwritten_hold = (
+            unwritten
+            if unwritten is not None and pull_list.rate_limit_holds(unwritten, now=now_dt)
+            else None
+        )
+        db_part: dict[str, Any] = {
+            "absent": True,
+            "fresh": _freshness_at(unwritten, REPO_RELEASES_FRESH_FOR_S, now=now_dt) > 0,
+            "hold": _stamp_signature(unwritten_hold),
+        }
+    else:
+        assert isinstance(summary_or_absent, _ReleasesDbProbeSummary)
+        summary = summary_or_absent
+        active_hold = _active_durable_hold(summary.rel_rows, now=now_dt)
+        durable_stamp = (
+            active_hold
+            if active_hold is not None
+            else (summary.latest_row.last_refresh if summary.latest_row is not None else None)
+        )
+        effective_stamp = _UNWRITTEN.last_refresh(repository.home, repository.source, durable_stamp)
+        is_fresh = _freshness_at(effective_stamp, REPO_RELEASES_FRESH_FOR_S, now=now_dt) > 0
+        hold = _active_rate_hold(
+            summary.rel_rows,
+            home=repository.home,
+            source=repository.source,
+            now=now_dt,
+            catalog_stamp=summary.catalog_stamp,
+        )
+        blob_entries: list[list[object]] = []
+        for entity_key, rev, sha, size, obs_at in summary.blob_rows:
+            blob_stat = (
+                _stat_pair(repository.home / blob_relative_path(blobs_dir, sha))
+                if isinstance(sha, str) and len(sha) == 64
+                else None
+            )
+            blob_entries.append([entity_key, rev, sha, size, obs_at, blob_stat])
+        db_part = {
+            **summary.static_part,
+            "blobs": blob_entries,
+            "fresh": is_fresh,
+            "hold": _stamp_signature(hold),
+        }
+
+    full = {
+        "db_stat": db_stat,
+        "wal_stat": wal_stat,
+        "shm_stat": shm_stat,
+        "db": db_part,
+        "unwritten": _stamp_signature(unwritten),
+        "meta_unwritten": _stamp_signature(meta_unwritten),
+    }
+    encoded = json.dumps(full, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:32]
+
+
+def cached_releases_response(
+    view: ReleasesView,
+    *,
+    query: ReleasesQuery | None = None,
+) -> CachedReleasesAnswer:
+    """Return a memoized ``GET /api/plugin/github/releases`` answer (ETag + encoded body)."""
+    effective_query = query if query is not None else ReleasesQuery()
+    repository = view.repository
+    if repository is None:
+        env = build_releases_envelope(view, _empty_snapshot(), query=effective_query)
+        etag = envelope_etag(env)
+        body = json.dumps(dict(env), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return CachedReleasesAnswer(
+            etag=etag,
+            fresh_s=env["fresh_for_s"],
+            cached_fresh_s=env["fresh_for_s"],
+            cached_body=body,
+            envelope=env,
+        )
+
+    now_dt = pull_list.utc_now()
+    token = _read_releases_cache_token(repository, now=now_dt)
+    memo_key: tuple[object, ...] | None = None
+    if token is not None:
+        memo_key = (
+            str(repository.home),
+            repository.slug,
+            repository.source,
+            effective_query.after or "",
+            effective_query.limit,
+            view.refreshing,
+            token,
+        )
+        with _RELEASES_MEMO_LOCK:
+            entry = _RELEASES_MEMO.get(memo_key)
+            if entry is not None:
+                fresh_s = _freshness_at(entry.stamp, REPO_RELEASES_FRESH_FOR_S, now=now_dt)
+                if not (entry.envelope["state"] == "current" and fresh_s <= 0.0):
+                    _RELEASES_MEMO.move_to_end(memo_key)
+                    return CachedReleasesAnswer(
+                        etag=entry.etag,
+                        fresh_s=fresh_s,
+                        cached_fresh_s=entry.cached_fresh_s,
+                        cached_body=entry.cached_body,
+                        envelope=entry.envelope,
+                    )
+
+    snapshot = read_releases_snapshot(repository)
+    env = build_releases_envelope(view, snapshot, query=effective_query)
+    etag = envelope_etag(env)
+    body = json.dumps(dict(env), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+    if memo_key is not None:
+        after_token = _read_releases_cache_token(repository)
+        if after_token == token:
+            stamp = last_refresh(repository.home, repository.source, snapshot)
+            entry = _ReleasesMemoEntry(
+                envelope=env,
+                etag=etag,
+                stamp=stamp,
+                cached_fresh_s=env["fresh_for_s"],
+                cached_body=body,
+            )
+            with _RELEASES_MEMO_LOCK:
+                _RELEASES_MEMO[memo_key] = entry
+                _RELEASES_MEMO.move_to_end(memo_key)
+                while len(_RELEASES_MEMO) > _RELEASES_MEMO_MAX_ENTRIES:
+                    _RELEASES_MEMO.popitem(last=False)
+
+    return CachedReleasesAnswer(
+        etag=etag,
+        fresh_s=env["fresh_for_s"],
+        cached_fresh_s=env["fresh_for_s"],
+        cached_body=body,
+        envelope=env,
+    )
+
+
 def start_refresh(
     view: ReleasesView,
     ask: ReleasesRefreshRequest,
@@ -2037,7 +2392,7 @@ def start_refresh(
         return "joined"
     if not wanted:
         return "not_due"
-    slot = coordinator.selected_slot() if ask.retry else coordinator.slot()
+    slot = coordinator.selected_pulse_slot() if ask.retry else coordinator.pulse_slot()
     return coordinator.start(
         key,
         partial(
@@ -2058,6 +2413,7 @@ __all__ = [
     "REPO_RELEASES_FRESH_FOR_S",
     "REPO_RELEASES_MAX_BLOB_BYTES",
     "REPO_RELEASES_SCHEMA_VERSION",
+    "CachedReleasesAnswer",
     "ReleasePage",
     "ReleasesEnvelope",
     "ReleasesQuery",
@@ -2069,6 +2425,7 @@ __all__ = [
     "RepoReleasesRecord",
     "StaleReleasesCursorError",
     "build_releases_envelope",
+    "cached_releases_response",
     "compute_releases_revision",
     "envelope_etag",
     "find_cached_release",

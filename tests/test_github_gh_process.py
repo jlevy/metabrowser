@@ -8,6 +8,7 @@ made the GraphQL read-only check read the document's definitions, not its first 
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from typing import Any, cast
 
@@ -188,5 +189,260 @@ fill(1)
                 await asking
         assert all(stream.at_eof() for stream in streams)
         assert "not confirmed" not in caplog.text
+
+    asyncio.run(scenario())
+
+
+def test_gh_account_coalesces_concurrent_calls_and_handles_waiter_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        gh.forget_account()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+
+        async def fake_api(path: str, *, etag: str | None = None, **_kwargs: Any) -> gh.GhResponse:
+            nonlocal calls
+            assert path == gh.ACCOUNT_PATH
+            calls += 1
+            entered.set()
+            await release.wait()
+            return gh.GhResponse(
+                status=200,
+                headers={"etag": 'W/"acct-1"'},
+                body=b'{"login": "octocat"}',
+            )
+
+        monkeypatch.setattr(gh, "gh_api", fake_api)
+
+        # 1. Three concurrent callers share one single-flight `gh api user` call.
+        tasks = [asyncio.create_task(gh.gh_account()) for _ in range(3)]
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
+        assert results == ["octocat", "octocat", "octocat"]
+        assert calls == 1
+
+        # 2. Cancelling one of two waiters does not abort the shared task for the sibling.
+        entered.clear()
+        release.clear()
+        w1 = asyncio.create_task(gh.gh_account())
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        w2 = asyncio.create_task(gh.gh_account())
+        await asyncio.sleep(0)
+        w1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await w1
+        release.set()
+        assert await asyncio.wait_for(w2, timeout=5) == "octocat"
+        assert calls == 2
+
+        # 3. Cancelling the sole waiter cancels and reaps the underlying flight cleanly.
+        child_cancelled = False
+        sole_entered = asyncio.Event()
+
+        async def hanging_api(*_args: Any, **_kwargs: Any) -> gh.GhResponse:
+            nonlocal child_cancelled
+            sole_entered.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                child_cancelled = True
+                raise
+            raise AssertionError("unreachable")
+
+        monkeypatch.setattr(gh, "gh_api", hanging_api)
+        sole = asyncio.create_task(gh.gh_account())
+        await asyncio.wait_for(sole_entered.wait(), timeout=5)
+        sole.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sole
+        assert child_cancelled is True
+
+    asyncio.run(scenario())
+
+
+def test_gh_account_ttl_reuse_invalidation_and_hosts_file_change(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from tests.github_pull_fixture import account, install_fake_gh, logged_gh_calls
+
+    config_dir = tmp_path / "gh-config"
+    config_dir.mkdir()
+    hosts_yml = config_dir / "hosts.yml"
+    hosts_yml.write_text("github.com:\n    user: octocat\n", encoding="utf-8")
+    monkeypatch.setenv("GH_CONFIG_DIR", str(config_dir))
+
+    env = install_fake_gh(tmp_path, {"auth": account("octocat"), "api": {}})
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    gh.forget_account()
+
+    t0 = datetime(2026, 9, 16, 12, 0, 0, tzinfo=UTC)
+
+    def take_user_calls() -> int:
+        # `logged_gh_calls` returns calls recorded since the previous `logged_gh_calls` read.
+        return sum(1 for entry in logged_gh_calls(tmp_path) if entry.startswith("gh api user"))
+
+    async def scenario() -> None:
+        # 1. Inside reuse_verified_account, repeat calls within TTL reuse the verified login.
+        with gh.reuse_verified_account(now=t0):
+            assert await gh.gh_account() == "octocat"
+            assert await gh.gh_account() == "octocat"
+            assert await gh.gh_account() == "octocat"
+        assert take_user_calls() == 1
+
+        # 2. Rewriting hosts.yml immediately changes the cache key and forces a fresh check.
+        hosts_yml.write_text(
+            "github.com:\n    user: octocat\n    git_protocol: https\n", encoding="utf-8"
+        )
+        with gh.reuse_verified_account(now=t0):
+            assert await gh.gh_account() == "octocat"
+        assert take_user_calls() == 1
+
+        # 3. Advancing the caller clock past ACCOUNT_VERIFY_TTL_S expires the entry.
+        later = t0 + timedelta(seconds=gh.ACCOUNT_VERIFY_TTL_S + 1.0)
+        with gh.reuse_verified_account(now=later):
+            assert await gh.gh_account() == "octocat"
+        assert take_user_calls() == 1
+
+        # 4. force=True and invalidate_account_cache() always bypass the TTL.
+        assert await gh.gh_account(force=True, now=later) == "octocat"
+        assert take_user_calls() == 1
+
+        gh.invalidate_account_cache()
+        with gh.reuse_verified_account(now=later):
+            assert await gh.gh_account() == "octocat"
+        assert take_user_calls() == 1
+
+        # 5. HTTP 401 in gh_api invalidates cached account verification.
+        fake_401 = install_fake_gh(
+            tmp_path / "unauth",
+            {
+                "auth": account("octocat"),
+                "api": {
+                    "repos/octo/demo/activity": {
+                        "status": 401,
+                        "headers": {},
+                        "body": {"message": "Bad credentials"},
+                    }
+                },
+            },
+        )
+        saved_env = {k: os.environ.get(k) for k in fake_401}
+        for key, value in fake_401.items():
+            monkeypatch.setenv(key, value)
+        with pytest.raises(gh.GhError) as exc_info:
+            await gh.gh_api("repos/octo/demo/activity")
+        assert exc_info.value.state == "not_logged_in"
+
+        for key, old in saved_env.items():
+            if old is None:
+                monkeypatch.delenv(key, raising=False)
+            else:
+                monkeypatch.setenv(key, old)
+        with gh.reuse_verified_account(now=later):
+            assert await gh.gh_account() == "octocat"
+        assert take_user_calls() == 1
+
+    asyncio.run(scenario())
+
+
+def test_gh_account_new_caller_during_last_waiter_cancellation_starts_fresh_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A1: Evicting a dying flight before cancelling prevents spurious CancelledError."""
+
+    async def scenario() -> None:
+        gh.forget_account()
+        first_entered = asyncio.Event()
+        first_cancelling = asyncio.Event()
+        release_teardown = asyncio.Event()
+        calls = 0
+
+        async def staged_api(
+            path: str, *, etag: str | None = None, **_kwargs: Any
+        ) -> gh.GhResponse:
+            nonlocal calls
+            assert path == gh.ACCOUNT_PATH
+            calls += 1
+            call_num = calls
+            if call_num == 1:
+                first_entered.set()
+                try:
+                    await asyncio.sleep(60)
+                except asyncio.CancelledError:
+                    first_cancelling.set()
+                    await release_teardown.wait()
+                    raise
+                raise AssertionError("unreachable")
+            return gh.GhResponse(
+                status=200,
+                headers={"etag": 'W/"acct-fresh"'},
+                body=b'{"login": "octocat"}',
+            )
+
+        monkeypatch.setattr(gh, "gh_api", staged_api)
+
+        w1 = asyncio.create_task(gh.gh_account())
+        await asyncio.wait_for(first_entered.wait(), timeout=5)
+        w1.cancel()
+        await asyncio.wait_for(first_cancelling.wait(), timeout=5)
+
+        # While w1 is suspended awaiting subprocess teardown of flight 1, a new caller
+        # arrives with the exact same flight_key and must start flight 2 and succeed.
+        w2 = asyncio.create_task(gh.gh_account())
+        assert await asyncio.wait_for(w2, timeout=5) == "octocat"
+        assert calls == 2
+
+        release_teardown.set()
+        with pytest.raises(asyncio.CancelledError):
+            await w1
+
+    asyncio.run(scenario())
+
+
+def test_gh_account_token_env_swap_invalidates_cache_without_storing_raw_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A2: Swapping GH_TOKEN from Token A to Token B invalidates TTL reuse without storing raw tokens."""
+
+    async def scenario() -> None:
+        gh.forget_account()
+        calls: list[str | None] = []
+
+        async def fake_api(path: str, *, etag: str | None = None, **_kwargs: Any) -> gh.GhResponse:
+            assert path == gh.ACCOUNT_PATH
+            tok = os.environ.get("GH_TOKEN")
+            calls.append(tok)
+            login = "alice" if tok == "ghp_secret_token_alpha" else "bob"
+            return gh.GhResponse(
+                status=200,
+                headers={"etag": f'W/"{login}"'},
+                body=f'{{"login": "{login}"}}'.encode(),
+            )
+
+        monkeypatch.setattr(gh, "gh_api", fake_api)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        monkeypatch.setenv("GH_TOKEN", "ghp_secret_token_alpha")
+
+        with gh.reuse_verified_account():
+            assert await gh.gh_account() == "alice"
+            assert await gh.gh_account() == "alice"
+            assert calls == ["ghp_secret_token_alpha"]
+
+            # Cache keys must never retain raw token bytes or strings.
+            key_repr = repr(list(gh._VERIFIED_ACCOUNTS.keys()))
+            assert "ghp_secret_token_alpha" not in key_repr
+
+            # Swap directly from Token A to Token B without unsetting GH_TOKEN.
+            monkeypatch.setenv("GH_TOKEN", "ghp_secret_token_beta")
+            assert await gh.gh_account() == "bob"
+            assert calls == ["ghp_secret_token_alpha", "ghp_secret_token_beta"]
+            assert "ghp_secret_token_beta" not in repr(list(gh._VERIFIED_ACCOUNTS.keys()))
 
     asyncio.run(scenario())

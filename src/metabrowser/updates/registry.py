@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 from metabrowser.objects.common import Actor, ChangeTotals, ObjectHeader, Reference
 from metabrowser.settings import UPDATES_GAP_S
@@ -114,6 +114,28 @@ class UpdateSource(Protocol):
         ...
 
 
+@runtime_checkable
+class CacheableUpdateSource(UpdateSource, Protocol):
+    """Optional extension for an :class:`UpdateSource` supplying a read-only cache token."""
+
+    async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+        """Return a deterministic read-only token for *query*, or ``None`` to skip memoization.
+
+        During the pre-compose cache probe in ``GET /api/updates``, ``query.default_branch``
+        and ``query.default_branch_tip`` are intentionally ``None`` so memo hits avoid
+        spawning ``git for-each-ref``; implementations must not assume they are populated.
+        """
+        ...
+
+
+async def source_cache_token(source: UpdateSource, query: UpdateSourceRequest) -> str | None:
+    """Return *source*'s read-only cache token when implemented, else ``None``."""
+    if not isinstance(source, CacheableUpdateSource):
+        return None
+    token = await source.cache_token(query)
+    return token if isinstance(token, str) else None
+
+
 class UpdateSourceProvider(Protocol):
     """Factory that contributes request-scoped :class:`UpdateSource` instances for an app."""
 
@@ -172,6 +194,7 @@ def clear_registered_update_sources() -> None:
 
 
 __all__ = [
+    "CacheableUpdateSource",
     "UpdateChange",
     "UpdateSource",
     "UpdateSourceProvider",
@@ -182,6 +205,7 @@ __all__ = [
     "register_update_source_provider",
     "registered_update_source_providers",
     "registered_update_sources",
+    "source_cache_token",
     "unregister_update_source",
     "unregister_update_source_provider",
 ]

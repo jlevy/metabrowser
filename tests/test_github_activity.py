@@ -2724,3 +2724,561 @@ def test_activity_commit_groups_excludes_claimed_merge_oids_and_checks_pre_slice
     assert by_num[503]["merge_commit_oid"] is None
     # Pre-slice collision check saw #9 alongside #10, so #10 refused the ambiguous `oid_burst_b`!
     assert by_num[10]["merge_commit_oid"] is None
+
+
+def test_refresh_repo_activity_runs_activity_and_events_concurrently_with_single_account_check(
+    repository: ListedRepository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    log_path = _install_gh(tmp_path, monkeypatch, activity_entries())
+    real_gh_api = gh_lists.gh_api
+    in_flight = 0
+    peak_in_flight = 0
+    both_entered = asyncio.Event()
+
+    async def barrier_gh_api(path: str, *args: Any, **kwargs: Any) -> gh.GhResponse:
+        nonlocal in_flight, peak_in_flight
+        if path in (ACTIVITY_PATH, EVENTS_PATH):
+            in_flight += 1
+            peak_in_flight = max(peak_in_flight, in_flight)
+            if in_flight >= 2:
+                both_entered.set()
+            try:
+                await asyncio.wait_for(both_entered.wait(), timeout=5.0)
+                return await real_gh_api(path, *args, **kwargs)
+            finally:
+                in_flight -= 1
+        return await real_gh_api(path, *args, **kwargs)
+
+    monkeypatch.setattr(gh_lists, "gh_api", barrier_gh_api)
+    asyncio.run(refresh_repo_activity(repository))
+
+    assert peak_in_flight == 2
+    # Pre-fetch + post-fetch share one verified `gh api user` call within ACCOUNT_VERIFY_TTL_S.
+    user_calls = [call for call in logged_gh_calls(log_path) if call.startswith("gh api user")]
+    assert len(user_calls) == 1
+
+    rec = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert rec is not None and rec.payload is not None
+    assert rec.last_refresh.outcome == "succeeded"
+
+    # Error precedence: rate_limited on /events takes priority over generic failure on /activity.
+    reset_at = utc_stamp(FETCHED_AT + timedelta(seconds=900))
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 10)
+
+    async def rate_limited_events(path: str, *_args: Any, **_kwargs: Any) -> gh.GhResponse:
+        if path == ACTIVITY_PATH:
+            raise gh.GhError("upstream 500", state="gh_failed")
+        raise gh.GhError("rate limited", state="rate_limited", reset_at=reset_at)
+
+    monkeypatch.setattr(gh_lists, "gh_api", rate_limited_events)
+    asyncio.run(refresh_repo_activity(repository, retry=True))
+    held = read_repo_activity(repository.home, repository.slug, repository.source)
+    assert held is not None
+    assert held.last_refresh.outcome == "rate_limited"
+    assert held.last_refresh.reset_at == reset_at
+
+
+@needs_git
+def test_post_activity_refresh_speculative_budget_and_dedicated_pulse_slot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # 1. Exhaust speculative core budget -> speculative POST returns 200 not_due,
+        # while interactive POST still returns 202 started.
+        gh_budget.note_account(READER)
+        with gh_budget.speculative():
+            gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=fixed_clock[0])
+
+        spec = client.post("/api/plugin/github/activity-refresh", json={"speculative": True})
+        assert spec.status_code == 200
+        assert spec.json()["refresh"] == "not_due"
+
+        # 2. Saturate ALL primary catalog/mirror slots -> activity-refresh still runs via pulse_slot!
+        from metabrowser.mirror_refresh import MAX_CONCURRENT_REFRESHES, refresh_coordinator
+
+        async def run_with_saturated_primary_slots() -> None:
+            coord = refresh_coordinator(app)
+            assert coord is not None
+            entered_holders = [asyncio.Event() for _ in range(MAX_CONCURRENT_REFRESHES)]
+            release_holders = asyncio.Event()
+
+            async def hold_primary_slot(ev: asyncio.Event) -> None:
+                async with coord.slot():
+                    ev.set()
+                    await release_holders.wait()
+
+            holders = [asyncio.create_task(hold_primary_slot(ev)) for ev in entered_holders]
+            for ev in entered_holders:
+                await asyncio.wait_for(ev.wait(), timeout=5.0)
+            try:
+                view = activity.activity_view(app)
+                assert view.repository is not None
+                started = activity.start_refresh(
+                    view, activity.ActivityRefreshRequest(retry=False), wanted=True
+                )
+                assert started == "started"
+                deadline = time.monotonic() + 5.0
+                while coord.running(activity.activity_job_key(view.repository.source)):
+                    assert time.monotonic() < deadline, "activity refresh starved by primary slots"
+                    await asyncio.sleep(0.01)
+                rec = read_repo_activity(
+                    view.repository.home, view.repository.slug, view.repository.source
+                )
+                assert rec is not None and rec.last_refresh.outcome == "succeeded"
+            finally:
+                release_holders.set()
+                await asyncio.gather(*holders)
+
+        # Warm the served repository binding first, then test slot isolation on the app loop.
+        assert client.get(ACTIVITY_ROUTE).status_code == 200
+        assert client.portal is not None
+        client.portal.call(run_with_saturated_primary_slots)
+
+
+@needs_git
+def test_activity_route_memo_304_and_updates_github_route_memo_invalidation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixed_clock: list[Any],
+) -> None:
+    from metabrowser.updates import routes as updates_routes
+
+    checkout = tmp_path / "checkout"
+    _init_git_repo(checkout)
+    home = tmp_path / "home"
+    build_empty_home(home)
+    _stage_and_publish_source(home, SOURCE, opened=False)
+    _install_gh(tmp_path, monkeypatch, activity_entries())
+
+    with _serve(checkout, home, monkeypatch) as client:
+        # 1. Cold/pending GitHub repo: GET /api/updates STILL hits route_memo (even with complete=False)
+        # and invalidates immediately once activity data lands on disk.
+        compose_calls = 0
+        real_compose = updates_routes.compose_updates
+
+        async def counted_compose(*args: Any, **kwargs: Any) -> Any:
+            nonlocal compose_calls
+            compose_calls += 1
+            return await real_compose(*args, **kwargs)
+
+        monkeypatch.setattr(updates_routes, "compose_updates", counted_compose)
+
+        u_cold1 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_cold1.status_code == 200
+        assert compose_calls == 1
+        etag_cold = u_cold1.headers["etag"]
+
+        u_cold2 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_cold2.status_code == 200
+        assert u_cold2.headers["etag"] == etag_cold
+        assert compose_calls == 1
+
+        u_cold_304 = client.get(
+            f"/api/updates?window=30d&now={NOW_S}", headers={"If-None-Match": etag_cold}
+        )
+        assert u_cold_304.status_code == 304
+        assert compose_calls == 1
+
+        # Seed activity on disk -> both /api/updates and /api/plugin/github/activity see the new data.
+        from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+        served_repo = served_repository(app)
+        assert served_repo is not None
+        _seed_sample_activity(served_repo)
+        _seed_sample_metadata(served_repo)
+
+        u_warm1 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_warm1.status_code == 200
+        assert u_warm1.headers["etag"] != etag_cold
+        assert compose_calls == 2
+
+        u_warm2 = client.get(f"/api/updates?window=30d&now={NOW_S}")
+        assert u_warm2.status_code == 200
+        assert compose_calls == 2
+
+        u_warm_304 = client.get(
+            f"/api/updates?window=30d&now={NOW_S}",
+            headers={"If-None-Match": u_warm1.headers["etag"]},
+        )
+        assert u_warm_304.status_code == 304
+        assert compose_calls == 2
+
+        # 2. GET /api/plugin/github/activity memoizes both 200 and 304 without re-reading SQLite.
+        snap_calls = 0
+        real_read = activity.read_activity_snapshot
+
+        def counted_read(*args: Any, **kwargs: Any) -> Any:
+            nonlocal snap_calls
+            snap_calls += 1
+            return real_read(*args, **kwargs)
+
+        monkeypatch.setattr(activity, "read_activity_snapshot", counted_read)
+
+        a1 = client.get(f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}")
+        assert a1.status_code == 200
+        assert a1.json()["state"] == "current"
+        etag_a1 = a1.headers["etag"]
+        assert snap_calls == 1
+
+        a_304 = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}", headers={"If-None-Match": etag_a1}
+        )
+        assert a_304.status_code == 304
+        assert snap_calls == 1
+
+        a2 = client.get(f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}")
+        assert a2.status_code == 200
+        assert a2.headers["etag"] == etag_a1
+        assert snap_calls == 1
+
+        # 3. Advancing past REPO_ACTIVITY_TTL_S invalidates BOTH activity memo and /api/updates memo!
+        fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 10)
+        a_stale = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}", headers={"If-None-Match": etag_a1}
+        )
+        assert a_stale.status_code == 200
+        assert a_stale.json()["state"] == "stale"
+        assert a_stale.headers["etag"] != etag_a1
+        assert snap_calls == 2
+
+        u_stale = client.get(
+            f"/api/updates?window=30d&now={NOW_S}",
+            headers={"If-None-Match": u_warm1.headers["etag"]},
+        )
+        assert u_stale.status_code == 200
+        assert compose_calls == 3
+        assert snap_calls == 3
+
+        # 4. Publishing a newer activity revision invalidates immediately.
+        later_stamp = utc_stamp(fixed_clock[0])
+        _seed_sample_activity(served_repo, fetched_at=later_stamp)
+        a_fresh = client.get(
+            f"{ACTIVITY_ROUTE}?window=30d&now={NOW_S}",
+            headers={"If-None-Match": a_stale.headers["etag"]},
+        )
+        assert a_fresh.status_code == 200
+        assert a_fresh.json()["state"] == "current"
+        assert snap_calls == 4
+
+        u_fresh = client.get(
+            f"/api/updates?window=30d&now={NOW_S}",
+            headers={"If-None-Match": u_stale.headers["etag"]},
+        )
+        assert u_fresh.status_code == 200
+        assert compose_calls == 4
+
+
+def test_activity_absent_catalog_unwritten_rate_hold_expiry_invalidates_token(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A3: Unwritten rate-limit holds on an absent catalog invalidate immediately on expiry."""
+    activity.forget()
+    reset_at = utc_stamp(FETCHED_AT + timedelta(seconds=120))
+    hold_stamp = PullRefreshStamp(
+        outcome="rate_limited",
+        at=utc_stamp(FETCHED_AT),
+        reader=f"gh:{READER}",
+        reset_at=reset_at,
+        message="rate limited",
+    )
+    activity._UNWRITTEN.remember(repository, hold_stamp)
+
+    tok_before = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=False,
+        include_stacks=True,
+    )
+    assert tok_before is not None
+
+    # Advance past both REPO_ACTIVITY_TTL_S and reset_at.
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=180)
+    tok_after = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=False,
+        include_stacks=True,
+    )
+    assert tok_after is not None
+    assert tok_after != tok_before
+
+
+def test_activity_cache_token_invalidates_on_stack_blob_publish_and_disk_removal(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A4: Publishing or removing the Tier 2 repo_stacks blob invalidates activity memoization."""
+    from metabrowser.builtin_plugins.github import pull_catalog, pull_stacks
+    from metabrowser.cache.paths import source_pulls_blobs
+    from metabrowser.cache.provider_blobs import blob_relative_path
+
+    activity.forget()
+    _seed_sample_activity(repository)
+
+    def seed_pulls(db: Any) -> None:
+        cp = pull_catalog.CatalogState(
+            source=repository.source,
+            repository_id="R_demo",
+            reader=f"gh:{READER}",
+            epoch="ep-stacks",
+            revision=1,
+            fetched_at=utc_stamp(FETCHED_AT),
+            count_at=utc_stamp(FETCHED_AT),
+            totals={"all": 1, "open": 1, "closed": 0},
+            cached={"all": 1, "open": 1, "closed": 0},
+            done={"all": True, "open": True, "closed": True},
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO checkpoint(id, value) VALUES (1, ?)",
+            (cp.model_dump_json(),),
+        )
+        pr_row = pull_list.PullListRow(
+            number=101,
+            state="open",
+            title="Base PR",
+            author="octocat",
+            created_at=utc_stamp(FETCHED_AT - timedelta(days=1)),
+            updated_at=utc_stamp(FETCHED_AT),
+            merged_at=None,
+            closed_at=None,
+            labels=(),
+            head_oid="a" * 40,
+            base_ref="main",
+            head_ref="feat/stack-1",
+            head_repository="octo/demo",
+            draft=False,
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO pulls(number, state, updated_at, body) VALUES (?, ?, ?, ?)",
+            (101, "open", pr_row.updated_at, pr_row.model_dump_json()),
+        )
+
+    pull_catalog.catalog_write_tx(repository.home, repository.slug, seed_pulls)
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+
+    ans1 = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert ans1.envelope["commit_groups"]["stacks_available"] is False
+
+    stack_snap = pull_stacks.StackSnapshot(
+        source=repository.source,
+        reader=f"gh:{READER}",
+        fetched_at=utc_stamp(FETCHED_AT),
+        complete=True,
+        pages=(
+            pull_stacks.StackPage(
+                etag=None,
+                stacks=(
+                    pull_stacks.NativeStack(
+                        number=1,
+                        base_ref="main",
+                        open=True,
+                        pulls=(101,),
+                    ),
+                ),
+                has_next=False,
+            ),
+        ),
+    )
+    assert pull_stacks.publish_stacks(
+        repository,
+        None,
+        stack_snap,
+        PullRefreshStamp(outcome="succeeded", at=utc_stamp(FETCHED_AT), reader=f"gh:{READER}"),
+    )
+
+    ans2 = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert ans2.envelope["commit_groups"]["stacks_available"] is True
+    assert ans2.etag != ans1.etag
+
+    # Removing the Tier 2 blob file on disk (without touching SQLite) must also invalidate!
+    stamp = pull_stacks.read_stacks_stamp(repository)
+    assert stamp is not None
+    _rev, blob_sha256, _byte_size = stamp
+    blob_path = repository.home / blob_relative_path(
+        source_pulls_blobs(repository.slug), blob_sha256
+    )
+    blob_path.unlink()
+
+    ans3 = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert ans3.envelope["commit_groups"]["stacks_available"] is False
+    assert ans3.etag != ans2.etag
+
+
+def test_catalog_cache_token_stays_under_opcode_budget_at_10k_prs_and_fast_on_warm_hit(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A5: O(1) indexed probes stay well under _TOKEN_READ_OPCODES at 10k PRs with fast warm hits."""
+    from metabrowser.builtin_plugins.github import pull_catalog
+
+    activity.forget()
+    _seed_sample_activity(repository)
+
+    def seed_10k_pulls(db: Any) -> None:
+        cp = pull_catalog.CatalogState(
+            source=repository.source,
+            repository_id="R_demo",
+            reader=f"gh:{READER}",
+            epoch="ep-10k",
+            revision=1,
+            fetched_at=utc_stamp(FETCHED_AT),
+            count_at=utc_stamp(FETCHED_AT),
+            totals={"all": 10_000, "open": 500, "closed": 9_500},
+            cached={"all": 10_000, "open": 500, "closed": 9_500},
+            done={"all": True, "open": True, "closed": True},
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO checkpoint(id, value) VALUES (1, ?)",
+            (cp.model_dump_json(),),
+        )
+        rows = [
+            (
+                i,
+                "open" if i <= 500 else "closed",
+                f"2026-09-{(i % 15) + 1:02d}T12:00:00Z",
+                "{}",
+            )
+            for i in range(1, 10_001)
+        ]
+        db.executemany(
+            "INSERT OR REPLACE INTO pulls(number, state, updated_at, body) VALUES (?, ?, ?, ?)",
+            rows,
+        )
+
+    pull_catalog.catalog_write_tx(repository.home, repository.slug, seed_10k_pulls)
+
+    # Cold probe on 10,000 PRs must succeed well under _TOKEN_READ_OPCODES.
+    tok1 = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=True,
+        include_stacks=True,
+    )
+    assert tok1 is not None
+
+    # Warm stat + PRAGMA data_version hit returns the identical token quickly.
+    t0 = time.perf_counter()
+    tok2 = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=True,
+        include_stacks=True,
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert tok2 == tok1
+    assert elapsed_ms < 50.0  # generous CI ceiling; locally ~0.3 ms
+
+    # An in-place SQLite update invalidates the probe cache via PRAGMA data_version.
+    pull_catalog.catalog_write_tx(
+        repository.home,
+        repository.slug,
+        lambda db: db.execute(
+            "UPDATE pulls SET updated_at = '2026-09-16T11:59:59Z' WHERE number = 10000"
+        ),
+    )
+    tok3 = activity._read_catalog_cache_token(
+        repository,
+        include_open_health=True,
+        include_contributors=True,
+        include_stacks=True,
+    )
+    assert tok3 is not None
+    assert tok3 != tok1
+
+
+def test_activity_freshness_reader_isolation_expiry_toctou_and_pulls_limited_bounds(
+    repository: ListedRepository,
+    fixed_clock: list[Any],
+) -> None:
+    """A7: Reader-scoped poll interval, no current+0.0s TOCTOU, and pulls_limited bounds."""
+    activity.forget()
+    # 1. Reader A has events_poll_interval_s=600 (> REPO_ACTIVITY_TTL_S=180); Reader B has an
+    # unwritten failure without a payload row. Reader B must expire at REPO_ACTIVITY_TTL_S (180s),
+    # NOT inherit Reader A's 600s!
+    payload_a = activity.RepoActivityPayload(
+        fetched_at=utc_stamp(FETCHED_AT),
+        events_poll_interval_s=600,
+        activity_items=(),
+        event_items=(),
+    )
+    publish_repo_activity(
+        repository,
+        reader="gh:alice",
+        payload=payload_a,
+        revision=compute_activity_revision((), ()),
+        activity_etag=None,
+        events_etag=None,
+        stamp=PullRefreshStamp(outcome="succeeded", at=utc_stamp(FETCHED_AT), reader="gh:alice"),
+    )
+    # Record a later unwritten failure for reader B (who has no payload row).
+    later_b = FETCHED_AT + timedelta(seconds=10)
+    activity._UNWRITTEN.remember(
+        repository,
+        PullRefreshStamp(
+            outcome="gh_failed",
+            at=utc_stamp(later_b),
+            reader="gh:bob",
+            message="failed",
+        ),
+    )
+    # At later_b + 30s (within 180s), Reader B is still within default freshness window.
+    fixed_clock[0] = later_b + timedelta(seconds=30)
+    tok_within_ttl = activity._read_catalog_cache_token(
+        repository, include_open_health=False, include_contributors=False, include_stacks=False
+    )
+    # At later_b + 200s (past 180s, still well inside Reader A's 600s!), Reader B MUST flip stale.
+    fixed_clock[0] = later_b + timedelta(seconds=200)
+    tok_past_ttl = activity._read_catalog_cache_token(
+        repository, include_open_health=False, include_contributors=False, include_stacks=False
+    )
+    assert tok_within_ttl is not None and tok_past_ttl is not None
+    assert tok_past_ttl != tok_within_ttl
+
+    # 2. cached_activity_response never serves state="current" with fresh_for_s <= 0.0.
+    activity.forget()
+    fixed_clock[0] = FETCHED_AT
+    _seed_sample_activity(repository)
+    view = ActivityView(repository, None, refreshing=False, catalog_refreshing=False)
+    fresh_ans = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert fresh_ans.envelope["state"] == "current"
+    assert fresh_ans.fresh_s > 0.0
+
+    # Move clock to exact TTL expiry boundary (fresh_for_s == 0.0).
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S)
+    boundary_ans = activity.cached_activity_response(view, window=UpdatesWindow.d30, now_s=NOW_S)
+    assert boundary_ans.envelope["state"] == "stale"
+    assert boundary_ans.fresh_s == 0.0
+
+    # 3. _window_validity_bounds bounds pulls_limited by pulls_overflow_updated_at (or effective_now).
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    duration_30d = activity.WINDOW_SECONDS[UpdatesWindow.d30]
+    assert duration_30d is not None
+    overflow_epoch = NOW_S - 10 * 86_400
+    overflow_iso = utc_stamp(datetime.fromtimestamp(overflow_epoch, tz=UTC))
+    limited_snap = replace(
+        activity._empty_snapshot(),
+        pulls_available=True,
+        pulls_limited=True,
+        pulls_overflow_updated_at=overflow_iso,
+    )
+    vmin, vmax = activity._window_validity_bounds(limited_snap, UpdatesWindow.d30, NOW_S)
+    assert vmin == NOW_S
+    assert vmax == overflow_epoch + duration_30d
+
+    limited_no_ts = replace(limited_snap, pulls_overflow_updated_at=None)
+    vmin2, vmax2 = activity._window_validity_bounds(limited_no_ts, UpdatesWindow.d30, NOW_S)
+    assert vmin2 == NOW_S and vmax2 == NOW_S

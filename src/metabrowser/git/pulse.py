@@ -5238,153 +5238,183 @@ class PulseIndexService:
         ):
             remaining = self._max_commits - len(prior.commit_timestamps)
             if remaining > 0:
-                delta = await _stream_log_walk(
-                    location,
-                    stdin_revisions=(head_oid, f"^{prior.head_oid}"),
-                    head_oid=head_oid,
-                    max_commits=remaining,
-                    prefix_stride=self._prefix_commits,
-                    timeout_s=self._walk_timeout_s,
-                    boundary=boundary,
-                    on_first_commit=on_first,
-                    on_checkpoint=on_checkpoint,
-                )
-                if not delta.truncated:
-                    spliced = _splice_first_parent_chain(
-                        head_oid,
-                        delta.parent_map,
-                        prior.first_parent_oids,
-                        prior.first_parent_timestamps,
-                        prior.first_parent_complete,
-                        object_format=object_format,
+                delta_commits_all_task = asyncio.create_task(
+                    self._resolve_commits_all_concurrent(
+                        location=location,
+                        head_oid=head_oid,
+                        state=state,
                     )
-                    if spliced is not None:
-                        fp_oids, fp_ts, fp_complete = spliced
-                        merged_authors, remap = _merge_authors(prior.authors, delta.authors)
-                        base_commit_count = len(prior.commit_timestamps)
-                        merged_ts = array.array("q", prior.commit_timestamps)
-                        merged_ts.extend(delta.commit_timestamps)
-                        merged_auth = array.array("I", prior.commit_authors)
-                        merged_auth.extend(remap[idx] for idx in delta.commit_authors)
-                        merged_merges = bytearray(prior.commit_is_merge)
-                        merged_merges.extend(delta.commit_is_merge)
-                        merged_co_commits = array.array("I", prior.coauthor_commit_indices)
-                        merged_co_commits.extend(
-                            base_commit_count + cidx for cidx in delta.coauthor_commit_indices
+                )
+                try:
+                    delta = await _stream_log_walk(
+                        location,
+                        stdin_revisions=(head_oid, f"^{prior.head_oid}"),
+                        head_oid=head_oid,
+                        max_commits=remaining,
+                        prefix_stride=self._prefix_commits,
+                        timeout_s=self._walk_timeout_s,
+                        boundary=boundary,
+                        on_first_commit=on_first,
+                        on_checkpoint=on_checkpoint,
+                    )
+                    if not delta.truncated:
+                        spliced = _splice_first_parent_chain(
+                            head_oid,
+                            delta.parent_map,
+                            prior.first_parent_oids,
+                            prior.first_parent_timestamps,
+                            prior.first_parent_complete,
+                            object_format=object_format,
                         )
-                        merged_co_authors = array.array("I", prior.coauthor_author_indices)
-                        merged_co_authors.extend(
-                            remap[aidx] for aidx in delta.coauthor_author_indices
-                        )
-
-                        head_commit = (
-                            None
-                            if delta.head_commit is None
-                            else _CommitHead(
-                                oid=delta.head_commit.oid,
-                                authored_at=delta.head_commit.authored_at,
-                                committed_at=delta.head_commit.committed_at,
-                                author_idx=remap[delta.head_commit.author_idx],
-                                subject=delta.head_commit.subject,
+                        if spliced is not None:
+                            fp_oids, fp_ts, fp_complete = spliced
+                            merged_authors, remap = _merge_authors(prior.authors, delta.authors)
+                            base_commit_count = len(prior.commit_timestamps)
+                            merged_ts = array.array("q", prior.commit_timestamps)
+                            merged_ts.extend(delta.commit_timestamps)
+                            merged_auth = array.array("I", prior.commit_authors)
+                            merged_auth.extend(remap[idx] for idx in delta.commit_authors)
+                            merged_merges = bytearray(prior.commit_is_merge)
+                            merged_merges.extend(delta.commit_is_merge)
+                            merged_co_commits = array.array("I", prior.coauthor_commit_indices)
+                            merged_co_commits.extend(
+                                base_commit_count + cidx for cidx in delta.coauthor_commit_indices
                             )
-                        )
-                        if head_commit is None:
-                            head_commit = prior.latest_commit
+                            merged_co_authors = array.array("I", prior.coauthor_author_indices)
+                            merged_co_authors.extend(
+                                remap[aidx] for aidx in delta.coauthor_author_indices
+                            )
 
-                        ts_candidates = [
-                            t
-                            for t in (prior.first_commit_at, delta.first_commit_at)
-                            if t is not None
-                        ]
-                        first_at = min(ts_candidates) if ts_candidates else None
-                        last_candidates = [
-                            t for t in (prior.last_commit_at, delta.last_commit_at) if t is not None
-                        ]
-                        last_at = max(last_candidates) if last_candidates else None
+                            head_commit = (
+                                None
+                                if delta.head_commit is None
+                                else _CommitHead(
+                                    oid=delta.head_commit.oid,
+                                    authored_at=delta.head_commit.authored_at,
+                                    committed_at=delta.head_commit.committed_at,
+                                    author_idx=remap[delta.head_commit.author_idx],
+                                    subject=delta.head_commit.subject,
+                                )
+                            )
+                            if head_commit is None:
+                                head_commit = prior.latest_commit
 
-                        shallow_candidates = [
-                            t for t in (prior.shallow_since, delta.min_boundary_ts) if t is not None
-                        ]
-                        shallow_since = min(shallow_candidates) if shallow_candidates else None
-                        commits_default = len(merged_ts)
-                        commits_all = await self._resolve_commits_all(
-                            location=location,
-                            head_oid=head_oid,
-                            commits_default=commits_default,
-                            state=state,
-                        )
-                        generation = _index_generation(
-                            scope=PulseScope.default,
-                            head_oid=head_oid,
-                            commits_default=commits_default,
-                            commits_all=commits_all,
-                            first_commit_at=first_at,
-                            last_commit_at=last_at,
-                            truncated=False,
-                            shallow=shallow,
-                            shallow_since=shallow_since,
-                            refs=refs,
-                        )
-                        return (
-                            PulseIndex(
-                                schema_version=PULSE_INDEX_SCHEMA_VERSION,
+                            ts_candidates = [
+                                t
+                                for t in (prior.first_commit_at, delta.first_commit_at)
+                                if t is not None
+                            ]
+                            first_at = min(ts_candidates) if ts_candidates else None
+                            last_candidates = [
+                                t
+                                for t in (prior.last_commit_at, delta.last_commit_at)
+                                if t is not None
+                            ]
+                            last_at = max(last_candidates) if last_candidates else None
+
+                            shallow_candidates = [
+                                t
+                                for t in (prior.shallow_since, delta.min_boundary_ts)
+                                if t is not None
+                            ]
+                            shallow_since = min(shallow_candidates) if shallow_candidates else None
+                            commits_default = len(merged_ts)
+                            raw_delta_all = await delta_commits_all_task
+                            commits_all = (
+                                commits_default
+                                if isinstance(raw_delta_all, _PulseSameAsDefault)
+                                else raw_delta_all
+                            )
+                            generation = _index_generation(
                                 scope=PulseScope.default,
-                                generation=generation,
-                                state_token=state,
                                 head_oid=head_oid,
-                                object_format=object_format,
-                                shallow=shallow,
-                                shallow_boundary=boundary,
-                                shallow_since=shallow_since,
-                                truncated=False,
-                                covers_since=None,
                                 commits_default=commits_default,
                                 commits_all=commits_all,
                                 first_commit_at=first_at,
                                 last_commit_at=last_at,
-                                latest_commit=head_commit,
-                                commit_timestamps=merged_ts,
-                                commit_authors=merged_auth,
-                                commit_is_merge=merged_merges,
-                                coauthor_commit_indices=merged_co_commits,
-                                coauthor_author_indices=merged_co_authors,
-                                authors=merged_authors,
-                                first_parent_oids=fp_oids,
-                                first_parent_timestamps=fp_ts,
-                                first_parent_complete=fp_complete,
+                                truncated=False,
+                                shallow=shallow,
+                                shallow_since=shallow_since,
                                 refs=refs,
-                                graph_clean=graph_clean,
-                            ),
-                            True,
-                        )
+                            )
+                            return (
+                                PulseIndex(
+                                    schema_version=PULSE_INDEX_SCHEMA_VERSION,
+                                    scope=PulseScope.default,
+                                    generation=generation,
+                                    state_token=state,
+                                    head_oid=head_oid,
+                                    object_format=object_format,
+                                    shallow=shallow,
+                                    shallow_boundary=boundary,
+                                    shallow_since=shallow_since,
+                                    truncated=False,
+                                    covers_since=None,
+                                    commits_default=commits_default,
+                                    commits_all=commits_all,
+                                    first_commit_at=first_at,
+                                    last_commit_at=last_at,
+                                    latest_commit=head_commit,
+                                    commit_timestamps=merged_ts,
+                                    commit_authors=merged_auth,
+                                    commit_is_merge=merged_merges,
+                                    coauthor_commit_indices=merged_co_commits,
+                                    coauthor_author_indices=merged_co_authors,
+                                    authors=merged_authors,
+                                    first_parent_oids=fp_oids,
+                                    first_parent_timestamps=fp_ts,
+                                    first_parent_complete=fp_complete,
+                                    refs=refs,
+                                    graph_clean=graph_clean,
+                                ),
+                                True,
+                            )
+                finally:
+                    if not delta_commits_all_task.done():
+                        delta_commits_all_task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await delta_commits_all_task
 
-        # Cold single-pass streaming walk of ``[head_oid]``.
-        walk = await _stream_log_walk(
-            location,
-            stdin_revisions=(head_oid,) if head_oid is not None else (),
-            head_oid=head_oid,
-            max_commits=self._max_commits,
-            prefix_stride=self._prefix_commits,
-            timeout_s=self._walk_timeout_s,
-            boundary=boundary,
-            on_first_commit=on_first,
-            on_checkpoint=on_checkpoint,
+        # Cold single-pass streaming walk of ``[head_oid]``, overlapping ``git rev-list --count``
+        # for ``commits_all`` so the two independent Git processes execute concurrently.
+        commits_all_task = asyncio.create_task(
+            self._resolve_commits_all_concurrent(
+                location=location,
+                head_oid=head_oid,
+                state=state,
+            )
         )
-        fp_oids, fp_ts, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
-        shallow_since = walk.min_boundary_ts
-        if shallow and shallow_since is None and boundary:
-            shallow_since = await _probe_shallow_since(location, boundary)
+        try:
+            walk = await _stream_log_walk(
+                location,
+                stdin_revisions=(head_oid,) if head_oid is not None else (),
+                head_oid=head_oid,
+                max_commits=self._max_commits,
+                prefix_stride=self._prefix_commits,
+                timeout_s=self._walk_timeout_s,
+                boundary=boundary,
+                on_first_commit=on_first,
+                on_checkpoint=on_checkpoint,
+            )
+            fp_oids, fp_ts, fp_complete = _build_first_parent_chain(head_oid, walk.parent_map)
+            shallow_since = walk.min_boundary_ts
+            if shallow and shallow_since is None and boundary:
+                shallow_since = await _probe_shallow_since(location, boundary)
 
-        if walk.truncated and head_oid is not None:
-            commits_default = await _rev_list_count(location, (head_oid,))
-        else:
-            commits_default = len(walk.commit_timestamps)
+            if walk.truncated and head_oid is not None:
+                commits_default = await _rev_list_count(location, (head_oid,))
+            else:
+                commits_default = len(walk.commit_timestamps)
 
-        commits_all = await self._resolve_commits_all(
-            location=location,
-            head_oid=head_oid,
-            commits_default=commits_default,
-            state=state,
+            raw_commits_all = await commits_all_task
+        except BaseException:
+            commits_all_task.cancel()
+            with contextlib.suppress(BaseException):
+                await commits_all_task
+            raise
+
+        commits_all = (
+            commits_default if isinstance(raw_commits_all, _PulseSameAsDefault) else raw_commits_all
         )
         latest = walk.head_commit or walk.newest_commit
         generation = _index_generation(
@@ -5524,14 +5554,13 @@ class PulseIndexService:
             False,
         )
 
-    async def _resolve_commits_all(
+    async def _resolve_commits_all_concurrent(
         self,
         *,
         location: GitLocation,
         head_oid: str | None,
-        commits_default: int | None,
         state: str | None,
-    ) -> int | None:
+    ) -> int | None | _PulseSameAsDefault:
         if state is not None:
             existing_all = self._ready.get((location.identity, PulseScope.all))
             if existing_all is not None and existing_all.state_token == state:
@@ -5544,8 +5573,21 @@ class PulseIndexService:
         if not targets:
             return 0
         if head_oid is not None and set(targets) == {head_oid}:
-            return commits_default
+            return _COMMITS_ALL_SAME_AS_DEFAULT
         return await _rev_list_count(location, targets)
+
+    async def _resolve_commits_all(
+        self,
+        *,
+        location: GitLocation,
+        head_oid: str | None,
+        commits_default: int | None,
+        state: str | None,
+    ) -> int | None:
+        raw = await self._resolve_commits_all_concurrent(
+            location=location, head_oid=head_oid, state=state
+        )
+        return commits_default if isinstance(raw, _PulseSameAsDefault) else raw
 
     async def _resolve_commits_default(
         self,
@@ -5572,6 +5614,13 @@ class PulseIndexService:
         if set(all_targets) == {head_oid}:
             return commits_all
         return await _rev_list_count(location, (head_oid,))
+
+
+class _PulseSameAsDefault:
+    """Sentinel indicating ``scope=all`` targets equal ``{head_oid}`` so ``commits_all == commits_default``."""
+
+
+_COMMITS_ALL_SAME_AS_DEFAULT: Final = _PulseSameAsDefault()
 
 
 @dataclass

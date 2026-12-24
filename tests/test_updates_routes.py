@@ -1302,3 +1302,182 @@ def test_commits_and_refs_sources_enforce_caps_and_clean_early_stop(tmp_path: Pa
     assert refs_res.truncated is True
     assert len(refs_res.changes) == 1
     assert refs_res.coverage.covers_since == format_utc_timestamp(refs_res.changes[0].at)
+
+
+def test_cacheable_update_source_enables_route_memo_and_uncacheable_source_skips_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+
+    token_box = ["v1"]
+    compose_calls = 0
+    real_compose = updates_routes.compose_updates
+
+    async def counted_compose(*args: Any, **kwargs: Any) -> Any:
+        nonlocal compose_calls
+        compose_calls += 1
+        return await real_compose(*args, **kwargs)
+
+    monkeypatch.setattr(updates_routes, "compose_updates", counted_compose)
+
+    class _CacheableSource:
+        @property
+        def id(self) -> str:
+            return "cacheable-plugin"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"release"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+            del query
+            return token_box[0]
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            ver = token_box[0]
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="release", id=ver),
+                        at=NOW_S - 60,
+                        kind="release",
+                        title=f"Release {ver}",
+                        href="/view/",
+                        tie_key=ver,
+                    ),
+                ),
+                token=ver,
+            )
+
+    register_update_source(_CacheableSource())
+    client = TestClient(app)
+
+    r1 = client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)})
+    assert r1.status_code == 200
+    assert compose_calls == 1
+    etag1 = r1.headers["ETag"]
+    assert any(row["title"] == "Release v1" for row in r1.json()["rows"])
+
+    # Repeat 200 and conditional 304 hit route_memo with 0 additional compose_updates calls.
+    r2 = client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)})
+    assert r2.status_code == 200
+    assert r2.headers["ETag"] == etag1
+    assert compose_calls == 1
+
+    r304 = client.get(
+        "/api/updates",
+        params={"window": "30d", "now": str(NOW_S)},
+        headers={"If-None-Match": etag1},
+    )
+    assert r304.status_code == 304
+    assert compose_calls == 1
+
+    # Changing cache_token immediately invalidates route_memo and returns the new release.
+    token_box[0] = "v2"
+    r3 = client.get(
+        "/api/updates",
+        params={"window": "30d", "now": str(NOW_S)},
+        headers={"If-None-Match": etag1},
+    )
+    assert r3.status_code == 200
+    assert r3.headers["ETag"] != etag1
+    assert compose_calls == 2
+    assert any(row["title"] == "Release v2" for row in r3.json()["rows"])
+
+    # Adding an uncacheable custom source (no cache_token method) safely skips route_memo.
+    class _UncacheableSource:
+        @property
+        def id(self) -> str:
+            return "uncacheable-plugin"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"release"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"), token="live"
+            )
+
+    register_update_source(_UncacheableSource())
+    assert (
+        client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)}).status_code == 200
+    )
+    assert (
+        client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)}).status_code == 200
+    )
+    assert compose_calls == 4
+
+
+def test_requested_sources_skips_excluded_extra_source_cache_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A9: Explicit ?sources= skips cache_token() probes for excluded extra sources."""
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+
+    token_calls = 0
+    compose_calls = 0
+    real_compose = updates_routes.compose_updates
+
+    async def counted_compose(*args: Any, **kwargs: Any) -> Any:
+        nonlocal compose_calls
+        compose_calls += 1
+        return await real_compose(*args, **kwargs)
+
+    monkeypatch.setattr(updates_routes, "compose_updates", counted_compose)
+
+    class _TrackedSource:
+        @property
+        def id(self) -> str:
+            return "tracked-extra"
+
+        @property
+        def kinds(self) -> frozenset[str]:
+            return frozenset({"release"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+            nonlocal token_calls
+            assert query.default_branch is None
+            assert query.default_branch_tip is None
+            token_calls += 1
+            return "v1"
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            del query
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"), token="v1"
+            )
+
+    register_update_source(_TrackedSource())
+    client = TestClient(app)
+
+    # Git-only query (?sources=commits) never probes excluded extra sources and still memoizes.
+    r1 = client.get(
+        "/api/updates", params={"window": "30d", "sources": "commits", "now": str(NOW_S)}
+    )
+    assert r1.status_code == 200
+    r2 = client.get(
+        "/api/updates", params={"window": "30d", "sources": "commits", "now": str(NOW_S)}
+    )
+    assert r2.status_code == 200
+    assert token_calls == 0
+    assert compose_calls == 1
+
+    # Query including tracked-extra (or all sources) DOES probe its cache_token (pre + post compose)
+    # and then serves the repeat request from route_memo with 1 token probe and 0 recomposes.
+    r3 = client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)})
+    assert r3.status_code == 200
+    assert token_calls == 2
+    assert compose_calls == 2
+    r4 = client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)})
+    assert r4.status_code == 200
+    assert token_calls == 3
+    assert compose_calls == 2
