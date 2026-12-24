@@ -2461,6 +2461,297 @@ async function main() {
     });
   }
 
+  // ── Step 7 (mb-qdt9): Flicker kill (RECREATED_LOADING === 0), zero duplicate `/api/updates`, 304 ETag polls, speculative POST ──
+  {
+    const prevCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
+    const prevPin = sandbox.METABROWSER_SOURCE_PIN;
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+      provider: "github",
+      owner: "octo",
+      name: "demo",
+      host: "github.com",
+      served_prefix: "",
+      branch: "trunk",
+    };
+    sandbox.METABROWSER_SOURCE_PIN = null;
+
+    // 7a. `RECREATED_LOADING === 0` + zero duplicate `/api/updates` while stale `POST activity-refresh` starts.
+    /** @type {Array<() => void>} */
+    const releaseUpdates = [];
+    /** @type {Array<() => void>} */
+    const releaseGhPost = [];
+    let updatesGetCount = 0;
+    let ghGetCount = 0;
+    let ghPhase = "stale";
+    const raceFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/updates")) {
+        updatesGetCount += 1;
+        const callIndex = updatesGetCount;
+        if (callIndex === 1) {
+          await new Promise((resolve) => {
+            releaseUpdates.push(resolve);
+          });
+        }
+        return makeResponse(
+          200,
+          sampleUpdatesPage1({
+            sources: [
+              { id: "commits", state: "ready", covers_since: "2026-11-20T00:00:00Z", reason: null },
+              {
+                id: "github-activity",
+                state: ghPhase === "current" ? "ready" : "stale",
+                covers_since: "2026-12-01T00:00:00Z",
+                reason: null,
+              },
+            ],
+            next_after: null,
+          }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
+        await new Promise((resolve) => {
+          releaseGhPost.push(resolve);
+        });
+        ghPhase = "refreshing";
+        return makeResponse(202, {
+          refresh: "started",
+          activity: sampleGhActivity({
+            state: "stale",
+            refreshing: true,
+            revision: "gh-stale-rev",
+          }),
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        ghGetCount += 1;
+        if (ghPhase === "stale") {
+          return makeResponse(
+            200,
+            sampleGhActivity({
+              state: "stale",
+              refreshing: false,
+              revision: "gh-stale-rev",
+            }),
+          );
+        }
+        ghPhase = "current";
+        return makeResponse(
+          200,
+          sampleGhActivity({
+            state: "current",
+            refreshing: false,
+            revision: "gh-fresh-rev",
+          }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 7a fetch ${method} ${u}`);
+    };
+
+    const flickerStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-flicker-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(flickerStore, {
+      fetch: raceFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+    const flickerDoc = createMiniDocument();
+    const flickerContainer = flickerDoc.createElement("div");
+    const flickerHandle = await activityView.renderActivityView(
+      flickerContainer,
+      { path: "" },
+      { ...mb, objects: flickerStore, filterControls: fc },
+      { fetch: raceFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    const loadingBeforeTicks = flickerContainer.querySelector(".folder-activity-loading");
+    assert.ok(loadingBeforeTicks, "expected initial loading block while /api/updates is pending");
+
+    // Emit multiple sibling projection notifications while `/api/updates` is still pending.
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    flickerStore.put(
+      {
+        type: "repository",
+        id: "root",
+        href: "/view/",
+        title: "demo",
+        updated_at: "2026-12-20T16:00:00Z",
+      },
+      {
+        feed: "repo-metadata",
+        generation: "meta-tick-1",
+        facets: { standing: { default_branch: "trunk" } },
+        facetRevisions: { standing: "meta-tick-1" },
+      },
+    );
+    await turn();
+    const loadingAfterTicks = flickerContainer.querySelector(".folder-activity-loading");
+    const loadingNodePreserved =
+      Boolean(loadingBeforeTicks) && loadingBeforeTicks === loadingAfterTicks;
+    assert.equal(loadingNodePreserved, true, "activity loading node must not be recreated");
+
+    // Now resolve the first `/api/updates` while `github-activity` is still `stale, refreshing: false`
+    // (POST 202 hasn't returned yet!): MUST NOT fire a duplicate `/api/updates`!
+    assert.equal(releaseUpdates.length, 1);
+    releaseUpdates[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const updatesGetsWhileStalePrePost = updatesGetCount;
+    assert.equal(
+      updatesGetsWhileStalePrePost,
+      1,
+      `expected 1 /api/updates while POST activity-refresh is starting, got ${updatesGetsWhileStalePrePost}`,
+    );
+
+    // Release POST 202 -> background poll settles to `current` with new revision -> ONE refresh!
+    assert.equal(releaseGhPost.length, 1);
+    releaseGhPost[0]();
+    await new Promise((r) => setTimeout(r, 40));
+    await turn();
+    const updatesGetsAfterGhSettled = updatesGetCount;
+    assert.equal(
+      updatesGetsAfterGhSettled,
+      2,
+      `expected exactly 1 follow-up /api/updates after github-activity settled, got ${updatesGetsAfterGhSettled}`,
+    );
+    flickerHandle.dispose();
+
+    // 7b. Conditional 304 Not Modified polling + `{ speculative: true }` auto-refresh on `"github-activity"`.
+    const postBodies = [];
+    const seenIfNoneMatch = [];
+    let pollStep = 0;
+    const etagFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
+        postBodies.push(init.body ? JSON.parse(String(init.body)) : {});
+        return makeResponse(202, {
+          refresh: "started",
+          activity: sampleGhActivity({ state: "stale", refreshing: true, revision: "rev-0" }),
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        const inm = init.headers?.["If-None-Match"] ?? null;
+        if (inm) {
+          seenIfNoneMatch.push(inm);
+        }
+        pollStep += 1;
+        if (pollStep === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"act-stale-0"' }),
+            json: async () =>
+              sampleGhActivity({ state: "stale", refreshing: false, revision: "rev-0" }),
+          };
+        }
+        if (pollStep === 2) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"act-refresh-1"' }),
+            json: async () =>
+              sampleGhActivity({ state: "stale", refreshing: true, revision: "rev-0" }),
+          };
+        }
+        if (pollStep === 3 || pollStep === 4) {
+          assert.equal(inm, '"act-refresh-1"', "poll must send captured ETag in If-None-Match");
+          return {
+            ok: false,
+            status: 304,
+            headers: new Headers({ etag: '"act-refresh-1"' }),
+            json: async () => {
+              throw new Error("304 must not parse JSON");
+            },
+          };
+        }
+        assert.equal(inm, '"act-refresh-1"');
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ etag: '"act-done-2"' }),
+          json: async () =>
+            sampleGhActivity({ state: "current", refreshing: false, revision: "rev-2" }),
+        };
+      }
+      throw new Error(`Unexpected Step 7b fetch ${method} ${u}`);
+    };
+    const etagStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-etag-1", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(etagStore, {
+      fetch: etagFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+    const notifications = [];
+    const specHandle = etagStore.projection(
+      { name: "github-activity", params: { window: "30d" } },
+      { speculative: true },
+    );
+    const unsubSpec = specHandle.subscribe(() => {
+      notifications.push({
+        freshness: specHandle.freshness(),
+        rev: specHandle.get()?.revision ?? null,
+        refreshing: specHandle.get()?.refreshing ?? null,
+      });
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    await turn();
+    const settledState = specHandle.get()?.state ?? null;
+    const settledRev = specHandle.get()?.revision ?? null;
+    unsubSpec();
+    specHandle.release();
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = prevCtx;
+    sandbox.METABROWSER_SOURCE_PIN = prevPin;
+
+    // Notifications should NOT include extra ticks for the two 304 responses!
+    const refreshingNotificationCount = notifications.filter((n) => n.refreshing === true).length;
+    assert.deepEqual(postBodies, [{ speculative: true }]);
+    assert.equal(seenIfNoneMatch.length, 3);
+    assert.equal(settledState, "current");
+    assert.equal(settledRev, "rev-2");
+    assert.equal(
+      refreshingNotificationCount,
+      2,
+      `expected only POST-202 + poll-1 notifications (0 on 304 polls), got ${JSON.stringify(notifications)}`,
+    );
+
+    steps.push({
+      step: "mb-qdt9 flicker kill, zero duplicate updates race, 304 ETag polling, and speculative refresh",
+      recreatedLoading: loadingNodePreserved ? 0 : 1,
+      updatesGetsWhileStalePrePost,
+      updatesGetsAfterGhSettled,
+      ghGetCount,
+      speculativePostBody: postBodies[0] ?? null,
+      ifNoneMatchCount: seenIfNoneMatch.length,
+      refreshingNotificationCount,
+      settledState,
+      settledRev,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

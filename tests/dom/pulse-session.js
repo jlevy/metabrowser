@@ -2952,6 +2952,389 @@ async function main() {
     });
   }
 
+  // ── Step 6 (mb-qdt9): Pulse flicker kill (RECREATED_LOADING === 0), 304 ETag releases polls, & cached github-activity reuse ──
+  {
+    // 6a. Loading node identity preserved across sibling projection & refs notifications while `git-pulse` is pending.
+    let releasePulseReady = () => {};
+    const flickerFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          available: false,
+          reason: "over_cap",
+          commits: [],
+        });
+      }
+      if (u.startsWith("/api/git/pulse")) {
+        await new Promise((resolve) => {
+          releasePulseReady = resolve;
+        });
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      if (u.startsWith("/api/plugin/github/releases-refresh") && method === "POST") {
+        return makeResponse(200, {
+          refresh: "not_due",
+          releases: {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            backing: "releases",
+            revision: "rel-tick-1",
+            generation: "gen-tick-1",
+            refreshing: false,
+            latest_release_id: "RE_v2",
+            rows: sampleGhActivity().releases,
+            next_after: null,
+            complete: true,
+            truncated: false,
+            cached_count: 2,
+            total_count: 2,
+            limit: 50,
+          },
+        });
+      }
+      if (u.startsWith("/api/plugin/github/releases")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          backing: "releases",
+          revision: "rel-tick-1",
+          generation: "gen-tick-1",
+          refreshing: false,
+          latest_release_id: "RE_v2",
+          rows: sampleGhActivity().releases,
+          next_after: null,
+          complete: true,
+          truncated: false,
+          cached_count: 2,
+          total_count: 2,
+          limit: 50,
+        });
+      }
+      if (u.startsWith("/api/plugin/github/repo-metadata")) {
+        return makeResponse(200, sampleRepoMetadata());
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, sampleGhActivity());
+      }
+      throw new Error(`Unexpected Step 6a fetch ${method} ${u}`);
+    };
+    const flickerStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-pulse-flicker", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(flickerStore, {
+      fetch: flickerFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+    const flickerEl = doc.createElement("div");
+    doc.body.append(flickerEl);
+    const flickerHandle = await pulseView.renderPulseView(
+      flickerEl,
+      { path: "" },
+      { ...mb, objects: flickerStore },
+      { isGithub: true, fetch: flickerFetch },
+    );
+    const loadingBefore = flickerEl.querySelector(".folder-pulse-loading");
+    assert.ok(loadingBefore, "expected initial Pulse loading block while git-pulse is indexing");
+    await new Promise((r) => setTimeout(r, 25));
+    await turn();
+    const loadingAfter = flickerEl.querySelector(".folder-pulse-loading");
+    const loadingPreserved = Boolean(loadingBefore) && loadingBefore === loadingAfter;
+    assert.equal(loadingPreserved, true, "Pulse loading block must keep exact DOM node identity");
+    releasePulseReady();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    flickerHandle.dispose();
+    flickerEl.remove();
+
+    // 6b. Conditional 304 Not Modified polling & speculative refresh on `"github-releases"`.
+    const relPostBodies = [];
+    const relIfNoneMatch = [];
+    let relPollStep = 0;
+    const rel304Fetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/plugin/github/releases-refresh") && method === "POST") {
+        relPostBodies.push(init.body ? JSON.parse(String(init.body)) : {});
+        return makeResponse(202, {
+          refresh: "started",
+          releases: {
+            state: "stale",
+            reason: null,
+            freshness: "stale",
+            backing: "releases",
+            revision: "rel-0",
+            generation: "gen-0",
+            refreshing: true,
+            latest_release_id: "RE_v2",
+            rows: sampleGhActivity().releases,
+            next_after: null,
+            complete: true,
+            truncated: false,
+            cached_count: 2,
+            total_count: 15,
+            limit: 50,
+          },
+        });
+      }
+      if (u.startsWith("/api/plugin/github/releases") && method === "GET") {
+        const inm = init.headers?.["If-None-Match"] ?? null;
+        if (inm) {
+          relIfNoneMatch.push(inm);
+        }
+        relPollStep += 1;
+        if (relPollStep === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"rel-stale-0"' }),
+            json: async () => ({
+              state: "stale",
+              reason: null,
+              freshness: "stale",
+              backing: "releases",
+              revision: "rel-0",
+              generation: "gen-0",
+              refreshing: false,
+              latest_release_id: "RE_v2",
+              rows: sampleGhActivity().releases,
+              next_after: null,
+              complete: true,
+              truncated: false,
+              cached_count: 2,
+              total_count: 15,
+              limit: 50,
+            }),
+          };
+        }
+        if (relPollStep === 2) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"rel-refresh-1"' }),
+            json: async () => ({
+              state: "stale",
+              reason: null,
+              freshness: "stale",
+              backing: "releases",
+              revision: "rel-0",
+              generation: "gen-0",
+              refreshing: true,
+              latest_release_id: "RE_v2",
+              rows: sampleGhActivity().releases,
+              next_after: null,
+              complete: true,
+              truncated: false,
+              cached_count: 2,
+              total_count: 15,
+              limit: 50,
+            }),
+          };
+        }
+        if (relPollStep === 3 || relPollStep === 4) {
+          assert.equal(inm, '"rel-refresh-1"');
+          return {
+            ok: false,
+            status: 304,
+            headers: new Headers({ etag: '"rel-refresh-1"' }),
+            json: async () => {
+              throw new Error("304 releases poll must not parse JSON");
+            },
+          };
+        }
+        assert.equal(inm, '"rel-refresh-1"');
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ etag: '"rel-done-2"' }),
+          json: async () => ({
+            state: "current",
+            reason: null,
+            freshness: "current",
+            backing: "releases",
+            revision: "rel-2",
+            generation: "gen-2",
+            refreshing: false,
+            latest_release_id: "RE_v2",
+            rows: sampleGhActivity().releases,
+            next_after: null,
+            complete: true,
+            truncated: false,
+            cached_count: 2,
+            total_count: 15,
+            limit: 50,
+          }),
+        };
+      }
+      throw new Error(`Unexpected Step 6b fetch ${method} ${u}`);
+    };
+    const rel304Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-rel-304", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(rel304Store, {
+      fetch: rel304Fetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+    const relNotifications = [];
+    const rel304Handle = rel304Store.projection({ name: "github-releases" }, { speculative: true });
+    const unsubRel304 = rel304Handle.subscribe(() => {
+      relNotifications.push({
+        freshness: rel304Handle.freshness(),
+        rev: rel304Handle.get()?.revision ?? null,
+        refreshing: rel304Handle.get()?.refreshing ?? null,
+      });
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    await turn();
+    const relSettledState = rel304Handle.get()?.state ?? null;
+    const relSettledRev = rel304Handle.get()?.revision ?? null;
+    unsubRel304();
+    rel304Handle.release();
+
+    const relRefreshingNotifications = relNotifications.filter((n) => n.refreshing === true).length;
+    assert.deepEqual(relPostBodies, [{ speculative: true }]);
+    assert.equal(relIfNoneMatch.length, 3);
+    assert.equal(relRefreshingNotifications, 2);
+    assert.equal(relSettledState, "current");
+    assert.equal(relSettledRev, "rel-2");
+
+    // 6c. Pulse immediately paints from warm cached `"github-activity"` (`{ window: "30d" }`) while branch-scoped query is in flight.
+    let releaseBranchActivity = () => {};
+    const reuseStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-pulse-reuse", repository: "github.com/octo/demo" }),
+    });
+    const reuseFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/plugin/github/activity") && u.includes("branch=")) {
+        await new Promise((resolve) => {
+          releaseBranchActivity = resolve;
+        });
+        return makeResponse(200, sampleGhActivity());
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, sampleGhActivity());
+      }
+      if (u.startsWith("/api/git/pulse/commits")) {
+        return makeResponse(200, {
+          is_repo: true,
+          available: false,
+          reason: "over_cap",
+          commits: [],
+        });
+      }
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, samplePulse());
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      if (u.startsWith("/api/plugin/github/releases")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          backing: "releases",
+          revision: "rel-reuse",
+          generation: "gen-reuse",
+          refreshing: false,
+          latest_release_id: "RE_v2",
+          rows: sampleGhActivity().releases,
+          next_after: null,
+          complete: true,
+          truncated: false,
+          cached_count: 2,
+          total_count: 2,
+          limit: 50,
+        });
+      }
+      if (u.startsWith("/api/plugin/github/repo-metadata")) {
+        return makeResponse(200, sampleRepoMetadata());
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 6c fetch ${u}`);
+    };
+    storeApi.registerPulseProjections(reuseStore, { fetch: reuseFetch, gitPollIntervalMs: 5 });
+    const prewarmedGh = reuseStore.projection({
+      name: "github-activity",
+      params: { window: "30d" },
+    });
+    const prewarmedPulse = reuseStore.projection({
+      name: "git-pulse",
+      params: { window: "30d", scope: "default", include_churn: "1", sync: "0" },
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    await turn();
+    const reuseEl = doc.createElement("div");
+    doc.body.append(reuseEl);
+    const reuseHandle = await pulseView.renderPulseView(
+      reuseEl,
+      { path: "" },
+      { ...mb, objects: reuseStore },
+      { isGithub: true, fetch: reuseFetch },
+    );
+    const pullsKpiImmediatelyAvailable = Boolean(
+      reuseEl.querySelector(".folder-pulse-kpi-pulls")?.textContent?.includes("merged"),
+    );
+    assert.equal(pullsKpiImmediatelyAvailable, true);
+    releaseBranchActivity();
+    await new Promise((r) => setTimeout(r, 15));
+    await turn();
+    reuseHandle.dispose();
+    reuseEl.remove();
+    prewarmedGh.release();
+    prewarmedPulse.release();
+
+    steps.push({
+      step: "mb-qdt9 Pulse flicker kill, 304 ETag releases polling, and warm github-activity reuse",
+      recreatedLoading: loadingPreserved ? 0 : 1,
+      releasesSpeculativePostBody: relPostBodies[0] ?? null,
+      releasesIfNoneMatchCount: relIfNoneMatch.length,
+      releasesRefreshingNotifications: relRefreshingNotifications,
+      releasesSettledState: relSettledState,
+      releasesSettledRev: relSettledRev,
+      pullsKpiImmediatelyAvailable,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

@@ -35,6 +35,8 @@ import {
 } from "./pulse-digest-rows.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
+// Bounds stylesheet wait in environments where `<link>` implements `sheet` without firing `load`.
+const STYLESHEET_WAIT_CAP_MS = 250;
 
 /**
  * Build a static `.git-ref` chip via `mb.refChip` for clickable feed rows (falling back cleanly
@@ -62,6 +64,8 @@ function createRefChipElement(mb, doc, name, options) {
 
 /** @type {WeakMap<Document, Promise<void>>} */
 const loadedSheets = new WeakMap();
+/** @type {WeakSet<Document>} */
+const settledSheets = new WeakSet();
 
 /**
  * Load `activity.css` once per document without adding any bytes to startup or to folders
@@ -74,9 +78,33 @@ export function ensureActivityStyles(doc) {
   let pending = loadedSheets.get(doc);
   if (!pending) {
     const href = new URL("./activity.css", import.meta.url).href;
-    if (typeof doc.querySelector === "function" && doc.querySelector(`link[href="${href}"]`)) {
-      pending = Promise.resolve();
+    const existing =
+      typeof doc.querySelector === "function"
+        ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
+        : null;
+    if (existing) {
+      if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+        settledSheets.add(doc);
+        pending = Promise.resolve();
+      } else {
+        pending = new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            clearTimeout(cap);
+            settledSheets.add(doc);
+            resolve();
+          };
+          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+          existing.addEventListener("load", finish, { once: true });
+          existing.addEventListener("error", finish, { once: true });
+        });
+      }
     } else if (!doc.head || typeof doc.createElement !== "function") {
+      settledSheets.add(doc);
       pending = Promise.resolve();
     } else {
       const link = doc.createElement("link");
@@ -84,11 +112,23 @@ export function ensureActivityStyles(doc) {
       link.href = href;
       if (!("sheet" in link)) {
         doc.head.append(link);
+        settledSheets.add(doc);
         pending = Promise.resolve();
       } else {
         pending = new Promise((resolve) => {
-          link.addEventListener("load", () => resolve(), { once: true });
-          link.addEventListener("error", () => resolve(), { once: true });
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            clearTimeout(cap);
+            settledSheets.add(doc);
+            resolve();
+          };
+          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+          link.addEventListener("load", finish, { once: true });
+          link.addEventListener("error", finish, { once: true });
           doc.head.append(link);
         });
       }
@@ -630,7 +670,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   contentEl.append(feedBand);
   root.append(toolbar, noticeSlot, stateSlot, contentEl);
-  container.replaceChildren(root);
 
   // ── Shared projection handles ─────────────────────────────────────────
   /** @type {MetabrowserProjectionHandle | null} */
@@ -679,6 +718,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   });
 
   let lastNoticeSig = "";
+  let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastActiveFiltersSig = "";
   let lastKindChipsSig = "";
@@ -985,18 +1025,27 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   /**
    * Automatically refresh `"updates"` once whenever `"github-activity"` settles with a newer
-   * content-derived `revision` so freshly fetched GitHub events appear in the feed immediately.
+   * content-derived `revision` (or arrives already `"current"` while `"updates"` still reports
+   * `github-activity` as non-ready) so freshly fetched GitHub events appear in the feed
+   * immediately without firing duplicate `/api/updates` calls while a refresh is starting.
    */
   function handleGhActivitySettlement() {
     if (!isGithub || disposed || !ghActivityHandle) {
       return;
     }
+    const ghFreshness = ghActivityHandle.freshness();
+    if (ghFreshness === "pending") {
+      return;
+    }
     const snap = ghActivityHandle.get();
     if (!snap || typeof snap !== "object") {
+      if (ghFreshness === "refreshing") {
+        sawGhRefreshing = true;
+      }
       return;
     }
     const rec = /** @type {Record<string, unknown>} */ (snap);
-    if (rec.refreshing === true) {
+    if (rec.refreshing === true || ghFreshness === "refreshing") {
       sawGhRefreshing = true;
       return;
     }
@@ -1011,6 +1060,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       sawGhRefreshing = false;
       return;
     }
+    // Never fire a duplicate `/api/updates` when `github-activity` is still `"stale"` before
+    // `POST /api/plugin/github/activity-refresh` flips `refreshing: true`: wait until the
+    // background refresh actually settles (`refreshing: true -> false`) or arrives `"current"`.
+    if (rec.state === "stale" && !sawGhRefreshing) {
+      return;
+    }
     const updatesSnap = updatesHandle?.get();
     const updatesHasPendingGh = Boolean(
       updatesSnap &&
@@ -1020,11 +1075,14 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           /** @type {Record<string, unknown>} */ (updatesSnap).sources
         ).some((s) => s && s.id === "github-activity" && s.state !== "ready"),
     );
+    const settledFromRefresh =
+      sawGhRefreshing &&
+      (prevRev === null || rev !== prevRev || (rec.state === "current" && updatesHasPendingGh));
+    const revChanged = prevRev !== null && rev !== prevRev;
+    const currentAheadOfUpdates = rec.state === "current" && updatesHasPendingGh;
     const shouldRefreshUpdates =
       rev !== lastRefreshedUpdatesForGhRev &&
-      (updatesHasPendingGh ||
-        (prevRev !== null && rev !== prevRev) ||
-        (sawGhRefreshing && (prevRev === null || rev !== prevRev)));
+      (settledFromRefresh || revChanged || currentAheadOfUpdates);
     sawGhRefreshing = false;
     if (shouldRefreshUpdates && updatesHandle && !pinChangedEventSeen) {
       lastRefreshedUpdatesForGhRev = rev;
@@ -1285,19 +1343,25 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
     if (desc.status === "loading") {
       contentEl.hidden = true;
-      const loading = mb.createLoadingProgress("missing", "Loading repository activity");
-      loading.classList.add("folder-activity-loading");
-      stateSlot.replaceChildren(loading);
+      if (lastStatusSig !== "loading") {
+        lastStatusSig = "loading";
+        const loading = mb.createLoadingProgress("missing", "Loading repository activity");
+        loading.classList.add("folder-activity-loading");
+        stateSlot.replaceChildren(loading);
+      }
       stateSlot.hidden = false;
       return;
     }
 
     if (desc.status === "not_repo") {
       contentEl.hidden = true;
-      const empty = doc.createElement("p");
-      empty.className = "folder-activity-empty";
-      empty.textContent = "This folder is not a Git repository.";
-      stateSlot.replaceChildren(empty);
+      if (lastStatusSig !== "not_repo") {
+        lastStatusSig = "not_repo";
+        const empty = doc.createElement("p");
+        empty.className = "folder-activity-empty";
+        empty.textContent = "This folder is not a Git repository.";
+        stateSlot.replaceChildren(empty);
+      }
       stateSlot.hidden = false;
       resolveInitial();
       return;
@@ -1305,29 +1369,34 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
     if (desc.status === "error") {
       contentEl.hidden = true;
-      const alert = doc.createElement("div");
-      alert.className = "notice folder-activity-notice";
-      alert.setAttribute("data-severity", "error");
-      alert.setAttribute("role", "alert");
-      const msg = doc.createElement("span");
-      msg.textContent = desc.errorMessage ?? "Could not load repository activity.";
-      alert.append(msg);
-      if (desc.errorRetryable && updatesHandle) {
-        const retry = doc.createElement("button");
-        retry.type = "button";
-        retry.className = "btn";
-        retry.textContent = "Retry";
-        retry.addEventListener("click", () => {
-          void updatesHandle?.refresh().catch(() => {});
-        });
-        alert.append(retry);
+      const sig = JSON.stringify(["error", desc.errorMessage, desc.errorRetryable]);
+      if (lastStatusSig !== sig) {
+        lastStatusSig = sig;
+        const alert = doc.createElement("div");
+        alert.className = "notice folder-activity-notice";
+        alert.setAttribute("data-severity", "error");
+        alert.setAttribute("role", "alert");
+        const msg = doc.createElement("span");
+        msg.textContent = desc.errorMessage ?? "Could not load repository activity.";
+        alert.append(msg);
+        if (desc.errorRetryable && updatesHandle) {
+          const retry = doc.createElement("button");
+          retry.type = "button";
+          retry.className = "btn";
+          retry.textContent = "Retry";
+          retry.addEventListener("click", () => {
+            void updatesHandle?.refresh().catch(() => {});
+          });
+          alert.append(retry);
+        }
+        stateSlot.replaceChildren(alert);
       }
-      stateSlot.replaceChildren(alert);
       stateSlot.hidden = false;
       resolveInitial();
       return;
     }
 
+    lastStatusSig = "";
     stateSlot.hidden = true;
     stateSlot.replaceChildren();
     contentEl.hidden = false;
@@ -1392,6 +1461,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   acquireGhActivity();
   acquireUpdates();
+  if (!settledSheets.has(doc)) {
+    await stylesReady;
+  }
+  container.replaceChildren(root);
   repaint();
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -1414,6 +1487,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       return;
     }
     disposed = true;
+    lastStatusSig = "";
     clearTimeout(readyTimer);
     resolveInitial();
     unbindToolbarControls();

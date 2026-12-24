@@ -45,12 +45,16 @@ import {
 } from "./pulse-timeline-chart.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
+// Bounds stylesheet wait in environments where `<link>` implements `sheet` without firing `load`.
+const STYLESHEET_WAIT_CAP_MS = 250;
 const PULL_MORE_TIP_LIMIT = 5;
 let pulseInstanceSequence = 0;
 let releaseNotesIdSequence = 0;
 
 /** @type {WeakMap<Document, Promise<void>>} */
 const loadedPulseSheets = new WeakMap();
+/** @type {WeakSet<Document>} */
+const settledPulseSheets = new WeakSet();
 
 /**
  * Load `pulse-tab.css` once per document without adding any bytes to startup or to folders
@@ -63,9 +67,33 @@ export function ensurePulseStyles(doc) {
   let pending = loadedPulseSheets.get(doc);
   if (!pending) {
     const href = new URL("./pulse-tab.css", import.meta.url).href;
-    if (typeof doc.querySelector === "function" && doc.querySelector(`link[href="${href}"]`)) {
-      pending = Promise.resolve();
+    const existing =
+      typeof doc.querySelector === "function"
+        ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
+        : null;
+    if (existing) {
+      if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+        settledPulseSheets.add(doc);
+        pending = Promise.resolve();
+      } else {
+        pending = new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            clearTimeout(cap);
+            settledPulseSheets.add(doc);
+            resolve();
+          };
+          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+          existing.addEventListener("load", finish, { once: true });
+          existing.addEventListener("error", finish, { once: true });
+        });
+      }
     } else if (!doc.head || typeof doc.createElement !== "function") {
+      settledPulseSheets.add(doc);
       pending = Promise.resolve();
     } else {
       const link = doc.createElement("link");
@@ -73,11 +101,23 @@ export function ensurePulseStyles(doc) {
       link.href = href;
       if (!("sheet" in link)) {
         doc.head.append(link);
+        settledPulseSheets.add(doc);
         pending = Promise.resolve();
       } else {
         pending = new Promise((resolve) => {
-          link.addEventListener("load", () => resolve(), { once: true });
-          link.addEventListener("error", () => resolve(), { once: true });
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            clearTimeout(cap);
+            settledPulseSheets.add(doc);
+            resolve();
+          };
+          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+          link.addEventListener("load", finish, { once: true });
+          link.addEventListener("error", finish, { once: true });
           doc.head.append(link);
         });
       }
@@ -563,7 +603,6 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
   contentEl.append(summaryBand, releasesSection, refsSection);
   root.append(toolbar, noticeSlot, stateSlot, contentEl);
-  container.replaceChildren(root);
 
   // ── Shared projection handles ─────────────────────────────────────────
   /** @type {MetabrowserProjectionHandle | null} */
@@ -636,6 +675,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   const releaseDomCache = new Map();
 
   let lastNoticeSig = "";
+  let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastSummarySig = "";
   let lastReleasesFooterSig = "";
@@ -2256,7 +2296,14 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       (typeof window !== "undefined" && window.MetabrowserSourcePinGuard?.hasChanged?.() === true);
     const pulseSnap = pulseHandle?.get() ?? null;
     const commitBarsSnap = commitBarsHandle?.get() ?? null;
-    const ghSnap = ghActivityHandle?.get() ?? null;
+    const ghSnap =
+      ghActivityHandle?.get() ??
+      (isGithub && typeof mb.objects?.peekProjection === "function"
+        ? (mb.objects.peekProjection({
+            name: "github-activity",
+            params: { window: activeWindow },
+          }) ?? null)
+        : null);
     const releasesSnap = releasesHandle?.get() ?? null;
     const ghContributorsSnap = githubContributorsHandle?.get() ?? null;
     const metaSnap =
@@ -2300,22 +2347,29 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
     if (desc.status === "loading") {
       contentEl.hidden = true;
-      const loading = mb.createLoadingProgress("missing", "Loading repository pulse");
-      loading.classList.add("folder-pulse-loading");
-      stateSlot.replaceChildren(loading);
+      if (lastStatusSig !== "loading") {
+        lastStatusSig = "loading";
+        const loading = mb.createLoadingProgress("missing", "Loading repository pulse");
+        loading.classList.add("folder-pulse-loading");
+        stateSlot.replaceChildren(loading);
+      }
       stateSlot.hidden = false;
       return;
     }
 
     if (desc.status === "not_repo" || desc.status === "empty") {
       contentEl.hidden = true;
-      const empty = doc.createElement("p");
-      empty.className = "folder-pulse-empty";
-      empty.textContent =
-        desc.status === "not_repo"
-          ? "This folder is not a Git repository."
-          : "No commits yet in this repository.";
-      stateSlot.replaceChildren(empty);
+      const sig = desc.status;
+      if (lastStatusSig !== sig) {
+        lastStatusSig = sig;
+        const empty = doc.createElement("p");
+        empty.className = "folder-pulse-empty";
+        empty.textContent =
+          desc.status === "not_repo"
+            ? "This folder is not a Git repository."
+            : "No commits yet in this repository.";
+        stateSlot.replaceChildren(empty);
+      }
       stateSlot.hidden = false;
       resolveInitial();
       return;
@@ -2323,29 +2377,34 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
     if (desc.status === "error") {
       contentEl.hidden = true;
-      const alert = doc.createElement("div");
-      alert.className = "notice folder-pulse-notice";
-      alert.setAttribute("data-severity", "error");
-      alert.setAttribute("role", "alert");
-      const msg = doc.createElement("span");
-      msg.textContent = desc.errorMessage ?? "Could not load repository pulse.";
-      alert.append(msg);
-      if (desc.errorRetryable && pulseHandle) {
-        const retry = doc.createElement("button");
-        retry.type = "button";
-        retry.className = "btn";
-        retry.textContent = "Retry";
-        retry.addEventListener("click", () => {
-          void pulseHandle?.refresh().catch(() => {});
-        });
-        alert.append(retry);
+      const sig = JSON.stringify(["error", desc.errorMessage, desc.errorRetryable]);
+      if (lastStatusSig !== sig) {
+        lastStatusSig = sig;
+        const alert = doc.createElement("div");
+        alert.className = "notice folder-pulse-notice";
+        alert.setAttribute("data-severity", "error");
+        alert.setAttribute("role", "alert");
+        const msg = doc.createElement("span");
+        msg.textContent = desc.errorMessage ?? "Could not load repository pulse.";
+        alert.append(msg);
+        if (desc.errorRetryable && pulseHandle) {
+          const retry = doc.createElement("button");
+          retry.type = "button";
+          retry.className = "btn";
+          retry.textContent = "Retry";
+          retry.addEventListener("click", () => {
+            void pulseHandle?.refresh().catch(() => {});
+          });
+          alert.append(retry);
+        }
+        stateSlot.replaceChildren(alert);
       }
-      stateSlot.replaceChildren(alert);
       stateSlot.hidden = false;
       resolveInitial();
       return;
     }
 
+    lastStatusSig = "";
     stateSlot.hidden = true;
     stateSlot.replaceChildren();
     contentEl.hidden = false;
@@ -2454,6 +2513,10 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   syncCommitBarsForPulse();
   syncBranchesForGhActivity();
   void loadRefs();
+  if (!settledPulseSheets.has(doc)) {
+    await stylesReady;
+  }
+  container.replaceChildren(root);
   repaint();
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -2475,6 +2538,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       return;
     }
     disposed = true;
+    lastStatusSig = "";
     clearTimeout(readyTimer);
     refsController?.abort();
     refsController = null;

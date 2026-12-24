@@ -28,11 +28,15 @@ import {
 } from "./pulse-timeline-chart.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
+// Bounds stylesheet wait in environments where `<link>` implements `sheet` without firing `load`.
+const STYLESHEET_WAIT_CAP_MS = 250;
 const SEARCH_DEBOUNCE_MS = 180;
 let contributorsInstanceSequence = 0;
 
 /** @type {WeakMap<Document, Promise<void>>} */
 const loadedSheets = new WeakMap();
+/** @type {WeakSet<Document>} */
+const settledSheets = new WeakSet();
 
 /**
  * Load `contributors.css` once per document without adding any bytes to startup or to folders
@@ -46,9 +50,33 @@ export function ensureContributorsStyles(doc) {
   let pending = loadedSheets.get(doc);
   if (!pending) {
     const href = new URL("./contributors.css", import.meta.url).href;
-    if (typeof doc.querySelector === "function" && doc.querySelector(`link[href="${href}"]`)) {
-      pending = Promise.resolve();
+    const existing =
+      typeof doc.querySelector === "function"
+        ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
+        : null;
+    if (existing) {
+      if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+        settledSheets.add(doc);
+        pending = Promise.resolve();
+      } else {
+        pending = new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            clearTimeout(cap);
+            settledSheets.add(doc);
+            resolve();
+          };
+          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+          existing.addEventListener("load", finish, { once: true });
+          existing.addEventListener("error", finish, { once: true });
+        });
+      }
     } else if (!doc.head || typeof doc.createElement !== "function") {
+      settledSheets.add(doc);
       pending = Promise.resolve();
     } else {
       const link = doc.createElement("link");
@@ -56,11 +84,23 @@ export function ensureContributorsStyles(doc) {
       link.href = href;
       if (!("sheet" in link)) {
         doc.head.append(link);
+        settledSheets.add(doc);
         pending = Promise.resolve();
       } else {
         pending = new Promise((resolve) => {
-          link.addEventListener("load", () => resolve(), { once: true });
-          link.addEventListener("error", () => resolve(), { once: true });
+          let done = false;
+          const finish = () => {
+            if (done) {
+              return;
+            }
+            done = true;
+            clearTimeout(cap);
+            settledSheets.add(doc);
+            resolve();
+          };
+          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+          link.addEventListener("load", finish, { once: true });
+          link.addEventListener("error", finish, { once: true });
           doc.head.append(link);
         });
       }
@@ -507,7 +547,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   layoutEl.append(mainCol, profileAside);
   root.append(toolbar, noticeSlot, stateSlot, layoutEl);
-  container.replaceChildren(root);
 
   // ── Shared projection handles ─────────────────────────────────────────
   /** @type {MetabrowserProjectionHandle | null} */
@@ -562,6 +601,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const profileAvatarCache = { avatarUrl: null, identityEl: null };
 
   let lastNoticeSig = "";
+  let lastStatusSig = "";
   let lastTimelineSig = "";
   let lastFreshnessSig = "";
   let lastProfileBodySig = "";
@@ -1746,22 +1786,29 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
     if (desc.status === "loading") {
       layoutEl.hidden = true;
-      const loading = mb.createLoadingProgress("missing", "Loading contributors");
-      loading.classList.add("folder-contributors-loading");
-      stateSlot.replaceChildren(loading);
+      if (lastStatusSig !== "loading") {
+        lastStatusSig = "loading";
+        const loading = mb.createLoadingProgress("missing", "Loading contributors");
+        loading.classList.add("folder-contributors-loading");
+        stateSlot.replaceChildren(loading);
+      }
       stateSlot.hidden = false;
       return;
     }
 
     if (desc.status === "not_repo" || desc.status === "empty") {
       layoutEl.hidden = true;
-      const empty = doc.createElement("p");
-      empty.className = "folder-contributors-empty";
-      empty.textContent =
-        desc.status === "not_repo"
-          ? "This folder is not a Git repository."
-          : "No commits yet in this repository.";
-      stateSlot.replaceChildren(empty);
+      const sig = desc.status;
+      if (lastStatusSig !== sig) {
+        lastStatusSig = sig;
+        const empty = doc.createElement("p");
+        empty.className = "folder-contributors-empty";
+        empty.textContent =
+          desc.status === "not_repo"
+            ? "This folder is not a Git repository."
+            : "No commits yet in this repository.";
+        stateSlot.replaceChildren(empty);
+      }
       stateSlot.hidden = false;
       resolveInitial();
       return;
@@ -1769,29 +1816,34 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
     if (desc.status === "error") {
       layoutEl.hidden = true;
-      const alert = doc.createElement("div");
-      alert.className = "notice folder-contributors-notice";
-      alert.setAttribute("data-severity", "error");
-      alert.setAttribute("role", "alert");
-      const msg = doc.createElement("span");
-      msg.textContent = desc.errorMessage ?? "Could not load contributors.";
-      alert.append(msg);
-      if (desc.errorRetryable && baseDirHandle) {
-        const retry = doc.createElement("button");
-        retry.type = "button";
-        retry.className = "btn";
-        retry.textContent = "Retry";
-        retry.addEventListener("click", () => {
-          void baseDirHandle?.refresh().catch(() => {});
-        });
-        alert.append(retry);
+      const sig = JSON.stringify(["error", desc.errorMessage, desc.errorRetryable]);
+      if (lastStatusSig !== sig) {
+        lastStatusSig = sig;
+        const alert = doc.createElement("div");
+        alert.className = "notice folder-contributors-notice";
+        alert.setAttribute("data-severity", "error");
+        alert.setAttribute("role", "alert");
+        const msg = doc.createElement("span");
+        msg.textContent = desc.errorMessage ?? "Could not load contributors.";
+        alert.append(msg);
+        if (desc.errorRetryable && baseDirHandle) {
+          const retry = doc.createElement("button");
+          retry.type = "button";
+          retry.className = "btn";
+          retry.textContent = "Retry";
+          retry.addEventListener("click", () => {
+            void baseDirHandle?.refresh().catch(() => {});
+          });
+          alert.append(retry);
+        }
+        stateSlot.replaceChildren(alert);
       }
-      stateSlot.replaceChildren(alert);
       stateSlot.hidden = false;
       resolveInitial();
       return;
     }
 
+    lastStatusSig = "";
     stateSlot.hidden = true;
     stateSlot.replaceChildren();
     layoutEl.hidden = false;
@@ -1893,6 +1945,10 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   }
 
   acquireDirectoryBase();
+  if (!settledSheets.has(doc)) {
+    await stylesReady;
+  }
+  container.replaceChildren(root);
   repaint();
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -1914,6 +1970,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       return;
     }
     disposed = true;
+    lastStatusSig = "";
     clearTimeout(readyTimer);
     if (searchDebounceTimer !== null) {
       clearTimeout(searchDebounceTimer);

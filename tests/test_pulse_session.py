@@ -323,3 +323,18 @@ def test_pulse_stacked_commit_bars_pr_stack_brackets_toggle_and_degradation(
         "stackedBars": 0,
         "noticeCount": 0,
     }
+
+
+def test_pulse_flicker_kill_304_etag_releases_and_warm_activity_reuse(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "mb-qdt9 Pulse flicker kill, 304 ETag releases polling, and warm github-activity reuse"
+    ]
+    assert step["recreatedLoading"] == 0
+    assert step["releasesSpeculativePostBody"] == {"speculative": True}
+    assert step["releasesIfNoneMatchCount"] == 3
+    assert step["releasesRefreshingNotifications"] == 2
+    assert step["releasesSettledState"] == "current"
+    assert step["releasesSettledRev"] == "rel-2"
+    assert step["pullsKpiImmediatelyAvailable"] is True

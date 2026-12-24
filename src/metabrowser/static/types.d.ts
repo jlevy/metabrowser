@@ -4376,6 +4376,9 @@ declare global {
     pulls: ReadonlyArray<MetabrowserCommitGroupPull>;
     stacks: ReadonlyArray<MetabrowserCommitGroupStack>;
   }
+  interface MetabrowserProjectionAcquireOptions {
+    speculative?: boolean;
+  }
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
     fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;
@@ -4383,11 +4386,12 @@ declare global {
   interface MetabrowserProjectionSource {
     scope?: MetabrowserObjectScope;
     initial?(): unknown;
-    read(): Promise<unknown> | unknown;
+    read(options?: MetabrowserProjectionAcquireOptions): Promise<unknown> | unknown;
     refresh?(options?: unknown): Promise<unknown> | unknown;
     seedObjects?(snapshot: unknown, store: MetabrowserObjectsApi): void;
     onIdle?(): void;
-    onResume?(snapshot: unknown): void;
+    onResume?(snapshot: unknown, options?: MetabrowserProjectionAcquireOptions): void;
+    onAcquire?(snapshot: unknown, options?: MetabrowserProjectionAcquireOptions): void;
     onInvalidate?(): void;
     dispose?(): void;
   }
@@ -4496,7 +4500,10 @@ declare global {
       options?: { facets?: readonly string[]; signal?: AbortSignal },
     ): Promise<MetabrowserObjectRecord | undefined>;
     collection(ref: MetabrowserCollectionRef): MetabrowserCollectionHandle;
-    projection(ref: MetabrowserProjectionRef): MetabrowserProjectionHandle;
+    projection(
+      ref: MetabrowserProjectionRef,
+      options?: MetabrowserProjectionAcquireOptions,
+    ): MetabrowserProjectionHandle;
     peekProjection?(ref: MetabrowserProjectionRef): unknown;
     registerType(type: string, spec: MetabrowserObjectTypeRegistration): void;
     registerCollection(name: string, openHandle: MetabrowserCollectionFactory): void;

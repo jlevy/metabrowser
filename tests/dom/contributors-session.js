@@ -2280,6 +2280,84 @@ async function main() {
     });
   }
 
+  // ── Step 7 (mb-qdt9): Contributors flicker kill (`RECREATED_LOADING === 0`) ──
+  {
+    const doc = createMiniDocument();
+    const flickerSandbox = createSdkSandbox({ document: doc });
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    globalThis.window = flickerSandbox;
+    globalThis.document = doc;
+    let loadingPreserved = false;
+    try {
+      let releaseContributors = () => {};
+      const flickerFetch = async (url) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/contributors")) {
+          await new Promise((resolve) => {
+            releaseContributors = resolve;
+          });
+          return makeResponse(200, SAMPLE_GIT_ENV);
+        }
+        if (u.startsWith("/api/git/contributor?")) {
+          return makeResponse(200, SAMPLE_GIT_DETAIL);
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, SAMPLE_GH_SNAPSHOT);
+        }
+        throw new Error(`Unexpected Step 7 fetch ${u}`);
+      };
+      const flickerStoreApi = flickerSandbox.MetabrowserObjectStore;
+      const flickerStore = flickerStoreApi.createObjectStore({
+        getScope: () => ({ revision: "rev-contrib-flicker", repository: "github.com/octo/demo" }),
+      });
+      flickerStoreApi.registerPulseProjections(flickerStore, {
+        fetch: flickerFetch,
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+        maxPolls: 10,
+      });
+      const mbFlicker = Object.assign(Object.create(flickerSandbox.metabrowser), {
+        objects: flickerStore,
+        navigation: {
+          current: () => ({ path: "", fragment: "" }),
+          open: async () => {},
+          openRoute: () => true,
+        },
+      });
+      const container = doc.createElement("div");
+      doc.body.append(container);
+      const handle = await viewMod.renderContributorsView(container, { path: "" }, mbFlicker, {
+        isGithub: true,
+        pagePath: "/view/",
+        debounceMs: 0,
+      });
+      const loadingBefore = container.querySelector(".folder-contributors-loading");
+      assert.ok(loadingBefore, "expected initial Contributors loading block while pending");
+      await new Promise((r) => setTimeout(r, 25));
+      await turn();
+      const loadingAfter = container.querySelector(".folder-contributors-loading");
+      loadingPreserved = Boolean(loadingBefore) && loadingBefore === loadingAfter;
+      assert.equal(
+        loadingPreserved,
+        true,
+        "Contributors loading block must keep DOM node identity",
+      );
+      releaseContributors();
+      await new Promise((r) => setTimeout(r, 20));
+      await turn();
+      handle.dispose();
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+    }
+
+    steps.push({
+      step: "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
+      recreatedLoading: loadingPreserved ? 0 : 1,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 
