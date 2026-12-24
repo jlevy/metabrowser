@@ -5,12 +5,12 @@ title: "Issues Phase 5: Shared Conversation view extraction, /issue/<n> page, an
 kind: feature
 status: open
 priority: 2
-version: 1
-spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01m9twcn4jcva1ffc97arqxgw6
 created_at: 2026-12-19T16:06:06.900Z
-updated_at: 2026-12-19T16:06:06.900Z
+updated_at: 2026-12-24T17:47:03.056Z
 ---
 Implement Phase 5 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): extract shared builtin_plugins/github/conversation-view.js from pull-page.js, per-issue Model 3 ProviderBlobStore cache (issue-<n>.json + issue_refresh_stamps) and issue-markdown worker, /issue/<n> page and github.com/.../issues/<n> routing, bi-directional #N links across PRs/Issues, and full Overview/Activity/Contributors in-app upgrade.
