@@ -1,7 +1,8 @@
 export const PLACEMENT_ORDER = Object.freeze({ summary: 0, content: 1, supplemental: 2 });
 const PRESENTATIONS = new Set(["surface", "document"]);
 /** @typedef {{message: string, retryable: boolean}} PanelErrorClassification */
-/** @typedef {{label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", resolve: (...args: Array<any>) => any, mount: (...args: Array<any>) => any, order?: number, required?: boolean, printable?: boolean, collapsible?: boolean, defaultExpanded?: boolean, classifyError?: (error: unknown) => PanelErrorClassification}} PanelSpec */
+/** @typedef {{label: string, href: string, className?: string, viewId?: string, fragment?: string}} PanelHeadingAction */
+/** @typedef {{label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", resolve: (...args: Array<any>) => any, mount: (...args: Array<any>) => any, order?: number, required?: boolean, printable?: boolean, collapsible?: boolean, defaultExpanded?: boolean, persistCollapsed?: boolean, sectionName?: string, headingAction?: PanelHeadingAction, classifyError?: (error: unknown) => PanelErrorClassification}} PanelSpec */
 /** @typedef {Readonly<PanelSpec & {id: string}>} PanelDescriptor */
 
 /** @param {string} id */
@@ -9,6 +10,19 @@ export function validatePanelId(id) {
   if (!/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(id)) {
     throw new TypeError("panel id must be plugin-qualified, for example example.license");
   }
+}
+
+/** @param {unknown} raw @returns {boolean} */
+function isSafeRelativeHref(raw) {
+  return (
+    typeof raw === "string" &&
+    raw.length > 0 &&
+    raw === raw.trim() &&
+    !/\p{Cc}/u.test(raw) &&
+    raw.startsWith("/") &&
+    !raw.startsWith("//") &&
+    !raw.startsWith("/\\")
+  );
 }
 
 /** @param {PanelSpec} spec */
@@ -45,6 +59,39 @@ export function validatePanelSpec(spec) {
   }
   if (spec.defaultExpanded !== undefined && typeof spec.defaultExpanded !== "boolean") {
     throw new TypeError("panel defaultExpanded must be boolean");
+  }
+  if (spec.persistCollapsed !== undefined && typeof spec.persistCollapsed !== "boolean") {
+    throw new TypeError("panel persistCollapsed must be boolean");
+  }
+  if (
+    spec.sectionName !== undefined &&
+    (typeof spec.sectionName !== "string" || !spec.sectionName.trim())
+  ) {
+    throw new TypeError("panel sectionName must be a non-empty string");
+  }
+  if (spec.headingAction !== undefined) {
+    const action = spec.headingAction;
+    if (!action || typeof action !== "object") {
+      throw new TypeError("panel headingAction must be an object");
+    }
+    if (typeof action.label !== "string" || !action.label.trim()) {
+      throw new TypeError("panel headingAction.label must be a non-empty string");
+    }
+    if (!isSafeRelativeHref(action.href)) {
+      throw new TypeError("panel headingAction.href must be a safe root-relative path");
+    }
+    if (action.className !== undefined && typeof action.className !== "string") {
+      throw new TypeError("panel headingAction.className must be a string");
+    }
+    if (
+      action.viewId !== undefined &&
+      (typeof action.viewId !== "string" || !action.viewId.trim())
+    ) {
+      throw new TypeError("panel headingAction.viewId must be a non-empty string");
+    }
+    if (action.fragment !== undefined && typeof action.fragment !== "string") {
+      throw new TypeError("panel headingAction.fragment must be a string");
+    }
   }
   if (spec.classifyError !== undefined && typeof spec.classifyError !== "function") {
     throw new TypeError("panel classifyError must be a function");

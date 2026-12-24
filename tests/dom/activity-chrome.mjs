@@ -1,5 +1,5 @@
 // Streamlined `Activity` (`Y`) root folder view (dedicated chronological Activity Feed
-// immediately at the top with zero telemetry bands above it), Overview `Full activity`
+// immediately at the top with zero telemetry bands above it), Overview `All activity`
 // handoff, `Contributors` -> `Activity` contributor filter handoff, GitHub `/activity`
 // counterpart routing, and offline/isolation guarantees verified in headless Chrome against
 // live `metab` servers (GitHub checkout + subfolder, local-only Git repo, plain folder).
@@ -236,7 +236,7 @@ try {
     }
   });
 
-  // ── 1. GitHub checkout root Overview -> Full activity -> streamlined Activity (Y) ──
+  // ── 1. GitHub checkout root Overview -> All activity -> streamlined Activity (Y) ──
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],
   });
@@ -246,21 +246,21 @@ try {
     `(() => {
       const shown = ${COMMITTED_VIEW};
       if (!shown || shown.tab.dataset.tab !== "overview") return false;
-      const fullLink = shown.view.querySelector(".repo-pulse-full-activity");
+      const allLink = shown.view.querySelector(".repo-pulse-all-activity");
       const recentItems = shown.view.querySelectorAll(".repo-pulse-activity-row").length;
-      return Boolean(fullLink && recentItems > 0);
+      return Boolean(allLink && recentItems > 0);
     })()`,
   );
 
   const overviewCheck = await d.evaluate(`(() => {
     const shown = ${COMMITTED_VIEW};
-    const subheadings = [...shown.view.querySelectorAll(".repo-pulse-col-heading")];
+    const recentSection = shown.view.querySelector('.folder-overview-panel[data-section="recent-activity"]');
     const tabs = [...shown.pane.querySelectorAll(":scope > .tab-bar > .tab-btn")].map((b) => b.dataset.tab);
     return {
       tabs,
-      fullActivityHref: shown.view.querySelector(".repo-pulse-full-activity")?.getAttribute("href"),
-      recentHeadingHasTally: (subheadings[1]?.innerHTML ?? "").includes("heading-tally"),
-      recentTitles: [...shown.view.querySelectorAll(".repo-pulse-activity-title")].map((e) => e.textContent?.trim()),
+      allActivityHref: recentSection?.querySelector(".repo-pulse-all-activity")?.getAttribute("href"),
+      recentHeadingHasTally: (recentSection?.querySelector(".folder-overview-panel-heading")?.innerHTML ?? "").includes("heading-tally"),
+      recentTitles: [...(recentSection?.querySelectorAll(".repo-pulse-activity-title") ?? [])].map((e) => e.textContent?.trim()),
     };
   })()`);
   assert.deepEqual(
@@ -268,12 +268,12 @@ try {
     ["overview", "pulse", "activity", "contributors", "treemap"],
     `expected tab order Overview · Pulse · Activity · Contributors · Treemap, got ${JSON.stringify(overviewCheck.tabs)}`,
   );
-  assert.equal(overviewCheck.fullActivityHref, "/view/#activity");
+  assert.equal(overviewCheck.allActivityHref, "/view/#activity");
   assert.equal(overviewCheck.recentHeadingHasTally, false);
   report.overview = overviewCheck;
 
-  // Click Overview `Full activity` link -> opens streamlined Activity (Y) with feed immediately at top!
-  await d.evaluate(`document.querySelector(".repo-pulse-full-activity").click()`);
+  // Click Overview `All activity` link -> opens streamlined Activity (Y) with feed immediately at top!
+  await d.evaluate(`document.querySelector(".repo-pulse-all-activity").click()`);
   await reach(
     "github_activity_ready",
     `(() => {

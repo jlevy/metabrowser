@@ -221,6 +221,13 @@ def _build_git_repo(
         target = root / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+        # Also touch `src/util.py` in `alice_home_2` so Alice's 5 commits touch `src/` 5/5 (100%),
+        # `docs/` 2/5 (40%), and `(root)` 1/5 (20%) — exercising distinct percentage character widths
+        # (4 chars vs 3 chars) under `.folder-contributors-areas-list` subgrid alignment (`mb-rq3c`).
+        if key == "alice_home_2":
+            (root / "src" / "util.py").write_text(
+                "VALUE = 1\n# synced with docs\n", encoding="utf-8"
+            )
         _git(root, "add", "-A")
         _git(
             root,

@@ -226,7 +226,7 @@ def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(
         "overview shared updates upgrade, clickable sparkline, zero-duplicate switch, and contributors -> activity handoff"
     ]
     overview = step["overview"]
-    assert overview["fullActivityHref"] == "/view/#activity"
+    assert overview["allActivityHref"] == "/view/#activity"
     assert overview["releasesCountHref"] == "/view/#pulse-releases"
     assert overview["railReleaseHref"] == "/view/#pulse-releases"
     assert overview["recentHeadingHasTally"] is False

@@ -292,8 +292,10 @@ try {
       const shown = ${COMMITTED_VIEW};
       if (!shown || shown.tab.dataset.tab !== "overview") return false;
       const spark = shown.view.querySelector(".repo-pulse-sparkline");
-      const releaseLink = shown.pane.querySelector('a[href="/view/#pulse-releases"]');
-      return Boolean(spark && releaseLink);
+      const headerReleaseLink = shown.pane.querySelector(':scope > .view-header a[href="/view/#pulse-releases"]');
+      const overviewReleasesCount = shown.view.querySelector(".repo-pulse-count-releases");
+      const overviewRailRelease = shown.view.querySelector(".repo-pulse-rail-release-link");
+      return Boolean(spark && headerReleaseLink && overviewReleasesCount && overviewRailRelease);
     })()`,
   );
 
@@ -302,7 +304,8 @@ try {
     const tabs = [...shown.pane.querySelectorAll(":scope > .tab-bar > .tab-btn")].map((b) => b.dataset.tab);
     return {
       tabs,
-      headerReleaseHref: shown.pane.querySelector('a[href="/view/#pulse-releases"]')?.getAttribute("href"),
+      fullPulseHref: shown.view.querySelector(".repo-pulse-full-pulse")?.getAttribute("href"),
+      headerReleaseHref: shown.pane.querySelector(':scope > .view-header a[href="/view/#pulse-releases"]')?.getAttribute("href"),
       overviewReleasesCountHref: shown.view.querySelector(".repo-pulse-count-releases")?.getAttribute("href"),
       overviewRailReleaseHref: shown.view.querySelector(".repo-pulse-rail-release-link")?.getAttribute("href"),
     };
@@ -312,13 +315,16 @@ try {
     ["overview", "pulse", "activity", "contributors", "treemap"],
     `expected tab order Overview · Pulse · Activity · Contributors · Treemap, got ${JSON.stringify(overviewCheck.tabs)}`,
   );
+  assert.equal(overviewCheck.fullPulseHref, "/view/#pulse");
   assert.equal(overviewCheck.headerReleaseHref, "/view/#pulse-releases");
   assert.equal(overviewCheck.overviewReleasesCountHref, "/view/#pulse-releases");
   assert.equal(overviewCheck.overviewRailReleaseHref, "/view/#pulse-releases");
   report.overview = overviewCheck;
 
   // Click root `.view-header` latest release chip -> opens Pulse at `#pulse-releases`.
-  await d.evaluate(`document.querySelector('a[href="/view/#pulse-releases"]').click()`);
+  await d.evaluate(
+    `document.querySelector('.preview-pane > .view-header a[href="/view/#pulse-releases"]').click()`,
+  );
   await reach(
     "github_pulse_ready",
     `(() => {

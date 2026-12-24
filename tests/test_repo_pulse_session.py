@@ -76,7 +76,12 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps["panel order and pure describeRepoPulse (local Git vs GitHub)"]
-    assert step["ordered"] == ["repo.pulse", "folder.file-overview", "folder.readme"]
+    assert step["ordered"] == [
+        "repo.pulse",
+        "repo.recent-activity",
+        "folder.file-overview",
+        "folder.readme",
+    ]
     assert step["rejectedOrder"] is True
     assert len(step["communityFiles"]) == 4
     local = step["local"]
@@ -85,6 +90,19 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     assert local["metadataNotice"] is False
     github = step["github"]
     assert github["hasRail"] is True
+    assert github["fallbackRecentReleaseTags"] == ["v1.2.0"]
+    assert github["fallbackReleasesTotal"] == 3
+    assert [r["tagName"] for r in github["multiRecentReleases"]] == [
+        "v1.2.0",
+        "v1.1.0",
+        "v1.0.0",
+        "v0.9.0-rc.1",
+        "v0.8.0",
+    ]
+    assert github["multiRecentReleases"][3]["isPrerelease"] is True
+    assert all(r["hasPublishedEpoch"] for r in github["multiRecentReleases"])
+    assert github["multiLatestMatchesFirst"] is True
+    assert github["multiReleasesTotal"] == 8
     assert "releases:3:/view/#pulse-releases" in github["counts"]
     assert "pulls:2:/pulls" in github["counts"]
     assert "issues:5:https://github.com/octo/demo/issues" in github["counts"]
@@ -490,3 +508,66 @@ def test_stacked_commit_bars_grouping_scaling_and_overview_compact_chart(
         "nonLinkableStackLinkable": False,
         "nonLinkableStackTag": "SPAN",
     }
+
+
+def test_overview_two_section_split_persisted_collapse_and_zero_duplicate_fetches(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "Overview two-section split: sibling Pulse Overview & Recent Activity, independent persisted collapse, heading actions, zero duplicate fetches"
+    ]
+    assert step["panelOrderIds"] == [
+        "repo.pulse",
+        "repo.recent-activity",
+        "folder.file-overview",
+        "folder.readme",
+    ]
+    assert step["sectionNames"] == ["pulse-overview", "recent-activity", None, None]
+    assert step["siblingSectionsNotNested"] is True
+    assert step["headingActions"] == {
+        "pulseLabel": "Full pulse",
+        "pulseHref": "/view/#pulse",
+        "pulseActionInsideToggle": False,
+        "recentLabel": "All activity",
+        "recentHref": "/view/#activity",
+        "recentActionInsideToggle": False,
+    }
+    assert step["pulseHasNoActivityRows"] is True
+    assert step["pulseDigestHasNoReleaseRows"] is True
+    assert step["pulseBranchRows"] == 3
+    rail_releases = step["railReleases"]
+    assert rail_releases["hasTally7"] is True
+    assert rail_releases["allReleasesHref"] == "/view/#pulse-releases"
+    assert [r["tag"] for r in rail_releases["rows"]] == [
+        "v2.0.0",
+        "v1.9.0",
+        "v1.8.0",
+        "v1.7.0-rc.1",
+        "v1.6.0",
+    ]
+    assert all(r["href"] == "/view/#pulse-releases" for r in rail_releases["rows"])
+    assert all(r["hasAgeText"] and r["ageHasTip"] for r in rail_releases["rows"])
+    assert rail_releases["rows"][0]["rowTip"] == "Release 2.0"
+    assert rail_releases["rows"][2]["rowTip"] is None
+    assert rail_releases["rows"][3]["rowTip"] == "Release 1.7 RC1 (Pre-release)"
+    assert step["recentActivityTitles"] == [
+        "Split Pulse and Activity tabs",
+        "Published release v2.0.0",
+    ]
+    # Shared mb.objects projections fetch each endpoint once across BOTH sibling panels.
+    assert step["sharedFetchCounts"] == {
+        "pulse": 1,
+        "updates": 1,
+        "meta": 1,
+        "ghContrib": 1,
+    }
+    assert step["navCalls"] == [
+        {"target": {"path": ""}, "opts": {"viewId": "pulse"}},
+        {"target": {"path": ""}, "opts": {"viewId": "activity"}},
+        {"target": {"path": "", "fragment": "pulse-refs"}, "opts": {"viewId": "pulse"}},
+        {"target": {"path": "", "fragment": "pulse-releases"}, "opts": {"viewId": "pulse"}},
+        {"target": {"path": "", "fragment": "pulse-releases"}, "opts": {"viewId": "pulse"}},
+    ]
+    assert step["afterCollapsePulse"] == {"pulseExpanded": "false", "recentExpanded": "true"}
+    assert step["afterRemount1"] == {"pulseExpanded": "false", "recentExpanded": "true"}
+    assert step["afterRemount2"] == {"pulseExpanded": "true", "recentExpanded": "false"}

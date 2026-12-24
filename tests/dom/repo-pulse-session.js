@@ -33,6 +33,7 @@ const registryFile = path.join(
   repoRoot,
   "src/metabrowser/builtin_plugins/folder/overview-registry.js",
 );
+const overviewFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/overview.js");
 const pulsePanelFile = path.join(
   repoRoot,
   "src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js",
@@ -213,7 +214,18 @@ function createMiniDocument(rootKind = "git") {
         node._textContent = "";
         node.append(...items);
       },
-      closest() {
+      closest(selector) {
+        const clsMatch = /^\.([a-zA-Z0-9_-]+)$/.exec(selector);
+        if (!clsMatch) {
+          return null;
+        }
+        let cur = node;
+        while (cur) {
+          if (cur.classList?.contains?.(clsMatch[1])) {
+            return cur;
+          }
+          cur = cur.parentNode;
+        }
         return null;
       },
       contains(other) {
@@ -339,6 +351,7 @@ async function main() {
   globalThis.HTMLElement = Object;
 
   const registryMod = await import(pathToFileURL(registryFile).href);
+  const overviewMod = await import(pathToFileURL(overviewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
   const timelineMod = await import(pathToFileURL(timelineChartFile).href);
 
@@ -535,6 +548,7 @@ async function main() {
     const ordered = [
       { id: "folder.readme", placement: "content" },
       { id: "folder.file-overview", placement: "summary" },
+      { id: "repo.recent-activity", placement: "summary", order: -5 },
       { id: "repo.pulse", placement: "summary", order: -10 },
     ]
       .sort(registryMod.comparePanels)
@@ -734,6 +748,98 @@ async function main() {
       { isGithub: true, formatInteger: mb.formatInteger },
     );
 
+    const githubMultiReleaseDesc = pulseMod.describeRepoPulse(
+      pulseData,
+      {
+        ...githubMeta,
+        releases_total: 8,
+        releases: [
+          {
+            type: "release",
+            id: "RE_draft",
+            tag_name: "v1.3.0-draft",
+            title: "Draft 1.3.0",
+            published_at: "2024-12-28T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.3.0-draft",
+            is_prerelease: false,
+            is_draft: true,
+          },
+          {
+            type: "release",
+            id: "RE_6",
+            tag_name: "v1.2.0",
+            title: "Demo 1.2.0",
+            published_at: "2024-12-27T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.2.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_dup",
+            tag_name: "v1.2.0",
+            title: "Duplicate 1.2.0",
+            published_at: "2024-12-26T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.2.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_5",
+            tag_name: "v1.1.0",
+            title: "Demo 1.1.0",
+            published_at: "2024-12-20T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.1.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_4",
+            tag_name: "v1.0.0",
+            title: "v1.0.0",
+            published_at: "2024-12-10T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v1.0.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_3",
+            tag_name: "v0.9.0-rc.1",
+            title: "Release Candidate 1",
+            published_at: "2024-12-01T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v0.9.0-rc.1",
+            is_prerelease: true,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_2",
+            tag_name: "v0.8.0",
+            title: "Demo 0.8.0",
+            published_at: "2024-11-20T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v0.8.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+          {
+            type: "release",
+            id: "RE_1",
+            tag_name: "v0.7.0",
+            title: "Demo 0.7.0",
+            published_at: "2024-11-01T12:00:00Z",
+            url: "https://github.com/octo/demo/releases/tag/v0.7.0",
+            is_prerelease: false,
+            is_draft: false,
+          },
+        ],
+      },
+      pullsSnap,
+      { isGithub: true, rootFiles, formatInteger: mb.formatInteger },
+    );
+
     steps.push({
       step: "panel order and pure describeRepoPulse (local Git vs GitHub)",
       ordered,
@@ -759,6 +865,18 @@ async function main() {
         homepage: githubDesc.about.homepage,
         topics: githubDesc.about.topics,
         hasRail: githubDesc.about.hasRail,
+        fallbackRecentReleaseTags: githubDesc.about.recentReleases.map((r) => r.tagName),
+        fallbackReleasesTotal: githubDesc.about.releasesTotal,
+        multiRecentReleases: githubMultiReleaseDesc.about.recentReleases.map((r) => ({
+          tagName: r.tagName,
+          title: r.title,
+          isPrerelease: r.isPrerelease,
+          hasPublishedEpoch: r.publishedEpoch !== null,
+        })),
+        multiLatestMatchesFirst:
+          githubMultiReleaseDesc.about.latestRelease?.tagName ===
+          githubMultiReleaseDesc.about.recentReleases[0]?.tagName,
+        multiReleasesTotal: githubMultiReleaseDesc.about.releasesTotal,
         counts: githubDesc.counts.map((c) => `${c.kind}:${c.count}:${c.href ?? "none"}`),
         recentKinds: githubDesc.recentActivity.rows.map((r) => `${r.kind}:${r.href}`),
       },
@@ -989,6 +1107,24 @@ async function main() {
         pulsePollIndex += 1;
         return makeResponse(200, body);
       }
+      if (url.startsWith("/api/updates")) {
+        return makeResponse(200, { is_repo: true, rows: [], sources: [], counts_by_kind: {} });
+      }
+      if (url.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "absent",
+          reason: "not_logged_in",
+          freshness: "absent",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_oid: {},
+          attributions_by_git_id: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
       if (url === "/api/plugin/github/repo-metadata" && method === "GET") {
         metaGetCount += 1;
         if (currentMetaPhase === "cold") {
@@ -1093,6 +1229,14 @@ async function main() {
       panelMb,
       {},
     );
+    const recentContainer = doc.createElement("div");
+    const recentHandle = pulseMod.mountRepoRecentActivityPanel(
+      recentContainer,
+      { path: "" },
+      { root: true, isGithub: true },
+      panelMb,
+      {},
+    );
 
     // Wait for background polling of both git-pulse (indexing -> ready) and repo-metadata (absent -> POST -> rev1).
     await new Promise((r) => setTimeout(r, 60));
@@ -1102,7 +1246,7 @@ async function main() {
     const contribImgsBefore =
       panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
     const activityImgsBefore =
-      panelContainer.querySelector(".repo-pulse-activity-list")?.querySelectorAll("img") ?? [];
+      recentContainer.querySelector(".repo-recent-activity-list")?.querySelectorAll("img") ?? [];
     assert.equal(contribImgsBefore.length, 1, "expected 1 contributor avatar image");
     assert.equal(activityImgsBefore.length, 1, "expected 1 recent activity avatar image");
     const contribImgRefBefore = contribImgsBefore[0];
@@ -1110,18 +1254,18 @@ async function main() {
     const notificationsAtRev1 = repoNotifications;
 
     // Explicit refresh returning the SAME metadata revision: idempotent (0 new repo notifications!).
-    await panelHandle.refresh();
+    await Promise.all([panelHandle.refresh(), recentHandle.refresh()]);
     await turn();
     const notificationsAfterSameRev = repoNotifications;
 
     // Second refresh returning rev2 (stars 12.5k) and pulse g-ready-2 (11 commits, same avatar URL):
     // updates text while preserving exact contributor avatar <img> DOM identity!
-    await panelHandle.refresh();
+    await Promise.all([panelHandle.refresh(), recentHandle.refresh()]);
     await turn();
     const contribImgsAfter =
       panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
     const activityImgsAfter =
-      panelContainer.querySelector(".repo-pulse-activity-list")?.querySelectorAll("img") ?? [];
+      recentContainer.querySelector(".repo-recent-activity-list")?.querySelectorAll("img") ?? [];
     const avatarPreserved =
       contribImgsAfter.length === 1 &&
       contribImgsAfter[0] === contribImgRefBefore &&
@@ -1143,17 +1287,23 @@ async function main() {
     const pulseRefetchedAfterPin = pulsePollIndex === pulseRequestsBeforePin + 1;
     const metaNotRefetchedAfterPin = metaGetCount === metaGetsBeforePin;
 
-    // Plain folder & subfolder resolve() returns null with ZERO requests.
+    // Plain folder & subfolder resolve() returns null with ZERO requests for BOTH panels.
     const requestCountBeforePlain = requests.length;
     const panelSpec = pulseMod.createRepoPulsePanel(panelMb);
+    const recentSpec = pulseMod.createRepoRecentActivityPanel(panelMb);
     const subfolderResolved = panelSpec.resolve({ path: "src" });
+    const recentSubfolderResolved = recentSpec.resolve({ path: "src" });
     doc.setRootKind("folder");
     const plainFolderResolved = panelSpec.resolve({ path: "" });
+    const recentPlainFolderResolved = recentSpec.resolve({ path: "" });
     const plainFolderExtraRequests = requests.length - requestCountBeforePlain;
+    assert.equal(recentSubfolderResolved, null);
+    assert.equal(recentPlainFolderResolved, null);
 
     unsubRepo();
     standingHandle.dispose();
     panelHandle.dispose();
+    recentHandle.dispose();
 
     steps.push({
       step: "live shared projections, polling, idempotent repaint, image preservation, pin switch, plain folder",
@@ -1295,6 +1445,24 @@ async function main() {
     storeApi.registerPulseProjections(sleepStore, {
       fetch: async (url, init = {}) => {
         const method = init.method ?? "GET";
+        if (url.startsWith("/api/updates")) {
+          return makeResponse(200, { is_repo: true, rows: [], sources: [], counts_by_kind: {} });
+        }
+        if (url.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            state: "absent",
+            reason: "not_logged_in",
+            freshness: "absent",
+            refreshing: false,
+            last_refresh: null,
+            attributions_by_oid: {},
+            attributions_by_git_id: {},
+            profiles: {},
+            pulls_by_login: {},
+            pulls_limited: false,
+            recent_pulls: [],
+          });
+        }
         if (url === "/api/plugin/github/repo-metadata" && method === "GET") {
           return makeResponse(200, {
             state: "current",
@@ -1579,6 +1747,24 @@ async function main() {
     storeApi.registerPulseProjections(sub3Store, {
       fetch: async (url, init = {}) => {
         const method = init.method ?? "GET";
+        if (url.startsWith("/api/updates")) {
+          return makeResponse(200, { is_repo: true, rows: [], sources: [], counts_by_kind: {} });
+        }
+        if (url.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            state: "absent",
+            reason: "not_logged_in",
+            freshness: "absent",
+            refreshing: false,
+            last_refresh: null,
+            attributions_by_oid: {},
+            attributions_by_git_id: {},
+            profiles: {},
+            pulls_by_login: {},
+            pulls_limited: false,
+            recent_pulls: [],
+          });
+        }
         if (url === "/api/plugin/github/repo-metadata" && method === "GET") {
           return makeResponse(200, {
             state: "absent",
@@ -2798,6 +2984,14 @@ async function main() {
       kpiMb,
       {},
     );
+    const kpiRecentContainer = kpiDoc.createElement("div");
+    const kpiRecentHandle = pulseMod.mountRepoRecentActivityPanel(
+      kpiRecentContainer,
+      { path: "" },
+      { root: true, isGithub: true },
+      kpiMb,
+      {},
+    );
     await new Promise((r) => setTimeout(r, 40));
     await turn();
 
@@ -2831,8 +3025,10 @@ async function main() {
     clickEl(findKpi("branches"));
     clickEl(findKpi("releases"));
 
-    // Verify fallback Recent Activity row (latestCommit) got normalized via `attributions_by_git_id`.
-    const recentActorWrap = kpiContainer.querySelector(".repo-pulse-activity-actor");
+    // Verify fallback Recent Activity row (latestCommit) got normalized via `attributions_by_git_id`
+    // in sibling `repo.recent-activity`, while `Pulse Overview` contains no activity stream.
+    assert.equal(kpiContainer.querySelectorAll(".repo-pulse-activity-row").length, 0);
+    const recentActorWrap = kpiRecentContainer.querySelector(".repo-pulse-activity-actor");
     const fallbackRecentActor = recentActorWrap?.querySelector(".actor-name")?.textContent ?? null;
     const fallbackRecentAvatar = recentActorWrap?.querySelector("img")?.getAttribute("src") ?? null;
 
@@ -2844,6 +3040,7 @@ async function main() {
     );
 
     kpiHandle.dispose();
+    kpiRecentHandle.dispose();
 
     steps.push({
       step: "shared pulse-kpi-strip and pulse-digest-rows: Overview KPI navigation and alias identity normalization",
@@ -3545,6 +3742,434 @@ async function main() {
           nonLinkableEl.querySelector(".pulse-commit-bracket--stack")?.tagName ?? null,
       },
     });
+  }
+
+  // ── Step 12: Overview two-section split (`Pulse Overview` & `Recent Activity`) ──
+  {
+    const splitDoc = createMiniDocument("git");
+    const prevDoc = globalThis.document;
+    globalThis.document = splitDoc;
+    try {
+      const fetchCounts = { pulse: 0, updates: 0, meta: 0, ghContrib: 0 };
+      const splitStore = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-split", repository: "github.com/octo/demo" }),
+      });
+      storeApi.registerPulseProjections(splitStore, {
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.startsWith("/api/git/pulse/commits")) {
+            return makeResponse(200, {
+              is_repo: true,
+              generation: "split-gen-1",
+              scope: "default",
+              window: "all",
+              progress: { state: "ready", commits_scanned: 250, truncated: false },
+              available: false,
+              reason: "over_cap",
+              total_commits: 250,
+              cap: 200,
+              commits: [],
+            });
+          }
+          if (u.startsWith("/api/git/pulse")) {
+            fetchCounts.pulse += 1;
+            return makeResponse(200, {
+              is_repo: true,
+              generation: "split-gen-1",
+              scope: "default",
+              window: "all",
+              default_branch: "main",
+              progress: { state: "ready", commits_scanned: 250, truncated: false },
+              totals: {
+                commits_default: 250,
+                commits_all: 260,
+                branches: 3,
+                tags: 2,
+                contributors_total: 2,
+              },
+              latest_commit: {
+                type: "commit",
+                id: "abcdef1234567890abcdef1234567890abcdef12",
+                href: "/commit/abcdef1234567890abcdef1234567890abcdef12",
+                title: "feat: split overview sections",
+                updated_at: "2026-12-20T12:00:00Z",
+                actor: { name: "Alice", login: "alice", avatar_url: null },
+              },
+              cadence: {
+                unit: "week",
+                buckets: [
+                  {
+                    start: "2026-12-14T00:00:00Z",
+                    end: "2026-12-21T00:00:00Z",
+                    commits: 12,
+                    authors: 2,
+                  },
+                ],
+              },
+              active_branches: [
+                {
+                  name: "main",
+                  oid: "abcdef1234567890abcdef1234567890abcdef12",
+                  updated_at: "2026-12-20T12:00:00Z",
+                  is_default: true,
+                },
+                {
+                  name: "feat/overview",
+                  oid: "1111111234567890abcdef1234567890abcdef12",
+                  updated_at: "2026-12-19T12:00:00Z",
+                  is_default: false,
+                },
+                {
+                  name: "feat/rail",
+                  oid: "2222222234567890abcdef1234567890abcdef12",
+                  updated_at: "2026-12-18T12:00:00Z",
+                  is_default: false,
+                },
+              ],
+              top_contributors: [
+                {
+                  id: "git:alice",
+                  actor: { name: "Alice", login: "alice", avatar_url: null },
+                  commits: 180,
+                  share: 0.72,
+                  last_commit_at: "2026-12-20T12:00:00Z",
+                },
+                {
+                  id: "git:bob",
+                  actor: { name: "Bob", login: null, avatar_url: null },
+                  commits: 70,
+                  share: 0.28,
+                  last_commit_at: "2026-12-18T12:00:00Z",
+                },
+              ],
+            });
+          }
+          if (u.startsWith("/api/updates")) {
+            fetchCounts.updates += 1;
+            return makeResponse(200, {
+              is_repo: true,
+              rows: [
+                {
+                  type: "event",
+                  id: "pull-merged-52",
+                  kind: "merged",
+                  title: "Split Pulse and Activity tabs",
+                  href: "/pull/52",
+                  updated_at: "2026-12-20T14:00:00Z",
+                  actor: { name: "Alice", login: "alice", avatar_url: null },
+                  subject: { type: "pull-request", id: "52" },
+                  detail: {},
+                },
+                {
+                  type: "event",
+                  id: "rel-2",
+                  kind: "release",
+                  title: "Published release v2.0.0",
+                  href: "/view/#pulse-releases",
+                  updated_at: "2026-12-20T10:00:00Z",
+                  actor: { name: "Alice", login: "alice", avatar_url: null },
+                  subject: { type: "release", id: "RE_2" },
+                  detail: { tag_name: "v2.0.0" },
+                },
+              ],
+              sources: [],
+              counts_by_kind: {},
+            });
+          }
+          if (u.startsWith("/api/plugin/github/repo-metadata")) {
+            fetchCounts.meta += 1;
+            return makeResponse(200, {
+              state: "current",
+              revision: "split-meta-1",
+              refreshing: false,
+              repository: {
+                type: "repository",
+                id: "root",
+                url: "https://github.com/octo/demo",
+                standing: {
+                  stars: 100,
+                  forks: 10,
+                  watchers: 5,
+                  description: "Repository overview.",
+                  open_pull_requests: 2,
+                  open_issues: 3,
+                  releases_total: 7,
+                  latest_release: {
+                    tag_name: "v2.0.0",
+                    title: "Release 2.0",
+                    published_at: "2026-12-20T10:00:00Z",
+                    url: "https://github.com/octo/demo/releases/tag/v2.0.0",
+                    is_prerelease: false,
+                  },
+                },
+              },
+              releases_total: 7,
+              releases: [
+                {
+                  tag_name: "v2.1.0-draft",
+                  title: "Draft 2.1",
+                  published_at: "2026-12-21T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v2.1.0-draft",
+                  is_prerelease: false,
+                  is_draft: true,
+                },
+                {
+                  tag_name: "v2.0.0",
+                  title: "Release 2.0",
+                  published_at: "2026-12-20T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v2.0.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.9.0",
+                  title: "Release 1.9",
+                  published_at: "2026-12-15T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.9.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.8.0",
+                  title: "v1.8.0",
+                  published_at: "2026-12-01T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.8.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.7.0-rc.1",
+                  title: "Release 1.7 RC1",
+                  published_at: "2026-11-20T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.7.0-rc.1",
+                  is_prerelease: true,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.6.0",
+                  title: "Release 1.6",
+                  published_at: "2026-11-01T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.6.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+                {
+                  tag_name: "v1.5.0",
+                  title: "Release 1.5",
+                  published_at: "2026-10-15T10:00:00Z",
+                  url: "https://github.com/octo/demo/releases/tag/v1.5.0",
+                  is_prerelease: false,
+                  is_draft: false,
+                },
+              ],
+            });
+          }
+          if (u.startsWith("/api/plugin/github/contributors")) {
+            fetchCounts.ghContrib += 1;
+            return makeResponse(200, {
+              state: "absent",
+              reason: "not_logged_in",
+              freshness: "absent",
+              refreshing: false,
+              last_refresh: null,
+              attributions_by_oid: {},
+              attributions_by_git_id: {},
+              profiles: {},
+              pulls_by_login: {},
+              pulls_limited: false,
+              recent_pulls: [],
+            });
+          }
+          return makeResponse(404, {});
+        },
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+      });
+
+      const prefsStore = new Map();
+      const splitNavCalls = [];
+      const splitMb = Object.assign(Object.create(mb), {
+        objects: splitStore,
+        prefs: {
+          get: (key, fallback) => (prefsStore.has(key) ? prefsStore.get(key) : fallback),
+          set: (key, value) => {
+            prefsStore.set(key, structuredClone(value));
+            return true;
+          },
+        },
+        folderContext: {
+          subscribe: () => () => {},
+        },
+        viewState: {
+          isActive: () => true,
+          subscribeActive: () => () => {},
+        },
+        setViewPrintState() {},
+        fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+        navigation: {
+          ...mb.navigation,
+          open: async (target, opts) => {
+            splitNavCalls.push({ target, opts });
+          },
+          openRoute: (href) => {
+            splitNavCalls.push({ route: href });
+            return true;
+          },
+        },
+      });
+
+      const splitDescriptors = [
+        { id: "repo.pulse", ...pulseMod.createRepoPulsePanel(splitMb) },
+        { id: "repo.recent-activity", ...pulseMod.createRepoRecentActivityPanel(splitMb) },
+        {
+          id: "folder.file-overview",
+          label: "File Overview",
+          placement: "summary",
+          presentation: "surface",
+          collapsible: true,
+          defaultExpanded: true,
+          resolve: () => ({ key: "", data: null }),
+          mount: () => ({ dispose() {} }),
+        },
+        {
+          id: "folder.readme",
+          label: "README",
+          placement: "content",
+          presentation: "document",
+          collapsible: true,
+          defaultExpanded: true,
+          resolve: () => ({ key: "README.md", data: null }),
+          mount: () => ({ dispose() {} }),
+        },
+      ].sort(registryMod.comparePanels);
+
+      const host1 = splitDoc.createElement("div");
+      const ov1 = overviewMod.mountOverview(host1, { path: "", raw: {} }, splitMb, {
+        listPanels: () => splitDescriptors,
+      });
+      await ov1.ready;
+      await new Promise((r) => setTimeout(r, 40));
+      await turn();
+
+      const stack1 = host1.children[0];
+      const topSlots = stack1.children;
+      const pulseSlot = topSlots[0];
+      const recentSlot = topSlots[1];
+      const pulseToggle = pulseSlot.children[0].children[0];
+      const pulseAction = pulseSlot.children[0].children[1];
+      const recentToggle = recentSlot.children[0].children[0];
+      const recentAction = recentSlot.children[0].children[1];
+
+      const clickEvent = () => ({
+        type: "click",
+        button: 0,
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+      });
+      pulseAction.dispatchEvent(clickEvent());
+      recentAction.dispatchEvent(clickEvent());
+      pulseSlot.querySelector(".repo-pulse-all-branches")?.dispatchEvent(clickEvent());
+      pulseSlot.querySelector(".repo-pulse-all-releases")?.dispatchEvent(clickEvent());
+      const railReleaseLinks = pulseSlot.querySelectorAll(".repo-pulse-rail-release-link");
+      railReleaseLinks[0]?.dispatchEvent(clickEvent());
+      const railReleasesLabelHtml =
+        pulseSlot
+          .querySelector(".repo-pulse-rail-releases")
+          ?.querySelector(".repo-pulse-rail-label")?.innerHTML ?? "";
+      const railReleasesSummary = {
+        hasTally7:
+          railReleasesLabelHtml.includes("heading-tally") && railReleasesLabelHtml.includes("7"),
+        allReleasesHref:
+          pulseSlot.querySelector(".repo-pulse-all-releases")?.getAttribute("href") ?? null,
+        rows: railReleaseLinks.map((linkEl) => {
+          const ageChild =
+            linkEl.querySelector(".repo-pulse-rail-release-age")?.children[0] ?? null;
+          return {
+            tag: linkEl.querySelector(".git-ref-label")?.textContent?.trim() ?? "",
+            href: linkEl.getAttribute("href"),
+            rowTip: linkEl.getAttribute("data-tip-text"),
+            hasAgeText: Boolean(ageChild?.textContent?.trim()),
+            ageHasTip: Boolean(ageChild?.getAttribute("data-tip-text")),
+          };
+        }),
+      };
+
+      // Collapse Pulse Overview independently -> Recent Activity remains expanded and persists across remount.
+      pulseToggle.dispatchEvent(clickEvent());
+      const afterCollapsePulse = {
+        pulseExpanded: pulseToggle.getAttribute("aria-expanded"),
+        recentExpanded: recentToggle.getAttribute("aria-expanded"),
+      };
+      ov1.dispose();
+
+      const host2 = splitDoc.createElement("div");
+      const ov2 = overviewMod.mountOverview(host2, { path: "", raw: {} }, splitMb, {
+        listPanels: () => splitDescriptors,
+      });
+      await ov2.ready;
+      await turn();
+      const stack2 = host2.children[0];
+      const afterRemount1 = {
+        pulseExpanded: stack2.children[0].children[0].children[0].getAttribute("aria-expanded"),
+        recentExpanded: stack2.children[1].children[0].children[0].getAttribute("aria-expanded"),
+      };
+      // Now expand Pulse Overview and collapse Recent Activity -> remount preserves the inverse independently.
+      stack2.children[0].children[0].children[0].dispatchEvent(clickEvent());
+      stack2.children[1].children[0].children[0].dispatchEvent(clickEvent());
+      ov2.dispose();
+
+      const host3 = splitDoc.createElement("div");
+      const ov3 = overviewMod.mountOverview(host3, { path: "", raw: {} }, splitMb, {
+        listPanels: () => splitDescriptors,
+      });
+      await ov3.ready;
+      await turn();
+      const stack3 = host3.children[0];
+      const afterRemount2 = {
+        pulseExpanded: stack3.children[0].children[0].children[0].getAttribute("aria-expanded"),
+        recentExpanded: stack3.children[1].children[0].children[0].getAttribute("aria-expanded"),
+      };
+      ov3.dispose();
+
+      steps.push({
+        step: "Overview two-section split: sibling Pulse Overview & Recent Activity, independent persisted collapse, heading actions, zero duplicate fetches",
+        panelOrderIds: topSlots.map((s) => s.dataset.panelId),
+        sectionNames: topSlots.map((s) => s.dataset.section ?? null),
+        siblingSectionsNotNested:
+          topSlots.length === 4 &&
+          pulseSlot.querySelectorAll(".folder-overview-panel").length === 0 &&
+          recentSlot.querySelectorAll(".folder-overview-panel").length === 0,
+        headingActions: {
+          pulseLabel: pulseAction.textContent,
+          pulseHref: pulseAction.getAttribute("href"),
+          pulseActionInsideToggle: pulseToggle.contains(pulseAction),
+          recentLabel: recentAction.textContent,
+          recentHref: recentAction.getAttribute("href"),
+          recentActionInsideToggle: recentToggle.contains(recentAction),
+        },
+        pulseHasNoActivityRows: pulseSlot.querySelectorAll(".repo-pulse-activity-row").length === 0,
+        pulseDigestHasNoReleaseRows:
+          pulseSlot.querySelectorAll(".repo-pulse-release-row").length === 0,
+        pulseBranchRows: pulseSlot.querySelectorAll(".repo-pulse-branch-row").length,
+        railReleases: railReleasesSummary,
+        recentActivityTitles: recentSlot
+          .querySelectorAll(".repo-pulse-activity-title")
+          .map((el) => el.textContent.trim()),
+        sharedFetchCounts: { ...fetchCounts },
+        navCalls: splitNavCalls,
+        afterCollapsePulse,
+        afterRemount1,
+        afterRemount2,
+      });
+    } finally {
+      globalThis.document = prevDoc;
+    }
   }
 
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);

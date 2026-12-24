@@ -1,4 +1,4 @@
-"""Root `.view-header-standing` and `Repository Pulse` Overview panel in headless Chrome.
+"""Root `.view-header-standing` and Overview `Pulse Overview` + `Recent Activity` panels in headless Chrome.
 
 Serves three live ``metab`` roots:
 1. A GitHub checkout backed by a deterministic fake ``gh`` answering ``RepoPulseMeta``
@@ -10,15 +10,19 @@ Serves three live ``metab`` roots:
 both light and dark themes:
 - zero layout shift of ``.view-header-standing``, ``.tab-bar``, and ``README`` when
   asynchronous GitHub standing arrives;
-- ``Repository Pulse`` expanded above expanded ``File Overview`` and ``README``
-  (``RP-1 = B``), both individually collapsible, aligned to ``--file-tab-padding-x`` and
-  ``--folder-overview-card-width``;
+- ``Pulse Overview`` (``data-section="pulse-overview"``, ``Full pulse`` -> ``#pulse``) and
+  ``Recent Activity`` (``data-section="recent-activity"``, ``All activity`` -> ``#activity``)
+  expanded as sibling collapsible sections above ``File Overview`` and ``README`` (amended
+  ``RP-1``), independently collapsible with persisted collapsed state across reloads, and
+  aligned to ``--file-tab-padding-x`` and ``--folder-overview-card-width``;
 - wide-band (``>= 70rem``) 15 rem right rail aligned with File Overview's legend rail and
-  clear of KPress's README TOC, stacking cleanly inline at narrow widths without overflow;
+  clear of ``Recent Activity`` and KPress's README TOC, stacking cleanly inline at narrow
+  widths without overflow;
 - root standing kept visible across root tabs (Overview -> Treemap -> Overview);
 - avatar ``<img>`` DOM identity preserved across async projection refresh repaints;
 - local-only Git repo degrading cleanly offline with zero GitHub metadata requests;
-- plain folder hiding ``repo.pulse`` with zero pulse or metadata requests.
+- plain folder hiding ``repo.pulse`` and ``repo.recent-activity`` with zero pulse, updates,
+  or metadata requests.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -57,13 +62,13 @@ _PHASE_BUDGETS_S: dict[str, float] = {
     "closed": 15.0,
 }
 _NODE_START_EXIT_S = 10.0
-# Three navigations, three interactive phases, one chrome launch, three waits, one close.
+# Three navigations, four interactive phases, one chrome launch, three waits, one close.
 _MEASUREMENT_BUDGET_S = (
     _PHASE_BUDGETS_S["chrome"]
     + _PHASE_BUDGETS_S["nav"] * 3
     + _PHASE_BUDGETS_S["github_before_standing"]
     + _PHASE_BUDGETS_S["github_after_standing"]
-    + _PHASE_BUDGETS_S["interact"] * 3
+    + _PHASE_BUDGETS_S["interact"] * 4
     + _PHASE_BUDGETS_S["local_git_ready"]
     + _PHASE_BUDGETS_S["plain_folder_ready"]
     + _PHASE_BUDGETS_S["closed"]
@@ -124,20 +129,40 @@ def _populate_common_files(root: Path) -> None:
     (root / "config.json").write_text('{"name": "demo"}\n', encoding="utf-8")
 
 
-def _build_git_repo(root: Path, *, github_remote: str | None) -> None:
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _build_git_repo(root: Path, *, github_remote: str | None, now: datetime) -> None:
     _populate_common_files(root)
     _git(root, "init", "-q", "--initial-branch=trunk", ".")
     if github_remote:
         _git(root, "remote", "add", "origin", github_remote)
 
-    authors = [
-        ("Alice", "alice@example.com", "2026-08-03T12:00:00Z", "Initial commit"),
-        ("Bob", "bob@example.com", "2026-08-10T12:00:00Z", "Add module"),
-        ("Cara", "cara@example.com", "2026-08-17T12:00:00Z", "Refine styles"),
-        ("Dan", "dan@example.com", "2026-08-24T12:00:00Z", "Improve docs"),
-        ("Eve", "eve@example.com", "2026-08-31T12:00:00Z", "Polish overview"),
+    # Varying commit counts (12 / 3 / 3 / 1 / 1 = 20 commits) and relative ages across
+    # minute, day, week, month, and year buckets so Overview's Top Contributors share-bar
+    # subgrid alignment is exercised under genuinely differing count and age widths.
+    commit_plan: list[tuple[str, str, datetime, str]] = [
+        ("Eve", "eve@example.com", now - timedelta(days=420), "Bootstrap repository"),
+        ("Dan", "dan@example.com", now - timedelta(days=120), "Improve docs"),
+        ("Cara", "cara@example.com", now - timedelta(days=28), "Seed styles"),
+        ("Cara", "cara@example.com", now - timedelta(days=25), "Tune spacing"),
+        ("Cara", "cara@example.com", now - timedelta(days=21), "Refine styles"),
+        ("Bob", "bob@example.com", now - timedelta(days=6), "Add module scaffold"),
+        ("Bob", "bob@example.com", now - timedelta(days=4), "Wire module helpers"),
+        ("Bob", "bob@example.com", now - timedelta(days=2), "Add module"),
+        *(
+            (
+                "Alice",
+                "alice@example.com",
+                now - timedelta(minutes=40 + (11 - i) * 5),
+                f"Polish overview step {i + 1}",
+            )
+            for i in range(12)
+        ),
     ]
-    for idx, (name, email, date, subject) in enumerate(authors):
+    for idx, (name, email, dt, subject) in enumerate(commit_plan):
+        date = _iso(dt)
         (root / f"note_{idx}.txt").write_text(f"note {idx}\n", encoding="utf-8")
         _git(root, "add", "-A")
         _git(
@@ -155,6 +180,13 @@ def _build_git_repo(root: Path, *, github_remote: str | None) -> None:
                 "GIT_COMMITTER_DATE": date,
             },
         )
+    _git(root, "branch", "feat/alpha", "HEAD~2")
+    _git(
+        root,
+        "branch",
+        "feature/very-long-repository-pulse-branch-name-for-ellipsis-check",
+        "HEAD~5",
+    )
     _git(root, "tag", "v1.0.0")
     if github_remote:
         _git(root, "update-ref", "refs/remotes/origin/trunk", "HEAD")
@@ -233,8 +265,9 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
     local_root = tmp_path / "local-repo"
     plain_root = tmp_path / "plain-folder"
 
-    _build_git_repo(github_root, github_remote="https://github.com/octo/demo.git")
-    _build_git_repo(local_root, github_remote=None)
+    now = datetime.now(UTC)
+    _build_git_repo(github_root, github_remote="https://github.com/octo/demo.git", now=now)
+    _build_git_repo(local_root, github_remote=None, now=now)
     _populate_common_files(plain_root)
 
     fake_dir = tmp_path / "fake-gh"
@@ -247,6 +280,107 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
         open_pull_requests=2,
         ci_state="SUCCESS",
     )
+    release_author = {
+        "login": "maintainer",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/9919?s=40",
+    }
+    release_nodes = [
+        {
+            "id": "RE_draft_1",
+            "tagName": "v1.3.0-draft",
+            "name": "Draft 1.3.0",
+            "isPrerelease": False,
+            "isDraft": True,
+            "publishedAt": _iso(now - timedelta(hours=3)),
+            "url": "https://github.com/octo/demo/releases/tag/v1.3.0-draft",
+            "description": "Unpublished draft.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0007",
+            "tagName": "v1.2.0",
+            "name": "Demo 1.2.0",
+            "isPrerelease": False,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=1)),
+            "url": "https://github.com/octo/demo/releases/tag/v1.2.0",
+            "description": "Highlights for 1.2.0.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0006",
+            "tagName": "v1.1.0",
+            "name": "Demo 1.1.0",
+            "isPrerelease": False,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=6)),
+            "url": "https://github.com/octo/demo/releases/tag/v1.1.0",
+            "description": "Highlights for 1.1.0.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0005",
+            "tagName": "v1.0.0",
+            "name": "v1.0.0",
+            "isPrerelease": False,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=20)),
+            "url": "https://github.com/octo/demo/releases/tag/v1.0.0",
+            "description": "First stable release.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0004",
+            "tagName": "v0.9.0-rc.1",
+            "name": "Release Candidate 1",
+            "isPrerelease": True,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=45)),
+            "url": "https://github.com/octo/demo/releases/tag/v0.9.0-rc.1",
+            "description": "Pre-release candidate.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0003",
+            "tagName": "v0.8.0-preview-release-long-tag",
+            "name": "Preview 0.8.0",
+            "isPrerelease": False,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=90)),
+            "url": "https://github.com/octo/demo/releases/tag/v0.8.0-preview-release-long-tag",
+            "description": "Long tag release.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0002",
+            "tagName": "v0.7.0",
+            "name": "Demo 0.7.0",
+            "isPrerelease": False,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=180)),
+            "url": "https://github.com/octo/demo/releases/tag/v0.7.0",
+            "description": "Older release.",
+            "author": release_author,
+        },
+        {
+            "id": "RE_kwDOdemo0001",
+            "tagName": "v0.6.0",
+            "name": "Demo 0.6.0",
+            "isPrerelease": False,
+            "isDraft": False,
+            "publishedAt": _iso(now - timedelta(days=300)),
+            "url": "https://github.com/octo/demo/releases/tag/v0.6.0",
+            "description": "Earliest release.",
+            "author": release_author,
+        },
+    ]
+    meta_payload["repository"]["latestRelease"] = {
+        k: v for k, v in release_nodes[1].items() if k != "description"
+    }
+    meta_payload["repository"]["releases"] = {
+        "totalCount": 7,
+        "nodes": release_nodes,
+    }
     meta_payload["repository"]["repositoryTopics"] = {
         "nodes": [
             {"topic": {"name": name}}
@@ -316,6 +450,19 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
     assert payload["githubShift"]["standingHeightDelta"] <= 0.5
     assert payload["githubShift"]["tabBarTopDelta"] <= 0.5
     assert payload["githubShift"]["readmeTopDelta"] <= 0.5
+    assert payload["contributorShareAlignment"]["wide"]["maxLeftDelta"] <= 0.5
+    assert payload["contributorShareAlignment"]["wide"]["maxRightDelta"] <= 0.5
+    assert payload["contributorShareAlignment"]["narrow"]["maxLeftDelta"] <= 0.5
+    assert payload["contributorShareAlignment"]["narrow"]["maxRightDelta"] <= 0.5
+    assert payload["railReleases"]["tags"] == [
+        "v1.2.0",
+        "v1.1.0",
+        "v1.0.0",
+        "v0.9.0-rc.1",
+        "v0.8.0-preview-release-long-tag",
+    ]
+    assert payload["railReleases"]["clickNavigatedToPulseReleases"] is True
+    assert payload["persistedCollapse"]["ok"] is True
     assert payload["avatarPreserved"]["preserved"] is True
     assert payload["avatarPreserved"]["complete"] is True
     assert payload["themes"]["light"]["bg"] != payload["themes"]["dark"]["bg"]

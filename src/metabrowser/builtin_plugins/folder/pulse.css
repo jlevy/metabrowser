@@ -1,11 +1,12 @@
-/* Repository Pulse Overview panel (RP-1 = B) and shared Pulse/Activity/Contributors widgets.
-   Loaded via `manifest.toml` `extra_styles` so Overview, Pulse, Activity, and Contributors share
-   one KPI tally strip (`.pulse-kpi-strip`), one responsive timeline axis (`.pulse-timeline`),
-   and one digest row grammar (`.pulse-digest-*`) with zero extra requests and zero startup
-   script bytes. Pulse-tab-only rules live in `pulse-tab.css` (loaded on demand by
-   `pulse-view.js`). Overview shares the reading column (`--folder-overview-card-width` /
-   `--folder-overview-text-inset`) and docks its About rail into the same 15 rem wide-band track
-   as File Overview's legend and KPress's README table of contents (`overview.css`). */
+/* Pulse Overview & Recent Activity Overview panels (amended RP-1) and shared
+   Pulse/Activity/Contributors widgets. Loaded via `manifest.toml` `extra_styles` so Overview,
+   Pulse, Activity, and Contributors share one KPI tally strip (`.pulse-kpi-strip`), one
+   responsive timeline axis (`.pulse-timeline`), and one digest row grammar (`.pulse-digest-*`)
+   with zero extra requests and zero startup script bytes. Pulse-tab-only rules live in
+   `pulse-tab.css` (loaded on demand by `pulse-view.js`). Overview shares the reading column
+   (`--folder-overview-card-width` / `--folder-overview-text-inset`) and docks Pulse Overview's
+   About rail into the same 15 rem wide-band track as File Overview's legend and KPress's README
+   table of contents (`overview.css`). */
 
 .repo-pulse-body {
   display: flex;
@@ -616,10 +617,10 @@ a.pulse-commit-bracket--stack:hover {
   }
 }
 
-/* ── Shared digest rows (`pulse-digest-rows.js`) & Overview two-column split ──
-   Two-column `Top Contributors | Recent Activity` spreads 50/50 at wide/regular reading
-   widths (`>= 48rem`) and stacks cleanly into one vertical column below `48rem` so row
-   titles, ref chips, normalized actors, and right-aligned ages keep full legibility. */
+/* ── Shared digest rows (`pulse-digest-rows.js`) & Pulse Overview two-column split ──
+   Two-column `Top Contributors | Branches` spreads 50/50 at wide/regular reading widths
+   (`>= 48rem`) and stacks cleanly into one vertical column below `48rem` so row titles,
+   ref chips, normalized actors, share bars, and right-aligned ages keep full legibility. */
 .repo-pulse-digest {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -690,22 +691,39 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .pulse-digest-item,
-.repo-pulse-contributor-item,
 .repo-pulse-activity-item {
+  min-width: 0;
+}
+
+/* Shared 4-track grid aligns every row's 44px share bar, commit count, and relative age
+   into vertical columns across varying digit counts and age label widths (`mb-rq3c`). */
+.repo-pulse-contributors-list,
+.pulse-digest-contributors-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px auto auto;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.repo-pulse-contributor-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   min-width: 0;
 }
 
 .pulse-digest-contributor-row,
 .repo-pulse-contributor-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px auto auto;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: 8px;
   min-height: var(--ui-row-height);
   padding-inline: 4px;
   color: var(--text);
   text-decoration: none;
   border-radius: var(--radius-chrome);
+  min-width: 0;
 }
 
 .pulse-digest-contributor-row:hover,
@@ -902,18 +920,14 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .repo-pulse-rail-label {
+  display: inline-flex;
+  align-items: baseline;
   font-size: var(--label-font-size);
   font-weight: var(--label-font-weight);
   letter-spacing: var(--label-letter-spacing);
   text-transform: var(--label-text-transform);
   color: var(--label-color);
-}
-
-.repo-pulse-rail-value {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text);
+  white-space: nowrap;
 }
 
 .repo-pulse-rail-link {
@@ -934,10 +948,79 @@ a.pulse-commit-bracket--stack:hover {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* Latest-release chip link aligns vertically with its adjacent relative age in the About rail. */
+/* Recent releases list in the right rail (`mb-jc4v`): full-width stacked block in both
+   the 15 rem wide rail and narrow inline flow, with a shared 2-track grid keeping every
+   notched tag chip truncated safely on the left and every relative age flush right. */
+.repo-pulse-rail-releases {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+}
+
+.repo-pulse-rail-releases-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.repo-pulse-rail-releases-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
+  row-gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.repo-pulse-rail-release-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
 .repo-pulse-rail-release-link {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.repo-pulse-rail-release-link:hover {
+  background: var(--hover-bg);
+}
+
+.repo-pulse-rail-release-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-rail-release-tag {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  align-items: center;
+  min-width: 0;
+}
+
+/* Positioning only — age color, weight, and numerals belong solely to `.age-*`
+   (`docs/design-system.md`, "Age" and "Ages End the Row"). */
+.repo-pulse-rail-release-age {
+  text-align: end;
+  white-space: nowrap;
 }
 
 .repo-pulse-topic {
@@ -998,7 +1081,96 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 /* Explicit `[hidden]` override beats author `display: flex|grid` on `.repo-pulse-rail`,
-   `.repo-pulse-digest`, and every other conditional slot inside `.repo-pulse-body`. */
-.repo-pulse-body [hidden] {
+   `.repo-pulse-digest`, and every other conditional slot inside `.repo-pulse-body` and
+   `.repo-recent-activity-body`. */
+.repo-pulse-body [hidden],
+.repo-recent-activity-body [hidden] {
   display: none;
+}
+
+/* Concise Branches right column inside `Pulse Overview`: shared 3-track grid + subgrid
+   keeps every branch chip truncated cleanly inside track 1 (`.repo-pulse-branch-tag` also
+   keeps `.git-ref` off direct `a > .git-ref` standalone chip hover/focus rules) while
+   aligning short commit SHAs and relative ages across rows. */
+.repo-pulse-branches-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.repo-pulse-branch-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.repo-pulse-branch-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  align-items: center;
+  min-height: var(--ui-row-height);
+  padding-inline: 4px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+  min-width: 0;
+}
+
+.repo-pulse-branch-row:hover {
+  background: var(--hover-bg);
+}
+
+.repo-pulse-branch-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.repo-pulse-branch-tag {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  align-items: center;
+  min-width: 0;
+}
+
+.repo-pulse-cue-meta {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Positioning only — age color, weight, and numerals belong solely to `.age-*`. */
+.repo-pulse-cue-age {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* ── Sibling `Recent Activity` Overview panel (`repo.recent-activity`) ──
+   Abbreviated projection of `Activity` (`Y`): shares `--folder-overview-card-width` and
+   `--folder-overview-text-inset` with `Pulse Overview`, `File Overview`, and `README`,
+   reserving line-unit height for `OVERVIEW_RECENT_ITEMS` (5 rows + 4px gaps) so async
+   `/api/updates` and `repo-metadata` arrivals produce 0 px README CLS. */
+.repo-recent-activity-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  min-width: 0;
+}
+
+.repo-recent-activity-list {
+  min-height: calc(var(--ui-row-height) * 5 + 16px);
+}
+
+.repo-recent-activity-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5 + 16px);
+  margin: 0;
+}
+
+@container kpress-doc (width < 36rem) {
+  .repo-recent-activity-body .pulse-digest-activity-actor {
+    max-width: 8rem;
+  }
 }
