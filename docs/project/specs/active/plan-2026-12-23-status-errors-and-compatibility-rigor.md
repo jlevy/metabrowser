@@ -4,10 +4,11 @@
 
 **Author:** Joshua Levy, with Antigravity
 
-**Status:** Draft — tracking the stability and cleanup pass across `mb-wsly`, `mb-i070`,
-`mb-i2i1`, `mb-3u8i`, and `mb-1apq` (23 focused beads mapped in
-[Shortcomings Catalog](#shortcomings-catalog); absorbs the remaining open scope of
-`mb-71qm` from `origin/codex/operational-logging-plan`).
+**Status:** Implemented across Phases 1–3 (PRs stacked under `mb-wsly`, awaiting final
+merge and local verification under `mb-1qaa`) — tracking the stability and cleanup pass
+across `mb-wsly`, `mb-i070`, `mb-i2i1`, `mb-3u8i`, and `mb-1apq` (23 focused beads
+mapped in [Shortcomings Catalog](#shortcomings-catalog); absorbs the remaining open
+scope of `mb-71qm` from `origin/codex/operational-logging-plan`).
 
 ## Overview
 

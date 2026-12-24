@@ -7,9 +7,10 @@ record, a pull request’s operational status and merge verdict beside its recor
 Conversation timeline, native stack metadata, the repository’s label set, revision
 snapshots, rendered Markdown diffs, background prefetch, the page’s comparison keep,
 repository metadata and releases (`repo_metadata.py`), contributors (`contributors.py`),
-unified refresh outcome policies (`REFRESH_OUTCOME_POLICIES` in `gh_lists.py` and the
-shared browser SDK), `newer_cache` compatibility refusal and **Reset saved data**
-recovery, and pull requests beside a served checkout.
+unified refresh outcomes (`REFRESH_OUTCOMES` in `pull_record.py`, re-exported by
+`gh_lists.py`) and browser policy table (`REFRESH_OUTCOME_POLICIES` in
+`static/plugin-sdk-views.js` / `window.metabrowser`), `newer_cache` compatibility
+refusal and **Reset saved data** recovery, and pull requests beside a served checkout.
 Pulls, pull-request pages, and stack rows show readiness from the same operational
 status model. Real-browsing request measurements and tuning remain in the
 [merge readiness plan](../specs/active/plan-2026-11-26-pull-request-merge-readiness.md).

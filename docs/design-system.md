@@ -2299,10 +2299,11 @@ exception’s text.
 
 ### Operational Status
 
-Navigation operations and main-pane collection views such as `/pulls` report their state
-in the shared status area below the scrollable list.
-The area uses the navigation’s text size and spacing and keeps pull request counts,
-freshness, and the rows in place.
+Navigation operations report their state in the shared status area below the scrollable
+list (`pulls-panel.js`), while main-pane collection views such as `/pulls` place it
+directly below the view header and above the scrollable list (`pulls-page.js`). The area
+uses the navigation’s text size and spacing and keeps pull request counts, freshness,
+and the rows in place.
 It appears while an operation needs attention and clears when that operation recovers or
 the reader changes scope.
 

@@ -68,8 +68,9 @@ records. `METABROWSER_EVENT_LOG=0` turns it off.
 A one-shot command, such as `metab api`, writes none.
 `/api/event-log` and `/api/event-log/failures` include a `health` snapshot
 (`event_log.HealthSnapshot`) reporting process role, effective policy and source, live
-writer state, current segment, and any interruption error, plus `skipped_other_version`
-and `foreign_versions` counts for lines written under another schema version.
+writer state, current segment, `reason`, `last_error`, and `retry_in_s`. Top-level
+`skipped_other_version` and `foreign_versions` fields sit alongside `health` and count
+lines written under another schema version.
 
 Read it with `/api/event-log`, from a running server or from a terminal:
 
