@@ -630,7 +630,7 @@ function sampleGhActivity(overrides = {}) {
     fresh_for_s: 300,
     revision: "gh-act-rev-1",
     refreshing: false,
-    last_refresh: { outcome: "succeeded" },
+    last_refresh: { outcome: "succeeded", at: "2026-12-20T15:55:00Z" },
     covers_since: {
       activity: "2026-11-20T00:00:00Z",
       events: "2026-12-01T00:00:00Z",
@@ -704,7 +704,7 @@ function sampleRepoMetadata(overrides = {}) {
     source: "https://github.com/octo/demo",
     revision: "meta-rev-1",
     refreshing: false,
-    last_refresh: { outcome: "succeeded" },
+    last_refresh: { outcome: "succeeded", at: "2026-12-20T15:55:00Z" },
     repository: {
       type: "repository",
       id: "root",
@@ -1177,7 +1177,7 @@ async function main() {
         state: "absent",
         reason: "not_logged_in",
         refreshing: false,
-        last_refresh: { outcome: "not_logged_in" },
+        last_refresh: { outcome: "not_logged_in", at: "2026-12-20T15:55:00Z" },
       },
       null,
       {
@@ -1234,7 +1234,11 @@ async function main() {
         state: "absent",
         reason: "rate_limited",
         refreshing: false,
-        last_refresh: { outcome: "rate_limited", message: "GitHub API rate limit reached." },
+        last_refresh: {
+          outcome: "rate_limited",
+          at: "2026-12-20T15:55:00Z",
+          message: "GitHub API rate limit reached.",
+        },
       },
       null,
       null,

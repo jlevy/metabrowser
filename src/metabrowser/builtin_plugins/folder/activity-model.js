@@ -93,8 +93,16 @@ const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-const NOTICE_FAILURE_OUTCOMES = new Set(["failed", "offline", "timed_out", "rate_limited"]);
 const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
+
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+function refreshOutcomeSdk() {
+  const sdk = globalThis.window?.metabrowser;
+  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
+    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
+  }
+  return sdk;
+}
 
 /**
  * @typedef {"24h" | "7d" | "30d" | "90d" | "1y" | "all"} ActivityWindow
@@ -981,7 +989,9 @@ export function describeActivityView(
     refreshing: ghAct?.refreshing === true,
   });
 
-  // GitHub activity notice (only for explicit error/rate-limit absence; signed-out degrades quietly).
+  // GitHub activity notice derived from the shared `REFRESH_OUTCOME_POLICIES` table.
+  // Never reads `last_refresh.message` into reader UI; cache-compatibility failures surface
+  // even when stale cached activity is present so they cannot go silent.
   const ghReason = typeof ghAct?.reason === "string" ? ghAct.reason : "";
   const ghLast =
     ghAct?.last_refresh && typeof ghAct.last_refresh === "object"
@@ -997,34 +1007,41 @@ export function describeActivityView(
   /** @type {"Fetch" | "Retry" | null} */
   let noticeAction = null;
 
-  if (isGithub && !ghHasData && !pinStale) {
-    if (ghAct && ghAct.refreshing !== true) {
-      const failureKind = NOTICE_FAILURE_OUTCOMES.has(ghOutcome)
-        ? ghOutcome
-        : NOTICE_FAILURE_OUTCOMES.has(ghReason)
-          ? ghReason
-          : "";
-      if (failureKind === "rate_limited") {
+  if (isGithub && !pinStale) {
+    const sdk = refreshOutcomeSdk();
+    const lastPolicy =
+      ghAct && ghAct.refreshing !== true ? sdk.refreshOutcomePolicy(ghOutcome) : null;
+    const reasonPolicy =
+      ghAct && ghAct.refreshing !== true ? sdk.refreshOutcomePolicy(ghReason) : null;
+    const failureKind = lastPolicy !== null ? ghOutcome : reasonPolicy !== null ? ghReason : "";
+    const policy = lastPolicy ?? reasonPolicy;
+    const isCacheFailure =
+      failureKind === "newer_cache" ||
+      failureKind === "unknown_cache" ||
+      failureKind === "cache_unwritable";
+    const resetAt = typeof ghLast?.reset_at === "string" ? ghLast.reset_at : null;
+    if (policy?.noticeVisible && (!ghHasData || isCacheFailure)) {
+      showNotice = true;
+      noticeSeverity = policy.severity;
+      noticeMessage =
+        failureKind === "rate_limited"
+          ? sdk.rateLimitText(resetAt)
+          : sdk.refreshFailureText(
+              failureKind,
+              {},
+              "Could not load GitHub activity; showing local Git activity.",
+            );
+      noticeAction = policy.action === "retry" ? "Retry" : null;
+    } else if (!ghHasData && options.ghError) {
+      const errObj =
+        typeof options.ghError === "object" && options.ghError !== null
+          ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
+          : null;
+      const errStatus = errObj && "status" in errObj ? Number(errObj.status) : 0;
+      if (errStatus === 429 || errObj?.code === "too_many") {
         showNotice = true;
         noticeSeverity = "warning";
-        noticeMessage = "GitHub rate limit reached; showing local Git activity.";
-        noticeAction = "Retry";
-      } else if (failureKind) {
-        showNotice = true;
-        noticeSeverity = "error";
-        noticeMessage = "Could not load GitHub activity; showing local Git activity.";
-        noticeAction = "Retry";
-      }
-    }
-    if (!showNotice && options.ghError) {
-      const errStatus =
-        options.ghError && typeof options.ghError === "object" && "status" in options.ghError
-          ? Number(/** @type {{status?: unknown}} */ (options.ghError).status)
-          : 0;
-      if (errStatus === 429) {
-        showNotice = true;
-        noticeSeverity = "warning";
-        noticeMessage = "GitHub rate limit reached; showing local Git activity.";
+        noticeMessage = sdk.rateLimitText(null);
         noticeAction = "Retry";
       } else if (errStatus !== 409) {
         showNotice = true;

@@ -8025,7 +8025,7 @@
           return true;
         }
         const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (CONTRIBUTORS_AUTO_HOLD.has(reason)) {
+        if (refreshOutcomePolicy(reason)?.autoPause === true) {
           return true;
         }
         const last =
@@ -8033,7 +8033,7 @@
             ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
             : null;
         const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return CONTRIBUTORS_AUTO_HOLD.has(outcome);
+        return refreshOutcomePolicy(outcome)?.autoPause === true;
       }
 
       /** @param {unknown} snapshot @returns {boolean} */

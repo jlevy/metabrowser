@@ -162,7 +162,7 @@ $ node tests/dom/activity-session.js
       "rateLimitedNotice": {
         "show": true,
         "severity": "warning",
-        "message": "GitHub rate limit reached; showing local Git activity.",
+        "message": "GitHub rate limit reached.",
         "actionLabel": "Retry"
       }
     },
