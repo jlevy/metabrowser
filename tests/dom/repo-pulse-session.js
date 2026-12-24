@@ -1892,7 +1892,7 @@ async function main() {
 
     const topicChips = a5PanelEl.querySelectorAll(".repo-pulse-topic");
     const moreChip = a5PanelEl.querySelector(".repo-pulse-topic-more");
-    const subheadings = a5PanelEl.querySelectorAll(".repo-pulse-subheading");
+    const subheadings = a5PanelEl.querySelectorAll(".repo-pulse-col-heading");
     const contributorsHeadingHasTally = (subheadings[0]?.innerHTML ?? "").includes("heading-tally");
     const activityHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
 

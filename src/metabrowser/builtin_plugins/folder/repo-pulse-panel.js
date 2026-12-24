@@ -267,6 +267,24 @@ function escapeHtml(value) {
 }
 
 /**
+ * Format an exact local-time tooltip string for an age label when `mb.formatTimestamp` is present.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {number | null | undefined} epochSeconds
+ * @returns {string | undefined}
+ */
+function exactTimestampTip(mb, epochSeconds) {
+  if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
+    return undefined;
+  }
+  if (typeof mb.formatTimestamp !== "function") {
+    return undefined;
+  }
+  const formatted = mb.formatTimestamp(epochSeconds);
+  return formatted || undefined;
+}
+
+/**
  * Format a Repository Pulse digest subheading with the shared `.heading-tally` sequence
  * (docs/design-system.md, "Heading Tallies").
  *
@@ -1388,7 +1406,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   const contributorsColHead = doc.createElement("div");
   contributorsColHead.className = "repo-pulse-col-head";
   const contributorsHeading = doc.createElement("h3");
-  contributorsHeading.className = "repo-pulse-subheading";
+  contributorsHeading.className = "section-heading repo-pulse-col-heading";
   const allContributorsLink = doc.createElement("a");
   allContributorsLink.className = "repo-pulse-col-action repo-pulse-all-contributors";
   allContributorsLink.setAttribute("href", "/view/#contributors");
@@ -1420,7 +1438,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   const activityColHead = doc.createElement("div");
   activityColHead.className = "repo-pulse-col-head";
   const activityHeading = doc.createElement("h3");
-  activityHeading.className = "repo-pulse-subheading";
+  activityHeading.className = "section-heading repo-pulse-col-heading";
   const fullActivityLink = doc.createElement("a");
   fullActivityLink.className = "repo-pulse-col-action repo-pulse-full-activity";
   fullActivityLink.setAttribute("href", "/view/#activity");
@@ -1707,7 +1725,10 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         value.append(doc.createTextNode(about.latestRelease.tagName));
       }
       if (about.latestRelease.publishedEpoch !== null) {
-        const age = mb.ageLabel(about.latestRelease.publishedEpoch, { style: "relative" });
+        const age = mb.ageLabel(about.latestRelease.publishedEpoch, {
+          style: "relative",
+          tip: exactTimestampTip(mb, about.latestRelease.publishedEpoch),
+        });
         if (age.textContent) {
           value.append(doc.createTextNode(" "), age);
         }
@@ -2081,7 +2102,10 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         ...mb.countPartsNodes([{ number: mb.formatInteger(item.commits) }]),
       );
       if (item.lastActiveEpoch !== null) {
-        const ageSpan = mb.ageLabel(item.lastActiveEpoch, { style: "relative" });
+        const ageSpan = mb.ageLabel(item.lastActiveEpoch, {
+          style: "relative",
+          tip: exactTimestampTip(mb, item.lastActiveEpoch),
+        });
         cached.ageEl.replaceChildren(ageSpan);
       } else {
         cached.ageEl.replaceChildren();
@@ -2184,7 +2208,12 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       if (item.updatedEpoch !== null) {
         const ageWrap = doc.createElement("span");
         ageWrap.className = "repo-pulse-activity-age";
-        ageWrap.append(mb.ageLabel(item.updatedEpoch, { style: "relative" }));
+        ageWrap.append(
+          mb.ageLabel(item.updatedEpoch, {
+            style: "relative",
+            tip: exactTimestampTip(mb, item.updatedEpoch),
+          }),
+        );
         anchor.append(ageWrap);
       }
 

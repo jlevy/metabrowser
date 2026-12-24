@@ -1347,6 +1347,17 @@ async function main() {
       const toolbarHasRefreshBtn = container
         .querySelectorAll(".folder-contributors-toolbar button")
         .some((b) => /refresh/i.test(b.textContent));
+      assert.equal(
+        container.querySelectorAll("select").length,
+        0,
+        "Contributors toolbar must use filterControls.menuGroupHtml instead of native <select>",
+      );
+      const sortWrapHtml = container.querySelector(".folder-contributors-sort")?.innerHTML ?? "";
+      assert.ok(
+        sortWrapHtml.includes('data-chip-menu="contributors-sort"') &&
+          sortWrapHtml.includes("Commits"),
+        "expected filterControls sort menu defaulting to Commits",
+      );
       const sheetInjected = doc.head
         .querySelectorAll("link")
         .some((l) => String(l.href).endsWith("contributors.css"));
@@ -1360,6 +1371,12 @@ async function main() {
       // Expand Merged Git Identities disclosure -> triggers `include_identities=1`!
       const idToggle = container.querySelector(".folder-contributors-identities-toggle");
       assert.ok(idToggle, "identities disclosure toggle missing");
+      const idBody = container.querySelector(".folder-contributors-identities-body");
+      assert.ok(
+        idToggle.getAttribute("aria-controls") &&
+          idToggle.getAttribute("aria-controls") === idBody?.id,
+        "identities disclosure toggle must wire aria-controls to its body id",
+      );
       idToggle.click();
       await new Promise((r) => setTimeout(r, 20));
       await turn();

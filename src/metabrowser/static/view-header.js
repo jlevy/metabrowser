@@ -359,6 +359,73 @@
     });
   }
 
+  /** @param {number | null | undefined} epochSeconds @returns {string | undefined} */
+  function exactTimestampTip(epochSeconds) {
+    if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
+      return undefined;
+    }
+    const fmt = window.metabrowser?.formatTimestamp;
+    if (typeof fmt !== "function") {
+      return undefined;
+    }
+    const text = fmt(epochSeconds);
+    return text || undefined;
+  }
+
+  /**
+   * Delegated click handler for frame-0 synchronous `.view-header-standing` HTML links
+   * (`renderRepoStandingHtml`) so clicking the latest release or license chip navigates
+   * cleanly in-app even before `mountRepoStanding` repaints live DOM nodes.
+   *
+   * @param {Event} event
+   */
+  function onStandingLinkClick(event) {
+    const mouse = /** @type {MouseEvent} */ (event);
+    if (
+      mouse.defaultPrevented ||
+      mouse.button !== 0 ||
+      mouse.metaKey ||
+      mouse.ctrlKey ||
+      mouse.shiftKey ||
+      mouse.altKey
+    ) {
+      return;
+    }
+    const rawTarget = mouse.target;
+    const origin =
+      rawTarget && typeof (/** @type {Element} */ (rawTarget).closest) === "function"
+        ? /** @type {Element} */ (rawTarget)
+        : rawTarget && "parentElement" in rawTarget
+          ? /** @type {Element | null} */ (rawTarget.parentElement)
+          : null;
+    const link = origin?.closest?.(
+      ".view-header-standing[data-repo-standing] a.view-header-standing-link",
+    );
+    if (!link) {
+      return;
+    }
+    const nav = window.metabrowser?.navigation;
+    if (typeof nav?.open !== "function") {
+      return;
+    }
+    const action = link.getAttribute("data-standing-action");
+    const href = link.getAttribute("href");
+    if (action === "releases" || href === "/view/#activity-releases") {
+      mouse.preventDefault();
+      void nav.open({ path: "", fragment: "activity-releases" }, { viewId: "activity" });
+      return;
+    }
+    const licensePath = link.getAttribute("data-standing-license-path");
+    if (licensePath) {
+      mouse.preventDefault();
+      void nav.open({ path: decodeURIComponent(licensePath) });
+    }
+  }
+
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("click", onStandingLinkClick);
+  }
+
   /** @param {string} value */
   function escapeHtml(value) {
     return String(value)
@@ -778,8 +845,9 @@
       const tip = desc.license.tooltip
         ? ` data-tip-text="${escapeHtml(desc.license.tooltip)}"`
         : "";
+      const licPath = desc.license.href ? desc.license.href.replace(/^\/view\//, "") : "";
       const licInner = desc.license.href
-        ? `<a class="view-header-standing-link" href="${escapeHtml(desc.license.href)}">${escapeHtml(desc.license.label)}</a>`
+        ? `<a class="view-header-standing-link" href="${escapeHtml(desc.license.href)}" data-standing-license-path="${escapeHtml(licPath)}">${escapeHtml(desc.license.label)}</a>`
         : escapeHtml(desc.license.label);
       items.push(
         `<span class="view-header-standing-item view-header-standing-license"${tip}>` +
@@ -788,10 +856,13 @@
       );
     }
     if (desc.latestRelease) {
-      const tagInner = `<a class="view-header-standing-link" href="/view/#activity-releases">${escapeHtml(desc.latestRelease.tagName)}</a>`;
+      const tagInner = `<a class="view-header-standing-link" href="/view/#activity-releases" data-standing-action="releases">${escapeHtml(desc.latestRelease.tagName)}</a>`;
       const age =
         desc.latestRelease.publishedEpoch !== null && typeof helpers.ageLabelHtml === "function"
-          ? helpers.ageLabelHtml(desc.latestRelease.publishedEpoch, { style: "relative" })
+          ? helpers.ageLabelHtml(desc.latestRelease.publishedEpoch, {
+              style: "relative",
+              tip: exactTimestampTip(desc.latestRelease.publishedEpoch),
+            })
           : "";
       items.push(
         '<span class="view-header-standing-item view-header-standing-release">' +

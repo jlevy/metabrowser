@@ -22,6 +22,7 @@ import {
 
 const FIRST_PAINT_WAIT_MS = 100;
 const SEARCH_DEBOUNCE_MS = 180;
+let contributorsInstanceSequence = 0;
 
 /** @type {WeakMap<Document, Promise<void>>} */
 const loadedSheets = new WeakMap();
@@ -70,6 +71,24 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+/**
+ * Format an exact local-time tooltip string for an age label when `mb.formatTimestamp` is present.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {number | null | undefined} epochSeconds
+ * @returns {string | undefined}
+ */
+function exactTimestampTip(mb, epochSeconds) {
+  if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
+    return undefined;
+  }
+  if (typeof mb.formatTimestamp !== "function") {
+    return undefined;
+  }
+  const formatted = mb.formatTimestamp(epochSeconds);
+  return formatted || undefined;
 }
 
 /**
@@ -213,6 +232,11 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const attemptedUnlinkedOids = new Set();
 
   // ── Root DOM structure ────────────────────────────────────────────────
+  const instanceId = `folder-contributors-${++contributorsInstanceSequence}`;
+  const sortMenuId = `${instanceId}-sort-menu`;
+  let sortMenuOpen = false;
+  let lastSortMenuSig = "";
+
   const root = doc.createElement("div");
   root.className = "folder-contributors";
 
@@ -258,38 +282,38 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   }
   paintChoiceGroups(null);
 
-  const sortSelect = doc.createElement("select");
-  sortSelect.className = "field folder-contributors-sort";
-  sortSelect.setAttribute("aria-label", "Sort contributors");
-  const sortOptions = [
-    { id: "commits", label: "Commits" },
-    { id: "recent", label: "Recent activity" },
-    ...(isGithub ? [{ id: "pulls", label: "Pull requests" }] : []),
-    { id: "name", label: "Name" },
-  ];
-  for (const opt of sortOptions) {
-    const optEl = doc.createElement("option");
-    optEl.value = opt.id;
-    optEl.textContent = opt.label;
-    sortSelect.append(optEl);
-  }
-  sortSelect.value = activeSort;
-  sortSelect.addEventListener("change", () => {
-    const next = sortSelect.value;
-    if (
-      next === "commits" ||
-      next === "recent" ||
-      next === "name" ||
-      (next === "pulls" && isGithub)
-    ) {
-      if (activeSort === next) {
-        return;
-      }
-      activeSort = next;
-      acquireDirectoryBase();
-      repaint();
+  const sortWrap = doc.createElement("span");
+  sortWrap.className = "folder-contributors-sort";
+
+  function paintSortMenu() {
+    const sig = JSON.stringify([activeSort, sortMenuOpen, isGithub]);
+    if (sig === lastSortMenuSig) {
+      return;
     }
-  });
+    lastSortMenuSig = sig;
+    if (!filterControls) {
+      return;
+    }
+    const restoreFocus =
+      typeof filterControls.keepFocus === "function" ? filterControls.keepFocus(toolbar) : () => {};
+    sortWrap.innerHTML = filterControls.menuGroupHtml({
+      key: "contributors-sort",
+      select: "one",
+      label: "Sort contributors",
+      anyLabel: "Commits",
+      anyValue: "commits",
+      options: [
+        { value: "recent", label: "Recent activity" },
+        ...(isGithub ? [{ value: "pulls", label: "Pull requests" }] : []),
+        { value: "name", label: "Name" },
+      ],
+      value: activeSort,
+      open: sortMenuOpen,
+      menuId: sortMenuId,
+    });
+    restoreFocus();
+  }
+  paintSortMenu();
 
   const searchInput = doc.createElement("input");
   searchInput.type = "search";
@@ -353,7 +377,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   const controlsEnd = doc.createElement("div");
   controlsEnd.className = "folder-contributors-toolbar-end";
-  controlsEnd.append(sortSelect, searchInput, checksWrap, freshnessEl);
+  controlsEnd.append(sortWrap, searchInput, checksWrap, freshnessEl);
 
   toolbar.append(controlsStart, controlsEnd);
 
@@ -381,6 +405,32 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
             acquireDirectoryBase();
             repaint();
           }
+        },
+        onMenuToggle(key, open) {
+          if (key === "contributors-sort") {
+            sortMenuOpen = open;
+            paintSortMenu();
+          }
+        },
+        onMenuPick(key, value) {
+          if (key !== "contributors-sort") {
+            return;
+          }
+          const next = value === null ? "commits" : value;
+          sortMenuOpen = false;
+          if (
+            next === "commits" ||
+            next === "recent" ||
+            next === "name" ||
+            (next === "pulls" && isGithub)
+          ) {
+            if (activeSort !== next) {
+              activeSort = next;
+              acquireDirectoryBase();
+            }
+          }
+          paintSortMenu();
+          repaint();
         },
         onToggle(key, checked) {
           if (key === "contributors-bots") {
@@ -424,7 +474,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const summaryStrip = doc.createElement("div");
   summaryStrip.className = "folder-contributors-summary-strip";
   const summaryHeading = doc.createElement("h2");
-  summaryHeading.className = "folder-contributors-subheading";
+  summaryHeading.className = "section-heading folder-contributors-heading";
   const summaryStats = doc.createElement("span");
   summaryStats.className = "folder-contributors-summary-stats";
   summaryStrip.append(summaryHeading, summaryStats);
@@ -830,6 +880,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     const age = mb.ageLabel(freshness.updatedEpoch, {
       style: "relative",
       className: "folder-contributors-freshness-age",
+      tip: exactTimestampTip(mb, freshness.updatedEpoch),
     });
     freshnessEl.replaceChildren(doc.createTextNode("Updated "), age);
     freshnessEl.hidden = false;
@@ -1090,6 +1141,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           const ageEl = mb.ageLabel(row.lastActiveEpoch, {
             style: "relative",
             className: "folder-contributors-row-age",
+            tip: exactTimestampTip(mb, row.lastActiveEpoch),
           });
           metaNodes.push(ageEl);
         }
@@ -1335,17 +1387,27 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     if (profile.identities.gitIds.length > 0) {
       const idSection = doc.createElement("div");
       idSection.className = "folder-contributors-profile-section folder-contributors-identities";
+      const idToggleId = `${instanceId}-identities-toggle`;
+      const idBodyId = `${instanceId}-identities-body`;
+      const idHeading = doc.createElement("h2");
+      idHeading.className = "section-heading folder-contributors-identities-heading";
       const toggle = doc.createElement("button");
       toggle.type = "button";
+      toggle.id = idToggleId;
       toggle.className =
         "section-disclosure-trigger disclosure-toggle folder-contributors-identities-toggle";
       toggle.setAttribute("aria-expanded", identitiesExpanded ? "true" : "false");
+      toggle.setAttribute("aria-controls", idBodyId);
       toggle.textContent = profile.identities.label;
       toggle.addEventListener("click", () => {
         identitiesExpanded = !identitiesExpanded;
         repaint();
       });
-      idSection.append(toggle);
+      idHeading.append(toggle);
+      const idBody = doc.createElement("div");
+      idBody.id = idBodyId;
+      idBody.className = "folder-contributors-identities-body";
+      idBody.hidden = !identitiesExpanded;
       if (identitiesExpanded) {
         const list = doc.createElement("ul");
         list.className = "folder-contributors-identities-list";
@@ -1371,16 +1433,17 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           li.append(loading);
           list.append(li);
         }
-        idSection.append(list);
+        idBody.append(list);
       }
+      idSection.append(idHeading, idBody);
       sections.push(idSection);
     }
 
     // Contribution metrics summary.
     const metricsSection = doc.createElement("div");
     metricsSection.className = "folder-contributors-profile-section";
-    const metricsHeading = doc.createElement("h3");
-    metricsHeading.className = "folder-contributors-subheading";
+    const metricsHeading = doc.createElement("h2");
+    metricsHeading.className = "section-heading folder-contributors-profile-heading";
     metricsHeading.textContent = "Contributions";
     const metricsGrid = doc.createElement("div");
     metricsGrid.className = "folder-contributors-metrics-grid";
@@ -1461,6 +1524,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           mb.ageLabel(profile.metrics.lastActiveEpoch, {
             style: "relative",
             className: "folder-contributors-profile-age",
+            tip: exactTimestampTip(mb, profile.metrics.lastActiveEpoch),
           }),
         );
       }
@@ -1498,8 +1562,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (profile.areas.items.length > 0 || profile.areas.unavailableReason) {
         const areasSection = doc.createElement("div");
         areasSection.className = "folder-contributors-profile-section";
-        const areasHeading = doc.createElement("h3");
-        areasHeading.className = "folder-contributors-subheading";
+        const areasHeading = doc.createElement("h2");
+        areasHeading.className = "section-heading folder-contributors-profile-heading";
         areasHeading.innerHTML = headingTallyHtml(
           "Top Touched Areas",
           profile.areas.items.length > 0 ? mb.formatInteger(profile.areas.items.length) : null,
@@ -1552,8 +1616,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (profile.recentCommits.length > 0) {
         const commitsSection = doc.createElement("div");
         commitsSection.className = "folder-contributors-profile-section";
-        const commitsHeading = doc.createElement("h3");
-        commitsHeading.className = "folder-contributors-subheading";
+        const commitsHeading = doc.createElement("h2");
+        commitsHeading.className = "section-heading folder-contributors-profile-heading";
         commitsHeading.innerHTML = headingTallyHtml(
           "Recent Commits",
           mb.formatInteger(profile.recentCommits.length),
@@ -1590,6 +1654,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
               mb.ageLabel(commit.updatedEpoch, {
                 style: "relative",
                 className: "folder-contributors-commit-age",
+                tip: exactTimestampTip(mb, commit.updatedEpoch),
               }),
             );
           }
@@ -1605,8 +1670,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     if (profile.recentPulls.length > 0) {
       const pullsSection = doc.createElement("div");
       pullsSection.className = "folder-contributors-profile-section";
-      const pullsHeading = doc.createElement("h3");
-      pullsHeading.className = "folder-contributors-subheading";
+      const pullsHeading = doc.createElement("h2");
+      pullsHeading.className = "section-heading folder-contributors-profile-heading";
       pullsHeading.innerHTML = headingTallyHtml(
         "Recent Pull Requests",
         mb.formatInteger(profile.recentPulls.length),
@@ -1649,6 +1714,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
             mb.ageLabel(pr.updatedEpoch, {
               style: "relative",
               className: "folder-contributors-pr-age",
+              tip: exactTimestampTip(mb, pr.updatedEpoch),
             }),
           );
         }
@@ -1760,7 +1826,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
     paintChoiceGroups(desc.defaultBranch);
     paintChecks();
-    sortSelect.value = desc.sort;
+    activeSort = desc.sort;
+    paintSortMenu();
 
     paintFreshness(desc.freshness);
     paintGitHubNotice(desc.githubNotice, rawRows);

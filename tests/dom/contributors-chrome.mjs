@@ -124,6 +124,8 @@ const MEASURE_CONTRIBUTORS = `(() => {
     pane.querySelector(":scope > .view-header .counterpart-open")?.getAttribute("href") ?? null;
   const githubLink = view.querySelector(".folder-contributors-github-link");
   const idToggle = view.querySelector(".folder-contributors-identities-toggle");
+  const idToggleStyle = idToggle ? getComputedStyle(idToggle) : null;
+  const profileStyle = profileEl ? getComputedStyle(profileEl) : null;
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
@@ -151,6 +153,16 @@ const MEASURE_CONTRIBUTORS = `(() => {
       : null,
     websiteHref: view.querySelector(".folder-contributors-fact-link")?.getAttribute("href") ?? null,
     identitiesExpanded: idToggle?.getAttribute("aria-expanded") ?? null,
+    identitiesControls: idToggle?.getAttribute("aria-controls") ?? null,
+    identitiesBg: idToggleStyle?.backgroundColor ?? null,
+    identitiesBorderTopWidth: idToggleStyle?.borderTopWidth ?? null,
+    profileBg: profileStyle?.backgroundColor ?? null,
+    profileBorderTopWidth: profileStyle?.borderTopWidth ?? null,
+    profilePaddingTop: profileStyle?.paddingTop ?? null,
+    nativeSelectCount: view.querySelectorAll("select").length,
+    sortTriggerText:
+      view.querySelector('.folder-contributors-sort [data-chip-menu-toggle="contributors-sort"]')?.textContent?.trim() ??
+      null,
     identityEmails: [...view.querySelectorAll(".folder-contributors-identity-item")].map(
       (el) => el.textContent?.replace(/\\s+/g, " ").trim() ?? "",
     ),
@@ -202,6 +214,13 @@ async function resize(width, height) {
 }
 
 async function press(key) {
+  assert.ok(
+    await d.waitFor(
+      `document.documentElement?.dataset.shellToolsReady === "true"`,
+      budgets.interact * 1000,
+    ),
+    `shell-tools keyboard shortcuts were not ready before pressing ${JSON.stringify(key)}`,
+  );
   await d.evaluate(
     `if (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { document.activeElement.blur(); }`,
   );
@@ -422,7 +441,86 @@ try {
   );
   assert.deepEqual(light.pullHrefs, ["/pull/42", "/pull/41"]);
   assert.equal(light.identitiesExpanded, "false");
+  assert.ok(light.identitiesControls, "identities disclosure toggle must declare aria-controls");
+  assert.equal(
+    light.identitiesBg,
+    "rgba(0, 0, 0, 0)",
+    "section-disclosure-trigger button must reset native OS background",
+  );
+  assert.equal(
+    light.identitiesBorderTopWidth,
+    "0px",
+    "section-disclosure-trigger button must reset native OS border",
+  );
+  assert.equal(
+    light.profileBg,
+    "rgba(0, 0, 0, 0)",
+    "Contributor profile panel must sit on --bg rather than a shaded box",
+  );
+  assert.equal(
+    light.profileBorderTopWidth,
+    "0px",
+    "Wide-pane Contributor profile must reset top border to 0px beside the directory",
+  );
+  assert.equal(
+    light.profilePaddingTop,
+    "0px",
+    "Wide-pane Contributor profile must reset top padding to 0px beside the directory",
+  );
+  assert.equal(light.nativeSelectCount, 0, "Contributors toolbar must not use a native <select>");
+  assert.equal(
+    light.sortTriggerText,
+    "Commits",
+    "Contributors sort menu trigger must default to Commits",
+  );
   assert.deepEqual(light.identityEmails, [], "emails must stay hidden until disclosure opens");
+
+  // Sort dropdown uses mb.filterControls.menuGroupHtml: open, pick "Recent activity", then reset to "Commits".
+  await within("sort_menu_interaction", budgets.interact, async () => {
+    await d.evaluate(
+      `document.querySelector('.folder-contributors-sort [data-chip-menu-toggle="contributors-sort"]')?.click()`,
+    );
+    assert.ok(
+      await d.waitFor(
+        `document.querySelector('.folder-contributors-sort .chip-menu')?.getAttribute("aria-expanded") === "true"`,
+        budgets.interact * 1000,
+      ),
+      "Contributors sort filterControls menu did not open",
+    );
+    await d.evaluate(
+      `document.querySelector('.folder-contributors-sort [data-chip-value="recent"]')?.click()`,
+    );
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const t = document.querySelector('.folder-contributors-sort [data-chip-menu-toggle="contributors-sort"]');
+          return Boolean(t && t.textContent?.trim() === "Recent activity" && t.getAttribute("data-active") === "true");
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "picking Recent activity did not update Contributors sort menu trigger",
+    );
+    await d.evaluate(
+      `document.querySelector('.folder-contributors-sort [data-chip-menu-toggle="contributors-sort"]')?.click()`,
+    );
+    await d.waitFor(
+      `document.querySelector('.folder-contributors-sort .chip-menu')?.getAttribute("aria-expanded") === "true"`,
+      budgets.interact * 1000,
+    );
+    await d.evaluate(
+      `document.querySelector('.folder-contributors-sort [data-chip-any]')?.click()`,
+    );
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const t = document.querySelector('.folder-contributors-sort [data-chip-menu-toggle="contributors-sort"]');
+          return Boolean(t && t.textContent?.trim() === "Commits" && t.getAttribute("data-active") === "false");
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "resetting Contributors sort menu back to Commits failed",
+    );
+  });
 
   // Open Merged Git identities disclosure -> reveals BOTH emails!
   await within("identities_disclosure", budgets.interact, async () => {

@@ -81,6 +81,7 @@
   color: var(--muted);
 }
 
+/* Semantic warning badge fill stays distinct from `--bg` in both light and dark themes. */
 .repo-pulse-shallow-badge {
   background: var(--badge-running-bg);
   color: var(--badge-running-text);
@@ -146,15 +147,16 @@
   align-items: flex-end;
 }
 
+/* Vertical bars encode commit volume in height, so hover lifts only the hovered mark's
+   ink via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
 .repo-pulse-spark-bar {
   display: block;
   width: 100%;
   height: var(--bar-height, 0%);
   border-radius: var(--radius-chrome);
   background: var(--chart-series-info);
-  transition:
-    transform var(--viz-hover-duration) var(--viz-hover-ease),
-    filter var(--viz-hover-duration) var(--viz-hover-ease);
+  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
 }
 
 .repo-pulse-spark-bar-zero {
@@ -163,17 +165,12 @@
 }
 
 .repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active {
-  transform: scaleY(1.08);
-  transform-origin: bottom;
-  filter: brightness(1.12);
+  filter: var(--viz-data-mark-hover-filter);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .repo-pulse-spark-bar {
     transition: none;
-  }
-  .repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active {
-    transform: none;
   }
 }
 
@@ -183,7 +180,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 24px;
   padding-block-start: 10px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--viz-border-subtle);
   min-width: 0;
 }
 
@@ -200,11 +197,24 @@
   min-width: 0;
 }
 
+/* Each digest column carries `.section-heading` on its heading and shares one calm bottom
+   hairline across the heading and its trailing drill-down link on `--bg`. */
 .repo-pulse-col-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+  padding-block-end: var(--section-heading-divider-gap);
+  border-bottom: 1px solid var(--viz-border-subtle);
+}
+
+.repo-pulse-col-heading {
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  display: flex;
+  align-items: center;
   min-width: 0;
 }
 
@@ -221,17 +231,6 @@
 .repo-pulse-col-action:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
-}
-
-.repo-pulse-subheading {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
 }
 
 .repo-pulse-list {
@@ -290,7 +289,7 @@
   display: block;
   height: 4px;
   width: 100%;
-  background: var(--viz-surface);
+  background: var(--viz-surface-sunken);
   border-radius: var(--radius-chrome);
   overflow: hidden;
 }
@@ -382,7 +381,7 @@
   align-items: center;
   gap: 8px 14px;
   padding-block-start: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--viz-border-subtle);
   color: var(--muted);
   min-width: 0;
 }

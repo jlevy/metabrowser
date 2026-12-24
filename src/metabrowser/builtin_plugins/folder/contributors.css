@@ -28,7 +28,7 @@
   align-items: center;
   gap: 8px 12px;
   padding-block-end: 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--viz-border-subtle);
   min-width: 0;
 }
 
@@ -49,13 +49,23 @@
   min-width: 0;
 }
 
+/* Align the toolbar search field with the adjacent `.chip` / `.chip-menu-trigger` filter
+   controls (`--ui-small-font-size` and `--chip-height`) while inheriting border, fill, and
+   focus ring from `.field`. */
 .folder-contributors-search {
   width: 14rem;
   max-width: 100%;
   min-width: 0;
+  height: var(--chip-height);
+  padding-block: var(--chip-padding-y);
+  padding-inline: 8px;
+  font-family: inherit;
+  font-size: var(--ui-small-font-size);
+  line-height: 1.5;
 }
 
 .folder-contributors-sort {
+  display: inline-flex;
   min-width: 0;
 }
 
@@ -112,27 +122,21 @@
   flex-direction: column;
   gap: 8px;
   padding-block-end: 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--viz-border-subtle);
   min-width: 0;
 }
 
 .folder-contributors-summary-strip {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
-.folder-contributors-subheading {
+.folder-contributors-heading {
   margin: 0;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
 }
 
 .folder-contributors-summary-stats {
@@ -143,6 +147,7 @@
   color: var(--muted);
 }
 
+/* Semantic warning badge fill stays distinct from `--bg` in both light and dark themes. */
 .folder-contributors-shallow-badge {
   background: var(--badge-running-bg);
   color: var(--badge-running-text);
@@ -178,15 +183,16 @@
   align-items: flex-end;
 }
 
+/* Vertical timeline bars encode commit volume in height, so hover lifts only the hovered
+   bar's color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
 .folder-contributors-bar {
   display: block;
   width: 100%;
   height: var(--bar-height, 0%);
   border-radius: var(--radius-chrome);
   background: var(--chart-series-info);
-  transition:
-    transform var(--viz-hover-duration) var(--viz-hover-ease),
-    filter var(--viz-hover-duration) var(--viz-hover-ease);
+  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
 }
 
 .folder-contributors-bar-zero {
@@ -195,17 +201,12 @@
 }
 
 .folder-contributors-bucket-slot:hover > .folder-contributors-bar-active {
-  transform: scaleY(1.08);
-  transform-origin: bottom;
   filter: var(--viz-data-mark-hover-filter);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .folder-contributors-bar {
     transition: none;
-  }
-  .folder-contributors-bucket-slot:hover > .folder-contributors-bar-active {
-    transform: none;
   }
 }
 
@@ -236,7 +237,7 @@
 
 .folder-contributors-item {
   min-width: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--viz-border-subtle);
 }
 
 .folder-contributors-row {
@@ -304,6 +305,7 @@
   white-space: nowrap;
 }
 
+/* Semantic neutral badge fill stays distinct from `--bg` in both light and dark themes. */
 .folder-contributors-badge {
   background: var(--badge-pending-bg);
   color: var(--badge-pending-text);
@@ -359,16 +361,36 @@
 }
 
 /* ── In-App Contributor Profile Detail Panel ─────────────────────────── */
-
+/* Sits directly on `--bg` separated by a calm hairline (horizontal when stacked narrow,
+   vertical at wide container widths below) rather than a shaded bordered card. */
 .folder-contributors-profile {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface-raised);
+  padding-block-start: 16px;
+  border-top: 1px solid var(--viz-border-subtle);
   min-width: 0;
+}
+
+/* Source order matters: `@container` adds no specificity, so this wide-pane reset must
+   follow the base `.folder-contributors-profile` rule above. */
+@container contributors-pane (width >= 56rem) {
+  .folder-contributors-profile {
+    padding-block-start: 0;
+    padding-inline-start: 20px;
+    border-top: 0;
+    border-inline-start: 1px solid var(--viz-border-subtle);
+  }
+}
+
+.folder-contributors-profile-heading,
+.folder-contributors-identities-heading {
+  margin: 0;
+}
+
+.folder-contributors-identities-toggle {
+  width: 100%;
+  justify-content: flex-start;
 }
 
 .folder-contributors-profile-head {
@@ -479,8 +501,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-block-start: 10px;
-  border-top: 1px solid var(--border);
+  padding-block-start: 4px;
   min-width: 0;
 }
 
@@ -559,7 +580,7 @@
   display: block;
   height: 4px;
   width: 100%;
-  background: var(--viz-surface);
+  background: var(--viz-surface-sunken);
   border-radius: var(--radius-chrome);
   overflow: hidden;
 }
@@ -648,8 +669,9 @@
   color: var(--status-success-text);
 }
 
+/* Merged pull requests use the host merged purple ink (hue 296), never blue `--status-info-text`. */
 .folder-contributors-pr-state-merged {
-  color: var(--status-info-text);
+  color: var(--status-merged-text);
 }
 
 .folder-contributors-pr-state-closed {
@@ -679,6 +701,8 @@
 
 .folder-contributors-profile-actions {
   align-items: flex-start;
+  padding-block-start: 12px;
+  border-top: 1px solid var(--viz-border-subtle);
 }
 
 .folder-contributors-activity-link {

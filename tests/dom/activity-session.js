@@ -44,7 +44,10 @@ const filterControlsFile = path.join(repoRoot, "src/metabrowser/static/filter-co
 const NOW_MS = Date.parse("2026-12-20T18:00:00Z");
 
 function createMiniDocument() {
+  const docListeners = new Map();
   const doc = {
+    nodeType: 9,
+    parentNode: null,
     body: null,
     head: null,
     activeElement: null,
@@ -53,6 +56,9 @@ function createMiniDocument() {
         nodeType: 3,
         data: String(text),
         parentNode: null,
+        get parentElement() {
+          return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null;
+        },
         get textContent() {
           return this.data;
         },
@@ -316,6 +322,17 @@ function createMiniDocument() {
               }
               node.appendChild(span);
             }
+          } else if (node._innerHTML.includes("view-header-standing-link")) {
+            const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+            const linkRe = /<a([^>]*)>([^<]*)<\/a>/g;
+            for (const lm of node._innerHTML.matchAll(linkRe)) {
+              const link = doc.createElement("a");
+              for (const am of lm[1].matchAll(attrRe)) {
+                link.setAttribute(am[1], am[2]);
+              }
+              link.appendChild(doc.createTextNode(lm[2]));
+              node.appendChild(link);
+            }
           }
         },
         appendChild(child) {
@@ -438,11 +455,23 @@ function createMiniDocument() {
         ...(doc.body?.querySelectorAll(selector) ?? []),
       ];
     },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) {
+        docListeners.set(type, new Set());
+      }
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    _getListeners(type) {
+      return docListeners.get(type) ?? [];
+    },
   };
   doc.head = doc.createElement("head");
+  doc.head.parentNode = doc;
   doc.body = doc.createElement("body");
+  doc.body.parentNode = doc;
   return doc;
 }
 
@@ -1338,30 +1367,37 @@ async function main() {
       }),
     };
 
-    // `.view-header` latest release chip: keeps sanitized external href on desc, renders in-app `/view/#activity-releases`.
+    // `.view-header` standing links: frame-0 synchronous HTML delegates via `onStandingLinkClick`
+    // before `mountRepoStanding` repaints live DOM nodes, and live `mountRepoStanding` never
+    // double-fires (`navOpens.length === 1`).
+    const standingMetadata = sampleRepoMetadata({
+      repository: {
+        ...sampleRepoMetadata().repository,
+        standing: {
+          ...sampleRepoMetadata().repository.standing,
+          license: { spdx_id: "MIT", name: "MIT License" },
+        },
+      },
+    });
     const standingDesc = vh.describeRepoStanding(
-      sampleRepoMetadata(),
+      standingMetadata,
       sandbox.METABROWSER_REPOSITORY_CONTEXT,
-      { formatInteger: mb.formatInteger },
+      { formatInteger: mb.formatInteger, licensePath: "LICENSE" },
     );
     const standingHtml = vh.renderRepoStandingHtml(standingDesc, {
       pulseGlyph: mb.pulseGlyph,
       ageLabelHtml: mb.ageLabelHtml,
       countPartsHtml: sandbox.MetabrowserFormatters.countPartsHtml,
     });
+    assert.ok(
+      standingHtml.includes('data-standing-action="releases"'),
+      "expected synchronous view-header standing HTML to mark latest-release click delegation",
+    );
+    assert.ok(
+      standingHtml.includes('data-standing-license-path="LICENSE"'),
+      "expected synchronous view-header standing HTML to mark license click delegation",
+    );
     const navOpens = [];
-    const standingEl = doc.createElement("div");
-    const standingStore = storeApi.createObjectStore({
-      getScope: () => ({ revision: "rev-s1", repository: "github.com/octo/demo" }),
-    });
-    storeApi.registerPulseProjections(standingStore, {
-      fetch: async (url) => {
-        if (String(url).startsWith("/api/plugin/github/repo-metadata")) {
-          return makeResponse(200, sampleRepoMetadata());
-        }
-        return makeResponse(200, {});
-      },
-    });
     sandbox.MetabrowserNavigationRoute.attachController({
       current() {
         return { path: "", fragment: "" };
@@ -1371,20 +1407,105 @@ async function main() {
         return Promise.resolve();
       },
     });
+
+    const standingEl = doc.createElement("div");
+    standingEl.className = "view-header-standing page-header-line";
+    standingEl.setAttribute("data-repo-standing", "");
+    doc.body.appendChild(standingEl);
+
+    // Frame-0 delegated clicks (before `mountRepoStanding` runs).
+    standingEl.innerHTML = standingHtml;
+    const frame0ReleaseLink = standingEl.querySelector('a[data-standing-action="releases"]');
+    const frame0LicenseLink = standingEl.querySelector("a[data-standing-license-path]");
+    assert.ok(frame0ReleaseLink, "expected frame-0 latest release link");
+    assert.ok(frame0LicenseLink, "expected frame-0 license link");
+    const cloneOpen = (entry) => ({
+      target: entry?.target ? { ...entry.target } : null,
+      opts: entry?.opts ? { ...entry.opts } : undefined,
+    });
+    frame0ReleaseLink.click();
+    assert.equal(navOpens.length, 1, "frame-0 delegated release click must open once");
+    assert.deepEqual(cloneOpen(navOpens[0]), {
+      target: { path: "", fragment: "activity-releases" },
+      opts: { viewId: "activity" },
+    });
+    // Text-node click target inside frame-0 license link also delegates via `parentElement`.
+    frame0LicenseLink.dispatchEvent({
+      type: "click",
+      bubbles: true,
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      target: frame0LicenseLink.firstChild,
+    });
+    assert.equal(navOpens.length, 2, "frame-0 delegated license click must open once");
+    assert.deepEqual(cloneOpen(navOpens[1]), {
+      target: { path: "LICENSE" },
+      opts: undefined,
+    });
+    // Modified click (`metaKey: true`) must not intercept.
+    frame0ReleaseLink.dispatchEvent({
+      type: "click",
+      bubbles: true,
+      button: 0,
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+    });
+    assert.equal(navOpens.length, 2, "modified frame-0 click must not call nav.open");
+
+    // Live `mountRepoStanding` clicks: direct listener prevents default so document-level
+    // `onStandingLinkClick` does NOT double-fire.
+    navOpens.length = 0;
+    const standingStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-s1", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(standingStore, {
+      fetch: async (url) => {
+        if (String(url).startsWith("/api/plugin/github/repo-metadata")) {
+          return makeResponse(200, standingMetadata);
+        }
+        return makeResponse(200, {});
+      },
+    });
     const standingHandle = storeApi.mountRepoStanding(standingEl, {
       store: standingStore,
       repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
-      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      fileCatalog: {
+        snapshot: () => ({ complete: true, files: [{ path: "LICENSE" }] }),
+        subscribe: () => () => {},
+      },
     });
     await turn();
     await turn();
     const headerReleaseLink = standingEl.querySelector('a[href="/view/#activity-releases"]');
+    const headerLicenseLink = standingEl.querySelector('a[href="/view/LICENSE"]');
     assert.ok(
       headerReleaseLink,
       "expected header latest release link to point to /view/#activity-releases",
     );
+    assert.ok(headerLicenseLink, "expected live header license link to point to /view/LICENSE");
     headerReleaseLink.click();
+    assert.equal(
+      navOpens.length,
+      1,
+      "live mountRepoStanding release click must not double-fire with document delegate",
+    );
+    headerLicenseLink.click();
+    assert.equal(
+      navOpens.length,
+      2,
+      "live mountRepoStanding license click must open once without double-fire",
+    );
+    assert.deepEqual(cloneOpen(navOpens[1]), {
+      target: { path: "LICENSE" },
+      opts: undefined,
+    });
     standingHandle.dispose();
+    standingEl.remove();
 
     // `"updates"` projection: pending core source poll -> ready, pagination, 409 updates_stale restart.
     const updatesRequests = [];
@@ -1812,8 +1933,41 @@ async function main() {
     const toolbarHasRefreshBtn = viewContainer
       .querySelectorAll(".folder-activity-toolbar button")
       .some((b) => b.textContent.trim().toLowerCase() === "refresh");
-    const releasesScrolled =
-      (viewContainer.querySelector(".folder-activity-releases")?.scrollIntoViewCalls ?? 0) > 0;
+    const relSec = viewContainer.querySelector(".folder-activity-releases");
+    assert.equal(
+      relSec?.getAttribute("data-section"),
+      "activity-releases",
+      "expected data-section='activity-releases' instead of duplicate static DOM id",
+    );
+    assert.equal(relSec?.id || "", "", "releases section must not use static duplicate id");
+    const relToggle = viewContainer.querySelector(
+      ".folder-activity-releases .folder-activity-section-toggle",
+    );
+    const relBody = viewContainer.querySelector(
+      ".folder-activity-releases .folder-activity-section-body",
+    );
+    assert.ok(
+      relToggle?.getAttribute("aria-controls") &&
+        relToggle.getAttribute("aria-controls") === relBody?.id,
+      "releases disclosure trigger must wire aria-controls to its body id",
+    );
+    const brToggle = viewContainer.querySelector(
+      ".folder-activity-branches .folder-activity-section-toggle",
+    );
+    const brBody = viewContainer.querySelector(
+      ".folder-activity-branches .folder-activity-section-body",
+    );
+    assert.ok(
+      brToggle?.getAttribute("aria-controls") &&
+        brToggle.getAttribute("aria-controls") === brBody?.id,
+      "branches disclosure trigger must wire aria-controls to its body id",
+    );
+    assert.equal(
+      activityModel.describeActivityKind("merged").tone,
+      "merged",
+      "merged PR events must use the merged purple tone, never green/blue",
+    );
+    const releasesScrolled = (relSec?.scrollIntoViewCalls ?? 0) > 0;
     const weekdayBarsCount = viewContainer.querySelectorAll(".folder-activity-weekday-col").length;
     const initialSectionHeadings = viewContainer
       .querySelectorAll(".mb-object-section-heading")
@@ -1868,10 +2022,20 @@ async function main() {
     await new Promise((r) => setTimeout(r, 20));
     await turn();
     const narrowedRowCount = viewContainer.querySelectorAll(".mb-object-item").length;
-    const bucketChipText =
-      viewContainer.querySelector(".folder-activity-bucket-chip")?.textContent.trim() ?? null;
+    const bucketChipEl = viewContainer.querySelector(".folder-activity-bucket-chip");
+    assert.equal(
+      bucketChipEl?.getAttribute("data-active"),
+      "true",
+      "active bucket chip must use data-active='true'",
+    );
+    assert.equal(
+      bucketChipEl?.classList.contains("active"),
+      false,
+      "active bucket chip must not use unstyled .chip.active",
+    );
+    const bucketChipText = bucketChipEl?.textContent.trim() ?? null;
     // Clear the bucket chip.
-    viewContainer.querySelector(".folder-activity-bucket-chip")?.click();
+    bucketChipEl?.click();
     await new Promise((r) => setTimeout(r, 20));
     await turn();
 
@@ -1998,8 +2162,13 @@ async function main() {
       tagFallbackTag:
         localContainer.querySelector(".folder-activity-tag-chip")?.textContent.trim() ?? null,
       tagFallbackHasAgeLabel: localContainer
-        .querySelectorAll(".folder-activity-release-lead span")
-        .some((el) => /\bage-\w+/.test(el.className) && Boolean(el.textContent.trim())),
+        .querySelectorAll(".folder-activity-release-actions span.folder-activity-release-age")
+        .some(
+          (el) =>
+            /\bage-\w+/.test(el.className) &&
+            Boolean(el.textContent.trim()) &&
+            Boolean(el.getAttribute("data-tip-text")),
+        ),
       tagFallbackCommitHref:
         localContainer
           .querySelector(".folder-activity-release-actions a.folder-activity-action-link")
@@ -2211,7 +2380,7 @@ async function main() {
     await turn();
 
     const fullActivityEl = overviewEl.querySelector(".repo-pulse-full-activity");
-    const subheadings = overviewEl.querySelectorAll(".repo-pulse-subheading");
+    const subheadings = overviewEl.querySelectorAll(".repo-pulse-col-heading");
     const recentHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
     const recentTitles = overviewEl
       .querySelectorAll(".repo-pulse-activity-title")
