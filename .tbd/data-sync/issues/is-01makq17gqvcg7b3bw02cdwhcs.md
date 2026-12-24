@@ -5,8 +5,8 @@ title: "Phase 3: Systematic CLI output formats (text/json/yaml) and colorized te
 kind: epic
 status: closed
 priority: 1
-version: 8
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 9
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies: []
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T09:45:05.302Z
-updated_at: 2026-12-24T10:46:00.338Z
+updated_at: 2026-12-24T11:05:55.606Z
 started_at: 2026-12-24T09:45:08.313Z
 closed_at: 2026-12-24T10:46:00.338Z
 close_reason: "Phase 3 complete and merged in PR #1182"

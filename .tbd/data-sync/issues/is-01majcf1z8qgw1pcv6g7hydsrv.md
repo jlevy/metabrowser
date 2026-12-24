@@ -5,8 +5,8 @@ title: "Address PR #1153 review A: CLI redesign plan spec"
 kind: task
 status: closed
 priority: 1
-version: 12
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 14
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies: []
@@ -25,7 +25,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T21:21:09.607Z
-updated_at: 2026-12-23T21:25:22.489Z
+updated_at: 2026-12-24T11:05:34.339Z
 started_at: 2026-12-23T21:21:20.885Z
 closed_at: 2026-12-23T21:25:22.489Z
 close_reason: Fixed in 9afcdd4d0 on docs/cli-redesign-plan-spec

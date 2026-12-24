@@ -5,8 +5,8 @@ title: Audit metab CLI and publish approved redesign plan spec
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1153
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T18:21:43.009Z
-updated_at: 2026-12-23T22:15:58.300Z
+updated_at: 2026-12-24T11:05:31.095Z
 started_at: 2026-12-23T18:21:54.542Z
 closed_at: 2026-12-23T22:15:58.300Z
 close_reason: "Merged PR #1153 (CLI redesign plan spec)"

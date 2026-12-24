@@ -5,8 +5,8 @@ title: "Phase 3: Indexed scalar columns, FTS5 search, warm RAM overlay, and post
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1129
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-15T21:15:22.581Z
-updated_at: 2026-12-15T23:57:49.238Z
+updated_at: 2026-12-24T11:06:03.703Z
 started_at: 2026-12-15T21:16:26.980Z
 closed_at: 2026-12-15T23:57:49.238Z
 close_reason: "Merged PR #1129 (5f6b81064a06529ab9bfef9a9e8bfb757e4bbf8e): CATALOG_SCHEMA=6 scalar columns, explicit transactional pulls_fts, indexed catalog_heads, FTS5+fallback catalog_search, bounded warm RAM overlay, and one-shot post-backfill VACUUM."

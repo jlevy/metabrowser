@@ -5,14 +5,14 @@ title: "PR #1153 A6: Fix audit counts (67 params, 20 modes, 15 contract commands
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 labels: []
 dependencies: []
 parent_id: is-01majcf1z8qgw1pcv6g7hydsrv
 review: null
 created_at: 2026-12-23T21:21:23.815Z
-updated_at: 2026-12-23T21:25:20.462Z
+updated_at: 2026-12-24T11:05:44.547Z
 closed_at: 2026-12-23T21:25:20.462Z
 close_reason: Fixed in 9afcdd4d0 on docs/cli-redesign-plan-spec
 resolution: null

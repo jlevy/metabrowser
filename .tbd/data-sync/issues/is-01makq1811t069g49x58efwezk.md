@@ -5,8 +5,8 @@ title: Build unified OutputFormat (--format text/json/yaml, --json, --yaml), YAM
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-24T09:45:05.824Z
-updated_at: 2026-12-24T10:45:58.591Z
+updated_at: 2026-12-24T11:05:57.588Z
 started_at: 2026-12-24T09:45:08.706Z
 closed_at: 2026-12-24T10:45:58.591Z
 close_reason: "Merged in PR #1182"

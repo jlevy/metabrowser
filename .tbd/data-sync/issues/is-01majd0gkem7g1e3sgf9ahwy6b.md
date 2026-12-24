@@ -5,8 +5,8 @@ title: "Address PR #1153 Review B findings (B1-B3)"
 kind: task
 status: closed
 priority: 1
-version: 6
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies: []
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T21:30:41.645Z
-updated_at: 2026-12-23T21:32:43.078Z
+updated_at: 2026-12-24T11:05:52.527Z
 started_at: 2026-12-23T21:30:44.611Z
 closed_at: 2026-12-23T21:32:43.078Z
 close_reason: Fixed in 16d128542 on docs/cli-redesign-plan-spec

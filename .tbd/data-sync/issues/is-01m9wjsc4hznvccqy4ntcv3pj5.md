@@ -5,8 +5,8 @@ title: Local SQLite WAL and hybrid blob provider cache
 kind: epic
 status: closed
 priority: 2
-version: 11
-spec_path: docs/project/specs/active/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
+version: 12
+spec_path: docs/project/specs/done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1124
@@ -33,7 +33,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-15T10:08:21.647Z
-updated_at: 2026-12-15T23:59:06.648Z
+updated_at: 2026-12-24T11:06:01.040Z
 started_at: 2026-12-15T15:50:16.715Z
 closed_at: 2026-12-15T23:59:06.648Z
 close_reason: "Phases 1-3 implemented, verified, CI-green, and merged in PRs #1126 (5a15ac779), #1127 (56e7b5fb0), and #1129 (5f6b81064). Optional Phase 4 (NFS HOME auto-relocation and ~/.config DirLock) tracked as a standalone follow-up bead."

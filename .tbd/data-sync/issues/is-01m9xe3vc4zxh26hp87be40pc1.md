@@ -5,8 +5,8 @@ title: "Phase 2: ProviderBlobStore (Model 3) and consolidation of all 11 tiny Gi
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1127
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-15T18:05:56.483Z
-updated_at: 2026-12-15T21:14:30.480Z
+updated_at: 2026-12-24T11:06:03.321Z
 started_at: 2026-12-15T18:07:06.081Z
 closed_at: 2026-12-15T21:14:30.480Z
 close_reason: "Merged Phase 2 PR #1127 into main (Model 3 ProviderBlobStore, CATALOG_SCHEMA=5 pull_ops/repo_ops/blob_meta, complete removal of GitHub source_alias_lock, and 3.14t LocalSqlitePool statement-cache close determinism fix)."

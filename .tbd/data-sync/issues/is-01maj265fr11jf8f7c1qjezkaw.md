@@ -5,8 +5,8 @@ title: Holistic redesign of the metab CLI
 kind: epic
 status: closed
 priority: 1
-version: 20
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 21
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1153
@@ -36,7 +36,7 @@ child_order_hints:
   - is-01majpvtxjt6cn2h1zm0skba9h
 review: null
 created_at: 2026-12-23T18:21:32.534Z
-updated_at: 2026-12-24T01:52:20.749Z
+updated_at: 2026-12-24T11:05:29.061Z
 closed_at: 2026-12-24T01:52:20.749Z
 close_reason: "Completed and merged holistic metab CLI redesign stack #1171 (PRs #1153, #1169, #1170 -> main c812c28)"
 resolution: null

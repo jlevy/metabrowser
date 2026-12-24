@@ -5,8 +5,8 @@ title: Make the inventory file budget an explicit CLI setting
 kind: task
 status: closed
 priority: 2
-version: 11
-spec_path: docs/project/specs/active/plan-2026-11-30-global-cli-settings.md
+version: 12
+spec_path: docs/project/specs/done/plan-2026-11-30-global-cli-settings.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1048
@@ -27,7 +27,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-11-30T19:52:23.062Z
-updated_at: 2026-12-03T20:45:01.136Z
+updated_at: 2026-12-24T11:05:59.130Z
 started_at: 2026-11-30T19:53:01.106Z
 closed_at: 2026-12-03T20:45:01.134Z
 close_reason: "Merged through #1056 into main at 7d342d7. Each original reviewed PR is marked merged by GitHub. Exact standard CI passed and native development build 6942 was restarted with the merged managed CLI. Post-merge and full source-attested runs are tracked on #1056."

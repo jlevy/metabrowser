@@ -5,14 +5,14 @@ title: "PR #1153 A4: Clarify api default transcript vs --json and non-zero stdou
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 labels: []
 dependencies: []
 parent_id: is-01majcf1z8qgw1pcv6g7hydsrv
 review: null
 created_at: 2026-12-23T21:21:22.676Z
-updated_at: 2026-12-23T21:25:19.654Z
+updated_at: 2026-12-24T11:05:40.673Z
 closed_at: 2026-12-23T21:25:19.654Z
 close_reason: Fixed in 9afcdd4d0 on docs/cli-redesign-plan-spec
 resolution: null

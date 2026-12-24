@@ -5,14 +5,14 @@ title: "PR #1153 A3: Specify macOS version-probe, unknown-option, and check_app_
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 labels: []
 dependencies: []
 parent_id: is-01majcf1z8qgw1pcv6g7hydsrv
 review: null
 created_at: 2026-12-23T21:21:22.090Z
-updated_at: 2026-12-23T21:25:19.238Z
+updated_at: 2026-12-24T11:05:38.608Z
 closed_at: 2026-12-23T21:25:19.238Z
 close_reason: Fixed in 9afcdd4d0 on docs/cli-redesign-plan-spec
 resolution: null

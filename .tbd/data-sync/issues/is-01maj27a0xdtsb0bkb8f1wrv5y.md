@@ -5,8 +5,8 @@ title: Update macOS app contract (metab-contract.toml, Swift callers, tests, min
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-metab-cli-redesign.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1170
@@ -19,7 +19,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T18:22:09.948Z
-updated_at: 2026-12-24T01:52:17.558Z
+updated_at: 2026-12-24T11:05:33.149Z
 started_at: 2026-12-23T21:46:35.307Z
 closed_at: 2026-12-24T01:52:17.558Z
 close_reason: "Merged in PR #1170 (stack #1171 -> main c812c28)"
