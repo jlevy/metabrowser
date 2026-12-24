@@ -640,8 +640,8 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-badge-success {
-  background: var(--status-success-soft-bg);
-  color: var(--status-success-soft-text);
+  background: var(--badge-completed-bg);
+  color: var(--badge-completed-text);
 }
 
 .folder-activity-badge-warning {
@@ -655,8 +655,8 @@ button.folder-activity-kpi:focus-visible {
 }
 
 .folder-activity-badge-info {
-  background: var(--status-info-bg);
-  color: var(--status-info-text);
+  background: var(--badge-adapter-bg);
+  color: var(--badge-adapter-text);
 }
 
 /* ── Band 3: Unified News Feed (`mb.objects.mountList`) ──────────────── */
