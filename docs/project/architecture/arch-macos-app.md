@@ -586,8 +586,9 @@ Applications.
   it enabled. `DropAwareWebView.scrollWheel(with:)` coordinates `SwipeNavigation` and
   `HorizontalScrollProbe` (in `WKContentWorld.defaultClient`) with AppKit’s fluid
   `NSEvent.trackSwipeEvent` so two-finger horizontal swipes at scroll boundaries drive
-  the translucent `SwipeIndicatorView` edge chevron pill without moving the window frame
-  or sidebar, pulse `NavigationArrow` on commit, and hint the deferred page bridge
+  the translucent `SwipeIndicatorView` rounded-square edge chevron (matching the
+  title-bar Back/Forward button silhouette) without moving the window frame or sidebar,
+  pulse `NavigationArrow` on commit, and hint the deferred page bridge
   (`window.MetabrowserNativeNavigation.prepareHistoryTransition`) to apply a subtle
   content-only transition inside `#preview-pane` (honoring Reduce Motion).
   Command-Left Arrow and Command-Right Arrow match Command-[ and Command-] on main

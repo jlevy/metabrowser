@@ -82,8 +82,9 @@ public final class WebContainerView: NSView, NSTextFinderBarContainer {
     }
 }
 
-/// Translucent macOS edge chevron pill shown during fluid two-finger trackpad history
-/// swipes while the window chrome and navigation sidebar stay stationary.
+/// Translucent macOS rounded-square edge chevron shown during fluid two-finger trackpad
+/// history swipes while the window chrome and navigation sidebar stay stationary. Matches
+/// the rounded-square silhouette of the title-bar Back and Forward buttons.
 public final class SwipeIndicatorView: NSView {
     private let backdrop = NSVisualEffectView()
     private let iconView = NSImageView()
@@ -96,6 +97,8 @@ public final class SwipeIndicatorView: NSView {
     public init() {
         super.init(frame: NSRect(x: 0, y: 0, width: SwipeIndicatorLayout.diameter, height: SwipeIndicatorLayout.diameter))
         wantsLayer = true
+        layer?.cornerRadius = SwipeIndicatorLayout.cornerRadius
+        layer?.cornerCurve = .continuous
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.16
@@ -107,7 +110,8 @@ public final class SwipeIndicatorView: NSView {
         backdrop.blendingMode = .withinWindow
         backdrop.state = .active
         backdrop.wantsLayer = true
-        backdrop.layer?.cornerRadius = SwipeIndicatorLayout.diameter / 2
+        backdrop.layer?.cornerRadius = SwipeIndicatorLayout.cornerRadius
+        backdrop.layer?.cornerCurve = .continuous
         backdrop.layer?.masksToBounds = true
         backdrop.layer?.borderWidth = 0.5
         backdrop.autoresizingMask = [.width, .height]

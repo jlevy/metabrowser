@@ -190,6 +190,8 @@ private final class SwipeProbeWatcher: NSObject, WKNavigationDelegate {
         indicator.update(state, in: webFrame)
         #expect(!indicator.isHidden)
         #expect(indicator.frame.minX == SwipeIndicatorLayout.edgeInset)
+        #expect(indicator.layer?.cornerRadius == SwipeIndicatorLayout.cornerRadius)
+        #expect(indicator.layer?.cornerCurve == .continuous)
         #expect(indicator.hitTest(NSPoint(x: 10, y: 10)) == nil)
 
         indicator.userInterfaceLayoutDirection = .rightToLeft
@@ -250,5 +252,53 @@ private final class SwipeProbeWatcher: NSObject, WKNavigationDelegate {
 
         host.makeFirstResponder(bar.back)
         #expect(bar.ownsFocus)
+    }
+
+    @Test func navigationTitleBarTooltipsAndHoverStatesCoverEnabledAndDisabledControls() async throws {
+        await runAppKitEventLoop()
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 120),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let content = try #require(host.contentView)
+        let mark = TitleBarMarkController().view
+        mark.setFrameOrigin(NSPoint(x: content.bounds.maxX - mark.frame.width, y: 0))
+        content.addSubview(mark)
+
+        let bar = NavigationTitleBar(trailingView: mark)
+        content.addSubview(bar)
+        bar.refit()
+        bar.layoutSubtreeIfNeeded()
+
+        // While disabled, arrows and URL buttons still expose native AppKit tooltips via the bar.
+        #expect(!bar.back.isEnabled && !bar.forward.isEnabled)
+        #expect(bar.back.hitTest(NSPoint(x: bar.back.bounds.midX, y: bar.back.bounds.midY)) == nil)
+        #expect(bar.disabledToolTipText(at: NSPoint(x: bar.back.frame.midX, y: bar.back.frame.midY)) == "Back (⌘← or ⌘[)")
+        #expect(bar.disabledToolTipText(at: NSPoint(x: bar.forward.frame.midX, y: bar.forward.frame.midY)) == "Forward (⌘→ or ⌘])")
+        #expect(bar.disabledToolTipText(at: NSPoint(x: bar.copy.frame.midX, y: bar.copy.frame.midY)) == "Copy local URL")
+        #expect(bar.disabledToolTipText(at: NSPoint(x: bar.openInBrowser.frame.midX, y: bar.openInBrowser.frame.midY)) == "Open in default browser")
+
+        // Enabled controls expose full tooltips (including Command-Arrow + hold-for-history) and hover tinting.
+        bar.update(FolderNavigationState(url: origin, back: true, forward: true))
+        bar.layoutSubtreeIfNeeded()
+        #expect(bar.back.toolTip == "Back (⌘← or ⌘[) · Hold for history")
+        #expect(bar.forward.toolTip == "Forward (⌘→ or ⌘]) · Hold for history")
+        #expect(bar.copy.toolTip == "Copy local URL")
+        #expect(bar.openInBrowser.toolTip == "Open in default browser")
+        #expect(bar.copy.contentTintColor == .secondaryLabelColor)
+
+        bar.copy.mouseEntered(with: NSEvent())
+        #expect(bar.copy.isHovered)
+        #expect(bar.copy.contentTintColor == .labelColor)
+        bar.copy.mouseExited(with: NSEvent())
+        #expect(!bar.copy.isHovered)
+        #expect(bar.copy.contentTintColor == .secondaryLabelColor)
+
+        // Clicking Copy temporarily flips its tooltip to "Copied" alongside the checkmark.
+        bar.showCopied()
+        #expect(bar.copy.toolTip == "Copied")
+        bar.resetTransientUI()
+        #expect(bar.copy.toolTip == "Copy local URL")
     }
 }

@@ -2,15 +2,26 @@ import AppKit
 import ShellCore
 
 /// Owns the leading row's width so the chooser and address can shrink together.
-final class NavigationTitleBar: NSView {
+final class NavigationTitleBar: NSView, NSViewToolTipOwner {
+    static let copyToolTip = "Copy local URL"
+    static let copiedToolTip = "Copied"
+    static let openInBrowserToolTip = "Open in default browser"
+
+    private enum DisabledToolTipSlot: Int {
+        case back = 1
+        case forward = 2
+        case copy = 3
+        case openInBrowser = 4
+    }
+
     let chooser: TitleBarTitleView
     let back = NavigationArrow(.back)
     let forward = NavigationArrow(.forward)
-    let copy = NSButton()
+    let copy = NavigationIconButton()
     /// The mark beside the title. AppKit moves both views into a companion window in
     /// fullscreen, where querying the window's title-bar accessories raises an exception.
     private let trailingView: NSView
-    let openInBrowser = NSButton()
+    let openInBrowser = NavigationIconButton()
     private let address = NSTextField(labelWithString: "")
     private let field = NSBox()
     private let linkIcon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
@@ -20,6 +31,7 @@ final class NavigationTitleBar: NSView {
     private var currentURL: URL?
     private var hintsVisible = false
     private var copyFeedback: Task<Void, Never>?
+    private var disabledToolTipTags: [NSView.ToolTipTag: DisabledToolTipSlot] = [:]
     var usesSystemFont = false {
         didSet {
             guard usesSystemFont != oldValue else { return }
@@ -48,18 +60,13 @@ final class NavigationTitleBar: NSView {
         field.setAccessibilityElement(false)
 
         copy.image = linkIcon
-        copy.imagePosition = .imageOnly
-        copy.toolTip = "Internal Metabrowser server URL · Click to copy"
-        copy.setAccessibilityLabel("Copy internal Metabrowser server URL")
+        copy.toolTip = Self.copyToolTip
+        copy.setAccessibilityLabel(Self.copyToolTip)
+        copy.setAccessibilityHelp("Copies the current internal Metabrowser server URL")
         openInBrowser.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
-        openInBrowser.imagePosition = .imageOnly
-        openInBrowser.toolTip = "Open in default browser"
-        openInBrowser.setAccessibilityLabel("Open in default browser")
-        for button in [copy, openInBrowser] {
-            button.setButtonType(.momentaryChange)
-            button.bezelStyle = .accessoryBarAction
-            button.isBordered = false
-        }
+        openInBrowser.toolTip = Self.openInBrowserToolTip
+        openInBrowser.setAccessibilityLabel(Self.openInBrowserToolTip)
+        openInBrowser.setAccessibilityHelp("Opens the current page in your default browser")
 
         address.setAccessibilityLabel("Internal Metabrowser server URL")
         address.textColor = .secondaryLabelColor
@@ -141,6 +148,7 @@ final class NavigationTitleBar: NSView {
         position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         updateAddressText()
+        refreshDisabledToolTips()
     }
 
     func update(_ state: FolderNavigationState, interactive: Bool = true) {
@@ -154,12 +162,14 @@ final class NavigationTitleBar: NSView {
         openInBrowser.isEnabled = copy.isEnabled
         updateAddressText()
         showHints(hintsVisible)
+        refreshDisabledToolTips()
     }
 
     func resetTransientUI(clearHints: Bool = true) {
         copyFeedback?.cancel()
         copyFeedback = nil
         copy.image = linkIcon
+        copy.toolTip = Self.copyToolTip
         back.cancelPulse()
         forward.cancelPulse()
         if clearHints { showHints(false) }
@@ -178,6 +188,7 @@ final class NavigationTitleBar: NSView {
     func showCopied() {
         copyFeedback?.cancel()
         copy.image = copiedIcon
+        copy.toolTip = Self.copiedToolTip
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
             userInfo: [.announcement: "URL copied", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
@@ -185,8 +196,63 @@ final class NavigationTitleBar: NSView {
             try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled, let self else { return }
             copy.image = linkIcon
+            copy.toolTip = Self.copyToolTip
             copyFeedback = nil
         }
+    }
+
+    /// Registers pure AppKit tooltip rects on the bar for disabled navigation buttons,
+    /// since AppKit suppresses `NSButton.toolTip` while `isEnabled == false`.
+    private func refreshDisabledToolTips() {
+        removeAllToolTips()
+        disabledToolTipTags.removeAll(keepingCapacity: true)
+        let slots: [(NSButton, DisabledToolTipSlot)] = [
+            (back, .back),
+            (forward, .forward),
+            (copy, .copy),
+            (openInBrowser, .openInBrowser),
+        ]
+        for (button, slot) in slots where !button.isEnabled && !button.frame.isEmpty {
+            let tag = addToolTip(button.frame, owner: self, userData: nil)
+            disabledToolTipTags[tag] = slot
+        }
+    }
+
+    func view(
+        _ view: NSView,
+        stringForToolTip tag: NSView.ToolTipTag,
+        point: NSPoint,
+        userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        disabledToolTipText(for: tag) ?? ""
+    }
+
+    func disabledToolTipText(for tag: NSView.ToolTipTag) -> String? {
+        guard let slot = disabledToolTipTags[tag] else { return nil }
+        return switch slot {
+        case .back: NavigationArrow.toolTipText(for: .back, enabled: false)
+        case .forward: NavigationArrow.toolTipText(for: .forward, enabled: false)
+        case .copy: Self.copyToolTip
+        case .openInBrowser: Self.openInBrowserToolTip
+        }
+    }
+
+    func disabledToolTipText(at point: NSPoint) -> String? {
+        let slots: [(NSButton, DisabledToolTipSlot)] = [
+            (back, .back),
+            (forward, .forward),
+            (copy, .copy),
+            (openInBrowser, .openInBrowser),
+        ]
+        for (button, slot) in slots where !button.isEnabled && button.frame.contains(point) {
+            return switch slot {
+            case .back: NavigationArrow.toolTipText(for: .back, enabled: false)
+            case .forward: NavigationArrow.toolTipText(for: .forward, enabled: false)
+            case .copy: Self.copyToolTip
+            case .openInBrowser: Self.openInBrowserToolTip
+            }
+        }
+        return nil
     }
 
     private func updateAddressText() {
@@ -251,21 +317,44 @@ final class NavigationArrow: NSButton {
         highlight(false)
     }
 
+    static func toolTipText(for direction: HistoryDirection, enabled: Bool) -> String {
+        let isBack = direction == .back
+        let title = isBack ? "Back" : "Forward"
+        let arrow = isBack ? "←" : "→"
+        let bracket = isBack ? "[" : "]"
+        let base = "\(title) (⌘\(arrow) or ⌘\(bracket))"
+        return enabled ? "\(base) · Hold for history" : base
+    }
+
+    override var isEnabled: Bool {
+        didSet { updateToolTip() }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Yield hit testing while disabled so `NavigationTitleBar`'s native `NSViewToolTipOwner`
+        // rect shows the shortcut tooltip even when history cannot step in this direction.
+        isEnabled ? super.hitTest(point) : nil
+    }
+
+    private func updateToolTip() {
+        let tip = Self.toolTipText(for: direction, enabled: isEnabled)
+        toolTip = tip
+        setAccessibilityHelp(tip)
+    }
+
     init(_ direction: HistoryDirection) {
         self.direction = direction
         super.init(frame: .zero)
         let isBack = direction == .back
         let title = isBack ? "Back" : "Forward"
-        let key = isBack ? "[" : "]"
         image = isBack
             ? NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)
             : NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)
         imagePosition = .imageOnly
         bezelStyle = .accessoryBarAction
         setButtonType(.momentaryChange)
-        toolTip = "\(title) (⌘\(key) or \(key)) · Hold for history"
         setAccessibilityLabel(title)
-        setAccessibilityHelp(toolTip)
+        updateToolTip()
         setAccessibilityCustomActions([
             NSAccessibilityCustomAction(name: "Show Menu") { [weak self] in
                 self?.accessibilityPerformShowMenu() ?? false
@@ -358,5 +447,124 @@ private final class NavigationKeycap: NSTextField {
         layer?.borderColor = dark
             ? NSColor(srgbRed: 0.67, green: 0.57, blue: 0.24, alpha: 1).cgColor
             : NSColor(srgbRed: 0.77, green: 0.69, blue: 0.25, alpha: 1).cgColor
+    }
+}
+
+/// Borderless URL-bar icon button with macOS-native rounded hover/press fill and ink
+/// strengthening matching `TitleBarTitleView` and `TitleBarMarkButton`.
+final class NavigationIconButton: NSButton {
+    private static let hoverCornerRadius: CGFloat = 4.5
+    private var trackingArea: NSTrackingArea?
+    private(set) var isHovered = false {
+        didSet {
+            guard isHovered != oldValue else { return }
+            updateTint()
+            needsDisplay = true
+        }
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { isHovered = false }
+            updateTint()
+            needsDisplay = true
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        imagePosition = .imageOnly
+        bezelStyle = .accessoryBarAction
+        setButtonType(.momentaryChange)
+        isBordered = false
+        updateTint()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("unused") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Yield hit testing while disabled so `NavigationTitleBar`'s native `NSViewToolTipOwner`
+        // rect still displays the button's tooltip while the page is loading.
+        isEnabled ? super.hitTest(point) : nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        updateTint()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isEnabled, isHovered || isHighlighted {
+            let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            var fill = NSColor.secondarySystemFill
+            let pressed = isHighlighted
+            NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+                let system: NSColor = pressed ? .systemFill : .secondarySystemFill
+                fill = NSColor(cgColor: system.cgColor) ?? fill
+            }
+            fill.setFill()
+            let rect = bounds.insetBy(dx: 1, dy: 1)
+            NSBezierPath(
+                roundedRect: rect,
+                xRadius: Self.hoverCornerRadius,
+                yRadius: Self.hoverCornerRadius
+            ).fill()
+        }
+        super.draw(dirtyRect)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        NotificationCenter.default.removeObserver(self)
+        isHovered = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        let center = NotificationCenter.default
+        center.addObserver(
+            self, selector: #selector(deactivated(_:)),
+            name: NSWindow.didResignKeyNotification, object: window)
+        center.addObserver(
+            self, selector: #selector(deactivated(_:)),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
+    }
+
+    @objc private func deactivated(_ notification: Notification) {
+        isHovered = false
+    }
+
+    private func updateTint() {
+        if !isEnabled {
+            contentTintColor = .tertiaryLabelColor
+        } else if isHovered || isHighlighted {
+            contentTintColor = .labelColor
+        } else {
+            contentTintColor = .secondaryLabelColor
+        }
     }
 }

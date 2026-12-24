@@ -50,6 +50,9 @@ public struct SwipeIndicatorState: Equatable, Sendable {
 /// (Forward) edge of the web view in both LTR and RTL layouts.
 public enum SwipeIndicatorLayout {
     public static let diameter: CGFloat = 44
+    /// Continuous rounded-square corner radius matching the proportion of the title-bar
+    /// Back/Forward rounded-square buttons (`6 pt` on `22 pt` ≈ `11 pt` on `44 pt`).
+    public static let cornerRadius: CGFloat = 11
     /// Resting distance inside the web view edge at full progress (`1.0`).
     public static let edgeInset: CGFloat = 18
 
