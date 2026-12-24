@@ -5,8 +5,12 @@ title: Implement subcommand tree (cli/app.py and cli/commands/*) with lazy impor
 kind: task
 status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1169
+    at: 2026-12-24T00:09:38.305Z
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
 dependencies:
@@ -16,6 +20,6 @@ parent_id: is-01maj265fr11jf8f7c1qjezkaw
 hold: null
 hold_until: null
 created_at: 2026-12-23T18:21:53.476Z
-updated_at: 2026-12-23T18:41:27.020Z
+updated_at: 2026-12-24T00:09:38.306Z
 started_at: 2026-12-23T18:41:26.958Z
 ---
