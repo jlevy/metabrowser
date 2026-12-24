@@ -4,11 +4,11 @@
 
 **Author:** Joshua Levy, with Antigravity
 
-**Status:** Implemented across Phases 1–3 (PRs stacked under `mb-wsly`, awaiting final
-merge and local verification under `mb-1qaa`) — tracking the stability and cleanup pass
-across `mb-wsly`, `mb-i070`, `mb-i2i1`, `mb-3u8i`, and `mb-1apq` (23 focused beads
-mapped in [Shortcomings Catalog](#shortcomings-catalog); absorbs the remaining open
-scope of `mb-71qm` from `origin/codex/operational-logging-plan`).
+**Status:** Done — Implemented across Phases 1–3 and merged to `main` in three formal
+stacks (`#1159` at `8b29a1270`, `#1176` at `07ba16f6a`, and `#1180` at `bf2e9efbf`),
+verified locally under `mb-1qaa`, and epic `mb-wsly` closed (all 23 cataloged beads and
+`mb-71qm` closed; separate earlier follow-ups `mb-bgev` and `mb-y7x1` remain tracked
+independently).
 
 ## Overview
 
@@ -313,89 +313,89 @@ and `DoctorReport.swift` reading `metab` binaries down to `minimumRelease`).
 
 ### Phase 1: Error Surfacing, Mandatory `Details`, Outcome Registry, and Test Cleanups
 
-- [ ] (`mb-k2ak`) Narrow `PullRefreshStamp.outcome` to a closed `Literal[...]`
+- [x] (`mb-k2ak`) Narrow `PullRefreshStamp.outcome` to a closed `Literal[...]`
   `RefreshOutcome` (lenient only when reading historical on-disk stamps) and remap
   `GhServerError` to `github_unavailable` across `pulls.py` and sibling refresh writers.
-- [ ] (`mb-1b8i`) Replace `refreshFailureText` and the four ad hoc JS outcome sets with
+- [x] (`mb-1b8i`) Replace `refreshFailureText` and the four ad hoc JS outcome sets with
   one total `Record<RefreshFailureOutcome, OutcomePolicy>`
   (`{ text, autoPause, action, offerDetails }`, zero optional keys), mapping
   `newer_cache`, `unknown_cache`, and `account_changed` to reader-safe copy, and add the
   Python ↔ JS outcome-vocabulary parity gate.
-- [ ] (`mb-f4r8`) Add the AST ban on `last_refresh.message` reads (with planted negative
+- [x] (`mb-f4r8`) Add the AST ban on `last_refresh.message` reads (with planted negative
   probe) to `tests/dom/reader-message-literals.mjs` and `tests/test_reader_messages.py`.
-- [ ] (`mb-qkui`) Make `tests/test_notice_style.py` glob `builtin_plugins/**/*.css` and
+- [x] (`mb-qkui`) Make `tests/test_notice_style.py` glob `builtin_plugins/**/*.css` and
   auto-discover `.notice` use sites from JS/HTML.
-- [ ] (`mb-9yfn`) Tighten `OperationalStatus` (`action`, `retrying`, mandatory non-null
+- [x] (`mb-9yfn`) Tighten `OperationalStatus` (`action`, `retrying`, mandatory non-null
   `details`), `MetabrowserEventDetailsQuery`, `MetabrowserEventDetails`, and unified
   `RefreshFailureModel` to remove internal optionals; make `mountOperationalStatus` own
   `Details`; bump `PLUGIN_SDK_VERSION` across every built-in manifest and upgrade all
   callers (`pulls-panel.js`, `pulls-page.js`, `source-ref-selector.js`) in one commit;
   preserve `last_refresh.at` in `pulls-panel.js#refreshFailure`.
-- [ ] (`mb-3it7`) Derive `WATCH_PAUSED` in `pulls-panel.js` directly from
+- [x] (`mb-3it7`) Derive `WATCH_PAUSED` in `pulls-panel.js` directly from
   `OutcomePolicy.autoPause` so background polling stops on `newer_cache`,
   `unknown_cache`, and `cache_unwritable`.
-- [ ] (`mb-nose`) Mount `mountOperationalStatus` (with mandatory `Details`) and advisory
+- [x] (`mb-nose`) Mount `mountOperationalStatus` (with mandatory `Details`) and advisory
   rendering on `/pulls` (`pulls-page.js`).
-- [ ] (`mb-cu33`) Migrate `repo-pulse-panel.js` and `contributors-model.js` onto the
+- [x] (`mb-cu33`) Migrate `repo-pulse-panel.js` and `contributors-model.js` onto the
   shared total `OutcomePolicy`, delete duplicate local sets, stop leaking raw
   `last_refresh.message`, and route diagnostic detail to `Details`.
-- [ ] (`mb-w34o`) Add `role` to `.notice.github-pull-files-notice`
+- [x] (`mb-w34o`) Add `role` to `.notice.github-pull-files-notice`
   (`pull-files-view.js`), align `pull-files-tree.js` and `stack-page.js` on shared copy
   and `Details`, surface non-ok `scan.outcome` in `row-readiness.js`, and distinguish
   `status_unavailable === "newer_cache"` in `pull-page.js`.
-- [ ] (`mb-zpkk`) Replace the 200-line JSON failure dump in
+- [x] (`mb-zpkk`) Replace the 200-line JSON failure dump in
   `cli-ui-github-pulls-panel.tryscript.md` with a compact 1-line-per-outcome table;
   generalize `tests/dom/github-setup-guidance-behavior.js` into a cross-surface
   error-contract matrix across all six surfaces using real backend envelopes; remove the
   ~400-line triple-duplication in `test_github_pulls_panel_session.py`; and shard
   `github-pulls-panel-session.js` by concern (dropping the `--part 2` V8-regex split).
-- [ ] (`mb-z377`) Validate `repo-pulse-session.js` and `contributors-session.js`
+- [x] (`mb-z377`) Validate `repo-pulse-session.js` and `contributors-session.js`
   envelopes against real backend models (removing hand-crafted fake-outcome mocks) and
   replace golden-mirror checks in `test_repo_pulse_session.py` /
   `test_contributors_session.py` with focused semantic invariants.
 
 ### Phase 2: In-UI Recovery, Truthful Logging Health, and Cross-Platform Hygiene
 
-- [ ] (`mb-8vkr`) Replace the non-functional `Retry` action on `newer_cache` and
+- [x] (`mb-8vkr`) Replace the non-functional `Retry` action on `newer_cache` and
   `unknown_cache` with a reader-safe in-UI reset action calling
   `POST /api/plugin/github/cache-clear` and re-fetching, keeping `Details` accessible
   and `tests/test_reader_messages.py` clean.
-- [ ] (`mb-71qm`) Implement the truthful event-log writer health snapshot in
+- [x] (`mb-71qm`) Implement the truthful event-log writer health snapshot in
   `event_log.py`, `event_log_route.py`, `event_log_reports.py`, and
   `static/event-reports.js`, querying current health when `Details` opens.
-- [ ] (`mb-3hm4`) Wire event-log `Details` disclosure into `source-freshness.js` for
+- [x] (`mb-3hm4`) Wire event-log `Details` disclosure into `source-freshness.js` for
   mirror refresh failures and late `source:refresh` waits.
-- [ ] (`mb-dhiw`) Audit macOS Swift reader messages (`FolderPage.swift`,
+- [x] (`mb-dhiw`) Audit macOS Swift reader messages (`FolderPage.swift`,
   `OpenFilePlan.swift`, `OpenFileDownloads.swift`, `DownloadCoordinator.swift`,
   `StatusView.swift`).
-- [ ] (`mb-q9ar`) Tighten `tests/test_reader_messages.py` exception-text detection by
+- [x] (`mb-q9ar`) Tighten `tests/test_reader_messages.py` exception-text detection by
   type rather than receiver name.
 
 ### Phase 3: Self-Discovering Doctor Compatibility Registry and Golden Cleanup
 
-- [ ] (`mb-55hm`) Add a required `VersionedStore` compatibility registry iterated by
+- [x] (`mb-55hm`) Add a required `VersionedStore` compatibility registry iterated by
   `cli/doctor.py` and `cli/cache_maintenance.py`, backed by a Python AST gate scanning
   `PRAGMA user_version`, `*_SCHEMA`, `FORMAT_HISTORY`, and `Future*FormatError` /
   `Newer*Error`; register `sources/*/pulls/catalog.sqlite3` (read-only, WAL-aware) and
   `recent-targets.yml`.
-- [ ] (`mb-3x5l`) Checkpoint SQLite WAL passively after `_upgrade` in
+- [x] (`mb-3x5l`) Checkpoint SQLite WAL passively after `_upgrade` in
   `builtin_plugins/github/pull_catalog.py` so `header[60:64]` matches
   `PRAGMA user_version`.
-- [ ] (`mb-26t0`) Surface per-source catalog schema compatibility diagnostics in
+- [x] (`mb-26t0`) Surface per-source catalog schema compatibility diagnostics in
   `metab --cache-list` (`cli/cache_maintenance.py`).
-- [ ] (`mb-g167`) Stop silently swallowing future-format errors in `config_file.py`
+- [x] (`mb-g167`) Stop silently swallowing future-format errors in `config_file.py`
   (non-portable fast path), `cli/serve.py` (`record_quietly`), `checkout_store.py` /
   `github/checkout.py`, and `event_log_route.py` (`v != 1` skipped lines).
-- [ ] (`mb-p5mw`) Handle HTTP 409 `future_format` explicitly in macOS
+- [x] (`mb-p5mw`) Handle HTTP 409 `future_format` explicitly in macOS
   `RepositoryCache.swift`, pointing to **Help > Check Setup…**.
-- [ ] (`mb-y73h`) Deduplicate `tests/golden/cli-doctor.tryscript.md` (~450 lines saved)
+- [x] (`mb-y73h`) Deduplicate `tests/golden/cli-doctor.tryscript.md` (~450 lines saved)
   by keeping one full text and one full JSON golden and slicing error variants with `jq`
   / `grep`, and trim static-prose restatements from `tests/test_doctor.py`.
-- [ ] (`mb-apd0`) Reconcile `docs/design-system-messages.md`, `docs/design-system.md`,
+- [x] (`mb-apd0`) Reconcile `docs/design-system-messages.md`, `docs/design-system.md`,
   `docs/dev-realtime-debugging.md`, `docs/project/architecture/arch-plugin-github.md`,
   `docs/project/architecture/arch-repository-cache.md`, and
   `docs/project/architecture/arch-object-model.md`.
-- [ ] Verify macOS **Help > Check Setup…** rendering (`CheckSetupPane.swift`,
+- [x] Verify macOS **Help > Check Setup…** rendering (`CheckSetupPane.swift`,
   `DoctorReport.swift`) and update `tests/golden/app-contract.txt` if changed.
 
 ## Testing Strategy
@@ -437,26 +437,24 @@ Ship Phase 2 and Phase 3 independently in focused PRs.
 Include a user-visible changelog fragment in `changelog.d/` for each observable change
 (and an `- **App contract:**` fragment if `app-contract.txt` moves).
 
-## Open Questions
+## Settled Decisions
 
-- Should `catalog.sqlite3` move to schema-keyed filenames
-  (`pulls/catalog-v{CATALOG_SCHEMA}.sqlite3` with copy-on-upgrade) so concurrent dev
-  worktrees and older released `metab` builds stop colliding on one SQLite file in
-  place, or remain in-place with clear `newer_cache` surfacing and Doctor detection?
-- When one or more cached repository catalogs exceed the running CLI’s `CATALOG_SCHEMA`
-  while the cache root itself is writable and valid, should `metab --doctor` report
-  `warning` (exit 0, partial capability degraded) or `problem` (exit 1)?
-- Should the in-UI reset action (`mb-8vkr`) call `POST /api/plugin/github/cache-clear`
-  immediately on click or ask for one confirmation first?
+- **Catalog filename layout:** `catalog.sqlite3` remains in place with explicit
+  `newer_cache` surfacing, `metab doctor` detection, and in-UI reset
+  (`Reset saved data`).
+- **Doctor exit status on incompatible catalogs:** `metab doctor` reports `problem`
+  (exit `1`) when any cached repository catalog cannot be read by the running release.
+- **In-UI reset confirmation:** `Reset saved data` (`mb-8vkr`) calls
+  `POST /api/plugin/github/cache-clear` immediately on click.
 
 ## References
 
 - [Reader Messages](../../../design-system-messages.md)
 - [Design System](../../../design-system.md)
 - [Real-Time Debugging](../../../dev-realtime-debugging.md)
-- [Structured Event Log Plan](plan-2026-11-19-structured-event-log.md)
-- [Setup, Doctor, and Agent Troubleshooting Plan](../done/plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md)
-- [Local SQLite WAL and Hybrid Blob Cache Plan](../done/plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
+- [Structured Event Log Plan](../active/plan-2026-11-19-structured-event-log.md)
+- [Setup, Doctor, and Agent Troubleshooting Plan](plan-2026-11-30-setup-doctor-and-agent-troubleshooting.md)
+- [Local SQLite WAL and Hybrid Blob Cache Plan](plan-2026-12-15-sqlite-wal-and-hybrid-blob-cache.md)
 - [GitHub Plugin Architecture](../../architecture/arch-plugin-github.md)
 - [GitHub Plugin Interface Architecture](../../architecture/arch-plugin-github-interface.md)
 - [Repository Cache Architecture](../../architecture/arch-repository-cache.md)
