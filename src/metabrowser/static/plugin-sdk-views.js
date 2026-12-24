@@ -324,11 +324,14 @@
     }
     if (
       !target.path &&
-      (frag === "activity" ||
-        frag === "activity-releases" ||
-        frag === "activity-refs" ||
-        /^activity(?:[?&]|$)/.test(frag))
+      (frag === "pulse" ||
+        frag === "pulse-releases" ||
+        frag === "pulse-refs" ||
+        /^pulse(?:[?&]|$)/.test(frag))
     ) {
+      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("pulse"));
+    }
+    if (!target.path && (frag === "activity" || /^activity(?:[?&]|$)/.test(frag))) {
       return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("activity"));
     }
     return null;
@@ -5697,6 +5700,30 @@
     }
 
     /**
+     * Read the currently cached snapshot of a projection without acquiring a handle or starting
+     * a network request. Matches exact *ref* first; when `ref.params` is omitted and no
+     * parameterless projection is cached, returns the first cached snapshot registered under
+     * `ref.name` (if any).
+     *
+     * @param {MetabrowserProjectionRef} ref
+     * @returns {unknown}
+     */
+    function peekProjection(ref) {
+      const exact = activeProjections.get(canonicalParameterizedKey(ref));
+      if (exact && !exact.disposed && exact.value !== undefined) {
+        return exact.value;
+      }
+      if (ref.params === undefined) {
+        for (const proj of activeProjections.values()) {
+          if (!proj.disposed && proj.ref.name === ref.name && proj.value !== undefined) {
+            return proj.value;
+          }
+        }
+      }
+      return undefined;
+    }
+
+    /**
      * Register a refreshable projection or collection with the shell's single navigation
      * Refresh (`static/refresh-plan.js`), avoiding duplicate per-page Refresh controls.
      *
@@ -5766,6 +5793,7 @@
       ensure,
       collection,
       projection,
+      peekProjection,
       registerType,
       registerCollection,
       registerProjection,
@@ -9477,7 +9505,7 @@
       relWrap.append(iconWrap);
       const link = doc.createElement("a");
       link.className = "view-header-standing-link";
-      link.setAttribute("href", "/view/#activity-releases");
+      link.setAttribute("href", "/view/#pulse-releases");
       link.setAttribute("data-standing-action", "releases");
       link.textContent = desc.latestRelease.tagName;
       link.addEventListener("click", (event) => {
@@ -9494,10 +9522,7 @@
         }
         if (typeof mb.navigation?.open === "function") {
           mouse.preventDefault();
-          void mb.navigation.open(
-            { path: "", fragment: "activity-releases" },
-            { viewId: "activity" },
-          );
+          void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
         }
       });
       relWrap.append(link);

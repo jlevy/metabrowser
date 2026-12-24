@@ -1,8 +1,9 @@
 /* Repository Pulse Overview panel (RP-1 = B) and shared Pulse/Activity/Contributors widgets.
-   Loaded via `manifest.toml` `extra_styles` so Overview, Activity, and Contributors share one
-   KPI tally strip (`.pulse-kpi-strip`), one responsive timeline axis (`.pulse-timeline`), and
-   one digest row grammar (`.pulse-digest-*`) with zero extra requests and zero startup script
-   bytes. Overview shares the reading column (`--folder-overview-card-width` /
+   Loaded via `manifest.toml` `extra_styles` so Overview, Pulse, Activity, and Contributors share
+   one KPI tally strip (`.pulse-kpi-strip`), one responsive timeline axis (`.pulse-timeline`),
+   and one digest row grammar (`.pulse-digest-*`) with zero extra requests and zero startup
+   script bytes. Pulse-tab-only rules live in `pulse-tab.css` (loaded on demand by
+   `pulse-view.js`). Overview shares the reading column (`--folder-overview-card-width` /
    `--folder-overview-text-inset`) and docks its About rail into the same 15 rem wide-band track
    as File Overview's legend and KPress's README table of contents (`overview.css`). */
 
@@ -87,9 +88,9 @@
 }
 
 /* ── Shared KPI tally strip (`pulse-kpi-strip.js`) ─────────────────────
-   Reused identically by Overview `Repository Pulse` (`.pulse-kpi-strip--compact`) and
-   Activity (`Y`) Band 1. Calm hairline tally boxes sit directly on `--bg` rather than
-   shaded cards (`docs/design-system.md`, "Section Headings"), keeping unrelated dimensions
+   Reused identically by Overview (`.pulse-kpi-strip--compact`) and Pulse (`L`) Band 1.
+   Calm hairline tally boxes sit directly on `--bg` rather than shaded cards
+   (`docs/design-system.md`, "Section Headings"), keeping unrelated dimensions
    (Commits, Contributors, Pulls, Issues, Branches, Releases, Net Churn) cleanly separated. */
 .pulse-kpi-strip {
   display: grid;

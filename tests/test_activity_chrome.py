@@ -1,5 +1,5 @@
-"""`Activity` (`Y`) folder tab, Overview Recent Activity upgrade, Contributors handoff,
-and GitHub `/pulse` counterpart routing in headless Chrome.
+"""Streamlined `Activity` (`Y`) chronological feed folder tab, Overview handoff,
+Contributors handoff, and GitHub `/activity` counterpart routing in headless Chrome.
 
 Serves three live ``metab`` roots:
 1. A GitHub checkout (with a ``src/`` subfolder, recent commits including a same-day clumped
@@ -634,7 +634,8 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
             f"--- github server log ---\n{(tmp_path / 'server-github.log').read_text(errors='replace')[-2000:]}"
         )
         report = json.loads(result.stdout)
-        assert report["githubLight"]["counterpartHref"] == "https://github.com/octo/demo/pulse"
+        assert report["githubLight"]["counterpartHref"] == "https://github.com/octo/demo/activity"
+        assert report["githubLight"]["telemetryBandsAboveFeed"] == 0
         assert report["githubLight"]["nestedScrollboxes"] == 0
         assert report["interactions"]["avatarPreserved"] is True
         assert report["interactions"]["afterLoadMore"] > report["interactions"]["beforeLoadMore"]

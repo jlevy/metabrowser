@@ -24,6 +24,7 @@ from metabrowser.builtin_plugins.github.urls import (
     contributors_url,
     file_anchor,
     pulls_url,
+    pulse_url,
     repository_url,
     stack_url,
 )
@@ -213,8 +214,10 @@ def test_the_contributors_graph_is_under_graphs_contributors() -> None:
     assert contributors_url("https://example.com/octo/demo") is None
 
 
-def test_the_activity_pulse_page_is_under_pulse() -> None:
-    assert activity_url(repository_url("octo", "demo")) == f"{CANONICAL}/pulse"
+def test_the_pulse_and_activity_pages_map_to_pulse_and_activity() -> None:
+    assert pulse_url(repository_url("octo", "demo")) == f"{CANONICAL}/pulse"
+    assert pulse_url("https://example.com/octo/demo") is None
+    assert activity_url(repository_url("octo", "demo")) == f"{CANONICAL}/activity"
     assert activity_url("https://example.com/octo/demo") is None
 
 
@@ -275,6 +278,22 @@ def test_contributors_view_counterpart_maps_only_at_github_repo_root(tmp_path: P
     assert root_default.status_code == 200
     assert root_default.json()["counterpart"]["url"] == CANONICAL
 
+    root_pulse = client.get("/api/counterpart", params={"page": "/view/", "view": "pulse"})
+    assert root_pulse.status_code == 200
+    assert root_pulse.json() == {
+        "page": "/view/",
+        "counterpart": {
+            "provider": "github",
+            "label": "View on GitHub",
+            "url": f"{CANONICAL}/pulse",
+        },
+        "reason": None,
+    }
+
+    sub_pulse = client.get("/api/counterpart", params={"page": "/view/src/", "view": "pulse"})
+    assert sub_pulse.status_code == 200
+    assert sub_pulse.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
     root_activity = client.get("/api/counterpart", params={"page": "/view/", "view": "activity"})
     assert root_activity.status_code == 200
     assert root_activity.json() == {
@@ -282,7 +301,7 @@ def test_contributors_view_counterpart_maps_only_at_github_repo_root(tmp_path: P
         "counterpart": {
             "provider": "github",
             "label": "View on GitHub",
-            "url": f"{CANONICAL}/pulse",
+            "url": f"{CANONICAL}/activity",
         },
         "reason": None,
     }
@@ -342,7 +361,8 @@ def test_the_route_reaches_github_through_its_provider() -> None:
     assert host.pulls_url(clone_url) == f"{CANONICAL}/pulls"
     assert host.stack_url(clone_url, 70) == f"{CANONICAL}/stack/70"
     assert host.contributors_url(clone_url) == f"{CANONICAL}/graphs/contributors"
-    assert host.activity_url(clone_url) == f"{CANONICAL}/pulse"
+    assert host.pulse_url(clone_url) == f"{CANONICAL}/pulse"
+    assert host.activity_url(clone_url) == f"{CANONICAL}/activity"
     assert host.file_anchor(b"README.md") == FileAnchor(README_DIGEST)
     selection = RepositorySelection(kind="folder", ref_and_path=(COMMIT.encode(), b"docs"))
     assert host.web_url(clone_url, selection) == f"{CANONICAL}/tree/{COMMIT}/docs"

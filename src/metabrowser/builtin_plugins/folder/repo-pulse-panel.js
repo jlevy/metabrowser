@@ -845,7 +845,7 @@ export function describeRepoPulse(
       kind: "branches",
       count: branchesCount,
       label: branchesCount === 1 ? "branch" : "branches",
-      href: "/view/#activity-refs",
+      href: "/view/#pulse-refs",
       external: false,
       action: "refs",
     }),
@@ -855,7 +855,7 @@ export function describeRepoPulse(
       kind: "tags",
       count: tagsCount,
       label: tagsCount === 1 ? "tag" : "tags",
-      href: "/view/#activity-refs",
+      href: "/view/#pulse-refs",
       external: false,
       action: "refs",
     }),
@@ -867,7 +867,7 @@ export function describeRepoPulse(
         kind: "releases",
         count: releasesCount,
         label: releasesCount === 1 ? "release" : "releases",
-        href: "/view/#activity-releases",
+        href: "/view/#pulse-releases",
         external: false,
         action: "releases",
       }),
@@ -1386,7 +1386,7 @@ export function describeRepoPulse(
           actorName: null,
           actorLogin: null,
           avatarUrl: null,
-          href: "/view/#activity-releases",
+          href: "/view/#pulse-releases",
           external: false,
           updatedAt: latestRelease.publishedAt,
           updatedEpoch: latestRelease.publishedEpoch,
@@ -1858,7 +1858,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       value.className = "repo-pulse-rail-value";
       const link = doc.createElement("a");
       link.className = "repo-pulse-rail-link repo-pulse-rail-release-link";
-      link.setAttribute("href", "/view/#activity-releases");
+      link.setAttribute("href", "/view/#pulse-releases");
       link.append(
         createStaticRefChip(mb, doc, {
           name: about.latestRelease.tagName,
@@ -1880,10 +1880,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         }
         if (typeof mb.navigation?.open === "function") {
           mouse.preventDefault();
-          void mb.navigation.open(
-            { path: "", fragment: "activity-releases" },
-            { viewId: "activity" },
-          );
+          void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
         }
       });
       value.append(link);
@@ -2065,7 +2062,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       });
     }
 
-    // 5. Branches (& Tags) KPI -> Activity (`Y`) `#activity-refs` (never bundled with Releases)
+    // 5. Branches (& Tags) KPI -> Pulse (`L`) `#pulse-refs` (never bundled with Releases)
     const branchesItem = countsByKind.get("branches");
     const tagsItem = countsByKind.get("tags");
     if (branchesItem || tagsItem) {
@@ -2087,20 +2084,17 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
                 tCount === 1 ? " tag" : " tags",
               ])
             : [],
-        href: "/view/#activity-refs",
+        href: "/view/#pulse-refs",
         onClick: () => {
           if (typeof mb.navigation?.open === "function") {
-            void mb.navigation.open(
-              { path: "", fragment: "activity-refs" },
-              { viewId: "activity" },
-            );
+            void mb.navigation.open({ path: "", fragment: "pulse-refs" }, { viewId: "pulse" });
           }
         },
         tip: branchTip,
       });
     }
 
-    // 6. Releases KPI (GitHub) -> Activity (`Y`) `#activity-releases`
+    // 6. Releases KPI (GitHub) -> Pulse (`L`) `#pulse-releases`
     const releasesCount = countsByKind.get("releases");
     if (releasesCount) {
       kpiItems.push({
@@ -2108,13 +2102,10 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         label: "Releases",
         className: "repo-pulse-count-releases",
         primaryNodes: mb.countPartsNodes([{ number: mb.formatInteger(releasesCount.count) }]),
-        href: "/view/#activity-releases",
+        href: "/view/#pulse-releases",
         onClick: () => {
           if (typeof mb.navigation?.open === "function") {
-            void mb.navigation.open(
-              { path: "", fragment: "activity-releases" },
-              { viewId: "activity" },
-            );
+            void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
           }
         },
       });
@@ -2169,9 +2160,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
     // 36px sparkline height and 1-line header for zero README CLS), degrading cleanly to
     // bucketed cadence bars on busier or shallow repositories.
     if (desc.commitBars.available) {
-      const openActivity = () => {
+      const openPulse = () => {
         if (typeof mb.navigation?.open === "function") {
-          void mb.navigation.open({ path: "" }, { viewId: "activity" });
+          void mb.navigation.open({ path: "" }, { viewId: "pulse" });
         }
       };
       blocks.push(
@@ -2182,7 +2173,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
           chartClassName: "repo-pulse-sparkline",
           captionClassName: "repo-pulse-cadence-caption",
           axisClassName: "repo-pulse-axis-labels",
-          onBackgroundClick: openActivity,
+          onBackgroundClick: openPulse,
         }),
       );
     } else if (desc.cadence.buckets.length > 0) {
@@ -2196,7 +2187,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
       const sparkWrap = doc.createElement("a");
       sparkWrap.className = "repo-pulse-sparkline";
-      sparkWrap.href = "/view/#activity";
+      sparkWrap.href = "/view/#pulse";
       sparkWrap.style.setProperty("--pulse-buckets", String(desc.cadence.buckets.length));
       const unitPlural = describeBucketUnitPlural(
         desc.cadence.unit,
@@ -2206,7 +2197,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       );
       sparkWrap.setAttribute(
         "aria-label",
-        `${desc.cadence.caption} across ${mb.formatInteger(desc.cadence.buckets.length)} ${unitPlural}. Open Activity view.`,
+        `${desc.cadence.caption} across ${mb.formatInteger(desc.cadence.buckets.length)} ${unitPlural}. Open Pulse view.`,
       );
       sparkWrap.addEventListener("click", (event) => {
         const mouse = /** @type {MouseEvent} */ (event);
@@ -2222,7 +2213,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         }
         if (typeof mb.navigation?.open === "function") {
           mouse.preventDefault();
-          void mb.navigation.open({ path: "" }, { viewId: "activity" });
+          void mb.navigation.open({ path: "" }, { viewId: "pulse" });
         }
       });
       paintTimelineBars(doc, sparkWrap, desc.cadence.buckets, {

@@ -1,5 +1,5 @@
 // Shared on-demand KPI tally strip component for Repository Pulse surfaces
-// (`Overview` `Repository Pulse` and `Activity` (`Y`) Band 1).
+// (`Overview` and `Pulse` (`L`) Band 1).
 //
 // Renders calm hairline KPI tally boxes directly on `--bg` (`pulse.css`: `.pulse-kpi-strip`,
 // `.pulse-kpi`), keeping distinct tallies (Commits, Contributors, Pulls, Issues, Branches &

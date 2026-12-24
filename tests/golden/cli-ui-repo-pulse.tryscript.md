@@ -188,16 +188,16 @@ $ node tests/dom/repo-pulse-session.js
         ],
         "hasRail": true,
         "counts": [
-          "branches:3:/view/#activity-refs",
-          "tags:2:/view/#activity-refs",
-          "releases:3:/view/#activity-releases",
+          "branches:3:/view/#pulse-refs",
+          "tags:2:/view/#pulse-refs",
+          "releases:3:/view/#pulse-releases",
           "pulls:2:/pulls",
           "issues:5:https://github.com/octo/demo/issues"
         ],
         "recentKinds": [
           "pull:/pull/41",
           "commit:/commit/abcdef1234567890abcdef1234567890abcdef12",
-          "release:/view/#activity-releases",
+          "release:/view/#pulse-releases",
           "branch:/commit/1111111234567890abcdef1234567890abcdef12"
         ]
       },
@@ -621,13 +621,13 @@ $ node tests/dom/repo-pulse-session.js
           "key": "branches",
           "label": "Branches",
           "value": "4",
-          "href": "/view/#activity-refs"
+          "href": "/view/#pulse-refs"
         },
         {
           "key": "releases",
           "label": "Releases",
           "value": "2",
-          "href": "/view/#activity-releases"
+          "href": "/view/#pulse-releases"
         }
       ],
       "openedNav": [
@@ -648,19 +648,19 @@ $ node tests/dom/repo-pulse-session.js
         {
           "target": {
             "path": "",
-            "fragment": "activity-refs"
+            "fragment": "pulse-refs"
           },
           "opts": {
-            "viewId": "activity"
+            "viewId": "pulse"
           }
         },
         {
           "target": {
             "path": "",
-            "fragment": "activity-releases"
+            "fragment": "pulse-releases"
           },
           "opts": {
-            "viewId": "activity"
+            "viewId": "pulse"
           }
         }
       ],
@@ -881,7 +881,7 @@ $ node tests/dom/repo-pulse-session.js
               "path": ""
             },
             "opts": {
-              "viewId": "activity"
+              "viewId": "pulse"
             }
           }
         ]

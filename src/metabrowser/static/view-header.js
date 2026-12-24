@@ -410,9 +410,9 @@
     }
     const action = link.getAttribute("data-standing-action");
     const href = link.getAttribute("href");
-    if (action === "releases" || href === "/view/#activity-releases") {
+    if (action === "releases" || href === "/view/#pulse-releases") {
       mouse.preventDefault();
-      void nav.open({ path: "", fragment: "activity-releases" }, { viewId: "activity" });
+      void nav.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
       return;
     }
     const licensePath = link.getAttribute("data-standing-license-path");
@@ -856,7 +856,7 @@
       );
     }
     if (desc.latestRelease) {
-      const tagInner = `<a class="view-header-standing-link" href="/view/#activity-releases" data-standing-action="releases">${escapeHtml(desc.latestRelease.tagName)}</a>`;
+      const tagInner = `<a class="view-header-standing-link" href="/view/#pulse-releases" data-standing-action="releases">${escapeHtml(desc.latestRelease.tagName)}</a>`;
       const age =
         desc.latestRelease.publishedEpoch !== null && typeof helpers.ageLabelHtml === "function"
           ? helpers.ageLabelHtml(desc.latestRelease.publishedEpoch, {

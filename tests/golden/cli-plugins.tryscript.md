@@ -34,7 +34,7 @@ binary         builtin  -                       -                            1  
 delimited      builtin  delimited               table                        2      -
 diff           builtin  diff                    structured,pdf,markdown      1      3
 event-log      builtin  event-log               agents                       5      4
-folder         builtin  -                       markdown                     4      -
+folder         builtin  -                       markdown                     5      -
 fsqlite        builtin  sqlite-store            sqlite,table                 3      3
 github         builtin  -                       markdown,diff                3     36
 html           builtin  html                    -                            2      -
@@ -208,11 +208,12 @@ $ metab plugins list --json
       "python_requires": [],
       "views": [
         "overview",
+        "pulse",
         "activity",
         "contributors",
         "treemap"
       ],
-      "view_count": 4,
+      "view_count": 5,
       "data_hooks": [],
       "disabled_data_hooks": []
     },

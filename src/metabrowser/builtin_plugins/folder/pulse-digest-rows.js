@@ -1,5 +1,5 @@
 // Shared on-demand identity normalization and digest row primitives for Repository Pulse
-// surfaces (`Overview`, `Activity`, and `Contributors`).
+// surfaces (`Overview`, `Pulse`, `Activity`, and `Contributors`).
 //
 // Owns:
 // - Pure GitHub identity normalization (`parseGitHubIdentityLookup`, `normalizeActorWithLookup`,
@@ -591,7 +591,7 @@ export function patchPreservedActorIdentity(mb, doc, slot, state, actor, options
 
 /**
  * Paint a normalized Top Contributors digest list into *listEl*, preserving avatar `<img>`
- * DOM nodes in *cache* across async repaints. Used by Overview (`Repository Pulse`).
+ * DOM nodes in *cache* across async repaints. Used by Overview.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {Document} doc
@@ -734,7 +734,7 @@ export function paintTopContributorsList(mb, doc, listEl, rows, cache, options =
  * Paint a normalized Recent Activity digest list into *listEl*, preserving actor avatar
  * `<img>` DOM nodes in *cache* across repaints and rendering semantic icons, `.git-ref` /
  * `.git-commit-sha` pills, `mb.actorIdentity`, and right-aligned `mb.ageLabel` with exact
- * timestamp tooltips. Used by Overview (`Repository Pulse`).
+ * timestamp tooltips. Used by Overview.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {Document} doc
@@ -773,6 +773,15 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
               return;
             }
             const currentHref = row.getAttribute("href");
+            if (currentHref?.startsWith("/view/#pulse")) {
+              if (typeof mb.navigation?.open === "function") {
+                mouse.preventDefault();
+                const hashIdx = currentHref.indexOf("#");
+                const fragment = hashIdx >= 0 ? currentHref.slice(hashIdx + 1) : "pulse";
+                void mb.navigation.open({ path: "", fragment }, { viewId: "pulse" });
+              }
+              return;
+            }
             if (currentHref?.startsWith("/view/#activity")) {
               if (typeof mb.navigation?.open === "function") {
                 mouse.preventDefault();

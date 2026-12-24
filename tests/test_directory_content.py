@@ -184,6 +184,7 @@ def test_directory_plugin_views_use_same_selection_on_both_sources(
             assert response.status_code == 200, response.text
             assert [view["id"] for view in response.json()["views"]] == [
                 "overview",
+                "pulse",
                 "activity",
                 "contributors",
                 "treemap",
@@ -192,7 +193,7 @@ def test_directory_plugin_views_use_same_selection_on_both_sources(
             only = await server._views_for_directory(
                 get_source_session(),
                 "",
-                unavailable=frozenset({"overview", "activity", "contributors", "treemap"}),
+                unavailable=frozenset({"overview", "pulse", "activity", "contributors", "treemap"}),
             )
             assert only[0]["id"] == "example" and "key" not in only[0]
 

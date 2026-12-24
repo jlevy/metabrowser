@@ -288,6 +288,16 @@
               "render_runtime": null
             },
             {
+              "id": "pulse",
+              "label": "Pulse",
+              "key": "l",
+              "default": false,
+              "container_class": "content-body folder-pulse-host",
+              "printable": false,
+              "print_profile": "plain",
+              "render_runtime": null
+            },
+            {
               "id": "activity",
               "label": "Activity",
               "key": "y",

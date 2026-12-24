@@ -2103,7 +2103,7 @@ body {
 /* Strip native <button> UA chrome (gray OS fill, outset border, system button font) so
    collapsible section headings and inline disclosures never paint a raw system button box.
    Zero specificity via `:where()` lets single-class modifiers (such as
-   `.file-type-summary-details-toggle` and `.folder-activity-release-notes-toggle`) override
+   `.file-type-summary-details-toggle` and `.folder-pulse-release-notes-toggle`) override
    individual properties cleanly without raising specificity (docs/design-system.md,
    "Section Headings"). */
 :where(button.section-disclosure-trigger) {

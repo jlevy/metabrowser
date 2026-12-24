@@ -29,6 +29,12 @@ registry.registerPanel(
 );
 registry.registerPanel("folder.readme", createReadmePanel(mb));
 mb.registerView("folder", "overview", createOverviewView(mb, registry));
+mb.registerView("folder", "pulse", {
+  render: async (container, ctx) => {
+    const mod = await import("./pulse-view.js");
+    return mod.renderPulseView(container, ctx, mb);
+  },
+});
 mb.registerView("folder", "activity", {
   render: async (container, ctx) => {
     const mod = await import("./activity-view.js");
