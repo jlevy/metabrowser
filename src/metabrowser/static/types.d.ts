@@ -4486,6 +4486,7 @@ declare global {
     ): Promise<MetabrowserObjectRecord | undefined>;
     collection(ref: MetabrowserCollectionRef): MetabrowserCollectionHandle;
     projection(ref: MetabrowserProjectionRef): MetabrowserProjectionHandle;
+    peekProjection?(ref: MetabrowserProjectionRef): unknown;
     registerType(type: string, spec: MetabrowserObjectTypeRegistration): void;
     registerCollection(name: string, openHandle: MetabrowserCollectionFactory): void;
     registerProjection(name: string, openHandle: MetabrowserProjectionFactory): void;

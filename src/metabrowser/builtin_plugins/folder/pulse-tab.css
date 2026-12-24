@@ -1,0 +1,613 @@
+/* On-demand stylesheet for the `Pulse` (`L`) root folder view (`pulse-view.js`).
+   Loaded via `ensurePulseStyles(doc)` only when the Pulse tab mounts so plain folders,
+   repository subfolders, and Overview-only visits never fetch or parse Pulse-tab-only rules.
+
+   Three vertical bands ("everything except the feed"): Band 1 Pulse Summary
+   (KPI strip, PR/Issue velocity bars, stacked per-commit bars or `By period`
+   cadence histogram, and Mon–Sun weekday chart), Band 2 standalone collapsible
+   GitHub Releases (`#pulse-releases`), and Band 3 collapsible two-column
+   Branches | Tags (`#pulse-refs`). */
+
+.folder-pulse-host {
+  padding-block: 16px 32px;
+  padding-inline: var(--file-tab-padding-x);
+}
+
+.folder-pulse {
+  container-type: inline-size;
+  container-name: pulse-pane;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--text);
+}
+
+.folder-pulse-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block-end: 12px;
+  border-bottom: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+.folder-pulse-toolbar-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-pulse-toolbar-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+
+.folder-pulse-freshness {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-pulse-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-pulse-loading > .recent-loading {
+  height: calc(var(--ui-row-height) * 5);
+  margin: 0;
+}
+
+.folder-pulse-empty {
+  margin: 0;
+  padding-block: 16px;
+  color: var(--muted);
+}
+
+.folder-pulse-content {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.folder-pulse-band {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Band 1: KPI strip container-responsive spread */
+.folder-pulse-kpi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+}
+
+@container pulse-pane (width < 36rem) {
+  .folder-pulse-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Proportional horizontal velocity bars (zero Chart.js), separated from KPIs by a calm hairline. */
+.folder-pulse-velocity-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 10px 2px;
+  border-top: 1px solid var(--viz-border-subtle);
+  min-width: 0;
+}
+
+.folder-pulse-velocity-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+@container pulse-pane (width < 42rem) {
+  .folder-pulse-velocity-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
+.folder-pulse-velocity-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+  white-space: nowrap;
+}
+
+.folder-pulse-velocity-track {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 8px;
+  width: 100%;
+  background: var(--viz-surface-sunken);
+  border-radius: var(--radius-chrome);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.folder-pulse-velocity-seg {
+  display: block;
+  flex: 0 1 var(--seg-width, 0%);
+  width: var(--seg-width, 0%);
+  height: 100%;
+  border-radius: var(--radius-chrome);
+}
+
+.folder-pulse-velocity-seg-merged {
+  background: var(--chart-series-merge);
+}
+
+.folder-pulse-velocity-seg-opened {
+  background: var(--chart-series-info);
+}
+
+.folder-pulse-velocity-seg-closed {
+  background: var(--chart-series-error);
+}
+
+.folder-pulse-velocity-legend {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Charts row: Commit Cadence / Stacked Commit Bars + 7-bar Mon–Sun Weekday Chart. */
+.folder-pulse-charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+@container pulse-pane (width >= 52rem) {
+  .folder-pulse-charts-grid {
+    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+}
+
+.folder-pulse-chart-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-pulse-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-block-end: var(--section-heading-divider-gap);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-pulse-chart-heading {
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.folder-pulse-chart-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-pulse-commit-bars {
+  height: 72px;
+}
+
+.folder-pulse-cadence-chart {
+  display: grid;
+  grid-template-columns: repeat(var(--cadence-buckets, 1), minmax(0, 1fr));
+  column-gap: 2px;
+  align-items: end;
+  height: 72px;
+  padding-block-start: 4px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.folder-pulse-cadence-slot {
+  height: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+/* Vertical bars encode commit volume in height, so hover lifts only the hovered mark's
+   color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y. */
+.folder-pulse-bar {
+  display: block;
+  width: 100%;
+  height: var(--bar-height, 0%);
+  border-radius: var(--radius-chrome);
+  background: var(--chart-series-info);
+  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
+}
+
+.folder-pulse-bar-zero {
+  height: 2px;
+  background: var(--border);
+}
+
+.folder-pulse-cadence-slot:hover > .folder-pulse-bar-active,
+.folder-pulse-weekday-col:hover .folder-pulse-bar-active {
+  filter: var(--viz-data-mark-hover-filter);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .folder-pulse-bar {
+    transition: none;
+  }
+}
+
+.folder-pulse-axis-labels {
+  min-width: 0;
+}
+
+.folder-pulse-weekday-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: 6px;
+  align-items: end;
+  height: 92px;
+  min-width: 0;
+}
+
+.folder-pulse-weekday-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+}
+
+.folder-pulse-weekday-slot {
+  width: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border);
+}
+
+.folder-pulse-weekday-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-pulse-weekday-pending > .recent-loading {
+  height: 72px;
+  margin: 0;
+}
+
+/* Band 2 (Standalone Releases) & Band 3 (Two-Column Branches and Tags) */
+.folder-pulse-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-pulse-section-heading {
+  margin: 0;
+}
+
+.folder-pulse-section-toggle {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.folder-pulse-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.folder-pulse-releases-list,
+.folder-pulse-refs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-pulse-release-item,
+.folder-pulse-ref-item {
+  border-top: 1px solid var(--viz-border-subtle);
+  padding-block: 7px;
+  min-width: 0;
+}
+
+.folder-pulse-release-item:first-child,
+.folder-pulse-ref-item:first-child {
+  border-top: 0;
+  padding-block-start: 2px;
+}
+
+.folder-pulse-release-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.folder-pulse-release-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-pulse-release-title {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.folder-pulse-release-actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.folder-pulse-release-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-inline-start: auto;
+}
+
+.folder-pulse-release-notes-toggle {
+  font-size: var(--body-font-size);
+  color: var(--muted);
+}
+
+.folder-pulse-release-notes {
+  margin-block-start: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--viz-border-subtle);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  min-width: 0;
+}
+
+.folder-pulse-release-excerpt,
+.folder-pulse-release-trunc {
+  margin: 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.folder-pulse-release-trunc {
+  margin-block-start: 8px;
+}
+
+.folder-pulse-releases-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-block-start: 6px;
+  border-top: 1px solid var(--viz-border-subtle);
+  color: var(--muted);
+}
+
+.folder-pulse-refs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px 24px;
+  min-width: 0;
+}
+
+@container pulse-pane (width >= 52rem) {
+  .folder-pulse-refs-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+.folder-pulse-refs-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-pulse-refs-col-heading {
+  margin: 0;
+  padding-block-end: var(--section-heading-divider-gap);
+  border-bottom: 1px solid var(--viz-border-subtle);
+}
+
+.folder-pulse-refs-col-footer {
+  padding-block-start: 4px;
+}
+
+.folder-pulse-refs-empty {
+  margin: 0;
+  padding-block: 4px;
+  color: var(--muted);
+}
+
+.folder-pulse-ref-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.folder-pulse-ref-main {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.folder-pulse-ref-lead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.folder-pulse-ref-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.folder-pulse-ref-sha {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.folder-pulse-action-link {
+  color: var(--link);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.folder-pulse-ref-sha:hover,
+.folder-pulse-action-link:hover {
+  text-decoration: underline;
+}
+
+.folder-pulse-ref-sha:focus-visible,
+.folder-pulse-action-link:focus-visible,
+.folder-pulse-ref-pull:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.folder-pulse-ref-pull {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--radius-chrome);
+}
+
+.folder-pulse-ref-pull:hover {
+  text-decoration: underline;
+}
+
+.folder-pulse-ref-pull-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--tree-icon-slot);
+  color: var(--muted);
+}
+
+.folder-pulse-ref-pull-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.folder-pulse-ref-pull-icon[data-pull-state="open"] {
+  color: var(--status-success-text);
+}
+
+.folder-pulse-ref-pull-icon[data-pull-state="merged"] {
+  color: var(--status-merged-text);
+}
+
+.folder-pulse-ref-pull-icon[data-pull-state="closed"] {
+  color: var(--status-error-text);
+}
+
+.folder-pulse-ref-pull-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.folder-pulse-ref-pull-number {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-pulse-ref-pull-more {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Positioning only — age color, weight, and numerals belong solely to `.age-*`. */
+.folder-pulse-release-age,
+.folder-pulse-ref-age {
+  flex: none;
+  white-space: nowrap;
+  text-align: end;
+}
+
+.folder-pulse-badge-neutral {
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
+}
+
+.folder-pulse-badge-success {
+  background: var(--badge-completed-bg);
+  color: var(--badge-completed-text);
+}
+
+.folder-pulse-badge-warning {
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
+}
+
+.folder-pulse [hidden] {
+  display: none;
+}

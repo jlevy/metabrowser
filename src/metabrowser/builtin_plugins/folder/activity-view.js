@@ -124,25 +124,54 @@ function isGithubRepoRoot(repoCtx) {
 }
 
 /**
- * Resolve a synchronous default-branch display name hint from pre-paint shell context without
- * issuing any extra HTTP requests.
+ * Read the repository's true default branch from an already-cached `"repo-metadata"` or
+ * `"git-pulse"` snapshot in `mb.objects` without issuing any extra HTTP requests.
  *
- * @param {Window["METABROWSER_REPOSITORY_CONTEXT"] | null | undefined} repoCtx
+ * Never falls back to checked-out `METABROWSER_REPOSITORY_CONTEXT.branch` or
+ * `METABROWSER_SOURCE_PIN.ref`, which describe the served HEAD or pinned ref rather than the
+ * repository's default branch.
+ *
+ * @param {MetabrowserObjectsApi | null | undefined} store
  * @returns {string | null}
  */
-function inferDefaultBranchHint(repoCtx) {
-  if (repoCtx && typeof repoCtx.branch === "string" && repoCtx.branch.trim()) {
-    return repoCtx.branch.trim();
+function readCachedDefaultBranch(store) {
+  if (!store) {
+    return null;
   }
-  if (typeof window !== "undefined") {
-    const pinRef = window.METABROWSER_SOURCE_PIN?.ref;
-    if (typeof pinRef === "string" && pinRef.trim()) {
-      const stripped = pinRef
-        .trim()
-        .replace(/^refs\/heads\//, "")
-        .replace(/^refs\/remotes\/origin\//, "");
-      if (stripped && !stripped.startsWith("refs/")) {
-        return stripped;
+  if (typeof store.get === "function") {
+    const rootRepo = store.get({ type: "repository", id: "root" });
+    if (rootRepo && typeof rootRepo === "object") {
+      const rec = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (rootRepo));
+      const standing =
+        rec.standing && typeof rec.standing === "object"
+          ? /** @type {Record<string, unknown>} */ (rec.standing)
+          : null;
+      if (typeof standing?.default_branch === "string" && standing.default_branch.trim()) {
+        return standing.default_branch.trim();
+      }
+    }
+  }
+  if (typeof store.peekProjection === "function") {
+    const metaSnap = store.peekProjection({ name: "repo-metadata" });
+    if (metaSnap && typeof metaSnap === "object") {
+      const repo = /** @type {Record<string, unknown>} */ (metaSnap).repository;
+      const standing =
+        repo && typeof repo === "object"
+          ? /** @type {Record<string, unknown>} */ (repo).standing
+          : null;
+      const branch =
+        standing && typeof standing === "object"
+          ? /** @type {Record<string, unknown>} */ (standing).default_branch
+          : null;
+      if (typeof branch === "string" && branch.trim()) {
+        return branch.trim();
+      }
+    }
+    const pulseSnap = store.peekProjection({ name: "git-pulse" });
+    if (pulseSnap && typeof pulseSnap === "object") {
+      const branch = /** @type {Record<string, unknown>} */ (pulseSnap).default_branch;
+      if (typeof branch === "string" && branch.trim()) {
+        return branch.trim();
       }
     }
   }
@@ -210,6 +239,9 @@ function ensureFeedObjectViews(mb) {
 
     /** @param {import("./activity-model.js").ActivityFeedRowDescription} desc */
     function apply(desc) {
+      if (desc.href && frame.element.getAttribute("href") !== desc.href) {
+        frame.element.setAttribute("href", desc.href);
+      }
       if (desc.external) {
         frame.element.setAttribute("target", "_blank");
         frame.element.setAttribute("rel", "noopener noreferrer");
@@ -376,8 +408,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const repoCtx = typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : null;
   const isGithub =
     options.isGithub !== undefined ? options.isGithub === true : isGithubRepoRoot(repoCtx);
-  const defaultBranchHint =
-    options.defaultBranch !== undefined ? options.defaultBranch : inferDefaultBranchHint(repoCtx);
+  /** @returns {string | null} */
+  const resolveDefaultBranch = () =>
+    options.defaultBranch !== undefined
+      ? options.defaultBranch
+      : readCachedDefaultBranch(mb.objects);
 
   /** @type {typeof fetch} */
   const fetchImpl = (input, init) => {
@@ -487,7 +522,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         });
     }
   }
-  paintChoiceGroups(defaultBranchHint);
+  paintChoiceGroups(resolveDefaultBranch());
 
   const activeFiltersWrap = doc.createElement("div");
   activeFiltersWrap.className = "folder-activity-toolbar-group folder-activity-active-filters";
@@ -632,6 +667,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const unsubGithubContributors = githubContributorsHandle
     ? githubContributorsHandle.subscribe(() => repaint())
     : () => {};
+  const unsubRootRepo =
+    options.defaultBranch === undefined && typeof mb.objects?.subscribe === "function"
+      ? mb.objects.subscribe({ type: "repository", id: "root" }, () => repaint())
+      : () => {};
 
   /** @type {() => void} */
   let resolveInitial = () => {};
@@ -997,7 +1036,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (disposed || loadingMore || !updatesHandle) {
       return;
     }
-    const snap = updatesHandle.get();
+    const handle = updatesHandle;
+    const snap = handle.get();
     const rec =
       snap && typeof snap === "object" ? /** @type {Record<string, unknown>} */ (snap) : null;
     const nextAfter =
@@ -1008,12 +1048,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     loadingMore = true;
     loadMoreBtn.disabled = true;
     try {
-      await updatesHandle.refresh({ after: nextAfter });
+      await handle.refresh({ after: nextAfter });
     } catch {
       // Stale cursors restart cleanly from page 1 inside the projection.
     } finally {
-      loadingMore = false;
-      if (!disposed) {
+      if (!disposed && updatesHandle === handle) {
+        loadingMore = false;
         loadMoreBtn.disabled = false;
         repaint();
       }
@@ -1229,7 +1269,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       },
       {
         isGithub,
-        defaultBranch: defaultBranchHint,
+        defaultBranch: resolveDefaultBranch(),
         githubContributorsSnapshot: ghContributorsSnap,
         updatesError,
         ghError,
@@ -1412,6 +1452,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     unsubGithubContributors();
     githubContributorsHandle?.release();
     githubContributorsHandle = null;
+    unsubRootRepo();
     if (
       mb.objects &&
       feedContributorsSnapshotByStore.get(mb.objects) === readGithubContributorsSnap

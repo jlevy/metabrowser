@@ -509,9 +509,9 @@ distinct.
 On a Git repository’s root (a local checkout root or a pinned Git revision root, gated
 by `repository_context.offers_git_repo_root`), the `folder` plugin offers the **Pulse**
 (`L`) view ahead of Activity, Contributors, and Treemap
-(`builtin_plugins/folder/pulse-view.js` and `pulse-model.js`, styled by `pulse.css`).
-Plain folders and repository subfolders never offer the tab and request none of its
-scripts or pulse routes.
+(`builtin_plugins/folder/pulse-view.js` and `pulse-model.js`, loaded lazily with
+`pulse-tab.css`). Plain folders and repository subfolders never offer the tab and
+request none of its scripts, styles, or pulse routes.
 
 - **Three vertical bands in one scrolling pane (“everything except the feed”).** Band 1
   renders the pulse summary KPI strip (`pulse-kpi-strip.js` calm hairline boxes:

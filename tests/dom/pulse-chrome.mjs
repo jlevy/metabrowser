@@ -129,9 +129,11 @@ const MEASURE_PULSE = `(() => {
   const releasesSec = view.querySelector(".folder-pulse-releases");
   const refsSec = view.querySelector(".folder-pulse-refs");
   const noticeCount = view.querySelectorAll(".notice").length;
+  const pulseTabSheetLoaded = Boolean(document.querySelector('link[href*="pulse-tab.css"]'));
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+    pulseTabSheetLoaded,
     counterpartHref,
     kpiCount: kpiCards.length,
     kpiCards,
@@ -351,6 +353,7 @@ try {
     true,
     `Wide viewport must render Branches | Tags side by side: ${JSON.stringify(light.refsLayout)}`,
   );
+  assert.equal(light.pulseTabSheetLoaded, true, "Pulse tab must load pulse-tab.css on demand");
   assert.equal(light.releasesStaticIdCount, 0, "Pulse must not emit duplicate #pulse-releases id");
   assert.ok(light.releasesToggleControls, "Releases section toggle must declare aria-controls");
   assert.equal(light.releasesToggleBg, "rgba(0, 0, 0, 0)");
@@ -671,7 +674,11 @@ try {
   })()`);
   const subUrls = recordedUrls.slice(subStartIdx).filter((u) => u.startsWith(githubBase));
   const subPulseReqs = subUrls.filter(
-    (u) => u.includes("pulse-view") || u.includes("pulse-model") || u.includes("/api/git/pulse"),
+    (u) =>
+      u.includes("pulse-view") ||
+      u.includes("pulse-model") ||
+      u.includes("pulse-tab.css") ||
+      u.includes("/api/git/pulse"),
   );
   assert.ok(
     !subCheck.tabs.includes("pulse"),
@@ -735,7 +742,11 @@ try {
   })()`);
   const plainUrls = recordedUrls.slice(plainStartIdx).filter((u) => u.startsWith(plainFolderBase));
   const plainPulseReqs = plainUrls.filter(
-    (u) => u.includes("pulse-view") || u.includes("pulse-model") || u.includes("/api/git/pulse"),
+    (u) =>
+      u.includes("pulse-view") ||
+      u.includes("pulse-model") ||
+      u.includes("pulse-tab.css") ||
+      u.includes("/api/git/pulse"),
   );
   assert.ok(!plainCheck.tabs.includes("pulse"));
   assert.equal(plainPulseReqs.length, 0);

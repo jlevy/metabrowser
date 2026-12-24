@@ -284,3 +284,27 @@ def test_activity_identity_normalization_and_live_clumped_disclosure_hydration(
             "afterDispose": 0,
         },
     }
+
+
+def test_activity_default_branch_hint_stale_load_more_guard_and_fallback_release_href(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "activity review regressions: default branch hint, stale load-more guard, and fallback release href"
+    ]
+    assert step["defaultBranchScope"] == {
+        "beforeCache": "Default branch",
+        "afterRepoMetadata": "Default branch (trunk)",
+        "fromCachedPulse": "Default branch (main)",
+        "extraPulseFetchesByActivity": 0,
+    }
+    assert step["staleLoadMoreGuard"] == {
+        "disabledAfterStaleResolve": True,
+        "allPage2FetchesBeforeResolveB": 1,
+        "disabledAfterActiveResolve": False,
+        "rowsAfterActiveResolve": 2,
+    }
+    assert step["fallbackReleaseHref"] == {
+        "describedHref": "/view/#pulse-releases",
+        "mountedAnchorHref": "/view/#pulse-releases",
+    }

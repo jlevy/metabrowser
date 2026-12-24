@@ -492,8 +492,12 @@ export function describeFeedRow(object, options = {}) {
 
   const rawHref = typeof rec.href === "string" ? rec.href : "";
   const relHref = safeRelativeHref(rawHref);
-  const extHref = relHref ? null : safeHttpUrl(rawHref);
-  const href = relHref ?? extHref ?? "#";
+  const resolvedRelHref =
+    rowType === "event" && kind === "release" && relHref === "/view/"
+      ? "/view/#pulse-releases"
+      : relHref;
+  const extHref = resolvedRelHref ? null : safeHttpUrl(rawHref);
+  const href = resolvedRelHref ?? extHref ?? "#";
   const external = extHref !== null;
 
   /** @type {string | null} */

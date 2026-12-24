@@ -188,6 +188,7 @@ $ node tests/dom/pulse-session.js
     },
     {
       "step": "mounted pulse view: 3 bands, paginated releases, two-column refs with inline menus, inert release notes, refresh, fragment handoff, local-only",
+      "sheetInjected": true,
       "updatesRequestsMade": 0,
       "toolbarHasRefreshBtn": false,
       "releasesScrolled": true,

@@ -13,7 +13,7 @@
 //         GitHub repos using standalone `mb.refChip(..., { menu: "inline" })` and
 //         `source-ref-selector.js` row + line-2 linked-PR anatomy (zero ad-hoc buttons).
 //
-// Styled by `pulse.css` (already loaded via `folder/manifest.toml` `extra_styles`), routes
+// Loads `pulse-tab.css` on demand (while sharing KPI/timeline widgets from `pulse.css`), routes
 // `.view-header-end[data-counterpart]` to `view: "pulse"` while active, preserves avatar `<img>`
 // nodes across repaints, and wires into the shell's single navigation Refresh (`refresh()`).
 
@@ -48,6 +48,44 @@ const FIRST_PAINT_WAIT_MS = 100;
 const PULL_MORE_TIP_LIMIT = 5;
 let pulseInstanceSequence = 0;
 let releaseNotesIdSequence = 0;
+
+/** @type {WeakMap<Document, Promise<void>>} */
+const loadedPulseSheets = new WeakMap();
+
+/**
+ * Load `pulse-tab.css` once per document without adding any bytes to startup or to folders
+ * that never open the Pulse tab.
+ *
+ * @param {Document} doc
+ * @returns {Promise<void>}
+ */
+export function ensurePulseStyles(doc) {
+  let pending = loadedPulseSheets.get(doc);
+  if (!pending) {
+    const href = new URL("./pulse-tab.css", import.meta.url).href;
+    if (typeof doc.querySelector === "function" && doc.querySelector(`link[href="${href}"]`)) {
+      pending = Promise.resolve();
+    } else if (!doc.head || typeof doc.createElement !== "function") {
+      pending = Promise.resolve();
+    } else {
+      const link = doc.createElement("link");
+      link.rel = "stylesheet";
+      link.href = href;
+      if (!("sheet" in link)) {
+        doc.head.append(link);
+        pending = Promise.resolve();
+      } else {
+        pending = new Promise((resolve) => {
+          link.addEventListener("load", () => resolve(), { once: true });
+          link.addEventListener("error", () => resolve(), { once: true });
+          doc.head.append(link);
+        });
+      }
+    }
+    loadedPulseSheets.set(doc, pending);
+  }
+  return pending;
+}
 
 /** @type {MetabrowserGithubPullStateIcon | null} */
 let loadedPullStateIcon = null;
@@ -205,6 +243,7 @@ function openMainSurface(mb, tabId, fallbackHref, doc) {
  */
 export async function renderPulseView(container, _ctx, mb, options = {}) {
   const doc = container.ownerDocument ?? document;
+  const stylesReady = ensurePulseStyles(doc);
 
   const repoCtx = typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : null;
   const isGithub =
@@ -2419,11 +2458,14 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let readyTimer;
-  const ready = Promise.race([
-    initialSettled,
-    new Promise((resolve) => {
-      readyTimer = setTimeout(resolve, FIRST_PAINT_WAIT_MS);
-    }),
+  const ready = Promise.all([
+    stylesReady,
+    Promise.race([
+      initialSettled,
+      new Promise((resolve) => {
+        readyTimer = setTimeout(resolve, FIRST_PAINT_WAIT_MS);
+      }),
+    ]),
   ]).then(() => {
     clearTimeout(readyTimer);
   });

@@ -5700,6 +5700,30 @@
     }
 
     /**
+     * Read the currently cached snapshot of a projection without acquiring a handle or starting
+     * a network request. Matches exact *ref* first; when `ref.params` is omitted and no
+     * parameterless projection is cached, returns the first cached snapshot registered under
+     * `ref.name` (if any).
+     *
+     * @param {MetabrowserProjectionRef} ref
+     * @returns {unknown}
+     */
+    function peekProjection(ref) {
+      const exact = activeProjections.get(canonicalParameterizedKey(ref));
+      if (exact && !exact.disposed && exact.value !== undefined) {
+        return exact.value;
+      }
+      if (ref.params === undefined) {
+        for (const proj of activeProjections.values()) {
+          if (!proj.disposed && proj.ref.name === ref.name && proj.value !== undefined) {
+            return proj.value;
+          }
+        }
+      }
+      return undefined;
+    }
+
+    /**
      * Register a refreshable projection or collection with the shell's single navigation
      * Refresh (`static/refresh-plan.js`), avoiding duplicate per-page Refresh controls.
      *
@@ -5769,6 +5793,7 @@
       ensure,
       collection,
       projection,
+      peekProjection,
       registerType,
       registerCollection,
       registerProjection,

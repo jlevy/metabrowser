@@ -386,6 +386,25 @@ $ node tests/dom/activity-session.js
           "afterDispose": 0
         }
       }
+    },
+    {
+      "step": "activity review regressions: default branch hint, stale load-more guard, and fallback release href",
+      "defaultBranchScope": {
+        "beforeCache": "Default branch",
+        "afterRepoMetadata": "Default branch (trunk)",
+        "fromCachedPulse": "Default branch (main)",
+        "extraPulseFetchesByActivity": 0
+      },
+      "staleLoadMoreGuard": {
+        "disabledAfterStaleResolve": true,
+        "allPage2FetchesBeforeResolveB": 1,
+        "disabledAfterActiveResolve": false,
+        "rowsAfterActiveResolve": 2
+      },
+      "fallbackReleaseHref": {
+        "describedHref": "/view/#pulse-releases",
+        "mountedAnchorHref": "/view/#pulse-releases"
+      }
     }
   ]
 }

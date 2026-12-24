@@ -1846,6 +1846,13 @@ async function main() {
     await new Promise((r) => setTimeout(r, 30));
     await turn();
 
+    const sheetInjected = doc.head
+      .querySelectorAll("link")
+      .some((el) =>
+        String(el.href || el.getAttribute("href") || "").includes(
+          "/builtin_plugins/folder/pulse-tab.css",
+        ),
+      );
     const updatesRequestsMade = apiRequests.filter((r) => r.includes("/api/updates")).length;
     const initialGhActivityGets = apiRequests.filter((r) =>
       r.startsWith("GET /api/plugin/github/activity"),
@@ -2321,6 +2328,7 @@ async function main() {
 
     steps.push({
       step: "mounted pulse view: 3 bands, paginated releases, two-column refs with inline menus, inert release notes, refresh, fragment handoff, local-only",
+      sheetInjected,
       updatesRequestsMade,
       toolbarHasRefreshBtn,
       releasesScrolled,

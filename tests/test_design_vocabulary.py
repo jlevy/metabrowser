@@ -5368,7 +5368,7 @@ def test_folder_chart_bars_never_scale_value_axis_on_hover() -> None:
             (".repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active",),
         ),
         (
-            "pulse.css",
+            "pulse-tab.css",
             ".folder-pulse-bar",
             (
                 ".folder-pulse-cadence-slot:hover > .folder-pulse-bar-active",
@@ -5421,7 +5421,7 @@ def test_folder_views_keep_borderless_section_headings_and_calm_grounds() -> Non
     semantic `--badge-*` fills, `data-active`, `aria-controls`, and unique section IDs."""
 
     folder_dir = REPO_ROOT / BUILTIN_PLUGINS / "folder"
-    pulse_sheets = ("pulse.css", "activity.css", "contributors.css")
+    pulse_sheets = ("pulse.css", "pulse-tab.css", "activity.css", "contributors.css")
     raised_offenders: list[str] = []
     subheading_offenders: list[str] = []
     white_badge_offenders: list[str] = []

@@ -897,7 +897,7 @@ async function main() {
 
   const mb = sandbox.metabrowser;
   const storeApi = sandbox.MetabrowserObjectStore;
-  const fc = sandbox.MetabrowserFilterControls;
+  const fc = mb.filterControls;
   sandbox.MetabrowserNavigationRoute.attachController({
     current() {
       return { path: "", fragment: "" };
@@ -2146,6 +2146,297 @@ async function main() {
           afterReopen: listenersAfterReopen,
           afterDispose: listenersAfterDispose,
         },
+      },
+    });
+  }
+
+  // ── Step 6: Default branch label hygiene, stale load-more race guard, and fallback release href ──
+  {
+    const fallbackReleaseRow = {
+      type: "event",
+      id: "ev-rel-fallback",
+      href: "/view/",
+      title: "Published fallback release v2.1.0",
+      updated_at: "2026-12-19T12:00:00Z",
+      kind: "release",
+      subject: { type: "release", id: "RE_v21" },
+      actor: { name: "Alice Octocat", login: "OctoAlice", avatar_url: null },
+      detail: { tag_name: "v2.1.0" },
+    };
+    const fallbackReleaseDesc = activityModel.describeFeedRow(fallbackReleaseRow);
+    assert.equal(fallbackReleaseDesc.href, "/view/#pulse-releases");
+    assert.equal(fallbackReleaseDesc.external, false);
+
+    const prevCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
+    const prevPin = sandbox.METABROWSER_SOURCE_PIN;
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+      provider: "github",
+      owner: "octo",
+      name: "demo",
+      host: "github.com",
+      served_prefix: "",
+      branch: "feature/xyz",
+    };
+    sandbox.METABROWSER_SOURCE_PIN = { ref: "refs/heads/feature/xyz" };
+
+    /** @type {Array<() => void>} */
+    const resolveDefaultPage2 = [];
+    /** @type {Array<() => void>} */
+    const resolveAllPage2 = [];
+    let allPage2Fetches = 0;
+
+    const raceDoc = createMiniDocument();
+    const raceContainer = raceDoc.createElement("div");
+    const raceFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/updates")) {
+        if (u.includes("scope=default") && u.includes("after=cursor-default-p2")) {
+          await new Promise((resolve) => {
+            resolveDefaultPage2.push(resolve);
+          });
+          return makeResponse(200, sampleUpdatesPage2({ scope: "default" }));
+        }
+        if (u.includes("scope=all") && u.includes("after=cursor-all-p2")) {
+          allPage2Fetches += 1;
+          await new Promise((resolve) => {
+            resolveAllPage2.push(resolve);
+          });
+          return makeResponse(200, sampleUpdatesPage2({ scope: "all" }));
+        }
+        if (u.includes("scope=all")) {
+          return makeResponse(
+            200,
+            sampleUpdatesPage1({
+              scope: "all",
+              next_after: "cursor-all-p2",
+              rows: [fallbackReleaseRow],
+            }),
+          );
+        }
+        return makeResponse(
+          200,
+          sampleUpdatesPage1({
+            scope: "default",
+            next_after: "cursor-default-p2",
+            rows: [fallbackReleaseRow],
+          }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/activity")) {
+        return makeResponse(200, sampleGhActivity());
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "absent",
+          reason: null,
+          freshness: "absent",
+          refreshing: false,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 6 fetch ${u}`);
+    };
+
+    const raceStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-race-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(raceStore, {
+      fetch: raceFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const raceMb = {
+      ...mb,
+      objects: raceStore,
+      filterControls: fc,
+      sanitizeHtml: (html) => String(html),
+      viewState: {
+        subscribeActive(_el, fn) {
+          fn(true);
+          return () => {};
+        },
+      },
+      mountCounterpart: () => Promise.resolve(),
+    };
+
+    const raceHandle = await activityView.renderActivityView(raceContainer, { path: "" }, raceMb, {
+      fetch: raceFetch,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await raceHandle.ready;
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+
+    const findScopeChip = (containerEl, value) =>
+      containerEl
+        .querySelectorAll("button")
+        .find(
+          (b) =>
+            b.getAttribute("data-chip-key") === "activity-scope" &&
+            b.getAttribute("data-chip-value") === value,
+        ) ?? null;
+    const defaultScopeChipLabel = () =>
+      findScopeChip(raceContainer, "default")?.textContent.trim() ?? null;
+
+    // A2: Checked-out feature branch & pinned ref MUST NOT leak into `Default branch (...)`.
+    const scopeLabelBeforeCache = defaultScopeChipLabel();
+    assert.equal(scopeLabelBeforeCache, "Default branch");
+
+    // A6: Mounted fallback release row exposes `href="/view/#pulse-releases"` on `<a class="mb-object-row">`.
+    const mountedReleaseAnchorHref =
+      raceContainer.querySelector(".mb-object-row")?.getAttribute("href") ?? null;
+    assert.equal(mountedReleaseAnchorHref, "/view/#pulse-releases");
+
+    // A2: Passive update once `repo-metadata` seeds `repository:root` standing.default_branch.
+    raceStore.put(
+      {
+        type: "repository",
+        id: "root",
+        href: "/view/",
+        title: "demo",
+        updated_at: "2026-12-20T16:00:00Z",
+      },
+      {
+        feed: "repo-metadata",
+        generation: "meta-rev-1",
+        facets: { standing: { default_branch: "trunk" } },
+        facetRevisions: { standing: "meta-rev-1" },
+      },
+    );
+    await turn();
+    const scopeLabelAfterRepoMetadata = defaultScopeChipLabel();
+    assert.equal(scopeLabelAfterRepoMetadata, "Default branch (trunk)");
+
+    // A5: Start Load more on Handle A, swap to Handle B, start Load more on Handle B,
+    // settle stale Handle A -> Handle B's Load more stays disabled with zero duplicate fetches!
+    const loadMoreBtn = raceContainer.querySelector(".folder-activity-load-more");
+    assert.ok(loadMoreBtn, "expected Load more button on Handle A");
+    loadMoreBtn.click();
+    await turn();
+    assert.equal(resolveDefaultPage2.length, 1, "Handle A page 2 should be in flight");
+    assert.equal(loadMoreBtn.disabled, true);
+
+    const allScopeChip = findScopeChip(raceContainer, "all");
+    assert.ok(allScopeChip, "expected All branches scope chip");
+    allScopeChip.click();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    assert.equal(loadMoreBtn.disabled, false, "switching handle must re-enable Load more");
+
+    loadMoreBtn.click();
+    await turn();
+    assert.equal(resolveAllPage2.length, 1, "Handle B page 2 should be in flight");
+    assert.equal(loadMoreBtn.disabled, true);
+
+    // Resolve stale Handle A promise while Handle B is still in flight.
+    resolveDefaultPage2[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const disabledAfterStaleResolve = loadMoreBtn.disabled;
+    assert.equal(
+      disabledAfterStaleResolve,
+      true,
+      "stale Handle A completion must not re-enable Load more for in-flight Handle B",
+    );
+    // Clicking again while Handle B is still in flight must NOT issue a duplicate page-2 fetch.
+    loadMoreBtn.click();
+    await turn();
+    const allPage2FetchesBeforeResolveB = allPage2Fetches;
+    assert.equal(allPage2FetchesBeforeResolveB, 1);
+
+    // Now finish Handle B's page-2 fetch cleanly.
+    resolveAllPage2[0]();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const disabledAfterActiveResolve = loadMoreBtn.disabled;
+    const rowsAfterActiveResolve = raceContainer.querySelectorAll(".mb-object-item").length;
+    assert.equal(disabledAfterActiveResolve, false);
+    assert.equal(rowsAfterActiveResolve, 2);
+    raceHandle.dispose();
+
+    // A2 (local-only cached `git-pulse` fallback): reads `default_branch` with 0 extra pulse fetches.
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+      provider: null,
+      owner: null,
+      name: null,
+      host: null,
+      served_prefix: "",
+      branch: "feature/local-dev",
+    };
+    sandbox.METABROWSER_SOURCE_PIN = null;
+    let pulseFetchCount = 0;
+    const pulseCachedFetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse")) {
+        pulseFetchCount += 1;
+        return makeResponse(200, { is_repo: true, default_branch: "main", generation: "p-1" });
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      throw new Error(`Unexpected cached-pulse fetch ${u}`);
+    };
+    const pulseCachedStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-pulse-cached-1", repository: "" }),
+      }),
+    );
+    storeApi.registerPulseProjections(pulseCachedStore, { fetch: pulseCachedFetch });
+    const prewarmPulse = pulseCachedStore.projection({
+      name: "git-pulse",
+      params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    prewarmPulse.release();
+    const pulseFetchesBeforeActivity = pulseFetchCount;
+
+    const pulseCachedDoc = createMiniDocument();
+    const pulseCachedContainer = pulseCachedDoc.createElement("div");
+    const pulseCachedHandle = await activityView.renderActivityView(
+      pulseCachedContainer,
+      { path: "" },
+      { ...mb, objects: pulseCachedStore, filterControls: fc },
+      { fetch: pulseCachedFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await pulseCachedHandle.ready;
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const scopeLabelFromCachedPulse =
+      findScopeChip(pulseCachedContainer, "default")?.textContent.trim() ?? null;
+    const extraPulseFetchesByActivity = pulseFetchCount - pulseFetchesBeforeActivity;
+    pulseCachedHandle.dispose();
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = prevCtx;
+    sandbox.METABROWSER_SOURCE_PIN = prevPin;
+
+    assert.equal(scopeLabelFromCachedPulse, "Default branch (main)");
+    assert.equal(extraPulseFetchesByActivity, 0);
+
+    steps.push({
+      step: "activity review regressions: default branch hint, stale load-more guard, and fallback release href",
+      defaultBranchScope: {
+        beforeCache: scopeLabelBeforeCache,
+        afterRepoMetadata: scopeLabelAfterRepoMetadata,
+        fromCachedPulse: scopeLabelFromCachedPulse,
+        extraPulseFetchesByActivity,
+      },
+      staleLoadMoreGuard: {
+        disabledAfterStaleResolve,
+        allPage2FetchesBeforeResolveB,
+        disabledAfterActiveResolve,
+        rowsAfterActiveResolve,
+      },
+      fallbackReleaseHref: {
+        describedHref: fallbackReleaseDesc.href,
+        mountedAnchorHref: mountedReleaseAnchorHref,
       },
     });
   }

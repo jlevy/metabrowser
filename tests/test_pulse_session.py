@@ -177,6 +177,7 @@ def test_mounted_pulse_view_lifecycle_releases_refs_refresh_and_local_only(
     step = steps[
         "mounted pulse view: 3 bands, paginated releases, two-column refs with inline menus, inert release notes, refresh, fragment handoff, local-only"
     ]
+    assert step["sheetInjected"] is True
     assert step["updatesRequestsMade"] == 0
     assert step["toolbarHasRefreshBtn"] is False
     assert step["releasesScrolled"] is True
