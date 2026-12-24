@@ -101,6 +101,14 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Badge, chip, and icon system rigor](specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
+  four-phase approved plan (`mb-sxf3`; D1–D4 settled) stabilizing optical alignment of
+  badge text and icons (lowercase `e`-crossbar target, removing double offsets),
+  establishing compact (`16px`) and standard (`18px` branch/tag, `20px` status/PR badge
+  and stack trigger, `24px` filter pill) tiers, enforcing square-static vs
+  rounded-clickable corner semantics (with `.git-ref` branch chips as an explicit
+  exception), and generating `design-system-icons.md` tables from a SoftSchema icon
+  catalog with visual-weight normalization
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
