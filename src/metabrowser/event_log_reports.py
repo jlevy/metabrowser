@@ -117,7 +117,7 @@ _BODY_KEYS: Final = frozenset({"page", "path", "reports", "dropped"})
 # (``cli/event_log_cli.py``). A page's Details says it, since a page cannot open a window
 # on a directory of the server's machine. A person in the macOS app has a menu item instead
 # (``OPEN_MENU``), which Details names for a server the app started.
-OPEN_COMMAND: Final = "metab --event-log"
+OPEN_COMMAND: Final = "metab logs serve"
 OPEN_MENU: Final = "Help > Open Event Log"
 
 

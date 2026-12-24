@@ -26,6 +26,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -111,20 +112,18 @@ def test_live_anonymous_open_of_a_public_repository(tmp_path: Path) -> None:
     home = tmp_path / "home"
     anonymous = _no_credentials_path(tmp_path)
 
-    first = _ok(home, HELLO, "--no-serve", path=anonymous)
+    first = _ok(home, "fetch", HELLO, path=anonymous)
     assert "acquired: https://github.com/octocat/hello-world\n" in first.stdout
     revision = first.stdout.split("revision: ", 1)[1].split()[0]
 
     # A cache hit: the same identity, no clone.
-    again = _ok(
-        home, "https://www.github.com/OctoCat/Hello-World.git", "--no-serve", path=anonymous
-    )
+    again = _ok(home, "fetch", "https://www.github.com/OctoCat/Hello-World.git", path=anonymous)
     assert again.stdout == first.stdout
 
-    repo = _ok(home, HELLO, "--api", "/api/git/repo", path=anonymous)
+    repo = _ok(home, "api", "/api/git/repo", "-C", HELLO, path=anonymous)
     assert f'"revision": "{revision}"' in repo.stdout
 
-    shown = _ok(home, f"{HELLO}/blob/master/README#L1", "--show", "README", path=anonymous)
+    shown = _ok(home, "show", "README", "-C", f"{HELLO}/blob/master/README#L1", path=anonymous)
     assert "kind: text" in shown.stdout
     assert "lines: L1" in shown.stderr and "(branch master)" in shown.stderr
 
@@ -154,14 +153,14 @@ def test_live_tree_url_with_a_slash_containing_ref(tmp_path: Path) -> None:
     home = tmp_path / "home"
     anonymous = _no_credentials_path(tmp_path)
     url = f"{SLASHED}/tree/{branch}"
-    opened = _ok(home, url, "--no-serve", path=anonymous)
+    opened = _ok(home, "fetch", url, path=anonymous)
     assert f"pin: {oid} (branch {branch})" in opened.stdout
-    source = _ok(home, url, "--api", "/api/source/status", path=anonymous)
+    source = _ok(home, "api", "/api/source/status", "-C", url, path=anonymous)
     status = json.loads(source.stdout.split("status: 200\n", 1)[1])
     assert (status["pin"], status["ref_name"]) == (oid, branch)
 
     # The repository status drives Commits, which uses the mirror's default branch.
-    repo = _ok(home, url, "--api", "/api/git/repo", path=anonymous)
+    repo = _ok(home, "api", "/api/git/repo", "-C", url, path=anonymous)
     assert json.loads(repo.stdout.split("status: 200\n", 1)[1])["head"]["revision"] == default_oid
 
 
@@ -169,8 +168,8 @@ def test_live_missing_repository_is_a_typed_state(tmp_path: Path) -> None:
     require_admitted_git()
     result = _run(
         tmp_path / "home",
+        "fetch",
         "https://github.com/octocat/definitely-not-a-repository-9431",
-        "--no-serve",
         path=_no_credentials_path(tmp_path),
     )
     assert result.exit_code == 1
@@ -221,11 +220,11 @@ def test_live_serve_refresh_and_status(tmp_path: Path, monkeypatch: pytest.Monke
     """
 
     require_admitted_git()
+    from click.testing import CliRunner
     from starlette.testclient import TestClient
-    from typer.testing import CliRunner
 
     from metabrowser import server
-    from metabrowser.cli.main import _app
+    from metabrowser.cli.app import create_cli
 
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "home"))
     monkeypatch.setenv("PATH", _no_credentials_path(tmp_path))
@@ -236,7 +235,9 @@ def test_live_serve_refresh_and_status(tmp_path: Path, monkeypatch: pytest.Monke
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = CliRunner().invoke(_app, [f"{HELLO}/blob/master/README#L1", "--no-open"])
+        result = CliRunner().invoke(
+            cast(Any, create_cli()), ["serve", f"{HELLO}/blob/master/README#L1", "--no-open"]
+        )
     assert result.exit_code == 0, result.output
     assert "Revision: " in result.stdout and "(master)" in result.stdout
     with TestClient(server.app) as client:

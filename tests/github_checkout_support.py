@@ -145,9 +145,9 @@ def read_only_checkout(
 
 def _api(root: Path, route: str, body: dict[str, Any] | None, request: Path) -> Invocation:
     if body is None:
-        return run_metab([str(root), "--api", route])
+        return run_metab(["api", route, "-C", str(root)])
     request.write_text(json.dumps(body) + "\n", encoding="utf-8")
-    return run_metab([str(root), "--api", route, "--data", str(request)])
+    return run_metab(["api", route, "-C", str(root), "--data", str(request)])
 
 
 def _hostile_scenario(origin: Origin) -> dict[str, Any]:

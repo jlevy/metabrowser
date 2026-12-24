@@ -81,14 +81,14 @@ def test_golden_images_open_only_from_an_admitted_pair(
 ) -> None:
     session = _Session(tmp_path, monkeypatch, pull_origin)
     selected = f"{PULL}/7"
-    acquired = session.run(selected, "--no-serve")
+    acquired = session.run("fetch", selected)
     assert acquired.exit_code == 0, acquired.stderr
-    envelope = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()
+    envelope = run_metab(("api", f"{ROUTE}?number=7", "-C", selected)).payload()
     first = envelope["image_route"]
     assert first.startswith("/api/plugin/github/pull-image?number=7&")
 
     def image(route: str, query: str, side: str = "new") -> str:
-        result = session.run(selected, "--api", f"{route}&side={side}&{query}")
+        result = session.run("api", f"{route}&side={side}&{query}", "-C", selected)
         assert result.exit_code != 0, (query, result.stdout)
         return result.stdout
 
@@ -100,7 +100,7 @@ def test_golden_images_open_only_from_an_admitted_pair(
     assert '"code": "snapshot_expired"' in image(other, app)
     assert '"code": "invalid_image"' in image(first, "path=")
     assert '"code": "invalid_image"' in image(first, app, "head")
-    missing_side = session.run(selected, "--api", f"{first}&{app}")
+    missing_side = session.run("api", f"{first}&{app}", "-C", selected)
     assert '"code": "invalid_image"' in missing_side.stdout
     assert '"code": "file_not_found"' in image(first, f"path={_wire('src/absent.png')}")
     assert '"code": "not_a_file"' in image(first, f"path={_wire('src')}")
@@ -125,15 +125,20 @@ def test_golden_images_open_only_from_an_admitted_pair(
     head = _commit_with_logo(pull_origin, tmp_path)
     session.answer(_answering_head(SimpleNamespace(origin=pull_origin), head))  # pyright: ignore[reportArgumentType]
     refreshed = session.run(
-        selected, "--api", f"{ROUTE}-refresh", "--data", _body(tmp_path, number=7, retry=True)
+        "api",
+        f"{ROUTE}-refresh",
+        "-C",
+        selected,
+        "--data",
+        _body(tmp_path, number=7, retry=True),
     )
     assert refreshed.exit_code == 0, refreshed.stderr
-    later = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()["image_route"]
+    later = run_metab(("api", f"{ROUTE}?number=7", "-C", selected)).payload()["image_route"]
     assert later != first and f"right={head}" in later
     session.blocks.append(
         f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
     )
-    served = session.run(selected, "--api", f"{later}&side=new&path={_wire('logo.png')}")
+    served = session.run("api", f"{later}&side=new&path={_wire('logo.png')}", "-C", selected)
     assert served.exit_code == 0, served.stdout
     assert served.stdout.endswith(f"status: 200\n{_LOGO.decode()}\n"), served.stdout
     assert '"code": "file_not_found"' in image(later, f"path={_wire('logo.png')}", "old")

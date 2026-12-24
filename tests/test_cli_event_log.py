@@ -12,13 +12,14 @@ from typing import Any
 
 import pytest
 from click import unstyle
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.event_log_cli import event_log_directory, newest_segment
-from metabrowser.cli.main import _app
 from metabrowser.errors import CLIError
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 
 def _plain(output: str) -> str:
@@ -67,10 +68,10 @@ def test_serving_is_handed_the_directory_at_its_newest_segment(
 ) -> None:
     served: dict[str, Any] = {}
     monkeypatch.setattr(
-        "metabrowser.cli.main.run_serve",
+        "metabrowser.cli.serve.run_serve",
         lambda root, **options: served.update(root=root, **options),
     )
-    result = runner.invoke(_app, ["--event-log", "--no-open"])
+    result = runner.invoke(_cli, ["serve", "--event-log", "--no-open"])
     assert result.exit_code == 0, result.output
     assert (served["root"], served["path"]) == (state, NEW)
 
@@ -78,28 +79,35 @@ def test_serving_is_handed_the_directory_at_its_newest_segment(
 def test_a_path_the_command_names_is_kept(state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     served: dict[str, Any] = {}
     monkeypatch.setattr(
-        "metabrowser.cli.main.run_serve",
+        "metabrowser.cli.serve.run_serve",
         lambda root, **options: served.update(root=root, **options),
     )
-    result = runner.invoke(_app, ["--event-log", "--no-open", "--path", OLD])
+    result = runner.invoke(_cli, ["serve", "--event-log", "--no-open", "--path", OLD])
     assert result.exit_code == 0, result.output
     assert served["path"] == OLD
 
 
 def test_a_root_beside_the_flag_is_refused(state: Path) -> None:
-    result = runner.invoke(_app, ["--event-log", str(state)])
+    result = runner.invoke(_cli, ["serve", "--event-log", str(state)])
     assert result.exit_code == 2
-    assert "ROOT is not used with it" in _plain(result.output)
+    assert "do not pass a target beside it" in _plain(result.output)
 
 
-@pytest.mark.parametrize("flag", ["--diff", "--no-serve", "--doctor", "--present", "--recent"])
-def test_a_mode_with_no_folder_refuses_the_flag(state: Path, flag: str) -> None:
-    arguments = ["--event-log", flag] + (["HEAD"] if flag == "--diff" else [])
-    result = runner.invoke(_app, arguments)
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["diff", "HEAD", "--event-log"],
+        ["fetch", "file:///repo.git", "--event-log"],
+        ["doctor", "--event-log"],
+        ["recent", "list", "--event-log"],
+    ],
+)
+def test_a_mode_with_no_folder_refuses_the_flag(state: Path, arguments: list[str]) -> None:
+    result = runner.invoke(_cli, arguments)
     assert result.exit_code == 2, result.output
     assert "--event-log" in _plain(result.output)
 
 
 def test_the_flag_is_in_the_helps_shared_options() -> None:
-    result = runner.invoke(_app, ["--help"], env={"COLUMNS": "200"})
+    result = runner.invoke(_cli, ["serve", "--help"], env={"COLUMNS": "200"})
     assert "--event-log" in _plain(result.output)

@@ -239,7 +239,7 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
         return result
 
     def api(route: str) -> Any:
-        return run(CANONICAL, "--api", route)
+        return run("api", route, "-C", CANONICAL)
 
     def in_guide(heading: str, *args: str, gh_free: bool = True) -> Any:
         """Run `metab` on *args* into the guide's transcript under *heading*."""
@@ -247,28 +247,29 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
         main = into[0]
         into[0] = guide_blocks
         try:
-            return run(CANONICAL, *args, gh_free=gh_free)
+            return run(*args, gh_free=gh_free)
         finally:
             into[0] = main
 
     def read_guide(heading: str, route: str) -> Any:
         """Read *route*, a guide's, into the guide's transcript under *heading*."""
-        return in_guide(heading, "--api", route)
+        return in_guide(heading, "api", route, "-C", CANONICAL)
 
     def stack(number: int) -> dict[str, Any]:
         return api(f"{ROUTE}?number={number}").payload()
 
     def fetch(number: int) -> None:
-        assert run(f"{CANONICAL}/pull/{number}", "--no-serve", gh_free=False).exit_code == 0
+        assert run("fetch", f"{CANONICAL}/pull/{number}", gh_free=False).exit_code == 0
 
     blocks.append("## No snapshot yet: no stack is known, and nothing asks GitHub.\n")
     assert stack(70)["reason"] == "not_stacked"
     request = tmp_path / "request.json"
     request.write_text("{}\n")
     run(
-        CANONICAL,
-        "--api",
+        "api",
         "/api/plugin/github/stacks-refresh",
+        "-C",
+        CANONICAL,
         "--data",
         str(request),
         gh_free=False,
@@ -330,7 +331,7 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
     assert draft["comparison"] == {"merge_base": comparison["left"], "head": comparison["right"]}
     # The page asks at the comparison it draws, here the current one, which reads the same.
     drawn = f"&left={comparison['left']}&right={comparison['right']}&key={comparison['key']}"
-    at_drawn = run_metab((CANONICAL, "--api", f"{GUIDE}?stack=70&step=2{drawn}")).payload()
+    at_drawn = run_metab(("api", f"{GUIDE}?stack=70&step=2{drawn}", "-C", CANONICAL)).payload()
     assert at_drawn == draft
     half = read_guide(
         "## A comparison named by less than its two commits and its key is refused.\n",
@@ -442,10 +443,10 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
     )
     ask = tmp_path / "ask.json"
     ask.write_text('{"number": 9}\n')
-    automatic = run(CANONICAL, "--api", REFRESH, "--data", str(ask))
+    automatic = run("api", REFRESH, "-C", CANONICAL, "--data", str(ask))
     assert automatic.payload()["refresh"] == "not_cached"
     ask.write_text('{"number": 9, "retry": true}\n')
-    opened = run(CANONICAL, "--api", REFRESH, "--data", str(ask), gh_free=False)
+    opened = run("api", REFRESH, "-C", CANONICAL, "--data", str(ask), gh_free=False)
     assert opened.exit_code == 0, opened.stderr
     assert '"refresh": "started"' in opened.stdout
     fetched = stack(73)
@@ -475,22 +476,26 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
         "## The stack's page, as `--show` reports it: the merge its header shows, its guide,"
         " Guided Review as its front page's tab, and Changes at Changes' own address. Its files"
         " are its header's Diff summary, so there is no Files tab to show.\n",
-        "--show",
+        "show",
         "/stack/70",
+        "-C",
+        CANONICAL,
     )
     assert "kind: pull-stack" in shown.stdout
     assert "guide=#10 tab=guided" in shown.stdout
-    changes_shown = in_guide("", "--show", "/stack/70/changes")
+    changes_shown = in_guide("", "show", "/stack/70/changes", "-C", CANONICAL)
     assert "tab=changes" in changes_shown.stdout
-    files_shown = in_guide("", "--show", "/stack/70/files")
+    files_shown = in_guide("", "show", "/stack/70/files", "-C", CANONICAL)
     assert files_shown.exit_code != 0
-    guided_shown = in_guide("", "--show", "/stack/70/guided")
+    guided_shown = in_guide("", "show", "/stack/70/guided", "-C", CANONICAL)
     assert "guide=#10 tab=guided" in guided_shown.stdout
 
     file_shown = in_guide(
         "## The stack's page at a file, as `--show` reports it: its kind and layers.\n",
-        "--show",
+        "show",
         "/stack/70/changes/docs/draft.md",
+        "-C",
+        CANONICAL,
     )
     assert "kind: pull-stack" in file_shown.stdout
     assert "layers=2/2:#10" in file_shown.stdout
@@ -509,9 +514,10 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
     install_fake_gh(tmp_path, answers)
     request.write_text('{"retry": true}\n')
     run(
-        CANONICAL,
-        "--api",
+        "api",
         "/api/plugin/github/stacks-refresh",
+        "-C",
+        CANONICAL,
         "--data",
         str(request),
         gh_free=False,
@@ -532,7 +538,7 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
     # The guide follows the comparison the page draws, as the Diff summary, Docs, and Changes
     # do: at the current pair, 10 alone, its pins are behind; at the pair the page still
     # draws, it reads as it did, until the reader takes the new comparison.
-    now = run_metab((CANONICAL, "--api", f"{GUIDE}?stack=70&step=2")).payload()
+    now = run_metab(("api", f"{GUIDE}?stack=70&step=2", "-C", CANONICAL)).payload()
     assert (now["state"], now["comparison"]["merge_base"]) == ("stale", pull_origin["topic"])
     still = read_guide(
         "## Its guide, asked at the comparison a page still draws, reads as it did there.\n",
@@ -563,14 +569,16 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
     ask.write_text('{"number": 10, "retry": true}\n')
     pinned = in_guide(
         "## 10's author pins its guide to the stack's new pair, and 10 is read again.\n",
-        "--api",
+        "api",
         REFRESH,
+        "-C",
+        CANONICAL,
         "--data",
         str(ask),
         gh_free=False,
     )
     assert '"refresh": "started"' in pinned.stdout
-    repinned = run_metab((CANONICAL, "--api", f"{GUIDE}?stack=70&step=2")).payload()
+    repinned = run_metab(("api", f"{GUIDE}?stack=70&step=2", "-C", CANONICAL)).payload()
     assert (repinned["state"], repinned["comparison"]["merge_base"]) == (
         "ready",
         pull_origin["topic"],
@@ -599,8 +607,10 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
     install_fake_gh(tmp_path, answers)
     in_guide(
         "## Last, stack 74 arrives, 7 alone.\n",
-        "--api",
+        "api",
         "/api/plugin/github/stacks-refresh",
+        "-C",
+        CANONICAL,
         "--data",
         str(request),
         gh_free=False,
@@ -634,7 +644,7 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
             pulls[listed] = ok(listed, pulls[held]["body"])
         install_fake_gh(tmp_path, answers)
         ask.write_text('{"number": 7, "retry": true}\n')
-        reread = run_metab((CANONICAL, "--api", REFRESH, "--data", str(ask)))
+        reread = run_metab(("api", REFRESH, "-C", CANONICAL, "--data", str(ask)))
         assert '"refresh": "started"' in reread.stdout, reread.stderr
         # The read asked GitHub, as the transcripts above show a page's own ask does.
         assert logged_gh_calls(tmp_path)
@@ -732,13 +742,14 @@ def test_golden_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_orig
             continue
         run_metab(
             (
-                CANONICAL,
-                "--api",
+                "api",
                 f"/api/plugin/github/pull-size?number={member['number']}"
                 f"&left={member['base']}&right={member['head']}&store={store}",
+                "-C",
+                CANONICAL,
             )
         )
-    assert run_metab((CANONICAL, "--api", f"{ROUTE}?number=71")).payload()["size"] is None
+    assert run_metab(("api", f"{ROUTE}?number=71", "-C", CANONICAL)).payload()["size"] is None
     pair = grown["comparison"]
     patch = subprocess.run(
         ["git", "--git-dir", str(pull_origin.path), *DIFF_ARGS, pair["left"], pair["right"], "--"],

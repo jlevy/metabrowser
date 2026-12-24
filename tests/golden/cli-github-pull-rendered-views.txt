@@ -1,4 +1,4 @@
-# metab <PATH>/pull/7 --no-serve
+# metab fetch <PATH>/pull/7
 exit: 0
 --- stdout ---
 acquired: <PATH>
@@ -21,7 +21,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab <PATH>/pull/7 --api /api/plugin/github/pull-refresh --data reader.json
+# metab api /api/plugin/github/pull-refresh -C <PATH>/pull/7 --data reader.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -524,7 +524,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise
@@ -786,7 +786,7 @@ selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=13-16'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=13-16' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=13-16
@@ -821,7 +821,7 @@ selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=prefer-full'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=prefer-full' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=prefer-full
@@ -973,7 +973,7 @@ selection: pull-request
 pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=whole'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=whole' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=whole
@@ -987,7 +987,7 @@ pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=whole returned HTTP 400
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=5-2'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=5-2' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=5-2
@@ -1001,7 +1001,7 @@ pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=5-2 returned HTTP 400
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=0-99'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=0-99' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=0-99
@@ -1015,7 +1015,7 @@ pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=0-99 returned HTTP 400
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise&blocks=0-1'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise&blocks=0-1' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise&blocks=0-1
@@ -1029,7 +1029,7 @@ pin: 249c5603e265dc1ac864de29b401e0bc9da77af5 (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&view=concise&blocks=0-1 returned HTTP 400
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=a-b'
+# metab api '/api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=a-b' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-rendered-diff?number=7&left=7d4089c8f0a60b3011ae78c59c301ae020798fc4&right=249c5603e265dc1ac864de29b401e0bc9da77af5&store=<STORE>&file=f1&blocks=a-b

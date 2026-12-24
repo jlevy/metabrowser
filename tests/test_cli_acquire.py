@@ -7,13 +7,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser.cache import acquire as acquire_module
 from metabrowser.cache.paths import SOURCES, STAGING, source_record
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.errors import CLIError
 from metabrowser.git.process import (
     GitCommandError,
@@ -42,6 +43,7 @@ skip_as_root = pytest.mark.skipif(
 pytestmark = needs_git
 
 runner = CliRunner()
+_cli: Any = create_cli()
 
 
 def _isolate_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -61,7 +63,7 @@ def test_no_serve_acquires_a_file_source_and_prints_logical_identity(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--no-serve"])
+    result = runner.invoke(_cli, ["fetch", url])
     assert result.exit_code == 0, result.output
     assert "Serving" not in result.output
     assert "acquired: " in result.output
@@ -84,8 +86,8 @@ def test_a_second_no_serve_reuses_the_published_store(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    first = runner.invoke(_app, [url, "--no-serve"])
-    second = runner.invoke(_app, [url, "--no-serve"])
+    first = runner.invoke(_cli, ["fetch", url])
+    second = runner.invoke(_cli, ["fetch", url])
     assert first.exit_code == 0, first.output
     assert second.exit_code == 0, second.output
     assert first.stdout == second.stdout
@@ -100,14 +102,14 @@ def test_file_url_api_cache_layout_acquires_then_inspects(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--api", "/api/cache/layout"])
+    result = runner.invoke(_cli, ["api", "/api/cache/layout", "-C", url])
     assert result.exit_code == 0, result.output
     assert "api: /api/cache/layout" in result.output
     assert '"home": "present"' in result.output
     assert '"state": "current"' in result.output
     assert re.fullmatch(first_clone_stderr(url, home), result.stderr), result.stderr
     slug = next(path.name for path in (home / SOURCES).iterdir() if path.is_dir())
-    listed = runner.invoke(_app, [url, "--api", "/api/cache/sources"])
+    listed = runner.invoke(_cli, ["api", "/api/cache/sources", "-C", url])
     assert listed.exit_code == 0, listed.output
     assert slug in listed.output
     assert '"publication": "published"' in listed.output
@@ -129,7 +131,7 @@ def test_file_url_api_applies_the_content_trust_flags(
 
     _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--api", "/api/cache/layout", "--untrusted"])
+    result = runner.invoke(_cli, ["api", "/api/cache/layout", "-C", url, "--untrusted"])
     assert result.exit_code == 0, result.output
     assert get_capabilities().active_content is False
     assert get_capabilities().mutations is False
@@ -161,20 +163,20 @@ def test_pin_api_always_runs_under_the_untrusted_profile(
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--api", "/api/capabilities", *flags])
+    result = runner.invoke(_cli, ["api", "/api/capabilities", "-C", url, *flags])
     assert result.exit_code == 0, result.output
     assert '"active_content": false' in result.output
     assert '"mutations": false' in result.output
 
 
 @posix_only
-@pytest.mark.parametrize("mode", [["--api", "/api/capabilities"], ["--show", "README"]])
+@pytest.mark.parametrize("mode", [["api", "/api/capabilities", "-C"], ["show", "README", "-C"]])
 def test_pin_refuses_allow_edits_instead_of_dropping_it(
     mode: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, *mode, "--allow-edits"])
+    result = runner.invoke(_cli, [*mode, url, "--allow-edits"])
     assert isinstance(result.exception, CLIError)
     assert "--allow-edits is not available on an acquired Git source" in str(result.exception)
     assert not home.exists()
@@ -189,7 +191,7 @@ def test_pin_show_runs_under_the_untrusted_profile(
     _isolate_home(tmp_path, monkeypatch)
     monkeypatch.setenv("METAB_ACTIVE_CONTENT", "1")
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--show", "README"])
+    result = runner.invoke(_cli, ["show", "README", "-C", url])
     assert result.exit_code == 0, result.output
     assert get_capabilities().active_content is False
     assert get_capabilities().mutations is False
@@ -212,15 +214,15 @@ def test_a_pin_in_a_populated_cache_sees_only_its_own_tree(
     _git(work, "add", "OTHER")
     _git(work, "commit", "-qm", "second")
     _git(work, "push", "-q", str(second_origin), "HEAD:topic")
-    assert runner.invoke(_app, [_file_url(second_origin), "--no-serve"]).exit_code == 0
+    assert runner.invoke(_cli, ["fetch", _file_url(second_origin)]).exit_code == 0
     assert len([p for p in (home / SOURCES).iterdir() if p.is_dir()]) == 1
 
-    tree = runner.invoke(_app, [first_url, "--api", "/api/tree?depth=1"])
+    tree = runner.invoke(_cli, ["api", "/api/tree?depth=1", "-C", first_url])
     assert tree.exit_code == 0, tree.output
     assert "README" in tree.output
     assert "OTHER" not in tree.output
     other_wire = GitPath.from_segments(b"OTHER").to_wire()
-    missing = runner.invoke(_app, [first_url, "--api", f"/api/file?path={other_wire}"])
+    missing = runner.invoke(_cli, ["api", f"/api/file?path={other_wire}", "-C", first_url])
     assert "other source" not in missing.output
     assert len([p for p in (home / SOURCES).iterdir() if p.is_dir()]) == 2
 
@@ -231,7 +233,7 @@ def test_file_url_api_tree_attaches_the_default_pin(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--api", "/api/tree"])
+    result = runner.invoke(_cli, ["api", "/api/tree", "-C", url])
     assert result.exit_code == 0, result.output
     assert "Serving" not in result.output
     assert '"subject": "git_revision"' in result.output
@@ -248,7 +250,7 @@ def test_file_url_show_reports_the_pin_blob(
 ) -> None:
     _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--show", "README"])
+    result = runner.invoke(_cli, ["show", "README", "-C", url])
     assert result.exit_code == 0, result.output
     assert "Serving" not in result.output
     assert "show: README" in result.output
@@ -260,7 +262,7 @@ def test_file_url_show_reports_the_pin_blob(
 @posix_only
 def test_ssh_show_stays_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
-    result = runner.invoke(_app, ["ssh://git@example.com/owner/repo.git", "--show", "README"])
+    result = runner.invoke(_cli, ["show", "README", "-C", "ssh://git@example.com/owner/repo.git"])
     assert isinstance(result.exception, CLIError)
     assert "ssh Git sources are not opened yet" in str(result.exception)
     assert not home.exists()
@@ -269,7 +271,7 @@ def test_ssh_show_stays_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 @posix_only
 def test_ssh_api_tree_stays_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
-    result = runner.invoke(_app, ["ssh://git@example.com/owner/repo.git", "--api", "/api/tree"])
+    result = runner.invoke(_cli, ["api", "/api/tree", "-C", "ssh://git@example.com/owner/repo.git"])
     assert isinstance(result.exception, CLIError)
     assert "ssh Git sources are not served yet" in str(result.exception)
     assert not home.exists()
@@ -281,7 +283,7 @@ def test_serve_stays_closed_to_ssh_without_creating_the_home(
 ) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
-    result = runner.invoke(_app, ["ssh://git@example.com/o/r.git", "--no-open"])
+    result = runner.invoke(_cli, ["serve", "ssh://git@example.com/o/r.git", "--no-open"])
     assert isinstance(result.exception, CLIError)
     assert "ssh Git sources are not served yet" in str(result.exception)
     assert "ssh stays closed" in str(result.exception)
@@ -289,13 +291,16 @@ def test_serve_stays_closed_to_ssh_without_creating_the_home(
 
 
 @posix_only
-@pytest.mark.parametrize("mode", [["--no-open"], ["--check-api"]])
+@pytest.mark.parametrize(
+    "mode",
+    [["serve", "--no-open"], ["check"]],
+)
 def test_serve_and_check_api_refuse_allow_edits_before_acquiring(
     mode: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, *mode, "--allow-edits"])
+    result = runner.invoke(_cli, [*mode, url, "--allow-edits"])
     assert isinstance(result.exception, CLIError)
     assert "--allow-edits is not available on an acquired Git source" in str(result.exception)
     assert not home.exists()
@@ -309,10 +314,10 @@ def test_walk_refuses_a_git_source_and_names_the_tree_route(
 
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--walk"])
+    result = runner.invoke(_cli, ["walk", url])
     assert isinstance(result.exception, CLIError)
-    assert "--walk runs the filesystem inventory walker" in str(result.exception)
-    assert "--api '/api/tree?depth=N'" in str(result.exception)
+    assert "`metab walk` runs the filesystem inventory walker" in str(result.exception)
+    assert "metab api '/api/tree?depth=N' -C <url>" in str(result.exception)
     assert not home.exists()
 
 
@@ -327,7 +332,7 @@ def test_check_api_runs_the_navigation_scenario_on_the_pin(
     _isolate_home(tmp_path, monkeypatch)
     monkeypatch.setenv("METAB_ACTIVE_CONTENT", "1")
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--check-api"])
+    result = runner.invoke(_cli, ["check", url])
     assert result.exit_code == 0, result.output
     assert f"api check: {url}" in result.output
     assert "live filter: 409; unsupported_for_subject" in result.output
@@ -342,7 +347,7 @@ def test_api_on_a_local_root_sees_a_prior_no_serve_acquire(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    acquired = runner.invoke(_app, [url, "--no-serve"])
+    acquired = runner.invoke(_cli, ["fetch", url])
     assert acquired.exit_code == 0, acquired.output
     slug = next(
         line.split(": ", 1)[1] for line in acquired.output.splitlines() if line.startswith("slug: ")
@@ -350,7 +355,7 @@ def test_api_on_a_local_root_sees_a_prior_no_serve_acquire(
     assert (home / source_record(slug, "source.yml")).is_file()
     empty = tmp_path / "empty"
     empty.mkdir()
-    listed = runner.invoke(_app, [str(empty), "--api", "/api/cache/source/" + slug])
+    listed = runner.invoke(_cli, ["api", "/api/cache/source/" + slug, "-C", str(empty)])
     assert listed.exit_code == 0, listed.output
     assert slug in listed.output
     assert '"publication": "published"' in listed.output
@@ -368,7 +373,7 @@ def test_no_serve_refuses_below_floor_git_without_creating_the_home(
 
     monkeypatch.setattr("metabrowser.cache.acquire.require_acquisition_git", refuse)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--no-serve"])
+    result = runner.invoke(_cli, ["fetch", url])
     assert isinstance(result.exception, CLIError)
     assert "unsupported Git version" in str(result.exception)
     assert not home.exists()
@@ -387,7 +392,7 @@ def test_no_serve_refuses_below_floor_git_without_writing_an_empty_home(
 
     monkeypatch.setattr("metabrowser.cache.acquire.require_acquisition_git", refuse)
     url = _file_url(_origin(tmp_path))
-    result = runner.invoke(_app, [url, "--no-serve"])
+    result = runner.invoke(_cli, ["fetch", url])
     assert isinstance(result.exception, CLIError)
     assert "unsupported Git version" in str(result.exception)
     assert list(home.iterdir()) == []
@@ -414,7 +419,7 @@ def test_a_git_that_reports_a_below_floor_version_is_refused(tmp_path: Path) -> 
     home = tmp_path / "home"
     metab = "from metabrowser.cli.entrypoint import main; main()"
     result = subprocess.run(
-        [sys.executable, "-c", metab, url, "--no-serve"],
+        [sys.executable, "-c", metab, "fetch", url],
         env={
             **os.environ,
             "METABROWSER_CACHE_DIR": str(home),
@@ -432,7 +437,13 @@ def test_a_git_that_reports_a_below_floor_version_is_refused(tmp_path: Path) -> 
 
 
 @posix_only
-@pytest.mark.parametrize("mode", [["--no-serve"], ["--show", "README"]])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        ["fetch", "https://github.com/octo/demo"],
+        ["show", "README", "-C", "https://github.com/octo/demo"],
+    ],
+)
 def test_no_git_on_path_is_reported_as_missing_and_not_as_a_version(
     mode: list[str], tmp_path: Path
 ) -> None:
@@ -447,7 +458,7 @@ def test_no_git_on_path_is_reported_as_missing_and_not_as_a_version(
     home = tmp_path / "home"
     metab = "from metabrowser.cli.entrypoint import main; main()"
     result = subprocess.run(
-        [sys.executable, "-c", metab, "https://github.com/octo/demo", *mode],
+        [sys.executable, "-c", metab, *mode],
         env={**os.environ, "METABROWSER_CACHE_DIR": str(home), "PATH": str(empty)},
         cwd=tmp_path,
         capture_output=True,
@@ -471,11 +482,11 @@ def test_no_serve_reuses_a_cache_hit_when_the_home_has_no_owner_write(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     url = _file_url(_origin(tmp_path))
-    first = runner.invoke(_app, [url, "--no-serve"])
+    first = runner.invoke(_cli, ["fetch", url])
     assert first.exit_code == 0, first.output
     _remove_owner_write(home)
     try:
-        second = runner.invoke(_app, [url, "--no-serve"])
+        second = runner.invoke(_cli, ["fetch", url])
         assert second.exit_code == 0, second.output
         assert second.stdout == first.stdout
         assert re.fullmatch(cache_hit_stderr(url, home), second.stderr), second.stderr
@@ -491,7 +502,7 @@ def test_no_serve_miss_against_a_home_without_owner_write_does_not_fetch(
 ) -> None:
     home = _isolate_home(tmp_path, monkeypatch)
     first_url = _file_url(_origin(tmp_path))
-    first = runner.invoke(_app, [first_url, "--no-serve"])
+    first = runner.invoke(_cli, ["fetch", first_url])
     assert first.exit_code == 0, first.output
     other = tmp_path / "other"
     other.mkdir()
@@ -499,7 +510,7 @@ def test_no_serve_miss_against_a_home_without_owner_write_does_not_fetch(
     sources_before = {path.name for path in (home / SOURCES).iterdir() if path.is_dir()}
     _remove_owner_write(home)
     try:
-        result = runner.invoke(_app, [other_url, "--no-serve"])
+        result = runner.invoke(_cli, ["fetch", other_url])
         assert isinstance(result.exception, CLIError)
         assert list((home / STAGING).iterdir()) == []
         assert {path.name for path in (home / SOURCES).iterdir() if path.is_dir()} == sources_before
@@ -545,7 +556,7 @@ def test_git_failures_during_acquisition_are_distinct_path_free_cli_errors(
             )
 
         monkeypatch.setattr(acquire_module, "_run", fail_init)
-        result = runner.invoke(_app, [url, "--no-serve"])
+        result = runner.invoke(_cli, ["fetch", url])
         assert isinstance(result.exception, CLIError), (kind, result.exception)
         assert isinstance(result.exception.__cause__, GitError)
         message = str(result.exception)
@@ -571,7 +582,7 @@ def test_pin_html_offers_only_source_under_the_forced_profile(
     _git(work, "add", "page.html")
     _git(work, "commit", "-qm", "page")
     _git(work, "push", "-q", str(origin), "HEAD:topic")
-    result = runner.invoke(_app, [_file_url(origin), "--show", "page.html"])
+    result = runner.invoke(_cli, ["show", "page.html", "-C", _file_url(origin)])
     assert result.exit_code == 0, result.output
     assert "kind: html" in result.output
     assert "views: source (default)" in result.output
@@ -592,10 +603,10 @@ def test_cli_storage_overrides_are_exact_and_scoped(
     monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(tmp_path / "environment-config"))
     monkeypatch.setattr("metabrowser.cli.acquire_cli.run_no_serve", inspect)
     result = runner.invoke(
-        _app,
+        _cli,
         [
+            "fetch",
             "file:///unused.git",
-            "--no-serve",
             "--cache-dir",
             str(tmp_path / "flag-cache"),
             "--config-dir",

@@ -65,14 +65,14 @@ ID; a segment rolls at `MAX_FILE_BYTES` and the directory is kept within
 A write that fails pauses the log, which tries a fresh segment after a backoff
 (`RETRY_FIRST_S` doubling to `RETRY_MAX_S`), and logging never fails the work it
 records. `METABROWSER_EVENT_LOG=0` turns it off.
-A one-shot command, such as `--api`, writes none.
+A one-shot command, such as `metab api`, writes none.
 
 Read it with `/api/event-log`, from a running server or from a terminal:
 
 ```shell
-metab . --api '/api/event-log?outcome=timeout,failed'
-metab . --api '/api/event-log?kind=job&sort=duration&limit=10'
-metab . --api '/api/event-log?span=8'
+metab api '/api/event-log?outcome=timeout,failed'
+metab api '/api/event-log?kind=job&sort=duration&limit=10'
+metab api '/api/event-log?span=8'
 ```
 
 The answer names the directory and its segments, and reads the one this server writes,
@@ -137,10 +137,10 @@ Each view is a route that `metab` reads, so what the page shows is what a termin
 shows:
 
 ```shell
-metab DIR --api '/api/plugin/event-log/timeline?path=events-20261119T210201Z-p4242-000.jsonl&kind=job'
-metab DIR --api '/api/plugin/event-log/slowest?path=events-20261119T210201Z-p4242-000.jsonl&limit=10'
-metab DIR --api '/api/plugin/event-log/kinds?path=events-20261119T210201Z-p4242-000.jsonl'
-metab DIR --api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl'
+metab api '/api/plugin/event-log/timeline?path=events-20261119T210201Z-p4242-000.jsonl&kind=job' -C DIR
+metab api '/api/plugin/event-log/slowest?path=events-20261119T210201Z-p4242-000.jsonl&limit=10' -C DIR
+metab api '/api/plugin/event-log/kinds?path=events-20261119T210201Z-p4242-000.jsonl' -C DIR
+metab api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl' -C DIR
 ```
 
 A timeline answers a page of the roots, or the children of `parent=<key>`, with `offset`
@@ -162,19 +162,21 @@ as far as it can be and answers a 422 naming the file where it cannot.
 When a later segment of the same process follows, the Errors view says that work with no
 end here may have ended there (`log.continues`).
 
-To open the log, run `metab --event-log`, which serves the directory it is in at its
-newest segment. The same flag names the directory for `--api`, `--show`, and the other
-modes that take a folder, and the macOS app’s Help menu has Open Event Log, which opens
-the log’s own directory in a window of its own, and not in Open Recent.
+To open the log, run `metab logs serve`, which serves the directory it is in at its
+newest segment, or `metab logs open` to present it in the macOS app or a browser.
+`metab logs list` and `metab logs path` inspect the directory without starting a server;
+passing `--event-log` to `metab api`, `metab show`, `metab walk`, or `metab check`
+inspects the same directory, and the macOS app’s Help menu has Open Event Log, which
+opens the log’s own directory in a window of its own, and not in Open Recent.
 A pull request page’s Details names the menu item for a server the app started, and the
 command for any other.
 
-A server whose folder holds the events directory, such as `metab ~`, writes its log as
-usual, except that a request for something inside the directory is not recorded: each
-would otherwise land in the segment on screen, which changes it, and the page would ask
-again. A server whose folder is the events directory itself, or inside it, such as the
-command above, writes no log at all, for the same reason, and says so: as a warning when
-it starts, in its Details, and in `metab --doctor`. `metab --doctor` also says when
+A server whose folder holds the events directory, such as `metab serve ~`, writes its
+log as usual, except that a request for something inside the directory is not recorded:
+each would otherwise land in the segment on screen, which changes it, and the page would
+ask again. A server whose folder is the events directory itself, or inside it, such as
+the command above, writes no log at all, for the same reason, and says so: as a warning
+when it starts, in its Details, and in `metab doctor`. `metab doctor` also says when
 `METABROWSER_EVENT_LOG` turns the log off.
 
 ### What the Page Reports
@@ -231,8 +233,8 @@ To read what one page saw from a terminal, take its ID from a request’s
 JSON link:
 
 ```shell
-metab . --api '/api/event-log?client=k3v9q2zx'
-metab . --api '/api/event-log?kind=browser&outcome=never_completed'
+metab api '/api/event-log?client=k3v9q2zx'
+metab api '/api/event-log?kind=browser&outcome=never_completed'
 ```
 
 ## GitHub Failures
@@ -278,9 +280,9 @@ off.
 To see what has been failing, and how often:
 
 ```shell
-metab . --api '/api/event-log/failures'
-metab . --api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess'
-metab . --api '/api/event-log?cause=connect_timeout&event=end'
+metab api '/api/event-log/failures'
+metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z&kind=subprocess'
+metab api '/api/event-log?cause=connect_timeout&event=end'
 ```
 
 The summary groups the failures since `since` (an hour ago by default) by cause, with
@@ -297,8 +299,8 @@ the network reaches only some of the time.
 To see what browsing asked of GitHub, and what it cost:
 
 ```shell
-metab . --api '/api/plugin/github/gh-requests'
-metab . --api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:05:00Z&pid=4242'
+metab api '/api/plugin/github/gh-requests'
+metab api '/api/plugin/github/gh-requests?since=2026-11-26T10:00:00Z&until=2026-11-26T10:05:00Z&pid=4242'
 ```
 
 The report adds up the `gh` calls that ended since `since` (an hour ago by default), for
@@ -321,7 +323,7 @@ what each call records.
 ## Debug Endpoints
 
 ```shell
-METABROWSER_DEBUG=1 uv --config-file uv.toml run --frozen metab ./path/to/directory --no-open
+METABROWSER_DEBUG=1 uv --config-file uv.toml run --frozen metab serve ./path/to/directory --no-open
 ```
 
 With `METABROWSER_DEBUG` set, `/_debug/tasks` lists the running asyncio tasks and
@@ -390,9 +392,9 @@ keeping the evidence of how it went stale.
 
 ## Navigation Check
 
-`metab PATH --check-api` runs the navigation scenario in process, with no browser or
-port: it requests the initial tree, applies and clears the Live filter, waits for the
-index, and requests the final tree.
+`metab check PATH` runs the navigation scenario in process, with no browser or port: it
+requests the initial tree, applies and clears the Live filter, waits for the index, and
+requests the final tree.
 Its normalized transcript has the status codes, an explicit index outcome, and the final
 counts, and it exits nonzero when a route or envelope contract fails, so it reproduces
 navigation failures on a large local tree and pins them in a golden on a checked-in
@@ -402,7 +404,7 @@ inventory operation that a filesystem timing test cannot reproduce.
 
 ## Plugin Problems
 
-`metab --plugins --json` and `metab --doctor` show what discovery loaded and whether
+`metab plugins list --json` and `metab doctor` show what discovery loaded and whether
 each manifest, handler, and asset is sound.
 Then check that `/api/file` chose the expected kind, the manifest declares the view,
 `index.js` registered the same `(kind, view)` pair, and data-hook requests use the

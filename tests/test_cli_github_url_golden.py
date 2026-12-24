@@ -115,38 +115,38 @@ def _block(args: list[str], result: Invocation) -> str:
 # U+2764 HEAVY BLACK HEART and U+FE0F VARIATION SELECTOR-16: the emoji ❤️.
 HEART = f"{chr(0x2764)}{chr(0xFE0F)}"
 OPENED: list[list[str]] = [
-    [f"{REPO.replace('octo/demo', 'Octo/Demo')}.git", "--no-serve"],
-    ["https://www.github.com/octo/demo/", "--no-serve"],
-    ["git@github.com:octo/demo.git", "--no-serve"],
+    ["fetch", f"{REPO.replace('octo/demo', 'Octo/Demo')}.git"],
+    ["fetch", "https://www.github.com/octo/demo/"],
+    ["fetch", "git@github.com:octo/demo.git"],
     # The default port, a tab parameter, and a fragment, as copied from a repository page.
-    ["https://github.com:443/octo/demo?tab=readme-ov-file#readme", "--no-serve"],
-    [f"{REPO}/tree/release/v1/docs", "--no-serve"],
-    [f"{REPO}/blob/topic/README.md?plain=1&utm_source=chat#L3-L4", "--no-serve"],
-    [f"{REPO}/blob/v1.0/docs/v1.md#L1C3-L1C9", "--no-serve"],
-    [f"{REPO}/tree/refs/tags/same", "--no-serve"],
-    [f"{REPO}/tree/523f/docs", "--no-serve"],
-    [f"{REPO}/commit/523F476", "--no-serve"],
-    [f"{REPO}/pull/7/files", "--no-serve"],
-    [f"{REPO}/pull/7/commits/89e0fad", "--no-serve"],
-    [f"{RAW}/refs/heads/release/v1/docs/v1.md", "--no-serve"],
-    [f"{RAW}/topic/docs/My%20Notes.md", "--no-serve"],
-    [f"{REPO}/blob/release/v1/docs/v1.md#L1", "--show", "docs/v1.md"],
-    [f"{REPO}/tree/release/v1", "--api", "/api/git/repo"],
-    [f"{REPO}/tree/v1.0", "--api", "/api/tree?depth=1"],
-    [f"{REPO}/pull/7", "--api", "/api/git/repo"],
-    [f"{REPO}/blob/HEAD/docs/guide.md", "--no-serve"],
+    ["fetch", "https://github.com:443/octo/demo?tab=readme-ov-file#readme"],
+    ["fetch", f"{REPO}/tree/release/v1/docs"],
+    ["fetch", f"{REPO}/blob/topic/README.md?plain=1&utm_source=chat#L3-L4"],
+    ["fetch", f"{REPO}/blob/v1.0/docs/v1.md#L1C3-L1C9"],
+    ["fetch", f"{REPO}/tree/refs/tags/same"],
+    ["fetch", f"{REPO}/tree/523f/docs"],
+    ["fetch", f"{REPO}/commit/523F476"],
+    ["fetch", f"{REPO}/pull/7/files"],
+    ["fetch", f"{REPO}/pull/7/commits/89e0fad"],
+    ["fetch", f"{RAW}/refs/heads/release/v1/docs/v1.md"],
+    ["fetch", f"{RAW}/topic/docs/My%20Notes.md"],
+    ["show", "docs/v1.md", "-C", f"{REPO}/blob/release/v1/docs/v1.md#L1"],
+    ["api", "/api/git/repo", "-C", f"{REPO}/tree/release/v1"],
+    ["api", "/api/tree?depth=1", "-C", f"{REPO}/tree/v1.0"],
+    ["api", "/api/git/repo", "-C", f"{REPO}/pull/7"],
+    ["fetch", f"{REPO}/blob/HEAD/docs/guide.md"],
     # Pasted as an address bar shows it, and as a browser sends it: each raw spelling
     # opens what its encoded one opens (RAW_AND_ENCODED).
-    [f"{REPO}/blob/topic/docs/My Notes.md", "--no-serve"],
-    [f"{REPO}/blob/topic/docs/My%20Notes.md", "--no-serve"],
-    [f"{RAW}/topic/docs/My Notes.md", "--no-serve"],
-    [f"{REPO}/blob/unicode/docs/雪.md#L1", "--no-serve"],
-    [f"{REPO}/blob/unicode/docs/%E9%9B%AA.md#L1", "--no-serve"],
+    ["fetch", f"{REPO}/blob/topic/docs/My Notes.md"],
+    ["fetch", f"{REPO}/blob/topic/docs/My%20Notes.md"],
+    ["fetch", f"{RAW}/topic/docs/My Notes.md"],
+    ["fetch", f"{REPO}/blob/unicode/docs/雪.md#L1"],
+    ["fetch", f"{REPO}/blob/unicode/docs/%E9%9B%AA.md#L1"],
     # A name holding a right-to-left override prints it as U+FFFD.
-    [f"{REPO}/blob/unicode/docs/a%E2%80%AEb.md", "--no-serve"],
+    ["fetch", f"{REPO}/blob/unicode/docs/a%E2%80%AEb.md"],
     # An emoji name keeps its variation selector, pasted raw or encoded.
-    [f"{REPO}/blob/unicode/docs/{HEART}.md", "--no-serve"],
-    [f"{REPO}/blob/unicode/docs/%E2%9D%A4%EF%B8%8F.md", "--no-serve"],
+    ["fetch", f"{REPO}/blob/unicode/docs/{HEART}.md"],
+    ["fetch", f"{REPO}/blob/unicode/docs/%E2%9D%A4%EF%B8%8F.md"],
 ]
 # The raw spellings above, each with the encoded one it must equal.
 RAW_AND_ENCODED: list[tuple[str, str]] = [
@@ -156,31 +156,31 @@ RAW_AND_ENCODED: list[tuple[str, str]] = [
     (f"{REPO}/blob/unicode/docs/{HEART}.md", f"{REPO}/blob/unicode/docs/%E2%9D%A4%EF%B8%8F.md"),
 ]
 REFUSED: list[list[str]] = [
-    [f"{REPO}/tree/nope/docs", "--no-serve"],
-    [f"{REPO}/blob/topic/docs/missing.md", "--show", "README.md"],
-    [f"{REPO}/commit/0000000", "--no-serve"],
-    [f"{REPO}/tree/tree-tag", "--no-serve"],
-    [f"{REPO}/pull/7/commits/abcdef0", "--api", "/api/git/repo"],
+    ["fetch", f"{REPO}/tree/nope/docs"],
+    ["show", "README.md", "-C", f"{REPO}/blob/topic/docs/missing.md"],
+    ["fetch", f"{REPO}/commit/0000000"],
+    ["fetch", f"{REPO}/tree/tree-tag"],
+    ["api", "/api/git/repo", "-C", f"{REPO}/pull/7/commits/abcdef0"],
     # GitHub refs are case-sensitive, whatever this filesystem is.
-    [f"{REPO}/tree/TOPIC", "--no-serve"],
+    ["fetch", f"{REPO}/tree/TOPIC"],
     # U+009B, a one-character CSI, and U+202E, which reverses the text after it, reach
     # the message as U+FFFD.
-    [f"{REPO}/blob/topic/docs/%E2%80%AE2J.md", "--no-serve"],
-    [f"{REPO}/blob/topic/docs/%C2%9B2J.md", "--no-serve"],
+    ["fetch", f"{REPO}/blob/topic/docs/%E2%80%AE2J.md"],
+    ["fetch", f"{REPO}/blob/topic/docs/%C2%9B2J.md"],
     # The reducer's hint for a raw U+3164 HANGUL FILLER, which most fonts draw as
     # nothing: its encoded spelling reaches the message as U+FFFD, as does U+2800, the
     # blank braille pattern, rather than reading as README.md or README .md.
-    [f"{REPO}/blob/topic/README%E3%85%A4.md", "--no-serve"],
-    [f"{REPO}/blob/topic/README%E2%A0%80.md", "--no-serve"],
+    ["fetch", f"{REPO}/blob/topic/README%E3%85%A4.md"],
+    ["fetch", f"{REPO}/blob/topic/README%E2%A0%80.md"],
     # A variation selector with no base to attach to is drawn as nothing, so it does
     # too; the one after an emoji above is kept.
-    [f"{REPO}/blob/topic/README%EF%B8%8F.md", "--no-serve"],
+    ["fetch", f"{REPO}/blob/topic/README%EF%B8%8F.md"],
     # The reducer's hint for a raw space other than the ASCII one: U+00A0 NO-BREAK SPACE
     # and U+200A HAIR SPACE would read as README .md or README.md, and U+2028 LINE
     # SEPARATOR would split the error line. Each reaches the message as U+FFFD.
-    [f"{REPO}/blob/topic/README%C2%A0.md", "--no-serve"],
-    [f"{REPO}/blob/topic/README%E2%80%8A.md", "--no-serve"],
-    [f"{REPO}/blob/topic/README%E2%80%A8.md", "--no-serve"],
+    ["fetch", f"{REPO}/blob/topic/README%C2%A0.md"],
+    ["fetch", f"{REPO}/blob/topic/README%E2%80%8A.md"],
+    ["fetch", f"{REPO}/blob/topic/README%E2%80%A8.md"],
 ]
 
 
@@ -207,36 +207,35 @@ def test_golden_github_urls_open_through_a_local_stand_in(
         assert result.stdout == first, args
     assert f"acquired: {CANONICAL}\n" in first
     assert f"revision: {FIRST_COMMIT}\n" in first
-    slash = by_command[f"{REPO}/tree/release/v1/docs --no-serve"].stdout
+    slash = by_command[f"fetch {REPO}/tree/release/v1/docs"].stdout
     assert f"pin: {SECOND_COMMIT} (branch release/v1)\npath: docs\n" in slash
-    anchored = by_command[f"{REPO}/blob/topic/README.md?plain=1&utm_source=chat#L3-L4 --no-serve"]
+    anchored = by_command[f"fetch {REPO}/blob/topic/README.md?plain=1&utm_source=chat#L3-L4"]
     assert "lines: L3-L4\nplain: true\n" in anchored.stdout
     assert "utm_source" not in anchored.stdout
-    assert "(branch 523f)" in by_command[f"{REPO}/tree/523f/docs --no-serve"].stdout
-    pull = by_command[f"{REPO}/pull/7 --api /api/git/repo"]
+    assert "(branch 523f)" in by_command[f"fetch {REPO}/tree/523f/docs"].stdout
+    pull = by_command[f"api /api/git/repo -C {REPO}/pull/7"]
     assert "pull_request: 7 (not opened: " in pull.stderr and FIRST_COMMIT in pull.stdout
     assert "(gh_failed); the pin is the default branch)" in pull.stderr
     # The Commits tab's routes walk the revision the address names, as the files are.
-    pinned = by_command[f"{REPO}/tree/release/v1 --api /api/git/repo"]
+    pinned = by_command[f"api /api/git/repo -C {REPO}/tree/release/v1"]
     assert f"pin: {SECOND_COMMIT} (branch release/v1)\n" in pinned.stderr
     assert f'"revision": "{SECOND_COMMIT}"' in pinned.stdout
 
-    head = by_command[f"{REPO}/blob/HEAD/docs/guide.md --no-serve"].stdout
+    head = by_command[f"fetch {REPO}/blob/HEAD/docs/guide.md"].stdout
     assert f"pin: {FIRST_COMMIT} (default branch topic)\npath: docs/guide.md\n" in head
     for raw, encoded in RAW_AND_ENCODED:
-        pasted = by_command[f"{raw} --no-serve"]
+        pasted = by_command[f"fetch {raw}"]
         assert (pasted.stdout, pasted.stderr) == (
-            by_command[f"{encoded} --no-serve"].stdout,
-            by_command[f"{encoded} --no-serve"].stderr,
+            by_command[f"fetch {encoded}"].stdout,
+            by_command[f"fetch {encoded}"].stderr,
         ), raw
-    snow = by_command[f"{REPO}/blob/unicode/docs/雪.md#L1 --no-serve"].stdout
+    snow = by_command[f"fetch {REPO}/blob/unicode/docs/雪.md#L1"].stdout
     assert "(branch unicode)\npath: docs/雪.md\nlines: L1\n" in snow
     assert (
-        "path: docs/My Notes.md\n"
-        in by_command[f"{REPO}/blob/topic/docs/My Notes.md --no-serve"].stdout
+        "path: docs/My Notes.md\n" in by_command[f"fetch {REPO}/blob/topic/docs/My Notes.md"].stdout
     )
     assert "\u009b" not in refused[-7][1].stderr and "\ufffd2J.md" in refused[-7][1].stderr
-    override = by_command[f"{REPO}/blob/unicode/docs/a%E2%80%AEb.md --no-serve"].stdout
+    override = by_command[f"fetch {REPO}/blob/unicode/docs/a%E2%80%AEb.md"].stdout
     assert "path: docs/a\ufffdb.md\n" in override
     assert "\ufffd2J.md is not in" in refused[-8][1].stderr
     for _args, result in refused[-6:]:
@@ -253,7 +252,7 @@ def test_golden_github_urls_open_through_a_local_stand_in(
     assert chr(0x202E) not in rendered and chr(0x9B) not in rendered
     assert chr(0x3164) not in rendered and chr(0x2800) not in rendered
     assert not {chr(0xA0), chr(0x200A), chr(0x2028)} & set(rendered)
-    heart = by_command[f"{REPO}/blob/unicode/docs/{HEART}.md --no-serve"].stdout
+    heart = by_command[f"fetch {REPO}/blob/unicode/docs/{HEART}.md"].stdout
     assert f"(branch unicode)\npath: docs/{HEART}.md\n" in heart
     assert str(tmp_path) not in rendered and str(home) not in rendered
     assert "file://" not in rendered
@@ -284,7 +283,7 @@ def test_golden_a_selection_waits_for_the_refresh_it_asked_for(
     home = sandbox.home
     origin = github_origin(tmp_path)
     _stand_in(monkeypatch, origin)
-    assert run_metab([REPO, "--no-serve"]).exit_code == 0
+    assert run_metab(["fetch", REPO]).exit_code == 0
     _add_branch(origin, "later", SECOND_COMMIT)
     body = tmp_path / "refresh.json"
     body.write_text("{}\n", encoding="utf-8")
@@ -292,8 +291,8 @@ def test_golden_a_selection_waits_for_the_refresh_it_asked_for(
     def refresh(url: str) -> tuple[list[str], Invocation]:
         # Each fetch has its own time, so the transcript shows which one set last_fetch_at.
         sandbox.clock.advance(10)
-        return [url, "--api", "/api/source/refresh", "--data", body.name], run_metab(
-            [url, "--api", "/api/source/refresh", "--data", str(body)]
+        return ["api", "/api/source/refresh", "-C", url, "--data", body.name], run_metab(
+            ["api", "/api/source/refresh", "-C", url, "--data", str(body)]
         )
 
     found = refresh(f"{REPO}/blob/later/docs/v1.md?plain=1#L1-L2")
@@ -341,15 +340,15 @@ def test_golden_a_link_opens_in_the_mirror_that_serves_its_repository(
     home = sandbox.home
     origin = github_origin(tmp_path)
     _stand_in(monkeypatch, origin)
-    assert run_metab([REPO, "--no-serve"]).exit_code == 0
+    assert run_metab(["fetch", REPO]).exit_code == 0
     _add_branch(origin, "later", SECOND_COMMIT)
 
     def ask(name: str, body: dict[str, Any]) -> tuple[list[str], Invocation]:
         data = tmp_path / f"{name}.json"
         data.write_text(json.dumps(body) + "\n", encoding="utf-8")
         sandbox.clock.advance(10)
-        return [REPO, "--api", "/api/source/link", "--data", data.name], run_metab(
-            [REPO, "--api", "/api/source/link", "--data", str(data)]
+        return ["api", "/api/source/link", "-C", REPO, "--data", data.name], run_metab(
+            ["api", "/api/source/link", "-C", REPO, "--data", str(data)]
         )
 
     asked = [
@@ -451,14 +450,14 @@ def test_golden_a_repository_the_origin_does_not_show(
     monkeypatch.setenv("PATH", f"{failing}{os.pathsep}{os.environ.get('PATH', '')}")
 
     with_gh = [
-        ([ABSENT, "--no-serve"], run_metab([ABSENT, "--no-serve"])),
-        ([ABSENT, "--show", "README.md"], run_metab([ABSENT, "--show", "README.md"])),
+        (["fetch", ABSENT], run_metab(["fetch", ABSENT])),
+        (["show", "README.md", "-C", ABSENT], run_metab(["show", "README.md", "-C", ABSENT])),
     ]
     monkeypatch.setattr("metabrowser.builtin_plugins.github.provider.gh_executable", lambda: None)
     printed["stderr"] = _NO_CREDENTIAL
-    without_gh = ([ABSENT, "--no-serve"], run_metab([ABSENT, "--no-serve"]))
+    without_gh = (["fetch", ABSENT], run_metab(["fetch", ABSENT]))
     printed["stderr"] = _NOT_FOUND_ELSEWHERE
-    elsewhere = ([ELSEWHERE, "--no-serve"], run_metab([ELSEWHERE, "--no-serve"]))
+    elsewhere = (["fetch", ELSEWHERE], run_metab(["fetch", ELSEWHERE]))
 
     for _args, result in (*with_gh, without_gh, elsewhere):
         assert result.exit_code == 1 and result.stdout == ""

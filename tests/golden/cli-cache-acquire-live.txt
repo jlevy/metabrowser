@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --no-serve
+# metab fetch file://<ORIGIN>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN>
@@ -8,7 +8,7 @@ revision: cf318083ef13511a14c0532985bdb24bd59d2787
 --- stderr ---
 cloning <ORIGIN> into <HOME>
 cloned <ORIGIN> in <ELAPSED>
-# metab file://<ORIGIN> --no-serve
+# metab fetch file://<ORIGIN>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN>
@@ -17,7 +17,7 @@ store: <STORE_ID>
 revision: cf318083ef13511a14c0532985bdb24bd59d2787
 --- stderr ---
 using the clone of <ORIGIN> cached in <HOME>, fetched <AGE>
-# metab file://<ORIGIN> --show notes/old.txt
+# metab show notes/old.txt -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: notes/old.txt
@@ -27,7 +27,7 @@ kind: text
 views: source (default)
 model: text envelope; size=13 content_bytes=13 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN> --api /api/file?path=g1-bm90ZXM/g1-b2xkLnR4dA
+# metab api '/api/file?path=g1-bm90ZXM/g1-b2xkLnR4dA' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-bm90ZXM/g1-b2xkLnR4dA
@@ -66,7 +66,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/git/commit/cf318083ef13511a14c0532985bdb24bd59d2787
+# metab api /api/git/commit/cf318083ef13511a14c0532985bdb24bd59d2787 -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/git/commit/cf318083ef13511a14c0532985bdb24bd59d2787
@@ -117,7 +117,7 @@ status: 200
 }
 --- stderr ---
 # (the origin is moved away)
-# metab file://<ORIGIN> --no-serve
+# metab fetch file://<ORIGIN>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN>
@@ -126,7 +126,7 @@ store: <STORE_ID>
 revision: cf318083ef13511a14c0532985bdb24bd59d2787
 --- stderr ---
 using the clone of <ORIGIN> cached in <HOME>, fetched <AGE>
-# metab file://<ORIGIN> --api /api/git/commit/cf318083ef13511a14c0532985bdb24bd59d2787
+# metab api /api/git/commit/cf318083ef13511a14c0532985bdb24bd59d2787 -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/git/commit/cf318083ef13511a14c0532985bdb24bd59d2787

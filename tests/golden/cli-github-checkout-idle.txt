@@ -1,5 +1,5 @@
 ## Without a store, an idle comparison request is never due
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -210,7 +210,7 @@ gh api repos/octo/demo/pulls/10/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -325,7 +325,7 @@ status: 200
 {"number": 10, "prepare_comparison": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af"}
 --- gh ---
 ## A reader's Changes on another pull request attaches a store
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -552,7 +552,7 @@ gh api repos/octo/demo/pulls/9/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/9/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=9 cursor=start
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -772,7 +772,7 @@ status: 200
 {"number": 10, "retry": true, "comparison": true}
 --- gh ---
 ## Now a fresh record's revision is due once, and fetches only that pull request; a stale revision and a repeat are not due
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -891,7 +891,7 @@ status: 200
 --- body ---
 {"number": 9, "prepare_comparison": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 --- gh ---
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -1122,7 +1122,7 @@ status: 200
 --- body ---
 {"number": 9, "prepare_comparison": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c"}
 --- gh ---
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -1245,7 +1245,7 @@ status: 200
 {"number": 9, "prepare_comparison": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c"}
 --- gh ---
 ## The reader's Changes answers the same comparison, with no gh read
-# metab checkout --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh

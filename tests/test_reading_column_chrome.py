@@ -93,7 +93,15 @@ def test_hiding_the_navigation_pane_centers_a_reading_column_in_chrome(
     with log.open("w", encoding="utf-8") as output:
         # --exit-on-eof: closing stdin stops the server however this test ends.
         server = subprocess.Popen(
-            [str(_METAB), str(folder), "--no-open", "--port", str(_free_port()), "--exit-on-eof"],
+            [
+                str(_METAB),
+                "serve",
+                str(folder),
+                "--no-open",
+                "--port",
+                str(_free_port()),
+                "--exit-on-eof",
+            ],
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.STDOUT,

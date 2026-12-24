@@ -28,7 +28,7 @@ from __future__ import annotations
 # discovery so both entry points use the same dotenv, path, and readiness
 # bootstrap.
 if __name__ == "__main__":
-    from metabrowser.cli.main import main as _cli_main
+    from metabrowser.cli.app import main as _cli_main
 
     _cli_main()
     raise SystemExit

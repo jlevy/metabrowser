@@ -52,7 +52,7 @@ The `before:` block writes six operator plugins, loaded with `--plugins-dir`:
 ## Test: two plugins that share a key on one kind: the first view keeps it
 
 ```console
-$ metab viewroot --plugins-dir pair --show b.myk
+$ metab show b.myk -C viewroot --plugins-dir pair
 show: b.myk
 route: /view/b.myk
 object: file b.myk
@@ -68,8 +68,8 @@ tryscript matches stdout and stderr as one text, so each stream is recorded on i
 The problem is on stderr.
 
 ```console
-$ metab --doctor --plugins-dir pair >/dev/null
-metab --doctor: 1 problem(s):
+$ metab doctor --plugins-dir pair >/dev/null
+metab doctor: 1 problem(s):
   • plugin 'beta': view 'more' of kind 'myk' declares key 'm', but view 'main' (plugin 'alpha') already holds it; the view is served without a key
 plugin requirements:
   agents: requires structured
@@ -95,14 +95,14 @@ github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ## Test: --doctor writes nothing to stdout when it finds a problem
 
 ```console
-$ metab --doctor --plugins-dir pair 2>/dev/null
+$ metab doctor --plugins-dir pair 2>/dev/null
 ? 1
 ```
 
 ## Test: --doctor --json reports the same problem
 
 ```console
-$ metab --doctor --json --plugins-dir pair 2>/dev/null
+$ metab doctor --json --plugins-dir pair 2>/dev/null
 {
   "ok": false,
   "plugin_count": 20,
@@ -144,7 +144,7 @@ Next and previous one level up are Control-N and Control-P, chords no view can d
 so `N` alone is free in every kind, a pull request’s included, and the plugin loads.
 
 ```console
-$ metab --doctor --json --plugins-dir stack 2>/dev/null
+$ metab doctor --json --plugins-dir stack 2>/dev/null
 {
   "ok": true,
   "plugin_count": 19,
@@ -184,7 +184,7 @@ $ metab --doctor --json --plugins-dir stack 2>/dev/null
 refuses a view that takes it, a Preview included.
 
 ```console
-$ metab --doctor --json --plugins-dir pulls 2>/dev/null
+$ metab doctor --json --plugins-dir pulls 2>/dev/null
 {
   "ok": false,
   "plugin_count": 18,
@@ -225,7 +225,7 @@ $ metab --doctor --json --plugins-dir pulls 2>/dev/null
 The plugin is not loaded, so `plugin_count` counts the built-in plugins alone.
 
 ```console
-$ metab --doctor --json --plugins-dir reserved 2>/dev/null
+$ metab doctor --json --plugins-dir reserved 2>/dev/null
 {
   "ok": false,
   "plugin_count": 18,
@@ -267,7 +267,7 @@ $ metab --doctor --json --plugins-dir reserved 2>/dev/null
 Source is served without its key.
 
 ```console
-$ metab mdroot --plugins-dir override --show a.md
+$ metab show a.md -C mdroot --plugins-dir override
 show: a.md
 route: /view/a.md
 object: file a.md
@@ -283,8 +283,8 @@ The problem names the built-in `markdown` plugin, whose Source lost the key, and
 `steal`, whose Document holds it.
 
 ```console
-$ metab --doctor --plugins-dir override >/dev/null
-metab --doctor: 1 problem(s):
+$ metab doctor --plugins-dir override >/dev/null
+metab doctor: 1 problem(s):
   • plugin 'markdown': view 'source' of kind 'markdown' declares key 's', but view 'rendered' (plugin 'steal') already holds it; the view is served without a key
 plugin requirements:
   agents: requires structured

@@ -74,7 +74,7 @@ floor too, are left in Other.
 ## Test: a folder’s rollup carries its legend
 
 ```console
-$ metab legendroot --api '/api/rollup?path=.&depth=0'
+$ metab api '/api/rollup?path=.&depth=0' -C legendroot
 api: /api/rollup?path=.&depth=0
 status: 200
 {
@@ -648,7 +648,7 @@ status: 200
 The rollup is kept in a file, and the next block reads its legend.
 
 ```console
-$ metab manyroot --api '/api/rollup?path=.&depth=0' > many.out
+$ metab api '/api/rollup?path=.&depth=0' -C manyroot > many.out
 ```
 
 ```console

@@ -38,11 +38,11 @@ that same isolated environment with uv’s `--with` option.
 Use the plugin modes without starting a server.
 
 ```shell
-metab --plugins                   # plugins accepted by discovery and any refusals
-metab --plugin agents             # resolved manifest for Agent Session Browser
-metab --doctor                    # check plugins and the rest of the setup
-metab --plugins --json            # inventory and discovery errors for scripts
-metab --doctor --plugins-dir ./examples
+metab plugins list                 # plugins accepted by discovery and any refusals
+metab plugins show agents          # resolved manifest for Agent Session Browser
+metab doctor                       # check plugins and the rest of the setup
+metab plugins list --json          # inventory and discovery errors for scripts
+metab doctor --plugins-dir ./examples
 ```
 
 `--doctor` validates manifests, `index.js` files, installed-plugin data-hook imports,
@@ -73,7 +73,7 @@ The manifest’s `requires = ["structured"]` declares the plugin used to render 
 payloads. The Codex provider reads known tables using Python’s SQLite library.
 The `sqlite` plugin separately provides general-purpose database browsing and requires
 `table`. The bundled `fsqlite` plugin adds store-specific views and requires both
-`sqlite` and `table`. `metab --plugins` lists these edges in its `REQUIRES` column.
+`sqlite` and `table`. `metab plugins list` lists these edges in its `REQUIRES` column.
 The Mac app shows them in Settings → Plugins alongside each plugin.
 
 The [agent browsing guide](reference-plugin-agents.md#browsing-agent-history) explains
@@ -293,10 +293,10 @@ The manifest loader refuses a key that is not one ASCII letter, or that the shel
 reserves in every kind: the letters in `RESERVED_SHELL_KEYS` in
 `src/metabrowser/keymap.py`. When two views of one kind declare the same key, as two
 plugins that add views to one kind can, the first view in tab order keeps it, and
-`metab --doctor` reports both plugins.
+`metab doctor` reports both plugins.
 A view that overrides another by id takes its place in tab order.
 A key is served only when the kind’s list has two or more views: HTML served without
-active content keeps Source alone, and serves it without `S`. `metab --show PATH` prints
+active content keeps Source alone, and serves it without `S`. `metab show PATH` prints
 each view’s key.
 
 ### Python Data Hooks
@@ -705,9 +705,9 @@ An operator plugin that replaces another by name and is refused for its requirem
 does not take the name away: like a replacement whose manifest is invalid, it is
 reported and the plugin it would have replaced is kept, so a typo in one manifest cannot
 refuse the built-ins that require the plugin it shadows.
-`metab --doctor` lists each refusal as a problem, causes before the refusals that follow
-from them, and reports the graph it kept, and `metab --plugins` and `--plugin NAME` show
-each plugin’s `requires`.
+`metab doctor` lists each refusal as a problem, causes before the refusals that follow
+from them, and reports the graph it kept, and `metab plugins list` and
+`metab plugins show NAME` show each plugin’s `requires`.
 
 Declare every provider you load and load every provider you declare, except `table`,
 which a plugin with a `[[table_source]]` requires because the table plugin’s routes
@@ -733,7 +733,7 @@ out of the package, and which ones core would no longer need.
 list to its imports, and every runtime dependency to some import, and prints the
 plugin-only packages.
 Nothing checks the list for another plugin yet.
-`metab --plugins --json` and `--plugin NAME` show each plugin’s list.
+`metab plugins list --json` and `metab plugins show NAME` show each plugin’s list.
 
 ### Rendering and Formatting
 
@@ -1525,7 +1525,7 @@ whose own policy loads nothing (`builtin_plugins/markdown/diagram-frame.js`;
 The SDK is versioned with the release, and the version is enforced.
 `PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the contract this host provides.
 A manifest whose resolved `sdk_version` differs, including one that omits the field, is
-refused when it loads, with a message naming the required version, and `metab --doctor`
+refused when it loads, with a message naming the required version, and `metab doctor`
 reports the same problem first.
 There is no negotiation and no shim for an older surface: update the plugin against the
 release it targets and set `sdk_version` to match.
@@ -1571,9 +1571,9 @@ register = "example_plugin.adapters"
 Discovery imports that module once, when it finds the plugin, so the module’s top-level
 calls (`register_log_adapter` and the like) run before the server mounts anything.
 A module that fails to import is a plugin load error, reported as the others are: the
-plugin is skipped and `metab --doctor` exits nonzero.
+plugin is skipped and `metab doctor` exits nonzero.
 An operator-directory plugin is JavaScript-only, so its `register` is ignored with a
-warning, and `metab --doctor` reports it.
+warning, and `metab doctor` reports it.
 The module should import from `metabrowser.plugin_api` and do nothing but register.
 
 ### Plugin-Owned JSONL Adapters
@@ -1686,7 +1686,7 @@ but are not part of this contract.
 
 Before publishing a plugin:
 
-1. Run `metab --doctor` in a clean environment.
+1. Run `metab doctor` in a clean environment.
 2. Confirm every manifest view has a matching `registerView` call.
 3. Exercise default and lazy-mounted tabs, including any post-mount syntax enhancement.
 4. Verify `dispose` stops listeners, streams, timers, and chart instances.

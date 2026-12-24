@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api /api/source/link --data link-pull.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-pull.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -40,7 +40,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-pull-files.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-pull-files.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -82,7 +82,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-commit.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-commit.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -124,7 +124,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-tree.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-tree.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -166,7 +166,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-blob.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-blob.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -208,7 +208,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-repository.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-repository.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -250,7 +250,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-missing.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-missing.json
 exit: 1
 --- stdout ---
 api: /api/source/link
@@ -262,7 +262,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/source/link returned HTTP 404
-# metab https://github.com/octo/demo --api /api/source/link --data link-later.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-later.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -304,7 +304,7 @@ status: 202
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-later-again.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-later-again.json
 exit: 0
 --- stdout ---
 api: /api/source/link
@@ -346,7 +346,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab https://github.com/octo/demo --api /api/source/link --data link-elsewhere.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-elsewhere.json
 exit: 1
 --- stdout ---
 api: /api/source/link
@@ -358,7 +358,7 @@ status: 409
 }
 --- stderr ---
 Error: /api/source/link returned HTTP 409
-# metab https://github.com/octo/demo --api /api/source/link --data link-not-a-link.json
+# metab api /api/source/link -C https://github.com/octo/demo --data link-not-a-link.json
 exit: 1
 --- stdout ---
 api: /api/source/link

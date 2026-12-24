@@ -15,16 +15,18 @@ import os
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser.cache import contracts as cache_contracts
 from metabrowser.cache.records import CACHE_LAYOUT_CONTRACT_ID
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from tests.cache_home_fixture import build_empty_home
 
 _runner = CliRunner()
+_cli: Any = create_cli()
 # `--doctor` ends with the GitHub status check, which runs gh; this fake answers it as a
 # signed-in account, so no doctor run here reaches conftest's failing stand-in.
 _STATUS_GH = Path(__file__).parent / "fixtures" / "github-status"
@@ -36,7 +38,7 @@ def _fake_status_gh(monkeypatch: pytest.MonkeyPatch) -> None:  # pyright: ignore
 
 
 def test_plugins_list_table_includes_builtin_plugins() -> None:
-    result = _runner.invoke(_app, ["--plugins"])
+    result = _runner.invoke(_cli, ["plugins", "list"])
     assert result.exit_code == 0
     assert "markdown" in result.stdout
     assert "builtin" in result.stdout
@@ -46,7 +48,7 @@ def test_plugins_list_table_includes_builtin_plugins() -> None:
 
 
 def test_plugins_list_json_emits_structured_output() -> None:
-    result = _runner.invoke(_app, ["--plugins", "--json"])
+    result = _runner.invoke(_cli, ["plugins", "list", "--json"])
     assert result.exit_code == 0
     data = json.loads(result.stdout)
     assert "plugins" in data
@@ -64,8 +66,8 @@ def test_plugins_list_reports_partial_discovery_as_failure(tmp_path: Path) -> No
     (broken / "manifest.toml").write_text('[plugin]\nname = "broken"\nsdk_version = "0.9"\n')
 
     table_result = _runner.invoke(
-        _app,
-        ["--plugins", "--plugins-dir", str(tmp_path)],
+        _cli,
+        ["plugins", "list", "--plugins-dir", str(tmp_path)],
     )
     assert table_result.exit_code == 1
     assert "markdown" in table_result.stdout
@@ -73,8 +75,8 @@ def test_plugins_list_reports_partial_discovery_as_failure(tmp_path: Path) -> No
     assert "index.js missing" in table_result.stderr
 
     json_result = _runner.invoke(
-        _app,
-        ["--plugins", "--json", "--plugins-dir", str(tmp_path)],
+        _cli,
+        ["plugins", "list", "--json", "--plugins-dir", str(tmp_path)],
     )
     assert json_result.exit_code == 1
     payload = json.loads(json_result.stdout)
@@ -83,7 +85,7 @@ def test_plugins_list_reports_partial_discovery_as_failure(tmp_path: Path) -> No
 
 
 def test_plugins_show_builtin_dumps_manifest() -> None:
-    result = _runner.invoke(_app, ["--plugin", "markdown"])
+    result = _runner.invoke(_cli, ["plugins", "show", "markdown"])
     assert result.exit_code == 0
     assert "name:            markdown" in result.stdout
     assert "markdown/rendered" in result.stdout
@@ -91,7 +93,7 @@ def test_plugins_show_builtin_dumps_manifest() -> None:
 
 
 def test_plugins_show_json_emits_resolved_plugin() -> None:
-    result = _runner.invoke(_app, ["--plugin", "markdown", "--json"])
+    result = _runner.invoke(_cli, ["plugins", "show", "markdown", "--json"])
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     plugin = payload["plugin"]
@@ -104,7 +106,7 @@ def test_plugins_show_json_emits_resolved_plugin() -> None:
 
 
 def test_plugins_show_unknown_plugin_errors() -> None:
-    result = _runner.invoke(_app, ["--plugin", "no-such-plugin"])
+    result = _runner.invoke(_cli, ["plugins", "show", "no-such-plugin"])
     assert result.exit_code != 0
     # The CLIError from show_plugin propagates through Typer; the runner
     # records it as result.exception.
@@ -112,7 +114,7 @@ def test_plugins_show_unknown_plugin_errors() -> None:
 
 
 def test_plugins_show_unknown_plugin_json_emits_structured_error() -> None:
-    result = _runner.invoke(_app, ["--plugin", "no-such-plugin", "--json"])
+    result = _runner.invoke(_cli, ["plugins", "show", "no-such-plugin", "--json"])
     assert result.exit_code == 1
     assert result.stdout == ""
     payload = json.loads(result.stderr)
@@ -153,7 +155,7 @@ def damaged_cache_schemas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> It
 
 
 def test_plugins_doctor_reports_a_damaged_cache_contract(damaged_cache_schemas: str) -> None:
-    result = _runner.invoke(_app, ["--doctor"])
+    result = _runner.invoke(_cli, ["doctor"])
 
     assert result.exit_code == 1
     assert "OK" not in result.stdout
@@ -163,7 +165,7 @@ def test_plugins_doctor_reports_a_damaged_cache_contract(damaged_cache_schemas: 
 
 
 def test_plugins_doctor_json_reports_a_damaged_cache_contract(damaged_cache_schemas: str) -> None:
-    result = _runner.invoke(_app, ["--doctor", "--json"])
+    result = _runner.invoke(_cli, ["doctor", "--json"])
 
     assert result.exit_code == 1
     payload = json.loads(result.stdout)
@@ -194,15 +196,15 @@ sidekick = "nonexistent.module:nope"
     )
     (pdir / "index.js").write_text("// stub\n")
 
-    result = _runner.invoke(_app, ["--doctor", "--plugins-dir", str(tmp_path)])
+    result = _runner.invoke(_cli, ["doctor", "--plugins-dir", str(tmp_path)])
     assert result.exit_code != 0
     assert result.stdout == ""
     assert "broken" in result.stderr
     assert "JavaScript-only" in result.stderr
 
     json_result = _runner.invoke(
-        _app,
-        ["--doctor", "--json", "--plugins-dir", str(tmp_path)],
+        _cli,
+        ["doctor", "--json", "--plugins-dir", str(tmp_path)],
     )
     assert json_result.exit_code == 1
     payload = json.loads(json_result.stdout)
@@ -256,7 +258,7 @@ key = "M"
 """,
     )
 
-    result = _runner.invoke(_app, ["--doctor", "--plugins-dir", str(tmp_path)])
+    result = _runner.invoke(_cli, ["doctor", "--plugins-dir", str(tmp_path)])
 
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -265,7 +267,7 @@ key = "M"
     assert "view 'alt' of kind 'myk'" in problem
     assert "view 'main' (plugin 'alpha') already holds it" in problem
 
-    json_result = _runner.invoke(_app, ["--doctor", "--json", "--plugins-dir", str(tmp_path)])
+    json_result = _runner.invoke(_cli, ["doctor", "--json", "--plugins-dir", str(tmp_path)])
     assert json_result.exit_code == 1
     payload = json.loads(json_result.stdout)
     assert [p for p in payload["problems"] if "key" in p] == [problem.removeprefix("  • ")]
@@ -297,7 +299,7 @@ default = true
 """,
     )
 
-    result = _runner.invoke(_app, ["--doctor", "--plugins-dir", str(tmp_path)])
+    result = _runner.invoke(_cli, ["doctor", "--plugins-dir", str(tmp_path)])
 
     assert result.exit_code == 1
     assert [line for line in result.stderr.splitlines() if line.startswith("  • ")] == [
@@ -327,8 +329,8 @@ sidekick = "nonexistent.module:nope"
     (pdir / "index.js").write_text("// stub\n")
 
     json_result = _runner.invoke(
-        _app,
-        ["--plugins", "--json", "--plugins-dir", str(tmp_path)],
+        _cli,
+        ["plugins", "list", "--json", "--plugins-dir", str(tmp_path)],
     )
     assert json_result.exit_code == 0
     data = json.loads(json_result.stdout)
@@ -336,13 +338,13 @@ sidekick = "nonexistent.module:nope"
     assert local["data_hooks"] == []
     assert local["disabled_data_hooks"] == ["boom"]
 
-    table_result = _runner.invoke(_app, ["--plugins", "--plugins-dir", str(tmp_path)])
+    table_result = _runner.invoke(_cli, ["plugins", "list", "--plugins-dir", str(tmp_path)])
     assert table_result.exit_code == 0
     assert "boom" not in table_result.stdout
 
     show_result = _runner.invoke(
-        _app,
-        ["--plugin", "local-demo", "--plugins-dir", str(tmp_path)],
+        _cli,
+        ["plugins", "show", "local-demo", "--plugins-dir", str(tmp_path)],
     )
     assert show_result.exit_code == 0
     assert "disabled for operator-directory plugins" in show_result.stdout

@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -89,7 +89,7 @@ gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -138,7 +138,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The clock moves on 61 s, to 2026-09-17T12:01:01Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -244,7 +244,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -350,7 +350,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -456,7 +456,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -560,7 +560,7 @@ gh api user
 gh auth status
 gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -666,7 +666,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -769,7 +769,7 @@ Error: the refresh ended with account_changed
 gh api user
 gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -869,7 +869,7 @@ Error: the refresh ended with gh_missing
 --- body ---
 {"retry": true}
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=1'
+# metab api '/api/plugin/github/pulls?limit=1' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=1
@@ -948,7 +948,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1054,7 +1054,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1110,7 +1110,7 @@ status: 200
 --- body ---
 {"retry": true}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1167,7 +1167,7 @@ status: 200
 {"target": 1000}
 --- gh ---
 ## The clock moves on 121 s, to 2026-09-17T12:03:02Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1273,7 +1273,7 @@ gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
 ## A cache that refuses a write says why, and the command that clears it.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1340,7 +1340,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "cache_unwritable",
-    "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+    "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, then retry",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1377,7 +1377,7 @@ gh api user
 gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
 ## While the directory itself refuses writes, so does that command.
-# metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
 exit: 1
 --- stdout ---
 api: /api/plugin/github/cache-clear
@@ -1392,7 +1392,7 @@ Error: /api/plugin/github/cache-clear returned HTTP 409
 --- body ---
 {}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1412,7 +1412,7 @@ status: 202
     "refreshing": true,
     "last_refresh": {
       "outcome": "cache_unwritable",
-      "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, then retry",
+      "message": "the pull-request list could not be written to the cache: Permission denied. To clear the GitHub cache of octo/demo, run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, then retry",
       "reset_at": null,
       "at": "2026-09-17T12:03:02Z"
     },
@@ -1498,7 +1498,7 @@ gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
 ## A catalog a newer Metabrowser wrote is left as it is and named, before any page is asked for; the command it names clears it, and the list is fetched again.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1549,7 +1549,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "newer_cache",
-    "message": "the pull-request list in the cache was written by a newer Metabrowser (row projection 3, where this release reads up to 2), and this one leaves it as it is. Upgrade metab to read it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "message": "the pull-request list in the cache was written by a newer Metabrowser (row projection 3, where this release reads up to 2), and this one leaves it as it is. Upgrade metab to read it, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1571,7 +1571,7 @@ Error: the refresh ended with newer_cache
 --- body ---
 {"retry": true}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
 exit: 0
 --- stdout ---
 api: /api/plugin/github/cache-clear
@@ -1584,7 +1584,7 @@ status: 200
 --- body ---
 {}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1672,7 +1672,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
 ## A catalog whose versions cannot be read, here a checkpoint view instead of this release's table, is left as it is and named the same way; the command clears it.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1723,7 +1723,7 @@ status: 200
   "refreshing": false,
   "last_refresh": {
     "outcome": "unknown_cache",
-    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog's checkpoint table is not one this release reads), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
+    "message": "the pull-request list in the cache cannot be checked for the Metabrowser that wrote it (the catalog's checkpoint table is not one this release reads), so this one leaves it as it is. Upgrade metab if a newer one wrote it, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -` to clear the GitHub cache of octo/demo and fetch it again with this one",
     "reset_at": null,
     "at": "2026-09-17T12:03:02Z"
   },
@@ -1745,7 +1745,7 @@ Error: the refresh ended with unknown_cache
 --- body ---
 {"retry": true}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
 exit: 0
 --- stdout ---
 api: /api/plugin/github/cache-clear
@@ -1758,7 +1758,7 @@ status: 200
 --- body ---
 {}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1846,7 +1846,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
 ## An environment token cannot resolve its login while offline.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 status: 202 started
@@ -1863,7 +1863,7 @@ gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
 ## A reconnect can refresh metadata immediately once GitHub is reachable.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started

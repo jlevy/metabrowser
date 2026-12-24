@@ -11,13 +11,13 @@ comparison contains.
 
 Fresh pull-request data needs Git and a signed-in GitHub CLI, including for public
 repositories. Follow [Git and GitHub Setup](guide-installation.md#git-and-github-setup)
-and check `<invocation> --doctor` before the first GitHub task.
+and check `<invocation> doctor` before the first GitHub task.
 Cached records remain readable without new provider work.
 
 Open a GitHub repository URL, a pull-request URL, or an existing checkout; a checkout
 whose `origin` is on github.com has a **Pulls** tab.
 The commands below read everything without a browser or a port.
-With `--format json`, `--api` prints one JSON document.
+With `--json`, `metab api` prints one JSON document.
 Each recipe writes it to a file in `<tmp>`, a folder of your own such as one `mktemp -d`
 made and never the user’s checkout, and reads the file with `jq` only when `metab`
 succeeded.
@@ -32,17 +32,17 @@ rule may, use that place, even an ignored folder inside the checkout.
 and refresh the record:
 
 ```shell
-<invocation> <url> --no-serve
+<invocation> fetch <url>
 ```
 
 A first clone can take minutes, so run it in the background.
 Missing or outdated GitHub CLI, or a missing sign-in, stop an uncached pull-request open
 with an error. Other metadata failures can leave the repository available at its default
 branch and exit 0, so inspect the record before treating the pull request as ready.
-`--no-serve` takes no `--format`; passing one is a usage error with exit status 2:
+`metab fetch` takes no `--format`; passing one is a usage error with exit status 2:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/pull?number=<n>' --format json > <tmp>/pull.json &&
+<invocation> api '/api/plugin/github/pull?number=<n>' -C <url> --json > <tmp>/pull.json &&
   jq -r '.state, .reason, .last_refresh.outcome' <tmp>/pull.json
 ```
 
@@ -61,13 +61,13 @@ branch and exit 0, so inspect the record before treating the pull request as rea
   its `Error:` line names the reason
 
 The record (`.record`) holds the description, comments, reviews, review comments, and
-checks; `<invocation> <url> --show /pull/<n>` sums them up.
+checks; `<invocation> show /pull/<n> -C <url>` sums them up.
 Read the diff from the record the check wrote; `jq -e` stops the recipe when
 `comparison_route` is null:
 
 ```shell
 ROUTE=$(jq -er .comparison_route <tmp>/pull.json) &&
-<invocation> <url> --api "$ROUTE" --format json > <tmp>/diff.json &&
+<invocation> api "$ROUTE" -C <url> --json > <tmp>/diff.json &&
   jq -r '.manifest.files[] | "\(.id) \(.kind) \(.new.path // .old.path) +\(.additions) -\(.deletions)"' <tmp>/diff.json
 ```
 
@@ -78,7 +78,7 @@ the answer holds that file alone, with its hunks, whatever its place:
 
 ```shell
 ROUTE=$(jq -er .comparison_route <tmp>/pull.json) &&
-<invocation> <url> --api "$ROUTE&file=<path>" --format json > <tmp>/file.json &&
+<invocation> api "$ROUTE&file=<path>" -C <url> --json > <tmp>/file.json &&
   jq -r '.patches[].hunks[] | "old \(.old_start)-\(.old_start + .old_count - 1) new \(.new_start)-\(.new_start + .new_count - 1)"' <tmp>/file.json
 ```
 
@@ -106,7 +106,7 @@ Read a file at the head with Git, in the clone that `/api/source/status` names, 
 pull request’s head, as when the pull request cannot be read:
 
 ```shell
-<invocation> <url> --api /api/source/status --format json > <tmp>/status.json &&
+<invocation> api /api/source/status -C <url> --json > <tmp>/status.json &&
 LOC=$(jq -er --arg home "$HOME" '.location | sub("^~"; $home)' <tmp>/status.json) &&
 PIN=$(jq -er 'select(.ref == "refs/pull/<n>/head") | .pin' <tmp>/status.json) &&
 git -C "$LOC" show "$PIN:<path>"
@@ -128,8 +128,8 @@ A refresh that fails exits 1, and its `Error:` line names the outcome, such as
 
 ```shell
 echo '{"number": <n>, "retry": true, "comparison": true}' > <tmp>/refresh.json &&
-<invocation> <checkout> --api /api/plugin/github/pull-refresh \
-  --data <tmp>/refresh.json --format json > <tmp>/pull.json &&
+<invocation> api /api/plugin/github/pull-refresh -C <checkout> \
+  --data <tmp>/refresh.json --json > <tmp>/pull.json &&
   jq -r '.state, .last_refresh.outcome, .comparison_route' <tmp>/pull.json
 ```
 
@@ -142,8 +142,9 @@ use the file recipe above.
 
 ### Give the User the Page
 
-Present `<url>` in the app, or run `<invocation> <url> --no-open` in the background, as
-in [Hand the User a Page](agent-presenting-targets.md#hand-the-user-a-page).
+Present `<url>` in the app, or run `<invocation> serve <url> --no-open` in the
+background, as in
+[Hand the User a Page](agent-presenting-targets.md#hand-the-user-a-page).
 The page starts at the pull request’s head, and the same server serves the repository’s
 other pull requests.
 
@@ -393,7 +394,7 @@ merged or closed, take the pins from its record instead: once the base branch ho
 head, `git merge-base` answers the head itself.
 
 Refresh the record after every push and every edit of the description.
-From a pull-request URL, run `<invocation> <url> --no-serve` and the record check of
+From a pull-request URL, run `<invocation> fetch <url>` and the record check of
 [From a Pull-Request URL](#from-a-pull-request-url), which must show the fetch
 succeeded; beside a checkout, POST the refresh of
 [Beside a Checkout](#beside-a-checkout) and use `<checkout>` in place of `<url>`. Either
@@ -435,7 +436,7 @@ and steps in reading order, a group with its `title`, `note`, and the numbers of
 steps:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/guided-review?number=<n>' --format json > <tmp>/guide.json &&
+<invocation> api '/api/plugin/github/guided-review?number=<n>' -C <url> --json > <tmp>/guide.json &&
   jq -r '.state, (.message // empty), (.authoring_warnings[]?.message), .step_count, (.outline[]? | if .kind == "group" then "\(.title): steps \([.children[].step] | map(tostring) | join(" "))" else "\(.step) \(.title)" end)' <tmp>/guide.json
 ```
 
@@ -446,7 +447,7 @@ Then read each step, with `<k>` from 1 to `.step_count`, and check its title, it
 and each reference’s state, with its range:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/guided-review?number=<n>&step=<k>' --format json > <tmp>/step.json &&
+<invocation> api '/api/plugin/github/guided-review?number=<n>&step=<k>' -C <url> --json > <tmp>/step.json &&
   jq -r '.state, (.message // empty), (.title // empty), (.note // empty), (.references[]? | [.kind, .pull, .path, .commit, .side, .start_line, .end_line, .state] | map(select(. != null) | tostring) | join(" "))' <tmp>/step.json
 ```
 
@@ -474,7 +475,7 @@ After a push, refresh the record as above, and read which steps cite a file the 
 changed:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/guided-review?number=<n>' --format json > <tmp>/guide.json &&
+<invocation> api '/api/plugin/github/guided-review?number=<n>' -C <url> --json > <tmp>/guide.json &&
   jq -c '.state, .stale.changed_steps, .stale.changed_paths' <tmp>/guide.json
 ```
 
@@ -581,7 +582,7 @@ requests’ URLs, since the stack’s routes answer from either, and `<s>` is th
 number. Find `<s>` from the number `<n>` of any of its layers:
 
 ```shell
-<invocation> <url> --api /api/plugin/github/stacks --format json > <tmp>/stacks.json &&
+<invocation> api /api/plugin/github/stacks -C <url> --json > <tmp>/stacks.json &&
   jq -r '.stacks[] | select(.pulls | index(<n>)) | .number' <tmp>/stacks.json
 ```
 
@@ -590,7 +591,7 @@ missing. Then POST a refresh, which the command waits for, and read the list aga
 
 ```shell
 echo '{"retry": true}' > <tmp>/retry.json &&
-<invocation> <url> --api /api/plugin/github/stacks-refresh --data <tmp>/retry.json --format json > <tmp>/refresh.json
+<invocation> api /api/plugin/github/stacks-refresh -C <url> --data <tmp>/retry.json --json > <tmp>/refresh.json
 ```
 
 When the stack is still missing, the list’s `.last_refresh.outcome` says how that
@@ -607,12 +608,12 @@ The last layer, `.members[-1].number`, is the top layer, where a new stack guide
 added above it leaves in place:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/stack?number=<s>' --format json > <tmp>/stack.json &&
+<invocation> api '/api/plugin/github/stack?number=<s>' -C <url> --json > <tmp>/stack.json &&
   jq -r '.state, .reason, .comparison.left, .comparison.right, (.members[] | [.place, .number, .state, .title] | map(tostring) | join(" "))' <tmp>/stack.json
 ```
 
 - `.state` is `current` when the stack reads as one comparison, `pending` while a layer
-  this copy has not read is missing, which reading that layer’s URL with `--no-serve`
+  this copy has not read is missing, which reading that layer’s URL with `metab fetch`
   fetches, and `absent` when it cannot be shown, with `.reason` saying why.
 - `.comparison.left` is the stack’s base and `.comparison.right` the top layer’s head:
   pin `merge_base` and `head` to them, with no `git merge-base`.
@@ -638,7 +639,7 @@ Read a file’s hunks in the stack’s comparison, which a range must lie inside
 reads a pull request’s, and pick and test its ranges with the two range recipes there:
 
 ```shell
-<invocation> <url> --api "$(jq -r .comparison.route <tmp>/stack.json)&file=<path>" --format json > <tmp>/file.json &&
+<invocation> api "$(jq -r .comparison.route <tmp>/stack.json)&file=<path>" -C <url> --json > <tmp>/file.json &&
   jq -r '.patches[].hunks[] | "old \(.old_start)-\(.old_start + .old_count - 1) new \(.new_start)-\(.new_start + .new_count - 1)"' <tmp>/file.json
 ```
 
@@ -649,7 +650,7 @@ folders those usually sit in; cite only the plans, specs, architecture documents
 guides a reviewer must read:
 
 ```shell
-<invocation> <url> --api "$(jq -r .comparison.route <tmp>/stack.json)&group=type:docs" --format json > <tmp>/docs.json &&
+<invocation> api "$(jq -r .comparison.route <tmp>/stack.json)&group=type:docs" -C <url> --json > <tmp>/docs.json &&
   jq -r '.manifest.files[] | select((.new // .old).path | test("(^|/)(changelog\\.d|tests?|fixtures|golden)/") | not) | "\(.kind) +\(.additions) \((.new // .old).path)"' <tmp>/docs.json
 ```
 
@@ -662,13 +663,13 @@ every layer, rather than from GitHub, and its own guide with the outline and ste
 recipes of [Publish and Confirm It](#publish-and-confirm-it), `<n>` the layer’s number:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/pull?number=<n>' --format json > <tmp>/layer.json &&
+<invocation> api '/api/plugin/github/pull?number=<n>' -C <url> --json > <tmp>/layer.json &&
   jq -r '.state, .record.pull.body_truncated, .record.pull.body' <tmp>/layer.json
 ```
 
 - `.state` is `current` for a record fetched moments ago and `stale` for an older one,
   whose description may predate an edit made since: when the exact wording matters, read
-  that layer’s URL with `--no-serve` first.
+  that layer’s URL with `metab fetch` first.
 - When `.record.pull.body_truncated` is true, the record holds only the start of a long
   description: read it from GitHub, `gh pr view <n> --json body --jq .body`.
 
@@ -681,15 +682,16 @@ Write that layer’s whole description to a file, its own prose and guide and th
 `gh pr edit <layer> --body-file <tmp>/body.md`. An edit of a description moves no head,
 so it starts no CI run and leaves the layer’s own guide current.
 As for a pull request’s guide, nothing checks the block before it is published: refresh
-the record of the layer you published to with `<invocation> <layer-url> --no-serve`,
-`<layer-url>` being its pull-request URL, since `--no-serve` fetches a record only for a
-pull-request URL, and check it as in [Publish and Confirm It](#publish-and-confirm-it);
-then read the guide’s outline from `/api/plugin/github/guided-review?stack=<s>` with
-that section’s outline recipe, then read each step, with `<k>` from 1 to `.step_count`,
-and fix and publish again until every step reads as below:
+the record of the layer you published to with `<invocation> fetch <layer-url>`,
+`<layer-url>` being its pull-request URL, since `metab fetch` fetches a record only for
+a pull-request URL, and check it as in
+[Publish and Confirm It](#publish-and-confirm-it); then read the guide’s outline from
+`/api/plugin/github/guided-review?stack=<s>` with that section’s outline recipe, then
+read each step, with `<k>` from 1 to `.step_count`, and fix and publish again until
+every step reads as below:
 
 ```shell
-<invocation> <url> --api '/api/plugin/github/guided-review?stack=<s>&step=<k>' --format json > <tmp>/step.json &&
+<invocation> api '/api/plugin/github/guided-review?stack=<s>&step=<k>' -C <url> --json > <tmp>/step.json &&
   jq -r '.state, .carrier, (.message // .reason // empty), (.title // empty), (.note // empty), (.references[]? | [.kind, .pull, .path, .commit, .side, .start_line, .end_line, .state] | map(select(. != null) | tostring) | join(" "))' <tmp>/step.json
 ```
 
@@ -710,14 +712,14 @@ reads out of date until you refresh it.
 Its pins are always the whole stack’s pair, `.comparison.left` and `.comparison.right`,
 never the pair of the layer that carries it, so moving them to a new top is the refresh.
 
-`--present` cannot name a stack’s page.
+`metab open` cannot name a stack’s page.
 To show the user the guide, present the top layer’s pull-request URL and tell them to
 choose **Stack Overview** in its stack menu, or serve the repository’s URL with
-`--no-open` ([Serve It](agent-presenting-targets.md#serve-it)) and give them
-`<origin>/stack/<s>/guided`, `<origin>` being the start of the address on its
+`metab serve <url> --no-open` ([Serve It](agent-presenting-targets.md#serve-it)) and
+give them `<origin>/stack/<s>/guided`, `<origin>` being the start of the address on its
 `Serving <root> at <url>` line.
-`<invocation> <url> --show /stack/<s>` reports `guide=#N tab=guided` when the page opens
-on the guide, `N` being the layer that carries it.
+`<invocation> show /stack/<s> -C <url>` reports `guide=#N tab=guided` when the page
+opens on the guide, `N` being the layer that carries it.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

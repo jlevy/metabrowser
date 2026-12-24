@@ -70,6 +70,7 @@ def test_no_document_moves_when_its_faces_land(tmp_path: Path, chrome_profile: P
     server = subprocess.Popen(
         [
             str(_METAB),
+            "serve",
             str(served),
             "--no-open",
             "--port",

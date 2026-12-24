@@ -15,356 +15,63 @@ patterns:
 ---
 # Golden tests: top-level CLI surface
 
-Console goldens for the flat `metab` command per
+Console goldens for the subcommand `metab` CLI per
 `tbd guidelines golden-testing-guidelines`. Regenerate after an intended change with
 `make golden-update` and review the diff.
 
-## Test: --help shows the full mode-grouped option surface
+## Test: --help shows the grouped subcommand surface
 
 ```console
 $ metab --help
+Usage: metab [OPTIONS] COMMAND [ARGS]...
 
- Usage: metab [OPTIONS] [ROOT_ARG]
+  Browse local files, Git history, and GitHub pull requests from your browser or
+  terminal.
 
- Browse local files from your web browser, with extensible plugin-based
- rendering of Markdown, code, JSON, YAML, logs, and other files.
+Global Options:
+  --json               Output structured JSON to stdout.
+  --color <when>       Colorize output: auto, always, never (default: auto).
+  --cache-dir <path>   Override repository cache directory (METABROWSER_CACHE_DIR).
+  --config-dir <path>  Override configuration directory (METABROWSER_CONFIG_DIR).
+  --log-level <level>  Log verbosity: debug, info, warning, error, critical.
+  --version            Show version and exit.
+  -h, --help           Show this message and exit.
 
- Serving is the default: `metab .` serves the current directory and opens
- it in your browser. Select another operation with a mode flag.
+Viewing & Serving:
+  open     Open a folder, file, or GitHub URL in the app or a browser.
+  serve    Serve a target on a local HTTP server until stopped.
+  remote   Serve a remote directory through an SSH or GCP tunnel.
+  fetch    Clone or refresh a Git/GitHub source into the cache.
 
- Data modes read the same server the browser reads, without a browser or a
- listening port: --api issues one route, --show reports the four layers
- behind one selection, --walk dumps the inventory, --diff shows a change
- set. A file:// or https:// Git source, or a GitHub web URL, is served, shown,
- or checked at the commit it selects under the untrusted profile; --no-serve
- only acquires it into the cache. Diagnostics: --check-api, --plugins,
- --plugin, --doctor.
- Remote serving: --remote. --present opens ROOT in the macOS app or a browser.
- --event-log opens Metabrowser's own event log.
- Recent targets: --recent, --recent-add, --recent-forget, --recent-clear.
- Repository cache: --cache-list and --cache-clean.
+Inspecting Data:
+  show     Show route, kind, views, and model for one selection.
+  api      Issue one /api/ route in-process without a listening port.
+  walk     Walk a local directory inventory (text, JSON, YAML).
+  diff     Compute a change set, patch hunks, or apply check.
 
-╭─ Arguments ──────────────────────────────────────────────────────────────────╮
-│   [root]      TEXT  Root directory to serve, check, or walk; a file may be   │
-│                     served directly. https, ssh, and file:// clone URLs and  │
-│                     GitHub web URLs are Git sources, not local paths. An     │
-│                     https:// or file:// source is acquired into the cache    │
-│                     and opened at the commit its URL selects, or its default │
-│                     branch's, always untrusted; --no-serve only acquires it; │
-│                     ssh stays closed. With no ROOT and no mode, prints help. │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --help-topic        TOPIC  Read an installed manual. Use 'index' for the     │
-│                            topic list.                                       │
-│ --version                  Show the installed version and exit.              │
-│ --help                     Show this message and exit.                       │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Shared by multiple modes (each option names its modes) ─────────────────────╮
-│ --cache-dir                PATH              Exact cache directory;          │
-│                                              overrides METABROWSER_CACHE_DIR │
-│                                              and XDG_CACHE_HOME.             │
-│ --config-dir               PATH              Exact configuration directory;  │
-│                                              overrides                       │
-│                                              METABROWSER_CONFIG_DIR and      │
-│                                              XDG_CONFIG_HOME.                │
-│ --checkout                 PATH              Borrow objects from this        │
-│                                              checkout of the Git source      │
-│                                              instead of cloning, so only     │
-│                                              what it lacks is fetched.       │
-│                                              Remembered from then on; never  │
-│                                              written to. Applies when        │
-│                                              serving, --api, --show,         │
-│                                              --check-api, and --no-serve on  │
-│                                              a Git source.                   │
-│ --ref                      NAME              Open a local checkout on this   │
-│                                              branch, tag, remote-tracking    │
-│                                              branch, or commit ID, read from │
-│                                              its Git objects, where it would │
-│                                              open on its working tree.       │
-│                                              Nothing is checked out or       │
-│                                              written. ROOT must be the       │
-│                                              repository's root. Applies when │
-│                                              serving and to --api, --show,   │
-│                                              and --check-api.                │
-│ --event-log                                  Open Metabrowser's own event    │
-│                                              log: ROOT is the directory a    │
-│                                              served metab writes it to       │
-│                                              (under METABROWSER_STATE_DIR,   │
-│                                              else                            │
-│                                              XDG_STATE_HOME/metabrowser,     │
-│                                              else                            │
-│                                              ~/.local/state/metabrowser),    │
-│                                              and serving opens its newest    │
-│                                              segment as spans and latencies. │
-│                                              Applies when serving and to     │
-│                                              --api, --show, --walk, and      │
-│                                              --check-api.                    │
-│ --path                     TEXT              Serve and present: relative     │
-│                                              path from ROOT to select on     │
-│                                              launch. Walk: subtree for a     │
-│                                              JSON/YAML all-at-once tree      │
-│                                              envelope. Remote: remote        │
-│                                              directory to serve (required).  │
-│ --no-open                                    Don't auto-open the browser     │
-│                                              (serve and remote modes).       │
-│ --plugins-dir              PATH              Extra plugin directory; each    │
-│                                              subdirectory containing         │
-│                                              manifest.toml is loaded. May be │
-│                                              passed multiple times. Combines │
-│                                              additively with the             │
-│                                              METABROWSER_PLUGINS_DIRS env    │
-│                                              var (env-var dirs first, then   │
-│                                              CLI; deduped). Applies when     │
-│                                              serving, checking APIs, issuing │
-│                                              --api or --show, and to the     │
-│                                              plugin modes.                   │
-│ --log-level                LEVEL             Log verbosity: DEBUG, INFO,     │
-│                                              WARNING, ERROR, CRITICAL. DEBUG │
-│                                              traces the inventory walker     │
-│                                              (rewalk targets + resolved      │
-│                                              paths). Overrides               │
-│                                              METABROWSER_LOG_LEVEL. Applies  │
-│                                              when serving, walking, issuing  │
-│                                              --api or --show, checking APIs, │
-│                                              or acquiring with --no-serve.   │
-│ --untrusted                                  Conservative content-trust      │
-│                                              profile: turn active content    │
-│                                              off, as --no-active-content     │
-│                                              does, and keep mutations off.   │
-│                                              Individual flags override it.   │
-│                                              Env: METAB_UNTRUSTED=1. Applies │
-│                                              when serving and to --api,      │
-│                                              --show, and --check-api.        │
-│ --no-active-content                          Turn active content off:        │
-│                                              Markdown renders as inert       │
-│                                              markup, the page carries a      │
-│                                              strict Content-Security-Policy, │
-│                                              and /raw omits allow-scripts    │
-│                                              from its sandbox. Env:          │
-│                                              METAB_ACTIVE_CONTENT=0. Applies │
-│                                              when serving and to --api,      │
-│                                              --show, and --check-api.        │
-│ --allow-edits                                Publish the mutations           │
-│                                              capability as on. No write      │
-│                                              route consumes it yet. Env:     │
-│                                              METAB_ALLOW_EDITS=1. Overrides  │
-│                                              --untrusted for mutations.      │
-│                                              Applies when serving and to     │
-│                                              --api, --show, and --check-api. │
-│ --format                   FORMAT            Output format: text (human      │
-│                                              report) | json | yaml. Walk and │
-│                                              diff: json/yaml dump the exact  │
-│                                              data the browser consumes.      │
-│                                              Show: json reports the four     │
-│                                              layers as an object. Present:   │
-│                                              json prints the target or the   │
-│                                              report as one object. Api: json │
-│                                              or yaml prints the envelope     │
-│                                              alone, so stdout parses; unset  │
-│                                              prints the route and status     │
-│                                              above it, as JSON.              │
-│                                              [default: text]                 │
-│ --min-size                 SIZE              Walk and cache: select items at │
-│                                              least this large. Bytes or a    │
-│                                              k/m/g suffix (10m).             │
-│ --index-timeout            SECONDS [x>=0.1]  Maximum time to wait for the    │
-│                                              inventory to finish. Applies to │
-│                                              --api, --show, and --check-api. │
-│                                              [default: 60.0]                 │
-│ --json                                       Emit structured JSON (plugin    │
-│                                              modes, --recent, and            │
-│                                              --settings).                    │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Modes (default: serve ROOT) ────────────────────────────────────────────────╮
-│ --settings                    List global settings and their defaults; use   │
-│                               --set or --reset to change one.                │
-│ --walk                        Walk ROOT with the inventory walker and dump   │
-│                               the result (no server).                        │
-│ --diff                 SPEC   Show a change set: BASE..TARGET, one revision  │
-│                               (against its first parent), or a .patch/.diff  │
-│                               file under ROOT.                               │
-│ --api                  ROUTE  Issue one /api/ route through the real request │
-│                               stack and print the normalized envelope (no    │
-│                               browser, no listening port).                   │
-│ --show                 PATH   Report the four layers for one selection:      │
-│                               route, kind, views, and a model summary.       │
-│ --check-api                   Run the navigation API scenario without a      │
-│                               browser or listening port.                     │
-│ --no-serve                    Acquire a file:// or https:// Git source into  │
-│                               the cache without starting a server.           │
-│ --remote               HOST   SSH into HOST, start metab there, and tunnel   │
-│                               it to localhost. Pass the remote directory     │
-│                               with --path.                                   │
-│ --plugins                     List every discovered plugin.                  │
-│ --plugin               NAME   Print the full resolved manifest for one       │
-│                               plugin.                                        │
-│ --doctor                      Diagnose the runtime, Git, GitHub CLI, paths,  │
-│                               and plugins. Show remedies for setup issues.   │
-│                               Use --json for automation; blocking problems   │
-│                               exit nonzero.                                  │
-│ --present                     Hand ROOT, a folder, a file, or a GitHub URL,  │
-│                               to the Metabrowser macOS app through           │
-│                               LaunchServices and report what was sent.       │
-│                               Clones and serves nothing. Exit 3 when ROOT    │
-│                               cannot be presented, 4 when no app takes it, 5 │
-│                               when LaunchServices could not be asked or      │
-│                               refused it.                                    │
-│ --recent                      List the recent targets: the folders and       │
-│                               repositories opened lately, most recent first. │
-│                               A serve records its ROOT when run at a         │
-│                               terminal or with METABROWSER_RECORD_RECENT=1.  │
-│ --recent-add                  Record ROOT as a recent target, as serving it  │
-│                               would, without serving.                        │
-│ --recent-forget               Remove ROOT from the recent targets.           │
-│ --recent-clear                Empty the list of recent targets.              │
-│ --cache-list                  Inspect repository cache entries, their        │
-│                               allocated size, and recorded age.              │
-│ --cache-clean                 Preview selected repository cache removals.    │
-│                               Add --apply to delete them.                    │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Settings (--settings) ──────────────────────────────────────────────────────╮
-│ --set          NAME VALUE  Save a global setting (--settings only). Saving   │
-│                            its default removes the override.                 │
-│ --reset        NAME        Remove one global setting override (--settings    │
-│                            only).                                            │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Diff (--diff SPEC) ─────────────────────────────────────────────────────────╮
-│ --diff-patch        PATH  Print one changed file's hunks from the comparison │
-│                           (--diff only).                                     │
-│ --diff-check              Run the apply oracle: rebuild the target tree and  │
-│                           compare hashes (--diff only).                      │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ API (--api ROUTE) ──────────────────────────────────────────────────────────╮
-│ --data        FILE  Send FILE as the request body, making the request a POST │
-│                     (--api only). - reads it from standard input.            │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Repository cache (--cache-list / --cache-clean) ────────────────────────────╮
-│ --older-than          DAYS  Select entries last used more than this many     │
-│                             days ago (e.g. 30d).                             │
-│ --source              SLUG  Select this exact cache source. Repeatable.      │
-│ --store               KEY   Select this exact Git store. Repeatable.         │
-│ --all                       Select every managed cache payload.              │
-│ --apply                     Permanently remove the selected payloads from an │
-│                             idle cache.                                      │
-│ --admit-legacy              Allow whole-cache cleanup on a recognized older  │
-│                             layout after stopping old clients.               │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Serve ──────────────────────────────────────────────────────────────────────╮
-│ --port               INTEGER RANGE               Server port.                │
-│                      [1<=x<=65535]               [default: 8411]             │
-│ --host               TEXT                        Host to bind to. A concrete │
-│                                                  value is automatically      │
-│                                                  permitted by the            │
-│                                                  Host-header allowlist;      │
-│                                                  wildcard binds (0.0.0.0,    │
-│                                                  ::) use loopback for the    │
-│                                                  local URL, and additional   │
-│                                                  trusted names can be        │
-│                                                  allowed with                │
-│                                                  METABROWSER_ALLOWED_HOSTS   │
-│                                                  (see SECURITY.md).          │
-│                                                  [default: 127.0.0.1]        │
-│ --exit-on-eof                                    Stop serving when stdin     │
-│                                                  closes, as it does when the │
-│                                                  process that started the    │
-│                                                  server and holds its stdin  │
-│                                                  exits, even by crashing. It │
-│                                                  also marks the macOS app's  │
-│                                                  start: on a loopback bind,  │
-│                                                  outside a remote session, a │
-│                                                  loopback client is then     │
-│                                                  sent its answers            │
-│                                                  uncompressed.               │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Walk (--walk) ──────────────────────────────────────────────────────────────╮
-│ --stream       --all-at-once                          Streaming emits one    │
-│                                                       walker record per line │
-│                                                       (json→JSONL, yaml→doc  │
-│                                                       stream), in walk order │
-│                                                       (the SSE upsert        │
-│                                                       surface). All-at-once  │
-│                                                       emits the full         │
-│                                                       /api/tree envelope.    │
-│                                                       Ignored for --format   │
-│                                                       text.                  │
-│                                                       [default: all-at-once] │
-│ --detail                        LEVEL                 Text-report detail:    │
-│                                                       summary | dirs | all   │
-│                                                       (only with --format    │
-│                                                       text).                 │
-│                                                       [default: all]         │
-│ --max-depth                     INTEGER RANGE [x>=0]  Max walk depth.        │
-│                                                       [default: 20]          │
-│ --max-files                     INTEGER RANGE [x>=1]  Max files before       │
-│                                                       truncation for this    │
-│                                                       walk; otherwise use    │
-│                                                       the global             │
-│                                                       inventory_max_files    │
-│                                                       setting.               │
-│ --type                          TOKEN                 Keep only files of     │
-│                                                       this type: an          │
-│                                                       extension (.md,        │
-│                                                       .min.js) or a whole    │
-│                                                       filename (README).     │
-│                                                       Repeatable, or         │
-│                                                       comma-separated.       │
-│ --age                           WINDOW                Keep only files        │
-│                                                       modified within a      │
-│                                                       window: live, 1h, 24h, │
-│                                                       7d, 30d.               │
-│ --ignored      --no-ignored                           Include gitignored     │
-│                                                       entries in the         │
-│                                                       filtered result.       │
-│                                                       [default: ignored]     │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Remote (--remote) ──────────────────────────────────────────────────────────╮
-│ --base-port          INTEGER RANGE               Starting port for local +   │
-│                      [1<=x<=65535]               remote port search (walks   │
-│                                                  upward).                    │
-│                                                  [default: 8411]             │
-│ --ssh-options        TEXT                        Extra SSH flags (e.g. '-i   │
-│                                                  ~/.ssh/mykey').             │
-│ --gcp                                            Use gcloud compute ssh      │
-│                                                  instead of plain ssh.       │
-│ --zone               TEXT                        GCP zone (only with --gcp). │
-│                                                  [default: us-central1-b]    │
-│ --project            TEXT                        GCP project (only with      │
-│                                                  --gcp).                     │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Present (--present) ────────────────────────────────────────────────────────╮
-│ --dry-run                     Resolve ROOT and print where --present would   │
-│                               open it and why, looking the app up but        │
-│                               sending nothing and starting no server.        │
-│ --app-bundle-id        ID     The app to hand ROOT to, by bundle identifier, │
-│                               instead of the release build and then the      │
-│                               development build. Env:                        │
-│                               METABROWSER_APP_BUNDLE_ID.                     │
-│ --open-in              WHERE  Where --present opens ROOT: auto (the app when │
-│                               an installed build takes it, otherwise a       │
-│                               browser on a metab server started for it), app │
-│                               (the app or nowhere), or browser. Env:         │
-│                               METABROWSER_OPEN_IN; otherwise open_in in      │
-│                               config.yml; default auto.                      │
-╰──────────────────────────────────────────────────────────────────────────────╯
+State & Extensions:
+  config   Manage global settings (show, get, set, reset).
+  cache    Manage the repository cache (list, clean).
+  recent   Manage recent targets (list, add, forget, clear).
+  plugins  Inspect discovered plugins (list, show).
+  logs     Inspect or open Metabrowser's own event log.
 
- Examples:
- metab .
- metab ./path/to/directory --no-open
- metab . --walk --format json
- metab . --api '/api/tree?depth=2'
- metab . --show README.md
- metab . --check-api
- metab file:///path/to/repo.git
- metab file:///path/to/repo.git --no-serve
- metab --remote example-host --path /srv/shared-files
- metab ./notes/report.md --present
- metab --event-log
- metab --plugins
- Setup: metab --doctor; metab --help-topic installation
- Git history and public clones need Git.
- Private GitHub URLs and fresh PR data also need signed-in gh.
- Manuals: metab --help-topic index
- Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md
+Diagnostics & Docs:
+  doctor   Diagnose runtime, Git, gh, storage, app handoff, and plugins.
+  check    Run the in-process navigation API smoke check without a browser.
+  docs     List or read bundled manuals.
+  help     Display help for any command.
+
+Quick Start:
+  metab open .                                 Open the current folder
+  metab serve . --no-open                      Serve locally without opening a browser
+  metab open https://github.com/owner/repo/pull/123
+  metab show README.md                         Inspect how Metabrowser renders a file
+  metab api /api/routes --json                 List all server API routes
+  metab doctor                                 Check your installation and tools
+
+Run `metab help <command>` for command options, or `metab docs` for full manuals.
+Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md
 ? 0
 ```
 
@@ -394,13 +101,13 @@ metab [VERSION]
 ## Test: discover and read installed manuals
 
 ```console
-$ metab --help-topic index > manual-topics.txt
+$ metab docs > manual-topics.txt
 ? 0
 ```
 
 ```console
 $ awk '{$1 = $1; print}' manual-topics.txt
-Manuals (metab --help-topic TOPIC)
+Manuals (`metab docs <topic>`):
 installation [WORDS] Install the CLI, the Mac app, or the skill
 concepts [WORDS] Roots, sources, addresses, models, and views
 design [WORDS] Metabrowser system design and principles
@@ -424,7 +131,7 @@ plugins [WORDS] Plugin manifests, browser SDK, and data hooks
 ```
 
 ```console
-$ metab --help-topic concepts > concepts.md
+$ metab docs concepts > concepts.md
 ? 0
 ```
 

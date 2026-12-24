@@ -1,4 +1,4 @@
-# metab <ROOT>/资料 --api '/api/rollup?path=&depth=0' --format json
+# metab api '/api/rollup?path=&depth=0' -C <ROOT>/资料 --json
 exit: 0
 --- stdout ---
 {
@@ -215,7 +215,7 @@ exit: 0
 }
 --- stderr ---
 
-# metab <ROOT>/资料 --api '/api/rollup?path=子目录&depth=0' --format json
+# metab api '/api/rollup?path=子目录&depth=0' -C <ROOT>/资料 --json
 exit: 0
 --- stdout ---
 {

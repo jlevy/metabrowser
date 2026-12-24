@@ -54,7 +54,7 @@ and its name, so `notes v2.md` is `src/lib/notes v2.md`. The envelope says
 `"encoding": "compact"`.
 
 ```console
-$ metab denseroot --api '/api/rollup?path=src&depth=max&top=max&nodes=max&encoding=compact'
+$ metab api '/api/rollup?path=src&depth=max&top=max&nodes=max&encoding=compact' -C denseroot
 api: /api/rollup?path=src&depth=max&top=max&nodes=max&encoding=compact
 status: 200
 {
@@ -421,7 +421,7 @@ status: 200
 one above: `src` still counts 10 files, 8 of them unignored.
 
 ```console
-$ metab denseroot --api '/api/rollup?path=src&depth=max&top=max&nodes=max&ignored=exclude'
+$ metab api '/api/rollup?path=src&depth=max&top=max&nodes=max&ignored=exclude' -C denseroot
 api: /api/rollup?path=src&depth=max&top=max&nodes=max&ignored=exclude
 status: 200
 {
@@ -786,7 +786,7 @@ At the root, `build/` is left out, while the root’s totals still count its fil
 `dominant_ext` count every file.
 
 ```console
-$ metab denseroot --api '/api/rollup?path=.&depth=1&ignored=exclude&encoding=compact' > root.out
+$ metab api '/api/rollup?path=.&depth=1&ignored=exclude&encoding=compact' -C denseroot > root.out
 ? 0
 ```
 
@@ -844,7 +844,7 @@ budget did not reach.
 With ignored entries included, `trace.log` spends a node like any other.
 
 ```console
-$ metab denseroot --api '/api/rollup?path=src&depth=max&top=max&nodes=8'
+$ metab api '/api/rollup?path=src&depth=max&top=max&nodes=8' -C denseroot
 api: /api/rollup?path=src&depth=max&top=max&nodes=8
 status: 200
 {

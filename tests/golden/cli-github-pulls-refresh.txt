@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls
+# metab api /api/plugin/github/pulls -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls
@@ -34,7 +34,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -129,7 +129,7 @@ gh api graphql catalog state=all cursor=all-200
 gh api graphql catalog state=all cursor=all-300
 gh api graphql catalog state=all cursor=all-400
 gh api graphql catalog state=all cursor=all-500
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2'
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2
@@ -244,7 +244,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2&after=605'
+# metab api '/api/plugin/github/pulls?limit=2&after=605' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2&after=605
@@ -252,7 +252,7 @@ status: 200
 {"list": "open", "total": 598, "fetched": 598, "complete": true, "rows": 2, "first": 604, "last": 603, "next_after": 603}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2&after=10'
+# metab api '/api/plugin/github/pulls?limit=2&after=10' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2&after=10
@@ -260,7 +260,7 @@ status: 200
 {"list": "open", "total": 598, "fetched": 598, "complete": true, "rows": 2, "first": 7, "last": 606, "next_after": 606}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -321,7 +321,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -369,7 +369,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=closed'
+# metab api '/api/plugin/github/pulls?state=closed' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=closed
@@ -478,7 +478,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&limit=0'
+# metab api '/api/plugin/github/pulls?state=all&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=all&limit=0
@@ -526,7 +526,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?q=9'
+# metab api '/api/plugin/github/pulls?q=9' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?q=9
@@ -546,7 +546,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?q=%23++GUIDE+say'
+# metab api '/api/plugin/github/pulls?q=%23++GUIDE+say' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?q=%23++GUIDE+say
@@ -566,7 +566,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?q=%23'
+# metab api '/api/plugin/github/pulls?q=%23' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?q=%23
@@ -574,7 +574,7 @@ status: 200
 {"rows": [[606, "open"], [605, "open"], [604, "open"], [603, "open"], [602, "open"], [601, "open"], [600, "open"], [599, "open"], [598, "open"], [597, "open"], [596, "open"], [595, "open"]], "complete": true, "limited": false, "truncated": true, "refreshing": false}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=open&q=%239'
+# metab api '/api/plugin/github/pulls?state=open&q=%239' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=open&q=%239
@@ -582,7 +582,7 @@ status: 200
 {"rows": [[9, "closed"], [99, "open"], [98, "open"], [97, "open"], [96, "open"], [95, "open"], [94, "open"], [93, "open"], [92, "open"], [91, "open"], [90, "open"]], "complete": true, "limited": false, "truncated": false, "refreshing": false}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?q=work+item+5'
+# metab api '/api/plugin/github/pulls?q=work+item+5' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?q=work+item+5
@@ -591,7 +591,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The clock moves on 61 s, to 2026-09-17T12:01:01Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -692,7 +692,7 @@ status: 200
 --- gh ---
 gh api user
 gh api graphql catalog state=updated cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2'
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=2
@@ -700,7 +700,7 @@ status: 200
 {"list": "open", "total": 599, "fetched": 599, "complete": true, "rows": 2, "first": 607, "last": 10, "next_after": 10}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?after=10&limit=2'
+# metab api '/api/plugin/github/pulls?after=10&limit=2' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?after=10&limit=2
@@ -708,7 +708,7 @@ status: 200
 {"list": "open", "total": 599, "fetched": 599, "complete": true, "rows": 2, "first": 7, "last": 606, "next_after": 606}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&at=10&limit=2'
+# metab api '/api/plugin/github/pulls?state=all&at=10&limit=2' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=all&at=10&limit=2
@@ -788,7 +788,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -892,7 +892,7 @@ gh api user
 gh auth status
 gh api graphql catalog state=open cursor=start
 gh api graphql statuses cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -940,7 +940,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -1044,7 +1044,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql statuses cursor=start
 ## A visible pull request prepares its description from one GraphQL batch.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-cores-prepare --data request.json
+# metab api /api/plugin/github/pull-cores-prepare -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-cores-prepare
@@ -1202,7 +1202,7 @@ status: 200
 gh api graphql visible-cores numbers=7
 ## The clock moves on 61 s, to 2026-09-17T12:02:02Z.
 ## A new command reopens the prepared description from disk without GitHub.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -1350,7 +1350,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The prepared description renders as Markdown from the core alone, without GitHub, so a page shows a preview's description rendered while its record is fetched (mb-d59o).
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-markdown?number=7&part=body'
+# metab api '/api/plugin/github/pull-markdown?number=7&part=body' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-markdown?number=7&part=body
@@ -1366,7 +1366,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A core holds the description alone, so any other part waits for the record.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-markdown?number=7&part=review/1'
+# metab api '/api/plugin/github/pull-markdown?number=7&part=review/1' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-markdown?number=7&part=review/1
@@ -1378,7 +1378,7 @@ status: 404
 --- stderr ---
 Error: /api/plugin/github/pull-markdown?number=7&part=review/1 returned HTTP 404
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-cores-prepare --data request.json
+# metab api /api/plugin/github/pull-cores-prepare -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-cores-prepare
@@ -1395,7 +1395,7 @@ status: 200
 {"state": "open", "window": {"id": "reopened-7", "generation": "<CATALOG_EPOCH_2>:0"}, "numbers": [7]}
 --- gh ---
 ## A leased member remains unfinished while cached siblings retain coverage.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-cores-prepare --data request.json
+# metab api /api/plugin/github/pull-cores-prepare -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-cores-prepare
@@ -1416,7 +1416,7 @@ status: 200
 {"state": "all", "window": {"id": "leased-8", "generation": "<CATALOG_EPOCH_2>:1"}, "numbers": [7, 8]}
 --- gh ---
 ## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter automatic work leaves to the reader. A batch that would read GitHub is held, with no request; one the cache covers is still answered.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-cores-prepare --data request.json
+# metab api /api/plugin/github/pull-cores-prepare -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-cores-prepare
@@ -1429,7 +1429,7 @@ status: 200
 --- body ---
 {"state": "all", "window": {"id": "held-8", "generation": "<CATALOG_EPOCH_2>:1"}, "numbers": [8]}
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-cores-prepare --data request.json
+# metab api /api/plugin/github/pull-cores-prepare -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-cores-prepare
@@ -1446,7 +1446,7 @@ status: 200
 {"state": "all", "window": {"id": "held-8", "generation": "<CATALOG_EPOCH_2>:1"}, "numbers": [7]}
 --- gh ---
 ## The same batch for rows on screen is not held by the floor, which is a reserve for the reader: what the reader is looking at is still read.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-cores-prepare --data request.json
+# metab api /api/plugin/github/pull-cores-prepare -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202
@@ -1456,7 +1456,7 @@ status: 202
 {"state": "all", "window": {"id": "held-8", "generation": "<CATALOG_EPOCH_2>:1"}, "numbers": [8], "lane": "visible"}
 --- gh ---
 gh api graphql visible-cores numbers=8
-# metab root --api /api/cache/source/github-com-octo-demo-9vhngza0oa1
+# metab api /api/cache/source/github-com-octo-demo-9vhngza0oa1 -C root
 exit: 0
 --- stdout ---
 api: /api/cache/source/github-com-octo-demo-9vhngza0oa1
@@ -1513,7 +1513,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## Clearing the repository's GitHub cache removes every file the plugin keeps for it, and nothing of the source or its store; the list is then not cached until a refresh fetches it again.
-# metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
 exit: 0
 --- stdout ---
 api: /api/plugin/github/cache-clear
@@ -1526,7 +1526,7 @@ status: 200
 --- body ---
 {}
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?limit=0
@@ -1558,7 +1558,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh

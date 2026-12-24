@@ -1,6 +1,6 @@
 ## Name a linked worktree: its common directory lends, and nothing is copied.
 
-# metab https://github.com/octo/demo/pull/1 --checkout <ROOT>/feature-x --no-serve
+# metab fetch https://github.com/octo/demo/pull/1 --checkout <ROOT>/feature-x
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -22,7 +22,7 @@ refs/remotes/origin/trunk 0b51e0167804d26271bf05e7c4304bfd87d67e01
 
 ## Remembered: no flag, from any directory.
 
-# metab https://github.com/octo/demo/pull/1 --api /api/source/status
+# metab api /api/source/status -C https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -61,7 +61,7 @@ selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
-# metab https://github.com/octo/demo --api '/api/source/refs?kind=branch'
+# metab api '/api/source/refs?kind=branch' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/source/refs?kind=branch
@@ -108,7 +108,7 @@ status: 200
 }
 --- stderr ---
 
-# metab https://github.com/octo/demo --api /api/cache/stores
+# metab api /api/cache/stores -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -160,7 +160,7 @@ status: 200
 
 ## A published store wins: another checkout named changes nothing.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/other --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/other
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -174,7 +174,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 
 ## Inside a checkout without the flag: a full clone, and the flag once.
 
-# metab https://github.com/octo/demo --no-serve
+# metab fetch https://github.com/octo/demo
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -182,11 +182,11 @@ slug: github-com-octo-demo-9vhngza0oa1
 store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 0b51e0167804d26271bf05e7c4304bfd87d67e01
 --- stderr ---
-this directory is a checkout of https://github.com/octo/demo; to borrow its objects instead of cloning: metab https://github.com/octo/demo --checkout <ROOT>/checkout
+this directory is a checkout of https://github.com/octo/demo; to borrow its objects instead of cloning: metab serve https://github.com/octo/demo --checkout <ROOT>/checkout
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
 
-# metab https://github.com/octo/demo --no-serve
+# metab fetch https://github.com/octo/demo
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -196,7 +196,7 @@ revision: 0b51e0167804d26271bf05e7c4304bfd87d67e01
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 
-# metab https://github.com/octo/demo --api /api/cache/stores
+# metab api /api/cache/stores -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -246,7 +246,7 @@ status: 200
 
 ## A full mirror already here is kept.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/checkout --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/checkout
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -259,7 +259,7 @@ using the clone of https://github.com/octo/demo cached in <HOME>, fetched less t
 
 ## A checkout that cannot lend falls to a full clone and says why.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/spoiled-partial --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/spoiled-partial
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -271,7 +271,7 @@ the checkout is a partial clone, which cannot be borrowed from; cloning
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
 
-# metab https://github.com/octo/demo --checkout <ROOT>/spoiled-promisor --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/spoiled-promisor
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -283,7 +283,7 @@ the checkout is a partial clone, which cannot be borrowed from; cloning
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
 
-# metab https://github.com/octo/demo --checkout <ROOT>/spoiled-alternates --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/spoiled-alternates
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -295,7 +295,7 @@ the checkout borrows objects itself; cloning
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
 
-# metab https://github.com/octo/demo --checkout <ROOT>/spoiled-format --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/spoiled-format
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -309,27 +309,27 @@ cloned https://github.com/octo/demo in 0.0 s
 
 ## A path that is no checkout of the repository is refused, and says what it found.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/elsewhere --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/elsewhere
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: --checkout <ROOT>/elsewhere is not a checkout of https://github.com/octo/demo: origin is https://github.com/a/b; upstream is https://github.com/c/d
 
-# metab https://github.com/octo/demo --checkout <ROOT>/empty --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/empty
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: --checkout <ROOT>/empty is not a Git checkout: it has no .git and is no Git directory
 
-# metab <ROOT>/empty --checkout <ROOT>/empty --api /api/source/status
+# metab api /api/source/status -C <ROOT>/empty --checkout <ROOT>/empty
 exit: 1
 --- stdout ---
 --- stderr ---
-Error: --checkout names a checkout for a Git source to borrow objects from, and ROOT is a local path
+Error: --checkout names a checkout for a Git source to borrow objects from, and the target is a local path
 
 ## A checkout whose remote is a fork lends through the remote that is the source.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/fork --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/fork
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -344,7 +344,7 @@ cloned https://github.com/octo/demo in 0.0 s
 
 ## A depth-3 clone of a merge-heavy history, where Git alone answers A1 and the truth is A4 (2450c5fafb08ffe7cd0020e0b94edd7f598ccd91). With no rounds of deepening allowed: base_uncertain, no diff.
 
-# metab https://github.com/octo/demo/pull/1 --checkout <ROOT>/shallow --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1 --checkout <ROOT>/shallow
 exit: 0
 --- stdout ---
 {
@@ -364,7 +364,7 @@ selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
-# metab https://github.com/octo/demo/pull/1 --api /api/source/status
+# metab api /api/source/status -C https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -405,7 +405,7 @@ pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
 ## The same again, deepening: one round, in the store. Certain at A4.
 
-# metab https://github.com/octo/demo/pull/1 --no-serve
+# metab fetch https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -419,7 +419,7 @@ pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago, borrowing objects from <ROOT>/shallow
 
-# metab https://github.com/octo/demo/pull/1 --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 {
@@ -444,7 +444,7 @@ pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
 ## A depth-1 clone: Git's answer is empty, which is uncertain and not no history.
 
-# metab https://github.com/octo/demo/pull/1 --checkout <ROOT>/shallowest --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1 --checkout <ROOT>/shallowest
 exit: 0
 --- stdout ---
 {
@@ -464,7 +464,7 @@ selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
-# metab https://github.com/octo/demo/pull/1 --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 {
@@ -487,7 +487,7 @@ pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
 ## Offline: a comparison the record cannot settle stays base_uncertain, and asking the comparison route for the tips directly does not guess either.
 
-# metab https://github.com/octo/demo/pull/1 --checkout <ROOT>/offline --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1 --checkout <ROOT>/offline
 exit: 0
 --- stdout ---
 {
@@ -507,7 +507,7 @@ selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
-# metab https://github.com/octo/demo/pull/1 --api '/api/plugin/diff/comparison?left=3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f&right=59f44dac07a12a7c3907fbbcda78e35721c9013b&base_policy=merge_base'
+# metab api '/api/plugin/diff/comparison?left=3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f&right=59f44dac07a12a7c3907fbbcda78e35721c9013b&base_policy=merge_base' -C https://github.com/octo/demo/pull/1
 exit: 1
 --- stdout ---
 api: /api/plugin/diff/comparison?left=3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f&right=59f44dac07a12a7c3907fbbcda78e35721c9013b&base_policy=merge_base
@@ -527,7 +527,7 @@ Error: /api/plugin/diff/comparison?left=3fe5d55744d3e20e0fdcb2a6c7e774b6d48ea19f
 
 ## A commit at the boundary, A5 (7793d124d206a7532c17b11dbdce90bd0820a2f6), changes one line of f; Git grafts it into a root. Its own diff is refused as parent_unavailable rather than shown against the empty tree, and its commit detail reports what it changed as unknown.
 
-# metab https://github.com/octo/demo/pull/1 --api '/api/plugin/diff/comparison?revision=7793d124d206a7532c17b11dbdce90bd0820a2f6'
+# metab api '/api/plugin/diff/comparison?revision=7793d124d206a7532c17b11dbdce90bd0820a2f6' -C https://github.com/octo/demo/pull/1
 exit: 1
 --- stdout ---
 api: /api/plugin/diff/comparison?revision=7793d124d206a7532c17b11dbdce90bd0820a2f6
@@ -545,7 +545,7 @@ pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/diff/comparison?revision=7793d124d206a7532c17b11dbdce90bd0820a2f6 returned HTTP 404
 
-# metab https://github.com/octo/demo/pull/1 --api /api/git/commit/7793d124d206a7532c17b11dbdce90bd0820a2f6
+# metab api /api/git/commit/7793d124d206a7532c17b11dbdce90bd0820a2f6 -C https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 api: /api/git/commit/7793d124d206a7532c17b11dbdce90bd0820a2f6
@@ -583,7 +583,7 @@ pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
 ## A branch the origin deleted and the checkout collected leaves a dangling ref that would wedge every fetch. The refresh sweeps it first.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/swept --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/swept
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -607,21 +607,21 @@ refs/remotes/origin/trunk 0b51e0167804d26271bf05e7c4304bfd87d67e01
 
 ## The checkout moved: a typed refusal at open, with the recorded path and repair.
 
-# metab https://github.com/octo/demo/pull/1 --api /api/source/status
+# metab api /api/source/status -C https://github.com/octo/demo/pull/1
 exit: 1
 --- stdout ---
 --- stderr ---
-Error: the checkout this mirror borrows objects from is gone: <ROOT>/swept (lender_missing), and this mirror of https://github.com/octo/demo cannot be served without it. If it moved, or another checkout of the repository should lend instead, name it: metab https://github.com/octo/demo --checkout <new path>
+Error: the checkout this mirror borrows objects from is gone: <ROOT>/swept (lender_missing), and this mirror of https://github.com/octo/demo cannot be served without it. If it moved, or another checkout of the repository should lend instead, name it: metab serve https://github.com/octo/demo --checkout <new path>
 
-# metab https://github.com/octo/demo/pull/1 --show m
+# metab show m -C https://github.com/octo/demo/pull/1
 exit: 1
 --- stdout ---
 --- stderr ---
-Error: the checkout this mirror borrows objects from is gone: <ROOT>/swept (lender_missing), and this mirror of https://github.com/octo/demo cannot be served without it. If it moved, or another checkout of the repository should lend instead, name it: metab https://github.com/octo/demo --checkout <new path>
+Error: the checkout this mirror borrows objects from is gone: <ROOT>/swept (lender_missing), and this mirror of https://github.com/octo/demo cannot be served without it. If it moved, or another checkout of the repository should lend instead, name it: metab serve https://github.com/octo/demo --checkout <new path>
 
 ## The cache routes read records and no object, so they still answer.
 
-# metab https://github.com/octo/demo --api /api/cache/stores
+# metab api /api/cache/stores -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -671,7 +671,7 @@ status: 200
 
 ## Naming where it is now repairs it, and it is remembered.
 
-# metab https://github.com/octo/demo --checkout <ROOT>/moved --no-serve
+# metab fetch https://github.com/octo/demo --checkout <ROOT>/moved
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -683,7 +683,7 @@ borrows: <ROOT>/moved
 borrowing objects from <ROOT>/moved
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago, borrowing objects from <ROOT>/moved
 
-# metab https://github.com/octo/demo --no-serve
+# metab fetch https://github.com/octo/demo
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -694,7 +694,7 @@ borrows: <ROOT>/moved
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago, borrowing objects from <ROOT>/moved
 
-# metab https://github.com/octo/demo/pull/1 --checkout <ROOT>/absent --no-serve
+# metab fetch https://github.com/octo/demo/pull/1 --checkout <ROOT>/absent
 exit: 1
 --- stdout ---
 --- stderr ---
@@ -702,13 +702,13 @@ Error: --checkout <ROOT>/absent is not a Git checkout: it has no .git and is no 
 
 ## A store whose alternates file disagrees with its record is refused.
 
-# metab https://github.com/octo/demo --no-serve
+# metab fetch https://github.com/octo/demo
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: this cached store's record of what it borrows disagrees with its objects/info/alternates file (damaged), so it was not opened. Move the cache directory aside, or set METABROWSER_CACHE_DIR to a different directory
 
-# metab <ROOT>/empty --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>/empty
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -764,7 +764,7 @@ status: 200
 
 ## The checkout collected an ancestor, M3 (1c7d32c9919db8947b6015c121fc24b463909cd1), that the store never held: the comparison needs it, and the record says commits_unavailable, never no_merge_base.
 
-# metab https://github.com/octo/demo/pull/1 --checkout <ROOT>/collected --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1 --checkout <ROOT>/collected
 exit: 0
 --- stdout ---
 {
@@ -786,7 +786,7 @@ selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 
-# metab https://github.com/octo/demo/pull/1 --api '/api/plugin/github/pull?number=1'
+# metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1
 exit: 0
 --- stdout ---
 {

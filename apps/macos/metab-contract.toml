@@ -34,10 +34,10 @@
 
 [[command]]
 id = "version-probe"
-argv = ["--exit-on-eof", "--present", "--recent", "--version"]
+argv = ["--color", "never", "--version"]
 source = "Sources/ShellCore/Runtime/RuntimeDiscovery.swift"
 stdout = ["version"]
-note = "Setup's check of a `metab`: every flag the app needs that a version number cannot show, then --version. Exit 0 prints the version."
+note = "Setup's check of a `metab`: probes the post-redesign `--color` flag alongside --version, distinguishing post-redesign builds from pre-redesign `.devN` builds of the same minor version in one run. Exit 0 prints the version."
 
 [[command]]
 id = "version"
@@ -56,7 +56,7 @@ stderr = ["names-the-option"]
 
 [[command]]
 id = "serve"
-argv = ["{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]
+argv = ["serve", "{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}"]
 source = "Sources/ShellCore/Supervision/ServerLaunch.swift"
 stdout = ["serving"]
 stderr = ["clone-started", "cloned", "clone-cached"]
@@ -64,7 +64,7 @@ note = "One server per folder or repository. The app reads its address from the 
 
 [[command]]
 id = "serve-path"
-argv = ["{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}", "--path", "{path}"]
+argv = ["serve", "{root}", "--no-open", "--exit-on-eof", "--host", "127.0.0.1", "--port", "{port}", "--path", "{path}"]
 source = "Sources/ShellCore/Folders/OpenTarget.swift"
 app_runs = false
 because = "The app opens a file by loading its view address on the folder's server, which it spells by itself (`PageAddress.view(of:)`); this is the address `metab` announces for the same file."
@@ -72,7 +72,7 @@ stdout = ["serving"]
 
 [[command]]
 id = "present-dry-run"
-argv = ["{link}", "--present", "--dry-run", "--format", "json"]
+argv = ["open", "{link}", "--dry-run", "--json"]
 source = "Sources/ShellCore/Folders/PresentPlan.swift"
 json = ["kind", "is_root", "root", "handoff", "refusal.code", "refusal.message"]
 values = { kind = ["folder", "pull-request", "commit", "file"] }
@@ -83,7 +83,7 @@ note = "What a GitHub link opens, for a link sent to the app and for File > Open
 # (`RootMark`) without a look at the folder, which can raise a privacy prompt.
 [[command]]
 id = "recent-list"
-argv = ["--recent", "--json"]
+argv = ["recent", "list", "--json"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 json = ["targets[].mode", "targets[].root", "targets[].opened_at", "targets[].git", "problem"]
 values = { "targets[].mode" = ["folder", "mirror"] }
@@ -93,25 +93,25 @@ note = "File > Open Recent and the Dock menu."
 
 [[command]]
 id = "recent-add"
-argv = ["{target}", "--recent-add"]
+argv = ["recent", "add", "{target}"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 note = "Records each open the app makes, once, as it shows it: no server the app starts records. Only the exit status is read."
 
 [[command]]
 id = "recent-forget"
-argv = ["{root}", "--recent-forget"]
+argv = ["recent", "forget", "{root}"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 note = "Drops a folder that is gone. Only the exit status is read."
 
 [[command]]
 id = "recent-clear"
-argv = ["--recent-clear"]
+argv = ["recent", "clear"]
 source = "Sources/ShellCore/Folders/RecentTargets.swift"
 note = "Clear Menu. Only the exit status is read."
 
 [[command]]
 id = "cache-sources"
-argv = ["{folder}", "--api", "/api/cache/sources?limit={limit}{after}", "--format", "json"]
+argv = ["api", "/api/cache/sources?limit={limit}{after}", "--root", "{folder}", "--json"]
 source = "Sources/ShellCore/Folders/RepositoryCache.swift"
 json = ["sources[].identity.display_url", "sources[].publication", "sources[].problems", "next_after"]
 values = { "sources[].publication" = ["published"] }
@@ -120,14 +120,14 @@ note = "Whether the cache holds a repository, asked before a link clones one. Th
 
 [[command]]
 id = "event-log"
-argv = ["{folder}", "--api", "/api/event-log?limit=1", "--format", "json"]
+argv = ["logs", "list", "--limit", "1", "--json"]
 source = "Sources/ShellCore/Folders/EventLogLocation.swift"
 json = ["directory", "files[].name"]
-note = "Help > Open Event Log: where Metabrowser's own event log is and which segment is newest, asked of the route that lists it, newest first. `{folder}` is any folder, whose server is never started, and `--api` writes the folder it serves as `<ROOT>`, so the app passes its own support folder, which is not the log's directory."
+note = "Help > Open Event Log: where Metabrowser's own event log is and which segment is newest, listed directly without starting a server. An absent or empty log directory exits 0 with `files: []`."
 
 [[command]]
 id = "plugins"
-argv = ["--plugins", "--json"]
+argv = ["plugins", "list", "--json"]
 source = "Sources/ShellCore/Setup/PluginInventory.swift"
 json = ["plugins[].name", "plugins[].display_name", "plugins[].version", "plugins[].source", "plugins[].static_root", "plugins[].requires[]", "errors[]"]
 shown = ["plugins[].display_name", "plugins[].version", "errors[]"]
@@ -136,7 +136,7 @@ note = "Settings > Plugins uses the selected metab and the server's environment,
 
 [[command]]
 id = "doctor"
-argv = ["--doctor", "--json"]
+argv = ["doctor", "--json"]
 source = "Sources/ShellCore/Setup/DoctorReport.swift"
 json = [
     "ok",
@@ -183,7 +183,7 @@ note = "Settings > Check Setup, which Help > Check Setup… opens: one row of th
 
 [[command]]
 id = "acquire"
-argv = ["{url}", "--no-serve"]
+argv = ["fetch", "{url}"]
 source = "Sources/ShellCore/Folders/GitHubFailure.swift"
 app_runs = false
 because = "The app never runs it: it is the command the status view tells a person to try in Terminal when a clone failed on the network."

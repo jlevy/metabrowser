@@ -87,7 +87,7 @@ def test_a_boundary_the_store_owns_is_dropped_once_the_checkout_is_complete(
     merge_heavy.pull("--checkout", str(checkout))
     boundary = merge_heavy.store / "shallow"
     assert boundary.is_file() and not boundary.is_symlink()
-    assert ok([PULL, "--api", STATUS]).payload()["shallow"] is True
+    assert ok(["api", STATUS, "-C", PULL]).payload()["shallow"] is True
     pinned_git(checkout, "remote", "set-url", "origin", replica.url)
     pinned_git(checkout, "fetch", "-q", "--unshallow", "origin")
     pinned_git(checkout, "remote", "set-url", "origin", REMOTE_SPELLING)
@@ -97,7 +97,7 @@ def test_a_boundary_the_store_owns_is_dropped_once_the_checkout_is_complete(
     )
     assert update.outcome is RefreshOutcome.succeeded
     assert not boundary.exists()
-    assert ok([PULL, "--api", STATUS]).payload()["shallow"] is False
+    assert ok(["api", STATUS, "-C", PULL]).payload()["shallow"] is False
     assert merge_heavy.store_git("rev-list", "--count", replica["M7"]) == "9"
 
 

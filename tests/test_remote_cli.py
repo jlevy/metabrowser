@@ -1,26 +1,25 @@
-"""Tests for the ``metab --remote`` mode's remote command construction.
-
-The SSH inner command uses the flat ``metab <path>`` form, so the remote
-host must run the same flat-CLI Metabrowser version.
-"""
+"""Tests for the ``metab remote`` mode's remote command construction."""
 
 from __future__ import annotations
 
 import contextlib
 import signal
 import subprocess
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 import typer
 from click import unstyle
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser.cli import remote
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.ssh_utils import build_ssh_tunnel_command
 from metabrowser.errors import CLIError
 from metabrowser.server_utils import MAX_TCP_PORT
+
+_cli: Any = create_cli()
 
 
 class _FakeProcess:
@@ -62,16 +61,16 @@ def _invoke_remote(monkeypatch, process: _FakeProcess) -> None:
 @pytest.mark.parametrize("base_port", ["0", str(MAX_TCP_PORT + 1)])
 def test_remote_rejects_out_of_range_base_port(base_port: str) -> None:
     result = CliRunner().invoke(
-        _app,
-        ["--remote", "user@vm", "--path", "/runs", "--base-port", base_port],
+        _cli,
+        ["remote", "user@vm", "/runs", "--port", base_port],
     )
 
     assert result.exit_code == 2
-    assert "--base-port" in unstyle(result.output)
+    assert "--port" in unstyle(result.output)
 
 
-def test_remote_inner_command_uses_flat_cli_form(monkeypatch) -> None:
-    """The remote command piped into SSH must call ``metab <path> …``."""
+def test_remote_inner_command_uses_serve_subcommand_form(monkeypatch) -> None:
+    """The remote command piped into SSH must call ``metab serve <path> …``."""
     captured: dict[str, list[str]] = {}
 
     def _fake_popen(cmd, *args, **kwargs):
@@ -117,12 +116,56 @@ def test_remote_inner_command_uses_flat_cli_form(monkeypatch) -> None:
     cmd = captured["cmd"]
     assert cmd[0] == "ssh"
     inner = cmd[-1]
-    assert "metab /runs" in inner, f"remote command should call 'metab <path> …', got: {inner!r}"
-    assert "metab serve" not in inner
-    assert "--port 8412 --host 127.0.0.1 --no-open" in inner
+    assert "metab serve --port 8412 --host 127.0.0.1 --no-open -- /runs" in inner, (
+        f"remote command should call 'metab serve --port ... -- <path>', got: {inner!r}"
+    )
     # Nothing an older far server cannot parse, and no mark of a local start, so the far
     # server compresses for the tunnel whatever its version (tests/test_delivery.py).
     assert "--exit-on-eof" not in inner and "--compress" not in inner
+
+
+def test_remote_inner_command_separates_leading_dash_path_with_double_dash(monkeypatch) -> None:
+    """A leading-dash remote path cannot inject Click options into remote `metab serve`."""
+    captured: dict[str, list[str]] = {}
+
+    def _fake_popen(cmd, *args, **kwargs):
+        captured["cmd"] = list(cmd)
+
+        class _FakeProc:
+            returncode = 0
+
+            def poll(self):
+                return 0
+
+            def wait(self):
+                return 0
+
+            def send_signal(self, sig):
+                pass
+
+        return _FakeProc()
+
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(remote, "_probe_remote_free_port", lambda *a, **kw: 8412)
+    monkeypatch.setattr(remote, "find_available_local_port", lambda *a, **kw: 8411)
+    with (
+        patch.object(remote, "webbrowser", create=True),
+        patch.object(remote, "signal", create=True),
+        contextlib.suppress(Exception),
+    ):
+        remote.run_remote(
+            "user@vm",
+            path="--event-log",
+            base_port=8411,
+            no_open=True,
+            ssh_options="",
+            gcp=False,
+            zone="",
+            project="",
+        )
+
+    inner = captured["cmd"][-1]
+    assert "metab serve --port 8412 --host 127.0.0.1 --no-open -- --event-log" in inner
 
 
 def test_ssh_tunnel_helper_unchanged() -> None:

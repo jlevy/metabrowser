@@ -1,4 +1,4 @@
-# metab https://github.com/Octo/Demo.git --no-serve
+# metab fetch https://github.com/Octo/Demo.git
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -8,7 +8,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 cloning https://github.com/octo/demo into <HOME>
 cloned https://github.com/octo/demo in 0.0 s
-# metab https://www.github.com/octo/demo/ --no-serve
+# metab fetch https://www.github.com/octo/demo/
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -17,7 +17,7 @@ store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab git@github.com:octo/demo.git --no-serve
+# metab fetch git@github.com:octo/demo.git
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -26,7 +26,7 @@ store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com:443/octo/demo?tab=readme-ov-file#readme' --no-serve
+# metab fetch 'https://github.com:443/octo/demo?tab=readme-ov-file#readme'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -35,7 +35,7 @@ store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
 revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/tree/release/v1/docs --no-serve
+# metab fetch https://github.com/octo/demo/tree/release/v1/docs
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -47,7 +47,7 @@ pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 path: docs
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com/octo/demo/blob/topic/README.md?plain=1&utm_source=chat#L3-L4' --no-serve
+# metab fetch 'https://github.com/octo/demo/blob/topic/README.md?plain=1&utm_source=chat#L3-L4'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -61,7 +61,7 @@ lines: L3-L4
 plain: true
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com/octo/demo/blob/v1.0/docs/v1.md#L1C3-L1C9' --no-serve
+# metab fetch 'https://github.com/octo/demo/blob/v1.0/docs/v1.md#L1C3-L1C9'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -74,7 +74,7 @@ path: docs/v1.md
 lines: L1C3-L1C9
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/tree/refs/tags/same --no-serve
+# metab fetch https://github.com/octo/demo/tree/refs/tags/same
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -85,7 +85,7 @@ selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (tag same)
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/tree/523f/docs --no-serve
+# metab fetch https://github.com/octo/demo/tree/523f/docs
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -97,7 +97,7 @@ pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch 523f)
 path: docs
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/commit/523F476 --no-serve
+# metab fetch https://github.com/octo/demo/commit/523F476
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -108,7 +108,7 @@ selection: commit
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (commit)
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/pull/7/files --no-serve
+# metab fetch https://github.com/octo/demo/pull/7/files
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -121,7 +121,7 @@ tab: files
 pull_request: 7 (not opened: pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/pull/7/commits/89e0fad --no-serve
+# metab fetch https://github.com/octo/demo/pull/7/commits/89e0fad
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -133,7 +133,7 @@ pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (commit)
 pull_request: 7 (not opened: pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed))
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://raw.githubusercontent.com/octo/demo/refs/heads/release/v1/docs/v1.md --no-serve
+# metab fetch https://raw.githubusercontent.com/octo/demo/refs/heads/release/v1/docs/v1.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -145,7 +145,7 @@ pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 path: docs/v1.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://raw.githubusercontent.com/octo/demo/topic/docs/My%20Notes.md --no-serve
+# metab fetch https://raw.githubusercontent.com/octo/demo/topic/docs/My%20Notes.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -157,7 +157,7 @@ pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com/octo/demo/blob/release/v1/docs/v1.md#L1' --show docs/v1.md
+# metab show docs/v1.md -C 'https://github.com/octo/demo/blob/release/v1/docs/v1.md#L1'
 exit: 0
 --- stdout ---
 show: docs/v1.md
@@ -171,7 +171,7 @@ selection: file
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
 path: docs/v1.md
 lines: L1
-# metab https://github.com/octo/demo/tree/release/v1 --api /api/git/repo
+# metab api /api/git/repo -C https://github.com/octo/demo/tree/release/v1
 exit: 0
 --- stdout ---
 api: /api/git/repo
@@ -189,7 +189,7 @@ status: 200
 --- stderr ---
 selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (branch release/v1)
-# metab https://github.com/octo/demo/tree/v1.0 --api '/api/tree?depth=1'
+# metab api '/api/tree?depth=1' -C https://github.com/octo/demo/tree/v1.0
 exit: 0
 --- stdout ---
 api: /api/tree?depth=1
@@ -299,7 +299,7 @@ status: 200
 --- stderr ---
 selection: folder
 pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (tag v1.0)
-# metab https://github.com/octo/demo/pull/7 --api /api/git/repo
+# metab api /api/git/repo -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/git/repo
@@ -318,7 +318,7 @@ status: 200
 selection: pull-request
 pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (default branch topic)
 pull_request: 7 (not opened: pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed); the pin is the default branch)
-# metab https://github.com/octo/demo/blob/HEAD/docs/guide.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/HEAD/docs/guide.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -330,7 +330,7 @@ pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (default branch topic)
 path: docs/guide.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com/octo/demo/blob/topic/docs/My Notes.md' --no-serve
+# metab fetch 'https://github.com/octo/demo/blob/topic/docs/My Notes.md'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -342,7 +342,7 @@ pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/blob/topic/docs/My%20Notes.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/docs/My%20Notes.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -354,7 +354,7 @@ pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://raw.githubusercontent.com/octo/demo/topic/docs/My Notes.md' --no-serve
+# metab fetch 'https://raw.githubusercontent.com/octo/demo/topic/docs/My Notes.md'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -366,7 +366,7 @@ pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (branch topic)
 path: docs/My Notes.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com/octo/demo/blob/unicode/docs/雪.md#L1' --no-serve
+# metab fetch 'https://github.com/octo/demo/blob/unicode/docs/雪.md#L1'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -379,7 +379,7 @@ path: docs/雪.md
 lines: L1
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab 'https://github.com/octo/demo/blob/unicode/docs/%E9%9B%AA.md#L1' --no-serve
+# metab fetch 'https://github.com/octo/demo/blob/unicode/docs/%E9%9B%AA.md#L1'
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -392,7 +392,7 @@ path: docs/雪.md
 lines: L1
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/blob/unicode/docs/a%E2%80%AEb.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/unicode/docs/a%E2%80%AEb.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -404,7 +404,7 @@ pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/a�b.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/blob/unicode/docs/❤️.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/unicode/docs/❤️.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -416,7 +416,7 @@ pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/❤️.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/blob/unicode/docs/%E2%9D%A4%EF%B8%8F.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/unicode/docs/%E2%9D%A4%EF%B8%8F.md
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -428,7 +428,7 @@ pin: 722d29ccaa40b81210e6a316f1940d90087a8a8a (branch unicode)
 path: docs/❤️.md
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
-# metab https://github.com/octo/demo/tree/nope/docs --no-serve
+# metab fetch https://github.com/octo/demo/tree/nope/docs
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -438,12 +438,12 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: the mirror of https://github.com/octo/demo has no branch, tag, or commit that begins the URL's path (ref_not_found)
-# metab https://github.com/octo/demo/blob/topic/docs/missing.md --show README.md
+# metab show README.md -C https://github.com/octo/demo/blob/topic/docs/missing.md
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: docs/missing.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/commit/0000000 --no-serve
+# metab fetch https://github.com/octo/demo/commit/0000000
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -453,7 +453,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: the mirror of https://github.com/octo/demo has no commit 0000000 (commit_not_found)
-# metab https://github.com/octo/demo/tree/tree-tag --no-serve
+# metab fetch https://github.com/octo/demo/tree/tree-tag
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -463,12 +463,12 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: the URL names an object in https://github.com/octo/demo that is not a commit (not_a_commit)
-# metab https://github.com/octo/demo/pull/7/commits/abcdef0 --api /api/git/repo
+# metab api /api/git/repo -C https://github.com/octo/demo/pull/7/commits/abcdef0
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: the mirror of https://github.com/octo/demo has no commit abcdef0 (commit_not_found); pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed)
-# metab https://github.com/octo/demo/tree/TOPIC --no-serve
+# metab fetch https://github.com/octo/demo/tree/TOPIC
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -478,7 +478,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: the mirror of https://github.com/octo/demo has no branch, tag, or commit that begins the URL's path (ref_not_found)
-# metab https://github.com/octo/demo/blob/topic/docs/%E2%80%AE2J.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/docs/%E2%80%AE2J.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -488,7 +488,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: docs/�2J.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/docs/%C2%9B2J.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/docs/%C2%9B2J.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -498,7 +498,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: docs/�2J.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/README%E3%85%A4.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/README%E3%85%A4.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -508,7 +508,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: README�.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/README%E2%A0%80.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/README%E2%A0%80.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -518,7 +518,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: README�.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/README%EF%B8%8F.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/README%EF%B8%8F.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -528,7 +528,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: README�.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/README%C2%A0.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/README%C2%A0.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -538,7 +538,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: README�.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/README%E2%80%8A.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/README%E2%80%8A.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -548,7 +548,7 @@ revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 Error: README�.md is not in https://github.com/octo/demo at topic (path_not_found)
-# metab https://github.com/octo/demo/blob/topic/README%E2%80%A8.md --no-serve
+# metab fetch https://github.com/octo/demo/blob/topic/README%E2%80%A8.md
 exit: 1
 --- stdout ---
 acquired: https://github.com/octo/demo

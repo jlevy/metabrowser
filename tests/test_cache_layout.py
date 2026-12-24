@@ -22,7 +22,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from typer.testing import CliRunner
+from click.testing import CliRunner
 
 from metabrowser import home as home_module
 from metabrowser import recent_targets
@@ -43,7 +43,7 @@ from metabrowser.cache.layout import (
 from metabrowser.cache.locks import application_cache_lock
 from metabrowser.cache.paths import CONFIG_MAX_BYTES
 from metabrowser.cache.records import CacheLayout
-from metabrowser.cli.main import _app
+from metabrowser.cli.app import create_cli
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_SIGNATURE,
@@ -316,6 +316,7 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
         monkeypatch.setattr(home_module, name, forbid_for_the_cache(name))
         monkeypatch.setattr(recent_targets, name, getattr(home_module, name), raising=False)
     runner = CliRunner()
+    cli: Any = create_cli()
 
     with (
         patch("metabrowser.cli.serve._QuietForceExitServer"),
@@ -323,10 +324,10 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        served = runner.invoke(_app, [str(root), "--no-open"])
+        served = runner.invoke(cli, ["serve", str(root), "--no-open"])
     recorded = recent_targets.read(config).targets
-    api = runner.invoke(_app, [str(root), "--api", "/api/tree?depth=1"])
-    shown = runner.invoke(_app, [str(root), "--show", "README.md"])
+    api = runner.invoke(cli, ["api", "/api/tree?depth=1", "-C", str(root)])
+    shown = runner.invoke(cli, ["show", "README.md", "-C", str(root)])
 
     assert served.exit_code == 0, served.output
     assert api.exit_code == 0, api.output
@@ -371,7 +372,7 @@ def test_metab_browsing_a_local_directory_loads_only_the_cache_route_table(
     environment = {**os.environ, METABROWSER_CACHE_DIR_ENV: str(chosen)}
 
     result = subprocess.run(
-        [sys.executable, "-c", script, str(root), "--api", "/api/tree?depth=1"],
+        [sys.executable, "-c", script, "api", "/api/tree?depth=1", "-C", str(root)],
         capture_output=True,
         text=True,
         env=environment,
@@ -398,7 +399,7 @@ def test_metab_browsing_a_local_directory_loads_only_the_cache_route_table(
 def test_local_browsing_uses_only_available_private_operator_settings_without_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
-    from metabrowser.user_settings import INVENTORY_LIMIT, update_setting
+    from metabrowser.user_settings import INVENTORY_LIMIT, update_config_setting
 
     root = _browsing_root(tmp_path)
     # A served folder cannot supply the operator's setting, even with a matching name.
@@ -406,7 +407,7 @@ def test_local_browsing_uses_only_available_private_operator_settings_without_wr
     (root / "another.txt").write_text("entry")
     config = tmp_path / "operator-config"
     if variant != "missing":
-        update_setting("inventory_max_files", "2", directory=config)
+        update_config_setting("inventory_max_files", "2", directory=config)
     if variant == "permissive":
         config.chmod(0o755)
     elif variant == "symlinked":
@@ -428,14 +429,14 @@ def test_local_browsing_uses_only_available_private_operator_settings_without_wr
     if variant == "unreadable":
         config.chmod(0o000)
     try:
-        result = run_metab([str(root), "--api", "/api/index/meta", "--format", "json"])
+        result = run_metab(["api", "/api/index/meta", "-C", str(root), "--json"])
         assert result.exit_code == 0, result.stderr
         expected = 2 if variant == "private" else INVENTORY_LIMIT.default
         metadata = json.loads(result.stdout)
         assert metadata["max_files"] == expected
         assert metadata["indexed_files"] == (2 if variant == "private" else 3)
         assert metadata["truncated"] is (variant == "private")
-        inspection = run_metab(["--settings"])
+        inspection = run_metab(["config", "show"])
         if variant in ("missing", "private"):
             assert inspection.exit_code == 0, inspection.stderr
         else:

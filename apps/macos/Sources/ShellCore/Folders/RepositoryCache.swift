@@ -31,7 +31,7 @@ public nonisolated enum RepositoryCache {
         if let after, let encoded = after.addingPercentEncoding(withAllowedCharacters: slugCharacters) {
             route += "&after=" + encoded
         }
-        return [folder, "--api", route, "--format", "json"]
+        return ["api", route, "--root", folder, "--json"]
     }
 
     private static let slugCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")

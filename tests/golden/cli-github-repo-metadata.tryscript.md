@@ -42,7 +42,7 @@ GraphQL response.
 ## Test: non-GitHub folder returns `not_github` on GET and 409 on POST
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/repo-metadata
+$ metab api /api/plugin/github/repo-metadata -C plainroot --cache-dir home --config-dir config
 api: /api/plugin/github/repo-metadata
 status: 200
 {
@@ -64,7 +64,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/repo-metadata-refresh --data empty.json
+$ metab api /api/plugin/github/repo-metadata-refresh -C plainroot --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/repo-metadata-refresh
 status: 409
 {
@@ -78,7 +78,7 @@ Error: /api/plugin/github/repo-metadata-refresh returned HTTP 409
 ## Test: offline GET before any refresh answers `absent` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata
+$ metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/repo-metadata
 status: 200
 {
@@ -102,7 +102,7 @@ status: 200
 ## Test: POST refresh fetches 1-point GraphQL standing and recent releases
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata-refresh --data empty.json
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/repo-metadata-refresh -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/repo-metadata-refresh
 status: 202
 {
@@ -251,7 +251,7 @@ status: 200
 ## Test: offline GET reads cached standing and releases from disk
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata
+$ metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/repo-metadata
 status: 200
 {
@@ -379,7 +379,7 @@ status: 200
 ## Test: POST refresh while fresh returns 200 `not_due` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata-refresh --data empty.json
+$ metab api /api/plugin/github/repo-metadata-refresh -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/repo-metadata-refresh
 status: 200
 {
@@ -511,7 +511,7 @@ status: 200
 ## Test: cache-clear removes cached standing and returns GET to `absent`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/cache-clear --data empty.json
+$ metab api /api/plugin/github/cache-clear -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/cache-clear
 status: 200
 {
@@ -522,7 +522,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata
+$ metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/repo-metadata
 status: 200
 {

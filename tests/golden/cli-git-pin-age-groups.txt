@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api '/api/file?path=g1-YQ/g1-Z3VpZGUubWQ&ages=1'
+# metab api '/api/file?path=g1-YQ/g1-Z3VpZGUubWQ&ages=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-YQ/g1-Z3VpZGUubWQ&ages=1
@@ -51,7 +51,7 @@ status: 200
 --- stderr ---
 cloning <ORIGIN> into <HOME>
 cloned <ORIGIN> in 0.0 s
-# metab file://<ORIGIN> --api '/api/tree?group_by=age&depth=1'
+# metab api '/api/tree?group_by=age&depth=1' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?group_by=age&depth=1
@@ -166,7 +166,7 @@ status: 200
   ]
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?group=age:24h&depth=2'
+# metab api '/api/tree?group=age:24h&depth=2' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?group=age:24h&depth=2
@@ -337,7 +337,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/tree?recency=24h&depth=2'
+# metab api '/api/tree?recency=24h&depth=2' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/tree?recency=24h&depth=2
@@ -508,7 +508,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/recent?window=24h'
+# metab api '/api/recent?window=24h' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/recent?window=24h
@@ -546,7 +546,7 @@ status: 200
   "undated": 0
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/recent?window=all&limit=3'
+# metab api '/api/recent?window=all&limit=3' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/recent?window=all&limit=3

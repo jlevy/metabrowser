@@ -39,7 +39,7 @@ resolves it per request.
 `limit` keeps the answer short; `matched` says how many records the filters let through.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?limit=2'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?limit=2' -C root
 api: /api/event-log?limit=2
 status: 200
 {
@@ -137,7 +137,7 @@ status: 200
 ## Test: what failed or timed out
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?outcome=timeout,failed'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?outcome=timeout,failed' -C root
 api: /api/event-log?outcome=timeout,failed
 status: 200
 {
@@ -256,7 +256,7 @@ status: 200
 here the refresh job and the `gh` process it waited on.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?span=8&event=start,end'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?span=8&event=start,end' -C root
 api: /api/event-log?span=8&event=start,end
 status: 200
 {
@@ -389,7 +389,7 @@ A start with open records and no end is work that was still running when the log
 stopped.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?name=comparison_cache&event=start,open'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?name=comparison_cache&event=start,open' -C root
 api: /api/event-log?name=comparison_cache&event=start,open
 status: 200
 {
@@ -515,7 +515,7 @@ status: 200
 ## Test: the slowest records of another segment
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?file=events-20261118T090000Z-p17-000.jsonl&sort=duration&min_ms=1000'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?file=events-20261118T090000Z-p17-000.jsonl&sort=duration&min_ms=1000' -C root
 api: /api/event-log?file=events-20261118T090000Z-p17-000.jsonl&sort=duration&min_ms=1000
 status: 200
 {
@@ -603,7 +603,7 @@ status: 200
 ## Test: a state directory with no log is an answer, not an error
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/missing metab root --api '/api/event-log?limit=1'
+$ METABROWSER_STATE_DIR=$PWD/missing metab api '/api/event-log?limit=1' -C root
 api: /api/event-log?limit=1
 status: 200
 {
@@ -653,7 +653,7 @@ status: 200
 ## Test: a filter the route cannot apply is refused
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?kind=jobs'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?kind=jobs' -C root
 api: /api/event-log?kind=jobs
 status: 400
 {
@@ -667,7 +667,7 @@ Error: /api/event-log?kind=jobs returned HTTP 400
 ## Test: a segment the directory does not hold is not found
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?file=events-20200101T000000Z-p1-000.jsonl'
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?file=events-20200101T000000Z-p1-000.jsonl' -C root
 api: /api/event-log?file=events-20200101T000000Z-p1-000.jsonl
 status: 404
 {

@@ -108,7 +108,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     started = session.post({"number": CAPPED_PULL})
     recorded["pending"] = _first(started)["files"]
     recorded["capped"] = _after(started)
-    cached = session.run(f"{CANONICAL}/pull/7", "--api", "/api/plugin/github/pull?number=7")
+    cached = session.run("api", "/api/plugin/github/pull?number=7", "-C", f"{CANONICAL}/pull/7")
     assert cached.exit_code == 0, cached.stderr
     assert session.post({"number": 7}).exit_code == 0
     recorded["comparison"] = session.get("?number=7").payload()
@@ -186,7 +186,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
     root = tmp_path / "root"
     root.mkdir(exist_ok=True)
     recorded["not_github"] = session.run(
-        str(root), "--api", f"/api/plugin/github/pull-files?number={TREE_PULL}&limit=0"
+        "api", f"/api/plugin/github/pull-files?number={TREE_PULL}&limit=0", "-C", str(root)
     ).payload()
     return recorded
 

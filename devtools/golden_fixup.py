@@ -182,7 +182,7 @@ FIXUPS: list[tuple[str, str]] = [
     # The asset manifest of the POSTed render: the same manifest the GET case above it
     # pins line by line, so the second copy is elided rather than pinned twice.
     (
-        r"(^\$ metab shellroot --api /api/kpress/render --data shellroot/render\.json\n"
+        r"(^\$ metab api /api/kpress/render -C shellroot --data shellroot/render\.json\n"
         r'(?:.*\n)*?  "assets": \{\n)(?:.*\n)*?(  \},\n  "diagnostics": )',
         r"\1...\n\2",
     ),

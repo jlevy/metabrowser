@@ -43,11 +43,11 @@ def test_wheel_smoke_commands_isolate_python_and_validate_versions() -> None:
             output = "0.1.0\n"
         elif command[-1] == "--version":
             output = f"{command[-2]} 0.1.0\n"
-        elif command[-2:] == ["--help-topic", "index"]:
-            output = "Manuals (metab --help-topic TOPIC)\n" + "\n".join(
+        elif command[-1] == "docs":
+            output = "Manuals (`metab docs <topic>`):\n" + "\n".join(
                 f"{topic.name} ~1k words" for topic in TOPICS
             )
-        elif command[-2:] == ["--help-topic", "concepts"]:
+        elif command[-2:] == ["docs", "concepts"]:
             output = "# Metabrowser Concepts\n"
         return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
 
@@ -83,9 +83,9 @@ def test_wheel_smoke_commands_isolate_python_and_validate_versions() -> None:
         ["metab", "--version"],
         ["metabrowser", "--version"],
     ]
-    assert commands[-1][-2:] == [str(ROOT / "tests" / "manual-fixtures"), "--check-api"]
-    help_calls = [call for call in run.call_args_list if "--help-topic" in call.args[0]]
-    assert [call.args[0][-1] for call in help_calls] == ["index", "concepts"]
+    assert commands[-1][-2:] == ["check", str(ROOT / "tests" / "manual-fixtures")]
+    help_calls = [call for call in run.call_args_list if "docs" in call.args[0]]
+    assert [call.args[0][-1] for call in help_calls] == ["docs", "concepts"]
     for call in run.call_args_list:
         if call in help_calls:
             assert not Path(call.kwargs["cwd"]).is_relative_to(ROOT)

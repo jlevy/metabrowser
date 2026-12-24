@@ -623,7 +623,7 @@ def test_doctor_can_be_replayed_with_its_executable_and_operator_plugin_director
     _storage(monkeypatch, tmp_path / "home")
     executable = tmp_path / "tools with spaces" / "metab"
     plugin_dir = tmp_path / "plugins 'quoted'; literal"
-    monkeypatch.setattr(sys, "argv", [str(executable), "--doctor"])
+    monkeypatch.setattr(sys, "argv", [str(executable), "doctor"])
     checks = doctor_checks(
         plugin_count=1,
         plugin_problems=(),
@@ -634,7 +634,7 @@ def test_doctor_can_be_replayed_with_its_executable_and_operator_plugin_director
     details = dict(metab.details)
     assert shlex.split(details["rerun"]) == [
         str(executable),
-        "--doctor",
+        "doctor",
         "--json",
         "--plugins-dir",
         str(plugin_dir),
@@ -645,7 +645,7 @@ def test_doctor_can_be_replayed_with_its_executable_and_operator_plugin_director
     assert details["documentation"].endswith("docs/guide-installation.md#diagnose-your-setup")
 
 
-@pytest.mark.parametrize("module", ["metabrowser.server", "metabrowser.cli.main"])
+@pytest.mark.parametrize("module", ["metabrowser.server", "metabrowser.cli.app"])
 def test_doctor_replays_a_module_entry_point(
     module: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -656,10 +656,10 @@ def test_doctor_replays_a_module_entry_point(
     main = ModuleType("__main__")
     main.__spec__ = ModuleSpec(module, loader=None)
     monkeypatch.setitem(sys.modules, "__main__", main)
-    monkeypatch.setattr(sys, "argv", [str(tmp_path / "module.py"), "--doctor"])
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "module.py"), "doctor"])
     details = dict(metab_check(app_path=None, app_minimum=None, looked_up=False).details)
 
-    assert shlex.split(details["rerun"]) == [sys.executable, "-m", module, "--doctor", "--json"]
+    assert shlex.split(details["rerun"]) == [sys.executable, "-m", module, "doctor", "--json"]
     assert shlex.split(details["help"]) == [sys.executable, "-m", module, "--help"]
 
 
@@ -861,7 +861,7 @@ def test_a_handoff_problem_does_not_claim_that_a_local_folder_cannot_be_served(
         "look_up_app",
         lambda _ids: present.AppFinding(None, None, ("app_not_found", "no app installed")),
     )
-    report = run_metab(["--doctor", "--json"])
+    report = run_metab(["doctor", "--json"])
     assert report.exit_code == 1
     payload = json.loads(report.stdout)
     assert any(problem.startswith("open_in") for problem in payload["problems"])
@@ -872,7 +872,7 @@ def test_a_handoff_problem_does_not_claim_that_a_local_folder_cannot_be_served(
     assert "plugin/discovery diagnostics" in details["agent handoff"]
     folder = tmp_path / "folder"
     folder.mkdir()
-    served = run_metab([str(folder), "--api", "/api/tree"])
+    served = run_metab(["api", "/api/tree", "-C", str(folder)])
     assert served.exit_code == 0, served.stderr
 
 

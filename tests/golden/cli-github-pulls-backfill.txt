@@ -1,5 +1,5 @@
 ## GitHub reports 1,000 of 5,000 GraphQL points left, under the quarter that background work leaves to the reader. The reader's 300 Closed rows are fetched; the backfill past them waits, and the job ends without a failure.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -16,7 +16,7 @@ gh api user
 gh api graphql catalog state=closed cursor=start
 gh api graphql catalog state=closed cursor=closed-100
 gh api graphql catalog state=closed cursor=closed-200
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=closed&limit=0'
+# metab api '/api/plugin/github/pulls?state=closed&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=closed&limit=0
@@ -65,7 +65,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A background ask the cached prefix answers starts nothing. Scrolling asks for the reader's next page, which is fetched at any budget.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -122,7 +122,7 @@ status: 200
 {"state": "closed", "target": 300, "background": true}
 --- gh ---
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -135,7 +135,7 @@ gh api user
 gh api graphql catalog state=closed cursor=closed-300
 ## The clock moves on 61 s, to 2026-09-17T12:01:01Z.
 ## The scan that keeps the list current is automatic work too, and waits below the floor: an ask a window later starts nothing.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -193,7 +193,7 @@ status: 200
 --- gh ---
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 ## A reader's Refresh is never held. Its scan observes 4,000 points left, and the backfill resumes from the top to the oldest pull request in the same job.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 status: 202 started
@@ -222,7 +222,7 @@ gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
 ## Closed pages through every row in bounded windows, past 500, 600, and the 1,000-row window alike.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=closed&limit=1000'
+# metab api '/api/plugin/github/pulls?state=closed&limit=1000' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=closed&limit=1000
@@ -230,7 +230,7 @@ status: 200
 {"list": "closed", "total": 1085, "fetched": 1085, "complete": true, "rows": 1000, "first": 1205, "last": 95, "next_after": 95}
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=closed&limit=1000&after=95'
+# metab api '/api/plugin/github/pulls?state=closed&limit=1000&after=95' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls?state=closed&limit=1000&after=95

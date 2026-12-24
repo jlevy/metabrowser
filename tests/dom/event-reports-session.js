@@ -52,7 +52,7 @@ const SETTINGS = Object.freeze({
   per_minute: 30,
   long_lived: ["/api/events", "/api/tail", "/api/stream"],
   failure_window_s: 3600,
-  open_command: "metab --event-log",
+  open_command: "metab logs serve",
   open_menu: null,
 });
 

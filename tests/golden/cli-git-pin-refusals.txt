@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api /api/recent
+# metab api /api/recent -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/recent
@@ -11,7 +11,7 @@ status: 409
 }
 --- stderr ---
 Error: /api/recent returned HTTP 409
-# metab file://<ORIGIN> --api '/api/tree?recency=24h'
+# metab api '/api/tree?recency=24h' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/tree?recency=24h
@@ -24,7 +24,7 @@ status: 409
 }
 --- stderr ---
 Error: /api/tree?recency=24h returned HTTP 409
-# metab file://<ORIGIN> --api '/api/file?path=g1-bm9wZS50eHQ'
+# metab api '/api/file?path=g1-bm9wZS50eHQ' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/file?path=g1-bm9wZS50eHQ
@@ -34,7 +34,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/file?path=g1-bm9wZS50eHQ returned HTTP 404
-# metab file://<ORIGIN> --api '/api/file?path=README.md'
+# metab api '/api/file?path=README.md' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/file?path=README.md
@@ -44,7 +44,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/file?path=README.md returned HTTP 404
-# metab file://<ORIGIN> --api '/api/tree?path=a'
+# metab api '/api/tree?path=a' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/tree?path=a
@@ -54,7 +54,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/tree?path=a returned HTTP 404
-# metab file://<ORIGIN> --api '/api/rollup?path=a'
+# metab api '/api/rollup?path=a' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/rollup?path=a
@@ -64,7 +64,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/rollup?path=a returned HTTP 404
-# metab file://<ORIGIN> --api '/api/plugin/binary/chunk?path=bin/sample.bin'
+# metab api '/api/plugin/binary/chunk?path=bin/sample.bin' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/plugin/binary/chunk?path=bin/sample.bin
@@ -76,7 +76,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/plugin/binary/chunk?path=bin/sample.bin returned HTTP 404
-# metab file://<ORIGIN> --api '/api/plugin/structured/parsed?path=a/deep/payload.json'
+# metab api '/api/plugin/structured/parsed?path=a/deep/payload.json' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/plugin/structured/parsed?path=a/deep/payload.json
@@ -87,7 +87,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/plugin/structured/parsed?path=a/deep/payload.json returned HTTP 404
-# metab file://<ORIGIN> --api '/api/tree?path=g1-dmVuZG9y'
+# metab api '/api/tree?path=g1-dmVuZG9y' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/tree?path=g1-dmVuZG9y
@@ -97,7 +97,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/tree?path=g1-dmVuZG9y returned HTTP 404
-# metab file://<ORIGIN> --api '/api/rollup?path=g1-UkVBRE1FLm1k'
+# metab api '/api/rollup?path=g1-UkVBRE1FLm1k' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/rollup?path=g1-UkVBRE1FLm1k
@@ -107,7 +107,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/rollup?path=g1-UkVBRE1FLm1k returned HTTP 404
-# metab file://<ORIGIN> --api '/api/plugin/structured/parsed?path=g1-UkVBRE1FLm1k'
+# metab api '/api/plugin/structured/parsed?path=g1-UkVBRE1FLm1k' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/plugin/structured/parsed?path=g1-UkVBRE1FLm1k
@@ -119,7 +119,7 @@ status: 400
 }
 --- stderr ---
 Error: /api/plugin/structured/parsed?path=g1-UkVBRE1FLm1k returned HTTP 400
-# metab file://<ORIGIN> --api '/api/file?path=g1-Ymlu/g1-b3ZlcnNpemUuYmlu&offset=16777217'
+# metab api '/api/file?path=g1-Ymlu/g1-b3ZlcnNpemUuYmlu&offset=16777217' -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 api: /api/file?path=g1-Ymlu/g1-b3ZlcnNpemUuYmlu&offset=16777217

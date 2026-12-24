@@ -65,9 +65,9 @@ still appear once in the combined comparison.
 ## Open a Repository or a Pull Request
 
 ```shell
-metab https://github.com/owner/repo           # a repository
-metab https://github.com/owner/repo/pull/123  # one pull request
-metab ~/src/repo                              # a checkout, a linked worktree, or a folder in one
+metab serve https://github.com/owner/repo           # a repository
+metab serve https://github.com/owner/repo/pull/123  # one pull request
+metab serve ~/src/repo                              # a checkout, a linked worktree, or a folder in one
 ```
 
 - **A repository or pull-request URL** clones the repository into your cache once and
@@ -587,22 +587,22 @@ Free space on the volume, point
 lower the reserve:
 
 ```shell
-METABROWSER_CACHE_RESERVE_MB=200 metab https://github.com/owner/repo/pull/123
+METABROWSER_CACHE_RESERVE_MB=200 metab serve https://github.com/owner/repo/pull/123
 ```
 
 A first clone must also finish within the acquisition deadline,
 `GIT_ACQUISITION_TIMEOUT_S` in `src/metabrowser/git/process.py`: one that does not is
 stopped, its message names the deadline, and nothing is kept, so running it again does
-the same. To pay for a long clone ahead of time, run the same URL with `--no-serve`.
+the same. To pay for a long clone ahead of time, run `metab fetch` on the same URL.
 
 To discard everything cached of a repository’s pull requests, the list, records, changed
 files, and refresh outcomes, while keeping its clone, run:
 
 ```shell
-echo '{}' | metab https://github.com/owner/repo --api /api/plugin/github/cache-clear --data -
+echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner/repo --data -
 ```
 
-In a checkout, run it as `metab .` instead, since the address would clone the
+In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
 
 ## When Something Does Not Open
@@ -614,7 +614,7 @@ Any other pull request that cannot be read does not stop it: `metab` serves the 
 branch, exits 0 in the one-shot modes, and says why on its `pull_request` line.
 The page says why too, and offers **Fetch** to try again once the cause is fixed, or
 **Retry** where it already shows the pull request.
-`metab --doctor` shows what `gh` reports: its path and version, the account, and the
+`metab doctor` shows what `gh` reports: its path and version, the account, and the
 account’s scopes.
 
 | Name | What it means | What to do |
@@ -646,8 +646,8 @@ The record names why in `unavailable.comparison`:
 
 The page says each of these in one short sentence of its own.
 Every reason also comes with a message that says more, in the route’s JSON that
-`metab --api` prints, and a rarer one, such as a failed TLS security check or a proxy
-that requires authentication, is named in its message.
+`metab api` prints, and a rarer one, such as a failed TLS security check or a proxy that
+requires authentication, is named in its message.
 [GitHub pull requests](project/architecture/arch-plugin-github.md) describes how records
 are prepared and how the cache refuses, and
 [mirror acquisition and refresh](project/architecture/arch-mirror-acquisition-and-refresh.md)
@@ -655,19 +655,19 @@ the cases of borrowing from a checkout.
 
 ## From a Terminal or an Agent
 
-To open the review for someone in their default browser, present its URL. Use
+To open the review for someone in their default browser, open its URL. Use
 `--open-in app` for the installed macOS app.
-To inspect the same record without opening a window, use `--show` or `--api`.
+To inspect the same record without opening a window, use `metab show` or `metab api`.
 
 ```shell
 URL=https://github.com/owner/repo/pull/123
-metab --present "$URL" --open-in browser                 # ask the default browser to open the review
-metab "$URL" --no-serve                                  # clone or reuse, and refresh the record
-metab "$URL" --show /pull/123                            # kind, views, and counts
-metab "$URL" --api '/api/plugin/github/pull?number=123'  # the whole record, with comparison_route
+metab open "$URL" --open-in browser                      # ask the default browser to open the review
+metab fetch "$URL"                                       # clone or reuse, and refresh the record
+metab show /pull/123 -C "$URL"                           # kind, views, and counts
+metab api '/api/plugin/github/pull?number=123' -C "$URL" # the whole record, with comparison_route
 ```
 
-Issue the record’s `comparison_route` with `--api` to get the diff as data.
+Issue the record’s `comparison_route` with `metab api` to get the diff as data.
 [The command-line guide](reference-cli.md#pull-requests) is the reference, with worked
 examples, and [working with agents](guide-working-with-agents.md) shows an agent handing
 you the page.

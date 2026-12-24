@@ -359,7 +359,7 @@ export async function startServer({ github }) {
   /** @type {import("node:child_process").ChildProcess} */
   let child;
   try {
-    child = spawn(METAB, [CORPUS, "--no-open", "--port", String(port)], {
+    child = spawn(METAB, ["serve", CORPUS, "--no-open", "--port", String(port)], {
       cwd: DEMO_HOME,
       detached: true,
       env,

@@ -1,5 +1,5 @@
 ## A home an earlier release wrote holds a store no alias names.
-# metab <ROOT> --api /api/cache/layout
+# metab api /api/cache/layout -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/layout
@@ -22,7 +22,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab <ROOT> --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -65,7 +65,7 @@ status: 200
 }
 --- stderr ---
 ## Acquiring another source keeps it, unreferenced, beside the new store.
-# metab <ORIGIN-A> --no-serve
+# metab fetch <ORIGIN-A>
 exit: 0
 --- stdout ---
 acquired: <ORIGIN-A>
@@ -75,7 +75,7 @@ revision: 8f05aafe23bbeade03ef581868a59e3c944ac5c4
 --- stderr ---
 cloning <ORIGIN-A> into <HOME>
 cloned <ORIGIN-A> in 0.0 s
-# metab <ROOT> --api /api/cache/stores
+# metab api /api/cache/stores -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/stores
@@ -150,7 +150,7 @@ status: 200
 }
 --- stderr ---
 ## The home is current, so the acquisition rewrote neither its layout nor its config.
-# metab <ROOT> --api /api/cache/layout
+# metab api /api/cache/layout -C <ROOT>
 exit: 0
 --- stdout ---
 api: /api/cache/layout

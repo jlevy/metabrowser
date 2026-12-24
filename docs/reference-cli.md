@@ -1,45 +1,54 @@
 # Using the Metabrowser Command Line
 
-Run `metab --help` for flags and `metab --help-topic index` to list the manuals bundled
-in the installed build.
-`metab --help-topic cli` prints this reference.
+Run `metab --help` for commands and `metab docs` to list the manuals bundled in the
+installed build. `metab docs cli` prints this reference.
 The [documentation index](README.md) links the same source documents.
 
-`metab` serves a folder, a file, or a repository to your browser, and its data modes
-answer the same questions without one.
-`--api`, `--show`, and `--check-api` run the server the browser talks to in process, and
-`--walk` and `--diff` print the data the browser draws, so what a mode reports is what
-the browser would show.
+`metab` serves a folder, a file, or a repository to your browser, opens targets in the
+macOS app or a browser, and answers the same data questions from the terminal.
+`metab api`, `metab show`, and `metab check` run the server the browser talks to in
+process, and `metab walk` and `metab diff` print the data the browser draws, so what a
+command reports is what the browser would show.
 `metab` and `metabrowser` are the same command.
 
-`metab --help` lists every option of the build you have, with its defaults.
-This guide says what each mode and option is for.
+`metab --help` and `metab <command> --help` list every command and option of the build
+you have, with its defaults.
+This guide says what each command and option is for.
 
 For a first run, follow [Installation](guide-installation.md), also available as
-`metab --help-topic installation`. Local files need no Git or GitHub account; Git
-history and public repository clones need Git.
+`metab docs installation`. Local files need no Git or GitHub account; Git history and
+public repository clones need Git.
 Private GitHub URLs and fresh pull-request data also need GitHub CLI (`gh`) signed in
 with access to the repository.
-Use `metab --doctor` to check the installation and the tools it finds.
+Use `metab doctor` to check the installation and the tools it finds.
 
 ## The Shape of a Command
 
 ```shell
-metab ROOT [MODE] [OPTIONS]
+metab [GLOBAL OPTIONS] COMMAND [ARGS]... [OPTIONS]
 ```
 
-`ROOT` is a directory to serve, a file to open, or a Git source.
-With no mode flag, `metab ROOT` serves `ROOT` and opens your browser, the way `open`
-opens a folder on macOS. `metab` with no arguments prints its help.
+Every operation is a subcommand.
+`metab` with no arguments prints its help.
+Bare resource groups (`metab config`, `metab cache`, `metab recent`, `metab plugins`,
+`metab logs`) print concise subcommand help and exit `0`. Incorrect usage exits `2` with
+the failing command’s usage line, the error, and `Try '<command> --help' for help.`.
 
-Exactly one mode runs per invocation: two mode flags are an error, and so is an option
-the chosen mode does not use, so no flag is accepted and then ignored.
-The option tables of `metab --help` name the modes each option applies to.
+Target commands (`open`, `serve`, `walk`, `check`) require an explicit `<target>` such
+as `.` or a path or URL. Inspection commands (`show`, `api`, `diff`) take their primary
+argument first (`<selection>`, `<route>`, or `<spec>`) and default `-C`/`--root` to the
+current directory `.`.
+
+Global options (`--color auto|always|never`, `--log-level LEVEL`, `--config-dir DIR`,
+`--cache-dir DIR`) are accepted before the subcommand or after it, except where a
+command forbids an override (`metab open` refuses `--config-dir`; `metab docs` and
+`metab help` refuse `--config-dir` and `--cache-dir`).
 
 ### What ROOT Names
 
-A clone URL (`https://…`, `ssh://…`, `git@host:path`, or `file://…`) or a GitHub web URL
-is a Git source, not a local path.
+Commands that take a `<target>` or `-C`/`--root` accept a directory, a file, or a Git
+source. A clone URL (`https://…`, `ssh://…`, `git@host:path`, or `file://…`) or a GitHub
+web URL is a Git source, not a local path.
 `https://` and `file://` sources are cloned into the cache and served or inspected at
 the commit their URL selects; `ssh` sources are refused.
 Two rules decide between a path and a source, in this order:
@@ -64,54 +73,58 @@ A path is served exactly as named: a folder as itself, and a file’s folder wit
 selected. Opening a path inside a Git repository at the repository’s root is planned in
 [Open Modes](project/architecture/arch-open-modes.md#resolving-a-target-to-a-root).
 
-To use Metabrowser’s [own event log](#metabrowsers-own-event-log) as the root, give
-`--event-log` in place of a path.
-Once a server has written a log, `metab --event-log --walk` lists its segments.
+To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log), use the
+`metab logs` group (`list`, `path`, `open`, `serve`) or pass `--event-log` to `walk`,
+`show`, `api`, `check`, `serve`, or `open`.
 
 ### Exit Status
 
 | Status | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | A refusal or failure; `--api` when the route answers outside 2xx; `--present` when the server it started exited first; `--cache-clean` when an apply is incomplete |
-| 2 | A usage error, such as two modes or an option the mode does not use; a `--diff` that cannot be computed |
-| 3 | `--present`: ROOT cannot be presented, and the refusal says why |
-| 4 | `--present`: no app takes the target under `open_in` `app`, or a browser would and `present_browser` is false, so nothing was sent; the report’s `code` says why |
-| 5 | `--present`: LaunchServices could not be asked or did not take the target, as in a sandbox |
+| 1 | A refusal or failure; `metab api` when the route answers outside 2xx; `metab diff` when a comparison cannot be computed; `metab open` when the server it started exited first; `metab cache clean` when an apply is incomplete |
+| 2 | A usage error, such as an unknown command or option |
+| 3 | `metab open`: TARGET cannot be presented, and the refusal says why |
+| 4 | `metab open`: no app takes the target under `open_in` `app`, or a browser would and `present_browser` is false, so nothing was sent; the report’s `code` says why |
+| 5 | `metab open`: LaunchServices could not be asked or did not take the target, as in a sandbox |
 | 129, 130 | Stopped by a terminal hangup or Ctrl-C |
 | 143 | Stopped by `SIGTERM` while cloning |
 
-## Modes
+## Commands
 
-| Mode | What it does |
+| Command | What it does |
 | --- | --- |
-| *(none)* | Serve `ROOT` and open a browser |
-| `--api ROUTE` | Issue one `/api/` route and print the answer |
-| `--show PATH` | Report the route, kind, views, and model for one selection |
-| `--walk` | Print the file inventory of `ROOT` |
-| `--diff SPEC` | Print a change set between two revisions, or a patch file |
-| `--check-api` | Run the navigation scenario as a pass or fail check |
-| `--no-serve` | Clone or reuse a Git source in the cache, and serve nothing |
-| `--remote HOST` | Serve a directory on another machine through an SSH tunnel |
-| `--plugins`, `--plugin NAME`, `--doctor` | Inspect plugins or diagnose the installation |
-| `--present` | Open a folder, a file, or a GitHub URL in the [macOS app](guide-macos-app.md) or a browser |
-| `--settings` | List or deliberately change [global settings](#global-settings) |
-| `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | List or change the [recent targets](#recent-targets) |
-| `--cache-list`, `--cache-clean` | Inspect, preview, or apply [repository cache cleanup](#repository-cache-cleanup) |
+| `metab open TARGET` | Open a folder, file, or GitHub URL in the [macOS app](guide-macos-app.md) or a browser |
+| `metab serve TARGET` | Serve a folder, file, or Git source in the foreground |
+| `metab remote HOST PATH` | Serve a directory on another machine through an SSH tunnel |
+| `metab fetch URL` | Clone or reuse a Git source in the cache without serving |
+| `metab show SELECTION` | Report the route, kind, views, and model for one selection (`-C ROOT`) |
+| `metab api ROUTE` | Issue one `/api/` route and print the answer (`-C ROOT`) |
+| `metab walk TARGET` | Print the file inventory of `TARGET` |
+| `metab diff SPEC` | Print a change set between two revisions, or a patch file (`-C ROOT`) |
+| `metab check TARGET` | Run the navigation scenario as a pass or fail check |
+| `metab config …` | Inspect or change [global settings](#global-settings) (`show`, `get`, `set`, `reset`) |
+| `metab cache …` | Inspect or clean the [repository cache](#repository-cache-cleanup) (`list`, `clean`) |
+| `metab recent …` | Inspect or change [recent targets](#recent-targets) (`list`, `add`, `forget`, `clear`) |
+| `metab plugins …` | Inspect plugins (`list`, `show NAME`) |
+| `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
+| `metab doctor` | Diagnose the installation, tools, plugins, and storage |
+| `metab docs [TOPIC]` | List or read bundled manuals |
+| `metab help [COMMAND...]` | Show help for `metab` or any subcommand |
 
-A mode that opens a Git source can populate its cache.
-`--api` writes when the route it names does, as a refresh writes to the cache and
-`/api/kpress/export` writes a file under `ROOT`. Serving records `ROOT` among the
-[recent targets](#recent-targets), which the three `--recent-` modes also change.
-`--cache-clean` changes the cache only when given `--apply`.
+A command that opens a Git source can populate its cache.
+`metab api` writes when the route it names does, as a refresh writes to the cache and
+`/api/kpress/export` writes a file under `ROOT`. Serving records `TARGET` among the
+[recent targets](#recent-targets), which `metab recent` also changes.
+`metab cache clean` changes the cache only when given `--apply`.
 
 ## Serving
 
 ```shell
-metab ./notes                              # browse a directory
-metab ./notes/report.md                    # open one file
-metab ./notes --path documents/report.pdf  # open at a path under ROOT
-metab ./notes --no-open                    # serve, and leave the browser closed
+metab serve ./notes                              # browse a directory
+metab serve ./notes/report.md                    # open one file
+metab serve ./notes --path documents/report.pdf  # open at a path under TARGET
+metab serve ./notes --no-open                    # serve, and leave the browser closed
 ```
 
 The server prints `Serving <ROOT> at <address>` and the loaded plugins, then serves
@@ -137,7 +150,7 @@ until Ctrl-C.
 ### Stopping When the Parent Exits
 
 ```shell
-metab ./notes --no-open --exit-on-eof   # serve until stdin closes: Ctrl-D in a terminal
+metab serve ./notes --no-open --exit-on-eof   # serve until stdin closes: Ctrl-D in a terminal
 ```
 
 `--exit-on-eof` stops the server when its stdin closes, and anything written to stdin is
@@ -146,7 +159,7 @@ discarded. It is for a program that starts `metab` and holds its stdin open, as 
 pipe closes and the server stops itself.
 The server prints `Stopping Metabrowser: stdin closed.` and exits with status 0, and it
 stops the Git and `gh` processes it started.
-Without the flag stdin is ignored, so `metab ./notes < /dev/null` serves as usual.
+Without the flag stdin is ignored, so `metab serve ./notes < /dev/null` serves as usual.
 The flag also turns off compression toward clients on this machine; see
 [Compression](#compression).
 [The CLI architecture](project/architecture/arch-cli.md#stopping-when-stdin-closes)
@@ -164,9 +177,9 @@ Container. It says so as it starts, on a line after its address:
 `Compression: off for loopback clients of this machine`. Even then, a request from
 another address, or one carrying a header a proxy or CDN adds, is sent gzip.
 
-Every other server compresses for every client, including the one `--remote` starts and
-one behind an SSH tunnel, a port forward, or a proxy: such a client reaches the server
-from its own loopback, and the server cannot tell it from a local one.
+Every other server compresses for every client, including the one `metab remote` starts
+and one behind an SSH tunnel, a port forward, or a proxy: such a client reaches the
+server from its own loopback, and the server cannot tell it from a local one.
 For the same reason, a client that reaches the app’s server through a forward on the Mac
 itself, such as an `ssh -L` into it, is sent uncompressed answers; that costs bytes on
 that link only, and the answers are the same.
@@ -175,8 +188,8 @@ that link only, and the answers are the same.
 ### Serving a Git Source
 
 ```shell
-metab file:///path/to/origin.git
-metab https://github.com/owner/repo --path docs/guide.md --no-open
+metab serve file:///path/to/origin.git
+metab serve https://github.com/owner/repo --path docs/guide.md --no-open
 ```
 
 A Git source is cloned once into the cache as a **mirror**, a bare repository with no
@@ -209,9 +222,9 @@ A folder that is a repository’s root opens on its working tree, and `--ref` op
 one of its branches or tags, read from the repository’s own Git objects:
 
 ```shell
-metab ~/src/repo --ref release-1.2
-metab ~/src/repo --ref origin/main --show README.md
-metab ~/src/repo --ref v2.0 --api '/api/tree?depth=1'
+metab serve ~/src/repo --ref release-1.2
+metab show README.md -C ~/src/repo --ref origin/main
+metab api '/api/tree?depth=1' -C ~/src/repo --ref v2.0
 ```
 
 - **What it takes:** a branch, a tag, a remote-tracking branch such as `origin/main`, or
@@ -222,13 +235,13 @@ metab ~/src/repo --ref v2.0 --api '/api/tree?depth=1'
   `HEAD` are untouched.
   The revision is read-only and runs under the untrusted profile, whatever
   `--allow-edits` and the environment say of the folder.
-- **Where it applies:** when serving and with `--api`, `--show`, and `--check-api`. ROOT
-  must be the repository’s root.
+- **Where it applies:** `metab serve`, `metab api`, `metab show`, and `metab check`.
+  ROOT must be the repository’s root.
   A Git source names its branch or tag in its URL, so `--ref` is refused there.
 - **What it needs:** a Git as recent as cloning needs
   ([installation](guide-installation.md#git-and-github-setup)), and a newer one in a
   partial clone. With an older one `--ref` stops with the release it needs, and
-  `metab ROOT` without it opens the working tree.
+  `metab serve ROOT` without it opens the working tree.
 
 While serving, the page’s button switches to any other branch or tag and back to the
 working tree; the
@@ -238,21 +251,28 @@ it.
 ### Metabrowser’s Own Event Log
 
 ```shell
-metab --event-log
-metab --event-log --api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl'
+metab logs list --json
+metab logs path
+metab logs serve
+metab logs open
+metab api '/api/plugin/event-log/errors?path=events-20261119T210201Z-p4242-000.jsonl' --event-log
 ```
 
 A served `metab` writes a structured log of the requests it answered and the work it
-did, and `--event-log` opens it: `ROOT` is the directory it is written to, under
-`METABROWSER_STATE_DIR`, else `$XDG_STATE_HOME/metabrowser`, else
-`~/.local/state/metabrowser`, and serving selects its newest segment, which opens as
-Timeline, Latency, By kind, and Errors.
-`--path` selects another segment, and every mode that takes a folder (`--api`, `--show`,
-`--walk`, `--check-api`) reads the log as one.
-The flag names the folder, so it takes no `ROOT`, and a state directory with no log yet
-says where one is written.
-The server that shows the log writes none of its own, which its Details and `--doctor`
-say. [Browsing the Log](dev-realtime-debugging.md#browsing-the-log) describes the views.
+did, and `metab logs` operates on it: the directory is under `METABROWSER_STATE_DIR`,
+else `$XDG_STATE_HOME/metabrowser`, else `~/.local/state/metabrowser`. `metab logs list`
+lists the directory and its segments (`--json` reports `state: "present"` or `"absent"`
+with the directory and segments), and `metab logs path` prints the configured directory
+path without starting a server.
+`metab logs serve` serves the directory at its newest segment, which opens as Timeline,
+Latency, By kind, and Errors; `metab logs open` presents it to the macOS app or a
+browser. Pass `--event-log` to `metab walk`, `metab show`, `metab api`, `metab check`,
+`metab serve`, or `metab open` to inspect or open the log directory as a root (and
+`--path` on `serve`, `open`, or `walk` selects a specific segment).
+A state directory with no log yet says where one is written.
+The server that shows the log writes none of its own, which its Details and
+`metab doctor` say. [Browsing the Log](dev-realtime-debugging.md#browsing-the-log)
+describes the views.
 
 ### GitHub URLs
 
@@ -260,11 +280,11 @@ A GitHub URL copied from the browser opens the repository it names, pinned where
 points:
 
 ```shell
-metab https://github.com/owner/repo
-metab 'https://github.com/owner/repo/blob/release/v1/docs/guide.md#L10-L20'
-metab https://github.com/owner/repo/tree/v1.0 --api /api/tree
-metab https://github.com/owner/repo/commit/1a2b3c4 --show README.md
-metab https://github.com/owner/repo/pull/123
+metab serve https://github.com/owner/repo
+metab serve 'https://github.com/owner/repo/blob/release/v1/docs/guide.md#L10-L20'
+metab api /api/tree -C https://github.com/owner/repo/tree/v1.0
+metab show README.md -C https://github.com/owner/repo/commit/1a2b3c4
+metab open https://github.com/owner/repo/pull/123
 ```
 
 - **One source per repository:** `.git`, a trailing slash, `www.`, any letter case, and
@@ -272,18 +292,18 @@ metab https://github.com/owner/repo/pull/123
 - **Refs:** a `/tree/` or `/blob/` URL may name a branch containing `/`; the mirror
   decides where the ref ends, preferring a branch, then a tag, then a commit ID.
 - **Lines:** a server opens a `#L10-L20` anchor with those lines highlighted.
-- **Selection lines:** `--no-serve` prints what the URL selected (`selection`, `pin`,
-  `path`, `lines`, `tab`, and `file`), and `--show` and `--api` print the same lines on
-  stderr.
+- **Selection lines:** `metab fetch` prints what the URL selected (`selection`, `pin`,
+  `path`, `lines`, `tab`, and `file`), and `metab show` and `metab api` print the same
+  lines on stderr.
 - **Ignored:** query parameters other than `?plain=1`, and fragments other than a line
   anchor and a pull request’s file anchor.
 - **Refused:** `http://` URLs and other github.com pages, with a message that offers the
   repository URL.
 
-A one-shot mode reads the mirror as it is, so a ref, commit, or path it does not hold is
-`ref_not_found`, `commit_not_found`, or `path_not_found`, with exit status 1. A server
-instead serves the default branch, fetches once, and moves to the selection if that
-fetch brings it.
+A one-shot command reads the mirror as it is, so a ref, commit, or path it does not hold
+is `ref_not_found`, `commit_not_found`, or `path_not_found`, with exit status 1. A
+server instead serves the default branch, fetches once, and moves to the selection if
+that fetch brings it.
 
 Public repositories are cloned anonymously, and a private one opens once `gh` is signed
 in to an account that can read it.
@@ -311,33 +331,33 @@ Where nothing cached names it, or the Changes tab has no address for its path, t
 opens the Changes tab and the line says why, which is not an error.
 A line in the anchor, such as `R12`, is reported on a `diff_line` line, and the page
 opens at the file, not the line.
-`--present --dry-run` reads no cache, so its `page` for such a URL is null, and its
+`metab open --dry-run` reads no cache, so its `page` for such a URL is null, and its
 `handoff` keeps the anchor for the server the app starts.
 
 ```shell
 URL=https://github.com/owner/repo/pull/123
-metab "$URL" --no-serve                                  # clone or reuse, and refresh the record
-metab "$URL" --show /pull/123                            # kind, views, and counts
-metab "$URL" --show /pull/123/files                      # the Changes tab
-metab "$URL" --show README.md                            # one file at the head
-metab "$URL" --api '/api/plugin/github/pull?number=123'  # the whole record
+metab fetch "$URL"                                       # clone or reuse, and refresh the record
+metab show /pull/123 -C "$URL"                           # kind, views, and counts
+metab show /pull/123/files -C "$URL"                     # the Changes tab
+metab show README.md -C "$URL"                           # one file at the head
+metab api '/api/plugin/github/pull?number=123' -C "$URL" # the whole record
 ```
 
-The first `--show` or `--api` of a pull request reads it through `gh` and caches the
-record; later ones answer from the cache, offline too, and `--no-serve` refreshes it.
-The record’s `comparison_route` serves the Changes diff as a
+The first `metab show` or `metab api` of a pull request reads it through `gh` and caches
+the record; later ones answer from the cache, offline too, and `metab fetch` refreshes
+it. The record’s `comparison_route` serves the Changes diff as a
 [File Diff Format](project/architecture/file-diff-format/file-diff-format.md) document,
-and `--format json` prints the answer alone, for a tool such as `jq`:
+and `--json` prints the answer alone, for a tool such as `jq`:
 
 ```shell
-ROUTE=$(metab "$URL" --api '/api/plugin/github/pull?number=123' --format json |
+ROUTE=$(metab api '/api/plugin/github/pull?number=123' -C "$URL" --json |
   jq -r .comparison_route)
-metab "$URL" --api "$ROUTE" --format json |
+metab api "$ROUTE" -C "$URL" --json |
   jq -r '.manifest.files[] | "\(.kind) \(.new.path // .old.path) +\(.additions) -\(.deletions)"'
 ```
 
 To read a file at the head, run Git in the mirror with `pin` and `location` from
-`metab "$URL" --api /api/source/status`, expanding a leading `~` in `location`:
+`metab api /api/source/status -C "$URL"`, expanding a leading `~` in `location`:
 
 ```shell
 git -C <location> show <pin>:README.md
@@ -348,10 +368,10 @@ the command waits for a refresh and exits 1 when it failed:
 
 ```shell
 echo '{"number": 123, "retry": true}' > refresh.json
-metab "$URL" --api /api/plugin/github/pull-refresh --data refresh.json
+metab api /api/plugin/github/pull-refresh -C "$URL" --data refresh.json
 echo '{"state": "open", "target": 500}' > catalog.json
-metab https://github.com/owner/repo --api /api/plugin/github/pulls-refresh --data catalog.json
-metab https://github.com/owner/repo --api '/api/plugin/github/pulls?state=open&limit=100'
+metab api /api/plugin/github/pulls-refresh -C https://github.com/owner/repo --data catalog.json
+metab api '/api/plugin/github/pulls?state=open&limit=100' -C https://github.com/owner/repo
 ```
 
 [GitHub Pull Requests](project/architecture/arch-plugin-github.md#routes) lists every
@@ -372,36 +392,36 @@ If you already have the repository checked out, name that checkout once and the 
 borrows its objects instead of cloning them:
 
 ```shell
-metab https://github.com/owner/repo/pull/123 --checkout ~/src/repo
-metab https://github.com/owner/repo/pull/124    # remembered from then on, from anywhere
+metab serve https://github.com/owner/repo/pull/123 --checkout ~/src/repo
+metab serve https://github.com/owner/repo/pull/124   # remembered from then on, from anywhere
 ```
 
-`--checkout` applies to a Git source when serving and with `--api`, `--show`,
-`--check-api`, and `--no-serve`. The path is a checkout, a linked worktree of it, or a
+`--checkout` applies to a Git source in `metab serve`, `metab api`, `metab show`,
+`metab check`, and `metab fetch`. The path is a checkout, a linked worktree of it, or a
 bare clone of the repository, and only what it lacks is fetched, into the mirror.
 Nothing is written to the checkout and no Git runs in it.
 `metab` prints `borrowing objects from <path>`.
 
 Only a checkout you name lends.
-Run `metab <url>` inside a checkout with no mirror yet, and it clones a full mirror and
-prints the `--checkout` command that would have borrowed instead.
+Run `metab serve <url>` inside a checkout with no mirror yet, and it clones a full
+mirror and prints the `--checkout` command that would have borrowed instead.
 If the checkout later moves or is deleted, `metab` refuses with `lender_missing` until
 you name its new place with `--checkout`.
 [Mirror acquisition and refresh](project/architecture/arch-mirror-acquisition-and-refresh.md)
 lists every case: a partial or shallow checkout, a full mirror already in the cache, and
 a remote that names another repository.
 
-This is a pinned view of the URL. `metab ~/src/repo` instead serves your checkout’s
-working tree, which can review pull requests too.
+This is a pinned view of the URL. `metab serve ~/src/repo` instead serves your
+checkout’s working tree, which can review pull requests too.
 
-## Acquiring a Git Source: `--no-serve`
+## Acquiring a Git Source (`metab fetch`)
 
 ```shell
-metab file:///path/to/origin.git --no-serve
-metab https://github.com/owner/repo/pull/123 --no-serve
+metab fetch file:///path/to/origin.git
+metab fetch https://github.com/owner/repo/pull/123
 ```
 
-`--no-serve` clones an `https://` or `file://` source into the cache, or reuses the
+`metab fetch` clones an `https://` or `file://` source into the cache, or reuses the
 mirror already there, and prints the source, its slug, its store, and the revision its
 URL selects, without serving.
 It is the way to pay for a long first clone ahead of time, and for a pull-request URL it
@@ -413,29 +433,29 @@ clone leaves nothing behind.
 The reasons a clone can fail are in
 [reviewing pull requests](reference-plugin-github.md#when-something-does-not-open).
 
-## Inspecting Data: `--api`
+## Inspecting Data (`metab api`)
 
-`--api` issues one route through the real application, with the same middleware,
+`metab api` issues one route through the real application, with the same middleware,
 routing, and serialization the browser gets, without binding a port.
-Start with the route index:
+`-C`/`--root` chooses the served root (default `.`). Start with the route index:
 
 ```shell
-metab ./notes --api /api/routes
+metab api /api/routes -C ./notes
 ```
 
 ```shell
-metab ./notes --api '/api/tree?depth=2&types=.md'   # a query string as the browser sends it
-metab ./notes --api /api/identity                    # what the window is called
-metab ./notes --api '/api/counterpart?page=/view/README.md'   # where View on GitHub goes
-metab ./notes --api /api/cache/sources               # repositories in the cache
-metab ./notes --api /api/git/refs --format json      # the answer alone, as JSON
-metab ./notes --api /api/kpress/render --data request.json   # a POST body
+metab api '/api/tree?depth=2&types=.md' -C ./notes         # a query string as the browser sends it
+metab api /api/identity -C ./notes                         # what the window is called
+metab api '/api/counterpart?page=/view/README.md' -C ./notes  # where View on GitHub goes
+metab api /api/cache/sources -C ./notes                    # repositories in the cache
+metab api /api/git/refs -C ./notes --json                  # the answer alone, as JSON
+metab api /api/kpress/render -C ./notes --data request.json   # a POST body
 ```
 
 Output is the route, the HTTP status, and the answer:
 
 ```console
-$ metab ./notes --api '/api/file?path=README.md'
+$ metab api '/api/file?path=README.md' -C ./notes
 api: /api/file?path=README.md
 status: 200
 {
@@ -445,29 +465,29 @@ status: 200
 }
 ```
 
-- **`--format json` or `yaml`:** stdout is the answer alone, so it parses.
+- **`--json` or `--format json|yaml`:** stdout is the answer alone, so it parses.
 - **`--data FILE`:** sends `FILE`, or stdin for `-`, as a POST body.
   A body larger than any route accepts is refused before anything is sent.
 - **Following work:** a POST that starts background work, such as a refresh, waits for
   it and prints how it ended under `after:`.
 - **Exit status:** non-zero when the route answers outside 2xx.
 - **Paths:** paths under the served root print as `<ROOT>`.
-- **Streams:** `/api/events` and `/api/stream` never end, so `--api` reports that
+- **Streams:** `/api/events` and `/api/stream` never end, so `metab api` reports that
   instead of waiting.
 
 Each command runs its own server in process for the life of the command, so nothing is
 left running and a `metab` already serving the folder is neither needed nor consulted.
 Routes whose answer depends on the whole file inventory, such as `/api/tree`, wait for
 the scan to finish, at most `--index-timeout` seconds; the rest answer at once.
-To script several such routes over a large tree, one `--walk` is cheaper than repeated
-`/api/tree` calls, because each command scans again.
+To script several such routes over a large tree, one `metab walk` is cheaper than
+repeated `/api/tree` calls, because each command scans again.
 
-## Understanding a Selection: `--show`
+## Understanding a Selection (`metab show`)
 
-`--show` answers “what would the browser do with this path” without opening one:
+`metab show` answers “what would the browser do with this path” without opening one:
 
 ```console
-$ metab ./notes --show README.md
+$ metab show README.md -C ./notes
 show: README.md
 route: /view/README.md
 object: file README.md
@@ -479,79 +499,81 @@ model: text envelope; size=13386 content_bytes=13386 content_truncated=False
 The five lines after `show:` are the layers a selection passes through: its browser
 route, its object identity (`<type> <id>`, or `none` for list addresses such as
 `/pulls`), its kind, the view tabs a reader sees with their keys, and a summary of the
-data behind them. `--format json` prints them as an object
-(`"object": {"type": ..., "id": ...}` or `null`).
+data behind them.
+`--json` prints them as an object (`"object": {"type": ..., "id": ...}`
+or `null`).
 
-`--show` accepts browser addresses as well as paths, which checks that a URL resolves as
-you expect:
-
-```shell
-metab ./notes --show /view/README.md                # a route
-metab ./notes --show change.patch/src/main.py       # one entry inside a patch file
-metab ./repo --show /commit/<revision>              # a commit's change set
-metab ./repo --show /commit/<revision>/README.md    # one file in it
-```
-
-## Reading a Tree: `--walk`
+`metab show` accepts browser addresses as well as paths, and a Git or GitHub URL as its
+selection when `-C`/`--root` is not set:
 
 ```shell
-metab ./notes --walk                          # a text report
-metab ./notes --walk --format json            # the data the navigation pane uses
-metab ./notes --walk --format json --stream   # one record per line, in walk order
-metab ./notes --walk --type .md --age 7d      # the navigation pane's filters
+metab show /view/README.md -C ./notes              # a route
+metab show change.patch/src/main.py -C ./notes     # one entry inside a patch file
+metab show /commit/<revision> -C ./repo            # a commit's change set
+metab show /commit/<revision>/README.md -C ./repo  # one file in it
+metab show https://github.com/owner/repo/pull/123  # a GitHub URL directly
 ```
 
-- **`--format`:** `text`, `json`, or `yaml`. `--detail summary|dirs|all` sets how much
-  the text report shows.
+## Reading a Tree (`metab walk`)
+
+```shell
+metab walk ./notes                          # a text report
+metab walk ./notes --json                   # the data the navigation pane uses
+metab walk ./notes --json --stream          # one record per line, in walk order
+metab walk ./notes --type .md --age 7d      # the navigation pane's filters
+```
+
+- **`--json` or `--format text|json|yaml`:** output format.
+  `--detail summary|dirs|all` sets how much the text report shows.
 - **`--stream`:** one walker record per line, as the live feed sends them; the default,
   `--all-at-once`, prints the whole `/api/tree` answer.
   `--path` narrows that answer to a subtree.
 - **Bounds:** `--max-depth` and `--max-files`. An omitted `--max-files` uses the
   [global inventory setting](#global-settings); passing it changes only that walk.
 - **Filters:** `--type` (an extension such as `.md`, or a whole name such as `README`,
-  repeatable or comma-separated), `--age` (a window such as `7d`; `metab --help` lists
-  them), `--min-size` (bytes, or a `k`, `m`, or `g` suffix), and `--no-ignored` to leave
-  out gitignored files.
+  repeatable or comma-separated), `--age` (a window such as `7d`; `metab walk --help`
+  lists them), `--min-size` (bytes, or a `k`, `m`, or `g` suffix), and `--no-ignored` to
+  leave out gitignored files.
 
-`--walk` reads a filesystem and refuses a Git source; for a pinned tree, use
-`--api '/api/tree?depth=N'`.
+`metab walk` reads a filesystem and refuses a Git source; for a pinned tree, use
+`metab api '/api/tree?depth=N' -C <url>`.
 
-## Reading a Change Set: `--diff`
+## Reading a Change Set (`metab diff`)
 
 ```shell
-metab ./repo --diff main..feature               # between two revisions
-metab ./repo --diff main...feature              # from their merge base
-metab ./repo --diff <revision>                  # one commit against its first parent
-metab ./repo --diff changes.patch               # a patch file under ROOT
-metab ./repo --diff <revision> --diff-patch src/main.py   # one file's hunks
-metab ./repo --diff <revision> --diff-check               # rebuild and verify
+metab diff main..feature -C ./repo               # between two revisions
+metab diff main...feature -C ./repo              # from their merge base
+metab diff <revision> -C ./repo                  # one commit against its first parent
+metab diff changes.patch -C ./repo               # a patch file under ROOT
+metab diff <revision> -C ./repo --patch src/main.py  # one file's hunks
+metab diff <revision> -C ./repo --check          # rebuild and verify
 ```
 
-`--format` is `text` or `json`.
+`--json` prints JSON instead of text.
 [Browsing history](reference-git-history.md#diffs-from-a-terminal) explains the output,
-`--diff-check`, and the route that compares revisions of a Git source.
+`--check`, and the route that compares revisions of a Git source.
 
 ## Diagnostics and Plugins
 
 ```shell
-metab ./notes --check-api    # pass or fail for the navigation requests
-metab --plugins              # list accepted plugins and discovery errors
-metab --plugin agents        # show Agent Session Browser's resolved manifest
-metab --doctor               # health, capability limits, and remedies
-metab --doctor --json        # the same report for scripts and agents
+metab check ./notes          # pass or fail for the navigation requests
+metab plugins list           # list accepted plugins and discovery errors
+metab plugins show agents    # show Agent Session Browser's resolved manifest
+metab doctor                 # health, capability limits, and remedies
+metab doctor --json          # the same report for scripts and agents
 ```
 
-`--check-api` runs the browser’s navigation sequence against `ROOT`, prints each step,
+`metab check` runs the browser’s navigation sequence against `TARGET`, prints each step,
 and ends with `result: pass` or a failure.
-For the underlying data, `--api` is more direct.
-All three plugin modes accept `--plugins-dir` and `--json`. The JSON inventory includes
-both `plugins` and `errors`. Discovery errors leave the accepted plugins in the output
-and set a nonzero exit status.
+For the underlying data, `metab api` is more direct.
+`metab plugins list`, `metab plugins show`, and `metab doctor` accept `--plugins-dir`
+and `--json`. The JSON inventory includes both `plugins` and `errors`. Discovery errors
+leave the accepted plugins in the output and set a nonzero exit status.
 See [inspecting plugins](plugin-sdk-reference.md#inspecting-plugins).
 [Diagnose Your Setup](guide-installation.md#diagnose-your-setup) explains how to choose
 the right runtime, use the remedies, and share a report with an agent.
 
-After its verdict, `--doctor` reports what GitHub work needs from `gh`: the `gh` on
+After its verdict, `metab doctor` reports what GitHub work needs from `gh`: the `gh` on
 `PATH` and its version, the account it is signed in to, that account’s token scopes, and
 one state with the step that fixes it, under `github` with `--json`.
 [The GitHub status check](project/architecture/arch-plugin-github.md#the-github-status-check)
@@ -560,7 +582,7 @@ The report never changes the exit status.
 A script that needs only this report issues its route, which any served root answers:
 
 ```shell
-echo '{}' | metab . --api /api/plugin/github/status --data -
+echo '{}' | metab api /api/plugin/github/status -C . --data -
 ```
 
 Then come the setup checks, each with a state (`ok`, `warning`, or `problem`), a
@@ -570,7 +592,7 @@ sentence, the details it read, and the step that fixes it:
   source checkout, or another environment).
   A source checkout is a `.venv` beside the `pyproject.toml` of this project, which is
   how the macOS app tells them apart too.
-  When `--present` would open the macOS app, the check compares this `metab` with the
+  When `metab open` would open the macOS app, the check compares this `metab` with the
   oldest that app runs, and an older one is a warning whose step upgrades it with the
   tool that installed it.
   Run from the app’s Check Setup…, it compares with that app instead.
@@ -600,15 +622,15 @@ The macOS app runs its servers without `METABROWSER_CACHE_DIR`, `XDG_CONFIG_HOME
 `XDG_CACHE_HOME`, and with a `METABROWSER_CONFIG_DIR` only when the app was itself
 launched with one, by `open --env` or from launchd’s environment, which a terminal’s
 `export` does not reach.
-So when `--present` would open the app, a directory one of those names here is a warning
-that names the directory the app’s servers use without one, since a terminal cannot tell
-what the app was launched with.
+So when `metab open` would open the app, a directory one of those names here is a
+warning that names the directory the app’s servers use without one, since a terminal
+cannot tell what the app was launched with.
 Run from the app’s Check Setup…, a `METABROWSER_CONFIG_DIR` the app was launched with is
 the one its servers use, and no warning.
 
 A `problem` makes Doctor exit 1. The corresponding check explains which operation is
 affected. A `warning` leaves the exit status unchanged.
-A configuration directory with a problem is listed once, though `--present` reads its
+A configuration directory with a problem is listed once, though `metab open` reads its
 settings there too. The setup checks are local.
 GitHub CLI may contact GitHub during its sign-in check.
 Doctor reports what it observes and leaves the configuration and tools untouched.
@@ -617,24 +639,24 @@ shape [`cli/doctor.py`](../src/metabrowser/cli/doctor.py) documents, and `github
 its step as a `remedy` of the same shape; the
 [macOS app’s Check Setup…](guide-macos-app.md#checking-the-setup) reads them.
 
-## Presenting a Target: `--present`
+## Presenting a Target (`metab open`)
 
 ```shell
-metab ./notes --present                          # a folder
-metab ./notes/report.md --present                # a file, in the folder metab serves
-metab https://github.com/owner/repo/pull/123 --present
-metab ./notes --present --open-in browser        # in a browser, never the app
-metab ./notes --present --dry-run --format json  # where it would go, sending nothing
+metab open ./notes                          # a folder
+metab open ./notes/report.md                # a file, in the folder metab serves
+metab open https://github.com/owner/repo/pull/123
+metab open ./notes --open-in browser        # in a browser, never the app
+metab open ./notes --dry-run --json         # where it would go, sending nothing
 ```
 
-`--present` opens one folder, file, or GitHub URL in the
+`metab open` opens one folder, file, or GitHub URL in the
 [Metabrowser macOS app](guide-macos-app.md) or in a browser, and reports what it did.
-It reads ROOT as every mode does, and `--path` selects a file or folder inside a local
-ROOT as serve mode reads it.
+It reads TARGET as every command does, and `--path` selects a file or folder inside a
+local TARGET as `metab serve` reads it.
 For the app it clones nothing, fetches nothing, and starts no server: the app runs
 `metab` on what it receives, as it does for a folder opened in Finder.
-For a browser it starts `metab ROOT`, which does.
-Unlike serve mode, `--present` refuses `--path` with a URL (`path_with_url`): present
+For a browser it starts `metab serve TARGET`, which does.
+Unlike `metab serve`, `metab open` refuses `--path` with a URL (`path_with_url`): open
 the URL of the file or folder itself.
 
 ### Choosing the App or a Browser
@@ -670,20 +692,19 @@ first, so either still chooses while `config.yml` is broken.
 Under `auto`, a target LaunchServices cannot be asked about goes nowhere with
 `lookup_failed`, as under `app`: in a sandbox that keeps `metab` from LaunchServices, a
 browser it started would be kept from the screen as well.
-Bare `metab ROOT` does not read the preference; it serves and opens a browser as it
-always has.
-`present_browser: false` in the same mapping keeps `--present` from opening a
+`metab serve TARGET` does not read the preference; it serves and opens a browser
+directly. `present_browser: false` in the same mapping keeps `metab open` from opening a
 browser whatever the preference says
 ([Turning Browser Delivery Off](#turning-browser-delivery-off)).
 
 ### Checking a Target: `--dry-run`
 
-`--dry-run` reads ROOT, decides where it would go, and prints both, sending nothing and
-starting no server; it looks the app up unless the preference is `browser`. With
-`--format json` it is one object, which is how the app checks what a user types:
+`--dry-run` reads TARGET, decides where it would go, and prints both, sending nothing
+and starting no server; it looks the app up unless the preference is `browser`. With
+`--json` it is one object, which is how the app checks what a user types:
 
 ```console
-$ metab https://github.com/owner/repo/pull/123/files --present --dry-run --format json
+$ metab open https://github.com/owner/repo/pull/123/files --dry-run --json
 {
   "kind": "pull-request",
   "is_root": false,
@@ -720,22 +741,22 @@ $ metab https://github.com/owner/repo/pull/123/files --present --dry-run --forma
   For a GitHub `tree` or `blob` URL, `page` is known when the URL leaves one reading: a
   `tree` of one branch, also after `refs/heads/` or `refs/tags/`, or `HEAD` and any
   path. Otherwise the branch might hold `/`, and `page` is null: a `blob` URL’s
-  `release/v1` may be one branch, which `metab URL` opens at `/view/`, or a branch and a
-  file. A commit’s page is `/commit/<id>` for a full ID and null for an abbreviated one,
-  which the commit page refuses; `metab COMMIT_URL` opens at the same page.
+  `release/v1` may be one branch, which `metab serve URL` opens at `/view/`, or a branch
+  and a file. A commit’s page is `/commit/<id>` for a full ID and null for an abbreviated
+  one, which the commit page refuses; `metab serve COMMIT_URL` opens at the same page.
   A Changes tab URL that anchors one file, `#diff-<hash>`, has a null page: only the
   pull request’s changed files, in the cache, say which file the hash names.
 - **`handoff`:** exactly what `open -b` is given after the bundle identifier: a folder;
-  a file named alone; ROOT and then the file `--path` names in it, so the app opens the
-  root that was named and shows the file there; or a URL’s canonical
+  a file named alone; TARGET and then the file `--path` names in it, so the app opens
+  the root that was named and shows the file there; or a URL’s canonical
   `https://github.com/` form.
-  It is null for a folder inside ROOT, because the app opens each folder in a window of
-  its own; such a target is reported and not sent.
+  It is null for a folder inside TARGET, because the app opens each folder in a window
+  of its own; such a target is reported and not sent.
 - **`refusal`:** null, or a `code` and a one-line `message` that names the fix, with
   every other field null and the refusal’s [exit status](#exit-status).
   A path that does not exist is `not_found`, a GitHub page that is not a repository view
-  keeps the reason `metab URL` gives it, such as `unsupported_github_url`, and a Git
-  source that is not on GitHub is `unsupported_source`.
+  keeps the reason `metab serve URL` gives it, such as `unsupported_github_url`, and a
+  Git source that is not on GitHub is `unsupported_source`.
   `tests/golden/cli-present.tryscript.md` shows these and most others, `--path` with a
   URL among them.
 - **`decision`:** null with a refusal; otherwise where the target would go,
@@ -744,21 +765,21 @@ $ metab https://github.com/owner/repo/pull/123/files --present --dry-run --forma
   `app_found`, `browser_preferred`, `browser_fallback` (no app takes the target under
   `auto`, and `fallback` says why), `preference_unreadable`, or the delivery code below
   that sends it nowhere.
-  The status of a dry run says only whether ROOT resolved, so a preference that cannot
+  The status of a dry run says only whether TARGET resolved, so a preference that cannot
   be read, which the app’s check never uses, is a decision and not a failure.
 
 A file named alone goes where the app places any file it is handed: in the most specific
 folder it has open that holds the file, and otherwise in the folder `root` reports.
-A file named with `--path` opens in ROOT, unless a folder inside ROOT that holds the
+A file named with `--path` opens in TARGET, unless a folder inside TARGET that holds the
 file is open already, which is more specific.
 
 ### Opening in the App
 
-Unless the preference is `browser`, `--present` asks LaunchServices for the app: the
+Unless the preference is `browser`, `metab open` asks LaunchServices for the app: the
 release build, then the development build every local build is, or the one
 `--app-bundle-id ID` or `METABROWSER_APP_BUNDLE_ID` names.
-It sends the handoff with `open -b` and prints a report; `--format json` prints it as
-one object whose `target` is the object above, without `decision`:
+It sends the handoff with `open -b` and prints a report; `--json` prints it as one
+object whose `target` is the object above, without `decision`:
 
 ```json
 {
@@ -794,7 +815,7 @@ still deliver what it was given:
 | `app_not_found` | LaunchServices knows no Metabrowser app |
 | `app_not_installed` | The app LaunchServices names is not at an install location below, as a build left where it was built is not |
 | `app_not_marked` | The app is not named Metabrowser or does not declare the marker below, being an older build or another app |
-| `app_cannot_select_folder` | `--path` names a folder inside ROOT, and the app opens each folder in a window of its own; it is refused before LaunchServices is asked |
+| `app_cannot_select_folder` | `--path` names a folder inside TARGET, and the app opens each folder in a window of its own; it is refused before LaunchServices is asked |
 | `lookup_failed` | LaunchServices could not be asked, as when a sandbox denies its database |
 | `open_failed` | `open` failed or did not return in time |
 
@@ -813,7 +834,7 @@ Every handoff, a file’s or a URL’s, first checks the bundle LaunchServices n
   Metabrowser app at one of the two, and open it once from there.
 - **Named:** its `Info.plist` names it `Metabrowser`.
 - **Marked:** its `Info.plist` declares `MetabrowserOpensURLs` true, which every build
-  that takes what `--present` sends declares: an older build drops a URL while `open`
+  that takes what `metab open` sends declares: an older build drops a URL while `open`
   still succeeds, and an app an override names must not be handed a file it would run.
 
 Each identifier’s bundle is checked in turn, so a stray registration of the release
@@ -824,34 +845,29 @@ A developer testing a build where it was built sets
 `APP_INSTALL_LOCATIONS` and the other constants in `cli/present.py` hold the locations,
 the bundle identifiers, the name, and the marker.
 
-A build that predates `--present` refuses it as an unknown option, a usage error.
-`metab --present --version` checks for it without presenting anything, as the app checks
-each `metab` it might run for the flags it needs
-([Choosing a metab](guide-macos-app.md#choosing-a-metab)).
-
 In an agent’s sandbox, LaunchServices may not answer, or may refuse what `open` asks,
-and `--present` reports `lookup_failed` or `open_failed`. Run it again outside the
-sandbox with `--open-in app`, as `metab --present ROOT --open-in app`: under `auto`, the
+and `metab open` reports `lookup_failed` or `open_failed`. Run it again outside the
+sandbox with `--open-in app`, as `metab open TARGET --open-in app`: under `auto`, the
 command outside looks the app up again, and when no app takes the target it starts a
 server there.
 [Working with agents](guide-working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)
-has the Claude Code and Codex settings, which match a command by its first words, so
-write `metab --present` first, and says when such a setting is safe.
-Such a setting also lets `--present` start a server outside the sandbox for any path the
-agent names, unless `present_browser` is false
+has the Claude Code and Codex settings, which match a command by its first words, and
+says when such a setting is safe.
+Such a setting also lets `metab open` start a server outside the sandbox for any path
+the agent names, unless `present_browser` is false
 ([Turning Browser Delivery Off](#turning-browser-delivery-off)).
 
 ### Opening in a Browser
 
-Under `browser`, and under `auto` when no app takes the target, `--present` starts
-`metab ROOT`, with its `--path`, as a server of its own: in a session of its own, with
-its output in a log file in the temporary folder, so it outlives the command and the
-terminal. It waits for the server’s `Serving <root> at <url>` line, and then for that
-address to answer `GET /api/identity` as a server of the target’s root, and reports it.
-The second wait is what says this server started: two servers started together can both
-find the same port free and print it, and the second to bind exits.
-The server opens the page in your browser once it answers, as `metab ROOT` in a terminal
-does, and serves until it is stopped:
+Under `browser`, and under `auto` when no app takes the target, `metab open` starts
+`metab serve TARGET`, with its `--path`, as a server of its own: in a session of its
+own, with its output in a log file in the temporary folder, so it outlives the command
+and the terminal. It waits for the server’s `Serving <root> at <url>` line, and then for
+that address to answer `GET /api/identity` as a server of the target’s root, and reports
+it. The second wait is what says this server started: two servers started together can
+both find the same port free and print it, and the second to bind exits.
+The server opens the page in your browser once it answers, as `metab serve TARGET` in a
+terminal does, and serves until it is stopped:
 
 ```json
 {
@@ -874,15 +890,15 @@ does, and serves until it is stopped:
 | Code | Meaning |
 | --- | --- |
 | `server_started` | The server printed `url`, which answers as a server of the target, and opens it in a browser once the page answers; nothing confirms a browser shows it |
-| `server_starting` | The server runs, but has not printed its address, or its address has not answered as the target’s, in the time `--present` waits, as a first clone can take minutes; `url` is null, the server opens the page once it answers, and `log` will hold the address |
+| `server_starting` | The server runs, but has not printed its address, or its address has not answered as the target’s, in the time `metab open` waits, as a first clone can take minutes; `url` is null, the server opens the page once it answers, and `log` will hold the address |
 | `server_failed` | The server exited first, before or after it printed an address, or could not start; `reason` names its last line and `log` holds the rest, and the status is 1 |
 
 `pid` is the server’s process ID: `kill PID` stops it.
 `fallback`, under `auto`, is the code and reason that no app took the target.
-`server_announce_timeout_s` in `cli/present.py` is how long `--present` waits, with the
+`server_announce_timeout_s` in `cli/present.py` is how long `metab open` waits, with the
 measurement that set it.
-Each `--present` starts a server of its own; to show another page under the same root,
-open it on that server’s address rather than presenting again.
+Each `metab open` starts a server of its own; to show another page under the same root,
+open it on that server’s address rather than opening again.
 
 ### Turning Browser Delivery Off
 
@@ -892,20 +908,19 @@ config:
   present_browser: false
 ```
 
-`present_browser: false` in the `config` mapping of `config.yml` keeps `--present` from
+`present_browser: false` in the `config` mapping of `config.yml` keeps `metab open` from
 starting a server for a browser: it opens a target in the app or nowhere, whatever
 `open_in` says and wherever it was read.
-No option of the command turns it back on, and `--present` refuses `--config-dir`, so it
-holds for a command an agent runs outside its sandbox through a rule for
-`metab --present`
+No option of the command turns it back on, and `metab open` refuses `--config-dir`, so
+it holds for a command an agent runs outside its sandbox through a rule for `metab open`
 ([Working with agents](guide-working-with-agents.md#let-an-agent-reach-the-app-from-a-sandbox)).
 The configuration directory is still the environment’s to choose
 ([Storage Locations](#storage-locations)): `METABROWSER_CONFIG_DIR`, `XDG_CONFIG_HOME`,
 and `HOME` name it, and a directory without `config.yml` allows a browser.
 Unset, or `true`, a browser may be used.
-`--present` reads it only when it would start a server, and a `config.yml` it cannot
+`metab open` reads it only when it would start a server, and a `config.yml` it cannot
 read then is an `Error:` line, so a broken file starts nothing; a target for the app is
-sent as before. `--dry-run` reports the decision, and `--doctor` the setting:
+sent as before. `--dry-run` reports the decision, and `metab doctor` the setting:
 
 | Code | Meaning |
 | --- | --- |
@@ -917,67 +932,69 @@ Metabrowser keeps one list of what you opened lately, which the
 [macOS app](guide-macos-app.md#recent-items)’s File > Open Recent shows:
 
 ```shell
-metab --recent                      # the list, most recently opened first
-metab --recent --json               # the same, for a script or another shell
-metab ~/src/project --recent-forget # remove one entry
-metab --recent-clear                # empty the list
+metab recent list                   # the list, most recently opened first
+metab recent list --json            # the same, for a script or another shell
+metab recent forget ~/src/project   # remove one entry
+metab recent clear                  # empty the list
 ```
 
 - **What is recorded:** when you serve something, `metab` records it just before it
   prints `Serving`: a folder by its path with symbolic links resolved, or a repository
-  by its address. `metab FILE` records the file’s folder, with the file as the entry’s
-  `target`, where the open pointed, and a GitHub URL records its repository, whichever
-  pull request, branch, or file it named.
-  The data modes (`--api`, `--show`, `--walk`, `--diff`, `--check-api`, and
-  `--no-serve`) record nothing.
+  by its address. `metab serve FILE` records the file’s folder, with the file as the
+  entry’s `target`, where the open pointed, and a GitHub URL records its repository,
+  whichever pull request, branch, or file it named.
+  The inspection commands (`api`, `show`, `walk`, `diff`, `check`, and `fetch`) record
+  nothing.
 - **Who records:** a serve records only when you opened it to read: run at a terminal,
   or told to with `METABROWSER_RECORD_RECENT=1`. A serve that an agent, a test, a
   script, or a tool starts reads no terminal, so it records nothing and your list holds
   only your own opens.
-  `--present` tells the server it starts for a browser to record when it would record
-  itself. The macOS app records each folder you open itself, with `--recent-add`.
+  `metab open` tells the server it starts for a browser to record when it would record
+  itself. The macOS app records each folder you open itself, with `metab recent add`.
 - **Each entry’s mode:** `folder` for your own files as they are on disk, or `mirror`
   for Metabrowser’s cached copy of a repository.
-  `--recent --json` also gives each entry’s `git`, true for a folder that held a `.git`
-  entry, a checkout, when it was last opened, so a menu can draw its Git checkout mark
-  without looking at the folder, and false for any other folder and for a mirror.
-  A folder opened before this field existed lists it as false until it is opened again.
-  No entry records which branch or commit was shown, so a folder reopens on its files as
-  they are on disk.
+  `metab recent list --json` also gives each entry’s `git`, true for a folder that held
+  a `.git` entry, a checkout, when it was last opened, so a menu can draw its Git
+  checkout mark without looking at the folder, and false for any other folder and for a
+  mirror. A folder opened before this field existed lists it as false until it is opened
+  again. No entry records which branch or commit was shown, so a folder reopens on its
+  files as they are on disk.
 - **Order and length:** opening something again moves its one entry to the front, and
   the oldest entry falls off a full list.
-  `--recent --json` gives the list’s length as `limit`.
+  `metab recent list --json` gives the list’s length as `limit`.
 - **Folders that are gone** stay listed until you forget them or open them: the list
   never looks at a listed folder, since a look can raise a macOS privacy prompt or wait
   on a drive that is not there.
 - **Repositories with a cleared cache** stay in Open Recent.
   Choosing one opens its original address and clones again if the mirror is missing.
-- **`--recent-add`** records `ROOT` without serving it, for a shell that records its own
-  opens, as the macOS app records each one.
+- **`metab recent add TARGET`** records `TARGET` without serving it, for a shell that
+  records its own opens, as the macOS app records each one.
 - **`METABROWSER_RECORD_RECENT=0`** keeps a `metab` from recording, at a terminal too:
-  it serves as usual and leaves the list alone, and `--recent-add` records nothing.
+  it serves as usual and leaves the list alone, and `metab recent add` records nothing.
   Set it for a server you start at a terminal for something other than reading, such as
-  a benchmark. `--remote` sets it for the server it starts on the far host, so a remote
-  serve enters no list on either machine.
+  a benchmark. `metab remote` sets it for the server it starts on the far host, so a
+  remote serve enters no list on either machine.
 
 The list is `recent-targets.yml` in the [configuration directory](#storage-locations),
 readable only by you.
 A list that is damaged is replaced the next time something is opened; one written by a
-newer Metabrowser is left alone, and `--recent` says to upgrade.
+newer Metabrowser is left alone, and `metab recent list` says to upgrade.
 
 ## Remote Directories
 
 ```shell
-metab --remote example-host --path /srv/shared-files
-metab --remote example-host --path /srv/data --ssh-options '-i ~/.ssh/mykey'
-metab --remote my-vm --gcp --zone europe-west1-b --project my-project --path /data
+metab remote example-host /srv/shared-files
+metab remote example-host:/srv/shared-files
+metab remote example-host /srv/data --ssh-options '-i ~/.ssh/mykey'
+metab remote my-vm /data --gcp --zone europe-west1-b --project my-project
 ```
 
-`metab` connects to the host over SSH, starts `metab` there on the remote directory, and
-tunnels its port back, so the browser stays local and opens at a `localhost` address.
-`ROOT` is not used; `--path` names the remote directory and is required.
-Ctrl-C closes the tunnel and stops the remote server, and the remote server also stops
-when the SSH connection drops.
+`metab remote` connects to the host over SSH, starts `metab serve` there on the remote
+directory, and tunnels its port back, so the browser stays local and opens at a
+`localhost` address.
+Give the host and remote path either as two arguments (`HOST PATH`) or as `HOST:PATH`
+(with brackets for IPv6 hosts, such as `[::1]:/data`). Ctrl-C closes the tunnel and
+stops the remote server, and the remote server also stops when the SSH connection drops.
 The remote server is started with `--no-open`, so what crosses the tunnel is gzipped
 ([Compression](#compression)), whichever release either host runs.
 
@@ -991,8 +1008,8 @@ The remote host needs:
 
 Options:
 
-- **`--base-port`:** the first port tried, both locally and on the remote host; each
-  side takes its first free port from there up, so several sessions can share a host.
+- **`--port`:** the first port tried, both locally and on the remote host; each side
+  takes its first free port from there up, so several sessions can share a host.
 - **`--ssh-options`:** extra flags for plain `ssh`, split as shell words.
   They are not passed to `gcloud`.
 - **`--gcp`:** connect with `gcloud compute ssh` instead of `ssh`.
@@ -1000,33 +1017,35 @@ Options:
   `--project` defaults to `METABROWSER_GCP_PROJECT`.
 - **`--no-open`:** leave the local browser closed.
 
-The trust flags do not apply to `--remote`: the remote server runs with its host’s own
-defaults and environment.
+The trust flags do not apply to `metab remote`: the remote server runs with its host’s
+own defaults and environment.
 
 ## Configuration and Environment Variables
 
 ### Global Settings
 
 ```shell
-metab --settings                                   # effective values, source, and config path
-metab --settings --json                            # machine-readable definitions and values
-metab --settings --set inventory_max_files 750000   # save an explicit override
-metab --settings --reset inventory_max_files        # follow the built-in default again
+metab config show                              # effective values, source, and config path
+metab config show --json                       # machine-readable definitions and values
+metab config get open_in                       # print one effective value
+metab config set inventory_max_files 750000    # save an explicit override
+metab config reset inventory_max_files         # follow the built-in default again
 ```
 
 `inventory_max_files` limits discovery coverage per root: the files retained in a folder
 inventory and the recursive blob index for a Git revision.
 The `INVENTORY_LIMIT` declaration in `user_settings.py` owns its default, accepted
 integer domain, help, and application scope.
-`--settings --json` reports that definition beside the effective value and whether it
-comes from `default` or `config`. The default comes from `INVENTORY_MAX_FILES` in
-`settings.py`.
+`metab config show --json` reports that definition beside the effective value and
+whether it comes from `default` or `config`. The default comes from
+`INVENTORY_MAX_FILES` in `settings.py`.
 
 Defaults remain in code.
 Listing settings, browsing, and reading configuration never save them.
-Only an intentional `--set` saves an override in `config.yml`’s `config` mapping.
-Saving the built-in default or using `--reset` removes that key; if no configuration
-exists, neither operation creates it.
+Only an intentional `metab config set` saves an override in `config.yml`’s `config`
+mapping.
+Saving the built-in default or running `metab config reset` removes that key; if
+no configuration exists, neither operation creates it.
 A hand-edited null means unset, and reading it leaves the file alone.
 Writes take the configuration directory’s lock, read the latest record, validate it, and
 atomically publish it, preserving unrelated settings, unknown keys, and comments.
@@ -1035,7 +1054,7 @@ Existing `open_in` and `present_browser` preferences retain their own behavior.
 Inventory consumers read only private operator configuration, never a repository’s
 configuration. If operator storage is absent, unsafe, or unavailable, they use the
 built-in default without creating or repairing files.
-`metab --settings` reports unsafe or unavailable storage with repair guidance.
+`metab config show` reports unsafe or unavailable storage with repair guidance.
 Malformed YAML and invalid present overrides still raise errors.
 
 Changes apply to new inventories, Git revision sources, and walks.
@@ -1057,8 +1076,8 @@ bounds, and browser view limits; changing it leaves those controls in force.
 See [Current Limits](arch-large-content-rendering.md#current-limits).
 
 A malformed `inventory_max_files` override makes its consumers fail with a setting
-error. `metab --settings --reset inventory_max_files` removes that override while
-validating all remaining configuration.
+error. `metab config reset inventory_max_files` removes that override while validating
+all remaining configuration.
 A malformed YAML document, future config format, or invalid unrelated preference must be
 repaired separately; the command leaves that record intact.
 
@@ -1069,7 +1088,7 @@ repaired separately; the command leaves that record intact.
 | Cache: mirrors and pull-request records | `~/.cache/metabrowser` | `--cache-dir DIR` | `METABROWSER_CACHE_DIR` |
 | Configuration: `config.yml` | `~/.config/metabrowser` | `--config-dir DIR` | `METABROWSER_CONFIG_DIR` |
 
-A flag takes precedence over its variable, and `--present` refuses `--config-dir`
+A flag takes precedence over its variable, and `metab open` refuses `--config-dir`
 ([Turning Browser Delivery Off](#turning-browser-delivery-off)). Without either,
 `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` choose the base directories, with `/metabrowser`
 appended. A variable must be a nonempty absolute path with no `..`; a flag may be
@@ -1091,7 +1110,7 @@ For an unpinned PyPI install managed by uv, run `uv tool upgrade metabrowser` an
 For a pinned install, repeat the original
 [installation command](guide-installation.md#install-metab) with a compatible version.
 If only a development build supports that format, use that build or give the older CLI a
-separate cache with `--cache-dir`. `metab --doctor` reports the same format mismatch.
+separate cache with `--cache-dir`. `metab doctor` reports the same format mismatch.
 A cache an older release wrote is migrated the first time a repository in it is opened.
 Migration preserves the downloaded mirrors.
 That first open writes to the cache, so it needs a cache you can write once; a read-only
@@ -1102,20 +1121,20 @@ layout, and the repair for each refusal that concerns it.
 
 ### Repository Cache Cleanup
 
-`metab --cache-list` reports the source and store identities, sizes, and recorded
+`metab cache list` reports the source and store identities, sizes, and recorded
 activity. Use the same `--cache-dir` and `--config-dir` as the app or server whose cache
 you want to inspect.
 
 ```shell
-metab --cache-list --format json
-metab --cache-clean --older-than 30d --min-size 100m
-metab --cache-clean --store STORE_KEY --apply
-metab --cache-clean --all
+metab cache list --json
+metab cache clean --older-than 30d --min-size 100m
+metab cache clean --store STORE_KEY --apply
+metab cache clean --all
 ```
 
-`--cache-clean` previews the selected entries.
+`metab cache clean` previews the selected entries.
 Pass `--apply` to permanently remove them.
-Use exact keys from `--cache-list`, age and size thresholds, or `--all`. With both
+Use exact keys from `metab cache list`, age and size thresholds, or `--all`. With both
 thresholds an entry must satisfy both.
 The preview reports safety checks that would block removal.
 Apply checks the current selection again.
@@ -1131,7 +1150,7 @@ Cached comparisons and revisions that the origin no longer serves may be lost.
 
 For a recognized older cache you cannot reopen with the upgraded build, stop all older
 app and CLI processes using it, then run
-`metab --cache-clean --all --apply --admit-legacy`. Use a separate cache root for older
+`metab cache clean --all --apply --admit-legacy`. Use a separate cache root for older
 builds you launch later.
 Legacy admission can run offline without cloning.
 
@@ -1150,8 +1169,8 @@ A variable accepts `1`, `true`, `yes`, or `on`, and `0`, `false`, `no`, or `off`
 beats the environment: `--untrusted` stays conservative whatever the variables say, and
 only `--untrusted --allow-edits` lifts part of it.
 Within the environment alone, `METAB_ACTIVE_CONTENT=1` and `METAB_ALLOW_EDITS=1`
-override `METAB_UNTRUSTED=1`. The switches apply when serving and to `--api`, `--show`,
-and `--check-api`, and a Git source is always untrusted.
+override `METAB_UNTRUSTED=1`. The switches apply to `metab serve`, `metab api`,
+`metab show`, and `metab check`, and a Git source is always untrusted.
 The [content-trust model](project/architecture/arch-server-and-content.md) explains what
 each protects against.
 
@@ -1166,22 +1185,22 @@ Every variable is read from the process environment, so export it in the shell t
 | `METABROWSER_CACHE_DIR`, `METABROWSER_CONFIG_DIR` | [Storage locations](#storage-locations) |
 | `METABROWSER_ALLOWED_HOSTS` | Comma-separated host names the server accepts besides the one it binds, for reaching it by another trusted name; see the [security policy](../SECURITY.md) |
 | `METABROWSER_PLUGINS_DIRS` | Plugin directories, separated by `:`, loaded before any `--plugins-dir` |
-| `METABROWSER_RECORD_RECENT` | `1` makes a serve record its root as a [recent target](#recent-targets) without a terminal; `0` keeps a serve, and `--recent-add`, from recording; unset, a serve records only at a terminal |
-| `METABROWSER_ORIGIN_STORE` | `0` keeps a repository folder, served or opened with `--api`, `--show`, or `--ref`, from keeping a store of its origin’s branches and tags, so the folder lists its own remote-tracking branches and nothing is fetched for it; a refresh asked of it is refused, as a folder’s with no store is. A reader’s comparison of a pull request still makes the store, which fetches from the origin |
+| `METABROWSER_RECORD_RECENT` | `1` makes a serve record its root as a [recent target](#recent-targets) without a terminal; `0` keeps a serve, and `metab recent add`, from recording; unset, a serve records only at a terminal |
+| `METABROWSER_ORIGIN_STORE` | `0` keeps a repository folder, served or opened with `metab api`, `metab show`, or `--ref`, from keeping a store of its origin’s branches and tags, so the folder lists its own remote-tracking branches and nothing is fetched for it; a refresh asked of it is refused, as a folder’s with no store is. A reader’s comparison of a pull request still makes the store, which fetches from the origin |
 | `METABROWSER_LOG_LEVEL` | Log verbosity, as `--log-level`, which overrides it |
 | `METABROWSER_REQUEST_LOG` | `verbose` logs every request with its arrival and completion times |
 | `METABROWSER_SLOW_SERVER_MS` | The time, in milliseconds, past which a request is logged as slow, 2,000 by default |
 | `METABROWSER_DEBUG` | `1` enables the `/_debug/tasks` and `/_debug/inventory` diagnostics |
 | `METABROWSER_CACHE_RESERVE_MB` | The free space, in megabytes, a first clone leaves on the cache volume, 1000 by default; a first clone is refused before it starts when the volume has less free, or when GitHub reports a repository that would leave less |
-| `METABROWSER_GCP_PROJECT` | The default `--project` for `--remote --gcp` |
+| `METABROWSER_GCP_PROJECT` | The default `--project` for `metab remote --gcp` |
 | `METABROWSER_INVENTORY_PROVIDER` | The inventory engine; this build ships `python` alone, the default |
 | `METABROWSER_TEXT_PREVIEW_BYTES`, `METABROWSER_TEXT_PREVIEW_MAX_BYTES`, `METABROWSER_HIGHLIGHT_MAX_BYTES` | Text loading and highlighting budgets, in bytes |
 | `METABROWSER_INERT_RENDER_DEADLINE_MS` | How long one untrusted Markdown document may take to render, in milliseconds and at least 1, before its source is shown instead |
 | `METABROWSER_BINARY_PREVIEW_BYTES`, `METABROWSER_BINARY_PREVIEW_MAX_BYTES`, `METABROWSER_BINARY_PREVIEW_MAX_CHUNK_BYTES` | Byte-view budgets, in bytes |
 | `STRUCTURED_PARSE_MAX_BYTES`, `STRUCTURED_CACHE_SIZE` | JSON and YAML tree-view budgets: the largest file parsed, in bytes, and how many parses are kept |
-| `METABROWSER_OPEN_IN` | Where `--present` opens a target, `auto`, `app`, or `browser`, as `--open-in`, which overrides it; see [choosing the app or a browser](#choosing-the-app-or-a-browser) |
-| `METABROWSER_APP_BUNDLE_ID` | The app `--present` hands a target to, as `--app-bundle-id`, which overrides it |
-| `METABROWSER_ALLOW_UNINSTALLED_APP` | `1` lets `--present` hand a target to an app outside the install locations, such as a development build |
+| `METABROWSER_OPEN_IN` | Where `metab open` opens a target, `auto`, `app`, or `browser`, as `--open-in`, which overrides it; see [choosing the app or a browser](#choosing-the-app-or-a-browser) |
+| `METABROWSER_APP_BUNDLE_ID` | The app `metab open` hands a target to, as `--app-bundle-id`, which overrides it |
+| `METABROWSER_ALLOW_UNINSTALLED_APP` | `1` lets `metab open` hand a target to an app outside the install locations, such as a development build |
 | `METABROWSER_METAB` | Read by the [macOS app](guide-macos-app.md), not by `metab`: the `metab` the app runs |
 
 [Rendering large content](arch-large-content-rendering.md) explains the rendering
@@ -1198,13 +1217,13 @@ A repository you browse can hold its own `.env`, so a file cannot change trust, 
 hosts, budgets, or what runs; Metabrowser warns when it ignores one of its own names
 there.
 
-## Why the Data Modes Exist
+## Why the Data Commands Exist
 
 Every route the browser uses is reachable from `metab` and pinned by a golden
 transcript, so a change to a route’s answer shows up as a readable diff, and an agent or
 a script gets the browser’s answer as structured output.
 [CLI and functional UI parity](../AGENTS.md#cli-and-functional-ui-parity) states the
-rule, and [working with agents](guide-working-with-agents.md) shows the modes in use.
+rule, and [working with agents](guide-working-with-agents.md) shows the commands in use.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -49,7 +49,7 @@ responses.
 ## Test: non-GitHub folder returns `not_github` on GET and 409 on POST
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/contributors
+$ metab api /api/plugin/github/contributors -C plainroot --cache-dir home --config-dir config
 api: /api/plugin/github/contributors
 status: 200
 {
@@ -72,7 +72,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/contributors-refresh --data empty.json
+$ metab api /api/plugin/github/contributors-refresh -C plainroot --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/contributors-refresh
 status: 409
 {
@@ -86,7 +86,7 @@ Error: /api/plugin/github/contributors-refresh returned HTTP 409
 ## Test: offline GET before any refresh answers `absent` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/contributors
+$ metab api /api/plugin/github/contributors -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/contributors
 status: 200
 {
@@ -111,12 +111,12 @@ status: 200
 ## Test: POST pulls-refresh and contributors-refresh populate attributions, profiles, and PR stats
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/pulls-refresh --data empty.json >/dev/null
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/pulls-refresh -C checkout --cache-dir home --config-dir config --data empty.json >/dev/null
 ? 0
 ```
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/contributors-refresh --data refresh.json
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data refresh.json
 api: /api/plugin/github/contributors-refresh
 status: 202
 {
@@ -224,7 +224,7 @@ status: 200
 ## Test: offline GET reads cached attributions, profiles, and pull-request counts from disk
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/contributors
+$ metab api /api/plugin/github/contributors -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/contributors
 status: 200
 {
@@ -302,7 +302,7 @@ status: 200
 ## Test: offline GET with `login` and `recent_limit` returns targeted profile and recent pull requests
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/contributors?login=octocat&recent_limit=5'
+$ metab api '/api/plugin/github/contributors?login=octocat&recent_limit=5' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/contributors?login=octocat&recent_limit=5
 status: 200
 {
@@ -383,7 +383,7 @@ status: 200
 ## Test: POST refresh while targets are cached and fresh returns 200 `not_due` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/contributors-refresh --data refresh-fresh.json
+$ metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data refresh-fresh.json
 api: /api/plugin/github/contributors-refresh
 status: 200
 {
@@ -465,7 +465,7 @@ status: 200
 ## Test: cache-clear removes cached contributor rows and returns GET to `absent`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/cache-clear --data empty.json
+$ metab api /api/plugin/github/cache-clear -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/cache-clear
 status: 200
 {
@@ -476,7 +476,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/contributors
+$ metab api /api/plugin/github/contributors -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/contributors
 status: 200
 {

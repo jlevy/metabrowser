@@ -266,7 +266,7 @@ public nonisolated enum PresentAnswer: Equatable, Sendable {
     }
 }
 
-/// Asks `metab` what a link opens: `metab LINK --present --dry-run --format json`, a short
+/// Asks `metab` what a link opens: `metab open LINK --dry-run --json`, a short
 /// command that clones, fetches, and shows nothing.
 ///
 /// Exit 0 prints a plan with a null `refusal`; a refusal exits nonzero and prints
@@ -274,11 +274,10 @@ public nonisolated enum PresentAnswer: Equatable, Sendable {
 /// {"code": …, "message": …}}`. The command's stdout and stderr share one pipe (`CommandRunner`), so
 /// the answer is the one JSON object among the lines it printed (`JSONAnswer`).
 ///
-/// `RuntimeDiscovery.validate` refuses a `metab` without `--present` at setup, so every
-/// runtime the app runs has it.
+/// `RuntimeDiscovery.validate` refuses pre-redesign `metab` builds at setup, so every
+/// runtime the app runs supports `metab open`.
 public nonisolated enum PresentDryRun {
-    public static let flag = "--present"
-    /// `--present` is a client mode that imports no server, so it answers about as fast as
+    /// `metab open --dry-run` is a client command that imports no server, so it answers about as fast as
     /// `metab --version`: 0.32 to 0.33 s for a link, measured 2026-11-18 on an Apple
     /// silicon Mac. The bound is `--version`'s, for a first run after an install, which
     /// compiles bytecode.
@@ -289,7 +288,7 @@ public nonisolated enum PresentDryRun {
     static let quotedKindLength = 40
 
     public static func arguments(for link: URL) -> [String] {
-        [link.absoluteString, flag, "--dry-run", "--format", "json"]
+        ["open", link.absoluteString, "--dry-run", "--json"]
     }
 
     /// The command, in a server's environment and working directory.

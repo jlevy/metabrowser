@@ -33,7 +33,7 @@ the reader’s. `shallow` is whether the store’s history stops at a boundary, 
 checkout’s does.
 
 ```console
-$ metab --cache-dir home --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
+$ metab api /api/source/status -C https://github.com/octo/demo/pull/1 --cache-dir home --config-dir config
 selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -76,7 +76,7 @@ status: 200
 The store’s refs are only what the origin sent.
 
 ```console
-$ metab --cache-dir home --config-dir config https://github.com/octo/demo --api '/api/source/refs?kind=branch'
+$ metab api '/api/source/refs?kind=branch' -C https://github.com/octo/demo --cache-dir home --config-dir config
 api: /api/source/refs?kind=branch
 status: 200
 {
@@ -123,7 +123,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config https://github.com/octo/demo/pull/1 --show p
+$ metab show p -C https://github.com/octo/demo/pull/1 --cache-dir home --config-dir config
 selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -139,7 +139,7 @@ model: text envelope; size=2 content_bytes=2 content_truncated=False
 ## Test: the cache routes report the mode and the checkout’s health, and no path
 
 ```console
-$ metab --cache-dir home --config-dir config root --api /api/cache/stores
+$ metab api /api/cache/stores -C root --cache-dir home --config-dir config
 api: /api/cache/stores
 status: 200
 {
@@ -191,8 +191,8 @@ status: 200
 Nothing is served, and the recorded path and the command that repairs it are printed.
 
 ```console
-$ metab --cache-dir home-moved --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
-Error: the checkout this mirror borrows objects from is gone: [CWD]/other (lender_missing), and this mirror of https://github.com/octo/demo cannot be served without it. If it moved, or another checkout of the repository should lend instead, name it: metab https://github.com/octo/demo --checkout <new path>
+$ metab api /api/source/status -C https://github.com/octo/demo/pull/1 --cache-dir home-moved --config-dir config
+Error: the checkout this mirror borrows objects from is gone: [CWD]/other (lender_missing), and this mirror of https://github.com/octo/demo cannot be served without it. If it moved, or another checkout of the repository should lend instead, name it: metab serve https://github.com/octo/demo --checkout <new path>
 ? 1
 ```
 
@@ -200,7 +200,7 @@ The cache routes read records and no object, so they still answer, with
 `lender_missing`.
 
 ```console
-$ metab --cache-dir home-moved --config-dir config root --api /api/cache/stores
+$ metab api /api/cache/stores -C root --cache-dir home-moved --config-dir config
 api: /api/cache/stores
 status: 200
 {
@@ -250,7 +250,7 @@ status: 200
 Naming where it is now repairs it, with no network and no floor, and it is remembered.
 
 ```console
-$ metab --cache-dir home-moved --config-dir config https://github.com/octo/demo/pull/1 --checkout moved --api /api/source/status
+$ metab api /api/source/status -C https://github.com/octo/demo/pull/1 --cache-dir home-moved --config-dir config --checkout moved
 borrowing objects from [CWD]/moved
 selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
@@ -290,7 +290,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home-moved --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
+$ metab api /api/source/status -C https://github.com/octo/demo/pull/1 --cache-dir home-moved --config-dir config
 selection: pull-request
 pin: 806ef37f15fef9c34a47873090c6169008db8cd2 (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -337,7 +337,7 @@ Its fixture allowed no rounds of deepening, as when offline, so the record says
 deepening does is in `tests/golden/cli-checkout-overlay.txt`.
 
 ```console
-$ metab --cache-dir home-shallow --config-dir config https://github.com/octo/demo/pull/1 --api '/api/plugin/github/pull?number=1'
+$ metab api '/api/plugin/github/pull?number=1' -C https://github.com/octo/demo/pull/1 --cache-dir home-shallow --config-dir config
 selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -634,7 +634,7 @@ status: 200
 `shallow` is `true`, since the checkout’s history stops at a boundary.
 
 ```console
-$ metab --cache-dir home-shallow --config-dir config https://github.com/octo/demo/pull/1 --api /api/source/status
+$ metab api /api/source/status -C https://github.com/octo/demo/pull/1 --cache-dir home-shallow --config-dir config
 selection: pull-request
 pin: 59f44dac07a12a7c3907fbbcda78e35721c9013b (pull request 1 head)
 pull_request: 1 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -675,13 +675,13 @@ status: 200
 ## Test: an alternates file that disagrees with the record is refused
 
 ```console
-$ metab --cache-dir home-damaged --config-dir config https://github.com/octo/demo --api /api/source/status
+$ metab api /api/source/status -C https://github.com/octo/demo --cache-dir home-damaged --config-dir config
 Error: this cached store's record of what it borrows disagrees with its objects/info/alternates file (damaged), so it was not opened. Move the cache directory aside, or set METABROWSER_CACHE_DIR to a different directory
 ? 1
 ```
 
 ```console
-$ metab --cache-dir home-damaged --config-dir config root --api /api/cache/stores
+$ metab api /api/cache/stores -C root --cache-dir home-damaged --config-dir config
 api: /api/cache/stores
 status: 200
 {

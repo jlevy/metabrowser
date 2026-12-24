@@ -53,7 +53,7 @@ box; a second process finds it in the cache under the same key, and so does a fi
 the same bytes under another name.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?path=papers/report.pdf' > first.txt
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?path=papers/report.pdf' -C . > first.txt
 ? 0
 ```
 
@@ -74,7 +74,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?path=papers/copy.pdf' > copy.txt
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?path=papers/copy.pdf' -C . > copy.txt
 ? 0
 ```
 
@@ -109,7 +109,7 @@ $ LC_ALL=C sed -i.bak 's/0.2 0.4 0.8 rg/0.8 0.4 0.2 rg/' papers/report.pdf && rm
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?path=papers/report.pdf' > after.txt
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?path=papers/report.pdf' -C . > after.txt
 ? 0
 ```
 
@@ -126,7 +126,7 @@ a new key
 The card then shows no image and still names and opens the file.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?path=papers/not-really.pdf'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?path=papers/not-really.pdf' -C .
 api: /api/plugin/pdf/preview?path=papers/not-really.pdf
 status: 200
 {
@@ -138,7 +138,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?path=papers/broken.pdf'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?path=papers/broken.pdf' -C .
 api: /api/plugin/pdf/preview?path=papers/broken.pdf
 status: 200
 {
@@ -155,7 +155,7 @@ A preview names a served file by `path` or a blob of the served repository by `o
 exactly one of them; this folder is no repository, so it holds no blob.
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview' -C .
 api: /api/plugin/pdf/preview
 status: 400
 {
@@ -167,7 +167,7 @@ Error: /api/plugin/pdf/preview returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?path=papers/missing.pdf'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?path=papers/missing.pdf' -C .
 api: /api/plugin/pdf/preview?path=papers/missing.pdf
 status: 404
 {
@@ -179,7 +179,7 @@ Error: /api/plugin/pdf/preview?path=papers/missing.pdf returned HTTP 404
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview?oid=0123456789abcdef0123456789abcdef01234567'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview?oid=0123456789abcdef0123456789abcdef01234567' -C .
 api: /api/plugin/pdf/preview?oid=0123456789abcdef0123456789abcdef01234567
 status: 404
 {
@@ -205,7 +205,7 @@ $ sed -n -E 's/.*"key": "([0-9a-f]{64})".*/\1/p' copy.txt > key.txt && wc -l < k
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api "/api/plugin/pdf/preview-image?key=$(cat key.txt)" > image.txt
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api "/api/plugin/pdf/preview-image?key=$(cat key.txt)" -C . > image.txt
 ? 0
 ```
 
@@ -219,7 +219,7 @@ IHDR
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview-image?key=not-a-key'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview-image?key=not-a-key' -C .
 api: /api/plugin/pdf/preview-image?key=not-a-key
 status: 400
 This preview address is invalid.
@@ -228,7 +228,7 @@ Error: /api/plugin/pdf/preview-image?key=not-a-key returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CACHE_DIR=$PWD/cache metab . --api '/api/plugin/pdf/preview-image?key=0000000000000000000000000000000000000000000000000000000000000000'
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/pdf/preview-image?key=0000000000000000000000000000000000000000000000000000000000000000' -C .
 api: /api/plugin/pdf/preview-image?key=0000000000000000000000000000000000000000000000000000000000000000
 status: 404
 No preview is kept under this key.

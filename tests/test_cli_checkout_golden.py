@@ -117,7 +117,7 @@ class _Session:
     def comparison(self, *args: str) -> Invocation:
         """The pull route, printing what the record says about Files changed."""
 
-        all_args = (PULL, *args, "--api", PULL_ROUTE)
+        all_args = ("api", PULL_ROUTE, "-C", PULL, *args)
         result = run_metab(all_args)
         assert result.exit_code == 0, result.stderr
         envelope = result.payload()
@@ -132,7 +132,7 @@ class _Session:
         return result
 
     def files_changed(self, route: str) -> None:
-        result = run_metab((PULL, "--api", route))
+        result = run_metab(("api", route, "-C", PULL))
         assert result.exit_code == 0, result.stderr
         changed = sorted(
             (change.get("new") or change.get("old"))["path"]
@@ -166,30 +166,30 @@ def test_golden_a_pull_request_beside_a_checkout(
     before = fingerprint(checkout)
 
     session.say("Name a linked worktree: its common directory lends, and nothing is copied.")
-    session.run(PULL, "--checkout", str(worktree), "--no-serve")
+    session.run("fetch", PULL, "--checkout", str(worktree))
     session.store_refs()
     session.say("Remembered: no flag, from any directory.")
-    assert session.run(PULL, "--api", STATUS).exit_code == 0
-    session.run(CANONICAL, "--api", REFS)
-    session.run(CANONICAL, "--api", STORES)
+    assert session.run("api", STATUS, "-C", PULL).exit_code == 0
+    session.run("api", REFS, "-C", CANONICAL)
+    session.run("api", STORES, "-C", CANONICAL)
     _write_checkout_unchanged(session, checkout, before)
 
     session.say("A published store wins: another checkout named changes nothing.")
     other = clone_checkout(linear, tmp_path / "other")
-    session.run(CANONICAL, "--checkout", str(other), "--no-serve")
+    session.run("fetch", CANONICAL, "--checkout", str(other))
 
     session.say("Inside a checkout without the flag: a full clone, and the flag once.")
     session.fresh_home("home-inside")
     below = checkout / "deep"
     below.mkdir()
     monkeypatch.chdir(below)
-    session.run(CANONICAL, "--no-serve")
-    session.run(CANONICAL, "--no-serve")
-    session.run(CANONICAL, "--api", STORES)
+    session.run("fetch", CANONICAL)
+    session.run("fetch", CANONICAL)
+    session.run("api", STORES, "-C", CANONICAL)
     monkeypatch.chdir(tmp_path)
 
     session.say("A full mirror already here is kept.")
-    session.run(CANONICAL, "--checkout", str(checkout), "--no-serve")
+    session.run("fetch", CANONICAL, "--checkout", str(checkout))
 
     session.say("A checkout that cannot lend falls to a full clone and says why.")
     for name, setup in (
@@ -204,25 +204,25 @@ def test_golden_a_pull_request_beside_a_checkout(
         session.fresh_home(f"home-{name}")
         spoiled = clone_checkout(linear, tmp_path / f"spoiled-{name}")
         setup(spoiled)
-        session.run(CANONICAL, "--checkout", str(spoiled), "--no-serve")
+        session.run("fetch", CANONICAL, "--checkout", str(spoiled))
 
     session.say("A path that is no checkout of the repository is refused, and says what it found.")
     session.fresh_home("home-refused")
     elsewhere = clone_checkout(linear, tmp_path / "elsewhere")
     pinned_git(elsewhere, "remote", "set-url", "origin", "https://user:secret@github.com/a/b.git")
     pinned_git(elsewhere, "remote", "add", "upstream", "git@github.com:c/d.git")
-    session.run(CANONICAL, "--checkout", str(elsewhere), "--no-serve")
+    session.run("fetch", CANONICAL, "--checkout", str(elsewhere))
     empty = tmp_path / "empty"
     empty.mkdir()
-    session.run(CANONICAL, "--checkout", str(empty), "--no-serve")
-    session.run(str(empty), "--checkout", str(empty), "--api", STATUS)
+    session.run("fetch", CANONICAL, "--checkout", str(empty))
+    session.run("api", STATUS, "-C", str(empty), "--checkout", str(empty))
 
     session.say("A checkout whose remote is a fork lends through the remote that is the source.")
     session.fresh_home("home-fork")
     fork = clone_checkout(linear, tmp_path / "fork")
     pinned_git(fork, "remote", "rename", "origin", "upstream")
     pinned_git(fork, "remote", "add", "origin", "https://github.com/forker/demo.git")
-    session.run(CANONICAL, "--checkout", str(fork), "--no-serve")
+    session.run("fetch", CANONICAL, "--checkout", str(fork))
     remote = (session.store.parent / "store.yml").read_text(encoding="utf-8")
     assert "remote: upstream" in remote
 
@@ -240,10 +240,10 @@ def test_golden_a_pull_request_beside_a_checkout(
     with monkeypatch.context() as patched:
         patched.setattr(pull_refs, "DEEPEN_ROUNDS", ())
         session.comparison("--checkout", str(shallow))
-    session.run(PULL, "--api", STATUS)
+    session.run("api", STATUS, "-C", PULL)
     session.say("The same again, deepening: one round, in the store. Certain at A4.")
     pinned_git(session.store, "update-ref", "-d", "refs/pull/1/head")
-    answered = session.run(PULL, "--no-serve")
+    answered = session.run("fetch", PULL)
     assert answered.exit_code == 0
     settled = session.comparison()
     session.files_changed(settled.payload()["comparison_route"])
@@ -258,7 +258,7 @@ def test_golden_a_pull_request_beside_a_checkout(
         patched.setattr(pull_refs, "DEEPEN_ROUNDS", ())
         session.comparison("--checkout", str(shallowest))
     pinned_git(session.store, "update-ref", "-d", "refs/pull/1/head")
-    assert run_metab((PULL, "--no-serve")).exit_code == 0
+    assert run_metab(("fetch", PULL)).exit_code == 0
     settled = session.comparison()
     session.files_changed(settled.payload()["comparison_route"])
 
@@ -272,18 +272,19 @@ def test_golden_a_pull_request_beside_a_checkout(
         patched.setattr(pull_refs, "DEEPEN_ROUNDS", ())
         session.comparison("--checkout", str(offline))
         session.run(
-            PULL,
-            "--api",
+            "api",
             f"/api/plugin/diff/comparison?left={heavy['M7']}&right={heavy['H2']}"
             "&base_policy=merge_base",
+            "-C",
+            PULL,
         )
         session.say(
             f"A commit at the boundary, A5 ({heavy['A5']}), changes one line of f; Git grafts "
             "it into a root. Its own diff is refused as parent_unavailable rather than shown "
             "against the empty tree, and its commit detail reports what it changed as unknown."
         )
-        session.run(PULL, "--api", f"/api/plugin/diff/comparison?revision={heavy['A5']}")
-        session.run(PULL, "--api", f"/api/git/commit/{heavy['A5']}")
+        session.run("api", f"/api/plugin/diff/comparison?revision={heavy['A5']}", "-C", PULL)
+        session.run("api", f"/api/git/commit/{heavy['A5']}", "-C", PULL)
 
     # ── The sweep ───────────────────────────────────────────────────
     session.say(
@@ -300,7 +301,7 @@ def test_golden_a_pull_request_beside_a_checkout(
     pinned_git(feature, "commit", "-qm", "F1")
     pinned_git(linear.origin, "worktree", "remove", "--force", str(feature))
     swept = clone_checkout(linear, tmp_path / "swept")
-    session.run(CANONICAL, "--checkout", str(swept), "--no-serve")
+    session.run("fetch", CANONICAL, "--checkout", str(swept))
     session.store_refs()
     pinned_git(linear.origin, "branch", "-q", "-D", "feat")
     pinned_git(swept, "remote", "set-url", "origin", linear.url)
@@ -310,7 +311,7 @@ def test_golden_a_pull_request_beside_a_checkout(
     pinned_git(swept, "gc", "-q", "--prune=now")
     body = tmp_path / "refresh.json"
     body.write_text("{}\n", encoding="utf-8")
-    refreshed = run_metab((CANONICAL, "--api", "/api/source/refresh", "--data", str(body)))
+    refreshed = run_metab(("api", "/api/source/refresh", "-C", CANONICAL, "--data", str(body)))
     assert refreshed.exit_code == 0, refreshed.stderr
     last = refreshed.stdout.rpartition("after:")[2]
     outcome = json.loads(last[last.index("{") :])["last_outcome"]["outcome"]
@@ -321,21 +322,21 @@ def test_golden_a_pull_request_beside_a_checkout(
     session.say("The checkout moved: a typed refusal at open, with the recorded path and repair.")
     moved = tmp_path / "moved"
     shutil.move(swept, moved)
-    session.run(PULL, "--api", STATUS)
-    session.run(PULL, "--show", "m")
+    session.run("api", STATUS, "-C", PULL)
+    session.run("show", "m", "-C", PULL)
     session.say("The cache routes read records and no object, so they still answer.")
-    session.run(CANONICAL, "--api", STORES)
+    session.run("api", STORES, "-C", CANONICAL)
     session.say("Naming where it is now repairs it, and it is remembered.")
-    session.run(CANONICAL, "--checkout", str(moved), "--no-serve")
-    session.run(CANONICAL, "--no-serve")
-    session.run(PULL, "--checkout", str(tmp_path / "absent"), "--no-serve")
+    session.run("fetch", CANONICAL, "--checkout", str(moved))
+    session.run("fetch", CANONICAL)
+    session.run("fetch", PULL, "--checkout", str(tmp_path / "absent"))
 
     session.say("A store whose alternates file disagrees with its record is refused.")
     (session.store / "objects" / "info" / "alternates").write_text(
         f"{tmp_path}/elsewhere/objects\n", encoding="utf-8"
     )
-    session.run(CANONICAL, "--no-serve")
-    session.run(str(empty), "--api", STORES)
+    session.run("fetch", CANONICAL)
+    session.run("api", STORES, "-C", str(empty))
 
     # ── A commit the checkout collected ─────────────────────────────
     session.say(

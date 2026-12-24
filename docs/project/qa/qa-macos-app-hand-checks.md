@@ -774,28 +774,26 @@ present() {
    registered, `present https://github.com/jlevy/metabrowser`: record which copy takes
    the URL and whether a window shows it, since the marker is read from the bundle
    LaunchServices prefers, not from the running copy.
-10. **Not installed.**
-    `metab "$folder" --present --open-in app --app-bundle-id "$APP_ID"`, without the
-    setting, exits 4 with `app_not_installed`, naming the build’s path under
+10. **Not installed.** `metab open "$folder" --open-in app --app-bundle-id "$APP_ID"`,
+    without the setting, exits 4 with `app_not_installed`, naming the build’s path under
     `apps/macos/build/` and the two install locations, and asking for nothing to be done
     with that build; nothing opens.
-11. **No app, under `auto`.**
-    `metab "$folder" --present --app-bundle-id "$APP_ID" --format json`, without the
-    setting, exits 0 with `delivered_to: browser`, `code: server_started`, and
-    `fallback.code: app_not_installed`; a browser tab opens on the folder at the
+11. **No app, under `auto`.** `metab open "$folder" --app-bundle-id "$APP_ID" --json`,
+    without the setting, exits 0 with `delivered_to: browser`, `code: server_started`,
+    and `fallback.code: app_not_installed`; a browser tab opens on the folder at the
     report’s `url`. `kill` with the report’s `pid` stops the server, and the page then
     fails to load.
 12. **Browser delivery turned off.** With `present_browser: false` in the `config`
     mapping of the scratch `$METABROWSER_CONFIG_DIR/config.yml`, the command of check 11
     exits 4 with `browser_off`, and so does
-    `metab "$folder" --present --open-in browser --format json`; nothing opens and no
-    server starts (`pgrep -f metabrowser.cli.main` finds none).
+    `metab open "$folder" --open-in browser --json`; nothing opens and no server starts
+    (`pgrep -f metabrowser.cli.app` finds none).
     Remove the line after.
 
 ## Settings and Help > Check Setup…
 
-How the app reads `metab --doctor --json` is unit tested (`DoctorReportTests`, which
-reads the doctor’s transcript, and `LiveMetabTests` against a real `metab`), and
+How the app reads `metab doctor --json` is unit tested (`DoctorReportTests`, which reads
+the doctor’s transcript, and `LiveMetabTests` against a real `metab`), and
 `SettingsWindowTests` presses the tabs through accessibility and copies part of the
 report; these check the window as a person uses it, in light and dark appearance.
 Choose the checkout’s `.venv/bin/metab` in Settings > Setup first.

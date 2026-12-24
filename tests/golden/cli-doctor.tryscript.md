@@ -59,9 +59,9 @@ A source checkout may keep its Python virtual environment on an external scratch
 ## Test: a clean setup, as text
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>/dev/null
-metab --doctor: open_in browser (environment); --present looks for no app
-metab --doctor: 18 plugin(s) OK
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>/dev/null
+metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -90,7 +90,7 @@ metab: ok: metab [METAB_VERSION]
   GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
   scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
   exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
-  rerun: [EXECUTABLE] --doctor --json
+  rerun: [EXECUTABLE] doctor --json
   help: [EXECUTABLE] --help
   documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
@@ -125,7 +125,7 @@ event_log: ok: this environment allows event logging; no saved event-log directo
 This is the report the app’s Check Setup… reads.
 
 ```console
-$ metab --doctor --json
+$ metab doctor --json
 {
   "ok": true,
   "plugin_count": 18,
@@ -237,7 +237,7 @@ $ metab --doctor --json
         },
         {
           "name": "rerun",
-          "value": "[EXECUTABLE] --doctor --json"
+          "value": "[EXECUTABLE] doctor --json"
         },
         {
           "name": "help",
@@ -374,8 +374,8 @@ $ metab --doctor --json
 ## Test: a directory metab cannot create is a problem
 
 ```console
-$ METABROWSER_CONFIG_DIR=/nonexistent/metabrowser-doctor-golden/config METABROWSER_CACHE_DIR=/nonexistent/metabrowser-doctor-golden/cache metab --doctor 2>&1 >/dev/null
-metab --doctor: 2 problem(s):
+$ METABROWSER_CONFIG_DIR=/nonexistent/metabrowser-doctor-golden/config METABROWSER_CACHE_DIR=/nonexistent/metabrowser-doctor-golden/cache metab doctor 2>&1 >/dev/null
+metab doctor: 2 problem(s):
   • config: the configuration directory does not exist, and metab cannot create it: / is not writable by this user
   • cache: the cache directory does not exist, and metab cannot create it: / is not writable by this user
 plugin requirements:
@@ -406,7 +406,7 @@ metab: ok: metab [METAB_VERSION]
   GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
   scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
   exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
-  rerun: [EXECUTABLE] --doctor --json
+  rerun: [EXECUTABLE] doctor --json
   help: [EXECUTABLE] --help
   documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
@@ -443,7 +443,7 @@ event_log: ok: this environment allows event logging; no saved event-log directo
 A warning never changes the exit status: a folder is served without cloning anything.
 
 ```console
-$ FAKE_GIT_VERSION=apple-old METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=apple-old METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: git version 2.39.5 (Apple Git-154) is below the floor for cloning, 2.43.7 or a patched release at least 2.50.1 on a newer track, so metab clones no Git source and shows no branch or tag of a checkout
   executable: [FAKE_GIT]
@@ -461,7 +461,7 @@ git: warning: git version 2.39.5 (Apple Git-154) is below the floor for cloning,
 ## Test: a Git below a partial clone’s release
 
 ```console
-$ FAKE_GIT_VERSION=before-partial-clone METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=before-partial-clone METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: git version 2.44.4 shows no branch or tag of a partial clone, which needs 2.45.4 or a patched release at least 2.50.1 on a newer track
   executable: [FAKE_GIT]
@@ -483,7 +483,7 @@ that meets every floor for cloning still shows a revision no By age.
 The report says so, and says which release it needs, and the exit status stays 0.
 
 ```console
-$ FAKE_GIT_VERSION=before-file-ages METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=before-file-ages METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: File ages on Git revisions need Git 2.53 or newer (found 2.50.1)
   executable: [FAKE_GIT]
@@ -501,7 +501,7 @@ git: warning: File ages on Git revisions need Git 2.53 or newer (found 2.50.1)
 ## Test: a Git that names no version
 
 ```console
-$ FAKE_GIT_VERSION=unreadable METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A9 '^git:' doctor.txt
+$ FAKE_GIT_VERSION=unreadable METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A9 '^git:' doctor.txt
 exit: 0
 git: warning: git at [FAKE_GIT] did not name a version metab can read
   executable: [FAKE_GIT]
@@ -522,7 +522,7 @@ The stand-in signs in as a current gh does, so only its version, 2.80.0, says it
 old.
 
 ```console
-$ FAKE_GH_STATUS=old-version METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A2 '^github:' doctor.txt
+$ FAKE_GH_STATUS=old-version METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A2 '^github:' doctor.txt
 exit: 0
 github: gh_too_old: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: https://cli.github.com/.
   gh: [FAKE_GH] (version 2.80.0; needs 2.81.0 or later)
@@ -537,8 +537,8 @@ status is 1. `--present` reads `config.yml` from the same directory, and the `op
 check notes that it did not read it there, so the problem is listed once, at its cause.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/shared METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>&1 >/dev/null
-metab --doctor: 1 problem(s):
+$ METABROWSER_CONFIG_DIR=$PWD/shared METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>&1 >/dev/null
+metab doctor: 1 problem(s):
   • config: The Metabrowser storage directory is accessible to other users (mode 0755). Run chmod 700 on it, or set the applicable override (METABROWSER_CACHE_DIR or METABROWSER_CONFIG_DIR) to a private directory you own.
 plugin requirements:
   agents: requires structured
@@ -568,7 +568,7 @@ metab: ok: metab [METAB_VERSION]
   GitHub capabilities: missing, old, or signed-out gh prevents opening uncached pull requests; local folders and cached pull requests remain usable subject to the Git and cache checks; missing_scope limits uncached access to public repositories
   scope: this process's effective configuration and executables; rerun in the same launch environment after a fix, or use the app's Check Setup for its servers
   exit status: 0 allows warnings about affected capabilities; 1 means at least one reported problem; inspect its check for the affected operation and fix, and inspect the GitHub state
-  rerun: [EXECUTABLE] --doctor --json
+  rerun: [EXECUTABLE] doctor --json
   help: [EXECUTABLE] --help
   documentation: https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup
   agent handoff: share this JSON report with the failing command and its error; built-in structured details omit token values and arbitrary configuration values, but paths, accounts, plugin/discovery diagnostics and other text may contain private data; review the complete report before sharing
@@ -601,7 +601,7 @@ event_log: ok: this environment allows event logging; no saved event-log directo
 ## Test: a config.yml this release cannot read is a problem
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/badconfig METABROWSER_CACHE_DIR=$PWD/cache metab --doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^config:' doctor.txt
+$ METABROWSER_CONFIG_DIR=$PWD/badconfig METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>doctor.txt >/dev/null ; echo "exit: $?" ; grep -A5 '^config:' doctor.txt
 exit: 1
 config: problem: config.yml cannot be read: config.yml is not portable YAML
   directory: [SANDBOX]/badconfig
@@ -615,7 +615,7 @@ cache: ok: the cache directory is private and writable
 ## Test: a cache override that is not an absolute path is a problem
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doctor --json 2>/dev/null
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor --json 2>/dev/null
 {
   "ok": false,
   "plugin_count": 18,
@@ -729,7 +729,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doct
         },
         {
           "name": "rerun",
-          "value": "[EXECUTABLE] --doctor --json"
+          "value": "[EXECUTABLE] doctor --json"
         },
         {
           "name": "help",
@@ -866,7 +866,7 @@ the setting that turned it off and the step that undoes it.
 It is a warning, not a problem: a folder is served without a log.
 
 ```console
-$ METABROWSER_EVENT_LOG=0 METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A5 '^event_log:' doctor.txt
+$ METABROWSER_EVENT_LOG=0 METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A5 '^event_log:' doctor.txt
 exit: 0
 event_log: warning: METABROWSER_EVENT_LOG disables structured event logging in this environment; Doctor does not observe running servers
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
@@ -880,7 +880,7 @@ event_log: warning: METABROWSER_EVENT_LOG disables structured event logging in t
 ## Test: a state directory that cannot be created is a warning
 
 ```console
-$ METABROWSER_STATE_DIR=/nonexistent/metabrowser-doctor-golden/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A6 '^event_log:' doctor.txt
+$ METABROWSER_STATE_DIR=/nonexistent/metabrowser-doctor-golden/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A6 '^event_log:' doctor.txt
 exit: 0
 event_log: warning: the event log's directory does not exist, and metab cannot create it: / is not writable by this user
   directory: /nonexistent/metabrowser-doctor-golden/state/events
@@ -895,7 +895,7 @@ event_log: warning: the event log's directory does not exist, and metab cannot c
 ## Test: the events directory a server has written counts its segments
 
 ```console
-$ mkdir -m 700 state state/events && touch state/events/events-20260101T000000Z-p1-000.jsonl && METABROWSER_STATE_DIR=$PWD/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab --doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A6 '^event_log:' doctor.txt
+$ mkdir -m 700 state state/events && touch state/events/events-20260101T000000Z-p1-000.jsonl && METABROWSER_STATE_DIR=$PWD/state METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null; echo "exit: $?"; grep -A6 '^event_log:' doctor.txt
 exit: 0
 event_log: ok: this environment allows event logging and saved storage exists here; Doctor does not check whether a live server is recording
   directory: [SANDBOX]/state/events

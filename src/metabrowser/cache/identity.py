@@ -27,7 +27,7 @@ from collections.abc import Callable
 from typing import Final, Literal
 from urllib.parse import unquote_to_bytes
 
-from metabrowser.git.process import OBJECT_FORMATS, ObjectFormat
+from metabrowser.git.wire import OBJECT_FORMATS, ObjectFormat
 
 type GitTransport = Literal["https", "ssh", "file"]
 

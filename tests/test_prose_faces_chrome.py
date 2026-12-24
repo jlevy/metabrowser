@@ -191,6 +191,7 @@ def test_documents_read_in_the_reading_font_and_chrome_prose_in_sans(
     commit = _repository(served)
     command = [
         str(_METAB),
+        "serve",
         str(served),
         "--no-open",
         "--port",

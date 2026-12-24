@@ -1,4 +1,4 @@
-# metab <PATH>/pull/7 --no-serve
+# metab fetch <PATH>/pull/7
 exit: 0
 --- stdout ---
 acquired: <PATH>
@@ -21,7 +21,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>'
+# metab api '/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>
@@ -43,7 +43,7 @@ selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>'
+# metab api '/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>' -C <PATH>/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>
@@ -65,7 +65,7 @@ selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-size?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>'
+# metab api '/api/plugin/github/pull-size?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-size?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>
@@ -79,7 +79,7 @@ pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
 Error: /api/plugin/github/pull-size?number=7&left=0000000000000000000000000000000000000000&right=85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE> returned HTTP 410
 --- gh ---
-# metab <PATH>/pull/7 --api '/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=x85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>'
+# metab api '/api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=x85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>' -C <PATH>/pull/7
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-size?number=7&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=x85fcb2fa9e77eb5db485ffef445cbbc645d6db4a&store=<STORE>

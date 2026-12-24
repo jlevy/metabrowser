@@ -48,7 +48,7 @@ sparklines are literal.
 ## Test: plain folder returns negative repository envelope
 
 ```console
-$ metab plainroot --api '/api/git/contributors?sync=1&now=1735689600'
+$ metab api '/api/git/contributors?sync=1&now=1735689600' -C plainroot
 api: /api/git/contributors?sync=1&now=1735689600
 status: 200
 {
@@ -61,7 +61,7 @@ status: 200
 ## Test: unborn HEAD returns ready empty contributors envelope
 
 ```console
-$ metab unbornroot --api '/api/git/contributors?sync=1&now=1735689600'
+$ metab api '/api/git/contributors?sync=1&now=1735689600' -C unbornroot
 api: /api/git/contributors?sync=1&now=1735689600
 status: 200
 {
@@ -106,7 +106,7 @@ status: 200
 ## Test: default branch contributors directory with shared-axis sparklines
 
 ```console
-$ metab gitroot --api '/api/git/contributors?sync=1&now=1735689600'
+$ metab api '/api/git/contributors?sync=1&now=1735689600' -C gitroot
 api: /api/git/contributors?sync=1&now=1735689600
 status: 200
 {
@@ -288,7 +288,7 @@ status: 200
 ## Test: excluding bots and including co-authors
 
 ```console
-$ metab gitroot --api '/api/git/contributors?include_bots=0&include_coauthors=1&sync=1&now=1735689600'
+$ metab api '/api/git/contributors?include_bots=0&include_coauthors=1&sync=1&now=1735689600' -C gitroot
 api: /api/git/contributors?include_bots=0&include_coauthors=1&sync=1&now=1735689600
 status: 200
 {
@@ -470,7 +470,7 @@ status: 200
 ## Test: all-branches 30d window with pagination cursor
 
 ```console
-$ metab gitroot --api '/api/git/contributors?scope=all&window=30d&limit=2&sync=1&now=1735689600'
+$ metab api '/api/git/contributors?scope=all&window=30d&limit=2&sync=1&now=1735689600' -C gitroot
 api: /api/git/contributors?scope=all&window=30d&limit=2&sync=1&now=1735689600
 status: 200
 {
@@ -805,7 +805,7 @@ status: 200
 ## Test: contributor detail with recent commits, touched areas, and default email privacy
 
 ```console
-$ metab gitroot --api '/api/git/contributor?id=git:ff8d9819fc0e&scope=all&sync=1'
+$ metab api '/api/git/contributor?id=git:ff8d9819fc0e&scope=all&sync=1' -C gitroot
 api: /api/git/contributor?id=git:ff8d9819fc0e&scope=all&sync=1
 status: 200
 {
@@ -905,7 +905,7 @@ status: 200
 ## Test: multi-ID merged contributor detail with explicit include_identities=1
 
 ```console
-$ metab gitroot --api '/api/git/contributor?id=git:ff8d9819fc0e,git:5ff860bf1190&include_identities=1&sync=1'
+$ metab api '/api/git/contributor?id=git:ff8d9819fc0e,git:5ff860bf1190&include_identities=1&sync=1' -C gitroot
 api: /api/git/contributor?id=git:ff8d9819fc0e,git:5ff860bf1190&include_identities=1&sync=1
 status: 200
 {
@@ -1018,7 +1018,7 @@ status: 200
 ## Test: unknown contributor returns HTTP 404
 
 ```console
-$ metab gitroot --api '/api/git/contributor?id=git:000000000000&sync=1'
+$ metab api '/api/git/contributor?id=git:000000000000&sync=1' -C gitroot
 api: /api/git/contributor?id=git:000000000000&sync=1
 status: 404
 {
@@ -1032,7 +1032,7 @@ Error: /api/git/contributor?id=git:000000000000&sync=1 returned HTTP 404
 ## Test: malformed cursor returns HTTP 400
 
 ```console
-$ metab gitroot --api '/api/git/contributors?after=not-a-cursor'
+$ metab api '/api/git/contributors?after=not-a-cursor' -C gitroot
 api: /api/git/contributors?after=not-a-cursor
 status: 400
 {

@@ -1228,8 +1228,8 @@ const rollupError = (status) =>
     const notes = { "3 files": note(3), "1 file": note(1), "no limit named": note(undefined) };
     assert(notes["3 files"].includes("3 files."), notes["3 files"]);
     assert(notes["1 file"].includes("1 file."), notes["1 file"]);
-    assert(notes["3 files"].includes("metab --settings --set inventory_max_files"));
-    assert(!notes["no limit named"].includes("metab --settings"));
+    assert(notes["3 files"].includes("metab config set inventory_max_files"));
+    assert(!notes["no limit named"].includes("metab config"));
     transcript["the file list's note on a capped index"] = notes;
   }
 

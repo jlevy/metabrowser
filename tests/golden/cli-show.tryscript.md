@@ -44,7 +44,7 @@ view losing its default or changing its key, changes this file.
 ## Test: markdown
 
 ```console
-$ metab showroot --show README.md
+$ metab show README.md -C showroot
 show: README.md
 route: /view/README.md
 object: file README.md
@@ -60,7 +60,7 @@ A `.mmd` or `.mermaid` file opens on its Diagram view, which draws the file as o
 diagram, as GitHub’s Preview does, with its Source a key away.
 
 ```console
-$ metab showroot --show flow.mmd
+$ metab show flow.mmd -C showroot
 show: flow.mmd
 route: /view/flow.mmd
 object: file flow.mmd
@@ -73,7 +73,7 @@ model: text envelope; size=23 content_bytes=23 content_truncated=False
 ## Test: plain text
 
 ```console
-$ metab showroot --show notes.txt
+$ metab show notes.txt -C showroot
 show: notes.txt
 route: /view/notes.txt
 object: file notes.txt
@@ -88,7 +88,7 @@ model: text envelope; size=11 content_bytes=11 content_truncated=False
 A JSON mapping opens in Values, with Tree and Source available from the same file.
 
 ```console
-$ metab showroot --show data.json
+$ metab show data.json -C showroot
 show: data.json
 route: /view/data.json
 object: file data.json
@@ -104,7 +104,7 @@ A `.csv` or `.tsv` file is one table, which the `table/*` routes serve
 (`cli-api-table.tryscript.md`); its one view is its source text.
 
 ```console
-$ metab showroot --show table.csv
+$ metab show table.csv -C showroot
 show: table.csv
 route: /view/table.csv
 object: file table.csv
@@ -117,7 +117,7 @@ model: text envelope; size=13 content_bytes=13 content_truncated=False
 ## Test: a patch file
 
 ```console
-$ metab showroot --show change.patch
+$ metab show change.patch -C showroot
 show: change.patch
 route: /view/change.patch
 object: file change.patch
@@ -130,7 +130,7 @@ model: text envelope; size=38 content_bytes=38 content_truncated=False
 ## Test: an agent session log
 
 ```console
-$ metab showroot --show session.jsonl
+$ metab show session.jsonl -C showroot
 show: session.jsonl
 route: /view/session.jsonl
 object: file session.jsonl
@@ -143,7 +143,7 @@ model: jsonl envelope; size=66
 ## Test: JSONL with no recognized adapter
 
 ```console
-$ metab showroot --show events.jsonl
+$ metab show events.jsonl -C showroot
 show: events.jsonl
 route: /view/events.jsonl
 object: file events.jsonl
@@ -156,7 +156,7 @@ model: jsonl envelope; size=35
 ## Test: binary
 
 ```console
-$ metab showroot --show blob.bin
+$ metab show blob.bin -C showroot
 show: blob.bin
 route: /view/blob.bin
 object: file blob.bin
@@ -169,7 +169,7 @@ model: binary envelope; size=10
 ## Test: image
 
 ```console
-$ metab showroot --show pixel.png
+$ metab show pixel.png -C showroot
 show: pixel.png
 route: /view/pixel.png
 object: file pixel.png
@@ -182,7 +182,7 @@ model: image envelope; size=8
 ## Test: PDF
 
 ```console
-$ metab showroot --show paper.pdf
+$ metab show paper.pdf -C showroot
 show: paper.pdf
 route: /view/paper.pdf
 object: file paper.pdf
@@ -195,7 +195,7 @@ model: binary envelope; size=15
 ## Test: full-page HTML
 
 ```console
-$ metab showroot --show page.html
+$ metab show page.html -C showroot
 show: page.html
 route: /view/page.html
 object: file page.html
@@ -208,7 +208,7 @@ model: text envelope; size=49 content_bytes=49 content_truncated=False
 ## Test: HTML fragment
 
 ```console
-$ metab showroot --show card.html
+$ metab show card.html -C showroot
 show: card.html
 route: /view/card.html
 object: file card.html
@@ -221,7 +221,7 @@ model: text envelope; size=30 content_bytes=30 content_truncated=False
 ## Test: a folder
 
 ```console
-$ metab showroot --show docs
+$ metab show docs -C showroot
 show: docs
 route: /view/docs
 object: folder docs
@@ -234,7 +234,7 @@ model: folder envelope; readme_path=
 ## Test: JSON output carries the same four layers
 
 ```console
-$ metab showroot --show README.md --format json
+$ metab show README.md -C showroot --json
 {
   "show": "README.md",
   "route": "/view/README.md",
@@ -276,7 +276,7 @@ $ metab showroot --show README.md --format json
 The URL grammar had no end-to-end coverage before this.
 
 ```console
-$ metab showroot --show change.patch/x.txt
+$ metab show change.patch/x.txt -C showroot
 show: change.patch/x.txt
 route: /view/change.patch/x.txt
 object: file change.patch/x.txt
@@ -289,7 +289,7 @@ model: text envelope; size=0 content_bytes=0 content_truncated=False container=c
 ## Test: a browser view route resolves the same as a bare path
 
 ```console
-$ metab showroot --show /view/README.md
+$ metab show /view/README.md -C showroot
 show: /view/README.md
 route: /view/README.md
 object: file README.md
@@ -305,7 +305,7 @@ The native name `%41.md` looks like a URL escape, while the browser route encode
 literal percent as `%25`. Both inputs must select the eight-byte file on disk.
 
 ```console
-$ metab showroot --show '%41.md'
+$ metab show '%41.md' -C showroot
 show: %41.md
 route: /view/%2541.md
 object: file %2541.md
@@ -316,7 +316,7 @@ model: text envelope; size=8 content_bytes=8 content_truncated=False
 ```
 
 ```console
-$ metab showroot --show '/view/%2541.md'
+$ metab show '/view/%2541.md' -C showroot
 show: /view/%2541.md
 route: /view/%2541.md
 object: file %2541.md
@@ -333,7 +333,7 @@ It is not the canonical identity of the first file when supplied on the command 
 it resolves to its own route and seventeen-byte model.
 
 ```console
-$ metab showroot --show '%2541.md'
+$ metab show '%2541.md' -C showroot
 show: %2541.md
 route: /view/%252541.md
 object: file %252541.md
@@ -344,7 +344,7 @@ model: text envelope; size=17 content_bytes=17 content_truncated=False
 ```
 
 ```console
-$ metab showroot --show '/view/%252541.md'
+$ metab show '/view/%252541.md' -C showroot
 show: /view/%252541.md
 route: /view/%252541.md
 object: file %252541.md
@@ -357,7 +357,7 @@ model: text envelope; size=17 content_bytes=17 content_truncated=False
 ## Test: literal-percent directories and descendants use the same identity
 
 ```console
-$ metab showroot --show 'docs%1'
+$ metab show 'docs%1' -C showroot
 show: docs%1
 route: /view/docs%251
 object: folder docs%251
@@ -368,7 +368,7 @@ model: folder envelope; readme_path=
 ```
 
 ```console
-$ metab showroot --show '/view/docs%251'
+$ metab show '/view/docs%251' -C showroot
 show: /view/docs%251
 route: /view/docs%251
 object: folder docs%251
@@ -379,7 +379,7 @@ model: folder envelope; readme_path=
 ```
 
 ```console
-$ metab showroot --show '/view/docs%251/note%25.txt'
+$ metab show '/view/docs%251/note%25.txt' -C showroot
 show: /view/docs%251/note%25.txt
 route: /view/docs%251/note%25.txt
 object: file docs%251/note%25.txt

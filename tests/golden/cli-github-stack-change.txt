@@ -1,5 +1,5 @@
 ## No snapshot yet: no stack has a change, and nothing asks GitHub.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-change?number=70'
+# metab api '/api/plugin/github/stack-change?number=70' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack-change?number=70
@@ -24,7 +24,7 @@ cloned https://github.com/octo/demo in 0.0 s
 gh auth status
 gh api repos/octo/demo --jq .size
 ## With the snapshot, a stack whose members' lists are not fetched has no change.
-# metab https://github.com/octo/demo --api /api/plugin/github/stacks-refresh --data request.json
+# metab api /api/plugin/github/stacks-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stacks-refresh
@@ -120,7 +120,7 @@ gh stack --version
 gh api user
 gh api repos/octo/demo/stacks?per_page=100&page=1
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-change?number=70'
+# metab api '/api/plugin/github/stack-change?number=70' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack-change?number=70
@@ -144,7 +144,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## One member's list fetched, the stack's change is still not had.
-# metab https://github.com/octo/demo/pull/8 --no-serve
+# metab fetch https://github.com/octo/demo/pull/8
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -164,7 +164,7 @@ gh api repos/octo/demo/pulls/8/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/8/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=8 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data lists/files-8.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data lists/files-8.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -232,7 +232,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-change?number=70'
+# metab api '/api/plugin/github/stack-change?number=70' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack-change?number=70
@@ -255,7 +255,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## Both members' lists fetched, the stack's change is theirs accumulated: each file once, the lines summed.
-# metab https://github.com/octo/demo/pull/10 --no-serve
+# metab fetch https://github.com/octo/demo/pull/10
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -275,7 +275,7 @@ gh api repos/octo/demo/pulls/10/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=10 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data lists/files-10.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data lists/files-10.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -343,7 +343,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-change?number=70'
+# metab api '/api/plugin/github/stack-change?number=70' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack-change?number=70
@@ -376,7 +376,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A stack of one pull request whose list is not fetched has none.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-change?number=90'
+# metab api '/api/plugin/github/stack-change?number=90' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/stack-change?number=90
@@ -399,7 +399,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A request that names anything but the stack's number is refused.
-# metab https://github.com/octo/demo --api '/api/plugin/github/stack-change?number=70&left=main'
+# metab api '/api/plugin/github/stack-change?number=70&left=main' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/stack-change?number=70&left=main

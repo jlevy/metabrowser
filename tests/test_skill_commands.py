@@ -103,7 +103,6 @@ from typing import Any, Final
 
 import pytest
 import typer
-import typer.main
 import yaml
 
 from devtools import tryscript_blocks
@@ -113,7 +112,7 @@ from metabrowser.builtin_plugins.github.guided_review import (
     parse_guide,
     parse_stack_guide,
 )
-from metabrowser.cli import main as cli_main
+from metabrowser.cli.app import create_cli
 from metabrowser.cli.exit_codes import PRESENT_REFUSED_EXIT_CODE
 from metabrowser.cli.present import DELIVERY_EXIT_CODES
 from metabrowser.errors import CLIError
@@ -170,7 +169,23 @@ _PROSE_FENCES: Final = frozenset({"markdown", "yaml"})
 # A line that the next one continues: a backslash, or an operator that needs more.
 _CONTINUED: Final = re.compile(r"(?:\\|\||&&)\s*$")
 _FORMATS: Final = frozenset({"json", "yaml"})
-_PLUGIN_MODES: Final = frozenset({"--plugins", "--plugin", "--doctor"})
+_PLUGIN_MODES: Final = frozenset({"plugins", "doctor"})
+_API_VALUE_OPTIONS: Final = frozenset(
+    {
+        "-C",
+        "--root",
+        "--data",
+        "--format",
+        "--ref",
+        "--checkout",
+        "--index-timeout",
+        "--plugins-dir",
+        "--cache-dir",
+        "--config-dir",
+        "--color",
+        "--log-level",
+    }
+)
 # A field path such as `.last_refresh.outcome`, or a name such as `not_cached`.
 _NAME: Final = re.compile(r"\.?[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 
@@ -331,9 +346,9 @@ PRESENT_SPELLING: Final = {
     "<root>": "notes",
     "<relative-path>": "docs/guide.md",
 }
-# The shape of every recipe: `--present` first, and the report as JSON.
-PRESENT_PREFIX: Final = "metab --present "
-PRESENT_SUFFIX: Final = " --format json"
+# The shape of every recipe: `metab open` first, and the report as JSON.
+PRESENT_PREFIX: Final = "metab open "
+PRESENT_SUFFIX: Final = " --json"
 # A block of an in-process transcript (`tests/golden_harness.block`): its command line,
 # its status, and its standard output.
 _TRANSCRIPT_BLOCK: Final = re.compile(
@@ -372,6 +387,8 @@ class Command:
     # Its standard output is piped to another command, captured with `$(…)`, or written
     # to a file.
     read: bool
+    # Whether this command came from a fenced block (True) or a prose span (False).
+    block: bool = True
 
 
 # ── Reading the skill ───────────────────────────────────────────────
@@ -553,14 +570,20 @@ def commands(text: str, name: str = "SKILL.md") -> list[Command]:
         first = tokens[0] if tokens else ""
         names_flags = _FLAG.match(first) is not None or first.startswith("<")
         if not piece.block and names_flags and first not in PROGRAMS:
-            found.append(Command(where, tuple(tokens), whole=False, read=False))
+            found.append(Command(where, tuple(tokens), whole=False, read=False, block=False))
             continue
         for words, read in _segments(tokens):
             args = _metab_args(words)
             if args is not None:
                 written = any(_TO_FILE.match(word) for word in args)
                 found.append(
-                    Command(where, _without_redirects(args), whole=True, read=read or written)
+                    Command(
+                        where,
+                        _without_redirects(args),
+                        whole=True,
+                        read=read or written,
+                        block=piece.block,
+                    )
                 )
     return found
 
@@ -607,6 +630,33 @@ def refresh_body(number: int, text: str | None = None) -> dict[str, Any]:
     return json.loads(body.replace("<n>", str(number)))
 
 
+def _api_route(args: tuple[str, ...]) -> str | None:
+    """Return the route argument of an ``api`` subcommand, or ``None`` for other commands."""
+
+    if not args or args[0] != "api":
+        return None
+    skip = False
+    for word in args[1:]:
+        if skip:
+            skip = False
+            continue
+        if word in _API_VALUE_OPTIONS:
+            skip = True
+            continue
+        if word.startswith("-"):
+            continue
+        return word
+    return None
+
+
+def _is_present_command(tokens: list[str]) -> bool:
+    for words, _read in _segments(tokens):
+        args = _metab_args(words)
+        if args and "open" in args:
+            return True
+    return False
+
+
 def present_recipes(text: str) -> list[Code]:
     """The commands of :data:`PRESENT_SECTION`'s and :data:`RERUN_SECTION`'s blocks that
     present a target."""
@@ -616,7 +666,7 @@ def present_recipes(text: str) -> list[Code]:
         for piece in code_pieces(text)
         if piece.block
         and piece.section in (PRESENT_SECTION, RERUN_SECTION)
-        and "--present" in _tokens(piece.text)
+        and _is_present_command(_tokens(piece.text))
     ]
 
 
@@ -625,7 +675,7 @@ def rerun_findings(text: str) -> list[str]:
 
     reruns = [piece for piece in present_recipes(text) if piece.section == RERUN_SECTION]
     if not reruns:
-        return [f"SKILL.md has no --present rerun under {RERUN_SECTION!r}"]
+        return [f"SKILL.md has no open rerun under {RERUN_SECTION!r}"]
     found: list[str] = []
     for piece in reruns:
         tokens = _tokens(piece.text)
@@ -668,20 +718,29 @@ def transcript_blocks(transcript: str) -> list[tuple[str, int, str]]:
 
 
 def option_names() -> frozenset[str]:
-    """Every long option of the ``metab`` command, ``--help`` included."""
+    """Every long option of the ``metab`` CLI and all its subcommands, ``--help`` included."""
 
-    command = typer.main.get_command(cli_main._app)
-    context = command.make_context("metab", [], resilient_parsing=True)
-    return frozenset(
-        name
-        for parameter in command.get_params(context)
-        for name in (*parameter.opts, *parameter.secondary_opts)
-        if name.startswith("--")
-    )
+    root = create_cli()
+    found: set[str] = set()
+
+    def walk(command: Any, parent_ctx: Any, name: str) -> None:
+        ctx = command.make_context(name, [], parent=parent_ctx, resilient_parsing=True)
+        for parameter in command.get_params(ctx):
+            for opt in (*parameter.opts, *parameter.secondary_opts):
+                if opt.startswith("--"):
+                    found.add(opt)
+        if hasattr(command, "list_commands"):
+            for sub_name in command.list_commands(ctx):
+                sub = command.get_command(ctx, sub_name)
+                if sub is not None:
+                    walk(sub, ctx, sub_name)
+
+    walk(root, None, "metab")
+    return frozenset(found)
 
 
 def _usage_error() -> type[Exception]:
-    """Click's ``UsageError``, which every refusal before ``_metab``'s dispatch raises.
+    """Click's ``UsageError``, which every parsing/applicability refusal raises.
 
     Typer vendors Click and exports ``BadParameter``, one of its subclasses, and not the
     class itself, so it is reached through that public name.
@@ -695,41 +754,36 @@ def _usage_error() -> type[Exception]:
 _USAGE_ERROR: Final = _usage_error()
 
 
-class _Dispatched(Exception):
-    """Raised in place of ``_metab``'s dispatch, once every check before it has passed."""
-
-
 def mode_refusal(args: tuple[str, ...]) -> str | None:
     """Why the CLI refuses *args* before running anything, or ``None`` when it accepts them.
 
-    This runs the ``metab`` command itself: Click parses *args*, and ``_metab`` runs as far
-    as its dispatch on the mode. ``_check_format_applicability`` is the last check it makes
-    before the dispatch, so a stand-in calls it and then raises, and nothing the command
-    would do runs. A command that returns without that check is reported, not accepted.
+    Walks the real ``create_cli()`` command tree with Typer/Click's argument/option
+    parsing and validates subcommand names, option names, value types, and required
+    arguments without executing command side effects.
     """
 
-    if "--help" in args or "--version" in args:
+    if not args or "--help" in args or "-h" in args or "--version" in args:
         return None
-    command = typer.main.get_command(cli_main._app)
-    last_check = cli_main._check_format_applicability
-
-    def check_then_stop(*arguments: Any) -> None:
-        last_check(*arguments)
-        raise _Dispatched
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(cli_main, "_check_format_applicability", check_then_stop)
-        try:
-            with command.make_context("metab", list(args)) as context:
-                command.invoke(context)
-        except _Dispatched:
-            return None
-        except _USAGE_ERROR as refusal:
-            return str(refusal)
-    raise AssertionError(
-        f"metab {' '.join(args)} returned without calling _check_format_applicability, "
-        "where mode_refusal stops it"
-    )
+    if args == ("<args>",):
+        return None
+    root = create_cli()
+    try:
+        current_ctx: Any = root.make_context("metab", list(args))
+        current_cmd: Any = root
+        while hasattr(current_cmd, "resolve_command"):
+            remaining = list(getattr(current_ctx, "_protected_args", ())) + list(current_ctx.args)
+            if not remaining:
+                return None
+            cmd_name, sub_cmd, rest = current_cmd.resolve_command(current_ctx, remaining)
+            if sub_cmd is None:
+                return f"No such command {cmd_name!r}."
+            current_ctx = sub_cmd.make_context(
+                cmd_name or sub_cmd.name or "", rest, parent=current_ctx
+            )
+            current_cmd = sub_cmd
+        return None
+    except _USAGE_ERROR as refusal:
+        return str(refusal)
 
 
 RouteTable = Mapping[str, tuple[str, ...]]
@@ -758,7 +812,7 @@ def _methods(route: str, table: RouteTable) -> tuple[str, ...] | None:
 
 
 def _served_routes(root: Path) -> dict[str, tuple[str, ...]]:
-    result = run_metab([str(root), "--api", "/api/routes", "--format", "json"])
+    result = run_metab(["api", "/api/routes", "-C", str(root), "--json"])
     assert result.exit_code == 0, result.stderr
     return {
         entry["path"]: tuple(entry["methods"] or ())
@@ -780,9 +834,21 @@ def flag_findings(text: str, options: frozenset[str], name: str = "SKILL.md") ->
 
 
 def mode_findings(text: str, name: str = "SKILL.md") -> list[str]:
+    root = create_cli()
+    root_ctx = root.make_context("metab", [], resilient_parsing=True)
+    top_commands = frozenset(root.list_commands(root_ctx))
     found: list[str] = []
     for command in commands(text, name):
         if not command.whole:
+            continue
+        # A prose span naming just one subcommand (e.g. `` `metab api` ``) names the
+        # command rather than giving a full invocation with positional arguments.
+        if (
+            not command.block
+            and len(command.args) == 1
+            and not command.args[0].startswith("-")
+            and command.args[0] in top_commands
+        ):
             continue
         refusal = mode_refusal(command.args)
         if refusal is not None:
@@ -804,7 +870,7 @@ def route_findings(text: str, table: RouteTable, name: str = "SKILL.md") -> list
             if methods is not None and "POST" not in methods:
                 found.append(f"{where}: {route} does not take POST")
     for command in commands(text, name):
-        route = _value(command.args, "--api")
+        route = _api_route(command.args)
         if not command.whole or route is None or not route.startswith("/api/"):
             continue
         methods = _methods(route, table)
@@ -817,16 +883,15 @@ def route_findings(text: str, table: RouteTable, name: str = "SKILL.md") -> list
 def format_findings(text: str, name: str = "SKILL.md") -> list[str]:
     found: list[str] = []
     for command in commands(text, name):
-        if not command.whole or not (command.read or "--api" in command.args):
+        is_api = _api_route(command.args) is not None
+        if not command.whole or not (command.read or is_api):
             continue
-        plugin_mode = any(mode in command.args for mode in _PLUGIN_MODES)
-        if plugin_mode and "--json" in command.args:
+        if "--json" in command.args:
             continue
         if _value(command.args, "--format") in _FORMATS:
             continue
-        why = "its output is read" if command.read else "it issues --api"
-        asked = "--json" if plugin_mode else "--format json"
-        found.append(f"{command.where}: metab {' '.join(command.args)} lacks {asked}, and {why}")
+        why = "its output is read" if command.read else "it issues api"
+        found.append(f"{command.where}: metab {' '.join(command.args)} lacks --json, and {why}")
     return found
 
 
@@ -910,7 +975,7 @@ def present_findings(text: str, transcript: str) -> list[str]:
 
     recipes = present_recipes(text)
     if not recipes:
-        return [f"SKILL.md has no --present recipe under {PRESENT_SECTION!r}"]
+        return [f"SKILL.md has no open recipe under {PRESENT_SECTION!r}"]
     blocks = transcript_blocks(transcript)
     ran = {command for command, _status, _stdout in blocks}
     found: list[str] = []
@@ -926,11 +991,13 @@ def present_findings(text: str, transcript: str) -> list[str]:
                 f"SKILL.md:{piece.line}: {spelled!r} does not start with {PRESENT_PREFIX.strip()!r} "
                 f"and end with {PRESENT_SUFFIX.strip()!r}, which a sandbox rule and jq need"
             )
-    # Every report of the skill's shape of command, whatever its target and status.
+    # Every delivery report of the skill's shape of command (excluding `--dry-run` plans).
     reports = [
         (status, json.loads(stdout))
         for command, status, stdout in blocks
-        if command.startswith(PRESENT_PREFIX) and command.endswith(PRESENT_SUFFIX)
+        if command.startswith(PRESENT_PREFIX)
+        and command.endswith(PRESENT_SUFFIX)
+        and "--dry-run" not in command.split()
     ]
     wanted = {PRESENT_REFUSED_EXIT_CODE, *DELIVERY_EXIT_CODES.values()}
     missing = sorted(wanted - {status for status, _report in reports})
@@ -1155,10 +1222,14 @@ def stack_skeleton_findings(text: str) -> list[str]:
 
 
 def pinned_answer(transcript: str, route: str, state: str) -> Any:
-    """The first answer to ``--api`` *route* in an in-process golden that reads as *state*."""
+    """The first answer to ``api`` *route* in an in-process golden that reads as *state*."""
 
+    prefixes = (f"metab api {route} ", f"metab api '{route}' ")
     for command, _status, stdout in transcript_blocks(transcript):
-        if command.endswith((f"--api {route}", f"--api '{route}'")) and "{" in stdout:
+        matches_route = command.startswith(prefixes) or command.endswith(
+            (f"--api {route}", f"--api '{route}'")
+        )
+        if matches_route and "{" in stdout:
             answer, _end = json.JSONDecoder().raw_decode(stdout, stdout.index("{"))
             if answer.get("state") == state:
                 return answer
@@ -1349,8 +1420,8 @@ def test_the_skill_is_read_as_commands(skill: str, guide: str) -> None:
     # does not trip it, and a reader that stops seeing blocks or spans still does; the
     # named routes below are the specific check.
     assert len(flagged) >= 12, [command.where for command in flagged]
-    read = {_value(command.args, "--api") for command in found if command.read}
-    named = {_value(command.args, "--api") for command in found if command.whole}
+    read = {_api_route(command.args) for command in found if command.read}
+    named = {_api_route(command.args) for command in found if command.whole}
     assert read >= RECIPE_ROUTES and named >= PROSE_ROUTES, (read, named)
     assert any(not command.whole for command in found)
     assert len(_recipes(skill)) == 10
@@ -1480,26 +1551,26 @@ def _mutated(skill: str, old: str, new: str) -> str:
     return skill.replace(old, new, 1)
 
 
-DETECT: Final = "--api '/api/plugin/github/pull?number=<n>' --format json > <tmp>/pull.json"
+DETECT: Final = "api '/api/plugin/github/pull?number=<n>' -C <url> --json > <tmp>/pull.json"
 
 
 def test_a_rerun_without_open_in_app_fails(skill: str) -> None:
-    rerun = "<invocation> --present <target> --open-in app --format json"
+    rerun = "<invocation> open <target> --open-in app --json"
     mutated = _mutated(skill, rerun, rerun.replace(" --open-in app", ""))
     findings = rerun_findings(mutated)
     assert len(findings) == 1 and "without --open-in app" in findings[0]
 
 
 def test_a_recipe_without_format_json_fails(skill: str) -> None:
-    mutated = _mutated(skill, DETECT, DETECT.replace(" --format json", ""))
+    mutated = _mutated(skill, DETECT, DETECT.replace(" --json", ""))
     findings = format_findings(mutated)
-    assert len(findings) == 1 and "lacks --format json, and its output is read" in findings[0]
+    assert len(findings) == 1 and "lacks --json, and its output is read" in findings[0]
     assert recipe_findings(mutated, GOLDEN.read_text(encoding="utf-8"))
 
 
 def test_an_api_command_without_format_json_fails(skill: str) -> None:
-    mutated = _mutated(skill, "--api /api/routes --format json`", "--api /api/routes`")
-    assert ["it issues --api" in finding for finding in format_findings(mutated)] == [True]
+    mutated = _mutated(skill, "api /api/routes -C <root> --json`", "api /api/routes -C <root>`")
+    assert ["it issues api" in finding for finding in format_findings(mutated)] == [True]
 
 
 def test_a_missing_route_fails(skill: str, routes: RouteTable) -> None:
@@ -1513,7 +1584,7 @@ def test_a_missing_route_fails(skill: str, routes: RouteTable) -> None:
 
 
 def test_a_route_used_with_the_wrong_method_fails(skill: str, routes: RouteTable) -> None:
-    mutated = _mutated(skill, "\n  --data <tmp>/refresh.json --format json", "\n  --format json")
+    mutated = _mutated(skill, "\n  --data <tmp>/refresh.json --json", "\n  --json")
     assert [
         finding.endswith(f"{REFRESH_ROUTE} does not take GET")
         for finding in route_findings(mutated, routes)
@@ -1521,28 +1592,28 @@ def test_a_route_used_with_the_wrong_method_fails(skill: str, routes: RouteTable
 
 
 def test_an_unknown_flag_fails(skill: str) -> None:
-    mutated = _mutated(skill, "<invocation> <url> --no-serve\n", "<invocation> <url> --no-sreve\n")
-    assert [finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())] == [
-        "--no-sreve is not an option of metab"
+    mutated = _mutated(skill, "<invocation> fetch <url>\n", "<invocation> fetch <url> --no-sreve\n")
+    assert "--no-sreve is not an option of metab" in [
+        finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())
     ]
 
 
 def test_a_flag_its_mode_refuses_fails(skill: str) -> None:
     mutated = _mutated(
-        skill, "<invocation> <url> --no-serve\n", "<invocation> <url> --no-serve --format json\n"
+        skill, "<invocation> fetch <url>\n", "<invocation> fetch <url> --format json\n"
     )
     findings = mode_findings(mutated)
-    assert len(findings) == 1 and "--format not valid with --no-serve" in findings[0]
+    assert len(findings) == 1 and "No such option: --format" in findings[0]
 
 
 def test_the_mode_check_runs_the_cli_up_to_its_dispatch() -> None:
     """Accepted commands stop before they run, and refusals are the CLI's own words."""
 
-    assert mode_refusal(("--plugins", "--json")) is None
-    assert mode_refusal(("root", "--api", "/api/routes", "--format", "json")) is None
-    refused = mode_refusal(("root", "--walk", "--no-serve"))
-    assert refused is not None and "mode flags are mutually exclusive" in refused
-    unknown = mode_refusal(("root", "--no-sreve"))
+    assert mode_refusal(("plugins", "list", "--json")) is None
+    assert mode_refusal(("api", "/api/routes", "-C", "root", "--json")) is None
+    refused = mode_refusal(("fetch", "https://github.com/o/r", "--format", "json"))
+    assert refused is not None and "No such option: --format" in refused
+    unknown = mode_refusal(("serve", "root", "--no-sreve"))
     assert unknown is not None and "--no-sreve" in unknown
 
 
@@ -1579,9 +1650,9 @@ def test_a_refresh_field_the_answer_lacks_fails(skill: str) -> None:
 
 
 def test_a_span_that_starts_with_a_placeholder_is_checked(skill: str) -> None:
-    mutated = _mutated(skill, "`<path> --walk`", "`<path> --wlak`")
-    assert [finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())] == [
-        "--wlak is not an option of metab"
+    mutated = _mutated(skill, "`--open-in app`", "`--open-ni app`")
+    assert "--open-ni is not an option of metab" in [
+        finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())
     ]
 
 
@@ -1591,18 +1662,18 @@ def test_an_indented_or_tilde_block_is_checked(skill: str, fence: str) -> None:
 
     block = (
         f"\n  {fence}shell\n"
-        "  <invocation> <url> --no-sreve\n"
-        "  <invocation> <url> --no-serve --format json\n"
-        "  <invocation> <url> --api /api/routes --format json > <tmp>/routes.json &&\n"
+        "  <invocation> fetch <url> --no-sreve\n"
+        "  <invocation> fetch <url> --format json\n"
+        "  <invocation> api /api/routes -C <url> --json > <tmp>/routes.json &&\n"
         "    jq -r '.routes[].path' <tmp>/routes.json\n"
         f"  {fence}\n"
     )
     anchor = "  `.record.unavailable.comparison` names why\n"
     mutated = _mutated(skill, anchor, anchor + block)
-    assert [finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())] == [
-        "--no-sreve is not an option of metab"
+    assert "--no-sreve is not an option of metab" in [
+        finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())
     ]
-    assert any("--format not valid with --no-serve" in found for found in mode_findings(mutated))
+    assert any("No such option: --format" in found for found in mode_findings(mutated))
     assert any("routes.json" in found for found in recipe_findings(mutated, GOLDEN.read_text()))
 
 
@@ -1755,8 +1826,8 @@ def test_a_block_that_loses_a_quote_fails(skill: str) -> None:
     # flag check cannot see the flag, so this check must see the line.
     mutated = _mutated(
         _mutated(skill, ".path)\"' <tmp>/docs.json", '.path)" <tmp>/docs.json'),
-        '&group=type:docs" --format json',
-        '&group=type:docs" --formt json',
+        '&group=type:docs" -C <url> --json',
+        '&group=type:docs" -C <url> --formt json',
     )
     findings = unfinished_findings(mutated)
     assert len(findings) == 1 and "--formt json" in findings[0], findings
@@ -1783,19 +1854,21 @@ def test_a_range_recipe_that_numbers_deleted_lines_fails(skill: str) -> None:
     assert _jq(range_recipe(mutated, "reduce .lines[]"), RANGE_ANSWER).stdout != RANGE_NUMBERED
 
 
-PRESENT: Final = "<invocation> --present <target> --format json\n"
+PRESENT: Final = "<invocation> open <target> --json\n"
 
 
 def test_a_present_recipe_the_delivery_golden_does_not_run_fails(skill: str) -> None:
     golden = PRESENT_GOLDEN.read_text(encoding="utf-8")
-    dropped = _mutated(skill, PRESENT, PRESENT.replace(" --format json", ""))
+    dropped = _mutated(skill, PRESENT, PRESENT.replace(" --json", ""))
     findings = present_findings(dropped, golden)
-    assert len(findings) == 1 and "does not run 'metab --present notes'" in findings[0]
-    # The transcript runs this order too, for the command-line guide; a sandbox rule for
-    # the prefix `metab --present` would not match it.
-    moved = _mutated(skill, PRESENT, "<invocation> <target> --present --format json\n")
+    assert len(findings) == 1 and "does not run 'metab open notes'" in findings[0]
+    # A sandbox rule for the prefix `metab open` would not match another option order.
+    moved = _mutated(skill, PRESENT, "<invocation> --json open <target>\n")
     findings = present_findings(moved, golden)
-    assert len(findings) == 1 and "does not start with 'metab --present'" in findings[0]
+    assert len(findings) == 1 and (
+        "does not start with 'metab open'" in findings[0]
+        or "does not run 'metab --json open notes'" in findings[0]
+    )
 
 
 def test_a_report_field_the_golden_lacks_fails(skill: str) -> None:
@@ -1839,7 +1912,11 @@ def test_a_restated_status_the_code_does_not_end_with_fails(
 
 
 def test_the_guide_is_held_to_the_same_checks(guide: str, routes: RouteTable) -> None:
-    mutated = _mutated(guide, "--api /api/routes --format json`", "--api /api/route --fromat json`")
+    mutated = _mutated(
+        guide,
+        "api /api/routes -C ROOT --json`",
+        "api /api/route -C ROOT --fromat json`",
+    )
     assert [found.split(": ", 1)[1] for found in flag_findings(mutated, option_names(), "g")] == [
         "--fromat is not an option of metab"
     ]

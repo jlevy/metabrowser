@@ -22,7 +22,7 @@ private final class TestFolder: RestoredFolder, ManagedServer {
         let supervisor = ServerSupervisor(
             spec: spec(RestoreHarness.setup), launch: launch, policy: policy, gate: gate,
             makeProcess: { spec in
-                var root = spec.arguments[0]  // a folder URL's path, which ends in a slash
+                var root = spec.arguments[1]  // after "serve", a folder URL's path, which ends in a slash
                 while root.count > 1, root.hasSuffix("/") { root.removeLast() }
                 served.append(root)
                 let child = FakeProcess(pid: pid_t(7000 + served.count))

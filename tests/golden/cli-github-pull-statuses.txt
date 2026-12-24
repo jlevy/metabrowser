@@ -1,5 +1,5 @@
 ## Nothing is cached: no pull request named has a row or a status, and none asks GitHub.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=101,999'
+# metab api '/api/plugin/github/pull-statuses?numbers=101,999' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=101,999
@@ -36,7 +36,7 @@ cloned https://github.com/octo/demo in 0.0 s
 gh auth status
 gh api repos/octo/demo --jq .size
 ## The list's first ask reads the catalog. The scan waits for it: the ask found no catalog before the list's job started.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -49,7 +49,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 ## The clock moves on 20 s, to 2026-09-17T12:00:20Z.
 ## The next ask probes the list, which is unchanged, and starts the first scan: one page of the newest open pull requests, one GraphQL point, with no account check.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -60,7 +60,7 @@ refresh=not_due status_scan=started
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api graphql statuses cursor=start
 ## One pull request for each verdict, judged on the lifecycle, head, and base of its catalog row; #112's mergeability GitHub had not finished computing. The scan lists no check.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,999'
+# metab api '/api/plugin/github/pull-statuses?numbers=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,999' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,999
@@ -85,7 +85,7 @@ scanning=false scan={"outcome": "succeeded", "message": null, "reset_at": null, 
 --- stderr ---
 --- gh ---
 ## The route's whole answer for one pull request with a status and one without.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=104,113'
+# metab api '/api/plugin/github/pull-statuses?numbers=104,113' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=104,113
@@ -181,7 +181,7 @@ status: 200
 --- gh ---
 ## The clock moves on 10 s, to 2026-09-17T12:00:30Z.
 ## An ask inside the settle wait starts nothing: the scan's spacing holds it.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -192,7 +192,7 @@ refresh=not_due status_scan=not_due
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 ## The clock moves on 20 s, to 2026-09-17T12:00:50Z.
 ## 30 s after the scan, the next ask reads the page that held the unknown answer once more, inside the spacing, and GitHub has it.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -202,7 +202,7 @@ refresh=not_due status_scan=started
 --- gh ---
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api graphql statuses cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=112'
+# metab api '/api/plugin/github/pull-statuses?numbers=112' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=112
@@ -213,7 +213,7 @@ scanning=false scan={"outcome": "succeeded", "message": null, "reset_at": null, 
 --- gh ---
 ## The clock moves on 61 s, to 2026-09-17T12:01:51Z.
 ## Once only: past the spacing, nothing is due until the periodic scan.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -225,7 +225,7 @@ gh api user
 gh api graphql catalog state=updated cursor=start
 ## The clock moves on 60 s, to 2026-09-17T12:02:51Z.
 ## The periodic scan is due, and GitHub refuses its page. The list's answer stands, every status the scans kept is still answered, and the route says how the scan ended.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -235,7 +235,7 @@ refresh=not_due status_scan=started
 --- gh ---
 gh api repos/octo/demo/issues?state=all&sort=updated&direction=desc&per_page=1
 gh api graphql statuses cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=101,112'
+# metab api '/api/plugin/github/pull-statuses?numbers=101,112' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=101,112
@@ -247,7 +247,7 @@ scanning=false scan={"outcome": "gh_failed", "message": "GitHub could not comple
 --- gh ---
 ## The clock moves on 61 s, to 2026-09-17T12:03:52Z.
 ## GitHub no longer lists #111 among the open pull requests. The next periodic walk does not read it, so the status an older scan kept of it is not_scanned, with no verdict, while its catalog row is still open.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -258,7 +258,7 @@ refresh=started status_scan=started
 gh api user
 gh api graphql catalog state=updated cursor=start
 gh api graphql statuses cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=111,101'
+# metab api '/api/plugin/github/pull-statuses?numbers=111,101' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=111,101
@@ -269,7 +269,7 @@ scanning=false scan={"outcome": "succeeded", "message": null, "reset_at": null, 
 --- stderr ---
 --- gh ---
 ## A request that names anything but the pull requests' numbers is refused.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-statuses?numbers=101&extra=1'
+# metab api '/api/plugin/github/pull-statuses?numbers=101&extra=1' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-statuses?numbers=101&extra=1

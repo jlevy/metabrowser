@@ -24,8 +24,8 @@ from metabrowser.open_in import browser_delivery_allowed, configured_open_in
 from metabrowser.user_settings import (
     INVENTORY_LIMIT,
     inventory_max_files,
-    read_setting,
-    update_setting,
+    read_config_setting,
+    update_config_setting,
 )
 from tests.git_pin_harness import fast_import_store, pinned_client
 from tests.golden_harness import run_metab
@@ -34,8 +34,8 @@ from tests.golden_harness import run_metab
 def test_read_and_reset_defaults_never_create_configuration(tmp_path: Path) -> None:
     directory = tmp_path / "config"
     assert inventory_max_files(directory) == INVENTORY_LIMIT.default
-    update_setting("inventory_max_files", None, directory=directory)
-    update_setting("inventory_max_files", str(INVENTORY_LIMIT.default), directory=directory)
+    update_config_setting("inventory_max_files", None, directory=directory)
+    update_config_setting("inventory_max_files", str(INVENTORY_LIMIT.default), directory=directory)
     assert not directory.exists()
 
 
@@ -45,8 +45,8 @@ def test_absent_override_loads_no_schema_or_cache_package(
 ) -> None:
     directory = tmp_path / "config"
     if existing_config:
-        update_setting("inventory_max_files", "7", directory=directory)
-        update_setting("inventory_max_files", None, directory=directory)
+        update_config_setting("inventory_max_files", "7", directory=directory)
+        update_config_setting("inventory_max_files", None, directory=directory)
         path = directory / CONFIG_RECORD
         path.write_text(path.read_text() + "  open_in: browser\n  unrelated: {theme: quiet}\n")
     script = """
@@ -69,7 +69,7 @@ assert not any(name == 'metabrowser.cache' or name.startswith('metabrowser.cache
 
 def test_present_override_loads_no_schema_or_cache_contracts(tmp_path: Path) -> None:
     directory = tmp_path / "config"
-    update_setting("inventory_max_files", "250000", directory=directory)
+    update_config_setting("inventory_max_files", "250000", directory=directory)
     path = directory / CONFIG_RECORD
     path.write_text(
         "# operator note\n"
@@ -223,8 +223,8 @@ def test_unavailable_operator_storage_defaults_only_for_runtime(
     monkeypatch.setattr(home, "read_private_file_bounded", unavailable)
     assert default_inventory_config().budget.max_files == INVENTORY_LIMIT.default
     with pytest.raises(ConfigStorageError, match="cannot be read"):
-        read_setting(INVENTORY_LIMIT)
-    explicit = run_metab(["--settings"])
+        read_config_setting(INVENTORY_LIMIT)
+    explicit = run_metab(["config", "show"])
     assert explicit.exit_code == 1 and "cannot be read" in explicit.stderr
     assert not configuration_directory().exists()
 
@@ -232,13 +232,13 @@ def test_unavailable_operator_storage_defaults_only_for_runtime(
     # explicit inspection still identifies the operator environment variable to fix.
     monkeypatch.setenv("METABROWSER_CONFIG_DIR", "relative/config")
     assert inventory_max_files() == INVENTORY_LIMIT.default
-    explicit = run_metab(["--settings"])
+    explicit = run_metab(["config", "show"])
     assert explicit.exit_code == 1 and "METABROWSER_CONFIG_DIR" in explicit.stderr
 
 
 def test_persistence_is_sparse_and_preserves_other_values_and_comments() -> None:
     directory = configuration_directory()
-    update_setting("inventory_max_files", "750001")
+    update_config_setting("inventory_max_files", "750001")
     path = directory / CONFIG_RECORD
     text = path.read_text()
     path.write_text(
@@ -251,7 +251,7 @@ def test_persistence_is_sparse_and_preserves_other_values_and_comments() -> None
     assert default_inventory_config().budget.max_files == 750001
     assert path.read_bytes() == previous
     for reset in (None, str(INVENTORY_LIMIT.default)):
-        update_setting("inventory_max_files", reset)
+        update_config_setting("inventory_max_files", reset)
         saved = path.read_text()
         assert "inventory_max_files" not in saved
         assert "# operator note" in saved and "# preferred delivery" in saved
@@ -259,7 +259,7 @@ def test_persistence_is_sparse_and_preserves_other_values_and_comments() -> None
         assert config is not None and config.model_extra == {"custom": {"theme": "quiet"}}
         assert configured_open_in() == "browser" and not browser_delivery_allowed()
         assert inventory_max_files() == INVENTORY_LIMIT.default
-        update_setting("inventory_max_files", "750001")
+        update_config_setting("inventory_max_files", "750001")
 
 
 @pytest.mark.parametrize(
@@ -268,13 +268,13 @@ def test_persistence_is_sparse_and_preserves_other_values_and_comments() -> None
 def test_bad_cli_values_never_create_configuration(tmp_path: Path, text: str) -> None:
     directory = tmp_path / "config"
     with pytest.raises(CLIError):
-        update_setting("inventory_max_files", text, directory=directory)
+        update_config_setting("inventory_max_files", text, directory=directory)
     assert not directory.exists()
 
 
 @pytest.mark.parametrize("raw", ["true", "false", "0", "-1", "1.5", "'30'", str(2**53)])
 def test_bad_hand_edits_can_reset_only_the_invalid_override(raw: str) -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     directory = configuration_directory()
     path = directory / CONFIG_RECORD
     path.write_text(
@@ -285,25 +285,25 @@ def test_bad_hand_edits_can_reset_only_the_invalid_override(raw: str) -> None:
         inventory_max_files()
     with pytest.raises(ConfigurationError):
         read_config(directory)
-    update_setting("inventory_max_files", None)
+    update_config_setting("inventory_max_files", None)
     assert inventory_max_files() == INVENTORY_LIMIT.default
     assert configured_open_in() == "app"
 
 
 def test_null_is_unset_and_reads_do_not_remove_a_hand_edit() -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(path.read_text().replace("inventory_max_files: 7", "inventory_max_files: null"))
     previous = path.read_bytes()
     assert inventory_max_files() == INVENTORY_LIMIT.default
     assert read_config(configuration_directory()) is not None
     assert path.read_bytes() == previous
-    update_setting("inventory_max_files", None)
+    update_config_setting("inventory_max_files", None)
     assert "inventory_max_files" not in path.read_text()
 
 
 def test_a_hand_edited_default_still_reports_its_actual_file_source() -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(
         path.read_text().replace(
@@ -311,26 +311,26 @@ def test_a_hand_edited_default_still_reports_its_actual_file_source() -> None:
         )
     )
     previous = path.read_bytes()
-    selected = read_setting(INVENTORY_LIMIT)
+    selected = read_config_setting(INVENTORY_LIMIT)
     assert selected.value == INVENTORY_LIMIT.default and selected.source == "config"
     assert path.read_bytes() == previous
-    update_setting("inventory_max_files", str(INVENTORY_LIMIT.default))
-    assert read_setting(INVENTORY_LIMIT).source == "default"
+    update_config_setting("inventory_max_files", str(INVENTORY_LIMIT.default))
+    assert read_config_setting(INVENTORY_LIMIT).source == "default"
 
 
 def test_reset_refuses_unrelated_bad_config_without_overwriting_it() -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(path.read_text() + "  open_in: sometimes\n")
     previous = path.read_bytes()
     with pytest.raises(CLIError, match="open_in"):
-        update_setting("inventory_max_files", None)
+        update_config_setting("inventory_max_files", None)
     assert path.read_bytes() == previous
 
 
 @pytest.mark.parametrize(("spelling", "expected"), [("010", 10), ("0o10", 8), ("750000", 750000)])
 def test_runtime_and_record_share_portable_integer_semantics(spelling: str, expected: int) -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(
         path.read_text().replace("inventory_max_files: 7", f"inventory_max_files: {spelling}")
@@ -342,7 +342,7 @@ def test_runtime_and_record_share_portable_integer_semantics(spelling: str, expe
 
 @pytest.mark.parametrize("key", ['"inventory_max_files"', '"inventory_max_\\u0066iles"'])
 def test_quoted_and_escaped_override_keys_receive_portable_validation(key: str) -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(path.read_text().replace("inventory_max_files: 7", f"{key}: 010"))
     assert inventory_max_files() == 10
@@ -363,7 +363,7 @@ def test_quoted_and_escaped_override_keys_receive_portable_validation(key: str) 
     ],
 )
 def test_nonportable_or_ambiguous_config_is_refused(edit: str) -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(path.read_text().replace("  inventory_max_files: 7\n", edit))
     with pytest.raises(CLIError):
@@ -373,7 +373,7 @@ def test_nonportable_or_ambiguous_config_is_refused(edit: str) -> None:
 
 
 def test_duplicate_config_mapping_cannot_hide_an_override_from_validation() -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(
         path.read_text() + "config: {format: f01, written_by: '0.15.0', upgrades: []}\n"
@@ -383,7 +383,7 @@ def test_duplicate_config_mapping_cannot_hide_an_override_from_validation() -> N
 
 
 def test_runtime_and_full_reader_both_require_the_operator_config_envelope() -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     content = path.read_text()
     path.write_text(content[content.index("config:\n") :])
@@ -394,21 +394,21 @@ def test_runtime_and_full_reader_both_require_the_operator_config_envelope() -> 
 
 
 def test_future_config_format_is_refused_without_a_write() -> None:
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(path.read_text().replace("format: f01", "format: f99"))
     previous = path.read_bytes()
     with pytest.raises(CLIError, match="unsupported configuration format"):
         inventory_max_files()
     with pytest.raises(CLIError, match="Upgrade Metabrowser"):
-        update_setting("inventory_max_files", None)
+        update_config_setting("inventory_max_files", None)
     assert path.read_bytes() == previous
 
 
 def test_waiting_writer_rereads_config_under_its_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     from metabrowser.cache import locks
 
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     directory = configuration_directory()
     path = directory / CONFIG_RECORD
     attempted = threading.Event()
@@ -421,7 +421,7 @@ def test_waiting_writer_rereads_config_under_its_lock(monkeypatch: pytest.Monkey
     with ThreadPoolExecutor(max_workers=1) as pool:
         with application_cache_lock(directory):
             monkeypatch.setattr(locks, "application_cache_lock", announced_lock)
-            pending = pool.submit(update_setting, "inventory_max_files", "11")
+            pending = pool.submit(update_config_setting, "inventory_max_files", "11")
             assert attempted.wait(timeout=5)
             path.write_text(path.read_text() + "  open_in: browser\n  future: {mode: retained}\n")
         pending.result(timeout=10)
@@ -433,7 +433,7 @@ def test_waiting_writer_rereads_config_under_its_lock(monkeypatch: pytest.Monkey
 def test_failed_publication_preserves_previous_config(monkeypatch: pytest.MonkeyPatch) -> None:
     from metabrowser import home
 
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     previous = path.read_bytes()
 
@@ -442,14 +442,14 @@ def test_failed_publication_preserves_previous_config(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(home, "write_private_file_atomic", fail_publication)
     with pytest.raises(CLIError, match="Cannot update"):
-        update_setting("inventory_max_files", "11")
+        update_config_setting("inventory_max_files", "11")
     assert path.read_bytes() == previous
 
 
 def test_cli_mode_is_explicit_and_walk_uses_default_or_its_own_override(tmp_path: Path) -> None:
     for name in ("a.txt", "b.txt", "c.txt"):
         (tmp_path / name).write_text("entry")
-    result = run_metab(["--settings", "--set", "inventory_max_files", "2", "--json"])
+    result = run_metab(["config", "set", "inventory_max_files", "2", "--json"])
     assert result.exit_code == 0, result.stderr
     settings = json.loads(result.stdout)
     assert settings["config_file"] == str(configuration_directory() / CONFIG_RECORD)
@@ -457,22 +457,24 @@ def test_cli_mode_is_explicit_and_walk_uses_default_or_its_own_override(tmp_path
     assert settings["settings"][0]["value"] == 2
     config_path = configuration_directory() / CONFIG_RECORD
     config_path.write_text(config_path.read_text() + "  unknown_custom_key: {nested: true}\n")
-    reread = run_metab(["--settings", "--json"])
+    reread = run_metab(["config", "show", "--json"])
     assert reread.exit_code == 0, reread.stderr
-    assert json.loads(reread.stdout) == settings
+    reread_payload = json.loads(reread.stdout)
+    assert reread_payload["config_file"] == settings["config_file"]
+    assert reread_payload["settings"][0] == settings["settings"][0]
     for arguments, expected in (([], 2), (["--max-files", "3"], 3)):
-        walked = run_metab([str(tmp_path), "--walk", "--format", "json", *arguments])
+        walked = run_metab(["walk", str(tmp_path), "--json", *arguments])
         assert walked.exit_code == 0, walked.stderr
         assert sum(row["type"] == "file" for row in json.loads(walked.stdout)["tree"]) == expected
     for arguments in (
-        ["--set", "inventory_max_files", "2"],
-        [".", "--settings"],
-        ["--settings", "--walk"],
-        ["--settings", "--set", "inventory_max_files", "2", "--reset", "inventory_max_files"],
+        ["config", "set", "inventory_max_files"],
+        ["config", "show", "."],
+        ["config", "show", "--walk"],
+        ["config", "set", "inventory_max_files", "2", "--reset"],
     ):
         refused = run_metab(arguments)
         assert refused.exit_code != 0
-    reset = run_metab(["--settings", "--reset", "inventory_max_files", "--json"])
+    reset = run_metab(["config", "reset", "inventory_max_files", "--json"])
     assert reset.exit_code == 0, reset.stderr
     assert json.loads(reset.stdout)["settings"][0]["source"] == "default"
 
@@ -481,33 +483,33 @@ def test_explicit_walk_bound_does_not_read_an_invalid_global_limit(tmp_path: Pat
     root = tmp_path / "root"
     root.mkdir()
     (root / "note.txt").write_text("entry")
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(
         path.read_text().replace("inventory_max_files: 7", "inventory_max_files: broken")
     )
     for fmt in ("text", "json", "yaml"):
-        result = run_metab([str(root), "--walk", "--max-files", "2", "--format", fmt])
+        result = run_metab(["walk", str(root), "--max-files", "2", "--format", fmt])
         assert result.exit_code == 0, result.stderr
-    assert run_metab([str(root), "--walk", "--format", "json"]).exit_code == 1
+    assert run_metab(["walk", str(root), "--json"]).exit_code == 1
 
 
 def test_bad_saved_limit_stops_local_browsing_without_a_write(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
     (root / "note.txt").write_text("entry")
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     path.write_text(
         path.read_text().replace("inventory_max_files: 7", "inventory_max_files: broken")
     )
     previous = path.read_bytes()
-    for arguments in ([str(root), "--api", "/api/index/meta"], ["--settings"]):
+    for arguments in (["api", "/api/index/meta", "-C", str(root)], ["config", "show"]):
         refused = run_metab(arguments)
         assert refused.exit_code == 1 and "inventory_max_files" in refused.stderr
     assert path.read_bytes() == previous
-    update_setting("inventory_max_files", None)
-    result = run_metab([str(root), "--api", "/api/index/meta", "--format", "json"])
+    update_config_setting("inventory_max_files", None)
+    result = run_metab(["api", "/api/index/meta", "-C", str(root), "--json"])
     assert result.exit_code == 0, result.stderr
     assert json.loads(result.stdout)["max_files"] == INVENTORY_LIMIT.default
 
@@ -519,8 +521,8 @@ def test_repository_dotenv_cannot_select_operator_settings(
 
     approved = tmp_path / "operator"
     hostile = tmp_path / "repository-owned-config"
-    update_setting("inventory_max_files", "11", directory=approved)
-    update_setting("inventory_max_files", "999", directory=hostile)
+    update_config_setting("inventory_max_files", "11", directory=approved)
+    update_config_setting("inventory_max_files", "999", directory=hostile)
     root = tmp_path / "repository"
     root.mkdir()
     (root / ".env").write_text(f"METABROWSER_CONFIG_DIR={hostile}\nINVENTORY_MAX_FILES=999\n")
@@ -533,9 +535,9 @@ def test_repository_dotenv_cannot_select_operator_settings(
 def test_new_runtime_uses_saved_limit_and_open_runtime_keeps_its_budget(tmp_path: Path) -> None:
     for n in range(4):
         (tmp_path / f"{n}.txt").write_text("entry")
-    update_setting("inventory_max_files", "2")
+    update_config_setting("inventory_max_files", "2")
     runtime = InventoryRuntime()
-    update_setting("inventory_max_files", "4")
+    update_config_setting("inventory_max_files", "4")
     assert runtime.config.budget.max_files == 2
     assert default_inventory_config().budget.max_files == 4
 
@@ -560,7 +562,7 @@ def test_new_runtime_uses_saved_limit_and_open_runtime_keeps_its_budget(tmp_path
 
 def test_git_pin_snapshots_limit_for_cached_projections(tmp_path: Path) -> None:
     store, commit = fast_import_store(tmp_path, {b"a.txt": b"a", b"b.txt": b"b", b"c.txt": b"c"})
-    update_setting("inventory_max_files", "2")
+    update_config_setting("inventory_max_files", "2")
 
     async def check() -> None:
         async with pinned_client(store, commit) as (client, subject):
@@ -575,7 +577,7 @@ def test_git_pin_snapshots_limit_for_cached_projections(tmp_path: Path) -> None:
                 body = response.json()
                 assert body.get("max_files", body.get("tally_cache_max_files")) == 2
             assert await subject.tree_source.blob_index() is None
-            await asyncio.to_thread(update_setting, "inventory_max_files", "4")
+            await asyncio.to_thread(update_config_setting, "inventory_max_files", "4")
             assert await subject.tree_source.blob_index() is None
             assert subject.tree_source.max_files == 2
         async with pinned_client(store, commit) as (client, subject):

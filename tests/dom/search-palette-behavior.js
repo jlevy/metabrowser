@@ -906,7 +906,7 @@ async function main() {
     check(
       `${pathname}: unreachable server is reported as a connection problem`,
       status.textContent.includes("Metabrowser is not reachable.") &&
-        status.textContent.includes("metab <folder>"),
+        status.textContent.includes("metab serve <folder>"),
       status.textContent,
     );
     check(

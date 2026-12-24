@@ -65,13 +65,13 @@ def test_show_and_api_agree_on_a_plugin_dir_kind(tmp_path: Path) -> None:
 
     shown = _run_cli(
         [
-            str(served_root),
-            "--show",
+            "show",
             "doc.demo",
+            "-C",
+            str(served_root),
             "--plugins-dir",
             str(cli_root),
-            "--format",
-            "json",
+            "--json",
         ],
         env,
     )
@@ -80,9 +80,10 @@ def test_show_and_api_agree_on_a_plugin_dir_kind(tmp_path: Path) -> None:
 
     served = _run_cli(
         [
-            str(served_root),
-            "--api",
+            "api",
             "/api/file?path=doc.demo",
+            "-C",
+            str(served_root),
             "--plugins-dir",
             str(cli_root),
         ],

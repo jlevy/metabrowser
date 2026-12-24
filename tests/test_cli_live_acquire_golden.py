@@ -115,14 +115,14 @@ def test_golden_live_full_acquire_and_offline_read(tmp_path: Path) -> None:
     origin = _two_commit_origin(tmp_path)
     url = file_url(origin)
 
-    first = _run(home, url, "--no-serve")
-    again = _run(home, url, "--no-serve")
-    shown = _run(home, url, "--show", "notes/old.txt")
-    current = _run(home, url, "--api", f"/api/file?path={OLD_WIRE}")
-    commit = _run(home, url, "--api", f"/api/git/commit/{SECOND_REVISION}")
+    first = _run(home, "fetch", url)
+    again = _run(home, "fetch", url)
+    shown = _run(home, "show", "notes/old.txt", "-C", url)
+    current = _run(home, "api", f"/api/file?path={OLD_WIRE}", "-C", url)
+    commit = _run(home, "api", f"/api/git/commit/{SECOND_REVISION}", "-C", url)
     origin.rename(origin.with_name("moved.git"))
-    offline = _run(home, url, "--no-serve")
-    offline_commit = _run(home, url, "--api", f"/api/git/commit/{SECOND_REVISION}")
+    offline = _run(home, "fetch", url)
+    offline_commit = _run(home, "api", f"/api/git/commit/{SECOND_REVISION}", "-C", url)
 
     assert first.exit_code == 0, first
     assert "revision: " + SECOND_REVISION in first.stdout
@@ -133,19 +133,19 @@ def test_golden_live_full_acquire_and_offline_read(tmp_path: Path) -> None:
     assert '"deletions": 1' in commit.stdout, "numstat read the blob only history holds"
     assert offline_commit.stdout == commit.stdout
 
-    commit_label = f"file://<ORIGIN> --api /api/git/commit/{SECOND_REVISION}"
+    commit_label = f"api /api/git/commit/{SECOND_REVISION} -C file://<ORIGIN>"
     labels = Labels()
     labels.origin(url, store="STORE_ID", source="SOURCE_ID")
     rendered = labels.apply(
         "".join(
             [
-                first.block("file://<ORIGIN> --no-serve"),
-                again.block("file://<ORIGIN> --no-serve"),
-                shown.block("file://<ORIGIN> --show notes/old.txt"),
-                current.block(f"file://<ORIGIN> --api /api/file?path={OLD_WIRE}"),
+                first.block("fetch file://<ORIGIN>"),
+                again.block("fetch file://<ORIGIN>"),
+                shown.block("show notes/old.txt -C file://<ORIGIN>"),
+                current.block(f"api '/api/file?path={OLD_WIRE}' -C file://<ORIGIN>"),
                 commit.block(commit_label),
                 "# (the origin is moved away)\n",
-                offline.block("file://<ORIGIN> --no-serve"),
+                offline.block("fetch file://<ORIGIN>"),
                 offline_commit.block(commit_label),
             ]
         )

@@ -5,7 +5,7 @@ Use the local metab command or the
 
 ## Hand the User a Page
 
-Use `--present` for a supported target on the user’s machine.
+Use `metab open` for a supported target on the user’s machine.
 Pass `--open-in browser` when they ask for their default browser, or `--open-in app`
 when they ask for the native app.
 With no override, Metabrowser follows the user’s preference.
@@ -33,19 +33,19 @@ revision. A commit URL keeps that exact revision selected.
 ### Present It in the App
 
 ```shell
-<invocation> --present <target> --format json
-<invocation> --present <root> --path <relative-path> --format json
-<invocation> --present <target> --open-in browser --format json
+<invocation> open <target> --json
+<invocation> open <root> --path <relative-path> --json
+<invocation> open <target> --open-in browser --json
 ```
 
 - Use the CLI’s delivery report for routine handoffs.
-  Use `--show` or `--api` to check a view or route.
+  Use `metab show` or `metab api` to check a view or route.
   Use browser tools when the user explicitly requests a browser surface or the task
   requires interacting with the rendered page.
 
 - A folder target opens its default view.
   Share the exact URL of a specific view on an already running Metabrowser server.
-  Pass a local path or a GitHub target to `--present`. `--path` takes a relative path
+  Pass a local path or a GitHub target to `metab open`. `--path` takes a relative path
   within the root.
 
 - Browser delivery starts the installed interpreter in isolated mode.
@@ -64,8 +64,8 @@ revision. A commit URL keeps that exact revision selected.
 - Write a relative `<target>` or `<root>` that begins with `-` as `./<name>`, or `metab`
   reads it as an option
 
-- Run the command alone, without a redirect, pipe, `cd`, or `&&`, and with `--present`
-  first, so that a sandbox rule for the prefix `metab --present` matches it; see
+- Run the command alone, without a redirect, pipe, `cd`, or `&&`, so that a sandbox rule
+  for the prefix `metab open` matches it; see
   [When a Sandbox Blocks It](#when-a-sandbox-blocks-it)
 
 - It prints one JSON report on standard output, except after a usage error or an
@@ -91,29 +91,27 @@ lists:
 | 3 | A refusal’s code | The target cannot be presented: tell the user `.reason`, which names the fix |
 | 4 | `not_macos`, `app_not_found`, `app_not_installed`, `app_not_marked`, `app_cannot_select_folder`, `browser_off` | Nothing was sent: under `--open-in app`, or the user’s `open_in: app`, no app takes the target; with `browser_off`, a browser would, and the user’s `present_browser: false` turns that off. Serve it yourself, inside the sandbox, and pass `.reason` on when the user expected the app |
 | 5 | `lookup_failed`, `open_failed` | LaunchServices could not be asked or did not take the target, which in an agent’s shell is most often its sandbox: see [When a Sandbox Blocks It](#when-a-sandbox-blocks-it) |
-| 2 | None: a usage error | Standard error names what `metab` could not read. Only `No such option: --present` means the build predates `--present`, and then you serve instead; `No such option: --open-in` means it predates the browser, so serve for a browser; anything else is a mistake in the command, such as a target that begins with `-`, so fix it |
+| 2 | None: a usage error | Standard error names what `metab` could not read. Only `No such command 'open'` means the build predates the subcommand CLI, and then you serve instead; `No such option: --open-in` means it predates the browser, so serve for a browser; anything else is a mistake in the command, such as a target that begins with `-`, so fix it |
 | 1 | None: an `Error:` line | Standard error says why, such as an `open_in` setting that is not `auto`, `app`, or `browser`: fix what it names, or serve instead |
 
 - A GitHub URL makes the app clone the repository into its cache, and read it with the
   user’s `gh` sign-in, when the cache does not hold it yet.
   The app asks the user before it clones, so tell them a question may be waiting
-- A build that predates `--present` refuses it as an unknown option and does nothing, so
-  there is no need to check first.
-  `<invocation> --present --version` checks without presenting anything: it prints the
-  version when the build has `--present`, and the usage error that names `--present`
-  when the build predates it.
+- A build that predates `metab open` refuses it as an unknown command and does nothing,
+  so there is no need to check first.
+  `<invocation> open --help` checks without presenting anything.
 
 ### When a Sandbox Blocks It
 
 `lookup_failed` or `open_failed` in an agent’s sandbox most often means the sandbox kept
 `metab` from LaunchServices, which is how it reaches the app.
-Do not run `open` on the app yourself instead: `--present` checks that the bundle is the
-installed Metabrowser app before it sends anything.
+Do not run `open` on the app yourself instead: `metab open` checks that the bundle is
+the installed Metabrowser app before it sends anything.
 Where your harness lets the user approve it, rerun the same command outside the sandbox
 with `--open-in app` added, or serve instead:
 
 ```shell
-<invocation> --present <target> --open-in app --format json
+<invocation> open <target> --open-in app --json
 ```
 
 Every rerun outside the sandbox carries `--open-in app`, whatever the first report said.
@@ -136,7 +134,7 @@ path needs that path in place of `metab`:
   still through its permission prompts:
 
   ```json
-  {"sandbox": {"excludedCommands": ["metab --present *"]}}
+  {"sandbox": {"excludedCommands": ["metab open *"]}}
   ```
 
 - **Codex:** the user approves running the command outside the sandbox when Codex asks.
@@ -144,18 +142,19 @@ path needs that path in place of `metab`:
   asking:
 
   ```python
-  prefix_rule(pattern = ["metab", "--present"], decision = "allow")
+  prefix_rule(pattern = ["metab", "open"], decision = "allow")
   ```
 
 A command such a rule matches runs with the user’s full access, and the rule matches
-whatever follows `metab --present`: under `--open-in browser`, or under the default
-`auto` when no app takes the target, the command starts a `metab` server outside the
-sandbox for any path, which serves it on a loopback address and keeps running after the
-session ends. With any rule, tell the user to set `present_browser: false` in
-`config.yml`, which keeps `--present` to the app whatever its options say
+whatever follows `metab open`: under `--open-in browser`, or under the default `auto`
+when no app takes the target, the command starts a `metab` server outside the sandbox
+for any path, which serves it on a loopback address and keeps running after the session
+ends.
+With any rule, tell the user to set `present_browser: false` in `config.yml`, which
+keeps `metab open` to the app whatever its options say
 ([Turning Browser Delivery Off](reference-cli.md#turning-browser-delivery-off)).
 `METABROWSER_CONFIG_DIR`, `XDG_CONFIG_HOME`, and `HOME` choose the folder that holds
-`config.yml`, and one without it allows a browser, so never set them for a `--present`
+`config.yml`, and one without it allows a browser, so never set them for a `metab open`
 command. Suggest a rule only for a `metab` installed outside every folder you can write,
 its code included, such as one `uv tool install` made, which keeps the command in
 `~/.local/bin` and its code under `~/.local/share/uv/tools`. Never suggest one for a
@@ -174,8 +173,8 @@ explains each setting.
 Start one server in the background and give the user addresses on it:
 
 ```shell
-<invocation> <root> --no-open
-<invocation> <root> --path <relative-path> --no-open
+<invocation> serve <root> --no-open
+<invocation> serve <root> --path <relative-path> --no-open
 ```
 
 - Serving blocks until the server is stopped, so start it in the background and do not
@@ -218,8 +217,8 @@ The page updates as files change, so the user can keep watching while you work.
 
 ## Browse a Remote Directory
 
-`<invocation> --remote <host> --path <dir> --no-open` serves a directory of another
-machine through an SSH tunnel; the host needs the same Metabrowser installed.
+`<invocation> remote <host> <dir> --no-open` serves a directory of another machine
+through an SSH tunnel; the host needs the same Metabrowser installed.
 It is interactive only: SSH may ask for a password or to trust the host key, the command
 holds the tunnel until it is interrupted, and the far server stops as soon as the
 command’s standard input closes, so a background job started with no input ends at once.

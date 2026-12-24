@@ -45,7 +45,7 @@ The watcher values are host facts and startup transients, elided here for the re
 ## Test: the capability block under `--untrusted`
 
 ```console
-$ metab trustroot --untrusted --api /api/capabilities
+$ metab api /api/capabilities -C trustroot --untrusted
 api: /api/capabilities
 status: 200
 {
@@ -84,7 +84,7 @@ withdraws it and leaves Source as the only view, and therefore the default.
 A single view has no other tab to switch to, so Source is served without its key `S`.
 
 ```console
-$ metab trustroot --untrusted --show page.html
+$ metab show page.html -C trustroot --untrusted
 show: page.html
 route: /view/page.html
 object: file page.html
@@ -104,7 +104,7 @@ Pinning it separately keeps the two paths from drifting apart, which a test that
 ever passes the profile would not catch.
 
 ```console
-$ metab trustroot --no-active-content --show page.html
+$ metab show page.html -C trustroot --no-active-content
 show: page.html
 route: /view/page.html
 object: file page.html
@@ -122,7 +122,7 @@ rule is a real precedence and not a blanket refusal.
 `active_content` stays false because nothing asked for it.
 
 ```console
-$ metab trustroot --untrusted --allow-edits --api /api/capabilities
+$ metab api /api/capabilities -C trustroot --untrusted --allow-edits
 api: /api/capabilities
 status: 200
 {
@@ -173,7 +173,7 @@ Had the file reached the environment, `METAB_ALLOW_EDITS` would read `mutations:
 and `METAB_UNTRUSTED` would read `active_content: false`.
 
 ```console
-$ cd evilrepo && env -u METAB_ALLOW_EDITS -u METAB_UNTRUSTED metab . --api /api/capabilities
+$ cd evilrepo && env -u METAB_ALLOW_EDITS -u METAB_UNTRUSTED metab api /api/capabilities -C .
 [..]/evilrepo/.env: ignored METABROWSER_\x1b[31mRED\x1b[0m, METABROWSER_A\nFORGED: a line of its own, METABROWSER_DEBUG, METABROWSER_PLUGINS_DIRS, METAB_ALLOW_EDITS, METAB_UNTRUSTED — a dotenv file may only set METABROWSER_LOG_LEVEL, METABROWSER_REQUEST_LOG. Export the others in the environment instead; see SECURITY.md.
 api: /api/capabilities
 status: 200
@@ -215,7 +215,7 @@ A dotenv value never replaces a name the shell already exports, so `PATH` could 
 displaced through this loader in any case.
 
 ```console
-$ cd evilrepo && metab . --api /api/git/repo
+$ cd evilrepo && metab api /api/git/repo -C .
 [..]/evilrepo/.env: ignored METABROWSER_\x1b[31mRED\x1b[0m, METABROWSER_A\nFORGED: a line of its own, METABROWSER_DEBUG, METABROWSER_PLUGINS_DIRS, METAB_ALLOW_EDITS, METAB_UNTRUSTED — a dotenv file may only set METABROWSER_LOG_LEVEL, METABROWSER_REQUEST_LOG. Export the others in the environment instead; see SECURITY.md.
 api: /api/git/repo
 status: 200
@@ -240,7 +240,7 @@ commands above, so this one clears the level, and clears the name for the reason
 capability variables were cleared.
 
 ```console
-$ cd evilrepo && env -u METABROWSER_LOG_LEVEL -u METABROWSER_REQUEST_LOG metab . --api /api/git/repo
+$ cd evilrepo && env -u METABROWSER_LOG_LEVEL -u METABROWSER_REQUEST_LOG metab api /api/git/repo -C .
 [..]/evilrepo/.env: ignored METABROWSER_\x1b[31mRED\x1b[0m, METABROWSER_A\nFORGED: a line of its own, METABROWSER_DEBUG, METABROWSER_PLUGINS_DIRS, METAB_ALLOW_EDITS, METAB_UNTRUSTED — a dotenv file may only set METABROWSER_LOG_LEVEL, METABROWSER_REQUEST_LOG. Export the others in the environment instead; see SECURITY.md.
 [..] metabrowser.server | metabrowser request t=[..] -> [..] ([..] ms) method=GET path=/api/git/repo status=200 bytes=63 start_ms=[..] phases=git:[..]
 api: /api/git/repo

@@ -1,4 +1,4 @@
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106'
+# metab api '/api/plugin/github/pull-files?number=106' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=106
@@ -34,7 +34,7 @@ cloned https://github.com/octo/demo in 0.0 s
 --- gh ---
 gh auth status
 gh api repos/octo/demo --jq .size
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -111,7 +111,7 @@ gh api repos/octo/demo/pulls/106/files?per_page=100&page=2
 gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&limit=3'
+# metab api '/api/plugin/github/pull-files?number=106&limit=3' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=106&limit=3
@@ -176,7 +176,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&offset=245'
+# metab api '/api/plugin/github/pull-files?number=106&offset=245' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=106&offset=245
@@ -250,7 +250,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -293,7 +293,7 @@ status: 200
 --- body ---
 {"number": 106}
 --- gh ---
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -598,7 +598,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -668,7 +668,7 @@ status: 200
 --- body ---
 {"number": 7}
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=7'
+# metab api '/api/plugin/github/pull-files?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=7
@@ -724,7 +724,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -856,7 +856,7 @@ gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/105/files?per_page=100&page=30
 gh api user (If-None-Match)
 ## The clock moves on 120 s, to 2026-09-17T12:02:00Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data list-request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data list-request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -939,7 +939,7 @@ status: 200
 --- gh ---
 gh api user
 gh api graphql catalog state=all cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&limit=1'
+# metab api '/api/plugin/github/pull-files?number=106&limit=1' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=106&limit=1
@@ -986,7 +986,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -1066,7 +1066,7 @@ gh api repos/octo/demo/pulls/106/files?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2 (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&limit=1'
+# metab api '/api/plugin/github/pull-files?number=106&limit=1' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=106&limit=1
@@ -1113,7 +1113,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -1192,7 +1192,7 @@ Error: the refresh ended with network_error
 gh api user
 gh auth status
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=106&limit=0'
+# metab api '/api/plugin/github/pull-files?number=106&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=106&limit=0

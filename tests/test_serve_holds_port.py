@@ -63,7 +63,7 @@ def test_two_servers_started_together_on_one_port_each_serve_their_own_folder(
     logs = [tmp_path / f"{name}.log" for name in names]
     servers: list[subprocess.Popen[str]] = []
     # --exit-on-eof: closing stdin stops a server however this test ends.
-    command = [str(_METAB), "--no-open", "--exit-on-eof"]
+    command = [str(_METAB), "serve", "--no-open", "--exit-on-eof"]
     try:
         for name, log in zip(names, logs, strict=True):
             folder = tmp_path / name

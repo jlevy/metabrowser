@@ -74,6 +74,7 @@ if (mode === "held") {
 const server = spawn(
   metab,
   [
+    "serve",
     served,
     "--no-open",
     "--port",

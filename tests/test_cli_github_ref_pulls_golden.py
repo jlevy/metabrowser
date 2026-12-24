@@ -79,7 +79,7 @@ def test_golden_a_branch_lists_the_pull_requests_it_heads(
     blocks: list[str] = []
 
     def run(query: str) -> dict[str, Any]:
-        args = [CANONICAL, "--api", f"{REFS}?{query}"]
+        args = ["api", f"{REFS}?{query}", "-C", CANONICAL]
         result = run_metab(args)
         blocks.append(result.block(" ".join(quoted(arg) for arg in args)))
         return result.payload()

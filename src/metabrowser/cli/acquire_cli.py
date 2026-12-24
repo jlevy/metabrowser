@@ -202,7 +202,9 @@ def run_no_serve(
 
     apply_log_level(log_level)
     if isinstance(root, Path):
-        raise CLIError("ROOT is a local path; --no-serve acquires a file:// or https:// Git source")
+        raise CLIError(
+            "URL is a local path; `metab fetch` acquires a file:// or https:// Git source"
+        )
     published = acquire_published_source(root, announce_hit=True, checkout=checkout)
     typer.echo(f"acquired: {published.source.normalized}")
     typer.echo(f"slug: {published.slug}")
@@ -254,7 +256,7 @@ def run_api_after_acquire(
     if not _is_cache_inspect_route(route):
         raise CLIError(
             f"{source.transport} Git sources are not served yet "
-            f"({source.normalized}). Inspect cache state with --api /api/cache/..."
+            f"({source.normalized}). Inspect cache state with `metab api /api/cache/...`"
         )
     apply_log_level(log_level)
     acquire_published_source(source, checkout=checkout, inspecting=True)

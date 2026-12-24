@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api /api/index/progress
+# metab api /api/index/progress -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/index/progress
@@ -14,7 +14,7 @@ status: 200
   "active": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/index/meta
+# metab api /api/index/meta -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/index/meta
@@ -64,7 +64,7 @@ status: 200
   ]
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/capabilities
+# metab api /api/capabilities -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/capabilities
@@ -101,7 +101,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/status
+# metab api /api/source/status -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -136,7 +136,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-# metab file://<ORIGIN> --check-api
+# metab check file://<ORIGIN>
 exit: 0
 --- stdout ---
 api check: <ORIGIN>

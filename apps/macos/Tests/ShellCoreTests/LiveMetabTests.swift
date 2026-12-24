@@ -97,7 +97,7 @@ struct LiveMetabTests {
         }
         func listed() async -> [RecentTarget] {
             guard case .listing(let listing) = RecentTargets.answer(await metab(RecentTargets.listArguments)) else {
-                Issue.record("metab --recent --json was not read")
+                Issue.record("metab recent list --json was not read")
                 return []
             }
             #expect(listing.problem == nil)
@@ -434,14 +434,14 @@ struct LiveMetabTests {
             for: url, with: liveSetup(), inherited: ProcessInfo.processInfo.environment, home: NSHomeDirectory()))
     }
 
-    /// `metab TEXT --present --dry-run --format json`, with `TEXT` as typed, which no
+    /// `metab open TEXT --dry-run --json`, with `TEXT` as typed, which no
     /// `URL` holds.
     private func dryRun(rawText text: String) async throws -> PresentAnswer {
         let placeholder = try #require(URL(string: "https://github.com/octo/demo"))
         var spec = PresentDryRun.spec(
             for: placeholder, with: try liveSetup(), inherited: ProcessInfo.processInfo.environment,
             home: NSHomeDirectory())
-        spec.arguments[0] = text
+        spec.arguments[1] = text
         return try await dryRun(spec)
     }
 

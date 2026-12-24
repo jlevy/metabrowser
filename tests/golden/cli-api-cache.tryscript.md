@@ -32,7 +32,7 @@ home per request.
 ## Test: a missing home is an answer, not an error
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/missing metab root --api /api/cache/layout
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/missing metab api /api/cache/layout -C root
 api: /api/cache/layout
 status: 200
 {
@@ -51,7 +51,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/missing metab root --api /api/cache/sources
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/missing metab api /api/cache/sources -C root
 api: /api/cache/sources
 status: 200
 {
@@ -68,7 +68,7 @@ status: 200
 ## Test: an empty cache has a current layout and nothing in it
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/empty metab root --api /api/cache/layout
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/empty metab api /api/cache/layout -C root
 api: /api/cache/layout
 status: 200
 {
@@ -92,7 +92,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/empty metab root --api /api/cache/stores
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/empty metab api /api/cache/stores -C root
 api: /api/cache/stores
 status: 200
 {
@@ -114,7 +114,7 @@ published its store and source but not its alias.
 An interrupted acquisition left one staging entry for the next sweep.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab root --api /api/cache/layout
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api /api/cache/layout -C root
 api: /api/cache/layout
 status: 200
 {
@@ -140,7 +140,7 @@ status: 200
 ## Test: sources with their identity, alias generation, and publication
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab root --api /api/cache/sources
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api /api/cache/sources -C root
 api: /api/cache/sources
 status: 200
 {
@@ -213,7 +213,7 @@ The flask store is referenced by both sources.
 click’s store is unreferenced, which is what makes it reclaimable.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab root --api /api/cache/stores
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api /api/cache/stores -C root
 api: /api/cache/stores
 status: 200
 {
@@ -294,7 +294,7 @@ status: 200
 ## Test: one source with its recency and its store’s head
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab root --api /api/cache/source/github-com-pallets-flask-wl2qiw4376x
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api /api/cache/source/github-com-pallets-flask-wl2qiw4376x -C root
 api: /api/cache/source/github-com-pallets-flask-wl2qiw4376x
 status: 200
 {
@@ -352,7 +352,7 @@ status: 200
 ## Test: pages follow slug order
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab root --api '/api/cache/sources?limit=2'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/populated metab api '/api/cache/sources?limit=2' -C root
 api: /api/cache/sources?limit=2
 status: 200
 {
@@ -402,7 +402,7 @@ status: 200
 ## Test: a newer home is refused before any entry is read
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future metab root --api /api/cache/sources
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future metab api /api/cache/sources -C root
 api: /api/cache/sources
 status: 409
 {
@@ -418,7 +418,7 @@ Error: /api/cache/sources returned HTTP 409
 ## Test: a home other users can read is refused without naming it
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/shared metab root --api /api/cache/layout
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/shared metab api /api/cache/layout -C root
 api: /api/cache/layout
 status: 409
 {
@@ -451,7 +451,7 @@ is not `damaged`. No message names a path, a slug, or a value from the record.
 named.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/damaged metab root --api /api/cache/sources
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/damaged metab api /api/cache/sources -C root
 api: /api/cache/sources
 status: 200
 {
@@ -612,7 +612,7 @@ unreadable alias or an unrecognized entry might, so its references are `unknown`
 the store it names.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/damaged metab root --api /api/cache/stores
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/damaged metab api /api/cache/stores -C root
 api: /api/cache/stores
 status: 200
 {
@@ -693,7 +693,7 @@ The list and the detail build one row, so an entry cannot look healthy on one of
 A source that is not published carries no store.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/damaged metab root --api /api/cache/source/github-com-pallets-flask-wl2qiw4376x
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/damaged metab api /api/cache/source/github-com-pallets-flask-wl2qiw4376x -C root
 api: /api/cache/source/github-com-pallets-flask-wl2qiw4376x
 status: 200
 {
@@ -738,7 +738,7 @@ damage. Markupsafe’s checkout has gone, which is not damage: the records are a
 were, and naming where the checkout is now repairs it.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/overlay metab root --api /api/cache/stores
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/overlay metab api /api/cache/stores -C root
 api: /api/cache/stores
 status: 200
 {
@@ -860,7 +860,7 @@ status: 200
 A fixed layout name is not a secret, and without it the remedy is a guess.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/shared-directories metab root --api /api/cache/sources
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/shared-directories metab api /api/cache/sources -C root
 api: /api/cache/sources
 status: 409
 {
@@ -875,7 +875,7 @@ Error: /api/cache/sources returned HTTP 409
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/shared-directories metab root --api /api/cache/layout
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/shared-directories metab api /api/cache/layout -C root
 api: /api/cache/layout
 status: 409
 {

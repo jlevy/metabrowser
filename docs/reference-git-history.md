@@ -214,8 +214,8 @@ working tree, which gets the folder’s own profile back.
 The choice is the server’s, so it holds for every tab until you choose **Working tree**
 again or the server stops: Files shows the branch’s files and Commits its history,
 whichever tab you chose it on.
-`metab <folder>` starts on the working tree, and `metab <folder> --ref <name>` starts on
-that branch or tag
+`metab serve <folder>` starts on the working tree, and
+`metab serve <folder> --ref <name>` starts on that branch or tag
 ([the command line](reference-cli.md#a-branch-or-tag-of-a-local-checkout)). A tab left
 on the other one says so and offers **Reload page**.
 
@@ -244,13 +244,13 @@ Commits tab work as before.
 
 ## Diffs from a Terminal
 
-`--diff` prints a change set of a local repository without a browser:
+`metab diff` prints a change set of a local repository without a browser:
 
 ```shell
-metab ./repo --diff main..feature      # from main to feature, directly
-metab ./repo --diff main...feature     # from their merge base, as a pull request does
-metab ./repo --diff <revision>         # one commit against its first parent
-metab ./repo --diff changes.patch      # a .patch or .diff file under ROOT
+metab diff main..feature -C ./repo      # from main to feature, directly
+metab diff main...feature -C ./repo     # from their merge base, as a pull request does
+metab diff <revision> -C ./repo         # one commit against its first parent
+metab diff changes.patch -C ./repo      # a .patch or .diff file under ROOT
 ```
 
 The text report names the comparison, its two ends, the totals, and one line per file:
@@ -263,27 +263,27 @@ files 1  +8 -7  (exact)
 M    docs/project/specs/active/plan-2026-11-14-documentation-from-first-principles.md  [+8 -7]
 ```
 
-- **`--format json`** prints the whole change set as a
+- **`--json`** prints the whole change set as a
   [File Diff Format](project/architecture/file-diff-format/file-diff-format.md)
   document, the same data the page draws.
-- **`--diff-patch PATH`** prints one changed file’s hunks.
-- **`--diff-check`** rebuilds the target tree from the base tree and the change set, and
+- **`--patch PATH`** prints one changed file’s hunks.
+- **`--check`** rebuilds the target tree from the base tree and the change set, and
   compares the two tree hashes.
   It prints both and `apply: clean`, or `apply: MISMATCH` with exit status 1. It needs a
   comparison of two commits, not a patch file.
 
-A spec that does not resolve, or a file name that is not in the comparison, prints a
-`diff error:` line and exits with status 2.
+A spec that does not resolve, or a file name that is not in the comparison, prints an
+`Error:` line and exits with status 1.
 
-`--diff` reads a local checkout only.
+`metab diff` reads a local checkout only.
 For a repository opened by its URL, or for any range from a script, issue the comparison
 route that the page itself uses:
 
 ```shell
-metab https://github.com/owner/repo --api '/api/plugin/diff/comparison?left=v1.0&right=origin/main'
-metab ./repo --api '/api/plugin/diff/comparison?left=main&right=feature&base_policy=merge_base'
-metab ./repo --api '/api/plugin/diff/comparison?revision=HEAD&types=.md,.py'  # only these types
-metab ./repo --api '/api/plugin/diff/comparison?revision=HEAD&view=types'      # counts by type
+metab api '/api/plugin/diff/comparison?left=v1.0&right=origin/main' -C https://github.com/owner/repo
+metab api '/api/plugin/diff/comparison?left=main&right=feature&base_policy=merge_base' -C ./repo
+metab api '/api/plugin/diff/comparison?revision=HEAD&types=.md,.py' -C ./repo  # only these types
+metab api '/api/plugin/diff/comparison?revision=HEAD&view=types' -C ./repo      # counts by type
 ```
 
 In a mirror, a branch is named as its origin’s, `origin/<branch>`.
@@ -291,14 +291,14 @@ In a mirror, a branch is named as its origin’s, `origin/<branch>`.
 The history the tab draws is also data:
 
 ```shell
-metab ./repo --api '/api/git/log?limit=20'           # the newest 20 commits
-metab ./repo --api '/api/git/log?scope=all'          # every branch and tag
-metab ./repo --api /api/git/refs                     # branches and tags
-metab ./repo --show /commit/<revision>               # a commit's change set
-metab ./repo --show /commit/<revision>/README.md     # one file in it
+metab api '/api/git/log?limit=20' -C ./repo           # the newest 20 commits
+metab api '/api/git/log?scope=all' -C ./repo          # every branch and tag
+metab api /api/git/refs -C ./repo                     # branches and tags
+metab show /commit/<revision> -C ./repo               # a commit's change set
+metab show /commit/<revision>/README.md -C ./repo     # one file in it
 ```
 
-`--show` accepts any revision Git resolves, such as `HEAD~2` or a tag; the page’s
+`metab show` accepts any revision Git resolves, such as `HEAD~2` or a tag; the page’s
 address takes a full commit ID. [The command-line guide](reference-cli.md) has every
 option.
 

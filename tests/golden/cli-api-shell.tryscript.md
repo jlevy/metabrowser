@@ -37,7 +37,7 @@ this build supports, and the two index routes report crawl state.
 ## Test: the file catalog
 
 ```console
-$ metab shellroot --api /api/catalog
+$ metab api /api/catalog -C shellroot
 api: /api/catalog
 status: 200
 {
@@ -75,7 +75,7 @@ they are elided here and driven properly in `tests/test_browser_watch_backends.p
 Everything around them is pinned.
 
 ```console
-$ metab shellroot --api /api/capabilities
+$ metab api /api/capabilities -C shellroot
 api: /api/capabilities
 status: 200
 {
@@ -115,7 +115,7 @@ a mirror; its envelope, refresh, and pin switching are in `cli-api-source.tryscr
 and, where a fetch runs, `cli-git-refresh.txt`.
 
 ```console
-$ metab shellroot --api /api/source/status
+$ metab api /api/source/status -C shellroot
 api: /api/source/status
 status: 200
 {
@@ -155,7 +155,7 @@ read `shellroot • Metabrowser`. The sandbox is outside the home directory, so 
 is absolute, and `--api` prints the served root as `<ROOT>`.
 
 ```console
-$ metab shellroot --api /api/identity
+$ metab api /api/identity -C shellroot
 api: /api/identity
 status: 200
 {
@@ -173,7 +173,7 @@ status: 200
 Under the home directory the path has it as `~`, and the home directory itself is `~`.
 
 ```console
-$ HOME=$PWD metab shellroot --api /api/identity
+$ HOME=$PWD metab api /api/identity -C shellroot
 api: /api/identity
 status: 200
 {
@@ -189,7 +189,7 @@ status: 200
 ```
 
 ```console
-$ HOME=$PWD/shellroot metab shellroot --api /api/identity
+$ HOME=$PWD/shellroot metab api /api/identity -C shellroot
 api: /api/identity
 status: 200
 {
@@ -209,7 +209,7 @@ This folder’s name holds U+202E RIGHT-TO-LEFT OVERRIDE, which would reverse wh
 shows after it, so the name and the path show U+FFFD in its place.
 
 ```console
-$ HOME=$PWD metab "$(printf 'odd\342\200\256name')" --api /api/identity
+$ HOME=$PWD metab api /api/identity -C "$(printf 'odd\342\200\256name')"
 api: /api/identity
 status: 200
 {
@@ -236,7 +236,7 @@ cannot disagree (`tests/test_root_identity.py`). `metab shellroot --api /api/ide
 above is the plain folder, and a mirror’s is in `cli-api-source.tryscript.md`.
 
 ```console
-$ metab gitroot --api /api/identity
+$ metab api /api/identity -C gitroot
 api: /api/identity
 status: 200
 {
@@ -256,7 +256,7 @@ repository’s root, and the folder has no Git features of its own.
 It still belongs to the repository its checkout’s `origin` names.
 
 ```console
-$ metab gitroot/docs --api /api/identity
+$ metab api /api/identity -C gitroot/docs
 api: /api/identity
 status: 200
 {
@@ -276,7 +276,7 @@ status: 200
 Each route answers a typed `unsupported_for_subject` naming what the folder lacks.
 
 ```console
-$ metab shellroot --api /api/source/refresh --data refresh.json
+$ metab api /api/source/refresh -C shellroot --data refresh.json
 api: /api/source/refresh
 status: 409
 {
@@ -290,7 +290,7 @@ Error: /api/source/refresh returned HTTP 409
 ```
 
 ```console
-$ metab shellroot --api /api/source/pin --data pin.json
+$ metab api /api/source/pin -C shellroot --data pin.json
 api: /api/source/pin
 status: 409
 {
@@ -304,7 +304,7 @@ Error: /api/source/pin returned HTTP 409
 ```
 
 ```console
-$ metab shellroot --api /api/source/refs
+$ metab api /api/source/refs -C shellroot
 api: /api/source/refs
 status: 409
 {
@@ -323,7 +323,7 @@ Starting network work and changing the pin are POST routes with a JSON body, so 
 or an image inside untrusted content cannot reach them.
 
 ```console
-$ metab shellroot --api /api/source/refresh
+$ metab api /api/source/refresh -C shellroot
 api: /api/source/refresh
 status: 405
 Method Not Allowed
@@ -332,7 +332,7 @@ Error: /api/source/refresh returned HTTP 405
 ```
 
 ```console
-$ metab shellroot --api /api/source/pin
+$ metab api /api/source/pin -C shellroot
 api: /api/source/pin
 status: 405
 Method Not Allowed
@@ -348,7 +348,7 @@ Progress is read live from the browser while a scan is running, which is where t
 in-progress values mean something.
 
 ```console
-$ metab shellroot --api /api/index/progress
+$ metab api /api/index/progress -C shellroot
 api: /api/index/progress
 status: 200
 {
@@ -372,7 +372,7 @@ here too.
 exactly what a second implementation changes.
 
 ```console
-$ metab shellroot --api /api/index/meta
+$ metab api /api/index/meta -C shellroot
 api: /api/index/meta
 status: 200
 {
@@ -410,7 +410,7 @@ status: 200
 inventory routes are included and the answer cannot drift from what is mounted.
 
 ```console
-$ metab shellroot --api /api/routes
+$ metab api /api/routes -C shellroot
 api: /api/routes
 status: 200
 {
@@ -1317,7 +1317,7 @@ server’s snapshot, after the wall-clock time the logger writes, which is match
 time of day. Everything else in the line and the envelope is pinned exactly.
 
 ```console
-$ metab shellroot --api /api/diagnostics/pending-tallies --data shellroot/diag.json
+$ metab api /api/diagnostics/pending-tallies -C shellroot --data shellroot/diag.json
 [CLOCK] metabrowser.events_route | pending folder tallies diagnostic id=pending-tally-unknown client={"pending":[],"reason":"golden"} server={"diagnostic_id":"pending-tally-unknown","events":{"bus_started":true,"connections":0,"latest_event_id":0},"inventory":{"contract":"inventory-provider-v1","provider":"python","requested_paths":[],"status":"done","version":[COUNT],"walker_task":"done"}}
 api: /api/diagnostics/pending-tallies
 status: 200
@@ -1343,7 +1343,7 @@ status: 200
 ## Test: the diagnostic refuses a GET
 
 ```console
-$ metab shellroot --api /api/diagnostics/pending-tallies
+$ metab api /api/diagnostics/pending-tallies -C shellroot
 api: /api/diagnostics/pending-tallies
 status: 405
 Method Not Allowed
@@ -1359,7 +1359,7 @@ Its contents are elided; the `<article>` after it, which is the render of this d
 is pinned, and so is the asset manifest and the rest of the envelope.
 
 ```console
-$ metab shellroot --api '/api/kpress/render?path=README.md&view=document'
+$ metab api '/api/kpress/render?path=README.md&view=document' -C shellroot
 api: /api/kpress/render?path=README.md&view=document
 status: 200
 {
@@ -1796,7 +1796,7 @@ The asset manifest is the one pinned in full by the test above, so its lines are
 here.
 
 ```console
-$ metab shellroot --api /api/kpress/render --data shellroot/render.json
+$ metab api /api/kpress/render -C shellroot --data shellroot/render.json
 api: /api/kpress/render
 status: 200
 {
@@ -1826,7 +1826,7 @@ status: 200
 ## Test: export refuses a GET
 
 ```console
-$ metab shellroot --api /api/kpress/export
+$ metab api /api/kpress/export -C shellroot
 api: /api/kpress/export
 status: 405
 Method Not Allowed
@@ -1843,7 +1843,7 @@ paths -- so the write is deterministic evidence rather than a source of churn.
 It runs last so no earlier test sees the written file.
 
 ```console
-$ metab shellroot --api /api/kpress/export --data shellroot/export.json
+$ metab api /api/kpress/export -C shellroot --data shellroot/export.json
 api: /api/kpress/export
 status: 200
 {

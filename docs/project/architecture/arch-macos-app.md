@@ -308,11 +308,11 @@ only shows its state and passes on edits, Open, and Cancel.
   `PresentPlan.repositoryURL`’s repository grammar.
   A bare pair matching that grammar always refers to GitHub in this panel.
   Open puts the expanded URL in the field so any refusal refers to what the field shows.
-  `metab` gets only the full URL: `metab TARGET --present --dry-run` reads text with no
+  `metab` gets only the full URL: `metab open TARGET --dry-run` reads text with no
   scheme as a local path, and completes only a GitHub host that names nothing on disk
-  (`_root_in_full` in `cli/main.py`). The panel’s other messages, for text it cannot
-  complete, a scheme other than `https`, a user name or password, a port, another host,
-  and a character it does not send, are the app’s own words about what was typed;
+  (`root_in_full` in `cli/core/target.py`). The panel’s other messages, for text it
+  cannot complete, a scheme other than `https`, a user name or password, a port, another
+  host, and a character it does not send, are the app’s own words about what was typed;
   `metab` would refuse each of those too.
 - **Sent as a browser sends it.** The scheme and host are checked as typed.
   The path, query, and fragment are then encoded as a browser sends them, each as UTF-8
@@ -427,18 +427,19 @@ shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, 
 oldest `metab` the app runs.
 The app needs the [Open File bridge](#open-links-and-the-host-descriptor): the server
 marks files it can open and supplies the media type for a downloaded copy.
-The app also uses `GET /api/identity`, `--exit-on-eof`, `--present`, and `--recent`. A
-development build of the minimum counts as it, or no checkout would run, so the number
-alone does not prove the flags, and `RuntimeDiscovery.validate` runs
-`metab --exit-on-eof --present --recent --version`. A printed version decides by its
-number; exit status 2 naming any of the flags means a build that predates it, which is
-too old whatever its number; anything else rejects the `metab` with the probe’s last
-line. Below the floor, discovery tries the next place.
+The app also uses `GET /api/identity`, `metab serve --exit-on-eof`, `metab open`,
+`metab recent`, and `--color`. A development build of the minimum counts as it, or no
+checkout would run, so the number alone does not prove the redesigned CLI, and
+`RuntimeDiscovery.validate` runs `metab --color never --version`. A printed version
+decides by its number; exit status 2 naming any required flag means a build that
+predates it, which is too old whatever its number; anything else rejects the `metab`
+with the probe’s last line.
+Below the floor, discovery tries the next place.
 Setup identifies incompatible runtimes and links to the README for installation and
 troubleshooting. `MetabRequirement.isReleased` determines whether the first-run status
 says the required version is pending on PyPI. The app’s `Info.plist` declares the floor
 as `MetabrowserMinimumMetab`, which the same test holds to `minimumRelease`, so the
-doctor in a terminal can compare its `metab` with the app `--present` would open, and
+doctor in a terminal can compare its `metab` with the app `metab open` would open, and
 Check Setup… with the app that runs it.
 
 During alpha, each app release uses the latest published CLI as its floor, as described
@@ -465,7 +466,7 @@ and opens the folders that were waiting.
 ### Check Setup…
 
 Help > Check Setup… opens Settings at its Check Setup tab, and each time that tab comes
-on screen it runs `metab --doctor --json` from the accepted runtime in a server’s
+on screen it runs `metab doctor --json` from the accepted runtime in a server’s
 environment (`DoctorRun`, `ChildEnvironment`), bounded by
 `RuntimeDiscovery.doctorTimeout`. It reads the report as rows (`DoctorReport`): each
 entry of `checks`, the plugins and `open_in` among them, then the `github` object, whose
@@ -566,8 +567,8 @@ Applications.
   It uses `DoctorRun.display` for invisible characters.
   Settings… shows the tab it showed last; Help > Check Setup… and a status view’s Setup…
   open their corresponding tabs.
-  The Plugins pane runs `metab --plugins --json` (`PluginInventory`) when it first shows
-  a runtime and on Refresh, and keeps the answer while other tabs show
+  The Plugins pane runs `metab plugins list --json` (`PluginInventory`) when it first
+  shows a runtime and on Refresh, and keeps the answer while other tabs show
   (`PluginListModel`). `SettingsWindowTests` opens the window, presses its tabs through
   accessibility, checks actual frame and scroll behavior, and copies full paths and part
   of the setup report.
@@ -597,8 +598,8 @@ Applications.
 - **A window per folder.** Every way a folder opens reaches `AppDelegate.showOpened`,
   which brings an open folder’s window forward, switches the window the user chose, or
   places a new window (`FolderWindows.place`): File > Open Folder…, `open -a`, a Dock
-  drop, Open With, `metab --present`, a sent GitHub link, File > Open URL…, Open Recent,
-  the Dock menu, and the folder chooser and Switch Folder panel.
+  drop, Open With, `metab open`, a sent GitHub link, File > Open URL…, Open Recent, the
+  Dock menu, and the folder chooser and Switch Folder panel.
   Three ways a window appears open no folder and do not pass through it: the restore
   puts the saved windows back (`FolderWindows.restore`), a Dock click with no window on
   screen brings an open folder forward, and a page’s Command-click or `target=_blank`
@@ -628,7 +629,7 @@ Applications.
 - **Recents.** File > Open Recent, and the folder chooser’s Recent section, list
   `metab`’s [recent targets](arch-recent-targets.md#the-macos-app).
   The app keeps none of its own: it records each open once, as `showOpened` shows it,
-  with `metab ROOT --recent-add`, and tells every server it starts not to record, so a
+  with `metab recent add ROOT`, and tells every server it starts not to record, so a
   restored folder, a restart, and a server nobody opened leave the list as it was.
   The Dock menu lists the same targets (`applicationDockMenu`).
 

@@ -49,7 +49,7 @@ A row keeps what a list shows: GitHub’s description, repository objects, and U
 not in it, and `merged` is read from `merged_at`.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=2'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=2
 status: 200
 {
@@ -153,7 +153,7 @@ status: 200
 ## Test: the next window starts after a row’s number
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=all&limit=2&after=105'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=all&limit=2&after=105' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=all&limit=2&after=105
 status: 200
 {
@@ -262,7 +262,7 @@ The window includes a draft and a PR from a fork; Closed rows are projected sepa
 below.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=4&after=11'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=4&after=11' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=4&after=11
 status: 200
 {
@@ -432,7 +432,7 @@ status: 200
 ## Test: `limit=0` answers the envelope alone
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=0
 status: 200
 {
@@ -475,7 +475,7 @@ status: 200
 ## Test: a list another account fetched is shown as it is, labelled with its reader
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=open&after=11&limit=2'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=open&after=11&limit=2' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=open&after=11&limit=2
 status: 200
 {
@@ -579,7 +579,7 @@ status: 200
 ## Test: Closed rows come from the shared catalog without fetching
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=closed'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=closed' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=closed
 status: 200
 {
@@ -683,7 +683,7 @@ status: 200
 ## Test: a request the route cannot answer is refused
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?state=merged'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?state=merged' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?state=merged
 status: 400
 {
@@ -695,7 +695,7 @@ Error: /api/plugin/github/pulls?state=merged returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/plugin/github/pulls?limit=1001'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=1001' -C https://github.com/octo/demo
 api: /api/plugin/github/pulls?limit=1001
 status: 400
 {
@@ -707,7 +707,7 @@ Error: /api/plugin/github/pulls?limit=1001 returned HTTP 400
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data bad-state.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data bad-state.json
 api: /api/plugin/github/pulls-refresh
 status: 400
 {
@@ -723,7 +723,7 @@ Error: /api/plugin/github/pulls-refresh returned HTTP 400
 Nothing is read and nothing is started.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab folder --api '/api/plugin/github/pulls?limit=0'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/plugin/github/pulls?limit=0' -C folder
 api: /api/plugin/github/pulls?limit=0
 status: 200
 {
@@ -755,7 +755,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab folder --api /api/plugin/github/pulls-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C folder --data refresh.json
 api: /api/plugin/github/pulls-refresh
 status: 409
 {
@@ -778,7 +778,7 @@ reads the cache alone: `gh` here fails every command, and `pull_requests` says t
 catalog is cached, so a page that sees it does not ask again.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch
 status: 200
 {
@@ -846,7 +846,7 @@ of a number, or every word of a title, in any case.
 `#` alone is every pull request, so it lists the branches that have one.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=%231'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch&q=%231' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch&q=%231
 status: 200
 {
@@ -901,7 +901,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=NEXT+page'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch&q=NEXT+page' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch&q=NEXT+page
 status: 200
 {
@@ -959,7 +959,7 @@ A pull request whose branch the mirror does not hold lists nothing: #8’s title
 “guide”, and `guide-more`, its head, is merged and gone, so no row is its.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=branch&q=guide'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=branch&q=guide' -C https://github.com/octo/demo
 api: /api/source/refs?kind=branch&q=guide
 status: 200
 {
@@ -998,7 +998,7 @@ status: 200
 A tag is no pull request’s head, so its list says it has no pull requests.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/source/refs?kind=tag'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/source/refs?kind=tag' -C https://github.com/octo/demo
 api: /api/source/refs?kind=tag
 status: 200
 {
@@ -1039,7 +1039,7 @@ A filter the list does not have is the route’s to refuse, and a folder’s ser
 the same address with nothing to list.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show /pulls
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show /pulls -C https://github.com/octo/demo
 show: /pulls
 route: /pulls
 object: none
@@ -1050,7 +1050,7 @@ model: pull-request list envelope; state=stale list=open total=100 repository_to
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show '/pulls?state=open'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show '/pulls?state=open' -C https://github.com/octo/demo
 show: /pulls?state=open
 route: /pulls?state=open
 object: none
@@ -1061,13 +1061,13 @@ model: pull-request list envelope; state=stale list=open total=100 repository_to
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --show '/pulls?state=merged'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab show '/pulls?state=merged' -C https://github.com/octo/demo
 Error: /pulls?state=merged is not a selection the browser can open (HTTP 400)
 ? 1
 ```
 
 ```console
-$ metab folder --show /pulls
+$ metab show /pulls -C folder
 show: /pulls
 route: /pulls
 object: none
@@ -1086,7 +1086,7 @@ the refresh, prints that route `after` it, and exits 1 when it failed.
 Here `gh` fails, so the command exits 1, and the cached list stands.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data refresh.json
 api: /api/plugin/github/pulls-refresh
 status: 202
 {
@@ -1175,7 +1175,7 @@ The attempt above is under a minute old, so this one is `not_due`, answered `200
 `gh` is not asked again.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data refresh.json
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data refresh.json
 api: /api/plugin/github/pulls-refresh
 status: 200
 {

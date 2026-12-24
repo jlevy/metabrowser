@@ -145,7 +145,7 @@ A Git revision has no modification times, so a file’s age is the time of the l
 that changed it, as a hosting site’s file list shows, and a folder’s the newest of its
 files’. They come from `git last-modified`, which needs Git 2.53 or newer, and are read
 in the background after the page opens, so a file shows its age a moment after it shows
-its name; with an older Git a revision shows no ages, and `metab --doctor` says what to
+its name; with an older Git a revision shows no ages, and `metab doctor` says what to
 upgrade. With file ages, Modified within and By age work on a revision as on a folder: a
 file is in a window or a band by its last commit, and a file whose last commit is not
 known (a shallow clone, or a read that has not finished) is in a last group, Undated,
@@ -159,7 +159,7 @@ A folder in a group or a window is dated by the newest of the files that put it 
 and a submodule has no age, so it is in no group.
 
 The same filters are available from the command line:
-`metab ROOT --walk --type .md --age 7d`.
+`metab walk ROOT --type .md --age 7d`.
 
 ## Reading Files
 
@@ -167,7 +167,7 @@ Each file opens in the view its kind declares; a kind with several views shows t
 tabs, each with a key.
 `V` and `S` are the rendered view and the source on most kinds; an agent log gives its
 Session, Log, Charts, and Raw JSON views keys of their own.
-`metab ROOT --show PATH` prints the kind and views a file gets.
+`metab show PATH -C ROOT` prints the kind and views a file gets.
 
 | File | Views |
 | --- | --- |
@@ -425,7 +425,7 @@ number or words from the title
 To browse a folder on another machine, run `metab` there and view it here:
 
 ```shell
-metab --remote example-host --path /srv/shared-files
+metab remote example-host /srv/shared-files
 ```
 
 `metab` connects with SSH, starts `metab` on the host bound to the host’s loopback

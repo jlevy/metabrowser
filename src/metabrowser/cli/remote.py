@@ -4,10 +4,9 @@ Walks both local and remote ports upward from a base port so multiple
 remote sessions can coexist on the same host pair. Ctrl-C tears down the
 tunnel and kills the remote server cleanly.
 
-Selected with ``metab --remote <host> --path <remote-root>``; argument
-parsing lives in :mod:`metabrowser.cli.main`. The remote host must have
-the same Metabrowser version installed, since the tunneled invocation
-uses the flat CLI syntax.
+Selected with ``metab remote <host> <remote-root>`` (or ``<host>:<remote-root>``);
+argument parsing lives in :mod:`metabrowser.cli.commands.remote_cmd`. The remote host
+must run a subcommand-capable Metabrowser release (``metab serve``).
 """
 
 from __future__ import annotations
@@ -106,7 +105,7 @@ def run_remote(
 ) -> None:
     """SSH into ``host``, start metab serving ``path``, and tunnel it locally.
 
-    Both local and remote ports are chosen by walking upward from --base-port,
+    Both local and remote ports are chosen by walking upward from ``--port``,
     so multiple remote sessions can coexist on the same host pair. Ctrl-C
     tears down the tunnel and kills the remote server cleanly.
     """
@@ -142,8 +141,7 @@ def run_remote(
     # before the list ignores the variable.
     inner_cmd = (
         'export PATH="$HOME/.local/bin:$PATH" METABROWSER_RECORD_RECENT=0 && '
-        f"metab {shlex.quote(path)}"
-        f" --port {remote_port} --host 127.0.0.1 --no-open"
+        f"metab serve --port {remote_port} --host 127.0.0.1 --no-open -- {shlex.quote(path)}"
     )
     # Wrap so the remote server dies when the SSH channel closes; this
     # prevents orphan servers from accumulating on the remote host.

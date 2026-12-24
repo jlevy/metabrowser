@@ -2163,7 +2163,7 @@ function reconcileMountedTree(nextTree, chromeHtml) {
 
 function treeTruncationNoteHtml(maxFiles) {
   const message = maxFiles
-    ? `capped at ${formatCount(maxFiles)}.</strong> Run <code>metab --settings --set inventory_max_files &lt;count&gt;</code> and restart.`
+    ? `capped at ${formatCount(maxFiles)}.</strong> Run <code>metab config set inventory_max_files &lt;count&gt;</code> and restart.`
     : "incomplete.</strong>";
   return `<div class="notice tree-truncation-note" data-severity="warning" role="status"><strong>File list ${message}</div>`;
 }

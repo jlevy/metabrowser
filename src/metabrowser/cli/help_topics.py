@@ -179,12 +179,12 @@ def print_topic(name: str) -> None:
     """List manuals or print one as Markdown."""
     if name != "index" and name not in _TOPIC_BY_NAME:
         raise typer.BadParameter(
-            f"unknown topic {name!r}; use 'metab --help-topic index' to list topics",
-            param_hint="--help-topic",
+            f"unknown topic {name!r}; use 'metab docs' to list topics",
+            param_hint="TOPIC",
         )
     directory, ref = _docs_root()
     if name == "index":
-        typer.echo("Manuals (metab --help-topic TOPIC)")
+        typer.echo("Manuals (metab docs TOPIC)")
         width = max(len(topic.name) for topic in TOPICS)
         for topic in TOPICS:
             size = _size(_read_topic(directory, topic))

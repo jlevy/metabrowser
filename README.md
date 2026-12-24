@@ -17,14 +17,14 @@ With [uv](https://docs.astral.sh/uv/) installed, run the latest release on the c
 folder, which opens in your web browser:
 
 ```shell
-uvx metabrowser@latest .
+uvx metabrowser@latest serve .
 ```
 
 [Install `metab`](docs/guide-installation.md#install-metab) for everyday use:
 
 ```shell
-metab ~/notes/todo.md
-metab --doctor
+metab open ~/notes/todo.md
+metab doctor
 ```
 
 Local files need no GitHub account.
@@ -34,13 +34,13 @@ For private GitHub URLs or fresh pull-request data, also install
 pull request:
 
 ```shell
-metab https://github.com/owner/repo/pull/123
+metab open https://github.com/owner/repo/pull/123
 ```
 
-Run `metab --help` for commands and `metab --help-topic installation` for setup help
-bundled with your build.
-The Mac app and agent skill are optional ways to use the same CLI; start with the
-browser before setting them up.
+Run `metab --help` for commands and `metab docs installation` for setup help bundled
+with your build.
+The Mac app and agent skill are optional ways to use the same CLI; start
+with the browser before setting them up.
 
 <!-- vidtk:metabrowser-demo -->
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-a4049eccc24d.png" alt="Metabrowser in 30 seconds"></picture>
@@ -68,8 +68,8 @@ browser before setting them up.
   JavaScript interface to your browser or the Mac app, currently in developer preview.
   [Plugins](docs/plugin-quickstart.md) add views for files and directories with web code
   and optional Python data handlers.
-- **CLI for agents.** Run `metab --help-topic index` for the installed manuals and
-  `metab TARGET --present` to show someone a page.
+- **CLI for agents.** Run `metab docs` for the installed manuals and `metab open TARGET`
+  to show someone a page.
 - **Keyboard navigation.** Use one-key shortcuts for common actions.
   Hold **Shift** to reveal the keys beside the controls they operate.
 
@@ -121,7 +121,7 @@ Improving large-tree performance remains part of the
 - [Metabrowser Concepts](docs/metabrowser-concepts.md) for sources, models, and views
 - [Command Line](docs/reference-cli.md) and [Agent Workflows](docs/agent-workflows.md)
   for using Metabrowser.
-  Run `metab --help` for flags
+  Run `metab --help` for commands
 - [Plugin Quickstart](docs/plugin-quickstart.md) for extending the browser
 
 ## Security

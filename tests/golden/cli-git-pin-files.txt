@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api /api/file
+# metab api /api/file -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file
@@ -55,7 +55,7 @@ status: 200
   "oid": "2aba9e6f68f6b11f98bee8a8d7b47693aca3fb43"
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-UkVBRE1FLm1k'
+# metab api '/api/file?path=g1-UkVBRE1FLm1k' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-UkVBRE1FLm1k
@@ -105,7 +105,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-YQ/g1-ZGVlcA/g1-bmVzdGVkLm1k'
+# metab api '/api/file?path=g1-YQ/g1-ZGVlcA/g1-bmVzdGVkLm1k' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-YQ/g1-ZGVlcA/g1-bmVzdGVkLm1k
@@ -155,7 +155,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-YQ'
+# metab api '/api/file?path=g1-YQ' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-YQ
@@ -202,7 +202,7 @@ status: 200
   "oid": "488995644342a4443f2cc5280e6a6d13f3a045fe"
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-Ymlu/g1-Z2x5cGgucG5n'
+# metab api '/api/file?path=g1-Ymlu/g1-Z2x5cGgucG5n' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-Ymlu/g1-Z2x5cGgucG5n
@@ -233,7 +233,7 @@ status: 200
   ]
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-ZGF0YQ/g1-ZXZlbnRzLmpzb25s'
+# metab api '/api/file?path=g1-ZGF0YQ/g1-ZXZlbnRzLmpzb25s' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-ZGF0YQ/g1-ZXZlbnRzLmpzb25s
@@ -320,7 +320,7 @@ status: 200
   "bytes_read": 18
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-bGlua3M/g1-dG8tcmVhZG1lLm1k'
+# metab api '/api/file?path=g1-bGlua3M/g1-dG8tcmVhZG1lLm1k' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-bGlua3M/g1-dG8tcmVhZG1lLm1k
@@ -370,7 +370,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-b2Rk/g1-bGF0aW4t6S50eHQ'
+# metab api '/api/file?path=g1-b2Rk/g1-bGF0aW4t6S50eHQ' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-b2Rk/g1-bGF0aW4t6S50eHQ
@@ -409,7 +409,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-dG9vbHM/g1-cnVuLnNo'
+# metab api '/api/file?path=g1-dG9vbHM/g1-cnVuLnNo' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-dG9vbHM/g1-cnVuLnNo
@@ -448,7 +448,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-dmVuZG9y'
+# metab api '/api/file?path=g1-dmVuZG9y' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-dmVuZG9y
@@ -467,7 +467,7 @@ status: 200
   "oid": "1111111111111111111111111111111111111111"
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-YQ/g1-ZGVlcA/g1-cGF5bG9hZC5qc29u'
+# metab api '/api/file?path=g1-YQ/g1-ZGVlcA/g1-cGF5bG9hZC5qc29u' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-YQ/g1-ZGVlcA/g1-cGF5bG9hZC5qc29u
@@ -527,7 +527,7 @@ status: 200
   "highlight_disabled": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/plugin/structured/parsed?path=g1-YQ/g1-ZGVlcA/g1-cGF5bG9hZC5qc29u'
+# metab api '/api/plugin/structured/parsed?path=g1-YQ/g1-ZGVlcA/g1-cGF5bG9hZC5qc29u' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/plugin/structured/parsed?path=g1-YQ/g1-ZGVlcA/g1-cGF5bG9hZC5qc29u
@@ -553,7 +553,7 @@ status: 200
   "truncated": false
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg'
+# metab api '/api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg
@@ -572,7 +572,7 @@ status: 200
   "content_base64": "AAECAwQFBgc="
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg&offset=3&limit=4'
+# metab api '/api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg&offset=3&limit=4' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg&offset=3&limit=4
@@ -591,7 +591,7 @@ status: 200
   "content_base64": "AwQFBg=="
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/plugin/binary/chunk?path=g1-bGlua3M/g1-dG8tcmVhZG1lLm1k'
+# metab api '/api/plugin/binary/chunk?path=g1-bGlua3M/g1-dG8tcmVhZG1lLm1k' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/plugin/binary/chunk?path=g1-bGlua3M/g1-dG8tcmVhZG1lLm1k
@@ -610,7 +610,7 @@ status: 200
   "content_base64": "IyBQaW5uZWQgZml4dHVyZQo="
 }
 --- stderr ---
-# metab file://<ORIGIN> --api '/api/file?path=g1-Ymlu/g1-b3ZlcnNpemUuYmlu&limit=64'
+# metab api '/api/file?path=g1-Ymlu/g1-b3ZlcnNpemUuYmlu&limit=64' -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/file?path=g1-Ymlu/g1-b3ZlcnNpemUuYmlu&limit=64

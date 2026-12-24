@@ -82,7 +82,7 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
         let launch = CLIServeLaunch(basePort: root.lane.basePort)
         let spec = launch.spec(serving: root.url, with: setup, inherited: [:], logURL: nil, home: "/tmp/account")
         #expect(spec.arguments == [
-            repository.absoluteString, "--no-open", "--exit-on-eof", "--host", "127.0.0.1",
+            "serve", repository.absoluteString, "--no-open", "--exit-on-eof", "--host", "127.0.0.1",
             "--port", String(CLIServeLaunch.repositoryBasePort),
         ])
         #expect(spec.workingDirectory == "/tmp/account")
@@ -91,7 +91,7 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
     @Test func aFolderServerIsUnchanged() {
         let spec = CLIServeLaunch().spec(
             serving: URL(filePath: "/tmp/notes/"), with: setup, inherited: [:], logURL: nil, home: "/tmp/account")
-        #expect(spec.arguments.first == "/tmp/notes/")
+        #expect(Array(spec.arguments.prefix(2)) == ["serve", "/tmp/notes/"])
         #expect(spec.workingDirectory == "/tmp/notes/")
     }
 

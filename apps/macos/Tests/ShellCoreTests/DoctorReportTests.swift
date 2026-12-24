@@ -39,7 +39,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
     }
 
     @Test func readsTheReportMetabPrints() throws {
-        let output = try transcript("metab --doctor --json")
+        let output = try transcript("metab doctor --json")
         let report = try report(output)
         #expect(report.ok)
         #expect(report.hasChecks)
@@ -75,7 +75,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
     @Test func aProblemIsTheChecksRow() throws {
         let report = try report(
             transcript(
-                "METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab --doctor --json 2>/dev/null"),
+                "METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor --json 2>/dev/null"),
             code: 1)
         #expect(!report.ok)
         let cache = try #require(report.rows.first { $0.id == "cache" })
@@ -238,7 +238,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
             """)
         #expect(DoctorRun.text(header: ["app"], answer: .unreadable(reason: "printed no answer", output: ["boom"])) == """
             app
-            metab --doctor --json printed no answer.
+            metab doctor --json printed no answer.
             It printed:
               boom
 
@@ -259,7 +259,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
             ],
             appBundle: "/Applications/Metabrowser Dev.app")
         let context = DoctorRun.context(spec: spec).joined(separator: "\n")
-        #expect(context.contains(#"command: '/Volumes/Tools/Pat'\''s metab' --doctor --json"#))
+        #expect(context.contains(#"command: '/Volumes/Tools/Pat'\''s metab' doctor --json"#))
         #expect(context.contains("PATH: /opt/git/bin:/usr/bin:/bin:/usr/sbin:/sbin"))
         #expect(context.contains("METABROWSER_DOCTOR_APP: /Applications/Metabrowser Dev.app"))
         #expect(context.contains("METABROWSER_CONFIG_DIR: /Volumes/Home/Config"))
@@ -277,7 +277,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
             inherited: ["PATH": "/usr/bin:/bin", "HOME": "/Volumes/Home", DoctorRun.appVariable: "/elsewhere.app"],
             appBundle: "/Applications/Metabrowser.app")
         #expect(spec.executable == "/opt/metab")
-        #expect(spec.arguments == ["--doctor", "--json"])
+        #expect(spec.arguments == ["doctor", "--json"])
         #expect(spec.environment["PATH"]?.hasPrefix("/opt/homebrew/bin") == true)
         #expect(spec.environment[DoctorRun.appVariable] == "/Applications/Metabrowser.app", "this app, never an inherited one")
     }

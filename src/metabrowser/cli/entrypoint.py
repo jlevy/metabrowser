@@ -6,7 +6,7 @@ from metabrowser.cli.exit_codes import INTERRUPTED_EXIT_CODE
 
 
 def _run_cli() -> None:
-    from metabrowser.cli.main import main
+    from metabrowser.cli.app import main
 
     main()
 

@@ -41,14 +41,14 @@ def test_golden_a_pull_requests_size_is_measured_once_and_kept(
 ) -> None:
     session = _Session(tmp_path, monkeypatch, pull_origin)
     selected = f"{PULL}/7"
-    acquired = session.run(selected, "--no-serve")
+    acquired = session.run("fetch", selected)
     assert acquired.exit_code == 0, acquired.stderr
-    envelope = run_metab((selected, "--api", f"{ROUTE}?number=7")).payload()
+    envelope = run_metab(("api", f"{ROUTE}?number=7", "-C", selected)).payload()
     route = envelope["size_route"]
     assert route.startswith("/api/plugin/github/pull-size?number=7&")
     comparison = envelope["record"]["comparison"]
 
-    answer = session.run(selected, "--api", route)
+    answer = session.run("api", route, "-C", selected)
     assert answer.exit_code == 0, answer.stderr
     size = answer.payload()["size"]
     assert size["state"] == "measured" and size["head"] == comparison["head"]
@@ -70,15 +70,15 @@ def test_golden_a_pull_requests_size_is_measured_once_and_kept(
     banks = sorted(stores[0].parent.glob(f"{BANK_DIRECTORY}/*.json"))
     assert len(banks) == 1, banks
     assert json.loads(banks[0].read_text())["sizes"]
-    again = session.run(selected, "--api", route)
+    again = session.run("api", route, "-C", selected)
     assert again.payload() == answer.payload()
 
     # Each refusal says what it is.
     other = route.replace(f"left={comparison['base']}", "left=" + "0" * 40)
     session.blocks.append("")
-    expired = session.run(selected, "--api", other)
+    expired = session.run("api", other, "-C", selected)
     assert expired.exit_code != 0 and expired.payload()["code"] == "snapshot_expired"
-    malformed = session.run(selected, "--api", route.replace("right=", "right=x"))
+    malformed = session.run("api", route.replace("right=", "right=x"), "-C", selected)
     assert malformed.exit_code != 0 and malformed.payload()["code"] == "invalid_pull_size"
 
     labels = Labels()

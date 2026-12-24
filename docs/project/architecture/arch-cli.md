@@ -1,79 +1,101 @@
 # Architecture: Command Line
 
-**Status:** Built, in `src/metabrowser/cli/`, including `--present`: a handoff to the
-macOS app that the app does not yet answer, or a browser on a detached `metab` server,
-as the `open_in` preference chooses.
-Planned: a reply from the app, navigation of a page already open, and reuse of a running
-server ([native macOS app plan](../specs/active/plan-2026-11-10-native-macos-app.md),
-Phase 3;
+**Status:** Built, in `src/metabrowser/cli/`, as a subcommand CLI built with Click and
+lazy command loading, including `metab open`: a handoff to the macOS app that the app
+does not yet answer, or a browser on a detached `metab serve` server, as the `open_in`
+preference chooses.
+Planned: a reply from the app, navigation of a page already open, and
+reuse of a running server
+([native macOS app plan](../specs/active/plan-2026-11-10-native-macos-app.md), Phase 3;
 [open-anything plan](../specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md)).
 
-`metab` is one flat command whose default operation is serving a folder.
-Every other operation is a mode flag on the same command.
-The CLI owns argument parsing, mode dispatch, the serving process’s lifecycle, and how
-that process ends; the application it serves is described in
+`metab` is a subcommand CLI organized around verbs and resource groups.
+The CLI owns command dispatch, option validation, the serving process’s lifecycle, and
+how that process ends; the application it serves is described in
 [Server and Content](arch-server-and-content.md).
-Every option and its meaning for users is in [Command Line](../../reference-cli.md).
+Every command and option for users is in [Command Line](../../reference-cli.md).
 
-## Modes
+## Commands and Lazy Dispatch
 
-`_resolve_mode` in `cli/main.py` picks exactly one mode per invocation and rejects two
-mode flags together.
-`_MODE_OPTIONS` lists the options each mode accepts.
-An option the user typed that the mode does not accept is a usage error; Click’s
-parameter-source tracking tells a typed option from a default, so defaults never trigger
-a rejection. `_MODE_FORMATS` does the same for `--format`, so a format a mode cannot
-produce is refused rather than ignored.
+`cli/app.py` defines the root Click group (`MetabGroup` from `cli/core/help.py`) and
+registers each top-level command by `(module, builder, short_help)` through
+`LazyCommandSpec` (`LAZY_COMMANDS`). Help listings and `metab --version` read only the
+spec metadata without importing command, server, Git, or ASGI modules; a command module
+is imported only when that command runs, and each command action lazily imports its
+backing domain module.
 
-| Mode | Selected by | Module |
+Shared global options, help layout, color control, error handling, and target resolution
+live in `cli/core/`:
+
+- `cli/core/context.py` (`CommandContext`): carries global flags (`as_json`, `color`,
+  `log_level`, `config_dir`, `cache_dir`) across parent and child commands, plus
+  `should_colorize` and `argv` pre-scanners for early help/version coloring.
+- `cli/core/options.py`: cached global-option attachment (`attach_global_options`),
+  resource-group assembly (`build_resource_group`), context finalization and storage
+  override enforcement (`prepare_command_context`), shared parameter helpers
+  (`is_option_explicit`, `validate_open_in`), and constant-backed option defaults.
+- `cli/core/help.py` (`MetabGroup`, `MetabCommand`, `LazyCommandSpec`): unboxed,
+  88-column grouped root help (`Viewing & Serving`, `Inspecting Data`,
+  `State & Extensions`, `Diagnostics & Docs`), bare-group help on resource groups, and
+  concise usage errors (`Try '<command> --help' for help.`, exit status `2`).
+- `cli/core/target.py`: classifies a `<target>` or `-C`/`--root` into a local path or
+  Git source (`classify_target`, `require_local_target`, `selection_as_git_source`,
+  `resolve_target_or_event_log`) and enforces `--ref`/`--checkout` applicability.
+- `cli/core/output.py` (`OutputManager`, `emit_error`): plain stderr `Error:` formatting
+  (never JSON, even under `--json`) and structured JSON/text stdout helpers.
+
+| Command | Command module | Backing module(s) |
 | --- | --- | --- |
-| List or read installed manuals | `--help-topic TOPIC` | `help_topics.py` |
-| Serve a folder | No mode flag | `serve.py` |
-| Serve a Git source | No mode flag, with a `file://` or `https://` ROOT | `git_pin_cli.py` |
-| Acquire only | `--no-serve` | `acquire_cli.py` |
-| Issue one route | `--api ROUTE` | `api_cli.py`; `acquire_cli.py` for cache routes; `git_pin_cli.py` on a pin |
-| Report one selection | `--show PATH` | `show_cli.py`; `git_pin_cli.py` on a pin |
-| Navigation check | `--check-api` | `check_api.py` |
-| Inventory walk | `--walk` | `walk_cli.py`, with `walk.py`, which calls the Python walker directly rather than the provider |
-| Change set | `--diff SPEC` | `diff_cli.py` |
-| Remote host | `--remote HOST` | `remote.py` |
-| Plugins and the setup | `--plugins`, `--plugin NAME`, `--doctor` | `plugins.py`, with `doctor.py` for the setup checks |
-| Open a target in the macOS app or a browser | `--present` | `present.py`, with `open_in.py` for the preference |
-| Recent targets | `--recent`, `--recent-add`, `--recent-forget`, `--recent-clear` | `recent_cli.py`, over [`recent_targets.py`](arch-recent-targets.md) |
-| Repository cache | `--cache-list`, `--cache-clean` | `cache_cli.py`, over [repository cache maintenance](arch-repository-cache.md#publication-and-deletion) |
+| `metab open` | `cli/commands/open_cmd.py` | `present.py`, `open_in.py` |
+| `metab serve` | `cli/commands/serve_cmd.py` | `serve.py`, `git_pin_cli.py` |
+| `metab remote` | `cli/commands/remote_cmd.py` | `remote.py`, `ssh_utils.py` |
+| `metab fetch` | `cli/commands/fetch_cmd.py` | `acquire_cli.py` |
+| `metab show` | `cli/commands/show_cmd.py` | `show_cli.py`, `git_pin_cli.py` |
+| `metab api` | `cli/commands/api_cmd.py` | `api_cli.py`, `acquire_cli.py`, `git_pin_cli.py` |
+| `metab walk` | `cli/commands/walk_cmd.py` | `walk_cli.py`, `walk.py` |
+| `metab diff` | `cli/commands/diff_cmd.py` | `diff_cli.py` |
+| `metab check` | `cli/commands/check_cmd.py` | `check_api.py`, `git_pin_cli.py` |
+| `metab config` | `cli/commands/config_cmd.py` | `user_settings.py` |
+| `metab cache` | `cli/commands/cache_cmd.py` | `cache_cli.py` |
+| `metab recent` | `cli/commands/recent_cmd.py` | `recent_cli.py`, [`recent_targets.py`](arch-recent-targets.md) |
+| `metab plugins` | `cli/commands/plugins_cmd.py` | `plugins.py` |
+| `metab logs` | `cli/commands/logs_cmd.py` | `event_log_cli.py` |
+| `metab doctor` | `cli/commands/doctor_cmd.py` | `doctor.py`, `plugins.py` |
+| `metab docs` | `cli/commands/docs_cmd.py` | `help_topics.py` |
+| `metab help` | `cli/commands/help_cmd.py` | `app.py` |
 
-`_classified_root` decides whether ROOT is a local path or a Git source.
-First, `_root_in_full` writes `https://` before an argument that names nothing on disk
-and begins with a host a provider’s reducer claims, such as `github.com/owner/repo`;
-`--present` does the same before it reads ROOT. An `ssh` source is refused in every
-mode. A mode that serves, shows, or checks a Git source runs under the forced untrusted
-profile described in
+`classify_target` in `cli/core/target.py` decides whether a `<target>` or `-C`/`--root`
+is a local path or a Git source.
+First, `root_in_full` prepends `https://` to an argument that names nothing on disk and
+begins with a host a provider’s reducer claims, such as `github.com/owner/repo`;
+`metab open` does the same before resolving the target.
+An `ssh` source is refused in every command.
+A command that serves, shows, queries, or checks a Git source runs under the forced
+untrusted profile described in
 [Server and Content](arch-server-and-content.md#acquired-git-sources).
-The diff, API, acquire, and show modes import their modules inside their branch, so a
-mode on a local folder does not load the Git revision machinery it never uses.
 
-`--event-log` is no mode but a way to name ROOT, for every mode that takes a local
-folder (serve, `--api`, `--show`, `--walk`, and `--check-api`): `_metab` replaces ROOT
-with the directory the event log lives in (`cli/event_log_cli.py`, over
-`event_log.log_directory`), refuses a ROOT beside it, and, when serving without
-`--path`, selects the newest segment, so `metab --event-log` opens the log in the
-event-log plugin
+`metab logs` exposes Metabrowser’s own event log directory (`cli/event_log_cli.py`, over
+`event_log.log_directory`) through four subcommands (`list`, `path`, `open`, `serve`),
+and `--event-log` on `open`, `serve`, `walk`, `show`, `api`, and `check` targets the
+same directory. `metab logs serve` and `metab logs open` (as well as
+`metab serve --event-log` and `metab open --event-log` without `--path`) select the
+newest segment so it opens in the event-log plugin
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log)). A server
 whose folder is the log’s directory opens no log of its own (`event_log.open_log`’s
 `served_directory`), so browsing it does not write to it, and says why; a server whose
 folder only holds the directory logs, and skips the requests for what is inside it
 (`event_log.quiet_request`).
 
-`--present` is a client mode, and reads ROOT without `_classified_root`, because a
-target it cannot present is a refusal it reports as data, with
-`PRESENT_REFUSED_EXIT_CODE`, rather than an `Error:` line;
+`metab open` is a client command, and reads its target through `cli/present.py` rather
+than `cli/core/target.py`, because a target it cannot present is a refusal it reports as
+data, with `PRESENT_REFUSED_EXIT_CODE`, rather than an `Error:` line;
 [Presenting to the App](#presenting-to-the-app) describes it.
 
 `cli/entrypoint.py` is the console-script boundary.
-It imports `cli/main.py` inside a `try`, so a Ctrl-C while Python is still importing
+It imports `cli/app.py` inside a `try`, so a Ctrl-C while Python is still importing
 exits with `INTERRUPTED_EXIT_CODE` (`cli/exit_codes.py`) and no traceback.
-`cli/main.py`’s `_run_cli` prints a `CLIError` as `Error: …` and exits with status 1,
-and silences a closed stdout or stderr so a pipe to `head` does not turn success into a
+`cli/app.py`’s `main` prints a `CLIError` as `Error: …` and exits with status 1, and
+silences a closed stdout or stderr so a pipe to `head` does not turn success into a
 flush error at exit.
 
 ## The Serve Lifecycle
@@ -87,7 +109,7 @@ flush error at exit.
    trust profile, then the log level applies.
    The log level must precede the server import, because `server.py` configures logging
    when it is imported.
-3. **Root.** A file given as ROOT becomes its parent folder plus a `--path` selection.
+3. **Root.** A file given as TARGET becomes its parent folder plus a `--path` selection.
 4. **Plugins, then the selection.** `apply_extra_plugin_dirs` merges `--plugins-dir`
    with `METABROWSER_PLUGINS_DIRS`, and then `validate_contained_path` checks that a
    selection stays inside the root.
@@ -125,9 +147,9 @@ interrupt handlers with `stop_on_interrupt` only after acquisition ends.
 And it hands the server an opener rather than a folder: the lifespan opens the pin in
 the serving event loop and closes it at shutdown.
 
-## In-Process `--api` Dispatch
+## In-Process `metab api` Dispatch
 
-The data modes read the same server the browser reads without binding a port.
+The inspection commands read the same server the browser reads without binding a port.
 `InProcessClient` (`cli/asgi_client.py`) runs one ASGI lifespan, then issues each
 request as a complete ASGI HTTP exchange through the real middleware stack, routing, and
 serialization. That is what lets a transcript prove the wire, its parameters, envelope
@@ -142,14 +164,14 @@ keys, and status codes, rather than only the library beneath a route; the parity
   An event-stream route has no terminating response, so the client refuses it as soon as
   its headers arrive.
 - **Waiting for the index.** Routes in `_INDEX_DEPENDENT` (`cli/api_cli.py`) change once
-  the scan finishes, so `--api` polls `/api/index/progress` until the index is done,
+  the scan finishes, so `metab api` polls `/api/index/progress` until the index is done,
   truncated, or failed, bounded by `--index-timeout`. Other routes skip the wait.
   The transcript records the index state the answer was produced under.
 - **Bodies.** `--data` sends a POST body from a file or from standard input (`-`),
   bounded by `MAX_REQUEST_BODY_BYTES` in `server.py`, the largest body a route reads.
 - **Background work.** Leaving the client shuts the application down, which cancels
-  background work. Before leaving, `--api` drains the jobs its own request started and
-  every job those start in turn, such as the status scan a list’s look at the mirror
+  background work. Before leaving, `metab api` drains the jobs its own request started
+  and every job those start in turn, such as the status scan a list’s look at the mirror
   starts, under one deadline for all of them (`_REFRESH_DRAIN_S`,
   `RefreshCoordinator.drain`), and follows a `202` answer to the status route it names.
 - **Log records.** While the client runs the application, the stderr handler `server.py`
@@ -158,40 +180,39 @@ keys, and status codes, rather than only the library beneath a route; the parity
   (`settings.py`) is a condition the application gave a typed answer of its own, such as
   an inventory read it answered with a `503` (`InventoryOutcome.log`). The command
   reports that answer itself.
-  `--api` prints the `503` and its body, which names the code, and its `Error:` line
-  names the status. `--show` names the code and its sentence in its `Error:` line.
-  `--check-api` prints each step’s status and ends with
+  `metab api` prints the `503` and its body, which names the code, and its `Error:` line
+  names the status. `metab show` names the code and its sentence in its `Error:` line.
+  `metab check` prints each step’s status and ends with
   `Error: navigation API check failed`, so only the console line names the code.
   So the record shows as its line, ending with its exception’s type and that
   `--log-level debug` shows the traceback.
   Every other record keeps its traceback, a warning as well as an error.
   A served server never enters `command_console`, so its log keeps the traceback.
   The record is not changed, so every other handler gets it whole.
-- **Output.** With no `--format`, the output is the transcript every golden pins: the
+- **Output.** With no format flag, the output is the transcript every golden pins: the
   route, the status, and the envelope.
-  An explicit format prints the document alone, for a tool to parse.
-  The exit status is nonzero unless the route succeeded.
+  An explicit `--json` or `--format json|yaml` prints the document alone, for a tool to
+  parse. The exit status is nonzero unless the route succeeded.
 
-`--show` and `--check-api` use the same client.
+`metab show` and `metab check` use the same client.
 On a Git source, `git_pin_cli.py` attaches a `GitRevisionSubject` and drives the same
 stack; a cache route (`/api/cache/…`) instead runs against an empty throwaway root after
 acquisition, so cache inspection cannot expose origin objects through `/api/tree`.
 
 ## Presenting to the App
 
-`run_present` in `cli/present.py` resolves ROOT, decides where it goes, and, unless
+`run_present` in `cli/present.py` resolves TARGET, decides where it goes, and, unless
 `--dry-run`, hands it to the macOS app or starts a server for a browser.
-A dry run loads nothing beyond what `metab --version` loads except `cli/present.py`, the
-preference’s reader of `config.yml` and the owner-only file helpers under it, the
+Because `cli/app.py` loads subcommands lazily, `metab open --dry-run` loads nothing
+beyond what `metab --version` loads except `cli/commands/open_cmd.py`, `cli/present.py`,
+the preference’s reader of `config.yml` and the owner-only file helpers under it, the
 property-list reader, and for a link the URL grammar, and starts no process and opens no
 connection, which `test_present_dry_run_loads_little_beyond_version` in
-`tests/test_plugin_public_api.py` holds, so the app can run `--present --dry-run` to
-check what a user types.
-It still pays `metab`’s startup, which `--version` measures, because `cli/main.py`
-imports the serve mode’s modules before a mode is chosen.
+`tests/test_plugin_public_api.py` holds, so the app can run `metab open --dry-run` to
+check what a user types without importing server modules.
 
-1. **Resolve.** `resolve_target` reads a local ROOT as serve mode does: the resolved
-   folder, or a file’s folder with the file selected, and `--path` within it.
+1. **Resolve.** `resolve_target` reads a local TARGET as `metab serve` does: the
+   resolved folder, or a file’s folder with the file selected, and `--path` within it.
    Anything else goes through `classify_root_argument` with `url_reducers()`, which
    imports each provider’s reducer without the provider.
    A source is presentable only when a reducer claims it and can spell it back as a web
@@ -202,7 +223,7 @@ imports the serve mode’s modules before a mode is chosen.
    a ref ends or what an abbreviated commit ID names, or only the cache which changed
    file a Changes tab URL’s `#diff-<hash>` anchor names (`_source_page`). A file named
    alone is handed over alone, for the app to place as it places any file; a file
-   `--path` names is handed over after ROOT, which makes the app open the root named.
+   `--path` names is handed over after TARGET, which makes the app open the root named.
 2. **Decide.** `resolve_open_in` (`open_in.py`) reads the preference from `--open-in`,
    `METABROWSER_OPEN_IN`, then `open_in` in `config.yml`, which it reads alone, through
    the owner-only helper and within `CONFIG_MAX_BYTES` (`config_file.py`), without the
@@ -237,7 +258,7 @@ imports the serve mode’s modules before a mode is chosen.
    LaunchServices took it, so the report says `confirmed: false` until the app can
    reply.
 6. **Serve for a browser.** `serve_detached` starts `server_command`, this interpreter
-   running `metab ROOT` with its `--path` and without `--no-open`, through
+   running `metab serve TARGET` with its `--path` and without `--no-open`, through
    `subprocess.Popen` with `start_new_session`, stdin at `/dev/null`, stdout and stderr
    in a `mkstemp` log in the temporary folder, and every other descriptor closed, so the
    server outlives the command and its terminal and nothing reading the command’s output
@@ -252,31 +273,32 @@ imports the serve mode’s modules before a mode is chosen.
    Before it starts anything, `allow_browser` reads `present_browser` from `config.yml`
    (`open_in.py` `browser_delivery_allowed`), and turns a decision for a browser into
    `browser_off` when it is false.
-   No option of the command overrides it, and `cli/main.py` refuses `--config-dir` with
-   `--present`; the configuration directory is the environment’s
+   No option of the command overrides it, and `cli/commands/open_cmd.py` refuses
+   `--config-dir`; the configuration directory is the environment’s
    (`METABROWSER_CONFIG_DIR`, `XDG_CONFIG_HOME`, `HOME`), and one without `config.yml`
-   allows a browser. The server opens the browser itself once its page answers, as serve
-   mode always does. Nothing records the server: the report’s `pid` is how to stop it.
+   allows a browser. The server opens the browser itself once its page answers, as
+   `metab serve` always does.
+   Nothing records the server: the report’s `pid` is how to stop it.
    Tests start no real server unless they say so: an autouse fixture in
    `tests/conftest.py` points `server_command` at a program that exits 1.
-7. **Report.** A `key: value` report, or with `--format json` one object with the
-   preference, the handoff, the bundle’s path or the server’s `url`, `pid`, and `log`,
-   and a `code`; a refusal exits with `PRESENT_REFUSED_EXIT_CODE`, and each delivery
-   code with its status in `DELIVERY_EXIT_CODES` (`cli/exit_codes.py` documents the
-   statuses). `doctor_open_in` gives `metab --doctor` the preference, its source, and the
-   app a lookup finds, with the oldest `metab` that app declares it runs
+7. **Report.** A `key: value` report, or with `--json` one object with the preference,
+   the handoff, the bundle’s path or the server’s `url`, `pid`, and `log`, and a `code`;
+   a refusal exits with `PRESENT_REFUSED_EXIT_CODE`, and each delivery code with its
+   status in `DELIVERY_EXIT_CODES` (`cli/exit_codes.py` documents the statuses).
+   `doctor_open_in` gives `metab doctor` the preference, its source, and the app a
+   lookup finds, with the oldest `metab` that app declares it runs
    (`MINIMUM_METAB_KEY`), sending nothing.
 
 ## Remote Tunnels
 
 `run_remote` (`cli/remote.py`) serves a directory on another machine through SSH:
 
-1. A free local port is found by walking upward from `--base-port`.
+1. A free local port is found by walking upward from `--port`.
 2. One SSH command runs `remote_port_probe_script` on the host, which walks upward from
    the same base, so several sessions to one host coexist and the tunnel cannot land on
    another session’s server.
 3. A second SSH command forwards the local port to the remote one and runs
-   `metab PATH --port P --host 127.0.0.1 --no-open` on the host.
+   `metab serve --port P --host 127.0.0.1 --no-open -- PATH` on the host.
    With `--gcp`, both commands use `gcloud compute ssh` with `--zone` and `--project`
    (or `METABROWSER_GCP_PROJECT`); otherwise `ssh` with `--ssh-options`.
 4. `wrap_with_stdin_watchdog` (`cli/ssh_utils.py`) wraps the remote command so the
@@ -288,7 +310,7 @@ imports the serve mode’s modules before a mode is chosen.
    The browser opens after the tunneled `/view/` URL answers, as in local serving.
 
 The remote host needs the same Metabrowser version, because the tunneled command uses
-the flat CLI syntax.
+the subcommand CLI syntax.
 Exit status 127 from SSH means `metab` is not on the remote `PATH`, and the command says
 so.
 
@@ -326,9 +348,9 @@ kills its Git. A signal ignored on entry, as under `nohup`, stays ignored.
 ### Stopping When Stdin Closes
 
 `--exit-on-eof` (`cli/stdin_lifeline.py`) stops the server when its stdin reaches end of
-input. It is for a parent that starts `metab` and holds its stdin open, as the macOS app
-does: however the parent ends, by quitting or by crashing, the kernel closes the pipe,
-and the server stops itself.
+input. It is for a parent that starts `metab serve` and holds its stdin open, as the
+macOS app does: however the parent ends, by quitting or by crashing, the kernel closes
+the pipe, and the server stops itself.
 Nothing has to find it later by process ID, a number the kernel may by then have given
 to another process.
 
@@ -337,9 +359,9 @@ to another process.
   With it, a stdin that is not open at all is refused before serving.
   Whatever arrives on stdin before end of input is read and dropped, and a read error
   counts as the end.
-- **When the watch starts.** `cli/main.py` starts the watch as soon as serve mode has
-  its command line, before reading ROOT, dotenv files, the server’s and plugins’
-  imports, KPress’s assets, a Git source’s acquisition, or the port search.
+- **When the watch starts.** `cli/commands/serve_cmd.py` starts the watch as soon as
+  `metab serve` has its command line, before reading TARGET, dotenv files, the server’s
+  and plugins’ imports, KPress’s assets, a Git source’s acquisition, or the port search.
   A server held up by a slow disk or a fetch still stops when its stdin closes.
   The watch and startup run side by side, so a stdin closed from the start can stop the
   server before it prints its address.
@@ -392,9 +414,10 @@ gone.
 
 ## References
 
-- [Command Line](../../reference-cli.md): every mode and option
-- [Server and Content](arch-server-and-content.md): the application the serve mode runs
-- [Views, Models, and Routes](arch-views-models-routes.md): the routes `--api` reaches
+- [Command Line](../../reference-cli.md): every command and option
+- [Server and Content](arch-server-and-content.md): the application `metab serve` runs
+- [Views, Models, and Routes](arch-views-models-routes.md): the routes `metab api`
+  reaches
 - [Development](../../dev-workflow.md): the parity rule’s rationale
 
 <!-- This document follows common-doc-guidelines.md.

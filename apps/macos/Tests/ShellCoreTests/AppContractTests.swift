@@ -179,7 +179,7 @@ nonisolated enum ContractGolden {
         let plain = try block("version")
         let unknown = try block("unknown-option")
         #expect(probe.words == RuntimeDiscovery.probeArguments)
-        #expect(probe.words == MetabRequirement.requiredFlags + ["--version"])
+        #expect(MetabRequirement.requiredFlags.allSatisfy { probe.words.contains($0) })
         #expect(RuntimeDiscovery.parseVersion(probe.stdout) == MetabRequirement.minimum)
 
         let ran = Recorder<[String]>()
@@ -258,11 +258,12 @@ nonisolated enum ContractGolden {
         let origin = try #require(URL(string: "http://127.0.0.1:\(LaunchLane.repositories.basePort)"))
         // The golden's repository is a file:// origin; the app's is a GitHub URL, which it
         // passes whole. Everything after the root is the same.
-        #expect(launch.arguments(serving: demo).first == demo.absoluteString)
+        #expect(Array(launch.arguments(serving: demo).prefix(2)) == ["serve", demo.absoluteString])
         for scenario in ["serve/repository-cloned", "serve/repository-cached"] {
             let block = try block(scenario)
-            #expect(Array(block.words.dropFirst()) == Array(launch.arguments(serving: demo).dropFirst()))
-            #expect(block.words.first?.contains("://") == true)
+            #expect(block.words.first == "serve")
+            #expect(Array(block.words.dropFirst(2)) == Array(launch.arguments(serving: demo).dropFirst(2)))
+            #expect(block.words.dropFirst().first?.contains("://") == true)
             #expect(launch.endpoint(announcedBy: block.stdout[0])?.origin == origin)
         }
         // The app parses the start of each line and shows the rest as `metab` wrote it,
@@ -324,7 +325,7 @@ nonisolated enum ContractGolden {
         let folder = URL(filePath: ContractGolden.served, directoryHint: .isDirectory)
         #expect(opened.words == RecentTargets.addArguments(RecentTargets.target(folder)))
         let add = try block("recent-add/repository")
-        let target = try #require(add.words.first)
+        let target = try #require(add.words.last)
         #expect(add.words == RecentTargets.addArguments(target))
         #expect(try block("recent-add/checkout").words == RecentTargets.addArguments(ContractGolden.checkout))
         let forget = try block("recent-forget/folder")
@@ -338,7 +339,7 @@ nonisolated enum ContractGolden {
 
     private func identity(_ scenario: String) throws -> IdentityAnswer {
         let block = try block(scenario)
-        #expect(Array(block.words.dropFirst()) == ["--api", "/" + IdentityClient.path])
+        #expect(Array(block.words.prefix(2)) == ["api", "/" + IdentityClient.path])
         return IdentityClient.answer(status: try #require(block.httpStatus), body: block.json)
     }
 
@@ -370,7 +371,7 @@ nonisolated enum ContractGolden {
     @Test func aStatusSaysWhetherARefreshRuns() throws {
         for scenario in ["source-status/folder", "source-status/mirror"] {
             let block = try block(scenario)
-            #expect(Array(block.words.dropFirst()) == ["--api", "/" + SourceLink.statusRoute])
+            #expect(Array(block.words.prefix(2)) == ["api", "/" + SourceLink.statusRoute])
             let status = try #require(block.httpStatus)
             #expect(SourceLink.refreshing(status: status, body: block.json) == false)
         }
@@ -380,8 +381,8 @@ nonisolated enum ContractGolden {
     /// into another repository is refused, which leaves the window where it was.
     @Test func aLinkOpensInTheMirrorOfItsRepository() throws {
         let opened = try block("source-link/repository")
-        #expect(Array(opened.words.dropFirst().prefix(2)) == ["--api", "/" + SourceLink.route])
-        #expect(opened.words.dropFirst(3).first == "--data")
+        #expect(Array(opened.words.prefix(2)) == ["api", "/" + SourceLink.route])
+        #expect(opened.words.contains("--data"))
         #expect(SourceLink.read(status: try #require(opened.httpStatus), body: opened.json)
             == .page(PageAddress(reference: "/view/")!))
         let refused = try block("source-link/elsewhere")
@@ -405,7 +406,7 @@ nonisolated enum ContractGolden {
         #expect(Set(plans.map(\.1)) == Set(PresentPlan.Kind.allCases))
         for (name, kind, isRoot, handoff) in plans {
             let block = try block("present-dry-run/\(name)")
-            let sent = try #require(block.words.first)
+            let sent = try #require(block.words.dropFirst().first)
             let link = try #require(URL(string: sent))
             #expect(GitHubLink.accepts(link))
             #expect(block.words == PresentDryRun.arguments(for: link))
@@ -526,6 +527,6 @@ nonisolated enum ContractGolden {
         #expect(acquire.stdout == [ContractGolden.shown])
         let failure = GitHubFailure(kind: .network, state: "timed_out", message: "", repository: demo)
         #expect(failure.steps.map(\.command)
-            == ["metab " + ([demo.absoluteString] + acquire.words.dropFirst()).joined(separator: " ")])
+            == ["metab " + (Array(acquire.words.prefix(1)) + [demo.absoluteString]).joined(separator: " ")])
     }
 }

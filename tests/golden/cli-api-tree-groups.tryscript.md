@@ -48,7 +48,7 @@ A Makefile is Code by its name, and Other takes the log file and the extension t
 registry does not know.
 
 ```console
-$ metab groupsroot --api '/api/tree?group_by=type&depth=1'
+$ metab api '/api/tree?group_by=type&depth=1' -C groupsroot
 api: /api/tree?group_by=type&depth=1
 status: 200
 {
@@ -179,7 +179,7 @@ status: 200
 ## Test: the filter narrows every group, and a group it empties is left out
 
 ```console
-$ metab groupsroot --api '/api/tree?group_by=type&depth=0&types=.md,.py'
+$ metab api '/api/tree?group_by=type&depth=0&types=.md,.py' -C groupsroot
 api: /api/tree?group_by=type&depth=0&types=.md,.py
 status: 200
 {
@@ -214,7 +214,7 @@ status: 200
 ## Test: one group’s tree, as a folder inside it opens
 
 ```console
-$ metab groupsroot --api '/api/tree?group=type:other&depth=2'
+$ metab api '/api/tree?group=type:other&depth=2' -C groupsroot
 api: /api/tree?group=type:other&depth=2
 status: 200
 {
@@ -280,7 +280,7 @@ status: 200
 ## Test: Age groups are disjoint bands, with Older for the rest
 
 ```console
-$ metab agesroot --api '/api/tree?group_by=age&depth=0'
+$ metab api '/api/tree?group_by=age&depth=0' -C agesroot
 api: /api/tree?group_by=age&depth=0
 status: 200
 {
@@ -318,7 +318,7 @@ Past hour holds only what Live does not, and Older is past every window, so only
 left.
 
 ```console
-$ metab agesroot --api '/api/tree?group_by=age&depth=0&recency=1h'
+$ metab api '/api/tree?group_by=age&depth=0&recency=1h' -C agesroot
 api: /api/tree?group_by=age&depth=0&recency=1h
 status: 200
 {

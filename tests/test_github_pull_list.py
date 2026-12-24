@@ -1293,7 +1293,10 @@ def test_a_newer_releases_catalog_is_named_left_alone_and_cleared_by_its_command
     message = str(caught.value)
     assert f"({declared})" in message
     assert "Upgrade metab" in message
-    command = "echo '{}' | metab https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -"
+    command = (
+        "echo '{}' | metab api /api/plugin/github/cache-clear "
+        "-C https://github.com/octo/demo --data -"
+    )
     assert f"`{command}`" in message
     assert calls == []
     assert _path(repository).read_bytes() == before
@@ -1438,7 +1441,7 @@ def test_a_write_ahead_log_catalog_that_declares_a_newer_version_is_never_replac
     message = str(caught.value)
     assert caught.value.state == "newer_cache"
     assert f"({declared} " in message
-    assert "--api /api/plugin/github/cache-clear --data -" in message
+    assert "metab api /api/plugin/github/cache-clear -C" in message
     assert calls == []
     assert _catalog_files(repository) == before
 
@@ -1562,7 +1565,7 @@ def test_a_newer_checkpoint_in_another_letter_case_is_never_replaced(
             asyncio.run(refresh_pull_list(repository, "all", retry=True))
         assert caught.value.state == "unknown_cache"
         assert "checkpoint table is not one this release reads" in str(caught.value)
-        assert "--api /api/plugin/github/cache-clear --data -" in str(caught.value)
+        assert "metab api /api/plugin/github/cache-clear -C" in str(caught.value)
     else:
         proposed = CatalogState(
             projection_version=CATALOG_PROJECTION,
@@ -1595,8 +1598,8 @@ def test_a_catalog_the_cache_refuses_is_not_replaced_and_names_the_command(
         "Metabrowser storage directory is accessible to other users (mode 0644)"
     )
     assert message.endswith(
-        "To clear the GitHub cache of octo/demo, run `echo '{}' | metab "
-        "https://github.com/octo/demo --api /api/plugin/github/cache-clear --data -`, "
+        "To clear the GitHub cache of octo/demo, run `echo '{}' | "
+        "metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -`, "
         "then retry"
     )
     assert str(repository.home) not in message and repository.slug not in message
@@ -1714,8 +1717,8 @@ def test_beside_a_checkout_the_command_serves_the_checkout() -> None:
     )
     assert str(error) == (
         "the pull-request list could not be written to the cache: Permission denied. To "
-        "clear the GitHub cache of octo/demo, run `echo '{}' | metab . --api "
-        "/api/plugin/github/cache-clear --data -` in a checkout of octo/demo, then retry"
+        "clear the GitHub cache of octo/demo, run `echo '{}' | metab api "
+        "/api/plugin/github/cache-clear -C . --data -` in a checkout of octo/demo, then retry"
     )
     from metabrowser.builtin_plugins.github.checkout import CheckoutRepository
 

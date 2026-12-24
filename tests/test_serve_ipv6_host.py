@@ -100,6 +100,7 @@ def test_a_server_answers_at_the_url_it_prints_for_its_host(
         server = subprocess.Popen(
             [
                 str(_METAB),
+                "serve",
                 "--no-open",
                 "--exit-on-eof",
                 str(folder),
@@ -147,7 +148,7 @@ def test_a_host_this_machine_has_no_address_for_is_refused_by_name(tmp_path: Pat
     """
 
     done = subprocess.run(
-        [str(_METAB), "--no-open", str(_folder(tmp_path)), "--host", "192.0.2.1"],
+        [str(_METAB), "serve", "--no-open", str(_folder(tmp_path)), "--host", "192.0.2.1"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

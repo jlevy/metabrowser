@@ -1,5 +1,5 @@
 ## The catalog is read. Each open pull request's row names its head and base branch, and none has a record, so none has a comparison. It still calls 8 open, merged since.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -42,7 +42,7 @@ gh api graphql catalog state=open cursor=open-100
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
 ## The store last fetched its branches over a minute ago. A visible page asks for open 10's changed files. Its head is on the mirrored `wip`, so the one fetch brings only its base branch, `topic`, as the origin has it now, and the list is the store's comparison of the head with it: no request goes to GitHub, and the hour's cap of lists is not charged.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -98,7 +98,7 @@ status: 200
 {"files": [10]}
 --- gh ---
 ## It asks for open 7's too. 10's list is current, so it is left out; 7's head, from a fork, is not in the store, and one fetch brings it with its base branch.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -160,7 +160,7 @@ status: 200
 {"files": [7, 10]}
 --- gh ---
 ## Each list names the head and base branch it was listed for, which the row still names: current.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=7&limit=0'
+# metab api '/api/plugin/github/pull-files?number=7&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=7&limit=0
@@ -175,7 +175,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=10&limit=0'
+# metab api '/api/plugin/github/pull-files?number=10&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=10&limit=0
@@ -190,7 +190,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files-summary?numbers=7,10'
+# metab api '/api/plugin/github/pull-files-summary?numbers=7,10' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-summary?numbers=7,10
@@ -267,7 +267,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A page reading ahead of its hidden Pulls tab asks for 8's, for what the store gives only. `topic` already holds 8's head, so their merge base is the head and the store would list nothing: the list is skipped, and nothing is asked of GitHub.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -323,7 +323,7 @@ status: 200
 {"files": [8], "local": true}
 --- gh ---
 ## A visible page asks for 8's. `topic` already holds 8's head, so their merge base is the head and the store would list nothing. 8's list is asked of GitHub instead, which this stand-in does not answer.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -380,7 +380,7 @@ status: 200
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/8/files?per_page=100&page=1
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=8&limit=0'
+# metab api '/api/plugin/github/pull-files?number=8&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=8&limit=0
@@ -396,7 +396,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## Asked again for 7 and 10, both lists are current: nothing is fetched or asked.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch

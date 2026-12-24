@@ -49,7 +49,7 @@ machine.
 ## Test: a patch file keeps every such section
 
 ```console
-$ metab patchroot --api '/api/plugin/diff/children?path=sections.patch'
+$ metab api '/api/plugin/diff/children?path=sections.patch' -C patchroot
 api: /api/plugin/diff/children?path=sections.patch
 status: 200
 {
@@ -88,7 +88,7 @@ status: 200
 ## Test: a comparison deleting an empty file and a binary file has its files
 
 ```console
-$ metab gitroot --api '/api/plugin/diff/comparison?left=base&right=target&base_policy=merge_base'
+$ metab api '/api/plugin/diff/comparison?left=base&right=target&base_policy=merge_base' -C gitroot
 api: /api/plugin/diff/comparison?left=base&right=target&base_policy=merge_base
 status: 200
 {

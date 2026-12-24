@@ -2,8 +2,6 @@
 sandbox: true
 path:
   - ../../.venv/bin
-patterns:
-  ROOT_ARG: '\[ROOT\]'
 env:
   TERM: "dumb"
   TZ: "UTC"
@@ -11,184 +9,147 @@ env:
 ---
 # Golden tests: usage errors
 
-The full usage-error matrix for the flat CLI: mode conflicts, options outside their
-mode, missing or extra roots, removed subcommand spellings, and value validation.
-Usage errors report on stderr and exit 2, so commands merge streams with `2>&1`. Value
-validation runs at parse time, before mode applicability (see the flat-CLI spec’s
-Validation section), which the last two tests pin.
+The usage-error matrix for the subcommand `metab` CLI: unknown commands, unknown
+options, missing required targets, extra arguments, value validation, and operational
+refusals. Usage errors report on stderr with the failing command’s usage line and
+`--help` pointer, and exit 2, so commands merge streams with `2>&1`.
 
-## Test: conflicting mode flags
+## Test: bare directory path is not a subcommand
 
 ```console
-$ metab . --walk --plugins 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
+$ metab . 2>&1
+Usage: metab [OPTIONS] COMMAND [ARGS]...
 Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ mode flags are mutually exclusive; got --walk and --plugins                  │
-╰──────────────────────────────────────────────────────────────────────────────╯
+
+Error: No such command '.'.
 ? 2
 ```
 
-## Test: serve option explicitly passed in walk mode
+## Test: unknown option on a subcommand points to that subcommand’s help
 
 ```console
-$ metab . --walk --port 9000 --no-open 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --no-open, --port not valid with --walk                                      │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk . --port 9000 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: No such option: --port (Possible options: --color, --format, --path)
 ? 2
 ```
 
-## Test: walk option explicitly passed in serve mode
+## Test: serve requires a target
 
 ```console
-$ metab . --json 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --json not valid with serve mode (the default)                               │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab serve --no-open 2>&1
+Usage: metab serve [OPTIONS] [TARGET]
+Try 'metab serve --help' for help.
+
+Error: Missing argument 'TARGET'. Pass a directory, file, or URL (e.g. `metab serve .`), or use `metab logs`.
 ? 2
 ```
 
-## Test: serve requires ROOT
+## Test: walk requires a target
 
 ```console
-$ metab --no-open 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is required for serve mode (the default); e.g. `metab .`                │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: Missing argument 'TARGET'. Pass a directory, file, or URL (e.g. `metab walk .`), or use `metab logs`.
 ? 2
 ```
 
-## Test: walk requires ROOT
+## Test: fetch requires a URL
 
 ```console
-$ metab --walk 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is required for --walk; e.g. `metab . --walk`                           │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab fetch 2>&1
+Usage: metab fetch [OPTIONS] URL
+Try 'metab fetch --help' for help.
+
+Error: Missing argument 'URL'.
 ? 2
 ```
 
-## Test: --no-serve requires ROOT
+## Test: check requires a target
 
 ```console
-$ metab --no-serve 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is required for --no-serve; e.g. `metab file://repo.git --no-serve`     │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab check 2>&1
+Usage: metab check [OPTIONS] [TARGET]
+Try 'metab check --help' for help.
+
+Error: Missing argument 'TARGET'. Pass a directory, file, or URL (e.g. `metab check .`), or use `metab logs`.
 ? 2
 ```
 
-## Test: API check requires ROOT
+## Test: plugins list rejects extra arguments
 
 ```console
-$ metab --check-api 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is required for --check-api; e.g. `metab . --check-api`                 │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab plugins list . 2>&1
+Usage: metab plugins list [OPTIONS]
+Try 'metab plugins list --help' for help.
+
+Error: Got unexpected extra argument(s) (.)
 ? 2
 ```
 
-## Test: plugins mode rejects ROOT
+## Test: remote requires a path when only host is given
 
 ```console
-$ metab . --plugins 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is not used with --plugins                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab remote vm 2>&1
+Usage: metab remote [OPTIONS] HOST [PATH]
+Try 'metab remote --help' for help.
+
+Error: Missing remote directory PATH. Pass `metab remote <host> <path>` or `metab remote <host>:<path>`.
 ? 2
 ```
 
-## Test: remote mode rejects ROOT and hints at --path
+## Test: remote rejects conflicting host:path and second PATH
 
 ```console
-$ metab . --remote vm --path /runs 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ ROOT is not used with --remote; pass the remote directory with --path        │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab remote vm:/runs /other 2>&1
+Usage: metab remote [OPTIONS] HOST [PATH]
+Try 'metab remote --help' for help.
+
+Error: Pass either `HOST:PATH` or `HOST PATH`, not both.
 ? 2
 ```
 
-## Test: remote mode requires --path
+## Test: invalid --format value on walk
 
 ```console
-$ metab --remote vm 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ --remote requires --path with the remote directory to serve                  │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab walk . --format xml 2>&1
+Usage: metab walk [OPTIONS] [TARGET]
+Try 'metab walk --help' for help.
+
+Error: Invalid value for '--format': must be one of text, json, yaml
 ? 2
 ```
 
-## Test: removed subcommand spelling is rejected
+## Test: invalid --port value on serve
 
 ```console
-$ metab serve . 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ Got unexpected extra argument(s) (.)                                         │
-╰──────────────────────────────────────────────────────────────────────────────╯
+$ metab serve . --port 0 2>&1
+Usage: metab serve [OPTIONS] [TARGET]
+Try 'metab serve --help' for help.
+
+Error: Invalid value for '--port': 0 is not in the range 1<=x<=65535.
 ? 2
 ```
 
-## Test: invalid --format value
+## Test: invalid --color value
 
 ```console
-$ metab . --walk --format xml 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
+$ metab --color bogus --version 2>&1
+Usage: metab [OPTIONS] COMMAND [ARGS]...
 Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ Invalid value for '--format': must be one of text, json, yaml                │
-╰──────────────────────────────────────────────────────────────────────────────╯
+
+Error: Invalid value for --color: 'bogus' is not one of auto, always, never
 ? 2
 ```
 
-## Test: invalid --port value
+## Test: nonexistent serve target fails cleanly
 
 ```console
-$ metab . --port 0 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ Invalid value for '--port': 0 is not in the range 1<=x<=65535.               │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
-```
-
-## Test: invalid value on a mode-inapplicable option reports the value
-
-```console
-$ metab --plugins --port 0 2>&1
-Usage: metab [OPTIONS] [ROOT_ARG]
-Try 'metab --help' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ Invalid value for '--port': 0 is not in the range 1<=x<=65535.               │
-╰──────────────────────────────────────────────────────────────────────────────╯
-? 2
-```
-
-## Test: nonexistent serve root fails cleanly
-
-```console
-$ metab ./missing --no-open 2>&1
+$ metab serve ./missing --no-open 2>&1
 Error: [CWD]/missing is not a directory
 ? 1
 ```
@@ -196,23 +157,27 @@ Error: [CWD]/missing is not a directory
 ## Test: an https source is not walked
 
 ```console
-$ metab https://example.com/owner/repo.git --walk 2>&1
-Error: --walk runs the filesystem inventory walker, and a Git source has no filesystem to walk (https://example.com/owner/repo.git). Read a pinned tree with --api '/api/tree?depth=N', or --walk a local directory.
+$ metab walk https://example.com/owner/repo.git 2>&1
+Error: `metab walk` runs the filesystem inventory walker, and a Git source has no filesystem to walk (https://example.com/owner/repo.git). Read a pinned tree with `metab api '/api/tree?depth=N' -C <url>`, or walk a local directory.
 ? 1
 ```
 
-## Test: ssh is not acquired by --no-serve
+## Test: ssh is not acquired by fetch
 
 ```console
-$ metab ssh://git@example.com/owner/repo.git --no-serve 2>&1
+$ metab fetch ssh://git@example.com/owner/repo.git 2>&1
 Error: ssh Git sources are not acquired yet (ssh://git@example.com/owner/repo.git)
 ? 1
 ```
 
-## Test: ssh --api does not acquire
+## Test: ssh api does not acquire
 
 ```console
-$ metab ssh://git@example.com/owner/repo.git --api /api/cache/layout 2>&1
+$ metab api /api/cache/layout -C ssh://git@example.com/owner/repo.git 2>&1
 Error: ssh Git sources are not acquired yet (ssh://git@example.com/owner/repo.git)
 ? 1
 ```
+
+<!-- This document follows common-doc-guidelines.md.
+See github.com/jlevy/practical-prose and review guidelines before editing.
+-->

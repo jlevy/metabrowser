@@ -808,7 +808,7 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
             None,
             (
                 "not_macos",
-                "the Metabrowser app runs on macOS only; serve the target with metab ROOT",
+                "the Metabrowser app runs on macOS only; serve the target with metab serve ROOT",
             ),
         )
     refused: AppFinding | None = None
@@ -817,7 +817,9 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
             bundle = lookup(bundle_id)
         except AppLookupError as exc:
             return AppFinding(
-                None, None, ("lookup_failed", f"{exc}; serve the target with metab ROOT instead")
+                None,
+                None,
+                ("lookup_failed", f"{exc}; serve the target with metab serve ROOT instead"),
             )
         if bundle is None:
             continue
@@ -833,7 +835,7 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
         (
             "app_not_found",
             f"LaunchServices knows no app {' or '.join(bundle_ids)}; install or build the "
-            "Metabrowser app and open it once, or serve the target with metab ROOT",
+            "Metabrowser app and open it once, or serve the target with metab serve ROOT",
         ),
     )
 
@@ -1002,7 +1004,7 @@ def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
     if failure is not None:
         return _not_sent(
             "open_failed",
-            f"{failure}; serve the target with metab ROOT instead",
+            f"{failure}; serve the target with metab serve ROOT instead",
             finding.bundle_id,
             finding.bundle_path,
         )
@@ -1022,7 +1024,7 @@ def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
 # may be any checkout, off the module path, as `diff/markdown_projection_worker.py` does
 # for its child; `-u` writes each line to the log as it is printed, so the `Serving` line
 # is there to read.
-SERVER_COMMAND: Final = (sys.executable, "-I", "-u", "-m", "metabrowser.cli.main")
+SERVER_COMMAND: Final = (sys.executable, "-I", "-u", "-m", "metabrowser.cli.app")
 # The command a browser delivery starts: SERVER_COMMAND, or the stand-in a test sets.
 server_command: tuple[str, ...] = SERVER_COMMAND
 
@@ -1255,10 +1257,10 @@ _detached: list[subprocess.Popen[bytes]] = []
 
 
 def _serve_arguments(value: str, path: str) -> list[str]:
-    """``metab ROOT``, with ``--path``, as the server is started: options before ``--``,
-    so ROOT is read as ROOT whatever it begins with, and without ``--no-open``."""
+    """``metab serve TARGET``, with ``--path``, as the server is started: options before
+    ``--``, so TARGET is read as TARGET whatever it begins with, and without ``--no-open``."""
 
-    return [*server_command, *(("--path", path) if path else ()), "--", value]
+    return [*server_command, "serve", *(("--path", path) if path else ()), "--", value]
 
 
 def serve_detached(
@@ -1297,7 +1299,7 @@ def serve_detached(
             None,
             "server_failed",
             "a detached server needs a POSIX session of its own, which this platform lacks; "
-            "serve the target with metab ROOT",
+            "serve the target with metab serve ROOT",
             fallback=fallback,
         )
     try:
@@ -1311,7 +1313,7 @@ def serve_detached(
             None,
             "server_failed",
             f"no log file for the server could be made ({exc.strerror}); serve the target "
-            "with metab ROOT",
+            "with metab serve ROOT",
             fallback=fallback,
         )
     try:
@@ -1333,7 +1335,7 @@ def serve_detached(
             None,
             "server_failed",
             f"the metab server could not start ({exc.strerror or exc}); serve the target "
-            "with metab ROOT",
+            "with metab serve ROOT",
             log=log_path,
             fallback=fallback,
         )
@@ -1430,9 +1432,9 @@ class DoctorOpenIn:
 
     @property
     def line(self) -> str:
-        """The line ``--doctor`` prints."""
+        """The line ``doctor`` prints."""
 
-        return f"metab --doctor: {self.summary}"
+        return f"metab doctor: {self.summary}"
 
 
 def doctor_open_in() -> DoctorOpenIn:

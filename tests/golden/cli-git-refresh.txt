@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --api /api/source/status
+# metab api /api/source/status -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -35,7 +35,7 @@ status: 200
 --- stderr ---
 cloning <ORIGIN> into <HOME>
 cloned <ORIGIN> in 0.0 s
-# metab file://<ORIGIN> --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C file://<ORIGIN> --data refresh.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -104,7 +104,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/status
+# metab api /api/source/status -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/source/status
@@ -139,7 +139,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/refresh --data commit-fetch.json
+# metab api /api/source/refresh -C file://<ORIGIN> --data commit-fetch.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -178,7 +178,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/refresh --data commit-retry.json
+# metab api /api/source/refresh -C file://<ORIGIN> --data commit-retry.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -248,7 +248,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/refresh --data page-ask.json
+# metab api /api/source/refresh -C file://<ORIGIN> --data page-ask.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -286,7 +286,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/refresh --data page-ask.json
+# metab api /api/source/refresh -C file://<ORIGIN> --data page-ask.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -355,7 +355,7 @@ status: 200
   "selection_href": null
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/pin --data pin-second.json
+# metab api /api/source/pin -C file://<ORIGIN> --data pin-second.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -393,7 +393,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/pin --data pin-v2.json
+# metab api /api/source/pin -C file://<ORIGIN> --data pin-v2.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -431,7 +431,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/pin --data pin-feature.json
+# metab api /api/source/pin -C file://<ORIGIN> --data pin-feature.json
 exit: 1
 --- stdout ---
 api: /api/source/pin
@@ -442,7 +442,7 @@ status: 404
 }
 --- stderr ---
 Error: /api/source/pin returned HTTP 404
-# metab file://<ORIGIN> --api /api/source/pin --data pin-feature-oid.json
+# metab api /api/source/pin -C file://<ORIGIN> --data pin-feature-oid.json
 exit: 0
 --- stdout ---
 api: /api/source/pin
@@ -480,7 +480,7 @@ status: 200
   }
 }
 --- stderr ---
-# metab file://<ORIGIN> --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C file://<ORIGIN> --data refresh.json
 exit: 1
 --- stdout ---
 api: /api/source/refresh
@@ -550,7 +550,7 @@ status: 200
 }
 --- stderr ---
 Error: the refresh ended with origin_unavailable
-# metab file://<ORIGIN> --api /api/source/status
+# metab api /api/source/status -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 api: /api/source/status

@@ -1,4 +1,4 @@
-# metab 'https://github.com/octo/demo/blob/later/docs/v1.md?plain=1#L1-L2' --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C 'https://github.com/octo/demo/blob/later/docs/v1.md?plain=1#L1-L2' --data refresh.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -68,7 +68,7 @@ status: 200
 }
 --- stderr ---
 selection: file (not in the mirror yet; the refresh fetches it)
-# metab https://github.com/octo/demo/tree/never/docs --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C https://github.com/octo/demo/tree/never/docs --data refresh.json
 exit: 0
 --- stdout ---
 api: /api/source/refresh
@@ -138,7 +138,7 @@ status: 200
 }
 --- stderr ---
 selection: folder (not in the mirror yet; the refresh fetches it)
-# metab https://github.com/octo/demo/tree/gone/docs --api /api/source/refresh --data refresh.json
+# metab api /api/source/refresh -C https://github.com/octo/demo/tree/gone/docs --data refresh.json
 exit: 1
 --- stdout ---
 api: /api/source/refresh

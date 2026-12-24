@@ -1,5 +1,5 @@
 ## Nothing is cached: no pull request named has a list, and none asks GitHub.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files-summary?numbers=106,7'
+# metab api '/api/plugin/github/pull-files-summary?numbers=106,7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-summary?numbers=106,7
@@ -50,7 +50,7 @@ cloned https://github.com/octo/demo in 0.0 s
 gh auth status
 gh api repos/octo/demo --jq .size
 ## 106's list read from GitHub's pages, the one step here that asks.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -128,7 +128,7 @@ gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3
 gh api user (If-None-Match)
 ## Summed from the cache: 106's files by GitHub's status words, and its lines; 7 has no list yet.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files-summary?numbers=106,7'
+# metab api '/api/plugin/github/pull-files-summary?numbers=106,7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-summary?numbers=106,7
@@ -192,7 +192,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## 7's record fetched, its list is the local comparison's, which names its head.
-# metab https://github.com/octo/demo/pull/7 --no-serve
+# metab fetch https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 acquired: https://github.com/octo/demo
@@ -212,7 +212,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-files-refresh --data request.json
+# metab api /api/plugin/github/pull-files-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-refresh
@@ -282,7 +282,7 @@ status: 200
 --- body ---
 {"number": 7}
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files-summary?numbers=7,106'
+# metab api '/api/plugin/github/pull-files-summary?numbers=7,106' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files-summary?numbers=7,106
@@ -363,7 +363,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A request that names anything but the pull requests' numbers is refused.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files-summary?numbers=106&extra=1'
+# metab api '/api/plugin/github/pull-files-summary?numbers=106&extra=1' -C https://github.com/octo/demo
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pull-files-summary?numbers=106&extra=1

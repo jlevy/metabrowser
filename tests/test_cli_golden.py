@@ -24,9 +24,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from typer.testing import CliRunner
 
-from metabrowser.cli.main import _app
 from tests.golden_harness import (
     block,
     check_golden,
@@ -38,8 +36,6 @@ from tests.held_port import listener_on
 from tests.required_tools import needs_git
 
 FIXED_MTIME = 1_700_000_000
-
-runner = CliRunner()
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +74,7 @@ def test_golden_rollup_in_a_unicode_root_and_subfolder(tmp_path: Path) -> None:
     blocks: list[str] = []
     for path, files, size in (("", 2, 12), ("子目录", 1, 7)):
         route = f"/api/rollup?path={path}&depth=0"
-        result = run_metab([str(root), "--api", route, "--format", "json"])
+        result = run_metab(["api", route, "-C", str(root), "--json"])
         assert result.exit_code == 0, result.stdout + result.stderr
         body = json.loads(result.stdout)
         assert body["path"] == path
@@ -86,7 +82,7 @@ def test_golden_rollup_in_a_unicode_root_and_subfolder(tmp_path: Path) -> None:
         assert body["node"]["total_size"] == size
         blocks.append(
             block(
-                f"metab <ROOT>/资料 --api '{route}' --format json",
+                f"metab api '{route}' -C <ROOT>/资料 --json",
                 result.exit_code,
                 normalize_console(result.stdout, tmp_path),
                 normalize_console(result.stderr, tmp_path),
@@ -109,9 +105,9 @@ def test_golden_serve_banner(golden: str, selection: str, tmp_path: Path) -> Non
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = runner.invoke(_app, [f"{root}{selection}", "--no-open"])
+        result = run_metab(["serve", f"{root}{selection}", "--no-open"])
     rendered = block(
-        f"metab <ROOT>/walkroot{selection} --no-open",
+        f"metab serve <ROOT>/walkroot{selection} --no-open",
         result.exit_code,
         normalize_console(result.stdout, tmp_path),
         normalize_console(result.stderr, tmp_path),

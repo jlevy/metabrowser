@@ -43,7 +43,7 @@ threshold and its end when the reader left, and a frozen frame with the script t
 browser blamed for it.
 
 ```console
-$ metab root --api /api/event-log/client --data reports.json
+$ metab api /api/event-log/client -C root --data reports.json
 api: /api/event-log/client
 status: 200
 {
@@ -128,7 +128,7 @@ A query string the page would never send is still redacted: the token and the
 The page’s count of reports it dropped past its own bound is reported back.
 
 ```console
-$ metab root --api /api/event-log/client --data refused.json
+$ metab api /api/event-log/client -C root --data refused.json
 api: /api/event-log/client
 status: 200
 {
@@ -184,7 +184,7 @@ status: 200
 ## Test: a body that is not a page’s is refused whole
 
 ```console
-$ metab root --api /api/event-log/client --data not-a-page.json
+$ metab api /api/event-log/client -C root --data not-a-page.json
 api: /api/event-log/client
 status: 400
 {
@@ -196,7 +196,7 @@ Error: /api/event-log/client returned HTTP 400
 ```
 
 ```console
-$ metab root --api /api/event-log/client --data unknown-field.json
+$ metab api /api/event-log/client -C root --data unknown-field.json
 api: /api/event-log/client
 status: 400
 {
@@ -210,7 +210,7 @@ Error: /api/event-log/client returned HTTP 400
 ## Test: the route takes only a POST
 
 ```console
-$ metab root --api /api/event-log/client
+$ metab api /api/event-log/client -C root
 api: /api/event-log/client
 status: 405
 Method Not Allowed
@@ -232,7 +232,7 @@ Each listing shows a record’s name, client, and outcome, and its event where i
 an `end`.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?client=k3v9q2zx' > page.txt
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?client=k3v9q2zx' -C root > page.txt
 ? 0
 ```
 
@@ -267,7 +267,7 @@ $ grep -E '^  "matched"|^      "(event|name|client|outcome)": "[^e]' page.txt
 ```
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log?client=k3v9q2zx-3' > request.txt
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log?client=k3v9q2zx-3' -C root > request.txt
 ? 0
 ```
 
@@ -298,7 +298,7 @@ record by its cause, and lists the page’s two reports apart, under `page_repor
 with a link that finds it by its segment, kind, client, and name.
 
 ```console
-$ METABROWSER_STATE_DIR=$PWD/state metab root --api '/api/event-log/failures?since=2026-11-19T21:00:00Z' > failures.txt
+$ METABROWSER_STATE_DIR=$PWD/state metab api '/api/event-log/failures?since=2026-11-19T21:00:00Z' -C root > failures.txt
 ? 0
 ```
 

@@ -30,7 +30,7 @@ transcripts elide those, and after the first stop before the library block.
 ## Test: a database is claimed by its magic number, whatever its name
 
 ```console
-$ metab sqlroot --show app.db
+$ metab show app.db -C sqlroot
 show: app.db
 route: /view/app.db
 object: file app.db
@@ -43,7 +43,7 @@ model: binary envelope; size=16384
 ## Test: a rollback-journal database is read without a lock
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=app.db'
+$ metab api '/api/plugin/sqlite/info?path=app.db' -C sqlroot
 api: /api/plugin/sqlite/info?path=app.db
 status: 200
 {
@@ -127,7 +127,7 @@ same way; a `.db` file that is not SQLite stays binary, and so does a compressed
 database, since the magic number is checked on the bytes on disk.
 
 ```console
-$ metab sqlroot --show History
+$ metab show History -C sqlroot
 show: History
 route: /view/History
 object: file History
@@ -138,7 +138,7 @@ model: binary envelope; size=8192
 ```
 
 ```console
-$ metab sqlroot --show notes.dat
+$ metab show notes.dat -C sqlroot
 show: notes.dat
 route: /view/notes.dat
 object: file notes.dat
@@ -149,7 +149,7 @@ model: binary envelope; size=8192
 ```
 
 ```console
-$ metab sqlroot --show fake.db
+$ metab show fake.db -C sqlroot
 show: fake.db
 route: /view/fake.db
 object: file fake.db
@@ -160,7 +160,7 @@ model: binary envelope; size=45
 ```
 
 ```console
-$ metab sqlroot --show packed.sqlite.gz
+$ metab show packed.sqlite.gz -C sqlroot
 show: packed.sqlite.gz
 route: /view/packed.sqlite.gz
 object: file packed.sqlite.gz
@@ -176,7 +176,7 @@ Its log holds no frames, so the main file is read with `immutable=1`; opening it
 `mode=ro` would leave a `-wal` and a `-shm` beside it.
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=History' > history.txt
+$ metab api '/api/plugin/sqlite/info?path=History' -C sqlroot > history.txt
 ? 0
 ```
 
@@ -227,7 +227,7 @@ $ cksum < sqlroot/live.db-shm > shm-before.txt
 ```
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=live.db' > live.txt
+$ metab api '/api/plugin/sqlite/info?path=live.db' -C sqlroot > live.txt
 ? 0
 ```
 
@@ -286,7 +286,7 @@ Opening it in place would create a `-shm` beside it, so the database and its log
 copied to a private folder and read there.
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=copied.sqlite3' > copied.txt
+$ metab api '/api/plugin/sqlite/info?path=copied.sqlite3' -C sqlroot > copied.txt
 ? 0
 ```
 
@@ -337,7 +337,7 @@ forty with forty suffixes, and one whose type is a blob.
 They are counted as `other`.
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=crafted.db' > crafted.txt
+$ metab api '/api/plugin/sqlite/info?path=crafted.db' -C sqlroot > crafted.txt
 ? 0
 ```
 
@@ -353,7 +353,7 @@ $ sed -n '/"objects"/,/}/p' crafted.txt
 ## Test: the library block names the reader’s minimum
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=app.db' > library.txt
+$ metab api '/api/plugin/sqlite/info?path=app.db' -C sqlroot > library.txt
 ? 0
 ```
 
@@ -373,7 +373,7 @@ $ grep -E '"(minimum|meaning)"' library.txt
 ## Test: what cannot be read says why
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=fake.db'
+$ metab api '/api/plugin/sqlite/info?path=fake.db' -C sqlroot
 api: /api/plugin/sqlite/info?path=fake.db
 status: 200
 {
@@ -389,7 +389,7 @@ status: 200
 ```
 
 ```console
-$ metab sqlroot --api '/api/plugin/sqlite/info?path=missing.db'
+$ metab api '/api/plugin/sqlite/info?path=missing.db' -C sqlroot
 api: /api/plugin/sqlite/info?path=missing.db
 status: 404
 {

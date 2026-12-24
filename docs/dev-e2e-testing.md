@@ -69,7 +69,7 @@ expected output. [tryscript](https://github.com/jlevy/tryscript) runs each comma
 fresh sandbox and diffs the result, so a transcript is both a test and a readable record
 of what the command does.
 
-This is the layer that proves **routes**, because `metab --api <route>` issues a real
+This is the layer that proves **routes**, because `metab api <route>` issues a real
 request through the real application: the same middleware, routing, and serialization
 the browser reaches.
 Fixtures pin mtimes with `touch -t` and Git identity and dates, so commit revisions are
@@ -77,8 +77,8 @@ byte-identical on every machine and transcripts assert real values.
 Regenerate with `make golden-update` only to record an intended change, then read the
 diff line by line.
 [CLI and Functional UI Parity](dev-workflow.md#cli-and-functional-ui-parity) gives the
-reasons: why `--walk` and `--diff` prove a model and not the wire, what counts as
-evidence for a route, and why only what no fixture can pin is normalized.
+reasons: why `metab walk` and `metab diff` prove a model and not the wire, what counts
+as evidence for a route, and why only what no fixture can pin is normalized.
 
 tryscript runs its files one after another, so `make test` runs them through
 `devtools/run_goldens.py`, `GOLDEN_JOBS` files at a time; the `Makefile` holds the value
@@ -708,7 +708,7 @@ the test.
 A plugin should cover:
 
 1. manifest parsing and classifier matches, including near misses;
-2. registry diagnostics through `metab --doctor`;
+2. registry diagnostics through `metab doctor`;
 3. default-view mount and lazy-view mount;
 4. data-hook success, validation errors, and unsafe paths;
 5. disposal of requests, streams, listeners, timers, and charts;

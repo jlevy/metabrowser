@@ -20,7 +20,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -711,10 +711,10 @@ def test_the_serve_command_keeps_no_store_where_the_environment_says_to_keep_non
     ``METABROWSER_ORIGIN_STORE=0``, which the suite sets, the serve command keeps no store
     and the folder is served as before; unset, it keeps one, as ``metab PATH`` does."""
 
-    from typer.testing import CliRunner
+    from click.testing import CliRunner
 
     from metabrowser.checkout_store import ORIGIN_STORE_ENV
-    from metabrowser.cli.main import _app
+    from metabrowser.cli.app import create_cli
     from tests.held_port import listener_on
 
     attempts: list[str] = []
@@ -736,7 +736,9 @@ def test_the_serve_command_keeps_no_store_where_the_environment_says_to_keep_non
             "metabrowser.cli.serve.listen_on_available_local_port", return_value=listener_on(8411)
         ),
     ):
-        result = CliRunner().invoke(_app, [str(folder.checkout), "--no-open"])
+        result = CliRunner().invoke(
+            cast(Any, create_cli()), ["serve", str(folder.checkout), "--no-open"]
+        )
     assert result.exit_code == 0, result.output
     with TestClient(server.app) as client:
         if environment == "unset":
@@ -767,10 +769,10 @@ def test_a_one_shot_command_keeps_no_store_where_a_serve_keeps_none(
 
     import json
 
-    from typer.testing import CliRunner
+    from click.testing import CliRunner
 
     from metabrowser.checkout_store import ORIGIN_STORE_ENV
-    from metabrowser.cli.main import _app
+    from metabrowser.cli.app import create_cli
 
     attempts: list[str] = []
 
@@ -782,8 +784,8 @@ def test_a_one_shot_command_keeps_no_store_where_a_serve_keeps_none(
 
     def one_shot_refs() -> Any:
         result = CliRunner().invoke(
-            _app,
-            [str(folder.checkout), "--api", "/api/source/refs?kind=remote", "--format", "json"],
+            cast(Any, create_cli()),
+            ["api", "/api/source/refs?kind=remote", "-C", str(folder.checkout), "--json"],
         )
         assert result.exit_code == 0, result.output
         return json.loads(result.output)["origin"]
@@ -1061,7 +1063,7 @@ def test_ref_opens_an_origin_branch_from_the_store_once_the_cache_has_one(
 
     from tests.golden_harness import run_metab
 
-    command = [str(folder.checkout), "--ref", "origin/trunk", "--api", "/api/source/status"]
+    command = ["api", "/api/source/status", "-C", str(folder.checkout), "--ref", "origin/trunk"]
     before = run_metab(command)
     assert before.exit_code == 0, before.stderr
     assert f'"pin": "{folder.behind}"' in before.stdout
@@ -1076,7 +1078,7 @@ def test_ref_opens_an_origin_branch_from_the_store_once_the_cache_has_one(
     assert '"refreshable": true' in after.stdout
     assert "is read from Metabrowser's store of the origin" in after.stderr
     # The checkout's own branch says nothing: it was never the origin's to read.
-    local = run_metab([str(folder.checkout), "--ref", "trunk", "--api", "/api/source/status"])
+    local = run_metab(["api", "/api/source/status", "-C", str(folder.checkout), "--ref", "trunk"])
     assert f'"pin": "{folder.behind}"' in local.stdout and "ref:" not in local.stderr
 
 

@@ -1,4 +1,4 @@
-# metab file://<ORIGIN> --show README.md
+# metab show README.md -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: README.md
@@ -10,7 +10,7 @@ model: text envelope; size=17 content_bytes=17 content_truncated=False
 --- stderr ---
 cloning <ORIGIN> into <HOME>
 cloned <ORIGIN> in 0.0 s
-# metab file://<ORIGIN> --show a/deep/nested.md
+# metab show a/deep/nested.md -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: a/deep/nested.md
@@ -20,7 +20,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=27 content_bytes=27 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN> --show a/deep
+# metab show a/deep -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: a/deep
@@ -30,7 +30,7 @@ kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
 --- stderr ---
-# metab file://<ORIGIN> --show links/to-readme.md
+# metab show links/to-readme.md -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: links/to-readme.md
@@ -40,7 +40,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=17 content_bytes=17 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN> --show bin/glyph.png
+# metab show bin/glyph.png -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: bin/glyph.png
@@ -50,7 +50,7 @@ kind: image
 views: preview (default)
 model: image envelope; size=67
 --- stderr ---
-# metab file://<ORIGIN> --show bin/sample.bin
+# metab show bin/sample.bin -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: bin/sample.bin
@@ -60,7 +60,7 @@ kind: binary
 views: bytes (default)
 model: binary envelope; size=8
 --- stderr ---
-# metab file://<ORIGIN> --show g1-b2Rk/g1-bGluZQpicmVhay50eHQ
+# metab show g1-b2Rk/g1-bGluZQpicmVhay50eHQ -C file://<ORIGIN>
 exit: 0
 --- stdout ---
 show: g1-b2Rk/g1-bGluZQpicmVhay50eHQ
@@ -70,12 +70,12 @@ kind: text
 views: source (default)
 model: text envelope; size=13 content_bytes=13 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN> --show nope.txt
+# metab show nope.txt -C file://<ORIGIN>
 exit: 1
 --- stdout ---
 --- stderr ---
 Error: nope.txt is not a selection the browser can open (HTTP 404)
-# metab file://<ORIGIN-NAMES> --show plain.md
+# metab show plain.md -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: plain.md
@@ -87,7 +87,7 @@ model: text envelope; size=6 content_bytes=6 content_truncated=False
 --- stderr ---
 cloning <ORIGIN-NAMES> into <HOME>
 cloned <ORIGIN-NAMES> in 0.0 s
-# metab file://<ORIGIN-NAMES> --show g1-notes.md
+# metab show g1-notes.md -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: g1-notes.md
@@ -97,7 +97,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show g1-tools/x.md
+# metab show g1-tools/x.md -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: g1-tools/x.md
@@ -107,7 +107,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=5 content_bytes=5 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show g1-data/x.md
+# metab show g1-data/x.md -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: g1-data/x.md
@@ -117,7 +117,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=5 content_bytes=5 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show g1-data
+# metab show g1-data -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: g1-data
@@ -127,7 +127,7 @@ kind: folder
 views: overview (default, key O), treemap (key M)
 model: folder envelope; readme_path=
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show /view/g1-ZzEtbm90ZXMubWQ
+# metab show /view/g1-ZzEtbm90ZXMubWQ -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: /view/g1-ZzEtbm90ZXMubWQ
@@ -137,7 +137,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show g1-cGxhaW4ubWQ
+# metab show g1-cGxhaW4ubWQ -C file://<ORIGIN-NAMES>
 exit: 0
 --- stdout ---
 show: g1-cGxhaW4ubWQ
@@ -147,7 +147,7 @@ kind: markdown
 views: rendered (default, key V), source (key S)
 model: text envelope; size=6 content_bytes=6 content_truncated=False
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show g1-data/x.md --format json
+# metab show g1-data/x.md -C file://<ORIGIN-NAMES> --json
 exit: 0
 --- stdout ---
 {
@@ -183,7 +183,7 @@ exit: 0
   "model": "text envelope; size=5 content_bytes=5 content_truncated=False"
 }
 --- stderr ---
-# metab file://<ORIGIN-NAMES> --show g1-absent.md
+# metab show g1-absent.md -C file://<ORIGIN-NAMES>
 exit: 1
 --- stdout ---
 --- stderr ---

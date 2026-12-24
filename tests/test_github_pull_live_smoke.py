@@ -135,7 +135,13 @@ def _no_gh_path(tmp_path: Path) -> str:
 
 def _check_files_changed(home: Path, number: int, *, merged: bool) -> dict[str, Any]:
     envelope = _envelope(
-        _run(home, f"{REPO_URL}/pull/{number}", "--api", f"/api/plugin/github/pull?number={number}")
+        _run(
+            home,
+            "api",
+            f"/api/plugin/github/pull?number={number}",
+            "-C",
+            f"{REPO_URL}/pull/{number}",
+        )
     )
     record = envelope["record"]
     pull = record["pull"]
@@ -147,7 +153,7 @@ def _check_files_changed(home: Path, number: int, *, merged: bool) -> dict[str, 
     assert comparison["head"] == pull["head"]["sha"]
     assert comparison["base_from"] == ("base_sha" if merged else "base_branch")
     document = _envelope(
-        _run(home, f"{REPO_URL}/pull/{number}", "--api", envelope["comparison_route"])
+        _run(home, "api", envelope["comparison_route"], "-C", f"{REPO_URL}/pull/{number}")
     )
     assert document["resolved"]["base_policy"] == "merge_base"
     assert document["resolved"]["left"]["id"] == comparison["base"]
@@ -166,9 +172,10 @@ def test_live_merged_pull_request_from_a_fork(tmp_path: Path) -> None:
     again = _envelope(
         _run(
             home,
-            f"{REPO_URL}/pull/{MERGED_FROM_FORK}",
-            "--api",
+            "api",
             f"/api/plugin/github/pull?number={MERGED_FROM_FORK}",
+            "-C",
+            f"{REPO_URL}/pull/{MERGED_FROM_FORK}",
             path=_no_gh_path(tmp_path),
         )
     )
@@ -215,7 +222,7 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     window_route = f"{route}?state=all&limit=100"
     # Resolve the explicit repository URL before observing HTTP-route behavior. Cold
     # acquisition performs its separate provider repository-size admission check.
-    acquired = _run(home, REPO_URL, "--no-serve")
+    acquired = _run(home, "fetch", REPO_URL)
     assert acquired.returncode == 0, (acquired.stdout, acquired.stderr)
     offline = _no_gh_path(tmp_path)
     called = tmp_path / "no-gh" / "gh.called"
@@ -224,7 +231,7 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     (tmp_path / "no-gh" / "gh").write_text(
         '#!/bin/sh\nprintf "called\\n" >> "$0.called"\nexit 1\n', encoding="utf-8"
     )
-    absent = _envelope(_run(home, REPO_URL, "--api", route, path=offline))
+    absent = _envelope(_run(home, "api", route, "-C", REPO_URL, path=offline))
     assert (absent["state"], absent["reason"], absent["list"]) == ("absent", "not_cached", "open")
     assert absent["rows"] == [] and absent["catalog_fetched"] == 0
     assert absent["total"] is None and absent["repository_total"] is None
@@ -233,15 +240,15 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     before = _github_pull_counts()
     body = tmp_path / "refresh.json"
     body.write_text('{"state": "all", "target": 500}\n', encoding="utf-8")
-    refreshed = _run(home, REPO_URL, "--api", f"{route}-refresh", "--data", str(body))
+    refreshed = _run(home, "api", f"{route}-refresh", "-C", REPO_URL, "--data", str(body))
     assert refreshed.returncode == 0, (refreshed.stdout, refreshed.stderr)
 
-    listed = _envelope(_run(home, REPO_URL, "--api", window_route, path=offline))
-    opened = _envelope(_run(home, REPO_URL, "--api", route, path=offline))
+    listed = _envelope(_run(home, "api", window_route, "-C", REPO_URL, path=offline))
+    opened = _envelope(_run(home, "api", route, "-C", REPO_URL, path=offline))
     # A closed window includes merged PRs. An explicit numeric cursor keeps this fork
     # fixture reachable even after it falls outside the newest100 metadata rows.
     closed_route = f"{route}?state=closed&after={MERGED_FROM_FORK + 1}&limit=1"
-    closed = _envelope(_run(home, REPO_URL, "--api", closed_route, path=offline))
+    closed = _envelope(_run(home, "api", closed_route, "-C", REPO_URL, path=offline))
     after = _github_pull_counts()
     assert listed["state"] == "current" and listed["list"] == "all"
     assert listed["reader"].startswith("gh:")
@@ -279,7 +286,7 @@ def test_live_list_of_pull_requests(tmp_path: Path) -> None:
     assert merged["merged"] is True and merged["state"] == "closed"
     assert merged["head_repository"] != REPOSITORY
 
-    again = _envelope(_run(home, REPO_URL, "--api", window_route, path=offline))
+    again = _envelope(_run(home, "api", window_route, "-C", REPO_URL, path=offline))
     assert again["rows"] == listed["rows"] and again["generation"] == listed["generation"]
     assert again["catalog_fetched"] == listed["catalog_fetched"]
     assert not called.exists(), "a cached catalog GET consulted gh"

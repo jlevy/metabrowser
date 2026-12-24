@@ -174,7 +174,7 @@ def _shell_word(shown: str) -> str:
 def checkout_command(source_url: str, checkout: Path | str) -> str:
     """The command that serves *source_url* borrowing from *checkout*, ready to paste."""
 
-    return f"metab {shlex.quote(source_url)} --checkout {_shell_word(show_path(checkout))}"
+    return f"metab serve {shlex.quote(source_url)} --checkout {_shell_word(show_path(checkout))}"
 
 
 def redact_userinfo(url: str, *, keep_user: bool = False) -> str:

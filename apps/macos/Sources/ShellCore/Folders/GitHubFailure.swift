@@ -187,7 +187,7 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
             ]
         case .network:
             let root = LaunchSpec.quoted(repository.absoluteString)
-            return [Step(purpose: "Try the same clone in Terminal:", command: "metab \(root) --no-serve")]
+            return [Step(purpose: "Try the same clone in Terminal:", command: "metab fetch \(root)")]
         case .rateLimited, .serverError:
             return []  // Waiting is the fix, and Retry the step.
         }

@@ -1,4 +1,4 @@
-# metab --cache-list --format json
+# metab cache list --json
 exit: 0
 --- stdout ---
 listed, current, layout f04, incomplete=False
@@ -8,7 +8,7 @@ source github-com-pallets-flask-wl2qiw4376x [ok, attached]
 store github-com-pallets-click-rj1vthi8bez [ok, unreferenced]
 store github-com-pallets-flask-apnenfl1h0x [ok, referenced]
 --- stderr ---
-# metab --cache-clean --source github-com-pallets-flask-wl2qiw4376x --store github-com-pallets-flask-apnenfl1h0x --format json
+# metab cache clean --source github-com-pallets-flask-wl2qiw4376x --store github-com-pallets-flask-apnenfl1h0x --json
 exit: 0
 --- stdout ---
 preview, current, layout f04, incomplete=False
@@ -16,7 +16,7 @@ selected: source github-com-pallets-flask-wl2qiw4376x, store github-com-pallets-
 removed: (empty)
 remaining: (empty)
 --- stderr ---
-# metab --cache-clean --min-size 0 --format json
+# metab cache clean --min-size 0 --json
 exit: 0
 --- stdout ---
 preview, current, layout f04, incomplete=False
@@ -24,7 +24,7 @@ selected: source github-com-pallets-click-gpnozfvu34k, source github-com-pallets
 removed: (empty)
 remaining: (empty)
 --- stderr ---
-# metab --cache-clean --source github-com-pallets-flask-wl2qiw4376x --store github-com-pallets-flask-apnenfl1h0x --apply --format json
+# metab cache clean --source github-com-pallets-flask-wl2qiw4376x --store github-com-pallets-flask-apnenfl1h0x --apply --json
 exit: 0
 --- stdout ---
 applied, current, layout f04, incomplete=False
@@ -32,7 +32,7 @@ selected: source github-com-pallets-flask-wl2qiw4376x, store github-com-pallets-
 removed: source github-com-pallets-flask-wl2qiw4376x, store github-com-pallets-flask-apnenfl1h0x
 remaining: (empty)
 --- stderr ---
-# metab --cache-clean --all --apply --format json
+# metab cache clean --all --apply --json
 exit: 0
 --- stdout ---
 applied, current, layout f04, incomplete=False
@@ -40,7 +40,7 @@ selected: repos repos, sources sources, staging staging
 removed: repos repos, sources sources, staging staging
 remaining: (empty)
 --- stderr ---
-# metab --cache-list --format json
+# metab cache list --json
 exit: 0
 --- stdout ---
 listed, current, layout f04, incomplete=False

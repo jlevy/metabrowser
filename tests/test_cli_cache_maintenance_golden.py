@@ -108,8 +108,8 @@ def _rows(rows: list[dict[str, Any]]) -> list[tuple[str, str]]:
 def _cache(session: Session, *args: str, exit_code: int = 0) -> dict[str, Any]:
     """Run one real command and compact its repeated rows and filesystem-sized fields."""
 
-    command = "metab " + " ".join((*args, "--format", "json"))
-    result = run_metab([*args, "--format", "json"])
+    command = "metab " + " ".join((*args, "--json"))
+    result = run_metab([*args, "--json"])
     assert result.exit_code == exit_code, f"{command}: {result.stdout}{result.stderr}"
     if not result.stdout:
         session.blocks.append(block(command, result.exit_code, result.stdout, result.stderr))
@@ -120,7 +120,7 @@ def _cache(session: Session, *args: str, exit_code: int = 0) -> dict[str, Any]:
         f"{report['status']}, {report['admission']}, layout {report['layout']}, "
         f"incomplete={report['incomplete']}"
     ]
-    if args[0] == "--cache-list":
+    if args[:2] == ("cache", "list"):
         # Allocation can vary between filesystems and changes the CLI's ordering.
         # Assert the actual order before printing the same rows by name in the golden.
         rows = report["entries"]
@@ -163,12 +163,12 @@ def _reopen(session: Session, url: str, monkeypatch: pytest.MonkeyPatch) -> None
             "metabrowser.cli.serve.listen_on_available_local_port",
             return_value=listener_on(REPOSITORY_PORT),
         ),
-        patch("metabrowser.cli.main.stop_when_stdin_closes"),
+        patch("metabrowser.cli.stdin_lifeline.stop_when_stdin_closes"),
         patch("metabrowser.cli.git_pin_cli.stop_on_interrupt"),
         monkeypatch.context() as scoped,
     ):
         scoped.setenv(recent_targets.RECORD_ENV, "0")
-        result = run_metab([url, *flags])
+        result = run_metab(["serve", url, *flags])
     assert result.exit_code == 0, result.stdout + result.stderr
     serving, revision, *_ = result.stdout.splitlines(keepends=True)
     assert serving.startswith(f"Serving {url} at http://127.0.0.1:{REPOSITORY_PORT}/view/")
@@ -179,7 +179,10 @@ def _reopen(session: Session, url: str, monkeypatch: pytest.MonkeyPatch) -> None
     )
     session.blocks.append(
         block(
-            "metab " + " ".join((url, *flags)), result.exit_code, serving + revision, result.stderr
+            "metab serve " + " ".join((url, *flags)),
+            result.exit_code,
+            serving + revision,
+            result.stderr,
         )
     )
 
@@ -201,9 +204,9 @@ def test_cleanup_keeps_recent_targets_and_reopens_a_cleared_mirror(
 
     session.note("Remember an existing folder and the URL of an acquired repository.")
     session.no_serve("A", url)
-    session.run("metab <ROOT>/root --recent-add", [str(session.root), "--recent-add"])
-    session.run("metab <ORIGIN-A> --recent-add", [url, "--recent-add"])
-    recent = session.run("metab --recent --json", ["--recent", "--json"]).stdout
+    session.run("metab recent add <ROOT>/root", ["recent", "add", str(session.root)])
+    session.run("metab recent add <ORIGIN-A>", ["recent", "add", url])
+    recent = session.run("metab recent list --json", ["recent", "list", "--json"]).stdout
     remembered = json.loads(recent)["targets"]
     assert [target["root"] for target in remembered] == [url, str(session.root.resolve())]
     remembered_url: str = remembered[0]["root"]
@@ -211,7 +214,7 @@ def test_cleanup_keeps_recent_targets_and_reopens_a_cleared_mirror(
     session.note("Preview a duplicate store selector without changing the cache.")
     before = _snapshot(home)
     preview = _cache(
-        session, "--cache-clean", "--store", identity.store_key, "--store", identity.store_key
+        session, "cache", "clean", "--store", identity.store_key, "--store", identity.store_key
     )
     assert _rows(preview["selected"]) == [("store", identity.store_key)]
     assert _snapshot(home) == before
@@ -219,12 +222,12 @@ def test_cleanup_keeps_recent_targets_and_reopens_a_cleared_mirror(
     session.note("Remove the store alone, leaving its source alias and both recent targets.")
     alias = home / source_record(identity.slug, "store-alias.yml")
     old_alias = alias.read_bytes()
-    applied = _cache(session, "--cache-clean", "--store", identity.store_key, "--apply")
+    applied = _cache(session, "cache", "clean", "--store", identity.store_key, "--apply")
     assert _rows(applied["removed"]) == [("store", identity.store_key)]
     assert not (home / store_directory(identity.store_key)).exists()
     assert alias.read_bytes() == old_alias
-    assert run_metab(["--recent", "--json"]).stdout == recent
-    dangling = _cache(session, "--cache-list")
+    assert run_metab(["recent", "list", "--json"]).stdout == recent
+    dangling = _cache(session, "cache", "list")
     assert dangling["entries"][0]["attachment"] == "dangling"
 
     session.note("Opening the saved URL follows normal serving and fetches the missing store.")
@@ -252,11 +255,11 @@ def test_cleanup_keeps_recent_targets_and_reopens_a_cleared_mirror(
 
     session.note("Whole-cache cleanup includes abandoned staging and a plugin's SQLite database.")
     before = _snapshot(home)
-    whole = _cache(session, "--cache-clean", "--all")
+    whole = _cache(session, "cache", "clean", "--all")
     assert whole["staging"]["apparent_bytes"] > 0
     assert whole["plugins"]["apparent_bytes"] == database.stat().st_size
     assert _snapshot(home) == before
-    _cache(session, "--cache-clean", "--all", "--apply")
+    _cache(session, "cache", "clean", "--all", "--apply")
     assert not database.exists()
     assert not (home / "staging" / "acquire-abandoned").exists()
     assert not alias.exists()
@@ -265,9 +268,9 @@ def test_cleanup_keeps_recent_targets_and_reopens_a_cleared_mirror(
     assert _snapshot(configuration_directory()) == config_before
     assert _snapshot(state) == state_before
     assert _snapshot(origin) == origin_before
-    repeated = _cache(session, "--cache-clean", "--all", "--apply")
+    repeated = _cache(session, "cache", "clean", "--all", "--apply")
     assert repeated["removed"] == []
-    assert session.run("metab --recent --json", ["--recent", "--json"]).stdout == recent
+    assert session.run("metab recent list --json", ["recent", "list", "--json"]).stdout == recent
     _reopen(session, remembered_url, monkeypatch)
     check_golden("cli-cache-cleanup-recent.txt", _finish(session))
 
@@ -288,7 +291,7 @@ def test_cleanup_refuses_an_aliased_storage_directory(
     before = _snapshot(home)
 
     monkeypatch.setenv(setting, str(alias / "plugins/durable"))
-    result = run_metab(["--cache-clean", "--all", "--apply"])
+    result = run_metab(["cache", "clean", "--all", "--apply"])
 
     assert result.exit_code == 1
     assert "must be separate, non-overlapping paths" in result.stderr
@@ -330,20 +333,20 @@ def test_cleanup_thresholds_use_records_and_apply_uses_current_sizes(
 
     session.note("Size comes from real files. Age comes from records, with a strict cutoff.")
     initial = _snapshot(home)
-    listed = _cache(session, "--cache-list")
+    listed = _cache(session, "cache", "list")
     click = next(row for row in listed["entries"] if row["key"] == CLICK.slug)
     assert (click["apparent_bytes"], click["allocated_bytes"]) == (apparent, minimum)
     assert click["timestamp_basis"] == "created_at"
     unknown = next(row for row in listed["entries"] if row["key"] == MARKUPSAFE.slug)
     assert unknown["timestamp"] is None
-    old = _cache(session, "--cache-clean", *age)
+    old = _cache(session, "cache", "clean", *age)
     assert {key for _, key in _rows(old["selected"])} == {CLICK.slug, FLASK_HTTPS.slug}
     assert _rows(old["excluded"]) == [("source", MARKUPSAFE.slug)]
-    large = _cache(session, "--cache-clean", *space)
+    large = _cache(session, "cache", "clean", *space)
     assert {key for _, key in _rows(large["selected"])} >= {CLICK.slug, JINJA.slug, WERKZEUG.slug}
-    both = _cache(session, "--cache-clean", *age, *space)
+    both = _cache(session, "cache", "clean", *age, *space)
     assert _rows(both["selected"]) == [("source", CLICK.slug)]
-    filtered = _cache(session, "--cache-list", *age, *space)
+    filtered = _cache(session, "cache", "list", *age, *space)
     assert _rows(filtered["entries"]) == [("source", CLICK.slug)]
     assert filtered["total"] == listed["total"]
     assert filtered["matching"]["allocated_bytes"] == minimum
@@ -352,11 +355,11 @@ def test_cleanup_thresholds_use_records_and_apply_uses_current_sizes(
     session.note("Apply selects again. The large payload moved from one old source to another.")
     (home / selected / "payload").rename(home / source_directory(FLASK_HTTPS.slug) / "payload")
     assert _sizes(home / source_directory(FLASK_HTTPS.slug))[1] >= minimum
-    applied = _cache(session, "--cache-clean", *age, *space, "--apply")
+    applied = _cache(session, "cache", "clean", *age, *space, "--apply")
     assert _rows(applied["removed"]) == [("source", FLASK_HTTPS.slug)]
     assert (home / selected).is_dir()
     assert not (home / source_directory(FLASK_HTTPS.slug)).exists()
-    noop = _cache(session, "--cache-clean", *age, *space, "--apply")
+    noop = _cache(session, "cache", "clean", *age, *space, "--apply")
     assert noop["removed"] == []
     check_golden("cli-cache-cleanup-thresholds.txt", _finish(session))
 
@@ -369,30 +372,30 @@ def test_cleanup_audits_shared_stores_and_retries_a_detached_removal(
     config = configuration_directory()
 
     session.note("Inspecting and previewing a missing cache leaves both directories absent.")
-    empty = _cache(session, "--cache-list")
+    empty = _cache(session, "cache", "list")
     assert empty["entries"] == []
-    _cache(session, "--cache-clean", "--all")
-    _cache(session, "--cache-clean", "--source", CLICK.slug, exit_code=1)
+    _cache(session, "cache", "clean", "--all")
+    _cache(session, "cache", "clean", "--source", CLICK.slug, exit_code=1)
     assert not home.exists() and not config.exists()
 
     with cache_use_scope():
         build_populated_home(home)
 
     session.note("Two aliases share one store. A separate store has no alias.")
-    audited = _cache(session, "--cache-list")
+    audited = _cache(session, "cache", "list")
     stores = {row["key"]: row for row in audited["entries"] if row["kind"] == "store"}
     assert set(stores[FLASK_STORE.key]["source_slugs"]) == {FLASK_HTTPS.slug, FLASK_SSH.slug}
     assert stores[ORPHAN_STORE.key]["source_slugs"] == []
-    text = run_metab(["--cache-list", "--format", "text"])
+    text = run_metab(["cache", "list"])
     assert text.exit_code == 0, text.stdout + text.stderr
     row_offsets = [text.stdout.index(f"{kind} {key}  ") for kind, key in _rows(audited["entries"])]
     assert row_offsets == sorted(row_offsets)
-    preview = run_metab(["--cache-clean", "--store", FLASK_STORE.key])
+    preview = run_metab(["cache", "clean", "--store", FLASK_STORE.key])
     assert preview.exit_code == 0, preview.stdout + preview.stderr
     assert f"  Sources: {', '.join(stores[FLASK_STORE.key]['source_slugs'])}" in preview.stdout
     session.blocks.append(
         block(
-            f"metab --cache-clean --store {FLASK_STORE.key}",
+            f"metab cache clean --store {FLASK_STORE.key}",
             preview.exit_code,
             re.sub(r"\b[\d,]+ bytes allocated\b", "<SIZE> bytes allocated", preview.stdout),
             preview.stderr,
@@ -403,7 +406,8 @@ def test_cleanup_audits_shared_stores_and_retries_a_detached_removal(
     original = _snapshot(home)
     _cache(
         session,
-        "--cache-clean",
+        "cache",
+        "clean",
         "--source",
         FLASK_HTTPS.slug,
         "--source",
@@ -416,8 +420,8 @@ def test_cleanup_audits_shared_stores_and_retries_a_detached_removal(
     session.note("Cache inventory stays available while a reader prevents apply.")
     with cache_use_scope():
         assert retain_cache_for_read(home)
-        _cache(session, "--cache-list")
-        _cache(session, "--cache-clean", "--source", FLASK_HTTPS.slug, "--apply", exit_code=1)
+        _cache(session, "cache", "list")
+        _cache(session, "cache", "clean", "--source", FLASK_HTTPS.slug, "--apply", exit_code=1)
         assert _snapshot(home) == original
 
     session.note("A failed unlink leaves the detached source and reports it for retry.")
@@ -428,20 +432,20 @@ def test_cleanup_audits_shared_stores_and_retries_a_detached_removal(
     source_before = _snapshot(source)
     with patch.object(CacheTree, "remove_pending", side_effect=OSError("fixture unlink failed")):
         interrupted = _cache(
-            session, "--cache-clean", "--source", FLASK_HTTPS.slug, "--apply", exit_code=1
+            session, "cache", "clean", "--source", FLASK_HTTPS.slug, "--apply", exit_code=1
         )
     assert interrupted["remaining"][0]["detached"] is True
     assert not source.exists()
     assert _snapshot(pending) == source_before
     assert _snapshot(store) == old_store
-    pending_report = _cache(session, "--cache-list")
+    pending_report = _cache(session, "cache", "list")
     assert _rows(pending_report["pending_cleanup"]["entries"]) == [("source", FLASK_HTTPS.slug)]
 
     with cache_use_scope():
         _stage_and_publish_source(home, FLASK_HTTPS, opened=False)
     republished = _snapshot(source)
     session.note("Retry clears the detached entry and keeps the republished source and store.")
-    retried = _cache(session, "--cache-clean", "--source", FLASK_HTTPS.slug, "--apply")
+    retried = _cache(session, "cache", "clean", "--source", FLASK_HTTPS.slug, "--apply")
     assert _rows(retried["removed"]) == [("source", FLASK_HTTPS.slug)]
     assert not pending.exists()
     assert _snapshot(source) == republished
@@ -465,21 +469,21 @@ def test_offline_legacy_admission_requires_explicit_whole_cache_apply(
     monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "1000000000")
 
     session.note("Audit and preview recognize a staging-only legacy cache without changing it.")
-    audited = _cache(session, "--cache-list")
+    audited = _cache(session, "cache", "list")
     assert audited["admission"] == "legacy"
     assert audited["staging"]["apparent_bytes"] == len(b"abandoned\n")
-    _cache(session, "--cache-clean", "--all")
-    _cache(session, "--cache-clean", "--all", "--apply", exit_code=1)
+    _cache(session, "cache", "clean", "--all")
+    _cache(session, "cache", "clean", "--all", "--apply", exit_code=1)
     assert _snapshot(home) == before
     assert not config.exists()
 
     session.note("Explicit admission removes the legacy payload without opening a repository.")
-    admitted = _cache(session, "--cache-clean", "--all", "--apply", "--admit-legacy")
+    admitted = _cache(session, "cache", "clean", "--all", "--apply", "--admit-legacy")
     assert admitted["status"] == "applied"
     assert not (home / staged).exists()
     assert not config.exists()
     assert (home / CACHE_USE_LOCK).is_file()
-    assert _cache(session, "--cache-list")["admission"] == "current"
+    assert _cache(session, "cache", "list")["admission"] == "current"
     check_golden("cli-cache-cleanup-legacy.txt", _finish(session))
 
 
@@ -498,7 +502,7 @@ def test_removing_a_borrowing_store_unlinks_shallow_without_touching_the_lender(
     lender_before = _snapshot(checkout)
 
     session.note("A store's shallow link is removed with the store. The lender stays intact.")
-    result = _cache(session, "--cache-clean", "--store", JINJA.store_key(), "--apply")
+    result = _cache(session, "cache", "clean", "--store", JINJA.store_key(), "--apply")
     assert _rows(result["removed"]) == [("store", JINJA.store_key())]
     assert not store.exists()
     assert _snapshot(checkout) == lender_before
@@ -513,14 +517,14 @@ def test_finder_metadata_keeps_cleanup_inventory_complete(
     stable_console(monkeypatch)
     with cache_use_scope():
         build_populated_home(home)
-    baseline = json.loads(run_metab(["--cache-list", "--format", "json"]).stdout)
+    baseline = json.loads(run_metab(["cache", "list", "--json"]).stdout)
     metadata = home / area / ".DS_Store"
     metadata.write_bytes(b"Finder window metadata\n")
     metadata.chmod(0o644)
     info = metadata.stat()
     before = _snapshot(home)
 
-    listed = _cache(session, "--cache-list")
+    listed = _cache(session, "cache", "list")
     assert listed["admission"] == "current"
     assert not listed["incomplete"]
     assert listed["diagnostics"] == []
@@ -531,18 +535,18 @@ def test_finder_metadata_keeps_cleanup_inventory_complete(
         + info.st_blocks * POSIX_BLOCK_BYTES,
     }
     selectors = ("--source", FLASK_HTTPS.slug, "--store", FLASK_STORE.key)
-    preview = _cache(session, "--cache-clean", *selectors)
+    preview = _cache(session, "cache", "clean", *selectors)
     assert preview["error"] is None
     assert set(_rows(preview["selected"])) == {
         ("source", FLASK_HTTPS.slug),
         ("store", FLASK_STORE.key),
     }
-    threshold = _cache(session, "--cache-clean", "--min-size", "0")
+    threshold = _cache(session, "cache", "clean", "--min-size", "0")
     assert threshold["error"] is None
     assert not threshold["incomplete"]
     assert _snapshot(home) == before
 
-    applied = _cache(session, "--cache-clean", *selectors, "--apply")
+    applied = _cache(session, "cache", "clean", *selectors, "--apply")
     assert applied["error"] is None
     assert set(_rows(applied["removed"])) == set(_rows(preview["selected"]))
     assert not (home / source_directory(FLASK_HTTPS.slug)).exists()
@@ -550,11 +554,11 @@ def test_finder_metadata_keeps_cleanup_inventory_complete(
     assert (metadata.stat().st_ino, metadata.stat().st_mode, metadata.read_bytes()) == before[
         metadata.relative_to(home)
     ]
-    cleared = _cache(session, "--cache-clean", "--all", "--apply")
+    cleared = _cache(session, "cache", "clean", "--all", "--apply")
     assert cleared["error"] is None
     assert not cleared["incomplete"]
     assert metadata.exists() == (area == "")
-    assert _cache(session, "--cache-list")["total"] == {
+    assert _cache(session, "cache", "list")["total"] == {
         "apparent_bytes": info.st_size if area == "" else 0,
         "allocated_bytes": info.st_blocks * POSIX_BLOCK_BYTES if area == "" else 0,
     }

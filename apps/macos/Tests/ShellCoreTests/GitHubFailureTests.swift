@@ -94,7 +94,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
             "gh auth refresh --hostname github.com --scopes repo",
         ])
         #expect(commands(GitHubFailureSamples.notFoundWithoutGh) == ["gh auth login --hostname github.com"])
-        #expect(commands(GitHubFailureSamples.unreachable) == ["metab https://github.com/octo/absent --no-serve"])
+        #expect(commands(GitHubFailureSamples.unreachable) == ["metab fetch https://github.com/octo/absent"])
         #expect(commands(GitHubFailureSamples.rateLimited) == [])
         #expect(commands(GitHubFailureSamples.serverError) == [])
         for line in [

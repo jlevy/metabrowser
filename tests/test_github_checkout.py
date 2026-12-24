@@ -148,7 +148,7 @@ def test_the_whole_flow_writes_nothing_to_the_checkout_and_runs_no_git(
         answered = _api(checkout, route, body, request)
         assert answered.exit_code == 0, (step, answered.stdout, answered.stderr)
     for shown in ("/pull/10", "/pulls", "/pull/7"):
-        assert run_metab([str(checkout), "--show", shown]).exit_code == 0, shown
+        assert run_metab(["show", shown, "-C", str(checkout)]).exit_code == 0, shown
 
     assert _calls(git_log) == []
     assert fingerprint(checkout) == before

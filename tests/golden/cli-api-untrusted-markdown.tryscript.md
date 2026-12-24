@@ -46,7 +46,7 @@ is pinned with its value: a `javascript:` link, an `http` image that loaded, or 
 `data:` URL that survived would be in this line.
 
 ```console
-$ metab hostile --untrusted --api '/api/kpress/render?path=README.md&view=document' > inert.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C hostile --untrusted > inert.txt
 ? 0
 ```
 
@@ -162,7 +162,7 @@ measures that in Chrome.
 A value that is not a keyword or a number is dropped (`tests/test_inert_html.py`).
 
 ```console
-$ metab layout --untrusted --api '/api/kpress/render?path=README.md&view=document' > layout.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C layout --untrusted > layout.txt
 ? 0
 ```
 
@@ -186,7 +186,7 @@ keeps the refusal by, and after how long; `remembered` is false because this ans
 the render’s own, not a refusal kept from an earlier one.
 
 ```console
-$ METABROWSER_INERT_RENDER_DEADLINE_MS=250 metab slow --untrusted --api '/api/kpress/render?path=slow.md&view=document'
+$ METABROWSER_INERT_RENDER_DEADLINE_MS=250 metab api '/api/kpress/render?path=slow.md&view=document' -C slow --untrusted
 [..] metabrowser.diff.markdown_projection_worker | Refused rendering 'slow.md' (sha256:6d547e03b6bb237dc4ebdb452e24980c5a74749b35eef82755adf7ab51270c30) after [..] s: render_deadline
 api: /api/kpress/render?path=slow.md&view=document
 status: 422
@@ -209,7 +209,7 @@ and asks for KPress’s scripts, the video popover its `data-kpress-video-id` ne
 them.
 
 ```console
-$ metab hostile --api '/api/kpress/render?path=README.md&view=document' > rich.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C hostile > rich.txt
 ? 0
 ```
 
@@ -312,7 +312,7 @@ fence stays code, as GitHub shows it: Metabrowser asks KPress for `diagrams="mer
 (`kpress_adapter.render_kpress_view`).
 
 ```console
-$ metab diagrams --untrusted --api '/api/kpress/render?path=README.md&view=document' > diagrams-inert.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C diagrams --untrusted > diagrams-inert.txt
 ? 0
 ```
 
@@ -326,7 +326,7 @@ A trusted render keeps KPress’s Mermaid figure, which the page draws in the do
 and the `svg` fence is still code.
 
 ```console
-$ metab diagrams --api '/api/kpress/render?path=README.md&view=document' > diagrams-trusted.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C diagrams > diagrams-trusted.txt
 ? 0
 ```
 
@@ -345,7 +345,7 @@ The link enhancer then draws each image of a `.pdf` as the pdf plugin’s card, 
 link to the PDF’s view (`pdfEmbeds` in cli-ui-markdown-functional.tryscript.md).
 
 ```console
-$ metab pdfs --api '/api/kpress/render?path=README.md&view=document' > pdfs-trusted.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C pdfs > pdfs-trusted.txt
 ? 0
 ```
 
@@ -368,7 +368,7 @@ Removed raw HTML tag <iframe>
 ```
 
 ```console
-$ metab pdfs --untrusted --api '/api/kpress/render?path=README.md&view=document' > pdfs-inert.txt
+$ metab api '/api/kpress/render?path=README.md&view=document' -C pdfs --untrusted > pdfs-inert.txt
 ? 0
 ```
 

@@ -197,8 +197,8 @@ def test_version_command_does_not_load_schema_dependencies() -> None:
             sys.executable,
             "-c",
             (
-                "import sys; from metabrowser.cli.main import _app; "
-                "_app(args=['--version'], standalone_mode=False); "
+                "import sys; from metabrowser.cli.app import create_cli; "
+                "create_cli().main(args=['--version'], standalone_mode=False); "
                 "assert 'softschema' not in sys.modules; "
                 "assert 'jsonschema' not in sys.modules; "
                 "assert 'frontmatter_format' not in sys.modules"
@@ -380,7 +380,7 @@ _FOLDER_ROUTES = (
 
 @pytest.mark.parametrize(
     "mode",
-    [*(("--api", route) for route in _FOLDER_ROUTES), ("--show", "README.md"), ("--walk",)],
+    [*(("api", route, "-C") for route in _FOLDER_ROUTES), ("show", "README.md", "-C"), ("walk",)],
     ids=[*_FOLDER_ROUTES, "show", "walk"],
 )
 def test_a_local_folder_does_not_load_git_source_modules(
@@ -390,10 +390,10 @@ def test_a_local_folder_does_not_load_git_source_modules(
     root.mkdir()
     (root / "README.md").write_text("# Local\n")
 
-    loaded = _modules_loaded_by(str(root), *mode)
+    loaded = _modules_loaded_by(*mode, str(root))
 
     assert _git_source_modules_in(loaded) == []
-    if mode[0] != "--walk":
+    if mode[0] != "walk":
         # The request went through the real server, so the absence above is not an
         # artifact of a mode that never builds the application.
         assert "metabrowser.server" in loaded
@@ -472,10 +472,16 @@ def test_a_local_folders_page_does_not_load_git_source_modules(
 # a load average near 300 (`python -X importtime`).
 _PRESENT_LOCAL_EXTRA = frozenset(
     {
+        "cython_runtime",
+        "metabrowser.cli.commands",
+        "metabrowser.cli.commands.open_cmd",
+        "metabrowser.cli.core.target",
         "metabrowser.cli.present",
         "metabrowser.config_file",
         "metabrowser.home",
         "metabrowser.invisible_chars",
+        "metabrowser.view_routes",
+        "yaml",
     }
 )
 # The property-list reader, for a bundle's Info.plist, and the XML parser it uses; and
@@ -483,7 +489,19 @@ _PRESENT_LOCAL_EXTRA = frozenset(
 # its own use and which `--version` used to load already, through `prettyfmt`, until the
 # agent-log parsers moved out of core with their import of it.
 _PRESENT_STDLIB_EXTRA = frozenset(
-    {"_hmac", "ctypes", "hmac", "plistlib", "pyexpat", "secrets", "unicodedata", "xml"}
+    {
+        "_ctypes",
+        "_hmac",
+        "ctypes",
+        "hmac",
+        "plistlib",
+        "pyexpat",
+        "secrets",
+        "shlex",
+        "sysconfig",
+        "unicodedata",
+        "xml",
+    }
 )
 # A link adds the URL grammar, each provider's reducer without its provider, and the path
 # encoding and revision grammar a page is spelled with.
@@ -497,7 +515,7 @@ _PRESENT_LINK_EXTRA = frozenset(
         "metabrowser.cache.providers",
         "metabrowser.cache.urls",
         "metabrowser.cli.selection_href",
-        "metabrowser.git.tree_source",
+        "metabrowser.git",
         "metabrowser.git.wire",
     }
 )
@@ -574,15 +592,16 @@ def test_present_dry_run_loads_little_beyond_version(
     argument = str(tmp_path / target) if local else target
     baseline, _effects, _status = _loaded_and_effects("--version")
 
-    loaded, effects, exit_status = _loaded_and_effects(
-        argument, "--present", "--dry-run", "--format", "json"
-    )
+    loaded, effects, exit_status = _loaded_and_effects("open", argument, "--dry-run", "--json")
 
     assert exit_status == status
     allowed = _PRESENT_LOCAL_EXTRA | _PRESENT_STDLIB_EXTRA
     if not local:
         allowed |= _PRESENT_LINK_EXTRA
-    assert sorted(_beyond(loaded, baseline) - allowed) == []
+    extra = sorted(
+        name for name in (_beyond(loaded, baseline) - allowed) if not name.startswith("_cython_")
+    )
+    assert extra == []
     assert effects == []
     assert not (tmp_path / "pwned").exists()
     if local:

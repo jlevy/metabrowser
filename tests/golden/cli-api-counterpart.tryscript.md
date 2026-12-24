@@ -126,7 +126,7 @@ A folder is told by the commit’s tree, with or without a trailing slash, and u
 and ignored files inside it do not stop it from mapping.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C checkout
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -142,7 +142,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/docs/'
+$ metab api '/api/counterpart?page=/view/docs/' -C checkout
 api: /api/counterpart?page=/view/docs/
 status: 200
 {
@@ -158,7 +158,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/src'
+$ metab api '/api/counterpart?page=/view/src' -C checkout
 api: /api/counterpart?page=/view/src
 status: 200
 {
@@ -180,7 +180,7 @@ sends it, so `a%2520b.md` names the page `…/a%20b.md`, which shows the file `a
 The counterpart encodes the path GitHub’s way.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/docs/guide.md'
+$ metab api '/api/counterpart?page=/view/docs/guide.md' -C checkout
 api: /api/counterpart?page=/view/docs/guide.md
 status: 200
 {
@@ -196,7 +196,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/docs/a%2520b.md'
+$ metab api '/api/counterpart?page=/view/docs/a%2520b.md' -C checkout
 api: /api/counterpart?page=/view/docs/a%2520b.md
 status: 200
 {
@@ -217,7 +217,7 @@ status: 200
 `docs/staged.md` is in the index only, so origin has no version of it.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C checkout
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -233,7 +233,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/docs/staged.md'
+$ metab api '/api/counterpart?page=/view/docs/staged.md' -C checkout
 api: /api/counterpart?page=/view/docs/staged.md
 status: 200
 {
@@ -249,7 +249,7 @@ status: 200
 A file inside an ignored folder is ignored too.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/notes.txt'
+$ metab api '/api/counterpart?page=/view/notes.txt' -C checkout
 api: /api/counterpart?page=/view/notes.txt
 status: 200
 {
@@ -261,7 +261,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/scratch/'
+$ metab api '/api/counterpart?page=/view/scratch/' -C checkout
 api: /api/counterpart?page=/view/scratch/
 status: 200
 {
@@ -273,7 +273,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/debug.log'
+$ metab api '/api/counterpart?page=/view/debug.log' -C checkout
 api: /api/counterpart?page=/view/debug.log
 status: 200
 {
@@ -285,7 +285,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/build/'
+$ metab api '/api/counterpart?page=/view/build/' -C checkout
 api: /api/counterpart?page=/view/build/
 status: 200
 {
@@ -297,7 +297,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/build/out.bin'
+$ metab api '/api/counterpart?page=/view/build/out.bin' -C checkout
 api: /api/counterpart?page=/view/build/out.bin
 status: 200
 {
@@ -311,7 +311,7 @@ status: 200
 ## Test: a path neither the commit nor the working tree has is missing
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/view/gone.md'
+$ metab api '/api/counterpart?page=/view/gone.md' -C checkout
 api: /api/counterpart?page=/view/gone.md
 status: 200
 {
@@ -328,7 +328,7 @@ status: 200
 the working tree is asked about a path below the served root.
 
 ```console
-$ metab checkout/docs --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C checkout/docs
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -344,7 +344,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout/docs --api '/api/counterpart?page=/view/guide.md'
+$ metab api '/api/counterpart?page=/view/guide.md' -C checkout/docs
 api: /api/counterpart?page=/view/guide.md
 status: 200
 {
@@ -360,7 +360,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout/docs --api '/api/counterpart?page=/view/staged.md'
+$ metab api '/api/counterpart?page=/view/staged.md' -C checkout/docs
 api: /api/counterpart?page=/view/staged.md
 status: 200
 {
@@ -381,7 +381,7 @@ unpushed commit added has no counterpart.
 Its pull-request pages map as they always do, since they do not depend on a commit.
 
 ```console
-$ metab ahead --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C ahead
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -397,7 +397,7 @@ status: 200
 ```
 
 ```console
-$ metab ahead --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C ahead
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -413,7 +413,7 @@ status: 200
 ```
 
 ```console
-$ metab ahead --api '/api/counterpart?page=/view/docs/guide.md'
+$ metab api '/api/counterpart?page=/view/docs/guide.md' -C ahead
 api: /api/counterpart?page=/view/docs/guide.md
 status: 200
 {
@@ -429,7 +429,7 @@ status: 200
 ```
 
 ```console
-$ metab ahead --api '/api/counterpart?page=/view/AHEAD.md'
+$ metab api '/api/counterpart?page=/view/AHEAD.md' -C ahead
 api: /api/counterpart?page=/view/AHEAD.md
 status: 200
 {
@@ -441,7 +441,7 @@ status: 200
 ```
 
 ```console
-$ metab ahead --api '/api/counterpart?page=/pull/7'
+$ metab api '/api/counterpart?page=/pull/7' -C ahead
 api: /api/counterpart?page=/pull/7
 status: 200
 {
@@ -462,7 +462,7 @@ The checkout’s local branch has a different name.
 The root and file use its published branch, including the slash in that branch’s name.
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C branch
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -478,7 +478,7 @@ status: 200
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C branch
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -503,7 +503,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C branch
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -538,7 +538,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C branch
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -554,7 +554,7 @@ status: 200
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C branch
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -577,7 +577,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C branch
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -609,7 +609,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C branch
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -634,7 +634,7 @@ $ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 ```
 
 ```console
-$ metab branch --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C branch
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -655,7 +655,7 @@ status: 200
 `alone` has neither, so no commit origin has is known for it.
 
 ```console
-$ metab topic --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C topic
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -671,7 +671,7 @@ status: 200
 ```
 
 ```console
-$ metab topic --api '/api/counterpart?page=/view/TOPIC.md'
+$ metab api '/api/counterpart?page=/view/TOPIC.md' -C topic
 api: /api/counterpart?page=/view/TOPIC.md
 status: 200
 {
@@ -683,7 +683,7 @@ status: 200
 ```
 
 ```console
-$ metab alone --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C alone
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -700,7 +700,7 @@ A changed file is GitHub’s anchor in the Changes tab: `diff-` and the SHA-256 
 path.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/pull/7'
+$ metab api '/api/counterpart?page=/pull/7' -C checkout
 api: /api/counterpart?page=/pull/7
 status: 200
 {
@@ -716,7 +716,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/pull/7/files'
+$ metab api '/api/counterpart?page=/pull/7/files' -C checkout
 api: /api/counterpart?page=/pull/7/files
 status: 200
 {
@@ -732,7 +732,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/pull/7/checks'
+$ metab api '/api/counterpart?page=/pull/7/checks' -C checkout
 api: /api/counterpart?page=/pull/7/checks
 status: 200
 {
@@ -748,7 +748,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/pull/7/files/docs/guide.md'
+$ metab api '/api/counterpart?page=/pull/7/files/docs/guide.md' -C checkout
 api: /api/counterpart?page=/pull/7/files/docs/guide.md
 status: 200
 {
@@ -764,7 +764,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/pulls'
+$ metab api '/api/counterpart?page=/pulls' -C checkout
 api: /api/counterpart?page=/pulls
 status: 200
 {
@@ -785,7 +785,7 @@ Every tab of a stack’s page, and a file of its Changes, is GitHub’s page of 
 `stack/<n>`, which draws every member’s changes together, not its top member’s page.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/stack/70'
+$ metab api '/api/counterpart?page=/stack/70' -C checkout
 api: /api/counterpart?page=/stack/70
 status: 200
 {
@@ -801,7 +801,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/stack/70/changes/docs/guide.md'
+$ metab api '/api/counterpart?page=/stack/70/changes/docs/guide.md' -C checkout
 api: /api/counterpart?page=/stack/70/changes/docs/guide.md
 status: 200
 {
@@ -823,7 +823,7 @@ A file in a commit’s page is the same anchor on the commit’s page.
 ID is no page: the commit page refuses it.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/commit/6df6ba6b3b36f70b432b10b50b9a156ba27bc348'
+$ metab api '/api/counterpart?page=/commit/6df6ba6b3b36f70b432b10b50b9a156ba27bc348' -C checkout
 api: /api/counterpart?page=/commit/6df6ba6b3b36f70b432b10b50b9a156ba27bc348
 status: 200
 {
@@ -839,7 +839,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/commit/6df6ba6b3b36f70b432b10b50b9a156ba27bc348/docs/guide.md'
+$ metab api '/api/counterpart?page=/commit/6df6ba6b3b36f70b432b10b50b9a156ba27bc348/docs/guide.md' -C checkout
 api: /api/counterpart?page=/commit/6df6ba6b3b36f70b432b10b50b9a156ba27bc348/docs/guide.md
 status: 200
 {
@@ -855,7 +855,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/commit/07546660123c7a9cc68d94bfb95ba5947c7f510a'
+$ metab api '/api/counterpart?page=/commit/07546660123c7a9cc68d94bfb95ba5947c7f510a' -C checkout
 api: /api/counterpart?page=/commit/07546660123c7a9cc68d94bfb95ba5947c7f510a
 status: 200
 {
@@ -867,7 +867,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/commit/main'
+$ metab api '/api/counterpart?page=/commit/main' -C checkout
 api: /api/counterpart?page=/commit/main
 status: 200
 {
@@ -881,7 +881,7 @@ status: 200
 ## Test: an address that is no page has no counterpart
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/settings'
+$ metab api '/api/counterpart?page=/settings' -C checkout
 api: /api/counterpart?page=/settings
 status: 200
 {
@@ -893,7 +893,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/pull/0'
+$ metab api '/api/counterpart?page=/pull/0' -C checkout
 api: /api/counterpart?page=/pull/0
 status: 200
 {
@@ -907,7 +907,7 @@ status: 200
 A stack’s files are its header’s Diff summary, so it has no Files tab.
 
 ```console
-$ metab checkout --api '/api/counterpart?page=/stack/70/files'
+$ metab api '/api/counterpart?page=/stack/70/files' -C checkout
 api: /api/counterpart?page=/stack/70/files
 status: 200
 {
@@ -921,7 +921,7 @@ status: 200
 ## Test: a folder with no repository on github.com has no counterpart
 
 ```console
-$ metab plain --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C plain
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -933,7 +933,7 @@ status: 200
 ```
 
 ```console
-$ metab elsewhere --api '/api/counterpart?page=/view/README.md'
+$ metab api '/api/counterpart?page=/view/README.md' -C elsewhere
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -953,7 +953,7 @@ A mirror holds only its origin’s commits, so a pin is never asked about origin
 commit’s page maps when any of the mirror’s refs reaches it.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/counterpart?page=/view/g1-ZG9jcw/g1-Z3VpZGUubWQ'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/g1-ZG9jcw/g1-Z3VpZGUubWQ' -C https://github.com/octo/demo
 api: /api/counterpart?page=/view/g1-ZG9jcw/g1-Z3VpZGUubWQ
 status: 200
 {
@@ -969,7 +969,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/counterpart?page=/view/g1-ZG9jcw/'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/g1-ZG9jcw/' -C https://github.com/octo/demo
 api: /api/counterpart?page=/view/g1-ZG9jcw/
 status: 200
 {
@@ -985,7 +985,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/counterpart?page=/view/g1-bm9uZQ'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/g1-bm9uZQ' -C https://github.com/octo/demo
 api: /api/counterpart?page=/view/g1-bm9uZQ
 status: 200
 {
@@ -997,7 +997,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/counterpart?page=/view/README.md'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/README.md' -C https://github.com/octo/demo
 api: /api/counterpart?page=/view/README.md
 status: 200
 {
@@ -1009,7 +1009,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/counterpart?page=/commit/c691256511d05858850bc7684ae062fea0d41132'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/commit/c691256511d05858850bc7684ae062fea0d41132' -C https://github.com/octo/demo
 api: /api/counterpart?page=/commit/c691256511d05858850bc7684ae062fea0d41132
 status: 200
 {
@@ -1029,7 +1029,7 @@ status: 200
 The mirror knows `topic` is the default and `wip` is another branch.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo --api '/api/counterpart?page=/view/'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/' -C https://github.com/octo/demo
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -1045,7 +1045,7 @@ status: 200
 ```
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/tree/wip --api '/api/counterpart?page=/view/'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/' -C https://github.com/octo/demo/tree/wip
 selection: folder
 pin: 7a7d6596e515735d244dc1d942463c95851e139c (branch wip)
 api: /api/counterpart?page=/view/
@@ -1068,7 +1068,7 @@ Pull request 7’s head is on a fork, which only `refs/pull/7/head` reaches.
 The Files root has no named branch on origin.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab https://github.com/octo/demo/pull/7 --api '/api/counterpart?page=/view/'
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab api '/api/counterpart?page=/view/' -C https://github.com/octo/demo/pull/7
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
 pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader)
@@ -1094,7 +1094,7 @@ changes are not what the page shows.
 Its root still opens the repository.
 
 ```console
-$ metab checkout --ref main --api '/api/counterpart?page=/view/g1-UkVBRE1FLm1k'
+$ metab api '/api/counterpart?page=/view/g1-UkVBRE1FLm1k' -C checkout --ref main
 api: /api/counterpart?page=/view/g1-UkVBRE1FLm1k
 status: 200
 {
@@ -1110,7 +1110,7 @@ status: 200
 ```
 
 ```console
-$ metab checkout --ref local-work --api '/api/counterpart?page=/view/'
+$ metab api '/api/counterpart?page=/view/' -C checkout --ref local-work
 api: /api/counterpart?page=/view/
 status: 200
 {
@@ -1128,7 +1128,7 @@ status: 200
 ## Test: a request without a page is refused
 
 ```console
-$ metab checkout --api /api/counterpart
+$ metab api /api/counterpart -C checkout
 api: /api/counterpart
 status: 400
 {

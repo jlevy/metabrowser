@@ -1,5 +1,5 @@
 ## Pull requests 7 and 8 are read, then the catalog. A record the catalog has not seen change is current; 7 is open, and its docs check is still running.
-# metab https://github.com/octo/demo/pull/7 --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo/pull/7
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -29,7 +29,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -69,7 +69,7 @@ gh api repos/octo/demo/pulls/8/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/8/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 gh api graphql status number=8 cursor=start
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -107,7 +107,7 @@ gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
 ## The clock moves on 7200 s, to 2026-09-17T14:00:00Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -146,7 +146,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=8'
+# metab api '/api/plugin/github/pull?number=8' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=8
@@ -163,7 +163,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## The catalog vouches for open 7's conversation and head, and its record holds nothing `updated_at` does not track, so it is current. Its status does, its checks and whether it can merge, and the list's ask just scanned every open pull request's: 7's found its checks as its read left them, so it is current too, and its docs check is still pending.
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -180,7 +180,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## A visible page asks for 7, 8, and 10 and for 8's changed files. The store gives 8's list from its record's comparison, with no request to GitHub, so it goes first; then the records: 7 and 8 are current; 10 has no record, so it is read.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -266,7 +266,7 @@ gh api repos/octo/demo/pulls/10/comments?per_page=100&page=1
 gh api repos/octo/demo/pulls/10/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 ## 7's page asks for its automatic refresh. Its status alone is due, but its last full read was two hours ago, past FULL_REFRESH_S, and a visible page's record is read in full that often: every part is asked with its ETag, and GitHub answers 304 for all that did not change, and its status after it. A record read in full within that interval reads its status alone. The same ask probes the repository's list, one read of the row updated last, as a visible Pulls tab's ask would.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -307,7 +307,7 @@ gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -325,7 +325,7 @@ status: 200
 --- gh ---
 ## The clock moves on 5 s, to 2026-09-17T14:00:05Z.
 ## 7's page asks again while its docs check still runs. Its probe asks the issue and the first pages of the head's checks, whose first ask seeds what later probes compare with: a paid read of each page, counted as a change. So the status is read alone, an account check and one GraphQL query, and nothing of the record over REST.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -364,7 +364,7 @@ gh api repos/octo/demo/commits/85fcb2fa9e77eb5db485ffef445cbbc645d6db4a/check-ru
 gh api repos/octo/demo/commits/85fcb2fa9e77eb5db485ffef445cbbc645d6db4a/status?per_page=100&page=1
 gh api user
 gh api graphql status number=7 cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -382,7 +382,7 @@ status: 200
 --- gh ---
 ## The clock moves on 5 s, to 2026-09-17T14:00:10Z.
 ## Five seconds on, the next ask's probe sends the ETags that one kept beside the status, GitHub answers both pages 304, and nothing is due.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -410,7 +410,7 @@ gh api repos/octo/demo/commits/85fcb2fa9e77eb5db485ffef445cbbc645d6db4a/check-ru
 gh api repos/octo/demo/commits/85fcb2fa9e77eb5db485ffef445cbbc645d6db4a/status?per_page=100&page=1 (If-None-Match)
 ## Pull request 7 is force-pushed back to its earlier commit, where CI has finished. The next scan shows the row newer with another head: the record is stale and its head moved. A prefetch of 7 lists its files first, from the new head the row names against the mirror's base branch, then reads the record.
 ## The clock moves on 61 s, to 2026-09-17T14:01:11Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -445,7 +445,7 @@ status: 200
 --- gh ---
 gh api user
 gh api graphql catalog state=updated cursor=start
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -461,7 +461,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -534,7 +534,7 @@ gh api repos/octo/demo/issues/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/comments?per_page=100&page=1 (If-None-Match)
 gh api repos/octo/demo/pulls/7/reviews?per_page=100&page=1 (If-None-Match)
 gh api user (If-None-Match)
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull?number=7'
+# metab api '/api/plugin/github/pull?number=7' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull?number=7
@@ -550,7 +550,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-# metab https://github.com/octo/demo --api '/api/plugin/github/pull-files?number=7&limit=0'
+# metab api '/api/plugin/github/pull-files?number=7&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-files?number=7&limit=0
@@ -566,7 +566,7 @@ status: 200
 --- stderr ---
 --- gh ---
 ## This server's cores walk has spent the whole of speculative work's share of the ceiling this hour, before any page asked for the prefetch, so the lane kept nothing back from it. The ceiling itself has two thirds left, which what is on screen keeps. A visible page asks for 9 and for 10's and 9's changed files. The record is refused at once with `self_ceiling`, and the lists go on: the store gives 10's, which costs GitHub nothing, and 9's, which GitHub would give, is refused when its turn comes. From this ask on, the lane keeps a scan's records from the walk.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -629,7 +629,7 @@ status: 200
 {"records": [9], "files": [10, 9]}
 --- gh ---
 ## Every REST answer now reports 1,000 of 5,000 core points left, below the 25% floor. Nothing was observed when the lane started, so 9 is read; its answers stop the lane before 106.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch
@@ -704,7 +704,7 @@ gh api repos/octo/demo/pulls/9/reviews?per_page=100&page=1
 gh api user (If-None-Match)
 ## The clock moves on 5 s, to 2026-09-17T14:01:16Z.
 ## 7 is retitled on GitHub while the budget is that low, and its page's automatic ask probes it. The probe's own answer shows the budget below the floor, and the change it found is read in full all the same: the floor stops the reads the clock asks for, not a change found on the page the reader is looking at.
-# metab https://github.com/octo/demo --api /api/plugin/github/pull-refresh --data request.json
+# metab api /api/plugin/github/pull-refresh -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pull-refresh
@@ -748,7 +748,7 @@ gh api user (If-None-Match)
 gh api graphql status number=7 cursor=start
 ## GitHub refuses the catalog's next scan with its rate limit exhausted. The hold it leaves beside the catalog defers any prefetch until it lifts, in this process or another.
 ## The clock moves on 61 s, to 2026-09-17T14:02:17Z.
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-refresh --data request.json
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---
 api: /api/plugin/github/pulls-refresh
@@ -788,7 +788,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-# metab https://github.com/octo/demo --api /api/plugin/github/pulls-prefetch --data request.json
+# metab api /api/plugin/github/pulls-prefetch -C https://github.com/octo/demo --data request.json
 exit: 0
 --- stdout ---
 api: /api/plugin/github/pulls-prefetch

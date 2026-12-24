@@ -298,9 +298,9 @@ def test_a_stderr_whose_reader_has_gone_does_not_change_the_exit_status(
     env = _child_env()
     env.update({"METABROWSER_CACHE_DIR": str(tmp_path / "home"), "METABROWSER_LOG_LEVEL": "ERROR"})
     url = f"file://{github_origin(tmp_path).resolve()}"
-    for mode in (["--api", "/api/git/repo"], ["--no-serve"]):
+    for args in (["api", "/api/git/repo", "-C", url], ["fetch", url]):
         finished = subprocess.run(
-            [_metab(), url, *mode],
+            [_metab(), *args],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -308,7 +308,7 @@ def test_a_stderr_whose_reader_has_gone_does_not_change_the_exit_status(
             timeout=50,
             check=False,
         )
-        assert finished.returncode == 0, (mode, finished.stdout)
+        assert finished.returncode == 0, (args, finished.stdout)
         assert finished.stdout != b""
     # The second command found what the first cloned.
     assert len(list((tmp_path / "home" / "repos").iterdir())) == 1
@@ -331,7 +331,7 @@ def test_hangup_during_a_real_https_acquire_leaves_no_git_behind(
     env = _child_env()
     env.update({"METABROWSER_CACHE_DIR": str(tmp_path / "home"), "METABROWSER_LOG_LEVEL": "ERROR"})
     child = subprocess.Popen(
-        [_metab(), f"https://{marker}/stalled.git", "--no-serve"],
+        [_metab(), "fetch", f"https://{marker}/stalled.git"],
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
