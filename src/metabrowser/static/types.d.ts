@@ -4852,6 +4852,8 @@ declare global {
     error: string | null;
     /** The branch or tag the page goes with to a new commit, which the controller does. */
     follow: MetabrowserSourceFollow | null;
+    /** Event-log query anchor for failure or warning states; null otherwise. */
+    details: { at: string | null } | null;
   };
 
   /** A ref the page follows, and the commit it is at now. */

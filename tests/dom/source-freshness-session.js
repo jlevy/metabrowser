@@ -340,6 +340,7 @@ function paintOf(model) {
           ? `${offer.text} [${offer.button}] → ${offer.ref}`
           : `${offer.text} [${offer.button}]`,
     error: model.error,
+    details: model.details,
   };
 }
 
@@ -690,7 +691,265 @@ async function checkMountedFooter() {
     "reload offer vanished",
   );
   assert(footer.querySelector(".source-freshness-label") === null, "offer left a blank label");
+  assert(
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "a plain reload offer showed a Details toggle",
+  );
   controller.dispose();
+}
+
+async function checkMountedDetails() {
+  const document = new FakeDocument();
+  document.visibilityState = "visible";
+  const footer = document.createElement("div");
+  footer.hidden = true;
+  document.body.append(footer);
+  let next = { ...recorded.failed };
+  const shown = { pin: next.pin, ref: next.ref };
+  const ensured = [];
+  const waits = [];
+  const detailCalls = [];
+  let failAssets = false;
+  let hasReports = true;
+  let holdDetails = null;
+  const mb = {
+    failureDetailsQuery(at) {
+      return {
+        client: hasReports ? "pg123" : null,
+        since: at ? `since:${at}` : null,
+        until: at ? `until:${at}` : null,
+      };
+    },
+    eventReports: {
+      page: "pg123",
+      wait(name, options) {
+        const record = { name, options, ended: null };
+        waits.push(record);
+        return {
+          startedAt: options.startedAt,
+          isLate: () => record.late === true,
+          end(outcome) {
+            record.ended = outcome;
+          },
+        };
+      },
+      async showDetails(panel, query, options) {
+        const call = { query, signal: options.signal, aborted: false };
+        options.signal.addEventListener("abort", () => {
+          call.aborted = true;
+        });
+        detailCalls.push(call);
+        if (holdDetails !== null) {
+          await holdDetails;
+        }
+        if (options.signal.aborted) {
+          return;
+        }
+        const link = document.createElement("a");
+        link.className = "event-log-json-link";
+        link.textContent = JSON.stringify(query);
+        panel.replaceChildren(link);
+      },
+    },
+  };
+  const { MetabrowserSourceFreshness: browser } = loadProductionModules({
+    window: {
+      METABROWSER_SOURCE_PIN: shown,
+      METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 10000 },
+      MetabrowserAssets: {
+        async ensureAsset(name) {
+          ensured.push(name);
+          if (failAssets) {
+            throw new Error("asset failed");
+          }
+        },
+      },
+      metabrowser: mb,
+      location: { pathname: "/view/" },
+      setTimeout: () => 1,
+      clearTimeout() {},
+      addEventListener() {},
+    },
+    document,
+    HTMLElement: FakeElement,
+    AbortController,
+    performance: { now: () => 42 },
+    fetch: async () => ({ status: 200, headers: new Headers(), json: async () => next }),
+  });
+
+  // 1. Failure renders Details toggle + panel, opens with outcome.at, aborts on close.
+  const controller = browser.mount(footer);
+  await settle();
+  const toggle = footer.querySelector(".source-freshness-details-toggle");
+  assert(toggle !== null && !toggle.hidden, "failure did not render a Details toggle");
+  assert(toggle.getAttribute("aria-expanded") === "false", "Details toggle started expanded");
+  const panelId = toggle.getAttribute("aria-controls");
+  const panel = footer.querySelector(".event-log-details.source-freshness-details");
+  assert(panel !== null && panel.id === panelId && panel.hidden, "Details panel wiring mismatch");
+
+  let release = () => {};
+  holdDetails = new Promise((resolve) => {
+    release = resolve;
+  });
+  toggle.click();
+  assert(toggle.getAttribute("aria-expanded") === "true" && !panel.hidden, "panel did not open");
+  await settle();
+  assert(ensured.includes("event-reports"), "Details did not ensure event-reports");
+  assert(!ensured.includes("sdk-views"), "Details unnecessarily reloaded sdk-views");
+  assert(detailCalls.length === 1, "Details did not call showDetails");
+  assert(
+    JSON.stringify(detailCalls[0].query) ===
+      JSON.stringify({
+        client: "pg123",
+        since: `since:${recorded.failed.last_outcome.at}`,
+        until: `until:${recorded.failed.last_outcome.at}`,
+      }),
+    `wrong failure query: ${JSON.stringify(detailCalls[0].query)}`,
+  );
+  toggle.click();
+  assert(detailCalls[0].aborted, "closing Details did not abort in-flight read");
+  assert(toggle.getAttribute("aria-expanded") === "false" && panel.hidden, "panel did not close");
+  release();
+  holdDetails = null;
+  await settle();
+  assert(panel.childNodes.length === 0, "aborted Details still painted after close");
+
+  // 2. Focus on toggle and inside panel survives paint() repaints.
+  toggle.click();
+  await settle();
+  const link = panel.querySelector(".event-log-json-link");
+  assert(link !== null, "Details did not render its content");
+  link.focus();
+  next = { ...recorded.failed, last_fetch_at: "2026-09-23T12:04:00Z" };
+  await controller.poll();
+  assert(document.activeElement === link, "repaint lost focus inside open Details panel");
+  toggle.focus();
+  next = { ...recorded.failed, last_fetch_at: "2026-09-23T12:03:00Z" };
+  await controller.poll();
+  assert(document.activeElement === toggle, "repaint lost focus on Details toggle");
+
+  // 3. Refreshing hides Details until onLate fires; late state clears on end.
+  next = { ...recorded.refresh_started.status };
+  await controller.poll();
+  await settle();
+  assert(
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "normal refresh showed Details before onLate",
+  );
+  assert(waits.length === 1 && waits[0].name === "source:refresh", "refresh wait not registered");
+  assert(typeof waits[0].options.onLate === "function", "refresh wait omitted onLate");
+  waits[0].late = true;
+  waits[0].options.onLate(5200);
+  const lateToggle = footer.querySelector(".source-freshness-details-toggle");
+  assert(lateToggle !== null && !lateToggle.hidden, "onLate did not expose Details toggle");
+  lateToggle.click();
+  await settle();
+  assert(
+    JSON.stringify(detailCalls.at(-1).query) ===
+      JSON.stringify({ client: "pg123", since: null, until: null }),
+    `late Details used wrong query: ${JSON.stringify(detailCalls.at(-1).query)}`,
+  );
+  next = {
+    ...recorded.refreshed,
+    pin: shown.pin,
+    ref: shown.ref,
+    latest: shown.pin,
+    follows: false,
+    stale: false,
+    probe_every_s: null,
+  };
+  await controller.poll();
+  await settle();
+  assert(waits[0].ended === "ok", `refresh wait ended as ${waits[0].ended}`);
+  assert(footer.hidden, "healthy refreshed status stayed visible");
+  assert(panel.hidden && panel.childNodes.length === 0, "refresh end did not close Details panel");
+
+  // 4. Next refresh starts without stale late state; dispose() aborts in-flight Details read and cancels active wait.
+  next = { ...recorded.refresh_started.status };
+  await controller.poll();
+  await settle();
+  assert(
+    footer.querySelector(".source-freshness-details-toggle") === null,
+    "second refresh inherited stale late state",
+  );
+  assert(waits.length === 2, "second refresh wait not registered");
+  waits[1].late = true;
+  waits[1].options.onLate(5000);
+  holdDetails = new Promise((resolve) => {
+    release = resolve;
+  });
+  footer.querySelector(".source-freshness-details-toggle").click();
+  await settle();
+  const inFlight = detailCalls.at(-1);
+  controller.dispose();
+  assert(inFlight.aborted, "dispose did not abort in-flight Details read");
+  assert(waits[1].ended === "cancelled", `dispose ended wait as ${waits[1].ended}`);
+  release();
+  holdDetails = null;
+  await settle();
+  assert(
+    panel.hidden && panel.childNodes.length === 0,
+    "dispose did not hide and clear Details panel",
+  );
+
+  // 4b. Open Details re-queries when failure timestamp changes (C1) and warning without failed uses at: null (C2).
+  const warningOnly = browser.describe(
+    {
+      ...recorded.failed,
+      selection_state: "not_found",
+      last_outcome: { operation: "refresh", outcome: "succeeded", at: "2026-09-17T12:00:00Z" },
+    },
+    { shown, nowMs: Date.parse("2026-09-17T12:05:00Z") },
+  );
+  assert(
+    warningOnly.details?.at === null,
+    `warning without failed should use at: null, got ${JSON.stringify(warningOnly.details)}`,
+  );
+  next = {
+    ...recorded.failed,
+    last_outcome: { ...recorded.failed.last_outcome, at: "2026-09-17T12:01:00Z" },
+  };
+  const requery = browser.mount(footer);
+  await settle();
+  footer.querySelector(".source-freshness-details-toggle").click();
+  await settle();
+  const callsBefore = detailCalls.length;
+  next = {
+    ...recorded.failed,
+    last_outcome: { ...recorded.failed.last_outcome, at: "2026-09-17T12:09:00Z" },
+  };
+  await requery.poll();
+  await settle();
+  assert(detailCalls.length > callsBefore, "Details did not re-query when details.at changed");
+  assert(
+    detailCalls.at(-1).query.since === "since:2026-09-17T12:09:00Z",
+    `Details re-query used stale timestamp: ${JSON.stringify(detailCalls.at(-1).query)}`,
+  );
+  requery.dispose();
+
+  // 5. Missing eventReports and rejected asset loads show readable notes.
+  hasReports = false;
+  mb.eventReports = undefined;
+  next = { ...recorded.failed };
+  const fallback = browser.mount(footer);
+  await settle();
+  footer.querySelector(".source-freshness-details-toggle").click();
+  await settle();
+  assert(
+    footer.querySelector(".event-log-details-note")?.textContent ===
+      "The event log is not available here.",
+    "missing eventReports did not show fallback note",
+  );
+  footer.querySelector(".source-freshness-details-toggle").click();
+  failAssets = true;
+  footer.querySelector(".source-freshness-details-toggle").click();
+  await settle();
+  assert(
+    footer.querySelector(".event-log-details-note")?.textContent ===
+      "The event log could not be read.",
+    "failed asset load did not show fallback note",
+  );
+  fallback.dispose();
 }
 
 async function runDeadlines() {
@@ -756,6 +1015,7 @@ async function runDeadlines() {
 async function run() {
   await runDeadlines();
   await checkMountedFooter();
+  await checkMountedDetails();
   const steps = [];
   // The steps of a page's own ask, printed under the `asks` argument: one transcript of
   // every step is more than the golden runner can match as one block.
