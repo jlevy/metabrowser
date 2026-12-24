@@ -104,6 +104,8 @@ from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 from metabrowser.objects.common import (
     Actor,
     CommitSha,
+    IssueTypeSummary,
+    MilestoneSummary,
     UtcTimestamp,
     format_utc_timestamp,
 )
@@ -113,9 +115,12 @@ REPO_METADATA_ROUTE: Final = "/api/plugin/github/repo-metadata"
 # ``pull_stacks.STACK_FRESHNESS_S``): repository standing metadata changes slowly and a
 # reader's explicit retry still refreshes immediately when no rate-limit hold applies.
 REPO_METADATA_FRESH_FOR_S: Final = 300.0
-# Matches the GraphQL query bounds ``releases(first: 10)`` and ``repositoryTopics(first: 20)``.
+# Matches the GraphQL query bounds ``releases(first: 10)``, ``repositoryTopics(first: 20)``,
+# ``issueTypes(first: 20)``, and ``milestones(first: 20, states: OPEN)``.
 REPO_METADATA_MAX_RELEASES: Final = 10
 REPO_METADATA_MAX_TOPICS: Final = 20
+REPO_METADATA_MAX_ISSUE_TYPES: Final = 20
+REPO_METADATA_MAX_MILESTONES: Final = 20
 # Model 3 hybrid blob spillover threshold (spec: 4-16 KiB). Release descriptions at or
 # above 4 KiB (JSON-escaped UTF-8 bytes) spill their full text into ProviderBlobStore so
 # the SQLite row stays well below ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB) even
@@ -150,6 +155,11 @@ REPO_METADATA_SCHEMA_VERSION: Final = provider_format.REPO_METADATA_SCHEMA_VERSI
 _COMMIT_SHA_RE: Final = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _SAFE_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SAFE_BLOB_KEY_RE: Final = re.compile(r"^release-[A-Za-z0-9_-]{1,64}$")
+_ISSUE_TYPE_COLOR_RE: Final = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_MILESTONE_STATES: Final[dict[str, Literal["open", "closed"]]] = {
+    "OPEN": "open",
+    "CLOSED": "closed",
+}
 _CI_STATES: Final[dict[str, Literal["success", "failure", "pending", "error", "expected"]]] = {
     "SUCCESS": "success",
     "FAILURE": "failure",
@@ -178,12 +188,25 @@ query RepoPulseMeta($owner: String!, $name: String!) {
     isArchived
     isTemplate
     isFork
+    hasIssuesEnabled
     parent { nameWithOwner url }
     stargazerCount
     forkCount
     watchers { totalCount }
     licenseInfo { spdxId key name }
     repositoryTopics(first: 20) { nodes { topic { name } } }
+    issueTypes(first: 20) { nodes { name color description } }
+    milestones(first: 20, states: OPEN) {
+      totalCount
+      nodes {
+        number
+        title
+        state
+        dueOn
+        openIssues: issues(states: OPEN) { totalCount }
+        closedIssues: issues(states: CLOSED) { totalCount }
+      }
+    }
     openIssues: issues(states: OPEN) { totalCount }
     openPullRequests: pullRequests(states: OPEN) { totalCount }
     defaultBranchRef {
@@ -272,11 +295,19 @@ class RepositoryStanding(_Model):
     is_archived: StrictBool
     is_template: StrictBool
     is_fork: StrictBool
+    has_issues_enabled: StrictBool = True
     parent: RepositoryParent | None = None
     description: str | None = None
     homepage_url: str | None = None
     license: RepositoryLicense | None = None
     topics: tuple[str, ...] = Field(default=(), max_length=REPO_METADATA_MAX_TOPICS)
+    issue_types: tuple[IssueTypeSummary, ...] = Field(
+        default=(), max_length=REPO_METADATA_MAX_ISSUE_TYPES
+    )
+    milestones: tuple[MilestoneSummary, ...] = Field(
+        default=(), max_length=REPO_METADATA_MAX_MILESTONES
+    )
+    milestones_total: int = Field(default=0, ge=0)
     open_issues: int = Field(ge=0)
     open_pull_requests: int = Field(ge=0)
     default_branch: str | None = None
@@ -611,6 +642,8 @@ def parse_repo_pulse_meta(
     is_archived = _strict_bool(repo.get("isArchived"))
     is_template = _strict_bool(repo.get("isTemplate"))
     is_fork = _strict_bool(repo.get("isFork"))
+    raw_has_issues = repo.get("hasIssuesEnabled")
+    has_issues_enabled = True if raw_has_issues is None else _strict_bool(raw_has_issues)
     raw_visibility = repo.get("visibility")
     visibility: Literal["public", "private", "internal"] = (
         _VISIBILITIES[raw_visibility]
@@ -682,6 +715,95 @@ def parse_repo_pulse_meta(
                         seen_topics.add(cleaned)
                         topics.append(cleaned)
 
+    issue_types: list[IssueTypeSummary] = []
+    seen_issue_types: set[str] = set()
+    raw_issue_types = repo.get("issueTypes")
+    if isinstance(raw_issue_types, Mapping):
+        type_nodes = raw_issue_types.get("nodes")
+        if isinstance(type_nodes, list):
+            for node in type_nodes:
+                if len(issue_types) >= REPO_METADATA_MAX_ISSUE_TYPES:
+                    break
+                if not isinstance(node, Mapping):
+                    continue
+                raw_type_name = node.get("name")
+                if not isinstance(raw_type_name, str) or not raw_type_name.strip():
+                    continue
+                type_name = cut_escaped(raw_type_name.strip(), 128)[0]
+                type_key = type_name.casefold()
+                if type_key in seen_issue_types:
+                    continue
+                seen_issue_types.add(type_key)
+                raw_color = node.get("color")
+                type_color: str | None = None
+                if isinstance(raw_color, str):
+                    candidate = raw_color.strip().lower()
+                    if _ISSUE_TYPE_COLOR_RE.fullmatch(candidate):
+                        type_color = candidate
+                issue_types.append(
+                    IssueTypeSummary(
+                        name=type_name,
+                        color=type_color,
+                        description=_optional_text(node.get("description"), 512),
+                    )
+                )
+
+    milestones: list[MilestoneSummary] = []
+    seen_milestones: set[int] = set()
+    milestones_total = 0
+    raw_milestones = repo.get("milestones")
+    if isinstance(raw_milestones, Mapping):
+        raw_total = raw_milestones.get("totalCount")
+        if raw_total is not None:
+            milestones_total = _non_negative_int(raw_total)
+        milestone_nodes = raw_milestones.get("nodes")
+        if isinstance(milestone_nodes, list):
+            for node in milestone_nodes:
+                if len(milestones) >= REPO_METADATA_MAX_MILESTONES:
+                    break
+                if not isinstance(node, Mapping):
+                    continue
+                raw_num = node.get("number")
+                raw_ms_title = node.get("title")
+                raw_ms_state = node.get("state")
+                if (
+                    type(raw_num) is not int
+                    or raw_num < 1
+                    or raw_num in seen_milestones
+                    or not isinstance(raw_ms_title, str)
+                    or not raw_ms_title.strip()
+                    or not isinstance(raw_ms_state, str)
+                    or raw_ms_state.upper() not in _MILESTONE_STATES
+                ):
+                    continue
+                seen_milestones.add(raw_num)
+                raw_open = node.get("openIssues")
+                raw_closed = node.get("closedIssues")
+                ms_open = (
+                    raw_open.get("totalCount")
+                    if isinstance(raw_open, Mapping)
+                    and type(raw_open.get("totalCount")) is int
+                    and raw_open["totalCount"] >= 0
+                    else None
+                )
+                ms_closed = (
+                    raw_closed.get("totalCount")
+                    if isinstance(raw_closed, Mapping)
+                    and type(raw_closed.get("totalCount")) is int
+                    and raw_closed["totalCount"] >= 0
+                    else None
+                )
+                milestones.append(
+                    MilestoneSummary(
+                        number=raw_num,
+                        title=cut_escaped(raw_ms_title.strip(), 256)[0],
+                        state=_MILESTONE_STATES[raw_ms_state.upper()],
+                        due_on=_normalize_timestamp(node.get("dueOn")),
+                        open_issues=ms_open,
+                        closed_issues=ms_closed,
+                    )
+                )
+
     default_branch: str | None = None
     default_branch_head_oid: str | None = None
     default_branch_ci_state: (
@@ -744,11 +866,15 @@ def parse_repo_pulse_meta(
         is_archived=is_archived,
         is_template=is_template,
         is_fork=is_fork,
+        has_issues_enabled=has_issues_enabled,
         parent=parent,
         description=_optional_text(repo.get("description"), _MAX_DESCRIPTION_BYTES),
         homepage_url=safe_http_url(repo.get("homepageUrl")),
         license=license_obj,
         topics=tuple(topics),
+        issue_types=tuple(issue_types),
+        milestones=tuple(milestones),
+        milestones_total=milestones_total,
         open_issues=open_issues,
         open_pull_requests=open_pull_requests,
         default_branch=default_branch,
@@ -868,6 +994,23 @@ def read_repo_metadata(
 
     raw = catalog_read_v7(home, slug, query, default=None)
     return _decode_row(raw, source=source)
+
+
+def cached_has_issues_enabled(
+    home: Path,
+    slug: str,
+    source: str,
+    *,
+    reader: str | None = None,
+) -> bool | None:
+    """Return cached ``has_issues_enabled`` with zero disk side effects, or ``None`` if uncached."""
+    record = read_repo_metadata(home, slug, source, reader=reader)
+    if record is None or record.payload is None:
+        return None
+    stamp = last_refresh(home, source, record)
+    if stamp is not None and stamp.reader is not None and stamp.reader != record.reader:
+        return None
+    return bool(record.payload.repository.standing.has_issues_enabled)
 
 
 def read_release_notes(
@@ -1373,6 +1516,8 @@ __all__ = [
     "REPO_METADATA_EXCERPT_BYTES",
     "REPO_METADATA_FRESH_FOR_S",
     "REPO_METADATA_INLINE_RELEASE_NOTES_BYTES",
+    "REPO_METADATA_MAX_ISSUE_TYPES",
+    "REPO_METADATA_MAX_MILESTONES",
     "REPO_METADATA_MAX_PAYLOAD_BYTES",
     "REPO_METADATA_MAX_RELEASES",
     "REPO_METADATA_MAX_RELEASE_NOTES_BYTES",
@@ -1390,6 +1535,7 @@ __all__ = [
     "RepositoryMetadataObject",
     "RepositoryParent",
     "RepositoryStanding",
+    "cached_has_issues_enabled",
     "compute_content_revision",
     "encode_release_notes_owners",
     "envelope_etag",

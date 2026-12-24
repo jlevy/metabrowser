@@ -100,6 +100,7 @@ from tests.github_pull_fixture import (
     make_v5_catalog,
     make_v6_catalog,
     make_v7_catalog,
+    make_v8_catalog,
     ok,
     releases_entries,
     releases_link,
@@ -339,11 +340,10 @@ def _init_git_repo_with_plain_tags(
 # ── 1. Zero CATALOG_SCHEMA bump, PK B-tree range scan, newer_cache, chmod 500 ──
 
 
-def test_storage_keeps_schema_v8_decoupled_from_checkpoint_and_uses_pk_index(
+def test_storage_keeps_schema_decoupled_from_checkpoint_and_uses_pk_index(
     repository: ListedRepository,
     fixed_clock: list[Any],
 ) -> None:
-    assert CATALOG_SCHEMA == 8
     seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
     before_state = read_catalog(repository.home, repository.slug)
     assert before_state is not None
@@ -359,7 +359,7 @@ def test_storage_keeps_schema_v8_decoupled_from_checkpoint_and_uses_pk_index(
 
     db_path = _catalog_db_path(repository)
     with contextlib.closing(sqlite3.connect(db_path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (CATALOG_SCHEMA,)
         assert (
             db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='repo_releases'"
@@ -412,10 +412,11 @@ def test_future_catalog_schema_refused_as_newer_cache_without_gh_calls(
         (5, make_v5_catalog),
         (6, make_v6_catalog),
         (7, make_v7_catalog),
-        (8, None),
+        (8, make_v8_catalog),
+        (9, None),
     ],
 )
-def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effects(
+def test_readonly_chmod_500_v5_through_v9_caches_leave_zero_wal_or_shm_side_effects(
     repository: ListedRepository,
     version: int,
     downgrade: Any,

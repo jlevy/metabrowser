@@ -51,6 +51,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     REPO_METADATA_ROUTE,
     REPO_PULSE_META_QUERY,
     RepoMetadataView,
+    cached_has_issues_enabled,
     envelope_etag,
     parse_repo_pulse_meta,
     publish_repo_metadata,
@@ -1454,3 +1455,92 @@ def test_parse_and_refresh_validate_repository_id_and_bound_license_spdx(
     assert after_mismatch.last_refresh.outcome == "unreadable"
     assert after_mismatch.payload.repository.title == "octo/demo-renamed"
     assert after_mismatch.payload.repository.standing.stars == 42
+
+
+def test_parse_and_cache_has_issues_enabled_issue_types_and_milestones(
+    repository: ListedRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Uncached repository reports None with zero disk writes.
+    before_disk = _fingerprint(repository.home)
+    assert cached_has_issues_enabled(repository.home, repository.slug, repository.source) is None
+    assert _fingerprint(repository.home) == before_disk
+
+    data = repo_metadata_data(
+        has_issues_enabled=False,
+        issue_types=[
+            {"name": "Bug", "color": "RED", "description": "Defect"},
+            {"name": "bug", "color": "GREEN", "description": "Duplicate ignored"},
+            {"name": "Custom", "color": "#not-an-enum", "description": "Color dropped"},
+            {"name": "", "color": "BLUE", "description": "Empty ignored"},
+        ],
+        milestones=[
+            {
+                "number": 2,
+                "title": "v2.0",
+                "state": "OPEN",
+                "dueOn": "2026-12-31T23:59:59+00:00",
+                "openIssues": {"totalCount": 4},
+                "closedIssues": {"totalCount": 1},
+            },
+            {
+                "number": 2,
+                "title": "Duplicate number ignored",
+                "state": "OPEN",
+                "dueOn": None,
+                "openIssues": {"totalCount": 0},
+                "closedIssues": {"totalCount": 0},
+            },
+            {
+                "number": 3,
+                "title": "Invalid state ignored",
+                "state": "DRAFT",
+                "dueOn": None,
+            },
+        ],
+        milestones_total=5,
+    )
+    payload, rev_disabled, _ = parse_repo_pulse_meta(data, expected_login=READER, fetched_at=STAMP)
+    standing = payload.repository.standing
+    assert standing.has_issues_enabled is False
+    assert [(item.name, item.color) for item in standing.issue_types] == [
+        ("Bug", "red"),
+        ("Custom", None),
+    ]
+    assert standing.milestones_total == 5
+    assert len(standing.milestones) == 1
+    assert standing.milestones[0].number == 2
+    assert standing.milestones[0].title == "v2.0"
+    assert standing.milestones[0].due_on == "2026-12-31T23:59:59Z"
+    assert standing.milestones[0].open_issues == 4
+    assert standing.milestones[0].closed_issues == 1
+
+    # Enabling issues changes the content revision deterministically.
+    data_enabled = repo_metadata_data(has_issues_enabled=True)
+    _, rev_enabled, _ = parse_repo_pulse_meta(data_enabled, expected_login=READER, fetched_at=STAMP)
+    assert rev_enabled != rev_disabled
+
+    # Cached has_issues_enabled reflects persisted standing with zero disk side effects.
+    _gh(
+        tmp_path,
+        monkeypatch,
+        {"graphql:repo-metadata": ok("graphql:repo-metadata", {"data": data})},
+    )
+    asyncio.run(refresh_repo_metadata(repository))
+    LOCAL_SQLITE_POOL.close_all()
+    before_ro = _fingerprint(repository.home)
+    assert cached_has_issues_enabled(repository.home, repository.slug, repository.source) is False
+    assert _fingerprint(repository.home) == before_ro
+
+
+def test_legacy_repo_metadata_payload_without_issue_fields_decodes_cleanly() -> None:
+    data = repo_metadata_data()
+    payload, _, _ = parse_repo_pulse_meta(data, expected_login=READER, fetched_at=STAMP)
+    dumped = json.loads(payload.model_dump_json())
+    standing = dumped["repository"]["standing"]
+    for field in ("has_issues_enabled", "issue_types", "milestones", "milestones_total"):
+        del standing[field]
+    decoded = repo_metadata.RepoMetadataPayload.model_validate(dumped)
+    assert decoded.repository.standing.has_issues_enabled is True
+    assert decoded.repository.standing.issue_types == ()
+    assert decoded.repository.standing.milestones == ()
+    assert decoded.repository.standing.milestones_total == 0

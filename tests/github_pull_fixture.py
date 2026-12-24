@@ -1697,8 +1697,66 @@ def delete_repo_op(home: Path, slug: str, key: str) -> None:
     )
 
 
+def _drop_v9_issues_objects(db: Any) -> None:
+    """Drop v9 issues tables/FTS5 and v9 ``pulls`` secondary indexes."""
+    db.execute("DROP TABLE IF EXISTS issues_fts")
+    db.execute("DROP TABLE IF EXISTS issues")
+    db.execute("DROP TABLE IF EXISTS issue_ops")
+    db.execute("DROP INDEX IF EXISTS pulls_created_number")
+    db.execute("DROP INDEX IF EXISTS pulls_state_created_number")
+    db.execute("DROP INDEX IF EXISTS pulls_comments_number")
+    db.execute("DROP INDEX IF EXISTS pulls_reactions_number")
+
+
+def _downgrade_pulls_to_v6(db: Any) -> None:
+    """Restore the v6–v8 10-column ``pulls`` table and ``pulls_fts`` from a v9 catalog."""
+    _drop_v9_issues_objects(db)
+    db.execute("DROP TABLE IF EXISTS pulls_fts")
+    db.execute("DROP INDEX IF EXISTS pulls_head_repo_number")
+    db.execute("DROP INDEX IF EXISTS pulls_author_number")
+    db.execute("DROP INDEX IF EXISTS pulls_updated_number")
+    db.execute("DROP INDEX IF EXISTS pulls_state_updated_number")
+    db.execute("ALTER TABLE pulls RENAME TO pulls_v9_old")
+    db.execute(
+        "CREATE TABLE pulls("
+        "number INTEGER PRIMARY KEY, "
+        "state TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL, "
+        "body TEXT NOT NULL, "
+        "title TEXT NOT NULL DEFAULT '', "
+        "author TEXT NOT NULL DEFAULT '', "
+        "head_repository TEXT NOT NULL DEFAULT '', "
+        "head_ref TEXT NOT NULL DEFAULT '', "
+        "draft INTEGER NOT NULL DEFAULT 0, "
+        "merged_at TEXT)"
+    )
+    db.execute(
+        "INSERT INTO pulls("
+        "number, state, updated_at, body, title, author, head_repository, head_ref, draft, merged_at"
+        ") SELECT "
+        "number, state, updated_at, body, title, author, head_repository, head_ref, draft, merged_at "
+        "FROM pulls_v9_old"
+    )
+    db.execute("DROP TABLE pulls_v9_old")
+    db.execute("CREATE INDEX pulls_updated_number ON pulls(updated_at DESC, number DESC)")
+    db.execute(
+        "CREATE INDEX pulls_state_updated_number ON pulls(state, updated_at DESC, number DESC)"
+    )
+    db.execute(
+        "CREATE INDEX pulls_head_repo_number ON pulls(head_repository COLLATE NOCASE, number DESC)"
+    )
+    db.execute("CREATE INDEX pulls_author_number ON pulls(author COLLATE NOCASE, number DESC)")
+    db.execute(
+        "CREATE VIRTUAL TABLE pulls_fts USING fts5("
+        "title, author, head_ref, "
+        "content='pulls', content_rowid='number', tokenize='unicode61')"
+    )
+    db.execute("INSERT INTO pulls_fts(pulls_fts) VALUES('rebuild')")
+
+
 def _downgrade_pulls_to_pre_v6(db: Any, *, keep_activity_indexes: bool) -> None:
     """Restore the pre-v6 4-column ``pulls`` table without v6 indexes or ``pulls_fts``."""
+    _drop_v9_issues_objects(db)
     db.execute("DROP TABLE IF EXISTS pulls_fts")
     db.execute("DROP INDEX IF EXISTS pulls_head_repo_number")
     db.execute("DROP INDEX IF EXISTS pulls_author_number")
@@ -1845,6 +1903,7 @@ def make_v6_catalog(repository: ListedRepository) -> None:
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
             db.execute("DROP TABLE IF EXISTS repo_metadata")
+            _downgrade_pulls_to_v6(db)
             db.execute("PRAGMA user_version=6")
 
 
@@ -1865,7 +1924,27 @@ def make_v7_catalog(repository: ListedRepository) -> None:
         with db:
             db.execute("DROP TABLE IF EXISTS commit_attributions")
             db.execute("DROP TABLE IF EXISTS contributor_profiles")
+            _downgrade_pulls_to_v6(db)
             db.execute("PRAGMA user_version=7")
+
+
+def make_v8_catalog(repository: ListedRepository) -> None:
+    """Downgrade a catalog to the schema-8 WAL format (before v9 issues catalog)."""
+    import sqlite3
+
+    from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
+    from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    relative = source_pulls_catalog(repository.slug)
+    LOCAL_SQLITE_POOL.close_database(repository.home, relative)
+    clear_warm_overlay()
+    path = repository.home / relative
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        with db:
+            _downgrade_pulls_to_v6(db)
+            db.execute("PRAGMA user_version=8")
 
 
 def seed_catalog(
@@ -1960,9 +2039,39 @@ def repo_metadata_data(
     open_pull_requests: int = 2,
     ci_state: str | None = "SUCCESS",
     release_notes: str = "Bug fixes and polish.",
+    has_issues_enabled: bool = True,
+    issue_types: list[dict[str, Any]] | None = None,
+    milestones: list[dict[str, Any]] | None = None,
+    milestones_total: int | None = None,
 ) -> dict[str, Any]:
     """Synthetic ``RepoPulseMeta`` GraphQL ``data`` payload for ``octo/demo``."""
     head_oid = origin["topic"] if origin is not None else "c691256511d05858850bc7684ae062fea0d41132"
+    resolved_issue_types = (
+        [
+            {"name": "Bug", "color": "RED", "description": "A reported defect"},
+            {"name": "Feature", "color": "BLUE", "description": "A new capability"},
+            {"name": "Task", "color": "YELLOW", "description": "A scoped work item"},
+        ]
+        if issue_types is None
+        else issue_types
+    )
+    resolved_milestones = (
+        [
+            {
+                "number": 1,
+                "title": "v1.3",
+                "state": "OPEN",
+                "dueOn": "2026-11-01T00:00:00Z",
+                "openIssues": {"totalCount": 3},
+                "closedIssues": {"totalCount": 7},
+            }
+        ]
+        if milestones is None
+        else milestones
+    )
+    resolved_milestones_total = (
+        len(resolved_milestones) if milestones_total is None else milestones_total
+    )
     latest = {
         "id": "RE_kwDOdemo0002",
         "tagName": "v1.2.0",
@@ -2004,6 +2113,7 @@ def repo_metadata_data(
             "isArchived": False,
             "isTemplate": False,
             "isFork": False,
+            "hasIssuesEnabled": has_issues_enabled,
             "parent": None,
             "stargazerCount": stars,
             "forkCount": forks,
@@ -2014,6 +2124,11 @@ def repo_metadata_data(
                     {"topic": {"name": "git"}},
                     {"topic": {"name": "python"}},
                 ]
+            },
+            "issueTypes": {"nodes": resolved_issue_types},
+            "milestones": {
+                "totalCount": resolved_milestones_total,
+                "nodes": resolved_milestones,
             },
             "openIssues": {"totalCount": open_issues},
             "openPullRequests": {"totalCount": open_pull_requests},

@@ -791,7 +791,7 @@ cache: problem: 1 cached source store(s) cannot be read by this release
   directory: [SANDBOX]/future-cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
-  octo-demo-0123456789a/provider/[FORMAT]/catalog.sqlite3: newer: catalog schema 99, where this release reads up to 8
+  octo-demo-0123456789a/provider/[FORMAT]/catalog.sqlite3: newer: catalog schema 99, where this release reads up to 9
   fix: Open the repository in Metabrowser and choose Reset saved data on its GitHub notice, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C . --data -` in a checkout of it. Either clears only what this version of Metabrowser saved for the repository, and the next refresh fetches it again. Affected: octo-demo-0123456789a.
 ? 0
 ```
