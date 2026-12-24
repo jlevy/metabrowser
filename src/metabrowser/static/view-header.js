@@ -149,11 +149,12 @@
       const standing = parts.hasStanding
         ? `<div class="view-header-standing page-header-line" data-repo-standing>${parts.standingHtml ?? ""}</div>`
         : "";
+      const iconId = parts.iconId ? ` data-page-icon="${esc(parts.iconId)}"` : "";
       return (
         `<div class="file-header view-header${parts.className ? ` ${parts.className}` : ""}" data-path="${esc(parts.path)}" data-kbd-badge-anchor>` +
         `<div class="view-header-eyebrow">${parts.eyebrow}</div>` +
         '<div class="view-header-heading">' +
-        `<span class="view-header-icon file-identity-icon${parts.iconClass ? ` ${parts.iconClass}` : ""}"${parts.iconStyle ? ` style="${esc(parts.iconStyle)}"` : ""} aria-hidden="true">${parts.iconHtml}</span>` +
+        `<span class="view-header-icon file-identity-icon${parts.iconClass ? ` ${parts.iconClass}` : ""}"${parts.iconStyle ? ` style="${esc(parts.iconStyle)}"` : ""}${iconId} aria-hidden="true">${parts.iconHtml}</span>` +
         '<div class="view-header-title-group">' +
         `<h1 class="view-header-title page-heading">${esc(parts.title)}</h1>` +
         `<div class="view-header-line page-header-line">${parts.line}</div>` +
@@ -230,9 +231,15 @@
       const path = data.path || "";
       const name = viewHeaderName(path);
       // Keyed off the logical name, as a tree row's icon is.
-      const icon = getFileIcon(
-        getLogicalName({ name: name, compressed: data.compressed, compression: data.compression }),
-      );
+      const logicalName = getLogicalName({
+        name: name,
+        compressed: data.compressed,
+        compression: data.compression,
+      });
+      const icon = getFileIcon(logicalName);
+      const family = window.MetabrowserFileTypes?.familyFor?.(logicalName);
+      const iconId =
+        (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
       return viewHeaderHtml({
         path: path,
         // Copy path at the eyebrow's end, so the title keeps the heading row's width.
@@ -242,6 +249,7 @@
           (window.MetabrowserIcons?.copy || "") +
           "</button>",
         iconHtml: icon.svg,
+        iconId,
         iconClass: icon.cls,
         iconStyle: icon.style,
         title: name,

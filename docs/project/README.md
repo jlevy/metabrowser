@@ -101,6 +101,14 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Navigation history stack stabilization and macOS native polish](specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md):
+  four-layer approved plan (`mb-b4sq`; D1–D6 settled) stabilizing formal stack #942
+  (pull requests #930, #940, and #941) against `main` (fullscreen `trailingView` fix,
+  first-principles eager startup-script tiering, `navigation.js` path-validation fix,
+  and subcommand CLI alignment) and adding Layer 4 as a strictly additive native macOS
+  layer replacing WebKit’s full-frame white-backdrop swipe on folder windows with AppKit
+  fluid swipe tracking, an edge chevron pill, title-bar button pulse, `⌘←`/`⌘→`
+  equivalence, and a subtle `#preview-pane`-only transition
 - [Badge, chip, and icon system rigor](specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
   four-phase approved plan (`mb-sxf3`; D1–D4 settled) stabilizing optical alignment of
   badge text and icons (lowercase `e`-crossbar target, removing double offsets),
