@@ -5,7 +5,7 @@ title: Repository pulse, contributors, activity feed, and comprehensive overview
 kind: epic
 status: in_progress
 priority: 2
-version: 49
+version: 50
 spec_path: docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md
 refs:
   - kind: pr
@@ -105,10 +105,11 @@ child_order_hints:
   - is-01mam1cs1h3janrg2xm18mg8an
   - is-01mam1cy2xdkv4kqb0vwz5v46y
   - is-01mamffcfs79fhert4z79ffg5x
+  - is-01mamjydsj214xbaa8bb2p3q67
 hold: null
 hold_until: null
 created_at: 2026-12-14T18:17:41.766Z
-updated_at: 2026-12-24T16:52:14.968Z
+updated_at: 2026-12-24T17:52:53.553Z
 started_at: 2026-12-15T15:50:54.666Z
 ---
 Approved 5-phase plan (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md, PR #1124): GitHub-parity repository standing in root .view-header (RP-3), expanded Repository Pulse above File Overview and README (RP-1=B), Activity (Y) and Contributors (C) root tabs with cached/refreshed GitHub profiles (RP-2, RP-4, RP-5), and phased read-only GitHub Issues (I, OD-8, superseding mb-9rrc). Builds natively on Object Model Phase 1 (Track Order A, OD-7) and live CATALOG_SCHEMA = 6 WAL + ProviderBlobStore (extending at CATALOG_SCHEMA = 7+).
