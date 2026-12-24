@@ -480,7 +480,7 @@ route: /pull/7/checks
 object: pull-request 7
 kind: pull-request
 views: pull-request (default)
-model: pull envelope; state=current pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting status_unavailable=network_error tab=checks
+model: pull envelope; state=current pull_state=open fetched_at=2026-09-17T12:00:00Z reader=gh:octo-reader issue_comments=1 reviews=2 review_comments=2 checks=pass:2,pending:1 readiness=checks_pending requirements=conflicts:met,checks:waiting,reviews:waiting status_unavailable=github_unavailable tab=checks
 --- stderr ---
 selection: pull-request
 pin: 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a (pull request 7 head)
@@ -525,7 +525,7 @@ status: 200
   "status": "<STATUS 7>",
   "readiness": "<READINESS 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a>",
   "checks": "<CHECKS 7>",
-  "status_unavailable": "network_error",
+  "status_unavailable": "github_unavailable",
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": "<ELAPSED_MS>",
@@ -1472,7 +1472,7 @@ status: 200
   "status": "<STATUS 7>",
   "readiness": "<READINESS 85fcb2fa9e77eb5db485ffef445cbbc645d6db4a>",
   "checks": "<CHECKS 7>",
-  "status_unavailable": "network_error",
+  "status_unavailable": "github_unavailable",
   "refresh_timing": {
     "finished_at": "2026-09-17T12:00:00Z",
     "duration_ms": "<ELAPSED_MS>",

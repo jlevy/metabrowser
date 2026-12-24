@@ -239,17 +239,183 @@ function calleeOf(node) {
 }
 
 /**
+ * Unwrap parens, `as` / non-null assertions, and simple conditional fallbacks to detect
+ * expressions reading a `.last_refresh` property (e.g. `meta?.last_refresh`).
+ * @param {import("typescript").Expression} expr
+ */
+function isLastRefreshAccess(expr) {
+  let node = expr;
+  while (node) {
+    if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isNonNullExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isTypeAssertionExpression(node)
+    ) {
+      node = node.expression;
+      continue;
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "last_refresh") {
+      return true;
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteral(node.argumentExpression) &&
+      node.argumentExpression.text === "last_refresh"
+    ) {
+      return true;
+    }
+    if (ts.isConditionalExpression(node)) {
+      return isLastRefreshAccess(node.whenTrue) || isLastRefreshAccess(node.whenFalse);
+    }
+    if (ts.isBinaryExpression(node)) {
+      const kind = node.operatorToken.kind;
+      if (
+        kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        kind === ts.SyntaxKind.BarBarToken ||
+        kind === ts.SyntaxKind.QuestionQuestionToken
+      ) {
+        return isLastRefreshAccess(node.right) || isLastRefreshAccess(node.left);
+      }
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Whether *expr* is either a direct `.last_refresh` read or an identifier bound to one.
+ * @param {import("typescript").Expression} expr
+ * @param {Set<string>} refreshBindings
+ */
+function isRefreshStampExpr(expr, refreshBindings) {
+  let node = expr;
+  while (
+    ts.isParenthesizedExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isTypeAssertionExpression(node)
+  ) {
+    node = node.expression;
+  }
+  if (ts.isIdentifier(node)) {
+    return refreshBindings.has(node.text);
+  }
+  return isLastRefreshAccess(node);
+}
+
+/**
  * @param {string} file
  * @param {object[]} records
  */
 function collect(file, records) {
   const source = readFileSync(file, "utf8");
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  /** @type {Array<Map<string, boolean>>} */
+  const scopes = [new Map()];
+  const activeBindings = () => {
+    /** @type {Set<string>} */
+    const set = new Set();
+    /** @type {Set<string>} */
+    const seen = new Set();
+    for (let i = scopes.length - 1; i >= 0; i -= 1) {
+      for (const [name, flag] of scopes[i]) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          if (flag) {
+            set.add(name);
+          }
+        }
+      }
+    }
+    return set;
+  };
+  const createsScope = (/** @type {import("typescript").Node} */ node) =>
+    ts.isBlock(node) ||
+    ts.isFunctionLike(node) ||
+    ts.isForStatement(node) ||
+    ts.isCatchClause(node);
   const lineOf = (/** @type {import("typescript").Node} */ node) =>
     tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
 
   /** @param {import("typescript").Node} node */
   function visit(node) {
+    const pushed = createsScope(node);
+    if (pushed) {
+      scopes.push(new Map());
+    }
+    const refreshBindings = activeBindings();
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const bound = Boolean(
+        node.initializer && isRefreshStampExpr(node.initializer, refreshBindings),
+      );
+      scopes[scopes.length - 1].set(node.name.text, bound);
+    } else if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    ) {
+      scopes[scopes.length - 1].set(
+        node.left.text,
+        isRefreshStampExpr(node.right, refreshBindings),
+      );
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === "message" &&
+      isRefreshStampExpr(node.expression, refreshBindings)
+    ) {
+      records.push({
+        file,
+        line: lineOf(node),
+        kind: "refresh-message",
+        text: node.getText(tree),
+        expressions: [],
+        context: contextOf(node),
+        functions: functionsAround(node),
+        callee: "",
+        caught: false,
+      });
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteral(node.argumentExpression) &&
+      node.argumentExpression.text === "message" &&
+      isRefreshStampExpr(node.expression, refreshBindings)
+    ) {
+      records.push({
+        file,
+        line: lineOf(node),
+        kind: "refresh-message",
+        text: node.getText(tree),
+        expressions: [],
+        context: contextOf(node),
+        functions: functionsAround(node),
+        callee: "",
+        caught: false,
+      });
+    } else if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      isRefreshStampExpr(node.initializer, refreshBindings)
+    ) {
+      for (const element of node.name.elements) {
+        const key = element.propertyName ?? element.name;
+        if (ts.isIdentifier(key) && key.text === "message") {
+          records.push({
+            file,
+            line: lineOf(element),
+            kind: "refresh-message",
+            text: node.getText(tree),
+            expressions: [],
+            context: contextOf(element),
+            functions: functionsAround(element),
+            callee: "",
+            caught: false,
+          });
+        }
+      }
+    }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       records.push({
         file,
@@ -339,6 +505,9 @@ function collect(file, records) {
       }
     }
     ts.forEachChild(node, visit);
+    if (pushed) {
+      scopes.pop();
+    }
   }
 
   visit(tree);

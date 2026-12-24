@@ -75,6 +75,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     newer_cache,
     read_list,
     readable_items,
+    refresh_outcome_for_error,
     response_json,
     unconditional_304,
     unknown_cache,
@@ -523,7 +524,9 @@ async def _read_graph_core(
             _CORE_QUERY, {"owner": owner, "name": repo, "number": number}, now=utc_now()
         )
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
     try:
         viewer = login_of(as_dict(data["viewer"]))
         if viewer is None:
@@ -1103,7 +1106,7 @@ async def refresh_pull_request(
         if on_core is not None:
             await on_core(None, None)
         stamp = {
-            "outcome": exc.state,
+            "outcome": refresh_outcome_for_error(exc),
             "message": str(exc)[:1000],
             "reset_at": exc.reset_at,
             "at": utc_stamp(utc_now()),

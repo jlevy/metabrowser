@@ -394,7 +394,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "gh_failed",
-        "says": "Could not list the changed files."
+        "says": "GitHub CLI could not complete the request."
       },
       "account_changed": {
         "status": "stale",
@@ -403,7 +403,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "account_changed",
-        "says": "Could not list the changed files."
+        "says": "Your GitHub CLI account changed; retry to load it again."
       },
       "rate_limited": {
         "status": "stale",

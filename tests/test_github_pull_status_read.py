@@ -32,7 +32,7 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_readiness import checks_sentence
-from metabrowser.builtin_plugins.github.pull_record import clear_pulls
+from metabrowser.builtin_plugins.github.pull_record import RefreshOutcome, clear_pulls
 from metabrowser.builtin_plugins.github.pull_status import (
     MAX_CHECK_ITEMS,
     CheckItem,
@@ -706,7 +706,7 @@ def test_the_catalogs_repository_is_known_by_its_id_whatever_its_name_now(
     assert (refused, held.status, held.unavailable) == (None, kept, "gh_failed")
 
 
-def _outcome(started: str, outcome: str = "succeeded") -> StatusOutcome:
+def _outcome(started: str, outcome: RefreshOutcome = "succeeded") -> StatusOutcome:
     return StatusOutcome(outcome=outcome, at="2026-11-26T12:00:09Z", started_at=started)
 
 

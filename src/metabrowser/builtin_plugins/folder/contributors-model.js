@@ -49,24 +49,14 @@ const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-const NOTICE_FAILURE_OUTCOMES = new Set(["failed", "offline", "timed_out", "rate_limited"]);
-
-const AUTO_HOLD_OUTCOMES = new Set([
-  "not_github",
-  "not_logged_in",
-  "gh_missing",
-  "rate_limited",
-  "failed",
-  "offline",
-  "timed_out",
-  "forbidden",
-  "not_found",
-  "cache_unwritable",
-  "newer_cache",
-  "unknown_cache",
-  "unreadable_cache",
-  "corrupt_cache",
-]);
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+function refreshOutcomeSdk() {
+  const sdk = globalThis.window?.metabrowser;
+  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
+    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
+  }
+  return sdk;
+}
 
 /**
  * @typedef {"all" | "1y" | "90d" | "30d"} ContributorWindow
@@ -598,8 +588,9 @@ export function isGitHubEnrichmentHeld(ghSnapshot) {
   if (rec.state === "not_github") {
     return true;
   }
+  const sdk = refreshOutcomeSdk();
   const reason = typeof rec.reason === "string" ? rec.reason : "";
-  if (AUTO_HOLD_OUTCOMES.has(reason)) {
+  if (sdk.refreshOutcomePolicy(reason)?.autoPause === true) {
     return true;
   }
   const last =
@@ -607,7 +598,7 @@ export function isGitHubEnrichmentHeld(ghSnapshot) {
       ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
       : null;
   const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  return AUTO_HOLD_OUTCOMES.has(outcome);
+  return sdk.refreshOutcomePolicy(outcome)?.autoPause === true;
 }
 
 /**
@@ -1302,8 +1293,6 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       ? /** @type {Record<string, unknown>} */ (gh.last_refresh)
       : null;
   const ghOutcome = typeof ghLast?.outcome === "string" ? ghLast.outcome : "";
-  const ghMessage =
-    typeof ghLast?.message === "string" && ghLast.message.trim() ? ghLast.message.trim() : null;
   const ghHasData = ghState === "current" || ghState === "stale";
 
   /** @type {ContributorsViewDescription["githubNotice"]} */
@@ -1313,30 +1302,36 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     message: null,
     actionLabel: null,
   });
-  if (isGithub && !ghHasData && options.pinStale !== true) {
-    const failureKind =
-      gh && gh.refreshing !== true
-        ? NOTICE_FAILURE_OUTCOMES.has(ghOutcome)
-          ? ghOutcome
-          : NOTICE_FAILURE_OUTCOMES.has(ghReason)
-            ? ghReason
-            : ""
-        : "";
-    if (failureKind === "rate_limited") {
+  if (isGithub && options.pinStale !== true) {
+    const sdk = refreshOutcomeSdk();
+    const lastPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghOutcome) : null;
+    const reasonPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghReason) : null;
+    const failureKind = lastPolicy !== null ? ghOutcome : reasonPolicy !== null ? ghReason : "";
+    const policy = lastPolicy ?? reasonPolicy;
+    const isCacheFailure =
+      failureKind === "newer_cache" ||
+      failureKind === "unknown_cache" ||
+      failureKind === "cache_unwritable";
+    const lastRefresh =
+      gh?.last_refresh && typeof gh.last_refresh === "object"
+        ? /** @type {{reset_at?: unknown}} */ (gh.last_refresh)
+        : null;
+    const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
+    if (policy?.noticeVisible && (!ghHasData || isCacheFailure)) {
       githubNotice = Object.freeze({
         show: true,
-        severity: "warning",
-        message: ghMessage ?? "GitHub rate limit reached; showing local Git contributors.",
-        actionLabel: "Retry",
+        severity: policy.severity,
+        message:
+          failureKind === "rate_limited"
+            ? sdk.rateLimitText(resetAt)
+            : sdk.refreshFailureText(
+                failureKind,
+                {},
+                "Could not load GitHub contributor profiles; showing local Git data.",
+              ),
+        actionLabel: policy.action === "retry" ? "Retry" : null,
       });
-    } else if (failureKind) {
-      githubNotice = Object.freeze({
-        show: true,
-        severity: "error",
-        message: ghMessage ?? "Could not load GitHub contributor profiles; showing local Git data.",
-        actionLabel: "Retry",
-      });
-    } else if (options.ghError) {
+    } else if (!ghHasData && options.ghError) {
       const errObj =
         typeof options.ghError === "object" && options.ghError !== null
           ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
@@ -1346,7 +1341,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         show: true,
         severity: isRateLimited ? "warning" : "error",
         message: isRateLimited
-          ? "GitHub rate limit reached; showing local Git contributors."
+          ? sdk.rateLimitText(null)
           : "Could not load GitHub contributor profiles; showing local Git data.",
         actionLabel: "Retry",
       });

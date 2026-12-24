@@ -5578,6 +5578,256 @@
 
   // ── Repository Pulse and Standing projections ────────────────────────────────
 
+  // Single-source refresh-outcome policy table mirroring Python `REFRESH_FAILURE_OUTCOMES`
+  // in `builtin_plugins/github/pull_record.py` (parity-checked by
+  // `tests/test_refresh_outcome_parity.py`). Every string is fixed reader copy chosen by the
+  // outcome code, never the server's own `last_refresh.message`.
+  /** @type {Readonly<Record<RefreshFailureOutcome, RefreshOutcomePolicy>>} */
+  const REFRESH_OUTCOME_POLICIES = Object.freeze({
+    gh_missing: Object.freeze({
+      text: "GitHub CLI is not installed.",
+      autoPause: true,
+      action: "install_gh",
+      noticeVisible: false,
+      severity: "error",
+    }),
+    gh_too_old: Object.freeze({
+      text: "GitHub CLI needs an update.",
+      autoPause: true,
+      action: "update_gh",
+      noticeVisible: false,
+      severity: "error",
+    }),
+    gh_stack_missing: Object.freeze({
+      text: "GitHub CLI stack extension is not installed.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: false,
+      severity: "warning",
+    }),
+    not_logged_in: Object.freeze({
+      text: "Run gh auth login --hostname github.com to sign in to GitHub.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: false,
+      severity: "error",
+    }),
+    account_changed: Object.freeze({
+      text: "Your GitHub CLI account changed; retry to load it again.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "warning",
+    }),
+    rate_limited: Object.freeze({
+      text: null,
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "warning",
+    }),
+    not_found_or_private: Object.freeze({
+      text: null,
+      autoPause: true,
+      action: "none",
+      noticeVisible: false,
+      severity: "error",
+    }),
+    not_github: Object.freeze({
+      text: "This repository is not hosted on github.com.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: false,
+      severity: "error",
+    }),
+    network_error: Object.freeze({
+      text: "Could not reach GitHub.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    github_unavailable: Object.freeze({
+      text: "GitHub is temporarily unavailable.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    gh_failed: Object.freeze({
+      text: "GitHub CLI could not complete the request.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    newer_cache: Object.freeze({
+      text: "Saved GitHub data was written by a newer version of Metabrowser.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    unknown_cache: Object.freeze({
+      text: "Saved GitHub data could not be verified for this version of Metabrowser.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    cache_unwritable: Object.freeze({
+      text: "Could not save the GitHub update.",
+      autoPause: true,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    unreadable: Object.freeze({
+      text: "GitHub returned data Metabrowser could not read.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    object_corrupt: Object.freeze({
+      text: "A Git object in this repository could not be read.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    commits_unavailable: Object.freeze({
+      text: "Could not load the pull request’s commits.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    comparison_too_large: Object.freeze({
+      text: "This pull request’s diff is too large to compute here.",
+      autoPause: false,
+      action: "none",
+      noticeVisible: true,
+      severity: "warning",
+    }),
+    head_mismatch: Object.freeze({
+      text: "The pull request changed while loading; retry to load the latest revision.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "warning",
+    }),
+    fetch_failed: Object.freeze({
+      text: "Could not fetch the pull request’s Git commits.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    refreshing_elsewhere: Object.freeze({
+      text: "Another Metabrowser window is already refreshing this repository.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: false,
+      severity: "warning",
+    }),
+    lender_missing: Object.freeze({
+      text: "The local repository could not be accessed.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    git_failed: Object.freeze({
+      text: "Git could not complete the local repository operation.",
+      autoPause: false,
+      action: "retry",
+      noticeVisible: true,
+      severity: "error",
+    }),
+    record_too_large: Object.freeze({
+      text: "This pull request is larger than Metabrowser can load.",
+      autoPause: false,
+      action: "none",
+      noticeVisible: true,
+      severity: "warning",
+    }),
+  });
+
+  /**
+   * @param {string} outcome
+   * @returns {outcome is RefreshFailureOutcome}
+   */
+  function isKnownRefreshFailure(outcome) {
+    return typeof outcome === "string" && Object.hasOwn(REFRESH_OUTCOME_POLICIES, outcome);
+  }
+
+  /**
+   * @param {string} outcome
+   * @returns {RefreshOutcomePolicy | null}
+   */
+  function refreshOutcomePolicy(outcome) {
+    return isKnownRefreshFailure(outcome) ? REFRESH_OUTCOME_POLICIES[outcome] : null;
+  }
+
+  /**
+   * What a rate limit says to a reader. It opens with "GitHub rate limit", whole, which
+   * the pull request page's held note keeps visible when it must cut the rest.
+   *
+   * @param {string | null} when
+   * @returns {string}
+   */
+  function rateLimitText(when) {
+    return when === null
+      ? "GitHub rate limit reached."
+      : `GitHub rate limit reached. Next attempt after ${when}.`;
+  }
+
+  /**
+   * What a refresh that ended with *outcome* says: the surface's own words for it, the
+   * shared policy's fixed copy, or *fallback* for any outcome neither names.
+   *
+   * @param {string} outcome
+   * @param {Readonly<Record<string, string>>} own
+   * @param {string} fallback
+   * @returns {string}
+   */
+  function refreshFailureText(outcome, own, fallback) {
+    if (Object.hasOwn(own, outcome)) {
+      return own[outcome];
+    }
+    const policy = refreshOutcomePolicy(outcome);
+    return policy !== null && policy.text !== null ? policy.text : fallback;
+  }
+
+  /**
+   * The link that fixes a refresh's *outcome*, beside its sentence, or undefined.
+   *
+   * @param {string} outcome
+   * @returns {"install" | "update" | undefined}
+   */
+  function setupHelp(outcome) {
+    const policy = refreshOutcomePolicy(outcome);
+    if (policy === null) {
+      return undefined;
+    }
+    return policy.action === "install_gh"
+      ? "install"
+      : policy.action === "update_gh"
+        ? "update"
+        : undefined;
+  }
+
+  /**
+   * Whether background refresh watching should pause on *outcome*.
+   *
+   * @param {string} outcome
+   * @returns {boolean}
+   */
+  function shouldPauseRefreshWatch(outcome) {
+    return refreshOutcomePolicy(outcome)?.autoPause === true;
+  }
+
   // Bounded background poll cadence for asynchronous `/api/git/pulse` indexing and
   // `/api/plugin/github/repo-metadata-refresh` jobs. Both stop immediately when settled,
   // invalidated, or released (`onIdle` / `dispose`).
@@ -5585,19 +5835,9 @@
   const REPO_METADATA_POLL_INTERVAL_MS = 250;
   const PROJECTION_MAX_POLLS = 120;
 
-  // Outcomes that indicate an automatic background `POST` should not loop; an explicit
-  // user `refresh()` (`{ retry: true }`) still attempts a fresh read.
-  const REPO_METADATA_AUTO_HOLD = new Set([
-    "not_github",
-    "not_logged_in",
-    "gh_missing",
-    "rate_limited",
-    "failed",
-    "offline",
-    "timed_out",
-    "forbidden",
-    "not_found",
-  ]);
+  // Outcomes that indicate an automatic background `POST` should not loop are derived from
+  // `REFRESH_OUTCOME_POLICIES` via `isKnownRefreshFailure`. An explicit user `refresh()`
+  // (`{ retry: true }`) still attempts a fresh read.
 
   /**
    * Register the canonical repository pulse object types (`repository`, `contributor`,
@@ -5943,7 +6183,7 @@
           return false;
         }
         const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (REPO_METADATA_AUTO_HOLD.has(reason)) {
+        if (refreshOutcomePolicy(reason)?.autoPause === true) {
           return false;
         }
         const last =
@@ -5951,7 +6191,7 @@
             ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
             : null;
         const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        if (REPO_METADATA_AUTO_HOLD.has(outcome)) {
+        if (refreshOutcomePolicy(outcome)?.autoPause === true) {
           return false;
         }
         return true;
@@ -6179,14 +6419,6 @@
       };
     });
 
-    const CONTRIBUTORS_AUTO_HOLD = new Set([
-      ...REPO_METADATA_AUTO_HOLD,
-      "cache_unwritable",
-      "newer_cache",
-      "unknown_cache",
-      "unreadable_cache",
-      "corrupt_cache",
-    ]);
     const GIT_CONTRIBUTORS_VALID_SORTS = new Set(["commits", "recent", "name"]);
     const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
     const CONTRIBUTORS_REFRESH_BATCH_CAP = 20;
@@ -6722,7 +6954,7 @@
           return true;
         }
         const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (CONTRIBUTORS_AUTO_HOLD.has(reason)) {
+        if (refreshOutcomePolicy(reason)?.autoPause === true) {
           return true;
         }
         const last =
@@ -6730,7 +6962,7 @@
             ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
             : null;
         const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return CONTRIBUTORS_AUTO_HOLD.has(outcome);
+        return refreshOutcomePolicy(outcome)?.autoPause === true;
       }
 
       /**
@@ -7686,6 +7918,13 @@
     objects,
     pulseGlyph,
     mountViewHeaderFrame,
+    REFRESH_OUTCOME_POLICIES,
+    isKnownRefreshFailure,
+    refreshOutcomePolicy,
+    rateLimitText,
+    refreshFailureText,
+    setupHelp,
+    shouldPauseRefreshWatch,
     anchoredScrollTop,
     createLoadingProgress,
     createMountClaim,

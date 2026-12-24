@@ -228,6 +228,11 @@ def rule_too_many_sentences(record: Record) -> bool:
     return len(SENTENCE_END.findall(visible)) + 1 > MAX_SENTENCES
 
 
+def rule_refresh_message(record: Record) -> bool:
+    """A server refresh stamp's `.message` read outside a console call."""
+    return record["kind"] == "refresh-message"
+
+
 BROWSER_RULES: dict[str, Callable[[Record], bool]] = {
     "mechanics": rule_mechanics,
     "internal-path": rule_internal_path,
@@ -235,6 +240,7 @@ BROWSER_RULES: dict[str, Callable[[Record], bool]] = {
     "commit-id": rule_commit_id,
     "list-in-notice": rule_list_in_notice,
     "exception-text": rule_exception_text,
+    "refresh-message": rule_refresh_message,
     "appended-detail": rule_appended_detail,
     "tone": rule_tone,
     "too-many-sentences": rule_too_many_sentences,
@@ -400,6 +406,11 @@ PLANTED: dict[str, list[str]] = {
     "too-many-sentences": [
         'note.textContent = "This failed. It was the network. Try again later.";'
     ],
+    "refresh-message": [
+        "note.textContent = meta.last_refresh?.message ?? '';",
+        "const lastRefresh = meta?.last_refresh ?? null; note.textContent = lastRefresh?.message;",
+        "const { message } = meta.last_refresh; note.textContent = message;",
+    ],
 }
 
 
@@ -426,6 +437,7 @@ def test_what_no_reader_sees_is_not_a_message(tmp_path: Path) -> None:
     source = "\n".join(
         [
             'console.warn("merge base moved after a rebase", error.message);',
+            "console.warn(meta.last_refresh.message);",
             'global.console.warn("the worker stopped", `${caught}`);',
             'try { run(); } catch (caught) { window.console.error("the cache failed", caught); }',
             'row.className = "cache-status worker-row";',

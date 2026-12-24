@@ -213,15 +213,17 @@
 }
 
 .metabrowser-diff-host .diff-type-note {
-  color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
+}
+
+.metabrowser-diff-host .diff-type-note:not(.notice) {
+  color: var(--muted);
 }
 
 /* The shared notice's identity, at the toolbar's height. */
 .metabrowser-diff-host .diff-type-note.notice {
   padding: 2px 8px;
-  color: var(--status-error-text);
   line-height: inherit;
 }
 

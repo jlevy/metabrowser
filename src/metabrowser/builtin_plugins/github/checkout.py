@@ -46,7 +46,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, overload
 
 from metabrowser import event_log
-from metabrowser.builtin_plugins.github.gh_lists import PullDataError, PullDataState
+from metabrowser.builtin_plugins.github.gh_lists import (
+    PullDataError,
+    PullDataState,
+    refresh_outcome_for_error,
+)
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.mirror_refresh import MAX_PULL_JOBS, PullJobStart, StoreTurn, mirror_session
 from metabrowser.source import get_source_session
@@ -740,8 +744,9 @@ async def _keep_comparison_failure(
     at = utc_stamp(pulls.utc_now())
     message = str(error)[:1000]
     companion.outcome_on_disk = False
+    outcome = refresh_outcome_for_error(error)
     companion.last = PullRefreshOutcome(
-        outcome=error.state, message=message, reset_at=error.reset_at, at=at
+        outcome=outcome, message=message, reset_at=error.reset_at, at=at
     )
     try:
         claimed = await claim_source(repository)
@@ -752,7 +757,10 @@ async def _keep_comparison_failure(
                 claimed.slug,
                 companion.number,
                 PullRefreshStamp(
-                    outcome=error.state, message=message, reset_at=error.reset_at, at=at
+                    outcome=outcome,
+                    message=message,
+                    reset_at=error.reset_at,
+                    at=at,
                 ),
                 expected=expected,
             )

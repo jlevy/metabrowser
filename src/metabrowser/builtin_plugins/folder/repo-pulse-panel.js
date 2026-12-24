@@ -75,9 +75,14 @@ const COMMUNITY_FILE_SPECS = Object.freeze([
   }),
 ]);
 
-// Outcomes where GitHub metadata failed visibly enough to warrant an inline Retry/Fetch button
-// beside an absence notice; signed-out and missing-gh degrade quietly without error banners.
-const NOTICE_FAILURE_OUTCOMES = new Set(["failed", "offline", "timed_out", "rate_limited"]);
+/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+function refreshOutcomeSdk() {
+  const sdk = globalThis.window?.metabrowser;
+  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
+    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
+  }
+  return sdk;
+}
 
 /**
  * @typedef {Readonly<{
@@ -495,7 +500,9 @@ export function describeRepoPulse(
     repoUrl = safeHttpUrl(`https://${host}/${repoContext.owner}/${repoContext.name}`);
   }
 
-  // Metadata status notice (only when GitHub metadata failed visibly without cached standing).
+  // Metadata status notice derived from the shared `REFRESH_OUTCOME_POLICIES` table.
+  // Never reads `last_refresh.message` into reader UI; cache-compatibility failures surface
+  // even when stale standing is present so they cannot go silent.
   const metaState = typeof meta?.state === "string" ? meta.state : standing ? "current" : "absent";
   const metaReason = typeof meta?.reason === "string" ? meta.reason : "";
   const lastRefresh =
@@ -503,10 +510,6 @@ export function describeRepoPulse(
       ? /** @type {Record<string, unknown>} */ (meta.last_refresh)
       : null;
   const lastOutcome = typeof lastRefresh?.outcome === "string" ? lastRefresh.outcome : "";
-  const lastMessage =
-    typeof lastRefresh?.message === "string" && lastRefresh.message.trim()
-      ? lastRefresh.message.trim()
-      : null;
 
   let showNotice = false;
   /** @type {string | null} */
@@ -518,31 +521,34 @@ export function describeRepoPulse(
 
   const hasMetaError = Boolean(options.metadataError);
   const pinStale = options.pinStale === true;
-  if (isGithub && !standing) {
-    if (meta && meta.refreshing !== true) {
-      const failureKind = NOTICE_FAILURE_OUTCOMES.has(lastOutcome)
-        ? lastOutcome
-        : NOTICE_FAILURE_OUTCOMES.has(metaReason)
-          ? metaReason
-          : "";
-      if (failureKind === "rate_limited") {
-        showNotice = true;
-        noticeText = lastMessage ?? "GitHub rate limit reached for repository metadata.";
-        actionLabel = "Retry";
-        severity = "warning";
-      } else if (failureKind) {
-        showNotice = true;
-        noticeText = lastMessage ?? "Could not load GitHub repository metadata.";
-        actionLabel = "Retry";
-        severity = "error";
-      }
-    }
-    if (!showNotice && hasMetaError && !pinStale) {
+  if (isGithub && meta && meta.refreshing !== true && !pinStale) {
+    const sdk = refreshOutcomeSdk();
+    const lastPolicy = sdk.refreshOutcomePolicy(lastOutcome);
+    const reasonPolicy = sdk.refreshOutcomePolicy(metaReason);
+    const outcome = lastPolicy !== null ? lastOutcome : reasonPolicy !== null ? metaReason : "";
+    const policy = lastPolicy ?? reasonPolicy;
+    const isCacheFailure =
+      outcome === "newer_cache" || outcome === "unknown_cache" || outcome === "cache_unwritable";
+    const lastRefresh =
+      meta.last_refresh && typeof meta.last_refresh === "object"
+        ? /** @type {{reset_at?: unknown}} */ (meta.last_refresh)
+        : null;
+    const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
+    if (policy?.noticeVisible && (!standing || isCacheFailure)) {
       showNotice = true;
-      noticeText = "Could not load GitHub repository metadata.";
-      actionLabel = "Retry";
-      severity = "error";
+      noticeText =
+        outcome === "rate_limited"
+          ? sdk.rateLimitText(resetAt)
+          : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
+      actionLabel = policy.action === "retry" ? "Retry" : null;
+      severity = policy.severity;
     }
+  }
+  if (isGithub && !standing && !showNotice && hasMetaError && !pinStale) {
+    showNotice = true;
+    noticeText = "Could not load GitHub repository metadata.";
+    actionLabel = "Retry";
+    severity = "error";
   }
 
   // About & right rail model.

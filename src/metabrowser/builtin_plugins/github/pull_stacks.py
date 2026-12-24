@@ -169,8 +169,18 @@ def read_stacks(repository: ListedRepository) -> StackCache | None:
     )
     if found.status != "ok" or found.data is None:
         return None
+    import json
+
+    from metabrowser.builtin_plugins.github.pull_record import normalize_persisted_stamp_outcome
+
     try:
-        cache = StackCache.model_validate_json(found.data)
+        decoded = json.loads(found.data)
+        if isinstance(decoded, dict) and "last_refresh" in decoded:
+            decoded = {
+                **decoded,
+                "last_refresh": normalize_persisted_stamp_outcome(decoded["last_refresh"]),
+            }
+        cache = StackCache.model_validate(decoded)
     except ValueError:
         return None
     return cache if cache.source == repository.source else None

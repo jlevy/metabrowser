@@ -269,7 +269,22 @@ def read_labels(home: Path, slug: str, source: str) -> LabelCache | None:
     try:
         cache = LabelCache.model_validate_json(found.data)
     except ValueError:
-        return None
+        import json
+
+        from metabrowser.builtin_plugins.github.pull_record import (
+            normalize_persisted_stamp_outcome,
+        )
+
+        try:
+            decoded = json.loads(found.data)
+            if isinstance(decoded, dict) and "last_refresh" in decoded:
+                decoded = {
+                    **decoded,
+                    "last_refresh": normalize_persisted_stamp_outcome(decoded["last_refresh"]),
+                }
+            cache = LabelCache.model_validate(decoded)
+        except ValueError:
+            return None
     return cache if cache.source == source else None
 
 

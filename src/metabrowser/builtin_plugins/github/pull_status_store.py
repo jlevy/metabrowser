@@ -170,8 +170,12 @@ class StatusOutcome(PullRefreshStamp):
 def _parse_outcome(body: str) -> StatusOutcome | None:
     if len(body.encode("utf-8")) > MAX_PULL_REFRESH_BYTES:
         return None
+    import json
+
+    from metabrowser.builtin_plugins.github.pull_record import normalize_persisted_stamp_outcome
+
     try:
-        return StatusOutcome.model_validate_json(body)
+        return StatusOutcome.model_validate(normalize_persisted_stamp_outcome(json.loads(body)))
     except ValueError:
         return None
 

@@ -48,6 +48,7 @@ import {
   refreshFailureText,
   refreshRefusedText,
   setupHelp,
+  shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
 import {
@@ -260,7 +261,6 @@ const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
 });
 const REFRESH_FAILED = "Could not refresh the list.";
-const WATCH_PAUSED = new Set(["gh_missing", "gh_too_old", "not_logged_in", "not_found_or_private"]);
 const WATCH_SETUP_RETRY_MS = 120_000;
 
 const NO_GITHUB = "This server serves no GitHub repository.";
@@ -457,7 +457,7 @@ function rateHoldMs(envelope, nowMs) {
 
 /** @param {PullsEnvelope | null} envelope */
 function watchPaused(envelope) {
-  return WATCH_PAUSED.has(envelope?.last_refresh?.outcome ?? "");
+  return shouldPauseRefreshWatch(envelope?.last_refresh?.outcome ?? "");
 }
 
 /**
@@ -1347,7 +1347,7 @@ export function createPullsController(deps, options = {}) {
   function pauseCoreQueue(failure) {
     warmPaused = true;
     cancelWarmTimer();
-    if (!coreLive() || WATCH_PAUSED.has(failure?.outcome ?? "")) {
+    if (!coreLive() || shouldPauseRefreshWatch(failure?.outcome ?? "")) {
       return;
     }
     const reset = typeof failure?.reset_at === "string" ? Date.parse(failure.reset_at) : NaN;

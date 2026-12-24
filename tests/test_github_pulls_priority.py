@@ -228,7 +228,7 @@ def test_full_pull_refresh_timing_stays_with_the_observation_on_failure(
     last = read_pull_refresh(home, slug, 7)
     assert last is not None
     write_pull_refresh(
-        home, slug, 7, last.model_copy(update={"outcome": "failed"}), expected=record
+        home, slug, 7, last.model_copy(update={"outcome": "network_error"}), expected=record
     )
     assert read_pull_refresh_timing(home, slug, record) == timing
     earlier = timing.model_copy(update={"finished_at": timing.finished_at - timedelta(seconds=1)})

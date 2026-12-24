@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 from pydantic import BaseModel, ValidationError
 
@@ -25,12 +25,18 @@ from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhOutputTooLargeError,
     GhResponse,
+    GhServerError,
     gh_account,
     gh_api,
 )
 from metabrowser.builtin_plugins.github.pull_record import (
     API_PAGE_SIZE,
     MAX_REFRESH_MESSAGE_CHARS,
+    REFRESH_FAILURE_OUTCOMES,
+    REFRESH_OUTCOMES,
+    PullDataState,
+    RefreshFailureOutcome,
+    RefreshOutcome,
 )
 
 log = logging.getLogger(__name__)
@@ -42,32 +48,6 @@ _PAGE_SIZES: Final[tuple[int, ...]] = (API_PAGE_SIZE, 50, 25, 5, 1)
 # after an oversized page. Past it the list is marked incomplete.
 EXTRA_PAGE_REQUESTS: Final = 10
 _LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}$")
-
-type PullDataState = Literal[
-    "object_corrupt",
-    "commits_unavailable",
-    "comparison_too_large",
-    "gh_missing",
-    "gh_stack_missing",
-    "gh_too_old",
-    "not_logged_in",
-    "rate_limited",
-    "not_found_or_private",
-    "network_error",
-    "github_unavailable",
-    "gh_failed",
-    "account_changed",
-    "head_mismatch",
-    "fetch_failed",
-    "refreshing_elsewhere",
-    "lender_missing",
-    "git_failed",
-    "record_too_large",
-    "cache_unwritable",
-    "newer_cache",
-    "unknown_cache",
-    "not_github",
-]
 
 
 class PullDataError(Exception):
@@ -81,6 +61,14 @@ class PullDataError(Exception):
         super().__init__(message)
         self.state: PullDataState = state
         self.reset_at = reset_at
+
+
+def refresh_outcome_for_error(exc: GhError | PullDataError) -> PullDataState:
+    """Canonical refresh outcome for a GitHub or pull failure, unifying ``GhServerError``."""
+
+    if isinstance(exc, GhServerError) or isinstance(exc.__cause__, GhServerError):
+        return "github_unavailable"
+    return exc.state
 
 
 # The route that discards everything this plugin caches for one repository.
@@ -269,7 +257,9 @@ async def active_account() -> str:
     try:
         return await gh_account()
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
 
 
 async def get_response(path: str, *, etag: str | None, now: datetime) -> GhResponse:
@@ -278,7 +268,9 @@ async def get_response(path: str, *, etag: str | None, now: datetime) -> GhRespo
     except GhOutputTooLargeError as exc:
         raise PageTooLargeError from exc
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
 
 
 def response_json(response: GhResponse) -> object:
@@ -395,10 +387,14 @@ __all__ = [
     "CACHE_CLEAR_ROUTE",
     "EXTRA_PAGE_REQUESTS",
     "READ_FAILURES",
+    "REFRESH_FAILURE_OUTCOMES",
+    "REFRESH_OUTCOMES",
     "ListRead",
     "PageTooLargeError",
     "PullDataError",
     "PullDataState",
+    "RefreshFailureOutcome",
+    "RefreshOutcome",
     "UnreadableItemError",
     "active_account",
     "as_dict",
@@ -411,6 +407,7 @@ __all__ = [
     "newer_cache",
     "read_list",
     "readable_items",
+    "refresh_outcome_for_error",
     "response_json",
     "unconditional_304",
     "unknown_cache",

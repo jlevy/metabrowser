@@ -39,6 +39,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     login_of,
     newer_cache,
     readable_items,
+    refresh_outcome_for_error,
     unknown_cache,
     utc_stamp,
 )
@@ -257,7 +258,7 @@ async def _read_page(
             if exc.state == "not_found_or_private"
             else str(exc)
         )
-        raise PullDataError(exc.state, message, reset_at=exc.reset_at) from exc
+        raise PullDataError(refresh_outcome_for_error(exc), message, reset_at=exc.reset_at) from exc
     try:
         if as_dict(data["viewer"])["login"] != login:
             raise PullDataError("account_changed", "the active gh account changed during the read")
@@ -667,7 +668,7 @@ async def refresh_pull_list(
             await asyncio.sleep(0)
     except PullDataError as exc:
         now = pull_list.utc_now()
-        outcome = "github_unavailable" if isinstance(exc.__cause__, GhServerError) else exc.state
+        outcome = refresh_outcome_for_error(exc)
         message, reset_at = str(exc), exc.reset_at
         if exc.state == "rate_limited" and reset_at is None:
             message = "GitHub reached its API rate limit without reporting a reset time"
@@ -699,7 +700,7 @@ async def refresh_pull_list(
             )
         )
         if outcome != exc.state:
-            raise PullDataError(outcome, message) from exc
+            raise PullDataError(outcome, message, reset_at=reset_at) from exc
         raise
     finally:
         finish_counting(measurement)

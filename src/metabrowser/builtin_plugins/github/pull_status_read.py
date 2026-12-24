@@ -70,6 +70,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     cache_unwritable,
     login_of,
     newer_cache,
+    refresh_outcome_for_error,
     unknown_cache,
     utc_stamp,
 )
@@ -504,7 +505,9 @@ async def ask_github(
     try:
         return await gh_graphql(query, variables, now=now)
     except GhError as exc:
-        raise PullDataError(exc.state, str(exc), reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+        ) from exc
 
 
 async def _ask(
@@ -706,7 +709,7 @@ def _failure_stamp(
     exc: PullDataError, *, now: Callable[[], datetime], reader: str | None, started_at: str
 ) -> StatusOutcome:
     return StatusOutcome(
-        outcome=exc.state,
+        outcome=refresh_outcome_for_error(exc),
         message=str(exc)[:MAX_REFRESH_MESSAGE_CHARS],
         reset_at=exc.reset_at,
         at=utc_stamp(now()),

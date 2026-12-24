@@ -683,9 +683,9 @@ async function main() {
       pulseData,
       {
         state: "absent",
-        reason: "failed",
+        reason: "network_error",
         refreshing: false,
-        last_refresh: { outcome: "failed", message: "Network offline" },
+        last_refresh: { outcome: "network_error", message: "Network offline" },
       },
       null,
       { isGithub: true, formatInteger: mb.formatInteger },
@@ -734,6 +734,7 @@ async function main() {
         showNotice: failedMetaDesc.metadataStatus.showNotice,
         severity: failedMetaDesc.metadataStatus.severity,
         actionLabel: failedMetaDesc.metadataStatus.actionLabel,
+        noticeText: failedMetaDesc.metadataStatus.noticeText,
       },
       signedOutNotice: signedOutMetaDesc.metadataStatus.showNotice,
     });
