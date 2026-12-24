@@ -45,7 +45,9 @@ from tests.github_pull_fixture import (
     head_item,
     install_fake_gh,
     ok,
+    releases_entries,
     repo_metadata_data,
+    rest_release_item,
     seed_catalog,
 )
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
@@ -417,14 +419,50 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
         ci_state="SUCCESS",
         release_notes="## Highlights\n\n- **Activity tab** ships with unified feed and velocity KPIs.",
     )
-    # Keep release publishedAt inside the 30d window so Band 2 & Band 3 both see it cleanly.
+    # Keep release publishedAt inside the 30d window so Band 2 & Band 4 both see it cleanly.
     meta_payload["repository"]["latestRelease"]["publishedAt"] = _iso(now - timedelta(days=2))
+    meta_payload["repository"]["releases"]["totalCount"] = 7
     meta_payload["repository"]["releases"]["nodes"][0]["publishedAt"] = _iso(
         now - timedelta(days=2)
     )
     meta_payload["repository"]["releases"]["nodes"][1]["publishedAt"] = _iso(
         now - timedelta(days=10)
     )
+    rest_releases = [
+        rest_release_item(
+            7,
+            tag_name="v1.2.0",
+            node_id="RE_1",
+            name="Demo 1.2.0",
+            body="## Highlights\n\n- **Activity tab** ships with unified feed and velocity KPIs.",
+            published_at=_iso(now - timedelta(days=2)),
+            author_login="OctoAlice",
+            avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+        ),
+        rest_release_item(
+            6,
+            tag_name="v1.1.0",
+            node_id="RE_2",
+            name="Demo 1.1.0",
+            body="Previous release notes.",
+            published_at=_iso(now - timedelta(days=10)),
+            author_login="OctoAlice",
+            avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+        ),
+        *(
+            rest_release_item(
+                idx,
+                tag_name=f"v1.0.{idx}",
+                node_id=f"RE_OLD_{idx}",
+                name=f"Demo 1.0.{idx}",
+                body=f"Patch release v1.0.{idx}.",
+                published_at=_iso(now - timedelta(days=12 + (5 - idx))),
+                author_login="OctoAlice",
+                avatar_url="https://avatars.githubusercontent.com/u/583231?v=4",
+            )
+            for idx in range(5, 0, -1)
+        ),
+    ]
 
     # Place two pushes strictly inside one UTC hour so updates/clump.py produces a live
     # expandable UpdateRow (`Pushes to trunk`) regardless of wall-clock minute.
@@ -501,6 +539,7 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
                 "graphql:repo-metadata": ok("graphql:repo-metadata", {"data": meta_payload}),
                 **contributor_profiles_entries(commits=commit_map, users=user_map),
                 **activity_entries(activity_items=act_items, event_items=evt_items),
+                **releases_entries(rest_releases),
             },
             "api_failure": None,
         },

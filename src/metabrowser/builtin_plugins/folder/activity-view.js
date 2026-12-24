@@ -1,13 +1,18 @@
-// Lazy-loaded `Activity` (`Y`) root folder view: 3-band repository activity surface.
+// Lazy-loaded `Activity` (`Y`) root folder view: 4-band repository activity surface.
 //
 // Band 1: Pulse Summary (KPI strip, PR/Issue velocity bars, clickable commit-cadence
 //         histogram, and 7-bar Mon–Sun weekday chart).
-// Band 2: Collapsible Releases (with lazy KPress-sanitized release notes & pin-to-tag,
-//         falling back to local Git tags offline) & Active Branches (enriched with linked
-//         PR chips & pin-to-branch).
-// Band 3: Unified News Feed mounted on `mb.objects.mountList` (kind filter chips with exact
-//         pre-kind counts, honest source coverage bar, day-grouped rows, inline clumped
-//         member expansion via `/api/updates/item`, keyboard navigation, and `Load more`).
+// Band 2: Standalone collapsible Releases section (GitHub releases ONLY, never plain Git
+//         tags) backed by cached paginated `GET/POST /api/plugin/github/releases{-refresh}`
+//         with inline "Show all" / "Load more", standalone `mb.refChip(..., { kind: "tag",
+//         menu: "inline" })`, and lazy KPress-sanitized release notes.
+// Band 3: Dedicated collapsible two-column Branches and Tags section (`Branches | Tags`,
+//         50/50 at >= 52rem, stacked narrow) populated for both local Git and GitHub repos
+//         using standalone `mb.refChip(..., { menu: "inline" })` and `source-ref-selector.js`
+//         row + line-2 linked-PR anatomy (zero ad-hoc "View branch"/"View tag" buttons).
+// Band 4: Unified News Feed mounted on `mb.objects.mountList` (kind filter chips with exact
+//         pre-kind counts, honest source coverage bar, day-grouped rows with `.git-ref` and
+//         `.git-commit-sha` pills, inline clumped member expansion, and `Load more`).
 //
 // Loads `activity.css` on demand, routes `.view-header-end[data-counterpart]` to
 // `view: "activity"` while active, preserves avatar `<img>` nodes across repaints, and
@@ -17,6 +22,8 @@ import {
   ACTIVITY_CHURN_WINDOWS,
   ACTIVITY_DEFAULT_WINDOW,
   ACTIVITY_FEED_PAGE_LIMIT,
+  ACTIVITY_REFS_COLUMN_INITIAL_LIMIT,
+  ACTIVITY_RELEASES_PREVIEW_LIMIT,
   ACTIVITY_WINDOWS,
   describeActivityView,
   describeFeedRow,
@@ -38,8 +45,106 @@ import {
 } from "./pulse-timeline-chart.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
+const PULL_MORE_TIP_LIMIT = 5;
 let activityInstanceSequence = 0;
 let releaseNotesIdSequence = 0;
+/**
+ * Shared `pullStateIcon` helper once lazily loaded via `mb.loadPullStateIcon()`, reused
+ * across Activity mounts so Band 3 branch linked-PR lines use the exact Pulls state glyphs.
+ *
+ * @type {MetabrowserGithubPullStateIcon | null}
+ */
+let loadedPullStateIcon = null;
+/** @type {Promise<MetabrowserGithubPullStateIcon | null> | null} */
+let loadingPullStateIcon = null;
+
+/**
+ * Lazily load the shared `pullStateIcon` helper through the SDK so `folder` stays decoupled
+ * from optional provider plugins.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @returns {Promise<MetabrowserGithubPullStateIcon | null>}
+ */
+function ensurePullStateIcon(mb) {
+  if (loadedPullStateIcon) {
+    return Promise.resolve(loadedPullStateIcon);
+  }
+  if (loadingPullStateIcon) {
+    return loadingPullStateIcon;
+  }
+  if (typeof mb.loadPullStateIcon !== "function") {
+    return Promise.resolve(null);
+  }
+  loadingPullStateIcon = Promise.resolve(mb.loadPullStateIcon())
+    .then((fn) => {
+      if (typeof fn === "function") {
+        loadedPullStateIcon = fn;
+        return fn;
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      loadingPullStateIcon = null;
+    });
+  return loadingPullStateIcon;
+}
+
+/**
+ * Build a `.git-ref` chip via the SDK `mb.refChip` helper (falling back cleanly if a stripped
+ * browserless test mock omits `mb.refChip`).
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {Document} doc
+ * @param {string} name
+ * @param {NonNullable<Parameters<MetabrowserPublicSdk["refChip"]>[1]>} options
+ * @returns {HTMLElement}
+ */
+function createRefChipElement(mb, doc, name, options) {
+  if (typeof mb.refChip === "function") {
+    return mb.refChip(name, options);
+  }
+  const kind = options.kind === "tag" ? "tag" : options.kind === "remote" ? "remote" : "local";
+  const el = doc.createElement(options.menu === "inline" ? "button" : "span");
+  el.className =
+    options.menu === "inline"
+      ? `git-ref git-ref-${kind} git-ref-action disclosure-toggle`
+      : `git-ref git-ref-${kind}`;
+  const label = doc.createElement("span");
+  label.className = "git-ref-label";
+  label.textContent = options.label ?? name;
+  el.append(label);
+  return el;
+}
+
+/**
+ * Render a pull request title using `mb.titleNodes` (regular conventional-commit prefix,
+ * bold title) when available, falling back to plain text nodes.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {Document} doc
+ * @param {string} title
+ * @returns {Array<Node | string>}
+ */
+function renderPullTitleNodes(mb, doc, title) {
+  if (typeof mb.titleNodes === "function") {
+    return mb.titleNodes(title);
+  }
+  return [doc.createTextNode(title)];
+}
+
+/**
+ * Extract `"owner/name"` for `mb.refChip(..., { repository })` on GitHub roots, or `undefined`.
+ *
+ * @param {Window["METABROWSER_REPOSITORY_CONTEXT"] | null | undefined} repoCtx
+ * @returns {string | undefined}
+ */
+function githubOriginSlug(repoCtx) {
+  if (!isGithubRepoRoot(repoCtx) || !repoCtx) {
+    return undefined;
+  }
+  return `${repoCtx.owner}/${repoCtx.name}`;
+}
 
 /** @type {WeakMap<Document, Promise<void>>} */
 const loadedSheets = new WeakMap();
@@ -203,6 +308,14 @@ function ensureFeedObjectViews(mb) {
     const titleText = doc.createElement("span");
     titleText.className = "folder-activity-feed-title";
 
+    const refSlot = doc.createElement("span");
+    refSlot.className = "folder-activity-feed-ref";
+    refSlot.hidden = true;
+
+    const shaEl = doc.createElement("code");
+    shaEl.className = "git-commit-sha folder-activity-feed-sha";
+    shaEl.hidden = true;
+
     const pillEl = doc.createElement("span");
     pillEl.className = "folder-activity-feed-pill";
     pillEl.hidden = true;
@@ -222,7 +335,7 @@ function ensureFeedObjectViews(mb) {
     ageSlot.className = "folder-activity-feed-age";
 
     frame.slots.lead.replaceChildren(iconEl);
-    frame.slots.title.replaceChildren(titleText, pillEl);
+    frame.slots.title.replaceChildren(titleText, refSlot, shaEl, pillEl);
     frame.slots.meta.replaceChildren(actorSlot, badgeEl, detailEl);
     frame.slots.trail.replaceChildren(ageSlot);
 
@@ -231,6 +344,8 @@ function ensureFeedObjectViews(mb) {
     /** @type {HTMLElement | null} */
     let actorIdentityEl = null;
     let lastIcon = "";
+    let lastRefSig = "";
+    let lastDetailSig = "";
     let lastAgeEpoch = /** @type {number | null | undefined} */ (undefined);
 
     /** @param {import("./activity-model.js").ActivityFeedRowDescription} desc */
@@ -249,7 +364,37 @@ function ensureFeedObjectViews(mb) {
       iconEl.className = `folder-activity-feed-icon folder-activity-tone-${desc.tone}`;
       titleText.textContent = desc.title;
 
-      if (desc.pill) {
+      // Render branch/tag refs and commit SHAs in News Feed rows through shared `.git-ref`
+      // (static `menu: false` inside clickable `<a>` rows) and `.git-commit-sha` primitives.
+      const titleRef = desc.type === "event" ? desc.refPill : null;
+      const titleRefSig = titleRef ? `${titleRef.kind}\0${titleRef.label}` : "";
+      if (titleRefSig !== lastRefSig) {
+        lastRefSig = titleRefSig;
+        if (titleRef) {
+          refSlot.replaceChildren(
+            createRefChipElement(mb, doc, titleRef.name, {
+              label: titleRef.label,
+              kind: titleRef.kind,
+              menu: false,
+            }),
+          );
+          refSlot.hidden = false;
+        } else {
+          refSlot.replaceChildren();
+          refSlot.hidden = true;
+        }
+      }
+
+      if (desc.commitSha) {
+        shaEl.textContent = desc.commitSha;
+        shaEl.hidden = false;
+      } else {
+        shaEl.textContent = "";
+        shaEl.hidden = true;
+      }
+
+      const showPlainPill = Boolean(desc.pill && !titleRef && !desc.commitSha);
+      if (showPlainPill && desc.pill) {
         pillEl.textContent = desc.pill;
         pillEl.hidden = false;
       } else {
@@ -284,12 +429,33 @@ function ensureFeedObjectViews(mb) {
       badgeEl.textContent = desc.badge;
       badgeEl.className = `file-header-badge folder-activity-kind-badge folder-activity-badge-${desc.tone}`;
 
-      if (desc.detailText) {
-        detailEl.textContent = desc.detailText;
-        detailEl.hidden = false;
-      } else {
-        detailEl.textContent = "";
-        detailEl.hidden = true;
+      const metaRef = desc.type === "update" ? desc.refPill : desc.baseRef;
+      const detailSig = JSON.stringify([
+        desc.type,
+        metaRef ? [metaRef.kind, metaRef.label] : null,
+        desc.detailText,
+      ]);
+      if (detailSig !== lastDetailSig) {
+        lastDetailSig = detailSig;
+        if (metaRef) {
+          const chip = createRefChipElement(mb, doc, metaRef.name, {
+            label: metaRef.label,
+            kind: metaRef.kind,
+            menu: false,
+          });
+          if (desc.type === "event" && desc.baseRef) {
+            detailEl.replaceChildren(doc.createTextNode("into "), chip);
+          } else {
+            detailEl.replaceChildren(chip);
+          }
+          detailEl.hidden = false;
+        } else if (desc.detailText) {
+          detailEl.textContent = desc.detailText;
+          detailEl.hidden = false;
+        } else {
+          detailEl.replaceChildren();
+          detailEl.hidden = true;
+        }
       }
 
       if (desc.updatedEpoch !== lastAgeEpoch) {
@@ -352,23 +518,17 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const stylesReady = ensureActivityStyles(doc);
   ensureFeedObjectViews(mb);
 
+  const repoCtx = typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : null;
   const isGithub =
-    options.isGithub !== undefined
-      ? options.isGithub === true
-      : isGithubRepoRoot(
-          typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : null,
-        );
-
-  const canPin =
-    options.canPin !== undefined
-      ? options.canPin === true
-      : Boolean(
-          typeof window !== "undefined" &&
-            (window.METABROWSER_SOURCE_PIN ||
-              window.METABROWSER_SOURCE_CHECKOUT ||
-              (typeof doc.getElementById === "function" &&
-                doc.getElementById("source-ref-selector"))),
-        );
+    options.isGithub !== undefined ? options.isGithub === true : isGithubRepoRoot(repoCtx);
+  const githubRepoSlug = isGithub ? githubOriginSlug(repoCtx) : undefined;
+  const isMirror = Boolean(
+    typeof window !== "undefined" &&
+      !window.METABROWSER_SOURCE_CHECKOUT &&
+      window.METABROWSER_SOURCE_PIN &&
+      typeof doc.querySelector === "function" &&
+      doc.querySelector(".header-path[data-mirror-location]"),
+  );
 
   /** @type {typeof fetch} */
   const fetchImpl = (input, init) => {
@@ -431,12 +591,17 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   let activeBucket = null;
 
   let releasesExpanded = true;
-  let branchesExpanded = true;
+  let releasesShowAll = false;
+  let releasesLoadingMore = false;
+  let refsExpanded = true;
+  let branchesShowAll = false;
+  let tagsShowAll = false;
   let scrollToReleasesPending = initialFragment.section === "releases";
+  let scrollToRefsPending = initialFragment.section === "refs";
   let disposed = false;
   let claimedCounterpart = false;
   let loadingMore = false;
-  let pinSwitching = false;
+  let pullIconsRequested = false;
   let pinChangedEventSeen =
     typeof window !== "undefined" && window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
 
@@ -454,7 +619,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   let refsController = null;
   /** @type {{branches: readonly unknown[], tags: readonly unknown[]}} */
   let refsSnapshot = { branches: [], tags: [] };
-  let tagRefsLoaded = false;
 
   // ── Root DOM structure ────────────────────────────────────────────────
   const root = doc.createElement("div");
@@ -554,11 +718,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   noticeSlot.className = "folder-activity-notice-slot";
   noticeSlot.hidden = true;
 
-  const pinStatusSlot = doc.createElement("div");
-  pinStatusSlot.className = "folder-activity-pin-status";
-  pinStatusSlot.setAttribute("role", "status");
-  pinStatusSlot.hidden = true;
-
   const stateSlot = doc.createElement("div");
   stateSlot.className = "folder-activity-state-slot";
   stateSlot.hidden = true;
@@ -580,13 +739,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   chartsGrid.className = "folder-activity-charts-grid";
   summaryBand.append(kpiGrid, velocityWrap, chartsGrid);
 
-  // Band 2: Collapsible Releases & Active Branches
+  // Band 2: Standalone Collapsible Releases (GitHub releases ONLY; never plain Git tags)
   const instanceId = `folder-activity-${++activityInstanceSequence}`;
-  const highlightsBand = doc.createElement("div");
-  highlightsBand.className = "folder-activity-band folder-activity-highlights";
-
   const releasesSection = doc.createElement("section");
-  releasesSection.className = "folder-activity-section folder-activity-releases";
+  releasesSection.className =
+    "folder-activity-band folder-activity-section folder-activity-releases";
   releasesSection.setAttribute("data-section", "activity-releases");
   const releasesToggleId = `${instanceId}-releases-toggle`;
   const releasesBodyId = `${instanceId}-releases-body`;
@@ -610,40 +767,69 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   releasesBody.className = "folder-activity-section-body";
   const releasesList = doc.createElement("ul");
   releasesList.className = "folder-activity-releases-list";
-  releasesBody.append(releasesList);
+  const releasesFooter = doc.createElement("div");
+  releasesFooter.className = "folder-activity-releases-footer";
+  releasesFooter.hidden = true;
+  releasesBody.append(releasesList, releasesFooter);
   releasesSection.append(releasesHeading, releasesBody);
 
-  const branchesSection = doc.createElement("section");
-  branchesSection.className = "folder-activity-section folder-activity-branches";
-  branchesSection.setAttribute("data-section", "activity-branches");
-  const branchesToggleId = `${instanceId}-branches-toggle`;
-  const branchesBodyId = `${instanceId}-branches-body`;
-  branchesSection.setAttribute("aria-labelledby", branchesToggleId);
-  const branchesHeading = doc.createElement("h2");
-  branchesHeading.className = "section-heading folder-activity-section-heading";
-  const branchesToggle = doc.createElement("button");
-  branchesToggle.type = "button";
-  branchesToggle.id = branchesToggleId;
-  branchesToggle.className =
+  // Band 3: Dedicated Two-Column Branches and Tags Section (Branches | Tags)
+  const refsSection = doc.createElement("section");
+  refsSection.className = "folder-activity-band folder-activity-section folder-activity-refs";
+  refsSection.setAttribute("data-section", "activity-refs");
+  const refsToggleId = `${instanceId}-refs-toggle`;
+  const refsBodyId = `${instanceId}-refs-body`;
+  refsSection.setAttribute("aria-labelledby", refsToggleId);
+  const refsHeading = doc.createElement("h2");
+  refsHeading.className = "section-heading folder-activity-section-heading";
+  const refsToggle = doc.createElement("button");
+  refsToggle.type = "button";
+  refsToggle.id = refsToggleId;
+  refsToggle.className =
     "section-disclosure-trigger disclosure-toggle folder-activity-section-toggle";
-  branchesToggle.setAttribute("aria-expanded", "true");
-  branchesToggle.setAttribute("aria-controls", branchesBodyId);
-  branchesToggle.addEventListener("click", () => {
-    branchesExpanded = !branchesExpanded;
+  refsToggle.setAttribute("aria-expanded", "true");
+  refsToggle.setAttribute("aria-controls", refsBodyId);
+  refsToggle.addEventListener("click", () => {
+    refsExpanded = !refsExpanded;
     repaint();
   });
-  branchesHeading.append(branchesToggle);
-  const branchesBody = doc.createElement("div");
-  branchesBody.id = branchesBodyId;
-  branchesBody.className = "folder-activity-section-body";
+  refsHeading.append(refsToggle);
+  const refsBody = doc.createElement("div");
+  refsBody.id = refsBodyId;
+  refsBody.className = "folder-activity-section-body";
+
+  const refsGrid = doc.createElement("div");
+  refsGrid.className = "folder-activity-refs-grid";
+
+  const branchesCol = doc.createElement("div");
+  branchesCol.className = "folder-activity-refs-col folder-activity-refs-branches";
+  branchesCol.setAttribute("data-refs-column", "branches");
+  const branchesColHeading = doc.createElement("h3");
+  branchesColHeading.className = "section-heading folder-activity-refs-col-heading";
   const branchesList = doc.createElement("ul");
-  branchesList.className = "folder-activity-branches-list";
-  branchesBody.append(branchesList);
-  branchesSection.append(branchesHeading, branchesBody);
+  branchesList.className = "folder-activity-refs-list folder-activity-branches-list";
+  const branchesColFooter = doc.createElement("div");
+  branchesColFooter.className = "folder-activity-refs-col-footer";
+  branchesColFooter.hidden = true;
+  branchesCol.append(branchesColHeading, branchesList, branchesColFooter);
 
-  highlightsBand.append(releasesSection, branchesSection);
+  const tagsCol = doc.createElement("div");
+  tagsCol.className = "folder-activity-refs-col folder-activity-refs-tags";
+  tagsCol.setAttribute("data-refs-column", "tags");
+  const tagsColHeading = doc.createElement("h3");
+  tagsColHeading.className = "section-heading folder-activity-refs-col-heading";
+  const tagsList = doc.createElement("ul");
+  tagsList.className = "folder-activity-refs-list folder-activity-tags-list";
+  const tagsColFooter = doc.createElement("div");
+  tagsColFooter.className = "folder-activity-refs-col-footer";
+  tagsColFooter.hidden = true;
+  tagsCol.append(tagsColHeading, tagsList, tagsColFooter);
 
-  // Band 3: Full News Feed
+  refsGrid.append(branchesCol, tagsCol);
+  refsBody.append(refsGrid);
+  refsSection.append(refsHeading, refsBody);
+
+  // Band 4: Full News Feed
   const feedBand = doc.createElement("section");
   feedBand.className = "folder-activity-band folder-activity-feed";
   feedBand.setAttribute("aria-label", "Activity feed");
@@ -695,8 +881,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
 
   feedBand.append(feedHead, kindChipsBar, feedListHost, paginationRow);
 
-  contentEl.append(summaryBand, highlightsBand, feedBand);
-  root.append(toolbar, noticeSlot, pinStatusSlot, stateSlot, contentEl);
+  contentEl.append(summaryBand, releasesSection, refsSection, feedBand);
+  root.append(toolbar, noticeSlot, stateSlot, contentEl);
   container.replaceChildren(root);
 
   // ── Shared projection handles ─────────────────────────────────────────
@@ -731,6 +917,18 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const metaHandle = isGithub ? mb.objects.projection({ name: "repo-metadata" }) : null;
   const unsubMeta = metaHandle ? metaHandle.subscribe(() => repaint()) : () => {};
 
+  /** @type {MetabrowserProjectionHandle | null} */
+  let releasesHandle = null;
+  if (isGithub) {
+    try {
+      releasesHandle = mb.objects.projection({ name: "github-releases" });
+    } catch {
+      // Fall back cleanly to repo-metadata / github-activity preview when store omits projection.
+      releasesHandle = null;
+    }
+  }
+  const unsubReleases = releasesHandle ? releasesHandle.subscribe(() => repaint()) : () => {};
+
   /** @type {() => void} */
   let resolveInitial = () => {};
   const initialSettled = new Promise((resolve) => {
@@ -755,7 +953,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   let lastFreshnessSig = "";
   let lastActiveFiltersSig = "";
   let lastSummarySig = "";
-  let lastBranchesSig = "";
+  let lastReleasesFooterSig = "";
+  let lastRefsSig = "";
   let lastKindChipsSig = "";
   let lastCoverageSig = "";
   let lastFeedRowsRef = /** @type {readonly MetabrowserObjectRecord[] | null} */ (null);
@@ -1221,92 +1420,78 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
 
   /**
-   * Fetch `/api/source/refs?kind=tag` only for offline/local-Git tag fallback (never loads
-   * `/api/source/refs?kind=branch`; GitHub branch PR chips come from `github-activity?branch=`).
+   * Fetch `/api/source/refs?kind=branch` and `/api/source/refs?kind=tag` in parallel so Band 3
+   * (`Branches and Tags`) carries exact chooser metadata (`local`/`remote`/`tag` kind,
+   * `default`/`checked_out`/`current` badges, commit SHAs, timestamps, and cached PR links)
+   * for both local-only and GitHub repositories with zero extra GitHub API calls.
    */
-  async function loadTagRefs() {
+  async function loadRefs() {
     if (disposed || pinChangedEventSeen) {
       return;
     }
-    tagRefsLoaded = true;
     refsController?.abort();
     const controller = new AbortController();
     refsController = controller;
-    try {
-      const res = await fetchImpl("/api/source/refs?kind=tag", {
-        method: "GET",
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!res.ok || controller.signal.aborted || disposed) {
-        return;
+
+    /** @param {"branch" | "tag"} kind */
+    const readKind = async (kind) => {
+      try {
+        const res = await fetchImpl(`/api/source/refs?kind=${kind}`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok || controller.signal.aborted || disposed) {
+          return null;
+        }
+        const body = await res.json();
+        if (controller.signal.aborted || disposed) {
+          return null;
+        }
+        return body && typeof body === "object" && Array.isArray(body.refs) ? body.refs : [];
+      } catch {
+        return null;
       }
-      const body = await res.json();
-      if (controller.signal.aborted || disposed) {
-        return;
-      }
-      const tags = body && typeof body === "object" && Array.isArray(body.refs) ? body.refs : [];
-      refsSnapshot = { branches: refsSnapshot.branches, tags };
-      repaint();
-    } catch {
-      // Optional fallback; ignore transient errors.
+    };
+
+    const [branches, tags] = await Promise.all([readKind("branch"), readKind("tag")]);
+    if (controller.signal.aborted || disposed) {
+      return;
     }
+    refsSnapshot = {
+      branches: branches ?? refsSnapshot.branches,
+      tags: tags ?? refsSnapshot.tags,
+    };
+    repaint();
   }
 
-  /**
-   * Pin the server to a branch or tag via `POST /api/source/pin` under `MetabrowserSourcePinGuard`.
-   *
-   * @param {string} refName
-   */
-  async function pinToRef(refName) {
-    if (!refName || pinSwitching || disposed) {
+  async function loadNextReleasesPage() {
+    if (disposed || releasesLoadingMore || !releasesHandle) {
       return;
     }
-    pinSwitching = true;
-    pinStatusSlot.textContent = `Opening ${refName.replace(/^refs\/(?:heads|tags)\//, "")}…`;
-    pinStatusSlot.hidden = false;
-    /** @type {(leaving: boolean) => void} */
-    let decided = () => {};
-    let leaving = false;
-    const held =
-      typeof window !== "undefined"
-        ? window.MetabrowserSourcePinGuard?.hold(
-            new Promise((resolve) => {
-              decided = resolve;
-            }),
-          )
-        : undefined;
-    if (held === false) {
-      decided(false);
-      pinSwitching = false;
-      pinStatusSlot.textContent = "Another switch is already in progress.";
+    const snap = releasesHandle.get();
+    const rec =
+      snap && typeof snap === "object" ? /** @type {Record<string, unknown>} */ (snap) : null;
+    const nextAfter =
+      typeof rec?.next_after === "string" && rec.next_after.length > 0 ? rec.next_after : null;
+    if (rec?.backing === "releases" && rec?.truncated === true && nextAfter === null) {
       return;
     }
+    releasesLoadingMore = true;
+    repaint();
     try {
-      const response = await fetchImpl("/api/source/pin", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ ref: refName }),
-      });
-      if (response.status === 200) {
-        leaving = true;
-        if (typeof location !== "undefined" && typeof location.assign === "function") {
-          location.assign("/view/");
-        }
+      if (nextAfter) {
+        await releasesHandle.refresh({ after: nextAfter });
       } else {
-        pinStatusSlot.textContent =
-          response.status === 202
-            ? "This branch or tag is still being fetched. Try again shortly."
-            : "Could not open this branch or tag.";
+        await releasesHandle.refresh({ retry: true });
       }
     } catch {
-      pinStatusSlot.textContent = "Could not open this branch or tag.";
+      // Stale cursors restart cleanly from page 1 inside the projection.
     } finally {
-      decided(leaving);
-      if (!leaving) {
-        pinSwitching = false;
+      releasesLoadingMore = false;
+      if (!disposed) {
+        repaint();
       }
     }
   }
@@ -1745,33 +1930,49 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       });
     }
 
-    // 5. Branches & Releases/Tags KPI
+    // 5. Releases KPI (GitHub only when releases exist; expands & scrolls to Releases section)
+    if (summary.refs.releasesCount !== null && summary.refs.releasesCount > 0) {
+      addKpi({
+        key: "releases",
+        label: "Releases",
+        primaryNodes: mb.countPartsNodes([
+          { number: mb.formatInteger(summary.refs.releasesCount) },
+          summary.refs.releasesCount === 1 ? " release" : " releases",
+        ]),
+        href: "/view/#activity-releases",
+        onClick: () => {
+          releasesExpanded = true;
+          repaint();
+          if (typeof releasesSection.scrollIntoView === "function") {
+            releasesSection.scrollIntoView({ block: "start" });
+          }
+        },
+      });
+    }
+
+    // 6. Branches & Tags KPI (all repos; expands & scrolls to Branches and Tags section)
     /** @type {Array<MetabrowserCountParts[number]>} */
     const refParts = [
       { number: mb.formatInteger(summary.refs.branchesCount) },
       summary.refs.branchesCount === 1 ? " branch" : " branches",
+      " ",
+      { separator: "·", spoken: ", " },
+      " ",
+      { number: mb.formatInteger(summary.refs.tagsCount) },
+      summary.refs.tagsCount === 1 ? " tag" : " tags",
     ];
-    if (summary.refs.releasesCount !== null) {
-      refParts.push(
-        " ",
-        { separator: "·", spoken: ", " },
-        " ",
-        { number: mb.formatInteger(summary.refs.releasesCount) },
-        summary.refs.releasesCount === 1 ? " release" : " releases",
-      );
-    } else {
-      refParts.push(
-        " ",
-        { separator: "·", spoken: ", " },
-        " ",
-        { number: mb.formatInteger(summary.refs.tagsCount) },
-        summary.refs.tagsCount === 1 ? " tag" : " tags",
-      );
-    }
     addKpi({
       key: "refs",
-      label: summary.refs.releasesCount !== null ? "Branches & Releases" : "Branches & Tags",
+      label: "Branches & Tags",
       primaryNodes: mb.countPartsNodes(refParts),
+      href: "/view/#activity-refs",
+      onClick: () => {
+        refsExpanded = true;
+        repaint();
+        if (typeof refsSection.scrollIntoView === "function") {
+          refsSection.scrollIntoView({ block: "start" });
+        }
+      },
     });
 
     // 6. Net Default-Branch Churn KPI (strictly when window <= 90d)
@@ -2093,8 +2294,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
 
   /**
-   * Paint Band 2A: Collapsible Releases (or Tags offline), preserving release actor avatar `<img>`
-   * DOM nodes across repaints and rendering lazy inert KPress release notes on demand.
+   * Paint Band 2: Standalone collapsible Releases section (GitHub releases ONLY; never plain
+   * Git tags), preserving release actor avatar `<img>` DOM nodes across repaints, rendering
+   * standalone `mb.refChip(..., { kind: "tag", menu: "inline" })` chips, lazy inert KPress
+   * release notes, and inline "Show all" / "Load more" controls backed by `"github-releases"`.
    *
    * @param {import("./activity-model.js").ActivityViewDescription["releases"]} releases
    * @param {string} revisionKey
@@ -2111,6 +2314,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     }
     if (releases.items.length === 0) {
       releasesSection.hidden = true;
+      releasesFooter.hidden = true;
+      releasesFooter.replaceChildren();
+      lastReleasesFooterSig = "";
       for (const entry of releaseDomCache.values()) {
         entry.li.remove();
       }
@@ -2118,10 +2324,15 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       return;
     }
     releasesSection.hidden = false;
-    const sectionLabel = releases.source === "tags" ? "Recent Tags" : "Recent Releases";
+    const tallyNumber =
+      releases.totalCount !== null
+        ? releases.totalCount
+        : releases.cachedCount > 0
+          ? releases.cachedCount
+          : releases.items.length;
     releasesToggle.innerHTML = headingTallyHtml(
-      sectionLabel,
-      releases.total > 0 ? mb.formatInteger(releases.total) : null,
+      "Releases",
+      tallyNumber > 0 ? mb.formatInteger(tallyNumber) : null,
     );
     releasesToggle.setAttribute("aria-expanded", releasesExpanded ? "true" : "false");
     releasesBody.hidden = !releasesExpanded;
@@ -2129,12 +2340,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       return;
     }
 
+    const visibleItems = releasesShowAll
+      ? releases.items
+      : releases.items.slice(0, ACTIVITY_RELEASES_PREVIEW_LIMIT);
+
     /** @type {Set<string>} */
     const activeIds = new Set();
     /** @type {HTMLLIElement[]} */
     const ordered = [];
 
-    for (const rel of releases.items) {
+    for (const rel of visibleItems) {
       activeIds.add(rel.id);
       const avatarUrl = rel.actor?.avatarUrl ?? null;
       let cached = releaseDomCache.get(rel.id);
@@ -2204,12 +2419,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         title: rel.title,
         isLatest: rel.isLatest,
         isPrerelease: rel.isPrerelease,
+        isDraft: rel.isDraft,
         publishedEpoch: rel.publishedEpoch,
         hasNotes: rel.hasNotes,
         isNotesOpen,
-        pinnableRef: canPin ? rel.pinnableRef : null,
+        pinnableRef: rel.pinnableRef,
+        isCurrentTag: rel.isCurrentTag,
         externalUrl: rel.externalUrl,
-        commitHref: rel.commitHref,
       });
 
       if (metaSig !== cached.metaSig) {
@@ -2220,10 +2436,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         if (lead && actions) {
           /** @type {Node[]} */
           const leadNodes = [];
-          const tagChip = doc.createElement("code");
-          tagChip.className = "folder-activity-tag-chip";
-          tagChip.textContent = rel.tagName;
-          leadNodes.push(tagChip);
+          leadNodes.push(
+            createRefChipElement(mb, doc, rel.tagName, {
+              label: rel.tagName,
+              kind: "tag",
+              ref: rel.pinnableRef,
+              repository: githubRepoSlug,
+              current: rel.isCurrentTag,
+              menu: "inline",
+            }),
+          );
 
           if (rel.title && rel.title !== rel.tagName) {
             const titleSpan = doc.createElement("span");
@@ -2236,6 +2458,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             const badge = doc.createElement("span");
             badge.className = "file-header-badge folder-activity-badge-success";
             badge.textContent = "Latest";
+            leadNodes.push(badge);
+          } else if (rel.isDraft) {
+            const badge = doc.createElement("span");
+            badge.className = "file-header-badge folder-activity-badge-neutral";
+            badge.textContent = "Draft";
             leadNodes.push(badge);
           } else if (rel.isPrerelease) {
             const badge = doc.createElement("span");
@@ -2266,36 +2493,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
             });
             cached.notesBtn = notesBtn;
             actionNodes.push(notesBtn);
-          }
-          if (canPin && rel.pinnableRef) {
-            const pinRef = rel.pinnableRef;
-            const pinBtn = doc.createElement("button");
-            pinBtn.type = "button";
-            pinBtn.className = "btn folder-activity-pin-btn";
-            pinBtn.textContent = "View tag";
-            pinBtn.addEventListener("click", () => {
-              void pinToRef(pinRef);
-            });
-            actionNodes.push(pinBtn);
-          } else if (rel.commitHref) {
-            const commitHref = rel.commitHref;
-            const commitLink = doc.createElement("a");
-            commitLink.className = "folder-activity-action-link";
-            commitLink.setAttribute("href", commitHref);
-            commitLink.textContent = "Commit";
-            commitLink.addEventListener("click", (event) => {
-              const mouse = /** @type {MouseEvent} */ (event);
-              if (!isPlainPrimaryClick(mouse)) {
-                return;
-              }
-              if (
-                typeof mb.navigation?.openRoute === "function" &&
-                mb.navigation.openRoute(commitHref)
-              ) {
-                mouse.preventDefault();
-              }
-            });
-            actionNodes.push(commitLink);
           }
           if (rel.externalUrl) {
             const extLink = doc.createElement("a");
@@ -2403,62 +2600,293 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     while (releasesList.children.length > ordered.length) {
       releasesList.lastElementChild?.remove();
     }
+
+    // Inline "Show all" / "Load more" footer backed by GET/POST /api/plugin/github/releases{-refresh}
+    const hiddenPreviewCount = releases.items.length - visibleItems.length;
+    const atCacheCap = releases.backing === "releases" && releases.truncated && !releases.hasMore;
+    const needsShowAll =
+      !releasesShowAll &&
+      (hiddenPreviewCount > 0 || releases.hasMore || (!releases.complete && !atCacheCap));
+    const needsLoadMore =
+      releasesShowAll &&
+      !atCacheCap &&
+      (releases.hasMore || (!releases.complete && releasesHandle !== null && !releases.refreshing));
+    const showCapCaption = atCacheCap && !needsShowAll;
+    const showFooter = needsShowAll || needsLoadMore || showCapCaption || releases.refreshing;
+    const footerSig = JSON.stringify([
+      showFooter,
+      needsShowAll,
+      needsLoadMore,
+      showCapCaption,
+      visibleItems.length,
+      releases.backing,
+      releases.totalCount,
+      releases.cachedCount,
+      releases.hasMore,
+      releases.complete,
+      releases.truncated,
+      releases.refreshing,
+      releasesLoadingMore,
+    ]);
+    if (footerSig !== lastReleasesFooterSig) {
+      lastReleasesFooterSig = footerSig;
+      if (!showFooter) {
+        releasesFooter.hidden = true;
+        releasesFooter.replaceChildren();
+      } else {
+        /** @type {Node[]} */
+        const footerNodes = [];
+        if (showCapCaption && !releases.refreshing) {
+          const countSpan = doc.createElement("span");
+          countSpan.className = "folder-activity-releases-count";
+          const word = visibleItems.length === 1 ? "release" : "releases";
+          countSpan.textContent = `Showing the latest ${mb.formatInteger(visibleItems.length)} ${word}`;
+          footerNodes.push(countSpan);
+        } else if (releases.totalCount !== null && releases.totalCount > visibleItems.length) {
+          const countSpan = doc.createElement("span");
+          countSpan.className = "folder-activity-releases-count";
+          countSpan.textContent = `Showing ${mb.formatInteger(visibleItems.length)} of ${mb.formatInteger(releases.totalCount)} releases`;
+          footerNodes.push(countSpan);
+        } else if (!releases.refreshing) {
+          const countSpan = doc.createElement("span");
+          countSpan.className = "folder-activity-releases-count";
+          countSpan.textContent = `Showing ${mb.formatInteger(visibleItems.length)} releases`;
+          footerNodes.push(countSpan);
+        }
+
+        if (releases.refreshing) {
+          footerNodes.push(mb.createLoadingProgress("updating", "Loading full release history"));
+        }
+
+        if (needsShowAll) {
+          const showAllBtn = doc.createElement("button");
+          showAllBtn.type = "button";
+          showAllBtn.className = "btn folder-activity-releases-show-all";
+          showAllBtn.textContent =
+            releases.totalCount !== null
+              ? `Show all ${mb.formatInteger(releases.totalCount)} releases`
+              : "Show all releases";
+          showAllBtn.addEventListener("click", () => {
+            releasesShowAll = true;
+            if (!releases.complete && releases.backing !== "releases" && releasesHandle) {
+              void releasesHandle.refresh({ retry: false }).catch(() => {});
+            }
+            repaint();
+          });
+          footerNodes.push(showAllBtn);
+        } else if (needsLoadMore) {
+          const moreBtn = doc.createElement("button");
+          moreBtn.type = "button";
+          moreBtn.className = "btn folder-activity-releases-load-more";
+          moreBtn.textContent = "Load more";
+          moreBtn.disabled = releasesLoadingMore;
+          moreBtn.addEventListener("click", () => {
+            void loadNextReleasesPage();
+          });
+          footerNodes.push(moreBtn);
+          if (releasesLoadingMore) {
+            footerNodes.push(mb.createLoadingProgress("updating", "Loading more releases"));
+          }
+        }
+
+        releasesFooter.replaceChildren(...footerNodes);
+        releasesFooter.hidden = false;
+      }
+    }
   }
 
-  /** @param {import("./activity-model.js").ActivityViewDescription["branches"]} branches */
-  function paintBranches(branches) {
-    if (branches.items.length === 0) {
-      branchesSection.hidden = true;
+  /**
+   * Build `source-ref-selector.js`-matching line-2 linked PR element for a branch row:
+   * `pullStateIcon` + bold title (via `mb.titleNodes`) + `#N` + `+K` when multiple PRs share
+   * the branch head.
+   *
+   * @param {import("./activity-model.js").ActivityBranchItem} br
+   * @returns {HTMLAnchorElement}
+   */
+  function buildBranchPullLine(br) {
+    const [first] = br.pulls;
+    const others = Math.max(0, br.pullsTotal - 1);
+    const link = doc.createElement("a");
+    link.className = "folder-activity-ref-pull";
+    link.setAttribute("href", first.href);
+    link.setAttribute("data-pull-number", String(first.number));
+    link.setAttribute("data-pull-state", first.state);
+
+    /** @type {string[]} */
+    const tipParts = [`#${first.number} ${first.title}`];
+    if (others > 0) {
+      const named = br.pulls
+        .slice(1, 1 + PULL_MORE_TIP_LIMIT)
+        .map((pull) => `${pull.title} #${pull.number}`);
+      const rest = others - named.length;
+      if (named.length > 0) {
+        tipParts.push(`Also ${named.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`);
+      } else {
+        tipParts.push(`and ${others} more pull request${others === 1 ? "" : "s"}`);
+      }
+    }
+    link.setAttribute("data-tip-text", tipParts.join(" · "));
+
+    const iconSlot = doc.createElement("span");
+    iconSlot.className = "folder-activity-ref-pull-icon";
+    iconSlot.setAttribute("data-pull-state", first.state);
+    if (loadedPullStateIcon) {
+      iconSlot.append(loadedPullStateIcon(first.state, { named: true }));
+    } else {
+      iconSlot.setAttribute("aria-hidden", "true");
+      iconSlot.innerHTML = mb.pulseGlyph("pull");
+    }
+
+    const titleSpan = doc.createElement("span");
+    titleSpan.className = "folder-activity-ref-pull-title";
+    titleSpan.append(...renderPullTitleNodes(mb, doc, first.title));
+
+    const numSpan = doc.createElement("span");
+    numSpan.className = "source-ref-selector-pull-number folder-activity-ref-pull-number";
+    numSpan.textContent = `#${mb.formatInteger(first.number)}`;
+
+    link.append(iconSlot, titleSpan, numSpan);
+    if (others > 0) {
+      const moreSpan = doc.createElement("span");
+      moreSpan.className = "folder-activity-ref-pull-more";
+      moreSpan.textContent = `+${mb.formatInteger(others)}`;
+      moreSpan.setAttribute(
+        "aria-label",
+        `and ${others} more pull request${others === 1 ? "" : "s"}`,
+      );
+      link.append(moreSpan);
+    }
+
+    link.addEventListener("click", (event) => {
+      const mouse = /** @type {MouseEvent} */ (event);
+      if (!isPlainPrimaryClick(mouse)) {
+        return;
+      }
+      if (typeof mb.navigation?.openRoute === "function" && mb.navigation.openRoute(first.href)) {
+        mouse.preventDefault();
+      }
+    });
+    return link;
+  }
+
+  /**
+   * Paint Band 3: Dedicated two-column `Branches and Tags` section (`Branches | Tags`, 50/50 at
+   * `@container activity-pane >= 52rem`, stacked narrow) using standalone `mb.refChip(..., {
+   * menu: "inline" })`, `.source-ref-selector-badge`, right-aligned `.git-commit-sha` and
+   * `mb.ageLabel`, and `source-ref-selector.js`'s line-2 linked PR anatomy.
+   *
+   * @param {import("./activity-model.js").ActivityViewDescription["branches"]} branches
+   * @param {import("./activity-model.js").ActivityViewDescription["tags"]} tags
+   */
+  function paintRefsSection(branches, tags) {
+    if (branches.items.length === 0 && tags.items.length === 0) {
+      refsSection.hidden = true;
       branchesList.replaceChildren();
-      lastBranchesSig = "";
+      tagsList.replaceChildren();
+      branchesColFooter.hidden = true;
+      tagsColFooter.hidden = true;
+      lastRefsSig = "";
       return;
     }
-    branchesSection.hidden = false;
-    const sig = JSON.stringify([branchesExpanded, canPin, branches]);
-    if (sig === lastBranchesSig) {
+    refsSection.hidden = false;
+
+    const hasPulls = branches.items.some((br) => br.pulls.length > 0);
+    if (hasPulls && !loadedPullStateIcon && !pullIconsRequested) {
+      pullIconsRequested = true;
+      void ensurePullStateIcon(mb).then((fn) => {
+        if (fn && !disposed) {
+          lastRefsSig = "";
+          repaint();
+        }
+      });
+    }
+
+    const sig = JSON.stringify([
+      refsExpanded,
+      branchesShowAll,
+      tagsShowAll,
+      Boolean(loadedPullStateIcon),
+      branches,
+      tags,
+    ]);
+    if (sig === lastRefsSig) {
       return;
     }
-    lastBranchesSig = sig;
-    branchesToggle.innerHTML = headingTallyHtml(
-      "Active Branches",
+    lastRefsSig = sig;
+
+    /** @type {string[]} */
+    const tallyParts = [];
+    if (branches.total > 0) {
+      tallyParts.push(
+        `${mb.formatInteger(branches.total)} ${branches.total === 1 ? "branch" : "branches"}`,
+      );
+    }
+    if (tags.total > 0) {
+      tallyParts.push(`${mb.formatInteger(tags.total)} ${tags.total === 1 ? "tag" : "tags"}`);
+    }
+    refsToggle.innerHTML = headingTallyHtml(
+      "Branches and Tags",
+      tallyParts.length > 0 ? tallyParts.join(", ") : null,
+    );
+    refsToggle.setAttribute("aria-expanded", refsExpanded ? "true" : "false");
+    refsBody.hidden = !refsExpanded;
+    if (!refsExpanded) {
+      return;
+    }
+
+    // ── Left column: Branches ──
+    branchesColHeading.innerHTML = headingTallyHtml(
+      "Branches",
       branches.total > 0 ? mb.formatInteger(branches.total) : null,
     );
-    branchesToggle.setAttribute("aria-expanded", branchesExpanded ? "true" : "false");
-    branchesBody.hidden = !branchesExpanded;
-    if (!branchesExpanded) {
-      return;
-    }
-
+    const visibleBranches = branchesShowAll
+      ? branches.items
+      : branches.items.slice(0, ACTIVITY_REFS_COLUMN_INITIAL_LIMIT);
     /** @type {HTMLLIElement[]} */
-    const rows = [];
-    for (const br of branches.items) {
+    const branchRows = [];
+    for (const br of visibleBranches) {
       const li = doc.createElement("li");
-      li.className = "folder-activity-branch-item";
+      li.className = "folder-activity-ref-item folder-activity-branch-item";
       li.setAttribute("data-branch-name", br.name);
 
+      const main = doc.createElement("div");
+      main.className = "folder-activity-ref-main";
+
       const lead = doc.createElement("div");
-      lead.className = "folder-activity-branch-lead";
-
-      const icon = doc.createElement("span");
-      icon.className = "folder-activity-inline-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.innerHTML = mb.pulseGlyph("gitBranch");
-
-      const nameEl = doc.createElement("code");
-      nameEl.className = "folder-activity-branch-name";
-      nameEl.textContent = br.name;
-
-      lead.append(icon, nameEl);
+      lead.className = "folder-activity-ref-lead";
+      lead.append(
+        createRefChipElement(mb, doc, br.name, {
+          label: br.name,
+          kind: br.chip,
+          ref: br.ref,
+          current: br.current,
+          menu: "inline",
+        }),
+      );
 
       if (br.isDefault) {
         const badge = doc.createElement("span");
-        badge.className = "file-header-badge folder-activity-badge-info";
-        badge.textContent = "Default";
+        badge.className = "source-ref-selector-badge";
+        badge.textContent = "default";
+        lead.append(badge);
+      } else if (br.checkedOut) {
+        const badge = doc.createElement("span");
+        badge.className = "source-ref-selector-badge";
+        badge.textContent = "checked out";
+        lead.append(badge);
+      }
+      if (br.current) {
+        const badge = doc.createElement("span");
+        badge.className = "source-ref-selector-badge";
+        badge.textContent = "current";
         lead.append(badge);
       }
 
+      const meta = doc.createElement("div");
+      meta.className = "folder-activity-ref-meta";
+
       const shaLink = doc.createElement("a");
-      shaLink.className = "folder-activity-branch-sha";
+      shaLink.className = "folder-activity-ref-sha";
       shaLink.setAttribute("href", br.commitHref);
       const shaCode = doc.createElement("code");
       shaCode.className = "git-commit-sha";
@@ -2476,55 +2904,153 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           mouse.preventDefault();
         }
       });
-      lead.append(shaLink);
-
-      const end = doc.createElement("div");
-      end.className = "folder-activity-branch-end";
-
-      for (const pr of br.pulls) {
-        const prLink = doc.createElement("a");
-        prLink.className = `chip folder-activity-pr-chip folder-activity-pr-chip-${pr.state}`;
-        prLink.setAttribute("href", pr.href);
-        prLink.setAttribute("data-tip-text", `#${pr.number} ${pr.title}`);
-        prLink.textContent = `#${mb.formatInteger(pr.number)}`;
-        prLink.addEventListener("click", (event) => {
-          const mouse = /** @type {MouseEvent} */ (event);
-          if (!isPlainPrimaryClick(mouse)) {
-            return;
-          }
-          if (typeof mb.navigation?.openRoute === "function" && mb.navigation.openRoute(pr.href)) {
-            mouse.preventDefault();
-          }
-        });
-        end.append(prLink);
-      }
-
-      if (canPin && br.pinnableRef) {
-        const pinRef = br.pinnableRef;
-        const pinBtn = doc.createElement("button");
-        pinBtn.type = "button";
-        pinBtn.className = "btn folder-activity-pin-btn";
-        pinBtn.textContent = "View branch";
-        pinBtn.addEventListener("click", () => {
-          void pinToRef(pinRef);
-        });
-        end.append(pinBtn);
-      }
+      meta.append(shaLink);
 
       if (br.updatedEpoch !== null) {
-        end.append(
+        meta.append(
           mb.ageLabel(br.updatedEpoch, {
             style: "relative",
-            className: "folder-activity-branch-age",
+            className: "folder-activity-ref-age",
             tip: exactTimestampTip(mb, br.updatedEpoch),
           }),
         );
       }
 
-      li.append(lead, end);
-      rows.push(li);
+      main.append(lead, meta);
+      li.append(main);
+      if (br.pulls.length > 0) {
+        li.append(buildBranchPullLine(br));
+      }
+      branchRows.push(li);
     }
-    branchesList.replaceChildren(...rows);
+    if (branchRows.length > 0) {
+      branchesList.replaceChildren(...branchRows);
+    } else {
+      const emptyLi = doc.createElement("li");
+      emptyLi.className = "folder-activity-refs-empty";
+      emptyLi.textContent = "No branches found.";
+      branchesList.replaceChildren(emptyLi);
+    }
+
+    if (branches.items.length > ACTIVITY_REFS_COLUMN_INITIAL_LIMIT) {
+      const toggleBtn = doc.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "btn folder-activity-refs-show-all";
+      toggleBtn.textContent = branchesShowAll
+        ? "Show fewer branches"
+        : `Show all ${mb.formatInteger(branches.items.length)} branches`;
+      toggleBtn.addEventListener("click", () => {
+        branchesShowAll = !branchesShowAll;
+        repaint();
+      });
+      branchesColFooter.replaceChildren(toggleBtn);
+      branchesColFooter.hidden = false;
+    } else {
+      branchesColFooter.replaceChildren();
+      branchesColFooter.hidden = true;
+    }
+
+    // ── Right column: Tags ──
+    tagsColHeading.innerHTML = headingTallyHtml(
+      "Tags",
+      tags.total > 0 ? mb.formatInteger(tags.total) : null,
+    );
+    const visibleTags = tagsShowAll
+      ? tags.items
+      : tags.items.slice(0, ACTIVITY_REFS_COLUMN_INITIAL_LIMIT);
+    /** @type {HTMLLIElement[]} */
+    const tagRows = [];
+    for (const tag of visibleTags) {
+      const li = doc.createElement("li");
+      li.className = "folder-activity-ref-item folder-activity-tag-item";
+      li.setAttribute("data-tag-name", tag.name);
+
+      const main = doc.createElement("div");
+      main.className = "folder-activity-ref-main";
+
+      const lead = doc.createElement("div");
+      lead.className = "folder-activity-ref-lead";
+      lead.append(
+        createRefChipElement(mb, doc, tag.name, {
+          label: tag.name,
+          kind: "tag",
+          ref: tag.ref,
+          current: tag.current,
+          menu: "inline",
+        }),
+      );
+      if (tag.current) {
+        const badge = doc.createElement("span");
+        badge.className = "source-ref-selector-badge";
+        badge.textContent = "current";
+        lead.append(badge);
+      }
+
+      const meta = doc.createElement("div");
+      meta.className = "folder-activity-ref-meta";
+      if (tag.commitHref && tag.shortOid) {
+        const shaLink = doc.createElement("a");
+        shaLink.className = "folder-activity-ref-sha";
+        shaLink.setAttribute("href", tag.commitHref);
+        const shaCode = doc.createElement("code");
+        shaCode.className = "git-commit-sha";
+        shaCode.textContent = tag.shortOid;
+        shaLink.append(shaCode);
+        shaLink.addEventListener("click", (event) => {
+          const mouse = /** @type {MouseEvent} */ (event);
+          if (!isPlainPrimaryClick(mouse)) {
+            return;
+          }
+          if (
+            tag.commitHref &&
+            typeof mb.navigation?.openRoute === "function" &&
+            mb.navigation.openRoute(tag.commitHref)
+          ) {
+            mouse.preventDefault();
+          }
+        });
+        meta.append(shaLink);
+      }
+      if (tag.updatedEpoch !== null) {
+        meta.append(
+          mb.ageLabel(tag.updatedEpoch, {
+            style: "relative",
+            className: "folder-activity-ref-age",
+            tip: exactTimestampTip(mb, tag.updatedEpoch),
+          }),
+        );
+      }
+
+      main.append(lead, meta);
+      li.append(main);
+      tagRows.push(li);
+    }
+    if (tagRows.length > 0) {
+      tagsList.replaceChildren(...tagRows);
+    } else {
+      const emptyLi = doc.createElement("li");
+      emptyLi.className = "folder-activity-refs-empty";
+      emptyLi.textContent = "No tags yet.";
+      tagsList.replaceChildren(emptyLi);
+    }
+
+    if (tags.items.length > ACTIVITY_REFS_COLUMN_INITIAL_LIMIT) {
+      const toggleBtn = doc.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "btn folder-activity-refs-show-all";
+      toggleBtn.textContent = tagsShowAll
+        ? "Show fewer tags"
+        : `Show all ${mb.formatInteger(tags.items.length)} tags`;
+      toggleBtn.addEventListener("click", () => {
+        tagsShowAll = !tagsShowAll;
+        repaint();
+      });
+      tagsColFooter.replaceChildren(toggleBtn);
+      tagsColFooter.hidden = false;
+    } else {
+      tagsColFooter.replaceChildren();
+      tagsColFooter.hidden = true;
+    }
   }
 
   /** @param {import("./activity-model.js").ActivityViewDescription["feed"]} feed */
@@ -2608,6 +3134,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     const pulseSnap = pulseHandle?.get() ?? null;
     const updatesSnap = updatesHandle?.get() ?? null;
     const ghSnap = ghActivityHandle?.get() ?? null;
+    const releasesSnap = releasesHandle?.get() ?? null;
     const metaSnap =
       metaHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
@@ -2639,6 +3166,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       },
       {
         isGithub,
+        isMirror,
+        releasesSnapshot: releasesSnap,
         repoContext:
           typeof window !== "undefined" ? window.METABROWSER_REPOSITORY_CONTEXT : undefined,
         formatInteger: mb.formatInteger,
@@ -2650,18 +3179,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         pinStale,
       },
     );
-
-    // On GitHub repos that settle without GitHub releases (offline/signed-out/no releases),
-    // fall back lazily to `/api/source/refs?kind=tag`.
-    if (isGithub && !tagRefsLoaded && !pinStale && desc.releases.source === "none") {
-      const ghFresh = ghActivityHandle ? ghActivityHandle.freshness() : "pending";
-      const metaFresh = metaHandle?.freshness() ?? "current";
-      const ghSettled = ghFresh !== "absent" && ghFresh !== "pending" && !desc.freshness.refreshing;
-      const metaSettled = metaFresh !== "absent" && metaFresh !== "pending";
-      if (ghSettled && metaSettled) {
-        void loadTagRefs();
-      }
-    }
 
     paintChoiceGroups(desc.defaultBranch);
     paintActiveFilterChips(desc);
@@ -2720,29 +3237,39 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     stateSlot.replaceChildren();
     contentEl.hidden = false;
 
-    const ghRevKey =
-      ghSnap &&
-      typeof ghSnap === "object" &&
-      typeof (/** @type {Record<string, unknown>} */ (ghSnap).revision) === "string"
-        ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (ghSnap).revision)
-        : ghActivityHandle && ghActivityHandle.freshness() === "pending"
-          ? currentReleaseRevisionKey
-          : metaSnap &&
-              typeof metaSnap === "object" &&
-              typeof (/** @type {Record<string, unknown>} */ (metaSnap).revision) === "string"
-            ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (metaSnap).revision)
-            : "initial";
+    const releaseRevKey =
+      releasesSnap &&
+      typeof releasesSnap === "object" &&
+      typeof (/** @type {Record<string, unknown>} */ (releasesSnap).revision) === "string" &&
+      /** @type {string} */ (/** @type {Record<string, unknown>} */ (releasesSnap).revision)
+        ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (releasesSnap).revision)
+        : ghSnap &&
+            typeof ghSnap === "object" &&
+            typeof (/** @type {Record<string, unknown>} */ (ghSnap).revision) === "string"
+          ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (ghSnap).revision)
+          : ghActivityHandle && ghActivityHandle.freshness() === "pending"
+            ? currentReleaseRevisionKey
+            : metaSnap &&
+                typeof metaSnap === "object" &&
+                typeof (/** @type {Record<string, unknown>} */ (metaSnap).revision) === "string"
+              ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (metaSnap).revision)
+              : "initial";
 
     paintBand1Summary(desc);
-    paintReleases(desc.releases, ghRevKey);
-    paintBranches(desc.branches);
-    highlightsBand.hidden = desc.releases.items.length === 0 && desc.branches.items.length === 0;
+    paintReleases(desc.releases, releaseRevKey);
+    paintRefsSection(desc.branches, desc.tags);
     paintFeedBand(desc.feed);
 
     if (scrollToReleasesPending && !releasesSection.hidden) {
       scrollToReleasesPending = false;
       if (typeof releasesSection.scrollIntoView === "function") {
         releasesSection.scrollIntoView({ block: "start" });
+      }
+    }
+    if (scrollToRefsPending && !refsSection.hidden) {
+      scrollToRefsPending = false;
+      if (typeof refsSection.scrollIntoView === "function") {
+        refsSection.scrollIntoView({ block: "start" });
       }
     }
 
@@ -2798,6 +3325,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       releasesExpanded = true;
       scrollToReleasesPending = true;
       changed = true;
+    } else if (parsed.section === "refs") {
+      refsExpanded = true;
+      scrollToRefsPending = true;
+      changed = true;
     }
     if (changed) {
       repaint();
@@ -2815,9 +3346,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   acquirePulse();
   syncBranchesForGhActivity();
   acquireUpdates();
-  if (!isGithub) {
-    void loadTagRefs();
-  }
+  void loadRefs();
   repaint();
 
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -2878,6 +3407,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     ghActivityHandle = null;
     unsubMeta();
     metaHandle?.release();
+    unsubReleases();
+    releasesHandle?.release();
+    releasesHandle = null;
+    releasesLoadingMore = false;
     releaseDomCache.clear();
     releaseNotesCache.clear();
     expandedReleaseIds.clear();
@@ -2900,12 +3433,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         if (ghActivityHandle) {
           jobs.push(ghActivityHandle.refresh({ retry: true }).catch(() => undefined));
         }
+        if (releasesHandle) {
+          jobs.push(releasesHandle.refresh({ retry: true }).catch(() => undefined));
+        }
         if (metaHandle) {
           jobs.push(metaHandle.refresh().catch(() => undefined));
         }
-        if (!isGithub || tagRefsLoaded) {
-          jobs.push(loadTagRefs().catch(() => undefined));
-        }
+        jobs.push(loadRefs().catch(() => undefined));
         await Promise.all(jobs);
         // Refresh updates once after GitHub activity settles so freshly fetched items appear immediately.
         if (!disposed && updatesHandle) {

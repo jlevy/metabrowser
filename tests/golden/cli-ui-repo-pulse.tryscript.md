@@ -190,14 +190,14 @@ $ node tests/dom/repo-pulse-session.js
         "counts": [
           "branches:3:none",
           "tags:2:none",
-          "releases:3:https://github.com/octo/demo/releases",
+          "releases:3:/view/#activity-releases",
           "pulls:2:/pulls",
           "issues:5:https://github.com/octo/demo/issues"
         ],
         "recentKinds": [
           "pull:/pull/41",
           "commit:/commit/abcdef1234567890abcdef1234567890abcdef12",
-          "release:https://github.com/octo/demo/releases/tag/v1.2.0",
+          "release:/view/#activity-releases",
           "branch:/commit/1111111234567890abcdef1234567890abcdef12"
         ]
       },

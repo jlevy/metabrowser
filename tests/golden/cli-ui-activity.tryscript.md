@@ -39,6 +39,11 @@ $ node tests/dom/activity-session.js
           "section": "releases",
           "actor": null
         },
+        "refs": {
+          "matched": true,
+          "section": "refs",
+          "actor": null
+        },
         "actorAmp": {
           "matched": true,
           "section": null,
@@ -58,6 +63,7 @@ $ node tests/dom/activity-session.js
       "formattedFragments": {
         "base": "activity",
         "releases": "activity-releases",
+        "refs": "activity-refs",
         "actor": "activity&actor=gh%3AOctoAlice"
       },
       "daySections": {
@@ -84,9 +90,24 @@ $ node tests/dom/activity-session.js
         "kind": "push",
         "badge": "Push",
         "pill": "3 pushes",
+        "refPill": {
+          "name": "main",
+          "label": "main",
+          "kind": "local",
+          "ref": "refs/heads/main"
+        },
         "detailText": "main",
         "expandable": true,
         "memberCount": 3
+      },
+      "feedRefAndShaPills": {
+        "commitSha": "1111111",
+        "releaseTagPill": {
+          "name": "v2.0.0",
+          "label": "v2.0.0",
+          "kind": "tag",
+          "ref": "refs/tags/v2.0.0"
+        }
       },
       "activeBranchNames": [
         "main",
@@ -147,15 +168,25 @@ $ node tests/dom/activity-session.js
         "hasMore": true
       },
       "offlineSignedOut": {
-        "releaseSource": "tags",
-        "fallbackTag": "v1.0.0",
-        "fallbackPublishedAt": "2026-12-01T00:00:00Z",
-        "fallbackPublishedEpoch": 1796083200,
-        "fallbackCommitHref": "/commit/3333333333333333333333333333333333333333",
+        "releaseBacking": "none",
+        "releaseCount": 0,
+        "tagColumnCount": 1,
+        "tagItem": {
+          "name": "v1.0.0",
+          "ref": "refs/tags/v1.0.0",
+          "oid": "3333333333333333333333333333333333333333",
+          "shortOid": "3333333",
+          "commitHref": "/commit/3333333333333333333333333333333333333333",
+          "updatedAt": "2026-12-01T00:00:00Z",
+          "updatedEpoch": 1796083200,
+          "current": false
+        },
         "showNotice": false,
         "coverageSummary": "Local Git only — sign in with gh for PR and GitHub activity"
       },
       "localNonGithub": {
+        "releaseCount": 0,
+        "tagColumnCount": 1,
         "coverageSummary": "Local Git only",
         "showNotice": false
       },
@@ -171,6 +202,7 @@ $ node tests/dom/activity-session.js
       "preferredView": {
         "rootActivity": "activity",
         "rootReleases": "activity",
+        "rootRefs": "activity",
         "rootActorAmp": "activity",
         "rootActorQuery": "activity",
         "subfolderActivity": null
@@ -219,6 +251,25 @@ $ node tests/dom/activity-session.js
         "customQueryIssued": true,
         "legacyBranchesParamNeverSent": true
       },
+      "ghReleasesProjection": {
+        "afterRelAuto": {
+          "backing": "releases",
+          "rowCount": 2,
+          "totalCount": 3,
+          "nextAfter": "v1:0123456789abcdef:2",
+          "seededTitle": "Version 2.0",
+          "autoPostIssued": true
+        },
+        "afterRelStale": {
+          "generation": "fedcba9876543210",
+          "rowCount": 2
+        },
+        "afterRelPage2": {
+          "rowCount": 3,
+          "nextAfter": null,
+          "seededPage2Title": "Version 1.0"
+        }
+      },
       "counterpart": {
         "defaultHref": "https://github.com/octo/demo",
         "activityHref": "https://github.com/octo/demo/pulse",
@@ -227,10 +278,15 @@ $ node tests/dom/activity-session.js
       }
     },
     {
-      "step": "mounted activity view: 3 bands, inert release notes, pin guard, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only",
+      "step": "mounted activity view: 4 bands, paginated releases, two-column refs with inline menus, inert release notes, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only",
       "sheetInjected": true,
       "toolbarHasRefreshBtn": false,
       "releasesScrolled": true,
+      "releasesPagination": {
+        "previewCount": 5,
+        "afterShowAll": 6,
+        "afterLoadMore": 7
+      },
       "weekdayBarsCount": 7,
       "initialSectionHeadings": [
         "Today",
@@ -244,7 +300,35 @@ $ node tests/dom/activity-session.js
       },
       "pin": {
         "holdDelta": 1,
-        "postedRef": "main"
+        "postedRef": "refs/heads/main"
+      },
+      "refsSectionSummary": {
+        "branchChips": [
+          "main",
+          "feat/activity"
+        ],
+        "tagChips": [
+          "v2.0.0"
+        ],
+        "badges": [
+          "default"
+        ],
+        "refMenuItems": [
+          "Copy Branch Name",
+          "View This Branch"
+        ],
+        "branchPullSummary": {
+          "href": "/pull/52",
+          "title": "feat: Add Activity tab",
+          "number": "#52",
+          "more": "+1"
+        }
+      },
+      "feedPillSummary": {
+        "refChips": [
+          "main",
+          "v2.0.0"
+        ]
       },
       "clumpedDisclosure": {
         "revealedMembers": [
@@ -295,14 +379,14 @@ $ node tests/dom/activity-session.js
       ],
       "listenersAdded": 2,
       "listenersLeaked": 0,
-      "zeroBranchRefsOnGithubMount": true,
       "ghActivityCalled": true,
       "localOnly": {
         "githubCalls": 0,
-        "branchRefCalls": 0,
-        "tagFallbackTag": "v0.9.0",
-        "tagFallbackHasAgeLabel": true,
-        "tagFallbackCommitHref": "/commit/3333333333333333333333333333333333333333",
+        "releasesHidden": true,
+        "branchChip": "main",
+        "tagChip": "v0.9.0",
+        "tagHasAgeLabel": true,
+        "tagCommitHref": "/commit/3333333333333333333333333333333333333333",
         "coverageSummary": "Local Git only",
         "noticeCount": 0
       }
@@ -311,11 +395,17 @@ $ node tests/dom/activity-session.js
       "step": "overview shared updates upgrade, clickable sparkline, zero-duplicate switch, and contributors -> activity handoff",
       "overview": {
         "fullActivityHref": "/view/#activity",
+        "releasesCountHref": "/view/#activity-releases",
+        "railReleaseHref": "/view/#activity-releases",
         "recentHeadingHasTally": false,
         "recentTitles": [
           "Merge pull request #52: Add Activity tab",
           "Pushes to main",
           "Published release v2.0.0"
+        ],
+        "recentRefChips": [
+          "main",
+          "v2.0.0"
         ],
         "updatesGetsBeforeActivity": 1,
         "updatesGetsAfterActivity": 1,
@@ -326,6 +416,24 @@ $ node tests/dom/activity-session.js
         "secondActivityLinkHref": "/view/#activity&actor=git%3Abbbbbbbbbbbb"
       },
       "openedTargets": [
+        {
+          "target": {
+            "path": "",
+            "fragment": "activity-releases"
+          },
+          "opts": {
+            "viewId": "activity"
+          }
+        },
+        {
+          "target": {
+            "path": "",
+            "fragment": "activity-releases"
+          },
+          "opts": {
+            "viewId": "activity"
+          }
+        },
         {
           "target": {
             "path": ""

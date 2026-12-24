@@ -125,11 +125,18 @@ function refreshOutcomeSdk() {
  *   href: string,
  * }>} ContributorDigestRow
  * @typedef {Readonly<{
+ *   name: string,
+ *   label: string,
+ *   kind: "local" | "remote" | "tag",
+ * }>} PulseRefPill
+ * @typedef {Readonly<{
  *   id: string,
  *   kind: "commit" | "pull" | "branch" | "release" | "issue",
  *   icon: string,
  *   title: string,
  *   subtitle: string | null,
+ *   refPill: PulseRefPill | null,
+ *   commitSha: string | null,
  *   actorName: string | null,
  *   href: string | null,
  *   external: boolean,
@@ -142,7 +149,7 @@ function refreshOutcomeSdk() {
  *   label: string,
  *   href: string | null,
  *   external: boolean,
- *   action: "refs" | "pulls" | null,
+ *   action: "refs" | "pulls" | "releases" | null,
  * }>} RepoCountItem
  * @typedef {Readonly<{
  *   state: "loading" | "ready" | "empty" | "not_repo" | "error",
@@ -317,6 +324,51 @@ function pulseHeadingHtml(label, figure) {
     `<span>${safeLabel}</span>` +
     `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${safeFigure}</span></span>`
   );
+}
+
+/** @param {string} raw @param {"local" | "remote" | "tag"} [defaultKind] @returns {PulseRefPill | null} */
+function buildPulseRefPill(raw, defaultKind = "local") {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith("refs/tags/")) {
+    const label = trimmed.slice("refs/tags/".length);
+    return label ? Object.freeze({ name: label, label, kind: "tag" }) : null;
+  }
+  if (trimmed.startsWith("refs/remotes/")) {
+    const label = trimmed.slice("refs/remotes/".length);
+    return label ? Object.freeze({ name: label, label, kind: "remote" }) : null;
+  }
+  if (trimmed.startsWith("refs/heads/")) {
+    const label = trimmed.slice("refs/heads/".length);
+    return label ? Object.freeze({ name: label, label, kind: "local" }) : null;
+  }
+  const kind =
+    defaultKind === "tag" ? "tag" : trimmed.startsWith("origin/") ? "remote" : defaultKind;
+  return Object.freeze({ name: trimmed, label: trimmed, kind });
+}
+
+/**
+ * Build a static `.git-ref` chip via `mb.refChip(..., { menu: false })` for clickable Overview
+ * rows and links, falling back cleanly if a minimal test mock omits `mb.refChip`.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {Document} doc
+ * @param {PulseRefPill} pill
+ * @returns {HTMLElement}
+ */
+function createStaticPulseRefChip(mb, doc, pill) {
+  if (typeof mb.refChip === "function") {
+    return mb.refChip(pill.name, { label: pill.label, kind: pill.kind, menu: false });
+  }
+  const span = doc.createElement("span");
+  span.className = `git-ref git-ref-${pill.kind}`;
+  const label = doc.createElement("span");
+  label.className = "git-ref-label";
+  label.textContent = pill.label;
+  span.append(label);
+  return span;
 }
 
 /** @param {number} value @returns {string} */
@@ -863,9 +915,9 @@ export function describeRepoPulse(
         kind: "releases",
         count: releasesCount,
         label: releasesCount === 1 ? "release" : "releases",
-        href: repoUrl ? safeHttpUrl(`${repoUrl.replace(/\/+$/, "")}/releases`) : null,
-        external: true,
-        action: null,
+        href: "/view/#activity-releases",
+        external: false,
+        action: "releases",
       }),
     );
   }
@@ -1151,6 +1203,26 @@ export function describeRepoPulse(
       kind = "branch";
       icon = primaryKind === "tag-created" ? "tag" : "gitBranch";
     }
+    const detailObj =
+      rec.detail && typeof rec.detail === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.detail)
+        : null;
+    /** @type {PulseRefPill | null} */
+    let refPill = null;
+    if (typeof detailObj?.tag_name === "string" && detailObj.tag_name.trim()) {
+      refPill = buildPulseRefPill(detailObj.tag_name, "tag");
+    } else if (typeof detailObj?.branch === "string" && detailObj.branch.trim()) {
+      refPill = buildPulseRefPill(detailObj.branch, "local");
+    } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
+      refPill = buildPulseRefPill(subjectObj.id, "local");
+    }
+    /** @type {string | null} */
+    let commitSha = null;
+    if (subjectType === "commit" && typeof subjectObj?.id === "string" && subjectObj.id.trim()) {
+      commitSha = fmtCommit(subjectObj.id.trim());
+    } else if (typeof detailObj?.sha === "string" && detailObj.sha.trim()) {
+      commitSha = fmtCommit(detailObj.sha.trim());
+    }
     const relHref = safeRelativeHref(rec.href);
     const extHref = relHref ? null : safeHttpUrl(rec.href);
     const actor =
@@ -1171,6 +1243,8 @@ export function describeRepoPulse(
         icon,
         title,
         subtitle: null,
+        refPill,
+        commitSha,
         actorName,
         href: relHref ?? extHref,
         external: Boolean(extHref && !relHref),
@@ -1196,6 +1270,8 @@ export function describeRepoPulse(
         subtitle: defaultBranch
           ? `${defaultBranch} · ${latestCommit.shortId}`
           : latestCommit.shortId,
+        refPill: defaultBranch ? buildPulseRefPill(defaultBranch, "local") : null,
+        commitSha: latestCommit.shortId,
         actorName: latestCommit.actorName,
         href: latestCommit.href,
         external: false,
@@ -1241,6 +1317,8 @@ export function describeRepoPulse(
         icon: "pull",
         title,
         subtitle: `#${id}`,
+        refPill: null,
+        commitSha: null,
         actorName,
         href,
         external: false,
@@ -1264,9 +1342,11 @@ export function describeRepoPulse(
               ? `${latestRelease.tagName} — ${latestRelease.title}`
               : `Release ${latestRelease.tagName}`,
           subtitle: latestRelease.isPrerelease ? "Pre-release" : "Release",
+          refPill: buildPulseRefPill(latestRelease.tagName, "tag"),
+          commitSha: null,
           actorName: null,
-          href: latestRelease.href,
-          external: true,
+          href: "/view/#activity-releases",
+          external: false,
           updatedAt: latestRelease.publishedAt,
           updatedEpoch: latestRelease.publishedEpoch,
         }),
@@ -1302,6 +1382,8 @@ export function describeRepoPulse(
         icon: "gitBranch",
         title: `Branch ${name}`,
         subtitle: fmtCommit(oid),
+        refPill: buildPulseRefPill(name, "local"),
+        commitSha: fmtCommit(oid),
         actorName: null,
         href: `/commit/${encodeURIComponent(oid)}`,
         external: false,
@@ -1718,22 +1800,37 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       label.textContent = "Release";
       const value = doc.createElement("span");
       value.className = "repo-pulse-rail-value";
-      const icon = doc.createElement("span");
-      icon.className = "repo-pulse-inline-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.innerHTML = mb.pulseGlyph("tag");
-      value.append(icon);
-      if (about.latestRelease.href) {
-        const link = doc.createElement("a");
-        link.className = "repo-pulse-rail-link";
-        link.setAttribute("href", about.latestRelease.href);
-        link.setAttribute("target", "_blank");
-        link.setAttribute("rel", "noopener noreferrer");
-        link.textContent = about.latestRelease.tagName;
-        value.append(link);
-      } else {
-        value.append(doc.createTextNode(about.latestRelease.tagName));
-      }
+      const link = doc.createElement("a");
+      link.className = "repo-pulse-rail-link repo-pulse-rail-release-link";
+      link.setAttribute("href", "/view/#activity-releases");
+      link.append(
+        createStaticPulseRefChip(mb, doc, {
+          name: about.latestRelease.tagName,
+          label: about.latestRelease.tagName,
+          kind: "tag",
+        }),
+      );
+      link.addEventListener("click", (event) => {
+        const mouse = /** @type {MouseEvent} */ (event);
+        if (
+          mouse.defaultPrevented ||
+          mouse.button !== 0 ||
+          mouse.metaKey ||
+          mouse.ctrlKey ||
+          mouse.shiftKey ||
+          mouse.altKey
+        ) {
+          return;
+        }
+        if (typeof mb.navigation?.open === "function") {
+          mouse.preventDefault();
+          void mb.navigation.open(
+            { path: "", fragment: "activity-releases" },
+            { viewId: "activity" },
+          );
+        }
+      });
+      value.append(link);
       if (about.latestRelease.publishedEpoch !== null) {
         const age = mb.ageLabel(about.latestRelease.publishedEpoch, {
           style: "relative",
@@ -1930,6 +2027,14 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
               if (item.action === "pulls") {
                 mouse.preventDefault();
                 openMainSurface(mb, "pulls", item.href);
+              } else if (item.action === "releases") {
+                if (typeof mb.navigation?.open === "function") {
+                  mouse.preventDefault();
+                  void mb.navigation.open(
+                    { path: "", fragment: "activity-releases" },
+                    { viewId: "activity" },
+                  );
+                }
               }
             });
           }
@@ -2220,6 +2325,17 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       title.textContent = item.title;
 
       anchor.append(icon, title);
+
+      if (item.refPill) {
+        anchor.append(createStaticPulseRefChip(mb, doc, item.refPill));
+      }
+
+      if (item.commitSha) {
+        const sha = doc.createElement("code");
+        sha.className = "git-commit-sha repo-pulse-activity-sha";
+        sha.textContent = item.commitSha;
+        anchor.append(sha);
+      }
 
       if (item.actorName) {
         const actor = doc.createElement("span");

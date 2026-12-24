@@ -183,6 +183,19 @@ route = "release-markdown"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:release_markdown_handler"
 methods = ["GET"]
 
+# Cached paginated GitHub releases stored in ProviderBlobStore and repo_ops (falling back
+# to repo_metadata's cached 10-release preview when absent, and never impersonating plain
+# Git tags). Strictly offline; only releases-refresh fetches REST pages.
+[[data_hook]]
+route = "releases"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:releases_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "releases-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:releases_refresh_handler"
+methods = ["POST"]
+
 # One pull request's changed files, from the local comparison or GitHub's list, with a
 # typed absent, pending, current, or stale state and an honest count while it fills.
 # Answers from the cache alone; only a refresh lists them.

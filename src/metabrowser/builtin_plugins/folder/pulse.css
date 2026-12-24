@@ -464,6 +464,12 @@
   white-space: nowrap;
 }
 
+/* Short commit IDs keep `.git-commit-sha`'s muted gray ink and never wrap or shrink beside titles. */
+.repo-pulse-activity-sha {
+  flex: none;
+  white-space: nowrap;
+}
+
 .repo-pulse-activity-actor {
   flex: 0 1 auto;
   max-width: 10ch;
@@ -529,6 +535,12 @@
 .repo-pulse-rail-link:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
+}
+
+/* Latest-release chip link aligns vertically with its adjacent relative age in the About rail. */
+.repo-pulse-rail-release-link {
+  display: inline-flex;
+  align-items: center;
 }
 
 .repo-pulse-topic {

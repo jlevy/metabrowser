@@ -66,6 +66,7 @@ def test_pure_activity_model_fragments_day_sections_kpis_and_notices(
         "actor": None,
     }
     assert step["parsedFragments"]["releases"]["section"] == "releases"
+    assert step["parsedFragments"]["refs"]["section"] == "refs"
     assert step["parsedFragments"]["actorAmp"]["actor"] == "gh:OctoAlice"
     assert step["parsedFragments"]["actorQuery"]["actor"] == "git:aaaaaaaaaaaa"
     assert step["parsedFragments"]["unrelated"]["matched"] is False
@@ -73,6 +74,7 @@ def test_pure_activity_model_fragments_day_sections_kpis_and_notices(
     assert step["formattedFragments"] == {
         "base": "activity",
         "releases": "activity-releases",
+        "refs": "activity-refs",
         "actor": "activity&actor=gh%3AOctoAlice",
     }
     assert step["daySections"] == {
@@ -87,9 +89,19 @@ def test_pure_activity_model_fragments_day_sections_kpis_and_notices(
         "kind": "push",
         "badge": "Push",
         "pill": "3 pushes",
+        "refPill": {"name": "main", "label": "main", "kind": "local", "ref": "refs/heads/main"},
         "detailText": "main",
         "expandable": True,
         "memberCount": 3,
+    }
+    assert step["feedRefAndShaPills"] == {
+        "commitSha": "1111111",
+        "releaseTagPill": {
+            "name": "v2.0.0",
+            "label": "v2.0.0",
+            "kind": "tag",
+            "ref": "refs/tags/v2.0.0",
+        },
     }
     assert step["activeBranchNames"] == ["main", "feat/activity", "release/1,2"]
     assert step["overviewClumpedKinds"] == [
@@ -124,16 +136,20 @@ def test_pure_activity_model_fragments_day_sections_kpis_and_notices(
     assert gh["branchPrChips"] == ["main:", "feat/activity:#52"]
     assert gh["hasMore"] is True
 
-    assert step["offlineSignedOut"]["releaseSource"] == "tags"
-    assert step["offlineSignedOut"]["fallbackTag"] == "v1.0.0"
-    assert step["offlineSignedOut"]["fallbackPublishedAt"] == "2026-12-01T00:00:00Z"
-    assert step["offlineSignedOut"]["fallbackPublishedEpoch"] == 1796083200
-    assert step["offlineSignedOut"]["fallbackCommitHref"] == (
+    assert step["offlineSignedOut"]["releaseBacking"] == "none"
+    assert step["offlineSignedOut"]["releaseCount"] == 0
+    assert step["offlineSignedOut"]["tagColumnCount"] == 1
+    assert step["offlineSignedOut"]["tagItem"]["name"] == "v1.0.0"
+    assert step["offlineSignedOut"]["tagItem"]["updatedAt"] == "2026-12-01T00:00:00Z"
+    assert step["offlineSignedOut"]["tagItem"]["updatedEpoch"] == 1796083200
+    assert step["offlineSignedOut"]["tagItem"]["commitHref"] == (
         "/commit/3333333333333333333333333333333333333333"
     )
     assert step["offlineSignedOut"]["showNotice"] is False
     assert "sign in with gh" in step["offlineSignedOut"]["coverageSummary"]
     assert step["localNonGithub"] == {
+        "releaseCount": 0,
+        "tagColumnCount": 1,
         "coverageSummary": "Local Git only",
         "showNotice": False,
     }
@@ -150,6 +166,7 @@ def test_shared_projections_preferred_view_header_release_and_counterpart(
     assert step["preferredView"] == {
         "rootActivity": "activity",
         "rootReleases": "activity",
+        "rootRefs": "activity",
         "rootActorAmp": "activity",
         "rootActorQuery": "activity",
         "subfolderActivity": None,
@@ -184,6 +201,22 @@ def test_shared_projections_preferred_view_header_release_and_counterpart(
     assert gh["customQueryIssued"] is True
     assert gh["legacyBranchesParamNeverSent"] is True
 
+    rel_proj = step["ghReleasesProjection"]
+    assert rel_proj["afterRelAuto"] == {
+        "backing": "releases",
+        "rowCount": 2,
+        "totalCount": 3,
+        "nextAfter": "v1:0123456789abcdef:2",
+        "seededTitle": "Version 2.0",
+        "autoPostIssued": True,
+    }
+    assert rel_proj["afterRelStale"] == {"generation": "fedcba9876543210", "rowCount": 2}
+    assert rel_proj["afterRelPage2"] == {
+        "rowCount": 3,
+        "nextAfter": None,
+        "seededPage2Title": "Version 1.0",
+    }
+
     assert step["counterpart"] == {
         "defaultHref": "https://github.com/octo/demo",
         "activityHref": "https://github.com/octo/demo/pulse",
@@ -196,11 +229,16 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps[
-        "mounted activity view: 3 bands, inert release notes, pin guard, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only"
+        "mounted activity view: 4 bands, paginated releases, two-column refs with inline menus, inert release notes, clumped disclosure, load more, cadence click, refresh, fragment handoff, local-only"
     ]
     assert step["sheetInjected"] is True
     assert step["toolbarHasRefreshBtn"] is False
     assert step["releasesScrolled"] is True
+    assert step["releasesPagination"] == {
+        "previewCount": 5,
+        "afterShowAll": 6,
+        "afterLoadMore": 7,
+    }
     assert step["weekdayBarsCount"] == 7
     assert step["initialSectionHeadings"] == ["Today", "Yesterday"]
     assert step["releaseNotes"] == {
@@ -209,7 +247,19 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
         "refreshedOnRev2": True,
         "fetchesForV2": 2,
     }
-    assert step["pin"] == {"holdDelta": 1, "postedRef": "main"}
+    assert step["pin"] == {"holdDelta": 1, "postedRef": "refs/heads/main"}
+    assert step["refsSectionSummary"]["branchChips"] == ["main", "feat/activity"]
+    assert step["refsSectionSummary"]["tagChips"] == ["v2.0.0"]
+    assert step["refsSectionSummary"]["badges"] == ["default"]
+    assert "Copy Branch Name" in step["refsSectionSummary"]["refMenuItems"]
+    assert "View This Branch" in step["refsSectionSummary"]["refMenuItems"]
+    assert step["refsSectionSummary"]["branchPullSummary"] == {
+        "href": "/pull/52",
+        "title": "feat: Add Activity tab",
+        "number": "#52",
+        "more": "+1",
+    }
+    assert step["feedPillSummary"]["refChips"] == ["main", "v2.0.0"]
     assert step["clumpedDisclosure"]["revealedMembers"] == [
         "feat(activity): add feed pagination",
         "feat(activity): add cadence click filter",
@@ -239,14 +289,14 @@ def test_mounted_activity_view_lifecycle_disclosures_pagination_and_local_only(
     ]
     assert step["listenersAdded"] == 2
     assert step["listenersLeaked"] == 0
-    assert step["zeroBranchRefsOnGithubMount"] is True
     assert step["ghActivityCalled"] is True
     assert step["localOnly"] == {
         "githubCalls": 0,
-        "branchRefCalls": 0,
-        "tagFallbackTag": "v0.9.0",
-        "tagFallbackHasAgeLabel": True,
-        "tagFallbackCommitHref": "/commit/3333333333333333333333333333333333333333",
+        "releasesHidden": True,
+        "branchChip": "main",
+        "tagChip": "v0.9.0",
+        "tagHasAgeLabel": True,
+        "tagCommitHref": "/commit/3333333333333333333333333333333333333333",
         "coverageSummary": "Local Git only",
         "noticeCount": 0,
     }
@@ -260,18 +310,23 @@ def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(
     ]
     overview = step["overview"]
     assert overview["fullActivityHref"] == "/view/#activity"
+    assert overview["releasesCountHref"] == "/view/#activity-releases"
+    assert overview["railReleaseHref"] == "/view/#activity-releases"
     assert overview["recentHeadingHasTally"] is False
     assert overview["recentTitles"] == [
         "Merge pull request #52: Add Activity tab",
         "Pushes to main",
         "Published release v2.0.0",
     ]
+    assert overview["recentRefChips"] == ["main", "v2.0.0"]
     assert overview["zeroExtraUpdatesFetchOnSwitch"] is True
     assert step["contributorsHandoff"] == {
         "firstActivityLinkHref": "/view/#activity&actor=git%3Aaaaaaaaaaaaa",
         "secondActivityLinkHref": "/view/#activity&actor=git%3Abbbbbbbbbbbb",
     }
     assert step["openedTargets"] == [
+        {"target": {"path": "", "fragment": "activity-releases"}, "opts": {"viewId": "activity"}},
+        {"target": {"path": "", "fragment": "activity-releases"}, "opts": {"viewId": "activity"}},
         {"target": {"path": ""}, "opts": {"viewId": "activity"}},
         {"target": {"path": ""}, "opts": {"viewId": "activity"}},
         {

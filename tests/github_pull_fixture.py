@@ -2227,6 +2227,152 @@ def _install_contributors_golden_fixture(directory: Path) -> None:
 
 ACTIVITY_PATH: Final = "repos/octo/demo/activity?per_page=100"
 EVENTS_PATH: Final = "repos/octo/demo/events?per_page=100"
+RELEASES_PAGE_1_PATH: Final = "repos/octo/demo/releases?per_page=100&page=1"
+
+
+def releases_page_path(page_number: int, *, per_page: int = 100) -> str:
+    return f"repos/octo/demo/releases?per_page={per_page}&page={page_number}"
+
+
+def releases_link(page_number: int, last_page: int, *, per_page: int = 100) -> dict[str, str]:
+    base = f"https://api.github.com/repos/octo/demo/releases?per_page={per_page}"
+    return {
+        "Link": f'<{base}&page={page_number + 1}>; rel="next", <{base}&page={last_page}>; rel="last"'
+    }
+
+
+def rest_release_item(
+    index: int,
+    *,
+    tag_name: str | None = None,
+    node_id: str | None = None,
+    name: str | None = None,
+    body: str | None = None,
+    prerelease: bool = False,
+    draft: bool = False,
+    published_at: str | None = None,
+    author_login: str = "maintainer",
+    avatar_url: str = "https://avatars.githubusercontent.com/u/9919?v=4",
+) -> dict[str, Any]:
+    """One synthetic GitHub REST ``GET repos/{o}/{r}/releases`` item."""
+    tag = tag_name or f"v1.{index}.0"
+    rel_node_id = node_id or f"RE_kwDOdemo{index:04d}"
+    ts = (
+        published_at
+        if published_at is not None
+        else (None if draft else f"2026-09-{(index % 28) + 1:02d}T12:00:00Z")
+    )
+    return {
+        "id": 50_000 + index,
+        "node_id": rel_node_id,
+        "tag_name": tag,
+        "name": name if name is not None else f"Demo {tag.removeprefix('v')}",
+        "draft": draft,
+        "prerelease": prerelease,
+        "created_at": ts or "2026-09-01T12:00:00Z",
+        "published_at": ts,
+        "html_url": f"{CANONICAL}/releases/tag/{tag}",
+        "body": body if body is not None else f"Release notes for {tag}.",
+        "author": {
+            "login": author_login,
+            "type": "User",
+            "avatar_url": avatar_url,
+        },
+    }
+
+
+def releases_entries(
+    items: list[dict[str, Any]] | None = None,
+    *,
+    per_page: int = 100,
+) -> dict[str, Any]:
+    """Fake-gh paginated REST entries for ``repos/octo/demo/releases``."""
+    default_items = [
+        rest_release_item(
+            2,
+            tag_name="v1.2.0",
+            node_id="RE_kwDOdemo0002",
+            name="Demo 1.2.0",
+            body="Bug fixes and polish.",
+            published_at="2026-09-16T15:00:00Z",
+        ),
+        rest_release_item(
+            1,
+            tag_name="v1.1.0",
+            node_id="RE_kwDOdemo0001",
+            name="Demo 1.1.0",
+            body="Initial release.",
+            published_at="2026-08-20T10:30:00Z",
+        ),
+    ]
+    rows = default_items if items is None else items
+    chunks = [rows[start : start + per_page] for start in range(0, len(rows), per_page)] or [[]]
+    last = len(chunks)
+    entries: dict[str, Any] = {}
+    for page_num, chunk in enumerate(chunks, start=1):
+        path = releases_page_path(page_num, per_page=per_page)
+        headers = releases_link(page_num, last, per_page=per_page) if page_num < last else None
+        entries[path] = ok(path, chunk, headers)
+    return entries
+
+
+def _install_releases_golden_fixture(directory: Path) -> None:
+    """Install fake-gh for ``cli-github-releases.tryscript.md`` (12 releases, spilled body on #12)."""
+    big_body = "## Detailed Changelog\n\n" + (
+        "- Hardened paginated release caching and offline notes rendering.\n" * 80
+    )
+    items: list[dict[str, Any]] = []
+    for num in range(12, 0, -1):
+        tag = f"v1.{num}.0" if num != 11 else "v1.11.0-rc.1"
+        day = 16 - (12 - num)
+        body = (
+            big_body
+            if num == 1
+            else (
+                "## Highlights\n\n- Added paginated **releases** cache."
+                if num == 12
+                else f"Release notes for {tag}."
+            )
+        )
+        items.append(
+            rest_release_item(
+                num,
+                tag_name=tag,
+                node_id=f"RE_kwDOrel{num:04d}",
+                name=f"Demo {tag.removeprefix('v')}",
+                body=body,
+                prerelease=(num == 11),
+                published_at=f"2026-09-{day:02d}T12:00:00Z",
+            )
+        )
+    # RepoPulseMeta returns only the top-10 preview with totalCount=12.
+    meta_data = repo_metadata_data()
+    top10_nodes = [
+        {
+            "id": item["node_id"],
+            "tagName": item["tag_name"],
+            "name": item["name"],
+            "isPrerelease": item["prerelease"],
+            "isDraft": item["draft"],
+            "publishedAt": item["published_at"],
+            "url": item["html_url"],
+            "description": item["body"],
+            "author": {
+                "login": item["author"]["login"],
+                "avatarUrl": item["author"]["avatar_url"],
+            },
+        }
+        for item in items[:10]
+    ]
+    meta_data["repository"]["latestRelease"] = {
+        key: value for key, value in top10_nodes[0].items() if key != "description"
+    }
+    meta_data["repository"]["releases"] = {"totalCount": 12, "nodes": top10_nodes}
+    api = {
+        "graphql:repo-metadata": ok("graphql:repo-metadata", {"data": meta_data}),
+        **releases_entries(items),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
 
 
 def activity_entries(
@@ -2538,6 +2684,7 @@ def scenario(origin: Origin) -> dict[str, Any]:
         **repo_metadata_entries(origin),
         **contributor_profiles_entries(origin),
         **activity_entries(origin),
+        **releases_entries(),
     }
     return {"auth": account(), "api": answers, "api_failure": None}
 
@@ -3199,6 +3346,8 @@ if __name__ == "__main__":
         _install_contributors_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--activity-fake-gh":
         _install_activity_golden_fixture(Path(sys.argv[1]).resolve())
+    elif len(sys.argv) == 3 and sys.argv[2] == "--releases-fake-gh":
+        _install_releases_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--checkout":
         build_checkout_home(Path(sys.argv[1]).resolve())
     elif (
