@@ -5,7 +5,7 @@ title: "Phase 3: Systematic CLI output formats (text/json/yaml) and colorized te
 kind: epic
 status: in_progress
 priority: 1
-version: 6
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-23-metab-cli-redesign.md
 delegate: antigravity-8abeebf0@spud10.local
 labels: []
@@ -18,6 +18,10 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-24T09:45:05.302Z
-updated_at: 2026-12-24T09:45:08.314Z
+updated_at: 2026-12-24T10:10:35.428Z
 started_at: 2026-12-24T09:45:08.313Z
 ---
+
+## Notes
+
+PR: https://github.com/jlevy/metabrowser/pull/1182
