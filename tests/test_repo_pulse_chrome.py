@@ -181,7 +181,12 @@ def _build_git_repo(root: Path, *, github_remote: str | None, now: datetime) -> 
             },
         )
     _git(root, "branch", "feat/alpha", "HEAD~2")
-    _git(root, "branch", "feat/beta", "HEAD~5")
+    _git(
+        root,
+        "branch",
+        "feature/very-long-repository-pulse-branch-name-for-ellipsis-check",
+        "HEAD~5",
+    )
     _git(root, "tag", "v1.0.0")
     if github_remote:
         _git(root, "update-ref", "refs/remotes/origin/trunk", "HEAD")

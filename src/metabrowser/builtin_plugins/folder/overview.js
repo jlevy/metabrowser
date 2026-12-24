@@ -66,8 +66,12 @@ function writePersistedCollapsed(mb, panelId, collapsed, defaultCollapsed) {
   }
 }
 
-/** @param {PanelDescriptor} descriptor @param {MetabrowserPublicSdk} [mb] */
-export function createPanelSlot(descriptor, mb) {
+/**
+ * @param {PanelDescriptor} descriptor
+ * @param {MetabrowserPublicSdk} [mb]
+ * @param {() => string} [getPath]
+ */
+export function createPanelSlot(descriptor, mb, getPath = () => "") {
   const slotSequence = ++panelSlotSequence;
   const idStem = descriptor.id.replace(/[^a-zA-Z0-9_-]/g, "-");
   const slot = document.createElement("section");
@@ -132,7 +136,6 @@ export function createPanelSlot(descriptor, mb) {
       ? `folder-overview-panel-action ${action.className}`
       : "folder-overview-panel-action";
     actionLink.setAttribute("href", action.href);
-    actionLink.setAttribute("data-view-link", "");
     actionLink.textContent = action.label;
     /** @param {Event} event */
     const onActionClick = (event) => {
@@ -149,7 +152,10 @@ export function createPanelSlot(descriptor, mb) {
       }
       if (action.viewId && typeof mb?.navigation?.open === "function") {
         mouse.preventDefault();
-        const target = action.fragment ? { path: "", fragment: action.fragment } : { path: "" };
+        const activePath = typeof getPath === "function" ? (getPath() ?? "") : "";
+        const target = action.fragment
+          ? { path: activePath, fragment: action.fragment }
+          : { path: activePath };
         void mb.navigation.open(target, { viewId: action.viewId });
         return;
       }
@@ -205,7 +211,7 @@ export function mountOverview(container, initialContext, mb, registry) {
 
   /** @type {Array<PanelRecord>} */
   const records = registry.listPanels().map((descriptor) => {
-    const elements = createPanelSlot(descriptor, mb);
+    const elements = createPanelSlot(descriptor, mb, () => context.path ?? "");
     const loading = document.createElement("div");
     loading.className = "folder-overview-loading mb-delayed-loading";
     loading.setAttribute("aria-hidden", "true");

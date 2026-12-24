@@ -828,11 +828,12 @@ global.window = { METABROWSER_SETTINGS: {} };
     "heading actions render as real sibling links outside the toggle button",
     pulseAction1?.tagName === "A" &&
       pulseAction1.attributes.href === "/view/#pulse" &&
-      pulseAction1.attributes["data-view-link"] === "" &&
+      !Object.hasOwn(pulseAction1.attributes, "data-view-link") &&
       pulseAction1.textContent === "Full pulse" &&
       pulseHeading1.children[0].children.length === 0 &&
       recentAction1?.tagName === "A" &&
       recentAction1.attributes.href === "/view/#activity" &&
+      !Object.hasOwn(recentAction1.attributes, "data-view-link") &&
       recentAction1.textContent === "All activity" &&
       recentHeading1.children[0].children.length === 0,
   );
@@ -895,6 +896,75 @@ global.window = { METABROWSER_SETTINGS: {} };
       !siblingStack2.children[1].className.includes("folder-overview-panel-collapsed"),
   );
   siblingHandle2.dispose();
+
+  // Subfolder headingAction regression: viewId navigation passes live active `context.path`
+  // (including across context updates) rather than hardcoding root `""`.
+  const subActionCalls = [];
+  let subContextListener = null;
+  const subMb = {
+    ...prefMb,
+    folderContext: {
+      subscribe(_path, listener) {
+        subContextListener = listener;
+        return () => {
+          subContextListener = null;
+        };
+      },
+    },
+    navigation: {
+      open: (target, opts) => {
+        subActionCalls.push({ target, opts });
+        return Promise.resolve();
+      },
+      openRoute: (href) => {
+        subActionCalls.push({ route: href });
+        return true;
+      },
+    },
+  };
+  const subHost = new Element("div");
+  const subHandle = module.mountOverview(
+    subHost,
+    { path: "sub/dir", raw: { ...envelope, path: "sub/dir" } },
+    subMb,
+    {
+      listPanels: () => [
+        {
+          id: "sub.summary",
+          label: "Sub Summary",
+          placement: "summary",
+          presentation: "surface",
+          collapsible: true,
+          headingAction: {
+            label: "Open treemap",
+            href: "/view/sub/dir#treemap",
+            viewId: "treemap",
+          },
+          resolve: () => ({ key: "sub", data: null }),
+          mount(body) {
+            body.innerHTML = "sub";
+            return { dispose() {} };
+          },
+        },
+      ],
+    },
+  );
+  await subHandle.ready;
+  const subActionLink = subHost.children[0].children[0].children[0].children[1];
+  subActionLink.listeners.click(makeMouse());
+  subContextListener?.({ ...envelope, path: "sub/other" });
+  await new Promise((resolve) => setImmediate(resolve));
+  subActionLink.listeners.click(makeMouse());
+  check(
+    "subfolder headingAction passes live active context.path on viewId navigation",
+    JSON.stringify(subActionCalls) ===
+      JSON.stringify([
+        { target: { path: "sub/dir" }, opts: { viewId: "treemap" } },
+        { target: { path: "sub/other" }, opts: { viewId: "treemap" } },
+      ]),
+    JSON.stringify(subActionCalls),
+  );
+  subHandle.dispose();
 
   if (failures.length) {
     console.error(`folder overview FAILURES:\n- ${failures.join("\n- ")}`);

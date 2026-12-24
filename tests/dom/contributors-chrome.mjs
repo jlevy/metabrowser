@@ -200,10 +200,14 @@ const MEASURE_CONTRIBUTORS = `(() => {
       const rects = [...view.querySelectorAll(".folder-contributors-area-track")].map((el) =>
         el.getBoundingClientRect(),
       );
+      const pctTexts = [...view.querySelectorAll(".folder-contributors-area-count")].map(
+        (el) => el.textContent?.trim() ?? "",
+      );
       const lefts = rects.map((r) => r.left);
       const rights = rects.map((r) => r.right);
       return {
         count: rects.length,
+        pctTexts,
         maxLeftDelta: lefts.length >= 2 ? Math.max(...lefts) - Math.min(...lefts) : 0,
         maxRightDelta: rights.length >= 2 ? Math.max(...rights) - Math.min(...rights) : 0,
       };
@@ -454,12 +458,23 @@ try {
     light.maxWidthDelta <= TOLERANCE_PX,
     `sparkline bucket width drifted from aggregate timeline by ${light.maxWidthDelta}px`,
   );
-  assert.ok(
-    light.areaTrackAlignment.count >= 2 &&
-      light.areaTrackAlignment.maxLeftDelta <= TOLERANCE_PX &&
-      light.areaTrackAlignment.maxRightDelta <= TOLERANCE_PX,
-    `Contributors Top Touched Areas share bars drifted: ${JSON.stringify(light.areaTrackAlignment)}`,
-  );
+  const assertAreaTrackAlignment = (snapshot, label) => {
+    assert.ok(
+      snapshot.areaTrackAlignment.count >= 2,
+      `${label}: expected >= 2 Top Touched Areas rows: ${JSON.stringify(snapshot.areaTrackAlignment)}`,
+    );
+    const pctLengths = new Set(snapshot.areaTrackAlignment.pctTexts.map((s) => s.length));
+    assert.ok(
+      pctLengths.size >= 2,
+      `${label}: Top Touched Areas must span differing percentage character widths (got ${JSON.stringify(snapshot.areaTrackAlignment.pctTexts)})`,
+    );
+    assert.ok(
+      snapshot.areaTrackAlignment.maxLeftDelta <= TOLERANCE_PX &&
+        snapshot.areaTrackAlignment.maxRightDelta <= TOLERANCE_PX,
+      `${label}: Contributors Top Touched Areas share bars drifted: ${JSON.stringify(snapshot.areaTrackAlignment)}`,
+    );
+  };
+  assertAreaTrackAlignment(light, "wide light");
   assert.ok(
     light.paneOverflowPx <= 1,
     `wide light Contributors pane overflowed by ${light.paneOverflowPx}px`,
@@ -631,6 +646,7 @@ try {
     dark.maxLeftDelta <= TOLERANCE_PX && dark.maxWidthDelta <= TOLERANCE_PX,
     `dark theme sparkline alignment drifted (${dark.maxLeftDelta}, ${dark.maxWidthDelta})`,
   );
+  assertAreaTrackAlignment(dark, "wide dark");
   assert.ok(
     dark.paneOverflowPx <= 1,
     `dark Contributors pane overflowed by ${dark.paneOverflowPx}`,
@@ -662,6 +678,7 @@ try {
     narrowDark.maxLeftDelta <= TOLERANCE_PX && narrowDark.maxWidthDelta <= TOLERANCE_PX,
     `narrow sparkline alignment drifted (${narrowDark.maxLeftDelta}, ${narrowDark.maxWidthDelta})`,
   );
+  assertAreaTrackAlignment(narrowDark, "narrow dark");
   assert.ok(
     narrowDark.visibleAxisTicks.length >= 2,
     `expected >= 2 visible narrow Contributors axis ticks, got: ${JSON.stringify(narrowDark.visibleAxisTicks)}`,

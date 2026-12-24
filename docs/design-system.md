@@ -4139,9 +4139,9 @@ panes:
 
 - **Wide panes:** float legends, metadata rails, companion charts, paired lists, and
   master-detail panes side by side whenever horizontal room improves scanning—for
-  example, aligned 15 rem right rails on `Overview` (`Pulse Overview` About,
-  `File Overview` legend, `README` TOC), side-by-side `Top Contributors` and `Branches`
-  / `Releases`, single-row KPI strips, side-by-side commit-cadence and weekday charts,
+  example, aligned 15 rem right rails on `Overview` (`Pulse Overview` About with recent
+  releases, `File Overview` legend, `README` TOC), side-by-side `Top Contributors` and
+  `Branches`, single-row KPI strips, side-by-side commit-cadence and weekday charts,
   two-column `Branches` and `Tags`, side-by-side `Contributors` directory and
   hairline-separated profile panel, and wider X-axis tick density on timelines.
 - **Narrow panes:** stack those same pairs vertically with zero horizontal clipping and

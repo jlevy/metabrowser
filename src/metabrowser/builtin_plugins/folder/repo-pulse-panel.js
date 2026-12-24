@@ -2434,7 +2434,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         const li = doc.createElement("li");
         li.className = "pulse-digest-item repo-pulse-branch-item";
         const row = doc.createElement("a");
-        row.className = "repo-pulse-cue-row repo-pulse-branch-row";
+        row.className = "repo-pulse-branch-row";
         row.setAttribute("href", branch.href);
         row.addEventListener("click", (event) => {
           const mouse = /** @type {MouseEvent} */ (event);
@@ -2446,7 +2446,9 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
             void mb.navigation.open({ path: "", fragment: "pulse-refs" }, { viewId: "pulse" });
           }
         });
-        row.append(
+        const branchTagSlot = doc.createElement("span");
+        branchTagSlot.className = "repo-pulse-branch-tag";
+        branchTagSlot.append(
           createStaticRefChip(mb, doc, {
             name: branch.name,
             label: branch.name,
@@ -2456,18 +2458,17 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
         const shaEl = doc.createElement("code");
         shaEl.className = "git-commit-sha repo-pulse-cue-meta";
         shaEl.textContent = branch.shortId;
-        row.append(shaEl);
+        const ageWrap = doc.createElement("span");
+        ageWrap.className = "repo-pulse-cue-age";
         if (branch.updatedEpoch !== null) {
-          const ageWrap = doc.createElement("span");
-          ageWrap.className = "repo-pulse-cue-age";
           ageWrap.append(
             mb.ageLabel(branch.updatedEpoch, {
               style: "relative",
               tip: exactTimestampTip(mb, branch.updatedEpoch),
             }),
           );
-          row.append(ageWrap);
         }
+        row.append(branchTagSlot, shaEl, ageWrap);
         li.append(row);
         branchNodes.push(li);
       }

@@ -1088,11 +1088,29 @@ a.pulse-commit-bracket--stack:hover {
   display: none;
 }
 
-/* Concise Branches right column inside `Pulse Overview`. */
-.repo-pulse-cue-row {
-  display: flex;
+/* Concise Branches right column inside `Pulse Overview`: shared 3-track grid + subgrid
+   keeps every branch chip truncated cleanly inside track 1 (`.repo-pulse-branch-tag` also
+   keeps `.git-ref` off direct `a > .git-ref` standalone chip hover/focus rules) while
+   aligning short commit SHAs and relative ages across rows. */
+.repo-pulse-branches-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+
+.repo-pulse-branch-item {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.repo-pulse-branch-row {
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
   align-items: center;
-  gap: 6px;
   min-height: var(--ui-row-height);
   padding-inline: 4px;
   color: var(--text);
@@ -1101,25 +1119,29 @@ a.pulse-commit-bracket--stack:hover {
   min-width: 0;
 }
 
-.repo-pulse-cue-row:hover {
+.repo-pulse-branch-row:hover {
   background: var(--hover-bg);
 }
 
-.repo-pulse-cue-row:focus-visible {
+.repo-pulse-branch-row:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
 
+.repo-pulse-branch-tag {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  align-items: center;
+  min-width: 0;
+}
+
 .repo-pulse-cue-meta {
-  flex: none;
   color: var(--muted);
   white-space: nowrap;
 }
 
 /* Positioning only — age color, weight, and numerals belong solely to `.age-*`. */
 .repo-pulse-cue-age {
-  flex: none;
-  margin-inline-start: auto;
   text-align: end;
   white-space: nowrap;
 }

@@ -154,6 +154,41 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     recentPanelTop: recentPanelRect ? recentPanelRect.top : null,
     pulseHasActivityRows: Boolean(pulsePanel?.querySelector(".repo-pulse-activity-row")),
     pulseBranchRows: pulsePanel?.querySelectorAll(".repo-pulse-branch-row").length ?? 0,
+    branchLayout: (() => {
+      const col = pulsePanel?.querySelector(".repo-pulse-branches");
+      if (!col) return null;
+      const colRect = col.getBoundingClientRect();
+      const rows = [...col.querySelectorAll(".repo-pulse-branch-row")].map((rowEl) => {
+        const r = rowEl.getBoundingClientRect();
+        const shaEl = rowEl.querySelector(".repo-pulse-cue-meta");
+        const ageEl = rowEl.querySelector(".repo-pulse-cue-age");
+        const shaRect = shaEl?.getBoundingClientRect() ?? null;
+        const ageRect = ageEl?.getBoundingClientRect() ?? null;
+        const directGitRef = [...rowEl.children].some((c) => c.classList.contains("git-ref"));
+        const wrappedTag = Boolean(rowEl.querySelector(".repo-pulse-branch-tag > .git-ref"));
+        return {
+          name: rowEl.querySelector(".git-ref-label")?.textContent?.trim() ?? "",
+          right: r.right,
+          overflowPx: Math.max(0, r.right - colRect.right),
+          shaLeft: shaRect ? shaRect.left : null,
+          ageRight: ageRect ? ageRect.right : null,
+          directGitRef,
+          wrappedTag,
+        };
+      });
+      const shaLefts = rows.map((r) => r.shaLeft).filter((v) => typeof v === "number");
+      const ageRights = rows.map((r) => r.ageRight).filter((v) => typeof v === "number");
+      return {
+        colRight: colRect.right,
+        rows,
+        directGitRefChildCount: rows.filter((r) => r.directGitRef).length,
+        allWrapped: rows.length > 0 && rows.every((r) => r.wrappedTag),
+        maxOverflowPx: rows.length > 0 ? Math.max(...rows.map((r) => r.overflowPx)) : 0,
+        maxShaLeftDelta: shaLefts.length >= 2 ? Math.max(...shaLefts) - Math.min(...shaLefts) : 0,
+        maxAgeRightDelta:
+          ageRights.length >= 2 ? Math.max(...ageRights) - Math.min(...ageRights) : 0,
+      };
+    })(),
     pulseReleaseRows: pulsePanel?.querySelectorAll(".repo-pulse-release-row").length ?? 0,
     railReleases: (() => {
       const group = pulseRail?.querySelector(".repo-pulse-rail-releases");
@@ -488,6 +523,38 @@ try {
     3,
     `expected clean Branches column with 3 active branches, got ${afterLight.pulseBranchRows}`,
   );
+  const longBranchName = "feature/very-long-repository-pulse-branch-name-for-ellipsis-check";
+  const assertBranchSubgridLayout = (snapshot, label) => {
+    assert.ok(snapshot.branchLayout, `${label}: missing branchLayout`);
+    assert.equal(snapshot.branchLayout.rows.length, 3, `${label}: expected 3 branch rows`);
+    assert.ok(
+      snapshot.branchLayout.rows.some((r) => r.name === longBranchName),
+      `${label}: missing long branch ${longBranchName}: ${JSON.stringify(snapshot.branchLayout.rows)}`,
+    );
+    assert.equal(
+      snapshot.branchLayout.directGitRefChildCount,
+      0,
+      `${label}: .git-ref must be wrapped in .repo-pulse-branch-tag, never a direct a > .git-ref child`,
+    );
+    assert.equal(
+      snapshot.branchLayout.allWrapped,
+      true,
+      `${label}: every branch chip must sit in .repo-pulse-branch-tag`,
+    );
+    assert.ok(
+      snapshot.branchLayout.maxOverflowPx <= 1.0,
+      `${label}: long branch row overflowed column by ${snapshot.branchLayout.maxOverflowPx}px: ${JSON.stringify(snapshot.branchLayout)}`,
+    );
+    assert.ok(
+      snapshot.branchLayout.maxShaLeftDelta <= TOLERANCE_PX,
+      `${label}: branch SHA column drifted by ${snapshot.branchLayout.maxShaLeftDelta}px`,
+    );
+    assert.ok(
+      snapshot.branchLayout.maxAgeRightDelta <= TOLERANCE_PX,
+      `${label}: branch age column drifted by ${snapshot.branchLayout.maxAgeRightDelta}px`,
+    );
+  };
+  assertBranchSubgridLayout(afterLight, "wide light");
   assert.equal(
     afterLight.pulseReleaseRows,
     0,
@@ -836,6 +903,7 @@ try {
       afterDark.contributorTracks.maxRightDelta <= TOLERANCE_PX,
     `dark theme contributor share bars drifted: ${JSON.stringify(afterDark.contributorTracks)}`,
   );
+  assertBranchSubgridLayout(afterDark, "wide dark");
 
   // Switch back to light and check narrow-band (900px) stacking with 0 horizontal overflow.
   await cdp.send("Emulation.setEmulatedMedia", {
@@ -867,6 +935,7 @@ try {
       narrow.contributorTracks.maxRightDelta <= TOLERANCE_PX,
     `narrow contributor share bars drifted: ${JSON.stringify(narrow.contributorTracks)}`,
   );
+  assertBranchSubgridLayout(narrow, "narrow light");
   assert.ok(
     narrow.visibleAxisTicks.length >= 1,
     `expected visible narrow Overview timeline axis ticks, got: ${JSON.stringify(narrow.visibleAxisTicks)}`,
