@@ -8,12 +8,14 @@ import WebKit
 public final class WebContainerView: NSView, NSTextFinderBarContainer {
     public private(set) var webView: WKWebView
     private let statusView: NSView
+    public let swipeIndicator = SwipeIndicatorView()
 
     public init(webView: WKWebView, statusView: NSView) {
         self.webView = webView
         self.statusView = statusView
         super.init(frame: .zero)
         addSubview(webView)
+        addSubview(swipeIndicator)
         addSubview(statusView)
         webView.isHidden = true
     }
@@ -33,9 +35,14 @@ public final class WebContainerView: NSView, NSTextFinderBarContainer {
     public func replaceWebView(_ replacement: WKWebView) {
         webView.removeFromSuperview()
         webView = replacement
-        addSubview(replacement, positioned: .below, relativeTo: statusView)
+        addSubview(replacement, positioned: .below, relativeTo: swipeIndicator)
         replacement.isHidden = showsStatus
+        swipeIndicator.update(nil, in: webView.frame)
         needsLayout = true
+    }
+
+    public func setSwipeIndicator(_ state: SwipeIndicatorState?) {
+        swipeIndicator.update(state, in: webView.frame)
     }
 
     public var findBarView: NSView? {
@@ -71,14 +78,232 @@ public final class WebContainerView: NSView, NSTextFinderBarContainer {
             webFrame.size.height -= height
         }
         webView.frame = webFrame
+        swipeIndicator.relayout(in: webFrame)
+    }
+}
+
+/// Translucent macOS edge chevron pill shown during fluid two-finger trackpad history
+/// swipes while the window chrome and navigation sidebar stay stationary.
+public final class SwipeIndicatorView: NSView {
+    private let backdrop = NSVisualEffectView()
+    private let iconView = NSImageView()
+    private let backSymbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 18, weight: .semibold))
+    private let forwardSymbol = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 18, weight: .semibold))
+    public private(set) var state: SwipeIndicatorState?
+
+    public init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: SwipeIndicatorLayout.diameter, height: SwipeIndicatorLayout.diameter))
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.16
+        layer?.shadowRadius = 8
+        layer?.shadowOffset = CGSize(width: 0, height: -2)
+        setAccessibilityElement(false)
+
+        backdrop.material = .hudWindow
+        backdrop.blendingMode = .withinWindow
+        backdrop.state = .active
+        backdrop.wantsLayer = true
+        backdrop.layer?.cornerRadius = SwipeIndicatorLayout.diameter / 2
+        backdrop.layer?.masksToBounds = true
+        backdrop.layer?.borderWidth = 0.5
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.frame = bounds
+        addSubview(backdrop)
+
+        iconView.imageAlignment = .alignCenter
+        iconView.imageScaling = .scaleNone
+        iconView.autoresizingMask = [.width, .height]
+        iconView.frame = bounds
+        backdrop.addSubview(iconView)
+
+        isHidden = true
+        alphaValue = 0
+        applyAppearance()
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("unused") }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance()
+    }
+
+    public func update(_ next: SwipeIndicatorState?, in webFrame: NSRect) {
+        state = next
+        guard let next, next.isVisible else {
+            isHidden = true
+            alphaValue = 0
+            return
+        }
+        iconView.image = next.direction == .back ? backSymbol : forwardSymbol
+        applyAppearance()
+        relayout(in: webFrame)
+        isHidden = false
+    }
+
+    public func relayout(in webFrame: NSRect) {
+        guard let state, state.isVisible else { return }
+        let isRTL = userInterfaceLayoutDirection == .rightToLeft
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let placed = SwipeIndicatorLayout.placement(
+            for: state, in: webFrame, isRTL: isRTL, reduceMotion: reduceMotion)
+        frame = placed.frame
+        alphaValue = placed.alpha
+    }
+
+    private func applyAppearance() {
+        let armed = state?.armed == true
+        iconView.contentTintColor = armed ? .controlAccentColor : .secondaryLabelColor
+        backdrop.layer?.borderColor = (armed
+            ? NSColor.controlAccentColor.withAlphaComponent(0.45)
+            : NSColor.separatorColor).cgColor
+    }
+}
+
+/// Hooks wired by `FolderPage` so `DropAwareWebView` drives native fluid swipe tracking
+/// without coupling `ShellViews` to `FolderPage`.
+public struct SwipeNavigationHooks {
+    public let availability: () -> SwipeNavigation.Availability
+    public let probeBoundary: (NSPoint) async -> HorizontalScrollBoundary
+    public let onIndicatorChange: (SwipeIndicatorState?) -> Void
+    public let onCommit: (NavigationHistoryRequests.Direction) -> Void
+
+    public init(
+        availability: @escaping () -> SwipeNavigation.Availability,
+        probeBoundary: @escaping (NSPoint) async -> HorizontalScrollBoundary,
+        onIndicatorChange: @escaping (SwipeIndicatorState?) -> Void,
+        onCommit: @escaping (NavigationHistoryRequests.Direction) -> Void
+    ) {
+        self.availability = availability
+        self.probeBoundary = probeBoundary
+        self.onIndicatorChange = onIndicatorChange
+        self.onCommit = onCommit
     }
 }
 
 /// Hands files and folders dropped on the page to the app (`FileDrop`), which opens a
 /// folder in its own window and a file at its page. Anything else falls through
-/// to WebKit's ordinary drag and drop.
+/// to WebKit's ordinary drag and drop. Also drives AppKit fluid two-finger swipe
+/// navigation when `swipeHooks` is installed by `FolderPage`.
 public final class DropAwareWebView: WKWebView {
     public var onFileDrop: (([URL]) -> Bool)?
+    public var swipeHooks: SwipeNavigationHooks?
+    private var swipe = SwipeNavigation()
+    private var swipeGeneration: UInt64 = 0
+    private var swipeProbeTask: Task<Void, Never>?
+
+    public func cancelSwipeNavigation() {
+        swipeGeneration &+= 1
+        swipeProbeTask?.cancel()
+        swipeProbeTask = nil
+        swipe.reset()
+        swipeHooks?.onIndicatorChange(nil)
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        guard let hooks = swipeHooks else {
+            super.scrollWheel(with: event)
+            return
+        }
+
+        let phase = Self.scrollPhase(event.phase)
+        let hasMomentum = !event.momentumPhase.isEmpty
+        let availability = hooks.availability()
+
+        if phase == .mayBegin {
+            startProbe(for: event, availability: availability, hasMomentum: hasMomentum, hooks: hooks)
+            super.scrollWheel(with: event)
+            return
+        }
+
+        if phase == .began && !swipe.isCandidatePendingProbe {
+            startProbe(for: event, availability: availability, hasMomentum: hasMomentum, hooks: hooks)
+        }
+
+        let action = swipe.handleScroll(
+            dx: Double(event.scrollingDeltaX),
+            dy: Double(event.scrollingDeltaY),
+            phase: phase,
+            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+            hasMomentum: hasMomentum,
+            availability: availability)
+
+        switch action {
+        case .passThrough:
+            if phase == .ended || phase == .cancelled {
+                swipeProbeTask?.cancel()
+                swipeProbeTask = nil
+            }
+            super.scrollWheel(with: event)
+        case .consume:
+            return
+        case .beginTracking(let plan):
+            let activeGeneration = swipeGeneration
+            event.trackSwipeEvent(
+                options: [.lockDirection, .clampGestureAmount],
+                dampenAmountThresholdMin: CGFloat(plan.dampenMin),
+                max: CGFloat(plan.dampenMax)
+            ) { [weak self] gestureAmount, trackPhase, isComplete, stop in
+                MainActor.assumeIsolated {
+                    guard let self, let hooks = self.swipeHooks, self.swipeGeneration == activeGeneration else {
+                        stop.pointee = true
+                        return
+                    }
+                    let update = self.swipe.handleTracking(
+                        gestureAmount: Double(gestureAmount),
+                        phase: Self.scrollPhase(trackPhase),
+                        isComplete: isComplete)
+                    hooks.onIndicatorChange(update.indicator)
+                    if let commit = update.commit {
+                        hooks.onCommit(commit)
+                    }
+                    if update.shouldStop {
+                        stop.pointee = true
+                    }
+                }
+            }
+        }
+    }
+
+    private func startProbe(
+        for event: NSEvent,
+        availability: SwipeNavigation.Availability,
+        hasMomentum: Bool,
+        hooks: SwipeNavigationHooks
+    ) {
+        swipeGeneration &+= 1
+        let generation = swipeGeneration
+        swipeProbeTask?.cancel()
+        swipeProbeTask = nil
+        guard swipe.beginCandidate(
+            generation: generation,
+            availability: availability,
+            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+            hasMomentum: hasMomentum)
+        else { return }
+        let location = convert(event.locationInWindow, from: nil)
+        swipeProbeTask = Task { [weak self] in
+            let boundary = await hooks.probeBoundary(location)
+            guard !Task.isCancelled, let self, self.swipeGeneration == generation else { return }
+            self.swipe.resolveProbe(boundary, generation: generation)
+        }
+    }
+
+    private static func scrollPhase(_ phase: NSEvent.Phase) -> SwipeNavigation.ScrollPhase {
+        if phase.contains(.mayBegin) { return .mayBegin }
+        if phase.contains(.began) { return .began }
+        if phase.contains(.changed) { return .changed }
+        if phase.contains(.ended) { return .ended }
+        if phase.contains(.cancelled) { return .cancelled }
+        return .none
+    }
 
     private func fileURLs(_ info: any NSDraggingInfo) -> [URL] {
         let pasteboard = info.draggingPasteboard

@@ -150,7 +150,11 @@ In a browser, use its Back and Forward controls.
 
 Command-R (Control-R or F5 elsewhere) always reloads, whatever has focus.
 In the macOS app it is View > Reload Page, which also restarts a folder whose server
-failed. The app’s other keys are the ones its menus show, which
+failed. For Back and Forward history in a main folder window, Command-Left Arrow and
+Command-Right Arrow act the same as Command-[ and Command-] outside text editing (while
+keeping standard macOS beginning- and end-of-line cursor motion inside the Find bar and
+editable page fields).
+The app’s other keys are the ones its menus show, which
 [the app guide](guide-macos-app.md) describes.
 
 Command-P (Control-P elsewhere) prints the view shown, as the browser’s Print, and in

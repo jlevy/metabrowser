@@ -368,7 +368,7 @@ holds = '"data-metabrowser-open-file": "filesystem"'
 [[behavior]]
 id = "navigation-history"
 source = "Sources/ShellCore/Web/NavigationHistoryRequests.swift"
-what = "The optional navigation-history host action lets a committed page exchange Back and Forward availability, shortcut requests, Shift hints, and page labels with the native shell. Messages name the exact current internal URL. Native history buttons and standard menu shortcuts remain available if the server does not implement the bridge."
+what = "The optional navigation-history host action lets a committed page exchange Back and Forward availability, shortcut requests, Shift hints, page labels, interface-font preferences, and optional directional history transition hints with the native shell. Messages name the exact current internal URL. Native history buttons, swipe navigation, and standard menu shortcuts remain available if the server does not implement the bridge."
 pinned_by = "tests/golden/cli-ui-key-reveal.tryscript.md"
 holds = '{"kind":"history","direction":"back","url":"http://127.0.0.1:8457/pull/927"}'
 
@@ -589,6 +589,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Web/HostDescriptor.swift" = ["open-file-link"]
 "Sources/Metabrowser/WebPane.swift" = ["own: whether the pane's page holds text not yet sent"]
 "Sources/ShellCore/Web/PageFind.swift" = ["own: the page's selection, which find reads and starts from, through the DOM's own Selection"]
+"Sources/ShellCore/Web/HorizontalScrollProbe.swift" = ["own: reads horizontal scroll boundaries under the pointer in WKContentWorld.defaultClient before claiming a trackpad history swipe"]
 
 # ── What the scans pass over ────────────────────────────────────────────────────────────
 #

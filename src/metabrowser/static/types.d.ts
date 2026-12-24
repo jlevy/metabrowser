@@ -6175,7 +6175,10 @@ declare global {
   }
 
   interface Window {
-    MetabrowserPageLabels?: Readonly<{ addressChanged(): void }>;
+    MetabrowserPageLabels?: Readonly<{
+      addressChanged(): void;
+      prepareHistoryTransition?(direction: "back" | "forward"): void;
+    }>;
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
 

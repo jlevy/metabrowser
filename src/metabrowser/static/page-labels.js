@@ -267,8 +267,82 @@
     }
   }
 
+  const HISTORY_TRANSITION_DURATION_MS = 90;
+  const HISTORY_TRANSITION_OFFSET_PX = 8;
+  const HISTORY_TRANSITION_TTL_MS = 600;
+  /** @type {{direction: "back" | "forward", expiresAt: number, popstateSeen: boolean} | null} */
+  let pendingHistoryTransition = null;
+  /** @type {Animation[]} */
+  let activeHistoryAnimations = [];
+
+  function cancelHistoryAnimations() {
+    for (const animation of activeHistoryAnimations) {
+      animation.cancel();
+    }
+    activeHistoryAnimations = [];
+  }
+
+  /** @param {"back" | "forward"} direction */
+  function prepareHistoryTransition(direction) {
+    if (direction !== "back" && direction !== "forward") {
+      return;
+    }
+    pendingHistoryTransition = {
+      direction,
+      expiresAt: Date.now() + HISTORY_TRANSITION_TTL_MS,
+      popstateSeen: false,
+    };
+  }
+
+  /** @param {"back" | "forward"} direction */
+  function animateHistoryArrival(direction) {
+    cancelHistoryAnimations();
+    if (!preview || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      return;
+    }
+    const rtl = window.getComputedStyle?.(preview)?.direction === "rtl";
+    const sign = (direction === "back" ? -1 : 1) * (rtl ? -1 : 1);
+    const offset = sign * HISTORY_TRANSITION_OFFSET_PX;
+    const targets = Array.from(preview.children ?? []).filter(
+      (child) =>
+        child instanceof Element &&
+        !child.classList.contains("preview-file-stage") &&
+        !(/** @type {HTMLElement} */ (child).inert),
+    );
+    for (const target of targets) {
+      if (typeof target.animate !== "function") {
+        continue;
+      }
+      const animation = target.animate(
+        [
+          { opacity: 0.92, transform: `translateX(${offset}px)` },
+          { opacity: 1, transform: "translateX(0)" },
+        ],
+        {
+          duration: HISTORY_TRANSITION_DURATION_MS,
+          easing: "cubic-bezier(0.2, 0, 0, 1)",
+        },
+      );
+      activeHistoryAnimations.push(animation);
+      animation.addEventListener?.(
+        "finish",
+        () => {
+          activeHistoryAnimations = activeHistoryAnimations.filter((item) => item !== animation);
+        },
+        { once: true },
+      );
+    }
+  }
+
   /** Stop suppressing repeats when traversing, including between equal URLs. */
   function restore() {
+    if (pendingHistoryTransition) {
+      if (Date.now() <= pendingHistoryTransition.expiresAt) {
+        pendingHistoryTransition.popstateSeen = true;
+      } else {
+        pendingHistoryTransition = null;
+      }
+    }
     published = "";
     addressChanged();
   }
@@ -276,6 +350,26 @@
   // Most subtree work is body content (a diff, Markdown, a live log). Only changes
   // near an app-owned header, or the installation of a new pane, can change its identity.
   new MutationObserver((changes) => {
+    if (
+      pendingHistoryTransition?.popstateSeen &&
+      changes.some(
+        (change) =>
+          change.target === preview &&
+          change.type === "childList" &&
+          Array.from(change.addedNodes ?? []).some(
+            (node) =>
+              node instanceof Element &&
+              !node.classList.contains("preview-file-stage") &&
+              !(/** @type {HTMLElement} */ (node).inert),
+          ),
+      )
+    ) {
+      const transition = pendingHistoryTransition;
+      pendingHistoryTransition = null;
+      if (Date.now() <= transition.expiresAt) {
+        animateHistoryArrival(transition.direction);
+      }
+    }
     if (
       changes.some(({ target }) => {
         const node = target instanceof Element ? target : target.parentElement;
@@ -302,6 +396,6 @@
   window.addEventListener("pageshow", restore);
   window.addEventListener("hashchange", addressChanged);
   window.addEventListener("metabrowser:navigation-fragment", addressChanged);
-  window.MetabrowserPageLabels = Object.freeze({ addressChanged });
+  window.MetabrowserPageLabels = Object.freeze({ addressChanged, prepareHistoryTransition });
   publish();
 })();

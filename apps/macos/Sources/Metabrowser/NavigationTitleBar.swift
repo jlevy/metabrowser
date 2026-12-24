@@ -160,7 +160,13 @@ final class NavigationTitleBar: NSView {
         copyFeedback?.cancel()
         copyFeedback = nil
         copy.image = linkIcon
+        back.cancelPulse()
+        forward.cancelPulse()
         if clearHints { showHints(false) }
+    }
+
+    func pulse(_ direction: HistoryDirection) {
+        arrow(direction).pulse()
     }
 
     func showHints(_ visible: Bool) {
@@ -219,6 +225,31 @@ final class NavigationArrow: NSButton {
     let direction: HistoryDirection
     var openHistory: (() -> Void)?
     var isHostWindowKey: (() -> Bool)?
+    private var pulseTask: Task<Void, Never>?
+    private(set) var isPulsing = false
+
+    func pulse() {
+        pulseTask?.cancel()
+        isPulsing = true
+        contentTintColor = .controlAccentColor
+        highlight(true)
+        pulseTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled, let self else { return }
+            self.isPulsing = false
+            self.contentTintColor = nil
+            self.highlight(false)
+            self.pulseTask = nil
+        }
+    }
+
+    func cancelPulse() {
+        pulseTask?.cancel()
+        pulseTask = nil
+        isPulsing = false
+        contentTintColor = nil
+        highlight(false)
+    }
 
     init(_ direction: HistoryDirection) {
         self.direction = direction

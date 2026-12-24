@@ -4,8 +4,12 @@ import WebKit
 public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
     public static let action = "navigation-history"
     public static let handlerName = "metabrowserNavigation"
+    public static let commandArrowHandlerName = "metabrowserCommandArrow"
+    /// Isolated app content world for Command-Left / Command-Right equivalence outside
+    /// editable elements, unreachable by page scripts.
+    public static var commandArrowWorld: WKContentWorld { .defaultClient }
 
-    public enum Direction: String {
+    public enum Direction: String, Sendable {
         case back, forward
     }
 
@@ -19,10 +23,48 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
     public enum Request {
         case state(String)
         case history(Direction, url: String)
+        case commandArrow(Direction)
         case reveal(Bool, url: String)
         case label(Label)
         case interfaceFont(Bool, url: String)
     }
+
+    static let commandArrowScript = """
+        (() => {
+            const nonTextInputs = new Set([
+                "button", "checkbox", "color", "file", "hidden",
+                "image", "radio", "range", "reset", "submit",
+            ]);
+            const isEditable = (node) => {
+                let el = node instanceof Element ? node : null;
+                while (el) {
+                    if (el instanceof HTMLElement && el.isContentEditable) return true;
+                    if (el instanceof HTMLTextAreaElement) return !el.disabled;
+                    if (el instanceof HTMLInputElement) {
+                        const type = (el.type || "text").toLowerCase();
+                        if (!nonTextInputs.has(type)) return !el.disabled;
+                    }
+                    const shadowActive = el.shadowRoot?.activeElement;
+                    if (shadowActive && shadowActive !== el) {
+                        el = shadowActive;
+                        continue;
+                    }
+                    break;
+                }
+                return false;
+            };
+            window.addEventListener("keydown", (event) => {
+                if (!event.isTrusted || event.defaultPrevented || event.repeat || event.isComposing) return;
+                if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                if (isEditable(document.activeElement) || isEditable(event.target)) return;
+                event.preventDefault();
+                window.webkit.messageHandlers.\(commandArrowHandlerName).postMessage({
+                    direction: event.key === "ArrowLeft" ? "back" : "forward",
+                });
+            }, false);
+        })();
+        """
 
     private let onRequest: (WKWebView, WKFrameInfo, Request) -> Void
 
@@ -31,11 +73,26 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
     }
 
     func install(in configuration: WKWebViewConfiguration) {
-        configuration.userContentController.add(self, name: Self.handlerName)
+        let controller = configuration.userContentController
+        controller.add(self, name: Self.handlerName)
+        controller.addUserScript(WKUserScript(
+            source: Self.commandArrowScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true,
+            in: Self.commandArrowWorld))
+        controller.add(self, contentWorld: Self.commandArrowWorld, name: Self.commandArrowHandlerName)
     }
 
     public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let view = message.webView, let request = Self.request(from: message.body) else { return }
+        guard let view = message.webView else { return }
+        if message.name == Self.commandArrowHandlerName {
+            guard let fields = message.body as? [String: Any],
+                  let direction = (fields["direction"] as? String).flatMap(Direction.init(rawValue:))
+            else { return }
+            onRequest(view, message.frameInfo, .commandArrow(direction))
+            return
+        }
+        guard let request = Self.request(from: message.body) else { return }
         onRequest(view, message.frameInfo, request)
     }
 
