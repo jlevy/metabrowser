@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import sys
 from itertools import pairwise
@@ -17,7 +16,7 @@ import jsonschema
 import pytest
 import yaml
 
-from tests.required_tools import needs_git
+from tests.required_tools import needs_git, require_node
 
 ROOT = Path(__file__).resolve().parents[1]
 LOOP = ROOT / "explorations" / "performance-loop"
@@ -544,15 +543,25 @@ def test_terminate_process_group_reaps_child_and_grandchild() -> None:
         text=True,
         start_new_session=True,
     )
-    assert proc.stdout is not None
-    grandchild_line = proc.stdout.readline().strip()
-    assert grandchild_line.isdigit()
-    grandchild_pid = int(grandchild_line)
+    try:
+        assert proc.stdout is not None
+        grandchild_line = proc.stdout.readline().strip()
+        assert grandchild_line.isdigit()
+        grandchild_pid = int(grandchild_line)
 
-    BENCH._terminate_process_group(proc, started_new_session=True, grace_s=1.0, kill_wait_s=1.0)
-    assert proc.poll() is not None
-    with pytest.raises(ProcessLookupError):
-        os.kill(grandchild_pid, 0)
+        BENCH._terminate_process_group(proc, started_new_session=True, grace_s=1.0, kill_wait_s=1.0)
+        assert proc.poll() is not None
+        with pytest.raises(ProcessLookupError):
+            os.kill(grandchild_pid, 0)
+    finally:
+        if proc.poll() is None:
+            BENCH._terminate_process_group(
+                proc, started_new_session=True, grace_s=1.0, kill_wait_s=1.0
+            )
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX startup script required")
@@ -562,7 +571,7 @@ def test_start_ephemeral_server_cleans_up_on_readiness_interrupt(
     fake_metab = tmp_path / "fake-metab"
     pid_file = tmp_path / "child.pid"
     fake_metab.write_text(
-        f"#!/bin/sh\necho $$ > {pid_file}\n"
+        f'#!/bin/sh\necho $$ > "{pid_file}"\n'
         "echo 'Serving repo at http://127.0.0.1:65432/view/'\n"
         "sleep 30\n",
         encoding="utf-8",
@@ -585,9 +594,7 @@ def test_start_ephemeral_server_cleans_up_on_readiness_interrupt(
 
 
 def test_probe_script_nonblocking_fetch_parse_and_drain() -> None:
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node not installed")
+    node = require_node()
     probe_path = LOOP / "pulse-activity-probe.mjs"
     syntax = subprocess.run([node, "--check", str(probe_path)], capture_output=True, text=True)
     assert syntax.returncode == 0, syntax.stderr
