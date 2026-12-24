@@ -3230,7 +3230,6 @@
         window.metabrowser.refChipHtml(ref.name, {
           label: ref.name,
           kind: ref.kind,
-          trunk: ref.is_trunk,
           head: ref.is_head,
           ref: ref.id,
           menu,

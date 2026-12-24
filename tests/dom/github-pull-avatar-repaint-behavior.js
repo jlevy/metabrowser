@@ -120,7 +120,6 @@ const PARTS = {
   title: "github-pull-title",
   "state icon": "github-pull-state-icon",
   badge: "github-pull-state",
-  "badge sizers": "github-pull-badge-sizer",
   identity: "github-pull-identity",
   action: "github-pull-action",
   branches: "merge-refs",

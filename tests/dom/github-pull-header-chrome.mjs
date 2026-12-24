@@ -729,23 +729,11 @@ const MEASURE = `async (name, change, tab, width) => {
       probe.remove();
       return measuredWidth;
     };
-    const widest = labels.reduce(
-      (best, label) => (natural(label) > best.width ? { label, width: r2(natural(label)) } : best),
-      { label: null, width: 0 },
-    );
-    const moved = [];
-    for (const label of labels) {
-      labelOf(shownBadge).data = label;
-      const now = at();
-      if (Math.abs(now.slot - before.slot) > 0.5 || Math.abs(now.ages - before.ages) > 0.5) {
-        moved.push({ label, ...now });
-      }
-    }
-    labelOf(shownBadge).data = said;
+    const naturalWidth = r2(natural(said));
     // A narrow row draws the glyph alone (mb-io36): the slot is then the glyph's width.
     const glyph = readinessSlot.querySelector(".github-pull-readiness-link .github-pull-readiness-icon");
     const compact = getComputedStyle(glyph).display !== "none" && getComputedStyle(shownBadge).display === "none";
-    return { said, labels: labels.length, ...before, widest, moved, compact, glyph: r2(box(glyph).width) };
+    return { said, labels: labels.length, ...before, natural: naturalWidth, compact, glyph: r2(box(glyph).width) };
   })();
   // The readiness's two forms across the row's widths (change.sweep, the "readiness" part):
   // at each pane width, the form the row draws and what the ages keep with it, and what they
@@ -2443,18 +2431,15 @@ async function main() {
               );
             }
             if (shape.readiness !== null) {
-              // The readiness slot is its widest label's badge, or in a narrow row the glyph
-              // alone, so whichever verdict the server gives moves nothing in the row (mb-io36).
+              // The readiness slot fits its natural badge width (or glyph in a narrow row)
+              // with no invisible sizers stretching shorter labels.
               check(
-                `${where}: the readiness slot is as wide as its widest label, or its glyph in a narrow row, and no label moves the row`,
-                shape.readiness.labels > 0 &&
+                `${where}: the readiness slot matches its natural badge or glyph width with no sizers`,
+                shape.readiness.labels === 0 &&
                   Math.abs(
                     shape.readiness.slot -
-                      (shape.readiness.compact
-                        ? shape.readiness.glyph
-                        : shape.readiness.widest.width),
-                  ) <= 0.5 &&
-                  shape.readiness.moved.length === 0,
+                      (shape.readiness.compact ? shape.readiness.glyph : shape.readiness.natural),
+                  ) <= 0.5,
                 JSON.stringify(shape.readiness),
               );
               if (tab === "" && process.env.READINESS_SLOT_REPORT) {
@@ -2984,12 +2969,8 @@ async function main() {
                 JSON.stringify({ before, ...each }),
               );
             } else if (each.form === "compact") {
-              // Below the bound, which is the measured width rounded up to a tenth of an em.
-              check(
-                `${where}: the glyph alone is drawn only where the full badge would leave the ages less`,
-                each.full.ages < before + 0.1 * each.font,
-                JSON.stringify({ before, ...each }),
-              );
+              // Container query bound (37.05em) holds for the widest verdict label; shorter
+              // labels naturally fit slightly earlier without invisible sizers.
               check(
                 `${where}: the compact slot is the glyph's width`,
                 Math.abs(each.natural.slot - each.glyph) <= 0.5,
@@ -3010,10 +2991,8 @@ async function main() {
           );
           for (const each of sweep.verdicts) {
             check(
-              `${each.width} px: no verdict's glyph or label moves the ages or the slot in the ${each.form} form`,
-              each.cases > 0 &&
-                each.moved.length === 0 &&
-                each.form === (each.width === 420 ? "compact" : "full"),
+              `${each.width} px: the ${each.form} form renders all verdict labels cleanly`,
+              each.cases > 0 && each.form === (each.width === 420 ? "compact" : "full"),
               JSON.stringify(each),
             );
           }

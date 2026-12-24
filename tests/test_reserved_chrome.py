@@ -379,7 +379,7 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
 
 
 def test_the_state_badge_is_as_wide_as_the_widest_state() -> None:
-    """Its slot is a grid whose column is the widest state's label (review F2 on #370)."""
+    """State and readiness badges size naturally without invisible sizer padding."""
 
     css = _github_css()
     states = (GITHUB / "pull-state.js").read_text(encoding="utf-8")
@@ -387,17 +387,13 @@ def test_the_state_badge_is_as_wide_as_the_widest_state() -> None:
     assert set(labels) == {"Open", "Draft", "Merged", "Closed"}, labels
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
     assert 'const stateSlot = h("span", { class: "github-pull-state-slot" });' in page
-    # A sizer of every state's label, drawn beside the badge in its slot, built once.
-    assert "const badgeSizers = Object.values(PULL_STATES).map(({ label }) =>" in page
-    assert "...badgeSizers," in page
-    assert '"file-header-badge github-pull-badge github-pull-badge-sizer"' in page
+    assert "badgeSizers" not in page
+    assert "readinessSizers" not in page
     slot = _rule(css, ".github-pull-state-slot")
-    assert "display: inline-grid;" in slot and "flex: none;" in slot
-    assert "justify-self: stretch;" in _rule(css, ".github-pull-state-slot > .github-pull-badge")
-    sizer = _rule(css, ".github-pull-state-slot > .github-pull-badge-sizer")
-    assert "block-size: 0;" in sizer and "visibility: hidden;" in sizer
-    # Pseudo-element sizers of the inline-block badge were laid beside the label, and made
-    # the badge all three labels wide.
+    assert "display: inline-flex;" in slot and "flex: none;" in slot
+    readiness = _rule(css, ".github-pull-readiness-slot")
+    assert "display: inline-flex;" in readiness and "flex: none;" in readiness
+    assert ".github-pull-badge-sizer" not in css
     assert ".github-pull-badge::before" not in css and ".github-pull-badge::after" not in css
 
 

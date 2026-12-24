@@ -55,11 +55,11 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 # The size line's row, its placeholder, and the placeholder's block are three
                 # (docs/design-system.md, "Change Size Line"). The page has no Refresh of its
                 # own (mb-ablv), which a hidden button in the row of ages was. The readiness's
-                # slot after the state's is thirty-three: the slot, its link, the verdict's chip,
-                # the chip's glyph box and its drawing, the glyph alone for a narrow row and
-                # its drawing, and a sizer for each of the server's twelve labels, each with a
-                # glyph's box, so the slot is the chip's width (mb-io36, mb-omc0).
-                "built": 87,
+                # slot after the state's is seven: the slot, its link, the verdict's chip, the
+                # chip's glyph box and its drawing, and the glyph alone for a narrow row and
+                # its drawing. Both state and readiness badges size naturally to their label
+                # with no hidden sizers (mb-r0vi).
+                "built": 57,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 6},
                 "shown": 7,
@@ -127,8 +127,8 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "shown": 7,
             },
             # A merge changes the state and the actor: the title's icon, the badge, the
-            # sentence, and the row of ages, which gains the merge's. The branches, the
-            # badge's sizers, and the labels are kept.
+            # sentence, and the row of ages, which gains the merge's. The branches and the
+            # labels are kept.
             {
                 "step": "another actor merges it",
                 "header": "new",

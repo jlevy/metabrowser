@@ -1028,7 +1028,7 @@ a.pulse-commit-bracket--stack:hover {
   block-size: var(--compact-chip-height);
   padding: 0 var(--compact-chip-padding-inline);
   border: var(--chip-border) solid var(--viz-border);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-chrome);
   background: var(--viz-surface-sunken);
   color: var(--muted);
   font-size: var(--ui-small-font-size);

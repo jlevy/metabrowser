@@ -469,7 +469,6 @@ type MetabrowserRemoteImagesRuntime = Readonly<{
 type MetabrowserRefChipOptions = {
   label?: string;
   kind?: string;
-  trunk?: boolean;
   head?: boolean;
   menu?: "inline" | "sibling" | false;
   /** The earlier option for an actionable ref. Actionable chips now open a menu. */
