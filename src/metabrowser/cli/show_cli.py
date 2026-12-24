@@ -54,10 +54,12 @@ from metabrowser.view_routes import (
     decode_tree_route,
     format_commit_href,
     format_inventory_view_href,
+    format_issues_href,
     format_pull_href,
     format_pulls_href,
     format_stack_href,
     format_tree_href,
+    parse_issues_selection,
     parse_pulls_selection,
 )
 
@@ -373,6 +375,30 @@ def _describe_pull_list(payload: dict[str, Any]) -> str:
     return "pull-request list envelope; " + " ".join(parts)
 
 
+def _describe_issue_list(payload: dict[str, Any]) -> str:
+    """Summarize the issues list envelope the tab renders: its state and its honest count."""
+
+    parts = [f"state={payload.get('state')}", f"list={payload.get('list')}"]
+    if payload.get("reason") is not None:
+        parts.append(f"reason={payload['reason']}")
+    for name in (
+        "has_issues_enabled",
+        "total",
+        "repository_total",
+        "catalog_fetched",
+        "fetched",
+        "complete",
+        "backfill_capped",
+        "truncated",
+        "refreshing",
+    ):
+        parts.append(f"{name}={payload.get(name)}")
+    if payload.get("reader") is not None:
+        parts.append(f"reader={payload['reader']}")
+        parts.append(f"fetched_at={payload.get('fetched_at')}")
+    return "issue list envelope; " + " ".join(parts)
+
+
 def _pull_display_state(pull: dict[str, Any]) -> str:
     """The state badge GitHub shows: merged and draft before open and closed."""
 
@@ -600,6 +626,7 @@ async def _ashow_prepared(
     tree_address = ""
     tree_entry = ""
     pull_list = parse_pulls_selection(path)
+    issue_list = parse_issues_selection(path)
     native_selection: str | None = None
     git_wire: str | None = None
     git_candidates: list[str] = []
@@ -662,6 +689,11 @@ async def _ashow_prepared(
         # The list's address: what the tab shows, from the cache alone, without its rows.
         route = "/api/plugin/github/pulls"
         params = {"limit": "0", **({} if pull_list is None else {"state": pull_list})}
+        needs_index = False
+    elif issue_list is not False:
+        # The issues list's address: what the tab shows, from the cache alone, without its rows.
+        route = "/api/plugin/github/issues"
+        params = {"limit": "0", **({} if issue_list is None else {"state": issue_list})}
         needs_index = False
     elif filesystem_root is None:
         from metabrowser.git.content_routes import decode_git_view_path
@@ -778,6 +810,12 @@ async def _ashow_prepared(
         kind = "pull-request-list"
         views = server._views_for_kind(kind)
         model = _describe_pull_list(payload)
+    elif issue_list is not False:
+        shown_route = format_issues_href(issue_list)
+        obj = None
+        kind = "issue-list"
+        views = server._views_for_kind(kind)
+        model = _describe_issue_list(payload)
     elif git_wire is not None:
         identity = payload.get("path", git_wire)
         if not isinstance(identity, str):

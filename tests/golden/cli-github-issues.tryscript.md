@@ -576,3 +576,27 @@ status: 200
 }
 ? 0
 ```
+
+## Test: `metab show /issues` reports the `issue-list` kind and cached list summary
+
+```console
+$ metab show /issues -C checkout --cache-dir home --config-dir config
+show: /issues
+route: /issues
+object: none
+kind: issue-list
+views: issue-list (default)
+model: issue list envelope; state=current list=open has_issues_enabled=True total=2 repository_total=4 catalog_fetched=4 fetched=2 complete=True backfill_capped=False truncated=False refreshing=False reader=gh:octo-reader fetched_at=[TIMESTAMP]
+? 0
+```
+
+```console
+$ metab show '/issues?state=closed' -C checkout --cache-dir home --config-dir config
+show: /issues?state=closed
+route: /issues?state=closed
+object: none
+kind: issue-list
+views: issue-list (default)
+model: issue list envelope; state=current list=closed has_issues_enabled=True total=2 repository_total=4 catalog_fetched=4 fetched=2 complete=True backfill_capped=False truncated=False refreshing=False reader=gh:octo-reader fetched_at=[TIMESTAMP]
+? 0
+```

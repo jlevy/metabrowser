@@ -1,0 +1,336 @@
+// Browserless session: the Issues tab's host (`static/issues-nav.js`), route state machine
+// (`static/issue-route.js`), and canonical issue state module (`builtin_plugins/github/issue-state.js`).
+//
+// Runs the production browser modules directly in Node and prints deterministic JSON pinned
+// by tests/golden/cli-ui-issues-nav.tryscript.md.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
+
+const repoRoot = path.resolve(__dirname, "../..");
+const staticDir = path.join(repoRoot, "src/metabrowser/static");
+
+function loadClassicScript(context, filename) {
+  const fullPath = path.join(staticDir, filename);
+  const source = fs.readFileSync(fullPath, "utf8");
+  vm.runInContext(source, context, { filename: fullPath });
+}
+
+async function main() {
+  const context = vm.createContext({
+    AbortController,
+    Array,
+    Boolean,
+    console,
+    Date,
+    Error,
+    Map,
+    Math,
+    Number,
+    Object,
+    Promise,
+    RegExp,
+    Set,
+    String,
+    Symbol,
+    TypeError,
+    URL,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+    window: {},
+    document: {
+      addEventListener() {},
+      removeEventListener() {},
+      querySelector() {
+        return null;
+      },
+      getElementById() {
+        return null;
+      },
+    },
+    navigator: { platform: "MacIntel", userAgent: "" },
+  });
+  context.window = context;
+
+  loadClassicScript(context, "keyboard-shortcuts.js");
+  loadClassicScript(context, "issue-route.js");
+  loadClassicScript(context, "issues-nav.js");
+
+  const routes = context.MetabrowserIssueRoute;
+  const issuesNav = context.MetabrowserIssuesNav;
+  const shortcutsRuntime = context.MetabrowserKeyboardShortcuts;
+
+  // 1. Issue route codec and history state machine.
+  const routeChecks = {
+    issuesHrefDefault: routes.issuesHref(),
+    issuesHrefClosed: routes.issuesHref("closed"),
+    issuesHrefAll: routes.issuesHref("all"),
+    issueHref42: routes.issueHref(42),
+    parseIssuesDefault: routes.parseIssues("/issues", ""),
+    parseIssuesClosed: routes.parseIssues("/issues", "?state=closed"),
+    parseIssuesInvalidState: routes.parseIssues("/issues", "?state=bogus"),
+    parseIssuesOther: routes.parseIssues("/pulls", ""),
+    parseIssue42: routes.parseIssue("/issue/42"),
+    parseIssueTrailingSlash: routes.parseIssue("/issue/42/"),
+    parseIssueZero: routes.parseIssue("/issue/0"),
+    parseIssueSubpath: routes.parseIssue("/issue/42/comments"),
+    historyListFromNone: routes.issueHistoryAction("/issues", null, false),
+    historyListAlreadyList: routes.issueHistoryAction("/issues", "list", false),
+    historyIssueFromList: routes.issueHistoryAction("/issue/12", "list", false),
+    historyIssueSame: routes.issueHistoryAction("/issue/12", 12, false),
+    historyHeldTarget: routes.issueHistoryAction("/issue/12", null, true),
+  };
+
+  const eq = (actual, expected) => assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
+  assert.equal(routeChecks.issuesHrefDefault, "/issues");
+  assert.equal(routeChecks.issuesHrefClosed, "/issues?state=closed");
+  assert.equal(routeChecks.issueHref42, "/issue/42");
+  eq(routeChecks.parseIssuesDefault, { state: "open" });
+  eq(routeChecks.parseIssuesClosed, { state: "closed" });
+  eq(routeChecks.parseIssuesInvalidState, { state: "open" });
+  assert.equal(routeChecks.parseIssuesOther, null);
+  eq(routeChecks.parseIssue42, { number: 42 });
+  eq(routeChecks.parseIssueTrailingSlash, { number: 42 });
+  assert.equal(routeChecks.parseIssueZero, null);
+  assert.equal(routeChecks.parseIssueSubpath, null);
+  eq(routeChecks.historyListFromNone, { action: "list" });
+  assert.equal(routeChecks.historyListAlreadyList, null);
+  eq(routeChecks.historyIssueFromList, { action: "mount", number: 12 });
+  assert.equal(routeChecks.historyIssueSame, null);
+  assert.equal(routeChecks.historyHeldTarget, null);
+
+  // 2. createIssuePageHost lifecycle.
+  const hostLog = [];
+  let hostClaim = 0;
+  let hostPath = "/view/";
+  const pageHost = routes.createIssuePageHost({
+    claim: () => ++hostClaim,
+    isCurrent: (c) => c === hostClaim,
+    mount: async (c, route) => {
+      hostLog.push(`mount:issue:${route.number}:c${c}`);
+      return { dispose: () => hostLog.push(`dispose:issue:${route.number}:c${c}`) };
+    },
+    mountList: async (c) => {
+      hostLog.push(`mount:list:c${c}`);
+      return { dispose: () => hostLog.push(`dispose:list:c${c}`) };
+    },
+    pathname: () => hostPath,
+    pushHref: (href) => {
+      hostPath = href;
+      hostLog.push(`push:${href}`);
+    },
+    replaceHref: (href) => {
+      hostPath = href;
+      hostLog.push(`replace:${href}`);
+    },
+  });
+  await pageHost.showList();
+  assert.equal(pageHost.shown(), "list");
+  await pageHost.open({ number: 101 });
+  assert.equal(pageHost.shown(), 101);
+  assert.equal(hostPath, "/issue/101");
+  pageHost.dispose();
+  assert.equal(pageHost.shown(), null);
+
+  // 3. issuesNav address & tab resolution.
+  const addresses = [
+    ["/issues", "", "files"],
+    ["/issues", "?state=closed", "issues"],
+    ["/issue/101", "", "pulls"],
+    ["/view/README.md", "", "issues"],
+    ["/view/README.md", "", "files"],
+    ["/pulls", "", "issues"],
+  ].map(([pathname, search, active]) => ({
+    pathname,
+    search,
+    active,
+    parsed: issuesNav.issueAddress(routes, pathname, search),
+    tab: issuesNav.tabForAddress(routes, pathname, search, active),
+  }));
+
+  // 4. createIssuesNav mount, filter URL sync, keyboard scope, and has_issues_enabled=false removal.
+  const navLog = [];
+  let loc = { pathname: "/issues", search: "" };
+  let activeTab = "issues";
+  let capturedHost = null;
+  let registeredPanel = null;
+  const nav = issuesNav.createIssuesNav({
+    routes,
+    location: () => loc,
+    pushHref: (href) => {
+      const [p, q = ""] = href.split("?");
+      loc = { pathname: p, search: q ? `?${q}` : "" };
+      navLog.push(`pushHref:${href}`);
+    },
+    activeTab: () => activeTab,
+    registerPanel: (panel) => {
+      registeredPanel = panel;
+      navLog.push(`register:${panel.id}`);
+    },
+    removePanel: (panelId) => {
+      navLog.push(`remove:${panelId}`);
+      if (activeTab === panelId) {
+        activeTab = "files";
+      }
+    },
+    activate: (panelId) => {
+      activeTab = panelId;
+      navLog.push(`activate:${panelId}`);
+    },
+    loadView: async (kind) => ({
+      render: async (_container, ctx) => {
+        capturedHost = ctx.issuesNav;
+        navLog.push(`render:${kind}:filter=${ctx.issuesNav.filter}`);
+        return {
+          setShown: (v) => navLog.push(`setShown:${v}`),
+          setCurrent: (n, opts) => navLog.push(`setCurrent:${n}:${opts?.preserveScroll === true}`),
+          setFilter: (f) => navLog.push(`setFilter:${f}`),
+          move: (d) => {
+            navLog.push(`move:${d}`);
+            return true;
+          },
+          edge: (e) => {
+            navLog.push(`edge:${e}`);
+            return true;
+          },
+          activateRow: () => {
+            navLog.push("activateRow");
+            return true;
+          },
+          released: () => navLog.push("released"),
+          dispose: () => navLog.push("disposeView"),
+        };
+      },
+    }),
+    container: () => ({ querySelector: () => null }),
+    scrollRoot: () => null,
+    openIssue: async (route) => {
+      navLog.push(`openIssue:${route.number}`);
+    },
+    pageFor: () => null,
+    schedulePrefetch: (cb) => {
+      navLog.push("schedulePrefetch");
+      return () => {
+        void cb;
+        navLog.push("cancelPrefetch");
+      };
+    },
+    cancelPrefetch: (cancel) => cancel(),
+    showFailure: () => navLog.push("showFailure"),
+    onDisabled: () => navLog.push("onDisabled"),
+  });
+
+  nav.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(capturedHost !== null, "view rendered with issuesNav host");
+  assert.ok(registeredPanel !== null, "panel registered");
+
+  capturedHost.filterChanged("closed");
+  assert.equal(loc.search, "?state=closed");
+
+  // Keyboard bindings via real registry.
+  const listeners = new Map();
+  const fakeDoc = {
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      listeners.delete(type);
+    },
+  };
+  const registry = shortcutsRuntime.create({ document: fakeDoc });
+  const unregisters = issuesNav.registerKeys(nav, registry);
+  const deactivate = registry.activateScope("issue-rows");
+  const keyDown = listeners.get("keydown");
+  assert.equal(typeof keyDown, "function");
+  for (const key of ["j", "k", "Home", "End", "Enter"]) {
+    keyDown({
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      defaultPrevented: false,
+      target: null,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+    });
+  }
+  deactivate();
+  for (const fn of unregisters) {
+    fn();
+  }
+  registry.dispose();
+
+  // Trigger cold discovery of has_issues_enabled === false -> cleanly removes tab, zero error flash.
+  capturedHost.onIssuesDisabled();
+  assert.equal(nav.isDisabled(), true);
+  assert.equal(activeTab, "files");
+
+  // 5. issue-state.js canonical 3-way state derivation and listed state cache.
+  const issueState = await import(
+    pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/github/issue-state.js")).href
+  );
+  const derivedStates = {
+    open: issueState.displayIssueState({ state: "open" }),
+    openReopened: issueState.displayIssueState({ state: "OPEN", state_reason: "reopened" }),
+    closedCompleted: issueState.displayIssueState({ state: "closed", state_reason: "completed" }),
+    closedNullReason: issueState.displayIssueState({ state: "closed", state_reason: null }),
+    closedNotPlanned: issueState.displayIssueState({
+      state: "closed",
+      state_reason: "not_planned",
+    }),
+    closedDuplicate: issueState.displayIssueState({ state: "closed", state_reason: "duplicate" }),
+    camelNotPlanned: issueState.displayIssueState({ state: "closed", stateReason: "NOT_PLANNED" }),
+  };
+  assert.deepEqual(derivedStates, {
+    open: "open",
+    openReopened: "open",
+    closedCompleted: "completed",
+    closedNullReason: "completed",
+    closedNotPlanned: "not_planned",
+    closedDuplicate: "not_planned",
+    camelNotPlanned: "not_planned",
+  });
+
+  issueState.noteListedIssues("https://github.com/octo/demo", "open", [
+    { number: 101, state: "open", updatedAt: "2026-09-16T18:00:00Z", title: "Add Issues tab" },
+  ]);
+  const cachedOpen = issueState.listedIssueState("https://github.com/octo/demo", 101);
+  const cachedAnywhere = issueState.listedIssueAnywhere(101);
+  assert.deepEqual(cachedOpen, {
+    state: "open",
+    updatedAt: "2026-09-16T18:00:00Z",
+    title: "Add Issues tab",
+  });
+  assert.deepEqual(cachedAnywhere, cachedOpen);
+  // An open list answer that omits #101 forgets it as no longer open.
+  issueState.noteListedIssues("https://github.com/octo/demo", "open", []);
+  assert.equal(issueState.listedIssueState("https://github.com/octo/demo", 101), null);
+
+  process.stdout.write(
+    `${JSON.stringify(
+      {
+        routeChecks,
+        hostLog,
+        addresses,
+        navLog,
+        issueStates: issueState.ISSUE_STATES,
+        derivedStates,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

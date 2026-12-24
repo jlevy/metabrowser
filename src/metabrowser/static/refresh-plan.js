@@ -45,7 +45,16 @@
    *
    * @type {readonly MetabrowserRefreshPart[]}
    */
-  const PARTS = Object.freeze(["source", "refs", "page", "files", "pulls", "git", "origin"]);
+  const PARTS = Object.freeze([
+    "source",
+    "refs",
+    "page",
+    "files",
+    "pulls",
+    "issues",
+    "git",
+    "origin",
+  ]);
 
   /**
    * Whether a part is on screen, from the tab in front and what holds the main pane
@@ -68,11 +77,13 @@
       case "origin":
         return false;
       case "page":
-        return view.owner === "pull-request";
+        return view.owner === "pull-request" || view.owner === "issue";
       case "files":
         return view.front === "files" || view.owner === "file";
       case "pulls":
         return view.front === "pulls";
+      case "issues":
+        return view.front === "issues";
       case "git":
         return view.front === "git" || view.owner === "git";
     }

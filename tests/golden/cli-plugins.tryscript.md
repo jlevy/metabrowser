@@ -36,7 +36,7 @@ diff           builtin  diff                    structured,pdf,markdown      1  
 event-log      builtin  event-log               agents                       5      4
 folder         builtin  -                       markdown                     5      -
 fsqlite        builtin  sqlite-store            sqlite,table                 3      3
-github         builtin  -                       markdown,diff                3     38
+github         builtin  -                       markdown,diff                4     38
 html           builtin  html                    -                            2      -
 image          builtin  -                       -                            1      -
 markdown       builtin  markdown,mermaid        pdf                          4      -
@@ -266,9 +266,10 @@ $ metab plugins list --json
       "views": [
         "pull-request",
         "pull-stack",
-        "pull-request-list"
+        "pull-request-list",
+        "issue-list"
       ],
-      "view_count": 3,
+      "view_count": 4,
       "data_hooks": [
         "pull",
         "pull-refresh",

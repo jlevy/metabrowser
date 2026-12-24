@@ -4739,6 +4739,7 @@ function claimPreview(owner, selection) {
   for (const retired of [
     owner !== "git" && window.MetabrowserGitPanel?.cancelPending(),
     pullPageHost?.release(),
+    typeof issuePageHost === "object" && issuePageHost !== null ? issuePageHost.release() : null,
   ]) {
     // A later pending claim must not replace the one old visible handoff surface.
     if (!retired) {
@@ -5124,6 +5125,13 @@ window.MetabrowserShell = Object.freeze({
     const generation = pullHistoryGeneration;
     const host = await loadPullPageHost();
     return generation === pullHistoryGeneration && mainTabs?.active() === "pulls"
+      ? host.open(route)
+      : { status: "cancelled" };
+  },
+  openIssue: async (route) => {
+    const generation = pullHistoryGeneration;
+    const host = await loadIssuePageHost();
+    return generation === pullHistoryGeneration && mainTabs?.active() === "issues"
       ? host.open(route)
       : { status: "cancelled" };
   },
@@ -8928,19 +8936,30 @@ function deliverNavigationFragment(target) {
   );
 }
 
-// ── Pull-request page ──────────────────────────────────────────
-//
-// pull-route.js holds the pull requests' address space and says how the shell and the view
-// meet; the shell supplies the pane and the history. The host is null until a route opened.
+// ── Pull-request and issue pages ────────────────────────────────
 var PULL_ROUTE_PREFIX = "/pull/";
 var PULLS_ROUTE = "/pulls";
+var ISSUES_ROUTE = "/issues";
 
 /** @param {string} pathname */
 function isPullAddress(pathname) {
   return /^\/(pull|stack)\//.test(pathname) || pathname === PULLS_ROUTE;
 }
+/** @param {string} pathname */
+function isIssueAddress(pathname) {
+  if (pathname === ISSUES_ROUTE) {
+    return true;
+  }
+  const routes = window.MetabrowserIssueRoute;
+  if (routes) {
+    return routes.parseIssue(pathname) !== null;
+  }
+  return /^\/issue\/[1-9][0-9]{0,9}\/?$/.test(pathname);
+}
 /** @type {ReturnType<NonNullable<Window["MetabrowserPullRoute"]>["createPullPageHost"]> | null} */
 var pullPageHost = null;
+/** @type {ReturnType<NonNullable<Window["MetabrowserIssueRoute"]>["createIssuePageHost"]> | null} */
+var issuePageHost = null;
 /** @type {(() => void) | null} One retired page or commit diff, shown until its replacement. */
 var retainedPullPageDispose = null;
 
@@ -8962,6 +8981,21 @@ async function loadPullPageHost() {
   }
   pullPageHost ??= routes.createPullPageHost(pullPageHostDeps(routes));
   return pullPageHost;
+}
+
+async function loadIssuePageHost() {
+  if (issuePageHost) {
+    return issuePageHost;
+  }
+  if (!window.MetabrowserIssueRoute) {
+    await window.MetabrowserAssets?.ensureAsset("issue-route");
+  }
+  const routes = window.MetabrowserIssueRoute;
+  if (!routes) {
+    throw new Error("Metabrowser issue routes are unavailable");
+  }
+  issuePageHost ??= routes.createIssuePageHost(issuePageHostDeps(routes));
+  return issuePageHost;
 }
 
 /** @param {number} number @returns {Promise<QuickFileOpenOutcome>} */
@@ -9065,16 +9099,47 @@ function pullPageHostDeps(routes) {
   };
 }
 
+function issuePageHostDeps(routes) {
+  var mountView = routes.createViewMount({
+    sdk: window.metabrowser,
+    isCurrent: isPreviewClaimCurrent,
+    renderHtml: renderPreviewHtml,
+    renderNode: (node, claim) => renderPreviewNode(node, claim),
+    beginNavigation: beginPreviewNavigation,
+    endNavigation: endPreviewNavigation,
+    stageNode: stagePreviewNode,
+    showLoadFailure: showPullPageLoadFailure,
+  });
+  return {
+    claim: () => {
+      closeLiveStream();
+      currentPath = "";
+      setSelectedPath(null);
+      var claim = claimPreview("issue");
+      stopFolderHeaderSubscription();
+      return claim;
+    },
+    isCurrent: isPreviewClaimCurrent,
+    mount: (claim, route, open) => mountView(claim, "issue", { number: route.number, open: open }),
+    mountList: (claim) => mountView(claim, "issue-list", {}),
+    pathname: () => window.location.pathname,
+    pushHref: (href) => {
+      mainTabIntent += 1;
+      window.history.pushState(null, "", href);
+      mainTabs?.remember();
+      void mainTabs?.reveal("open");
+    },
+    replaceHref: (href) => {
+      mainTabIntent += 1;
+      window.history.replaceState(null, "", href);
+      mainTabs?.remember();
+      void mainTabs?.reveal("nav");
+    },
+  };
+}
+
 /**
- * Show the pull request's address the page host just wrote, by the reveal rule
- * (docs/design-system.md, "Navigation Reveals the Item"). An address that names another
- * pull request than *before* did reveals that pull request's row, by *route*. One that
- * names the same pull request, another tab of its page or one of its changed files, is a
- * step within the item shown: the Pulls tab comes to the front if another is, and the
- * list is told the address, which marks a changed file as current. A changed file of the
- * pull request shown never reveals its row.
- *
- * @param {string} before The address's path before the host wrote this one.
+ * @param {string} before
  * @param {"open" | "nav"} route
  */
 function revealPullAddress(before, route) {
@@ -9088,9 +9153,6 @@ function revealPullAddress(before, route) {
   window.MetabrowserPullsNav?.routeChanged();
 }
 
-// Back and forward between a page's tabs change no navigation target, so the host decides
-// (pullHistoryAction). Added as app.js loads, before the controller adds its own, so it reads
-// the target the controller held. With no host yet it is applied once one has loaded.
 function applyPullHistoryLanding() {
   mainTabIntent += 1;
   if (mainTabs) {
@@ -9103,24 +9165,43 @@ function applyPullHistoryLanding() {
   var heldTarget = navigationController.current() !== null;
   if (pullPageHost) {
     pullPageHost.onHistory(pathname, heldTarget);
-    return;
   }
-  if (!isPullAddress(pathname)) {
-    return;
+  if (typeof issuePageHost !== "undefined" && issuePageHost) {
+    issuePageHost.onHistory(pathname, heldTarget);
   }
-  loadPullPageHost().then(
-    (host) => {
-      if (generation === pullHistoryGeneration && window.location.pathname === pathname) {
-        host.onHistory(pathname, heldTarget);
-      }
-    },
-    (error) => {
-      console.error("metabrowser: the pull-request page could not load", error);
-      if (generation === pullHistoryGeneration && window.location.pathname === pathname) {
-        showPullPageLoadFailure();
-      }
-    },
-  );
+  if (isPullAddress(pathname) && !pullPageHost) {
+    loadPullPageHost().then(
+      (host) => {
+        if (generation === pullHistoryGeneration && window.location.pathname === pathname) {
+          host.onHistory(pathname, heldTarget);
+        }
+      },
+      (error) => {
+        console.error("metabrowser: the pull-request page could not load", error);
+        if (generation === pullHistoryGeneration && window.location.pathname === pathname) {
+          showPullPageLoadFailure();
+        }
+      },
+    );
+  } else if (
+    typeof isIssueAddress === "function" &&
+    isIssueAddress(pathname) &&
+    (typeof issuePageHost === "undefined" || !issuePageHost)
+  ) {
+    loadIssuePageHost().then(
+      (host) => {
+        if (generation === pullHistoryGeneration && window.location.pathname === pathname) {
+          host.onHistory(pathname, heldTarget);
+        }
+      },
+      (error) => {
+        console.error("metabrowser: the issue page could not load", error);
+        if (generation === pullHistoryGeneration && window.location.pathname === pathname) {
+          showPullPageLoadFailure(undefined, "the issues page");
+        }
+      },
+    );
+  }
 }
 window.addEventListener("popstate", applyPullHistoryLanding);
 
@@ -9189,6 +9270,28 @@ async function applyNavigationTarget(target, context) {
         return pullHost.showList();
       }
     }
+    if (typeof isIssueAddress === "function" && isIssueAddress(window.location.pathname)) {
+      var issueHost = null;
+      try {
+        issueHost = await loadIssuePageHost();
+      } catch (error) {
+        console.error("metabrowser: the issue page could not load", error);
+        if (context.isCurrent()) {
+          showPullPageLoadFailure(undefined, "the issues page");
+        }
+        return { status: "cancelled" };
+      }
+      if (!context.isCurrent()) {
+        return { status: "cancelled" };
+      }
+      var issueRoute = window.MetabrowserIssueRoute?.parseIssue(window.location.pathname);
+      if (issueRoute) {
+        return issueHost.show(issueRoute);
+      }
+      if (window.location.pathname === ISSUES_ROUTE) {
+        return issueHost.showList();
+      }
+    }
     showNavigationLanding();
     return { status: "cancelled" };
   }
@@ -9197,6 +9300,7 @@ async function applyNavigationTarget(target, context) {
   // takes the pane from what that tab showed there.
   void revealAddressedItem("step", { isCurrent: context.isCurrent });
   window.MetabrowserPullsNav?.routeChanged();
+  window.MetabrowserIssuesNav?.routeChanged();
   // An address that anchors lines or carries `plain=1` opens the file's Source view.
   // Only an address with a fragment or a query can ask for one, and reading it takes
   // the line-anchor module, which arrives with the view compositor. That load starts
@@ -9650,6 +9754,7 @@ function initKeyboardInfrastructure() {
   shortcutRegistry = window.MetabrowserKeyboardShortcuts.create({ document: document });
   mainTabs?.bindShortcuts(shortcutRegistry);
   window.MetabrowserPullsNav?.bindShortcuts(shortcutRegistry);
+  window.MetabrowserIssuesNav?.bindShortcuts(shortcutRegistry);
   keyboardHelp = window.MetabrowserKeyboardHelp.create({
     document: document,
     hintHost: hintHost,
@@ -9718,6 +9823,8 @@ function disposeKeyboardInfrastructure() {
   keyboardHelp?.dispose();
   keyboardHelp = null;
   mainTabs?.bindShortcuts(null);
+  window.MetabrowserPullsNav?.bindShortcuts(null);
+  window.MetabrowserIssuesNav?.bindShortcuts(null);
   shortcutRegistry?.dispose();
   shortcutRegistry = null;
 }
@@ -9868,6 +9975,9 @@ async function initDeferredShellTools() {
   initQuickFileFinder();
   window.MetabrowserPullsNav?.init().catch((error) => {
     console.error("metabrowser pulls tab: init failed", error);
+  });
+  window.MetabrowserIssuesNav?.init().catch((error) => {
+    console.error("metabrowser issues tab: init failed", error);
   });
   await window.MetabrowserGitPanel?.init();
   await mainTabs?.finishGitDiscovery();

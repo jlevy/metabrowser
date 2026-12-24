@@ -4935,7 +4935,8 @@ a.tab-btn {
    list, which replaces the alert. */
 .nav-metadata-band:has(~ .tree-content > [role="alert"]),
 #nav-metadata-files:has(~ .tree-content > #tab-files > [role="alert"]),
-#nav-metadata-pulls:has(~ .tree-content > #tab-pulls > [role="alert"]) {
+#nav-metadata-pulls:has(~ .tree-content > #tab-pulls > [role="alert"]),
+#nav-metadata-issues:has(~ .tree-content > #tab-issues > [role="alert"]) {
   display: none;
 }
 .nav-filter-bar:has(.filter-drawer[data-open="true"]) {
@@ -9501,11 +9502,13 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .link-icon-leading {
   padding-inline-end: var(--link-icon-gap);
 }
-.link-destination-icon > .github-pull-state-icon {
+.link-destination-icon > .github-pull-state-icon,
+.link-destination-icon > .github-issue-state-icon {
   width: auto;
 }
 .link-destination-icon > svg,
-.link-destination-icon > .github-pull-state-icon > svg {
+.link-destination-icon > .github-pull-state-icon > svg,
+.link-destination-icon > .github-issue-state-icon > svg {
   width: auto;
   height: var(--link-icon-size);
 }

@@ -1,0 +1,336 @@
+"""Tests for the Issues tab host, SSR gating, `/issues` shell route, and `metab show /issues`."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from metabrowser import server
+from metabrowser.builtin_plugins.github import pull_list_route, repo_metadata
+from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+from metabrowser.builtin_plugins.github.repo_metadata import (
+    RepoMetadataPayload,
+    RepositoryMetadataObject,
+    RepositoryStanding,
+    publish_repo_metadata,
+)
+from metabrowser.cache.paths import source_pulls_directory
+from metabrowser.source import reset_source_session
+from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
+    FixtureSource,
+    _stage_and_publish_source,
+    build_empty_home,
+)
+from tests.github_pull_fixture import CANONICAL, FETCHED_AT, seed_issue_catalog
+from tests.golden_harness import run_metab
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+STAMP = f"{FETCHED_AT:%Y-%m-%dT%H:%M:%SZ}"
+
+
+@pytest.fixture(autouse=True)
+def clean_state() -> Generator[None]:
+    reset_source_session()
+    yield
+    reset_source_session()
+
+
+def test_issues_nav_and_state_browserless_session() -> None:
+    result = subprocess.run(
+        ["node", str(REPO_ROOT / "tests" / "dom" / "issues-nav-session.js")],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["issueStates"]["open"]["icon"] == "circleDot"
+    assert payload["issueStates"]["completed"]["icon"] == "circleCheck"
+    assert payload["issueStates"]["not_planned"]["icon"] == "circleSlash"
+    assert "remove:issues" in payload["navLog"]
+    assert "onDisabled" in payload["navLog"]
+
+
+def test_plain_folder_shell_omits_issues_tab_and_script(tmp_path: Path) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    server._set_root_dir(folder)
+    with TestClient(server.app) as client:
+        res = client.get("/view/")
+        assert res.status_code == 200
+        html = res.text
+        assert 'data-tab="issues"' not in html
+        assert "issues-nav.js" not in html
+        assert '"issue-route"' in html
+
+
+def test_github_repo_shell_renders_issues_tab_in_order_and_hides_when_cached_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    build_empty_home(home)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=True)
+    repo = ListedRepository(home=home, slug=source.slug, owner="octo", repo="demo")
+
+    folder = tmp_path / "checkout"
+    folder.mkdir()
+    server._set_root_dir(folder)
+    fake_context = {
+        "host": "github.com",
+        "owner": "octo",
+        "name": "demo",
+        "revision": "a" * 40,
+        "branch": "main",
+        "branch_on_origin": True,
+        "served_prefix": "",
+    }
+    monkeypatch.setattr(
+        server,
+        "_working_tree_shell_metadata",
+        lambda _root, _checkout: (fake_context, None, True),
+    )
+    monkeypatch.setattr(pull_list_route, "served_repository", lambda _app: repo)
+
+    # 1. Cold cache: Issues tab renders between Pulls and Commits, and /issues marks Issues active.
+    with TestClient(server.app) as client:
+        view_html = client.get("/view/").text
+        pulls_idx = view_html.index('data-tab="pulls"')
+        issues_idx = view_html.index('data-tab="issues"')
+        commits_idx = view_html.index('data-tab="git"')
+        assert pulls_idx < issues_idx < commits_idx
+        assert "issues-nav.js" in view_html
+
+        issues_html = client.get("/issues").text
+        assert 'data-tab="issues" aria-selected="true"' in issues_html
+        assert "issue-list-placeholder" in issues_html
+
+    # 2. Cached has_issues_enabled = False: SSR omits Issues tab and issues-nav.js with zero writes.
+    standing = RepositoryStanding(
+        stars=10,
+        forks=2,
+        watchers=3,
+        visibility="public",
+        is_private=False,
+        is_archived=False,
+        is_template=False,
+        is_fork=False,
+        has_issues_enabled=False,
+        open_issues=0,
+        open_pull_requests=1,
+        releases_total=0,
+    )
+    payload = RepoMetadataPayload(
+        fetched_at=STAMP,
+        repository=RepositoryMetadataObject(title="octo/demo", standing=standing),
+        releases_total=0,
+    )
+    publish_repo_metadata(
+        repo,
+        reader="gh:octo-reader",
+        payload=payload,
+        revision="rev-disabled",
+        stamp=PullRefreshStamp(outcome="succeeded", at=STAMP, reader="gh:octo-reader"),
+    )
+
+    pulls_dir = repo.home / source_pulls_directory(repo.slug)
+    if os.name == "posix":
+        pulls_dir.chmod(0o500)
+    try:
+        with TestClient(server.app) as client:
+            html_disabled = client.get("/view/").text
+            assert 'data-tab="pulls"' in html_disabled
+            assert 'data-tab="issues"' not in html_disabled
+            assert "issues-nav.js" not in html_disabled
+    finally:
+        if os.name == "posix":
+            pulls_dir.chmod(0o700)
+
+
+def test_metab_show_issues_route_reports_issue_list_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    build_empty_home(home)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=True)
+    repo = ListedRepository(home=home, slug=source.slug, owner="octo", repo="demo")
+    seed_issue_catalog(repo, [], fetched_at=STAMP)
+
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    result = run_metab(["show", "/issues", "-C", str(folder)])
+    assert result.exit_code == 0, result.stderr
+    assert "route: /issues" in result.stdout
+    assert "kind: issue-list" in result.stdout
+    assert "issue list envelope; state=absent list=open reason=not_github" in result.stdout
+    assert repo_metadata.cached_has_issues_enabled(repo.home, repo.slug, repo.source) is None
+
+
+def test_ssr_hides_issues_tab_when_issue_checkpoint_recorded_disabled_without_repo_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue checkpoint has_issues_enabled=False hides Issues SSR even without repo_metadata."""
+    home = tmp_path / "home"
+    build_empty_home(home)
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    source = FixtureSource("https", CANONICAL)
+    _stage_and_publish_source(home, source, opened=True)
+    repo = ListedRepository(home=home, slug=source.slug, owner="octo", repo="demo")
+    seed_issue_catalog(repo, [], fetched_at=STAMP, has_issues_enabled=False)
+
+    folder = tmp_path / "checkout"
+    folder.mkdir()
+    server._set_root_dir(folder)
+    fake_context = {
+        "host": "github.com",
+        "owner": "octo",
+        "name": "demo",
+        "revision": "a" * 40,
+        "branch": "main",
+        "branch_on_origin": True,
+        "served_prefix": "",
+    }
+    monkeypatch.setattr(
+        server,
+        "_working_tree_shell_metadata",
+        lambda _root, _checkout: (fake_context, None, True),
+    )
+    monkeypatch.setattr(pull_list_route, "served_repository", lambda _app: repo)
+
+    with TestClient(server.app) as client:
+        html = client.get("/view/").text
+        assert 'data-tab="pulls"' in html
+        assert 'data-tab="issues"' not in html
+        assert "issues-nav.js" not in html
+
+
+def test_main_tabs_and_issues_nav_lifecycle_invariants() -> None:
+    """Verify removeNavPanel removes #nav-metadata-issues and init() is idempotent/sticky-disabled."""
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const staticDir = path.join(process.cwd(), "src/metabrowser/static");
+
+// 1. main-tabs removeNavPanel removes #nav-metadata-issues alongside #nav-toolbar-issues
+//    and rejects malformed /issue/... addresses.
+const removed = [];
+const byId = new Map([
+  ["nav-toolbar-issues", { remove: () => removed.push("nav-toolbar-issues") }],
+  ["nav-metadata-issues", { remove: () => removed.push("nav-metadata-issues") }],
+  ["tree-content", { querySelector: () => ({ remove: () => removed.push("tab-issues") }) }],
+]);
+const tabBtn = { classList: { contains: () => false }, remove: () => removed.push("btn-issues") };
+const mainCtx = vm.createContext({
+  Array, Boolean, console, Error, Map, Object, Promise, RegExp, Set, String, TypeError, URL,
+  window: {},
+  document: {
+    querySelector: (sel) => sel === ".nav-tab-bar"
+      ? { querySelector: (s) => s.includes('data-tab="issues"') ? tabBtn : null }
+      : null,
+    getElementById: (id) => byId.get(id) ?? null,
+  },
+});
+mainCtx.window = mainCtx;
+mainCtx.location = { href: "http://localhost/view/", pathname: "/view/", search: "", hash: "" };
+mainCtx.MetabrowserNavigationRoute = {
+  parse: () => null,
+  parseCommit: () => null,
+  href: () => "/view/",
+};
+vm.runInContext(fs.readFileSync(path.join(staticDir, "main-tabs.js"), "utf8"), mainCtx);
+const tabs = mainCtx.MetabrowserMainTabs.create({
+  isPullAddress: () => false,
+  isGitHistoryLanding: () => false,
+  flushPull: () => {},
+  cancelPreview: () => {},
+  restore: async () => {},
+  focusFilesRow: () => false,
+  filesShown: () => {},
+  filesHidden: () => {},
+  revealFile: async () => {},
+  resetFiles: () => {},
+});
+tabs.remove("issues");
+assert.ok(removed.includes("nav-toolbar-issues"));
+assert.ok(removed.includes("nav-metadata-issues"));
+assert.equal(tabs.openRoute("/issue/abc"), false);
+assert.equal(tabs.openRoute("/issue/0"), false);
+assert.equal(tabs.openRoute("/issue/42/comments"), false);
+
+// 2. issues-nav init() coalesces concurrent calls and stays disabled after onIssuesDisabled().
+let ensureCalls = 0;
+let registerCalls = 0;
+let capturedHost = null;
+const navCtx = vm.createContext({
+  AbortController, Array, Boolean, console, Element: class {}, Error, Map, Object, Promise, RegExp, Set, String,
+  URL, URLSearchParams, setTimeout, clearTimeout,
+  window: {},
+  document: {
+    querySelector: () => null,
+    getElementById: () => ({ addEventListener() {}, querySelector: () => null, replaceChildren() {} }),
+  },
+});
+navCtx.window = navCtx;
+navCtx.location = { pathname: "/issues", search: "" };
+navCtx.history = { pushState() {} };
+navCtx.addEventListener = () => {};
+navCtx.MetabrowserAssets = {
+  ensureAsset: async () => {
+    ensureCalls += 1;
+    await new Promise((r) => setTimeout(r, 10));
+    vm.runInContext(fs.readFileSync(path.join(staticDir, "issue-route.js"), "utf8"), navCtx);
+  },
+};
+navCtx.MetabrowserShell = {
+  registerNavPanel: () => { registerCalls += 1; },
+  removeNavPanel: () => {},
+  activateNavPanel: () => {},
+  rememberMainTabAddress: () => {},
+  openIssue: async () => {},
+  shortcuts: () => null,
+};
+navCtx.metabrowser = {
+  sourceKind: () => "filesystem",
+  ensureKindAssets: async () => {},
+  getRegisteredView: () => ({
+    render: async (_c, ctx) => {
+      capturedHost = ctx.issuesNav;
+      return { setShown() {}, setCurrent() {}, dispose() {} };
+    },
+  }),
+  whenIdle: () => () => {},
+};
+vm.runInContext(fs.readFileSync(path.join(staticDir, "issues-nav.js"), "utf8"), navCtx);
+(async () => {
+  await Promise.all([navCtx.MetabrowserIssuesNav.init(), navCtx.MetabrowserIssuesNav.init()]);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ensureCalls, 1);
+  assert.equal(registerCalls, 1);
+  assert.ok(capturedHost !== null);
+  capturedHost.onIssuesDisabled();
+  await navCtx.MetabrowserIssuesNav.init();
+  assert.equal(registerCalls, 1);
+})();
+"""
+    proc = subprocess.run(
+        ["node", "-e", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr

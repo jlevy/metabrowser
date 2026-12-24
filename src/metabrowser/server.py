@@ -1741,11 +1741,58 @@ def _source_ref_revision_html(pin: GitRevisionSubject, *, checkout: bool) -> str
     )
 
 
+def _cached_issues_enabled_for(home: Path, slug: str, source: str) -> bool:
+    from metabrowser.cache.paths import source_pulls_catalog
+
+    catalog_path = home / source_pulls_catalog(slug)
+    if not catalog_path.is_file():
+        return True
+    from metabrowser.builtin_plugins.github.issue_catalog import read_issue_catalog
+    from metabrowser.builtin_plugins.github.repo_metadata import cached_has_issues_enabled
+
+    issue_state = read_issue_catalog(home, slug)
+    if issue_state is not None and issue_state.source == source:
+        return issue_state.has_issues_enabled
+    return cached_has_issues_enabled(home, slug, source) is not False
+
+
+def _cached_issues_tab_enabled(target_app: Any, mirror: Any) -> bool:
+    """Return False only when an existing cache recorded Issues disabled for this repo.
+
+    Strictly read-only with zero disk writes or provider calls; when no cache sources
+    directory exists yet, returns True before importing any ``metabrowser.cache`` or
+    ``metabrowser.builtin_plugins.github`` modules so unopened tabs on fresh checkouts
+    stay zero-cost.
+    """
+    from metabrowser.home import application_cache
+
+    if mirror is not None:
+        from metabrowser.cache.served_mirror import StoreMirror
+
+        served = getattr(mirror, "mirror", None)
+        if not isinstance(served, StoreMirror):
+            return True
+        return _cached_issues_enabled_for(served.home, served.slug, served.source.normalized)
+    try:
+        sources_dir = application_cache() / "sources"
+    except Exception:
+        return True
+    if not sources_dir.is_dir():
+        return True
+    from metabrowser.builtin_plugins.github.pull_list_route import served_repository
+
+    repo = served_repository(target_app)
+    if repo is None:
+        return True
+    return _cached_issues_enabled_for(repo.home, repo.slug, repo.source)
+
+
 async def index(
     request: Request,
     *,
     pull_page: bool = False,
     pull_list: bool = False,
+    issue_list: bool = False,
     commit_page: bool = False,
     view_path: str | None = None,
     tree_route: TreeRoute | None = None,
@@ -1887,6 +1934,7 @@ async def index(
     plugin_sdk_url = _static_asset_url("plugin-sdk.js")
     plugin_sdk_views_url = _static_asset_url("plugin-sdk-views.js")
     pull_route_url = _static_asset_url("pull-route.js")
+    issue_route_url = _static_asset_url("issue-route.js")
     # The GitPath wire codec, which only a pin's page uses and which it needs before
     # its first paint: a startup script on a pin's shell and absent from a folder's,
     # like the pin guard below. Measured 2026-10-01: 885 compressed bytes of
@@ -2024,12 +2072,18 @@ async def index(
     # checkout's revisions and subdirectories. It costs a plain folder nothing,
     # and a page with the tab draws it at first paint so the tabs never shift.
     pulls_tab = repository_context is not None
+    issues_tab = (
+        await asyncio.to_thread(_cached_issues_tab_enabled, request.app, mirror)
+        if pulls_tab
+        else False
+    )
     pulls_in_front = pulls_tab and (pull_page or pull_list)
+    issues_in_front = issues_tab and issue_list
     # A commit's address lands on Commits, so it is drawn in front, with its toolbar and its
     # panel's container, and the landing never shows Files and then swaps it. The neutral Git
     # landing is /view/ with a history entry's state, which only the page can read.
     commits_in_front = commits_tab and commit_page
-    files_in_front = not (pulls_in_front or commits_in_front)
+    files_in_front = not (pulls_in_front or issues_in_front or commits_in_front)
     files_active = " active" if files_in_front else ""
     files_selected = "true" if files_in_front else "false"
     files_behind = "" if files_in_front else ' style="display: none"'
@@ -2064,28 +2118,45 @@ async def index(
         else ""
     )
     toolbars = (
-        '\n      <div class="nav-toolbar" id="nav-toolbar-git" data-nav-toolbar="git"'
-        f"{'' if commits_in_front else ' hidden'}>"
-        # The pending tally sits in the count's own span, where the count will be, as the
-        # Files totals' does: a lone flex item would sit at the top of the line.
-        '<div class="git-history-summary nav-metadata">'
-        f'<span class="git-history-summary-count">{pending_tally}</span></div></div>'
-        if commits_tab
-        else ""
-    ) + (
-        '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
-        f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
-        # The band under the Pulls filters holds its count, as the Files totals fill theirs
-        # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
-        '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
-        if pulls_tab
-        else ""
+        (
+            '\n      <div class="nav-toolbar" id="nav-toolbar-git" data-nav-toolbar="git"'
+            f"{'' if commits_in_front else ' hidden'}>"
+            # The pending tally sits in the count's own span, where the count will be, as the
+            # Files totals' does: a lone flex item would sit at the top of the line.
+            '<div class="git-history-summary nav-metadata">'
+            f'<span class="git-history-summary-count">{pending_tally}</span></div></div>'
+            if commits_tab
+            else ""
+        )
+        + (
+            '\n      <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"'
+            f"{'' if pulls_in_front else ' hidden'}>{pending_tally}</div>"
+            # The band under the Pulls filters holds its count, as the Files totals fill theirs
+            # (builtin_plugins/github/pulls-panel.js). Operations use the bottom status host.
+            '\n      <div class="nav-metadata-band" id="nav-metadata-pulls"></div>'
+            if pulls_tab
+            else ""
+        )
+        + (
+            '\n      <div class="nav-toolbar" id="nav-toolbar-issues" data-nav-toolbar="issues"'
+            f"{'' if issues_in_front else ' hidden'}>{pending_tally}</div>"
+            '\n      <div class="nav-metadata-band" id="nav-metadata-issues"></div>'
+            if issues_tab
+            else ""
+        )
     )
     pulls_button = (
         f'\n        <button class="tab-btn{" active" if pulls_in_front else ""}" type="button"'
         f' role="tab" data-tab="pulls" aria-selected="{"true" if pulls_in_front else "false"}">'
         "Pulls</button>"
         if pulls_tab
+        else ""
+    )
+    issues_button = (
+        f'\n        <button class="tab-btn{" active" if issues_in_front else ""}" type="button"'
+        f' role="tab" data-tab="issues" aria-selected="{"true" if issues_in_front else "false"}">'
+        "Issues</button>"
+        if issues_tab
         else ""
     )
     # The navigation's one Refresh, at the top of the navigation pane just before the
@@ -2116,12 +2187,29 @@ async def index(
             else '\n        <div id="tab-pulls" data-tab-content="pulls"'
             ' style="display: none"></div>'
         )
-    # The Pulls page mounts its own wide-row view header and list immediately; keep a quiet
-    # delayed placeholder in the pane while its script hydrates (no spinner in the pane).
+    issues_container = ""
+    if issues_tab:
+        issues_container = (
+            '\n        <div id="tab-issues" data-tab-content="issues">'
+            '<div class="loading mb-delayed-loading" role="status">'
+            '<div class="spinner spinner-sm" aria-hidden="true"></div>'
+            '<span class="sr-only">Fetching issues…</span></div></div>'
+            if issues_in_front
+            else '\n        <div id="tab-issues" data-tab-content="issues"'
+            ' style="display: none"></div>'
+        )
+    # The Pulls and Issues pages mount their own wide-row view header and list immediately; keep
+    # a quiet delayed placeholder in the pane while their scripts hydrate (no spinner).
     if pull_list and pulls_in_front:
         preview_loading = (
             '<div class="pull-request-list-placeholder mb-delayed-loading" role="status"'
             ' aria-label="Loading pull requests" data-preview-empty>'
+            '<div class="recent-loading" aria-hidden="true"></div></div>'
+        )
+    elif issue_list and issues_in_front:
+        preview_loading = (
+            '<div class="issue-list-placeholder mb-delayed-loading" role="status"'
+            ' aria-label="Loading issues" data-preview-empty>'
             '<div class="recent-loading" aria-hidden="true"></div></div>'
         )
     elif pull_page:
@@ -2397,8 +2485,9 @@ async def index(
             {"src": _static_asset_url("page-labels.js")},
             # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
             {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
-            # Only a shell that drew the Pulls tab has it, so a folder fetches nothing new.
+            # Only a shell that drew the Pulls or Issues tab loads its deferred host.
             *([{"src": _static_asset_url("pulls-nav.js")}] if pulls_tab else []),
+            *([{"src": _static_asset_url("issues-nav.js")}] if issues_tab else []),
             # The event log's reporter, last: nothing here waits on it (`event-reports`).
             {"src": event_reports_url},
         ],
@@ -2483,6 +2572,9 @@ async def index(
         # 1,818 of navigation.js's 13,265 compressed bytes as a startup script on
         # every folder's page. See exp-037.
         "pull-route": [{"src": pull_route_url, "provides": "MetabrowserPullRoute"}],
+        # The Issues list and issue detail routes, loaded on demand only when visiting /issues
+        # or /issue/<n> or opening the Issues tab (zero startup bytes on folder pages).
+        "issue-route": [{"src": issue_route_url, "provides": "MetabrowserIssueRoute"}],
         # Only untrusted Markdown needs the allowlist: a pull-request comment, or a
         # document under the untrusted profile, which the server marks inert.
         "inert-html": [{"src": inert_html_url}],
@@ -2835,7 +2927,7 @@ async def index(
         </div>
       </header>
       <div class="tab-bar nav-tab-bar" role="tablist">
-        <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{commits_button}
+        <button class="tab-btn{files_active}" type="button" role="tab" data-tab="files" aria-selected="{files_selected}">Files</button>{pulls_button}{issues_button}{commits_button}
       </div>
       {source_ref_row}
       <!-- Filter bar lives outside #tab-files: a tree reload replaces
@@ -2854,7 +2946,7 @@ async def index(
         <div id="tab-files" data-tab-content="files"{files_behind}>
           <div class="loading mb-delayed-loading"><div class="spinner"></div><span
             class="sr-only">Loading files…</span></div>
-        </div>{git_container}{pulls_container}
+        </div>{git_container}{pulls_container}{issues_container}
       </div>{source_freshness_row}
       <div class="nav-operational-status" id="nav-operational-status" hidden></div>
       <!-- role="group" carries the accessible name: ARIA forbids naming a
@@ -3129,6 +3221,16 @@ async def pulls_shell(request: Request) -> Response:
     """
 
     return await index(request, pull_list=True)
+
+
+async def issues_shell(request: Request) -> Response:
+    """Serve the SPA shell for ``/issues``, a repository's list of issues.
+
+    It belongs to the issues address space and adds no startup script. The list route says
+    what this server has to list, which on a folder is nothing.
+    """
+
+    return await index(request, issue_list=True)
 
 
 async def root_redirect(_request: Request) -> Response:
@@ -6297,6 +6399,7 @@ routes = [
     Route("/pull/{rest:path}", pull_shell),
     Route("/stack/{rest:path}", stack_shell),
     Route("/pulls", pulls_shell),
+    Route("/issues", issues_shell),
     Route("/api/tree", api_tree),
     Route("/api/rollup", api_rollup),
     Route("/api/recent", api_recent),

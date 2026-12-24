@@ -302,3 +302,13 @@ id = "pull-request-list"
 label = "Pull requests"
 default = true
 render_runtime = "client"
+
+# The repository's issues, in the Issues tab and at /issues. No file is ever this kind:
+# the shell mounts it for that tab and that route, in a host of its own, so it names no
+# container class.
+[[view]]
+kind = "issue-list"
+id = "issue-list"
+label = "Issues"
+default = true
+render_runtime = "client"
