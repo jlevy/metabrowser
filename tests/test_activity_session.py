@@ -283,3 +283,32 @@ def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(
             "opts": {"viewId": "activity"},
         },
     ]
+
+
+def test_activity_timeline_24h_continuity_bucket_step_and_dom_captions(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "timeline axes: 24h hourly continuity & UTC ticks, multi-month bucket_step, and Activity DOM captions"
+    ]
+    h24 = step["h24"]
+    assert h24["bucketCount"] == 24
+    assert h24["caption"] == "Commits per hour · Last 24h (UTC)"
+    assert h24["weekdayCaption"] == "Commits by weekday · Last 24h (UTC)"
+    assert h24["tickCounts"] == {"narrow": 3, "medium": 5, "wide": 7}
+    assert len(set(h24["mediumLabels"])) == 5
+    assert all(":" in lbl for lbl in h24["mediumLabels"])
+    assert len(h24["nonZero24h"]) == 3
+    assert "02:00–03:00 UTC" in h24["nonZero24h"][0]["tooltip"]
+
+    quarter = step["quarter"]
+    assert quarter["bucketStep"] == 3
+    assert quarter["caption"] == "Commits per quarter · All time"
+    assert quarter["firstTooltip"] == "Jan – Mar 2024 · 4 commits (2 authors)"
+
+    dom = step["actDom"]
+    assert dom["cadenceCaption"] == "Commits per hour · Last 24h (UTC)"
+    assert dom["weekdayCaption"] == "Commits by weekday · Last 24h (UTC)"
+    assert dom["slotCount"] == 24
+    assert dom["tickCount"] >= 7
+    assert ":" in (dom["firstTickLabel"] or "")

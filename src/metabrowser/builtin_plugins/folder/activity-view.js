@@ -30,6 +30,12 @@ import {
   safeHttpUrl,
   safeRelativeHref,
 } from "./activity-model.js";
+import {
+  describeBucketUnitPlural,
+  paintTimelineBars,
+  renderTimelineAxis,
+  renderTimelineCaption,
+} from "./pulse-timeline-chart.js";
 
 const FIRST_PAINT_WAIT_MS = 100;
 let activityInstanceSequence = 0;
@@ -1966,67 +1972,74 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     cadenceHint.className = "folder-activity-chart-hint";
     cadenceHint.textContent = "Click a bar to narrow feed";
     cadenceHead.append(cadenceTitle, cadenceHint);
-    cadenceCard.append(cadenceHead);
+    cadenceCard.append(
+      cadenceHead,
+      renderTimelineCaption(doc, summary.cadence.caption, {
+        className: "folder-activity-cadence-caption",
+      }),
+    );
 
     if (summary.cadence.buckets.length > 0) {
+      const timelineWrap = doc.createElement("div");
+      timelineWrap.className = "pulse-timeline folder-activity-timeline";
+
       const chart = doc.createElement("div");
       chart.className = "folder-activity-cadence-chart";
       chart.style.setProperty("--cadence-buckets", String(summary.cadence.buckets.length));
       chart.setAttribute("role", "group");
+      const unitPlural = describeBucketUnitPlural(
+        summary.cadence.unit,
+        summary.cadence.buckets.length,
+        summary.cadence.bucketStep,
+        summary.cadence.buckets,
+      );
       chart.setAttribute(
         "aria-label",
-        `Commit cadence across ${mb.formatInteger(summary.cadence.buckets.length)} ${summary.cadence.unit}s`,
+        `${summary.cadence.caption} across ${mb.formatInteger(summary.cadence.buckets.length)} ${unitPlural}`,
       );
-      for (let i = 0; i < summary.cadence.buckets.length; i += 1) {
-        const bucket = summary.cadence.buckets[i];
-        const slot = doc.createElement("button");
-        slot.type = "button";
-        slot.className = bucket.selected
-          ? "folder-activity-cadence-slot selected"
-          : "folder-activity-cadence-slot";
-        slot.setAttribute("data-bucket-index", String(i));
-        slot.setAttribute("data-bucket-start", bucket.start);
-        slot.setAttribute("data-bucket-end", bucket.end);
-        if (bucket.selected) {
-          slot.setAttribute("aria-current", "true");
-          slot.setAttribute("data-selected", "true");
-        }
-        slot.setAttribute("aria-label", bucket.tooltip);
-        slot.setAttribute("data-tip-text", bucket.tooltip);
-        slot.addEventListener("click", () => {
-          if (
-            activeBucket &&
-            activeBucket.start === bucket.start &&
-            activeBucket.end === bucket.end
-          ) {
-            activeBucket = null;
-          } else {
-            activeBucket = Object.freeze({
-              start: bucket.start,
-              end: bucket.end,
-              label: bucket.label,
-            });
+      paintTimelineBars(doc, chart, summary.cadence.buckets, {
+        slotClass: "folder-activity-cadence-slot",
+        barClass: "folder-activity-bar",
+        activeBarClass: "folder-activity-bar-active",
+        zeroBarClass: "folder-activity-bar-zero",
+        createSlot: (targetDoc, bucket) => {
+          const slot = targetDoc.createElement("button");
+          slot.type = "button";
+          slot.className = bucket.selected
+            ? "folder-activity-cadence-slot selected"
+            : "folder-activity-cadence-slot";
+          slot.setAttribute("data-bucket-start", bucket.start);
+          slot.setAttribute("data-bucket-end", bucket.end);
+          if (bucket.selected) {
+            slot.setAttribute("aria-current", "true");
+            slot.setAttribute("data-selected", "true");
           }
-          acquireUpdates();
-          repaint();
-        });
-        const bar = doc.createElement("span");
-        bar.className =
-          bucket.commits > 0
-            ? "folder-activity-bar folder-activity-bar-active"
-            : "folder-activity-bar folder-activity-bar-zero";
-        bar.style.setProperty("--bar-height", `${bucket.heightPct}%`);
-        slot.append(bar);
-        chart.append(slot);
-      }
-      const axis = doc.createElement("div");
-      axis.className = "folder-activity-axis-labels";
-      const startEl = doc.createElement("span");
-      startEl.textContent = summary.cadence.startLabel ?? "";
-      const endEl = doc.createElement("span");
-      endEl.textContent = summary.cadence.endLabel ?? "";
-      axis.append(startEl, endEl);
-      cadenceCard.append(chart, axis);
+          slot.setAttribute("aria-label", bucket.tooltip);
+          slot.addEventListener("click", () => {
+            if (
+              activeBucket &&
+              activeBucket.start === bucket.start &&
+              activeBucket.end === bucket.end
+            ) {
+              activeBucket = null;
+            } else {
+              activeBucket = Object.freeze({
+                start: bucket.start,
+                end: bucket.end,
+                label: bucket.label,
+              });
+            }
+            acquireUpdates();
+            repaint();
+          });
+          return slot;
+        },
+      });
+      const axis = renderTimelineAxis(doc, summary.cadence.ticks, {
+        className: "folder-activity-axis-labels",
+      });
+      timelineWrap.append(chart, axis);
+      cadenceCard.append(timelineWrap);
     }
 
     const weekdayCard = doc.createElement("div");
@@ -2037,7 +2050,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     weekdayTitle.className = "section-heading folder-activity-chart-heading";
     weekdayTitle.textContent = "By Weekday";
     weekdayHead.append(weekdayTitle);
-    weekdayCard.append(weekdayHead);
+    weekdayCard.append(
+      weekdayHead,
+      renderTimelineCaption(doc, summary.weekdays.caption, {
+        className: "folder-activity-weekday-caption",
+      }),
+    );
 
     if (summary.weekdays.pending) {
       const pending = mb.createLoadingProgress("missing", "Loading weekday distribution");

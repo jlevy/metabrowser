@@ -5,6 +5,18 @@
 // and Overview share one live store record with zero duplicate fetches. Plain folders and
 // subfolders return `null` from `resolve()` and issue zero requests.
 
+import {
+  buildResponsiveAxisTicks,
+  describeBucketUnit,
+  describeBucketUnitPlural,
+  formatBucketTooltip,
+  inferBucketStep,
+  normalizeBucketUnit,
+  paintTimelineBars,
+  renderTimelineAxis,
+  renderTimelineCaption,
+} from "./pulse-timeline-chart.js";
+
 // Bounded Overview digest row counts (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md).
 // Five rows keep the two-column digest around 210–250 px so README stays visible on first paint.
 export const OVERVIEW_TOP_CONTRIBUTORS = 5;
@@ -181,10 +193,13 @@ function refreshOutcomeSdk() {
  *   }>,
  *   counts: readonly RepoCountItem[],
  *   cadence: Readonly<{
- *     unit: string,
+ *     unit: import("./pulse-timeline-chart.js").TimelineBucketUnit,
+ *     bucketStep: number,
+ *     caption: string,
  *     maxCommits: number,
  *     totalCommits: number,
  *     buckets: readonly CadenceBucketView[],
+ *     ticks: import("./pulse-timeline-chart.js").ResponsiveTimelineTickSet,
  *   }>,
  *   topContributors: Readonly<{
  *     total: number,
@@ -323,22 +338,6 @@ function parseUtcEpochSeconds(raw) {
 function formatUtcMonthYear(epochSeconds) {
   const date = new Date(epochSeconds * 1000);
   return `${UTC_MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-}
-
-/** @param {number} epochSeconds @returns {string} */
-function formatUtcDay(epochSeconds) {
-  const date = new Date(epochSeconds * 1000);
-  return `${UTC_MONTHS[date.getUTCMonth()]} ${date.getUTCDate()}, ${date.getUTCFullYear()}`;
-}
-
-/** @param {number} startEpoch @param {number} endEpoch @returns {string} */
-function formatBucketSpan(startEpoch, endEpoch) {
-  const s = new Date(startEpoch * 1000);
-  const e = new Date(endEpoch * 1000);
-  if (s.getUTCFullYear() === e.getUTCFullYear()) {
-    return `${UTC_MONTHS[s.getUTCMonth()]} ${s.getUTCDate()} – ${UTC_MONTHS[e.getUTCMonth()]} ${e.getUTCDate()}, ${e.getUTCFullYear()}`;
-  }
-  return `${formatUtcDay(startEpoch)} – ${formatUtcDay(endEpoch)}`;
 }
 
 /**
@@ -638,10 +637,13 @@ export function describeRepoPulse(
     latestCommit: null,
   });
   const emptyCadence = Object.freeze({
-    unit: "week",
+    unit: /** @type {import("./pulse-timeline-chart.js").TimelineBucketUnit} */ ("week"),
+    bucketStep: 1,
+    caption: describeBucketUnit("week", 1, "all"),
     maxCommits: 0,
     totalCommits: 0,
     buckets: Object.freeze([]),
+    ticks: buildResponsiveAxisTicks([]),
   });
   const metaPending =
     isGithub &&
@@ -906,7 +908,9 @@ export function describeRepoPulse(
     pulse.cadence && typeof pulse.cadence === "object"
       ? /** @type {Record<string, unknown>} */ (pulse.cadence)
       : null;
+  const cadenceUnit = normalizeBucketUnit(rawCadence?.unit, "week");
   const rawBuckets = Array.isArray(rawCadence?.buckets) ? rawCadence.buckets : [];
+  const cadenceBucketStep = inferBucketStep(cadenceUnit, rawBuckets, rawCadence?.bucket_step);
   let maxCommits = 0;
   let totalCadenceCommits = 0;
   for (const raw of rawBuckets) {
@@ -935,23 +939,29 @@ export function describeRepoPulse(
         : Math.max(10, Math.round((commits / maxCommits) * 100));
     const startEpoch = parseUtcEpochSeconds(start);
     const endEpoch = parseUtcEpochSeconds(end);
-    const span =
-      startEpoch !== null && endEpoch !== null
-        ? formatBucketSpan(startEpoch, endEpoch)
-        : start || "Bucket";
-    const commitWord = commits === 1 ? "commit" : "commits";
-    const authorWord = authors === 1 ? "author" : "authors";
-    const tooltip =
-      commits > 0
-        ? `${span}: ${fmt(commits)} ${commitWord} (${fmt(authors)} ${authorWord})`
-        : `${span}: 0 commits`;
+    const { tooltip } = formatBucketTooltip(startEpoch, endEpoch, {
+      unit: cadenceUnit,
+      bucketStep: cadenceBucketStep,
+      commits,
+      authors,
+      fallbackSpan: start || "Bucket",
+      formatInteger: fmt,
+    });
     buckets.push(Object.freeze({ start, end, commits, authors, heightPct, tooltip }));
   }
+  const frozenBuckets = Object.freeze(buckets);
+  const cadenceTicks = buildResponsiveAxisTicks(frozenBuckets, {
+    bucket: cadenceUnit,
+    bucketStep: cadenceBucketStep,
+  });
   const cadence = Object.freeze({
-    unit: typeof rawCadence?.unit === "string" ? rawCadence.unit : "week",
+    unit: cadenceUnit,
+    bucketStep: cadenceBucketStep,
+    caption: describeBucketUnit(cadenceUnit, cadenceBucketStep, "all", frozenBuckets),
     maxCommits,
     totalCommits: totalCadenceCommits,
-    buckets: Object.freeze(buckets),
+    buckets: frozenBuckets,
+    ticks: cadenceTicks,
   });
 
   // Top Contributors digest (up to OVERVIEW_TOP_CONTRIBUTORS).
@@ -1942,14 +1952,29 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       blocks.push(countsRow);
     }
 
-    // Compact CSS commit-cadence sparkline (zero Chart.js); clicking opens Activity (`Y`).
+    // Compact CSS commit-cadence sparkline with explicit unit caption and responsive X-axis
+    // increment ticks (zero Chart.js); clicking the bars opens Activity (`Y`).
     if (desc.cadence.buckets.length > 0) {
+      const timelineWrap = doc.createElement("div");
+      timelineWrap.className = "pulse-timeline repo-pulse-timeline";
+
+      const captionEl = renderTimelineCaption(doc, desc.cadence.caption, {
+        className: "repo-pulse-cadence-caption",
+      });
+
       const sparkWrap = doc.createElement("a");
       sparkWrap.className = "repo-pulse-sparkline";
       sparkWrap.href = "/view/#activity";
+      sparkWrap.style.setProperty("--pulse-buckets", String(desc.cadence.buckets.length));
+      const unitPlural = describeBucketUnitPlural(
+        desc.cadence.unit,
+        desc.cadence.buckets.length,
+        desc.cadence.bucketStep,
+        desc.cadence.buckets,
+      );
       sparkWrap.setAttribute(
         "aria-label",
-        `Commit cadence across ${mb.formatInteger(desc.cadence.buckets.length)} ${desc.cadence.unit}s. Open Activity view.`,
+        `${desc.cadence.caption} across ${mb.formatInteger(desc.cadence.buckets.length)} ${unitPlural}. Open Activity view.`,
       );
       sparkWrap.addEventListener("click", (event) => {
         const mouse = /** @type {MouseEvent} */ (event);
@@ -1968,20 +1993,18 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
           void mb.navigation.open({ path: "" }, { viewId: "activity" });
         }
       });
-      for (const bucket of desc.cadence.buckets) {
-        const slot = doc.createElement("span");
-        slot.className = "repo-pulse-spark-slot";
-        slot.setAttribute("data-tip-text", bucket.tooltip);
-        const bar = doc.createElement("span");
-        bar.className =
-          bucket.commits > 0
-            ? "repo-pulse-spark-bar repo-pulse-spark-bar-active"
-            : "repo-pulse-spark-bar repo-pulse-spark-bar-zero";
-        bar.style.setProperty("--bar-height", `${bucket.heightPct}%`);
-        slot.append(bar);
-        sparkWrap.append(slot);
-      }
-      blocks.push(sparkWrap);
+      paintTimelineBars(doc, sparkWrap, desc.cadence.buckets, {
+        slotClass: "repo-pulse-spark-slot",
+        barClass: "repo-pulse-spark-bar",
+        activeBarClass: "repo-pulse-spark-bar-active",
+        zeroBarClass: "repo-pulse-spark-bar-zero",
+      });
+
+      const axisEl = renderTimelineAxis(doc, desc.cadence.ticks, {
+        className: "repo-pulse-axis-labels",
+      });
+      timelineWrap.append(captionEl, sparkWrap, axisEl);
+      blocks.push(timelineWrap);
     }
 
     historyEl.replaceChildren(...blocks);

@@ -29,6 +29,10 @@ process.emitWarning = (warning, ...rest) => {
 
 const modelFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/activity-model.js");
 const viewFile = path.join(repoRoot, "src/metabrowser/builtin_plugins/folder/activity-view.js");
+const timelineFile = path.join(
+  repoRoot,
+  "src/metabrowser/builtin_plugins/folder/pulse-timeline-chart.js",
+);
 const pulsePanelFile = path.join(
   repoRoot,
   "src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js",
@@ -979,6 +983,7 @@ async function main() {
   const fc = sandbox.MetabrowserFilterControls;
   const activityModel = await import(pathToFileURL(modelFile).href);
   const activityView = await import(pathToFileURL(viewFile).href);
+  const timelineMod = await import(pathToFileURL(timelineFile).href);
   const pulsePanel = await import(pathToFileURL(pulsePanelFile).href);
   const contributorsView = await import(pathToFileURL(contributorsViewFile).href);
   const objectListMod = await import(pathToFileURL(objectListFile).href);
@@ -2442,6 +2447,376 @@ async function main() {
         secondActivityLinkHref,
       },
       openedTargets,
+    });
+  }
+
+  // ── Step 5: 24h hourly continuity, multi-month bucket_step, and Activity timeline captions/ticks DOM ──
+  {
+    const sparse24hPulse = samplePulse({
+      window: "24h",
+      cadence: {
+        unit: "hour",
+        buckets: [
+          {
+            start: "2026-12-20T02:00:00Z",
+            end: "2026-12-20T03:00:00Z",
+            commits: 2,
+            authors: 1,
+          },
+          {
+            start: "2026-12-20T14:00:00Z",
+            end: "2026-12-20T15:00:00Z",
+            commits: 5,
+            authors: 2,
+          },
+          {
+            start: "2026-12-20T22:00:00Z",
+            end: "2026-12-20T23:00:00Z",
+            commits: 1,
+            authors: 1,
+          },
+        ],
+      },
+    });
+    const desc24h = activityModel.describeActivityView(
+      sparse24hPulse,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "24h",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+    const nonZero24h = desc24h.summary.cadence.buckets
+      .filter((b) => b.commits > 0)
+      .map((b) => ({ start: b.start, commits: b.commits, label: b.label, tooltip: b.tooltip }));
+
+    const allQuarterPulse = samplePulse({
+      window: "all",
+      cadence: {
+        unit: "month",
+        bucket_step: 3,
+        buckets: [
+          { start: "2024-01-01T00:00:00Z", end: "2024-04-01T00:00:00Z", commits: 4, authors: 2 },
+          { start: "2024-04-01T00:00:00Z", end: "2024-07-01T00:00:00Z", commits: 6, authors: 2 },
+          { start: "2024-07-01T00:00:00Z", end: "2024-10-01T00:00:00Z", commits: 2, authors: 1 },
+          { start: "2024-10-01T00:00:00Z", end: "2025-01-01T00:00:00Z", commits: 8, authors: 3 },
+        ],
+      },
+    });
+    const descQuarter = activityModel.describeActivityView(
+      allQuarterPulse,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "all",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+
+    // Review A (A2): live wire shape WITHOUT `bucket_step` infers 2-month and 3-month steps
+    // cleanly from `[start, end)` timestamps before Layer 7 backend `bucket_step` arrives.
+    const wireQuarterNoStep = samplePulse({
+      window: "all",
+      cadence: {
+        unit: "month",
+        buckets: [
+          { start: "2024-01-01T00:00:00Z", end: "2024-04-01T00:00:00Z", commits: 4, authors: 2 },
+          { start: "2024-04-01T00:00:00Z", end: "2024-07-01T00:00:00Z", commits: 6, authors: 2 },
+          { start: "2024-07-01T00:00:00Z", end: "2024-10-01T00:00:00Z", commits: 2, authors: 1 },
+          { start: "2024-10-01T00:00:00Z", end: "2025-01-01T00:00:00Z", commits: 8, authors: 3 },
+        ],
+      },
+    });
+    const descQuarterInferred = activityModel.describeActivityView(
+      wireQuarterNoStep,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "all",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+    assert.equal(
+      descQuarterInferred.summary.cadence.bucketStep,
+      3,
+      "must infer quarter step from [start, end) without bucket_step",
+    );
+    assert.equal(descQuarterInferred.summary.cadence.caption, "Commits per quarter · All time");
+    const wireTwoMonthNoStep = samplePulse({
+      window: "all",
+      cadence: {
+        unit: "month",
+        buckets: [
+          { start: "2024-01-01T00:00:00Z", end: "2024-03-01T00:00:00Z", commits: 3, authors: 1 },
+          { start: "2024-03-01T00:00:00Z", end: "2024-05-01T00:00:00Z", commits: 5, authors: 2 },
+        ],
+      },
+    });
+    const descTwoMonthInferred = activityModel.describeActivityView(
+      wireTwoMonthNoStep,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "all",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+    assert.equal(
+      descTwoMonthInferred.summary.cadence.bucketStep,
+      2,
+      "must infer 2-month step from [start, end) without bucket_step",
+    );
+    assert.equal(descTwoMonthInferred.summary.cadence.caption, "Commits per 2 months · All time");
+
+    // Review A (A1): wide/medium/narrow tick spacing enforces minimum fractional gap for
+    // medium bucket counts (`count = 10, 11, 20`) so labels keep >= 95px clearance at 44rem.
+    const mkMonthlyBuckets = (count, stepMonths = 1) =>
+      Array.from({ length: count }, (_, i) => {
+        const y1 = 2020 + Math.floor((i * stepMonths) / 12);
+        const m1 = (i * stepMonths) % 12;
+        const y2 = 2020 + Math.floor(((i + 1) * stepMonths) / 12);
+        const m2 = ((i + 1) * stepMonths) % 12;
+        return {
+          start: new Date(Date.UTC(y1, m1, 1)).toISOString().replace(/\.\d{3}Z$/, "Z"),
+          end: new Date(Date.UTC(y2, m2, 1)).toISOString().replace(/\.\d{3}Z$/, "Z"),
+          commits: i + 1,
+          authors: 1,
+        };
+      });
+    for (const [count, stepMonths] of [
+      [10, 1],
+      [11, 1],
+      [20, 3],
+    ]) {
+      const buckets = mkMonthlyBuckets(count, stepMonths);
+      for (const [density, minGap] of [
+        ["wide", 0.14],
+        ["medium", 0.2],
+        ["narrow", 0.3],
+      ]) {
+        const ticks = timelineMod.pickAxisTicks(buckets, {
+          bucket: "month",
+          density,
+        });
+        assert.ok(ticks.length >= 3, `expected >= 3 ${density} ticks for count=${count}`);
+        assert.equal(ticks[0].index, 0);
+        assert.equal(ticks[ticks.length - 1].index, count - 1);
+        for (let i = 1; i < ticks.length; i += 1) {
+          const gap = (ticks[i].positionPct - ticks[i - 1].positionPct) / 100;
+          assert.ok(
+            gap >= minGap - 1e-4,
+            `count=${count} ${density} gap ${gap.toFixed(4)} < ${minGap} between ${ticks[i - 1].label} and ${ticks[i].label}`,
+          );
+        }
+      }
+    }
+
+    // Review A (A3): skewed/wide-span (>168h), non-monotonic, malformed, and multi-hour
+    // hourly inputs stay bounded and intact without exploding or smashing bucket widths.
+    const wideSpanHourly = [
+      { start: "2026-12-01T00:00:00Z", end: "2026-12-01T01:00:00Z", commits: 1, authors: 1 },
+      { start: "2026-12-20T22:00:00Z", end: "2026-12-20T23:00:00Z", commits: 2, authors: 1 },
+    ];
+    assert.equal(
+      timelineMod.normalizeHourlyBuckets(wideSpanHourly),
+      wideSpanHourly,
+      "normalizeHourlyBuckets must return >168h wide-span input unchanged",
+    );
+    const nonMonotonicHourly = [
+      { start: "2026-12-20T14:00:00Z", end: "2026-12-20T15:00:00Z", commits: 2, authors: 1 },
+      { start: "2026-12-20T02:00:00Z", end: "2026-12-20T03:00:00Z", commits: 1, authors: 1 },
+    ];
+    assert.equal(
+      timelineMod.normalizeHourlyBuckets(nonMonotonicHourly),
+      nonMonotonicHourly,
+      "normalizeHourlyBuckets must return non-monotonic input unchanged",
+    );
+    const malformedHourly = [
+      { start: "2026-12-20T05:00:00Z", end: "2026-12-20T04:00:00Z", commits: 1, authors: 1 },
+    ];
+    assert.equal(
+      timelineMod.normalizeHourlyBuckets(malformedHourly),
+      malformedHourly,
+      "normalizeHourlyBuckets must return malformed end<=start input unchanged",
+    );
+    const multiHourPulse = samplePulse({
+      window: "24h",
+      cadence: {
+        unit: "hour",
+        buckets: [
+          { start: "2026-12-20T00:00:00Z", end: "2026-12-20T02:00:00Z", commits: 3, authors: 1 },
+          { start: "2026-12-20T02:00:00Z", end: "2026-12-20T04:00:00Z", commits: 5, authors: 2 },
+          { start: "2026-12-20T04:00:00Z", end: "2026-12-20T06:00:00Z", commits: 1, authors: 1 },
+        ],
+      },
+    });
+    const descMultiHour = activityModel.describeActivityView(
+      multiHourPulse,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "24h",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+    assert.equal(
+      descMultiHour.summary.cadence.bucketStep,
+      2,
+      "2-hour buckets without bucket_step must infer bucketStep=2 before hourly expansion",
+    );
+    assert.equal(
+      descMultiHour.summary.cadence.buckets.length,
+      3,
+      "multi-hour buckets must stay intact without 1-hour expansion",
+    );
+    assert.equal(descMultiHour.summary.cadence.caption, "Commits per 2 hours · Last 24h (UTC)");
+    const wideSpanPulse = samplePulse({
+      window: "24h",
+      cadence: { unit: "hour", buckets: wideSpanHourly },
+    });
+    const descWideSpan = activityModel.describeActivityView(
+      wideSpanPulse,
+      sampleUpdatesPage1(),
+      null,
+      null,
+      null,
+      {
+        window: "24h",
+        scope: "default",
+        kindGroup: "all",
+        actorFilter: null,
+        activeBucket: null,
+      },
+      { isGithub: false, nowMs: NOW_MS },
+    );
+    assert.equal(
+      descWideSpan.summary.cadence.buckets.length,
+      2,
+      "wide-span >168h hourly pulse must remain bounded to raw buckets",
+    );
+
+    // Mount Activity view and verify captions + responsive ticks render cleanly in DOM.
+    const fetch24 = async (url) => {
+      const u = String(url);
+      if (u.startsWith("/api/git/pulse")) {
+        return makeResponse(200, sparse24hPulse);
+      }
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      if (u.startsWith("/api/source/refs")) {
+        return makeResponse(200, { refs: [] });
+      }
+      return makeResponse(404, {});
+    };
+    const tlStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-act-tl", repository: "" }),
+      }),
+    );
+    storeApi.registerPulseProjections(tlStore, {
+      fetch: fetch24,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    let triggerWindowChange = null;
+    const baseFc = fc ?? mb.filterControls;
+    const tlMb = {
+      ...mb,
+      objects: tlStore,
+      filterControls: {
+        ...baseFc,
+        bind(rootEl, handlers) {
+          if (rootEl.classList?.contains?.("folder-activity-toolbar")) {
+            triggerWindowChange = handlers.onChange ?? null;
+          }
+          return baseFc ? baseFc.bind(rootEl, handlers) : () => {};
+        },
+      },
+      navigation: {
+        ...mb.navigation,
+        current: () => ({ path: "", fragment: "activity" }),
+        open: async () => {},
+        openRoute: () => true,
+      },
+    };
+    const el = doc.createElement("div");
+    doc.body.append(el);
+    const handle = await activityView.renderActivityView(el, { path: "" }, tlMb, {
+      isGithub: false,
+      fetch: fetch24,
+      nowMs: NOW_MS,
+      useUtcDaySections: true,
+    });
+    await handle.ready;
+    assert.ok(triggerWindowChange, "expected Activity toolbar filterControls handler");
+    triggerWindowChange("activity-window", "24h", "one");
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const actDom = {
+      cadenceCaption:
+        el.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null,
+      weekdayCaption:
+        el.querySelector(".folder-activity-weekday-caption")?.textContent?.trim() ?? null,
+      slotCount: el.querySelectorAll(".folder-activity-cadence-slot").length,
+      tickCount: el.querySelectorAll(".folder-activity-axis-labels .pulse-timeline-tick").length,
+      firstTickLabel:
+        el.querySelector(".folder-activity-axis-labels .pulse-timeline-tick")?.textContent ?? null,
+    };
+    handle.dispose();
+    el.remove();
+
+    steps.push({
+      step: "timeline axes: 24h hourly continuity & UTC ticks, multi-month bucket_step, and Activity DOM captions",
+      h24: {
+        bucketCount: desc24h.summary.cadence.buckets.length,
+        caption: desc24h.summary.cadence.caption,
+        weekdayCaption: desc24h.summary.weekdays.caption,
+        tickCounts: {
+          narrow: desc24h.summary.cadence.ticks.narrow.length,
+          medium: desc24h.summary.cadence.ticks.medium.length,
+          wide: desc24h.summary.cadence.ticks.wide.length,
+        },
+        mediumLabels: desc24h.summary.cadence.ticks.medium.map((t) => t.label),
+        nonZero24h,
+      },
+      quarter: {
+        bucketStep: descQuarter.summary.cadence.bucketStep,
+        caption: descQuarter.summary.cadence.caption,
+        firstTooltip: descQuarter.summary.cadence.buckets[0]?.tooltip ?? null,
+      },
+      actDom,
     });
   }
 

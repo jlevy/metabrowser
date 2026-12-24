@@ -64,6 +64,18 @@ const MEASURE_ACTIVITY = `(() => {
     el.textContent?.replace(/\\s+/g, " ").trim() ?? "",
   );
   const cadenceSlots = view.querySelectorAll(".folder-activity-cadence-slot").length;
+  const cadenceCaption =
+    view.querySelector(".folder-activity-cadence-caption")?.textContent?.trim() ?? null;
+  const weekdayCaption =
+    view.querySelector(".folder-activity-weekday-caption")?.textContent?.trim() ?? null;
+  const visibleAxisTicks = [
+    ...view.querySelectorAll(".folder-activity-axis-labels .pulse-timeline-tick"),
+  ]
+    .filter((el) => getComputedStyle(el).display !== "none")
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      return { text: el.textContent?.trim() ?? "", left: r.left, right: r.right };
+    });
   const weekdayCols = view.querySelectorAll(".folder-activity-weekday-col").length;
   const firstCadenceBar = view.querySelector(".folder-activity-cadence-slot .folder-activity-bar-active");
   const releaseTags = [...view.querySelectorAll(".folder-activity-tag-chip")].map((el) =>
@@ -124,6 +136,9 @@ const MEASURE_ACTIVITY = `(() => {
     kpiCount: kpiCards.length,
     kpiCards,
     cadenceSlots,
+    cadenceCaption,
+    weekdayCaption,
+    visibleAxisTicks,
     weekdayCols,
     releaseTags,
     branchNames,
@@ -353,6 +368,24 @@ try {
   assert.ok(light.paneOverflowPx <= 1, `wide viewport overflowed by ${light.paneOverflowPx}px`);
   assert.equal(light.weekdayCols, 7, "expected 7 Mon-Sun weekday columns");
   assert.ok(
+    light.cadenceCaption?.startsWith("Commits per "),
+    `expected explicit Activity cadence caption, got: ${light.cadenceCaption}`,
+  );
+  assert.ok(
+    light.weekdayCaption?.startsWith("Commits by weekday"),
+    `expected explicit Activity weekday caption, got: ${light.weekdayCaption}`,
+  );
+  assert.ok(
+    light.visibleAxisTicks.length >= 3,
+    `expected >= 3 visible Activity axis ticks, got: ${JSON.stringify(light.visibleAxisTicks)}`,
+  );
+  for (let i = 1; i < light.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      light.visibleAxisTicks[i].left >= light.visibleAxisTicks[i - 1].right - 0.5,
+      `Activity wide axis ticks overlapped: ${JSON.stringify(light.visibleAxisTicks)}`,
+    );
+  }
+  assert.ok(
     light.sectionHeadings.length >= 2,
     `expected day section headings, got ${JSON.stringify(light.sectionHeadings)}`,
   );
@@ -525,6 +558,12 @@ try {
     narrowDark.paneOverflowPx <= 1,
     `narrow dark viewport overflowed by ${narrowDark.paneOverflowPx}px`,
   );
+  for (let i = 1; i < narrowDark.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      narrowDark.visibleAxisTicks[i].left >= narrowDark.visibleAxisTicks[i - 1].right - 0.5,
+      `Activity narrow axis ticks overlapped: ${JSON.stringify(narrowDark.visibleAxisTicks)}`,
+    );
+  }
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],
   });

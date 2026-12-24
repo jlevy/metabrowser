@@ -131,6 +131,33 @@ const MEASURE_CONTRIBUTORS = `(() => {
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
     counterpartHref,
     bucketCount: timelineSlots.length,
+    timelineCaption:
+      view.querySelector(".folder-contributors-timeline-caption")?.textContent?.trim() ?? null,
+    visibleAxisTicks: [
+      ...view.querySelectorAll(".folder-contributors-axis-labels .pulse-timeline-tick"),
+    ]
+      .filter((el) => getComputedStyle(el).display !== "none")
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          index: Number(el.getAttribute("data-tick-index")),
+          text: el.textContent?.trim() ?? "",
+          left: r.left,
+          right: r.right,
+        };
+      }),
+    sparklineGuideCount:
+      view.querySelectorAll(
+        ".folder-contributors-row-sparkline .folder-contributors-bucket-slot[data-guide-densities]",
+      ).length,
+    rowVisibleGuideIndices: [...view.querySelectorAll(".folder-contributors-row-sparkline")].map(
+      (sparkline) =>
+        [
+          ...sparkline.querySelectorAll(".folder-contributors-bucket-slot[data-guide-densities]"),
+        ]
+          .filter((slot) => getComputedStyle(slot, "::before").display !== "none")
+          .map((slot) => Number(slot.getAttribute("data-bucket-index"))),
+    ),
     rowCount: rows.length,
     rows: rows.map((r) => ({ id: r.id, text: r.text, imgComplete: r.imgComplete })),
     maxLeftDelta,
@@ -381,6 +408,33 @@ try {
   // Verify shared X-axis alignment (<= 0.5px), profile metadata, areas, commits, PRs, zero overflow.
   assert.ok(light.bucketCount >= 2, `expected >= 2 timeline buckets, got ${light.bucketCount}`);
   assert.ok(
+    light.timelineCaption?.startsWith("Commits per "),
+    `expected explicit Contributors timeline caption, got: ${light.timelineCaption}`,
+  );
+  assert.ok(
+    light.visibleAxisTicks.length >= 2,
+    `expected >= 2 visible Contributors axis ticks, got: ${JSON.stringify(light.visibleAxisTicks)}`,
+  );
+  for (let i = 1; i < light.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      light.visibleAxisTicks[i].left >= light.visibleAxisTicks[i - 1].right - 0.5,
+      `Contributors axis ticks overlapped: ${JSON.stringify(light.visibleAxisTicks)}`,
+    );
+  }
+  assert.ok(
+    light.sparklineGuideCount >= light.rowCount * 2,
+    `expected aligned vertical guides on every contributor sparkline, got ${light.sparklineGuideCount}`,
+  );
+  const lightVisibleTickIndices = light.visibleAxisTicks.map((t) => t.index);
+  assert.equal(light.rowVisibleGuideIndices.length, light.rowCount);
+  for (const rowGuides of light.rowVisibleGuideIndices) {
+    assert.deepEqual(
+      rowGuides,
+      lightVisibleTickIndices,
+      `wide light sparkline ::before guides (${JSON.stringify(rowGuides)}) did not match visible axis ticks (${JSON.stringify(lightVisibleTickIndices)})`,
+    );
+  }
+  assert.ok(
     light.maxLeftDelta <= TOLERANCE_PX,
     `sparkline bucket left drifted from aggregate timeline by ${light.maxLeftDelta}px`,
   );
@@ -563,8 +617,22 @@ try {
     dark.paneOverflowPx <= 1,
     `dark Contributors pane overflowed by ${dark.paneOverflowPx}`,
   );
+  for (let i = 1; i < dark.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      dark.visibleAxisTicks[i].left >= dark.visibleAxisTicks[i - 1].right - 0.5,
+      `dark Contributors axis ticks overlapped: ${JSON.stringify(dark.visibleAxisTicks)}`,
+    );
+  }
+  const darkVisibleTickIndices = dark.visibleAxisTicks.map((t) => t.index);
+  for (const rowGuides of dark.rowVisibleGuideIndices) {
+    assert.deepEqual(
+      rowGuides,
+      darkVisibleTickIndices,
+      `dark sparkline ::before guides did not match visible axis ticks`,
+    );
+  }
 
-  // Narrow viewport (820 px) in dark and light themes: 0 horizontal overflow + aligned sparklines.
+  // Narrow viewport (820 px) in dark and light themes: 0 horizontal overflow + aligned sparklines + non-overlapping ticks/guides.
   await resize(820, 900);
   await d.frames(2);
   const narrowDark = await d.evaluate(MEASURE_CONTRIBUTORS);
@@ -576,6 +644,25 @@ try {
     narrowDark.maxLeftDelta <= TOLERANCE_PX && narrowDark.maxWidthDelta <= TOLERANCE_PX,
     `narrow sparkline alignment drifted (${narrowDark.maxLeftDelta}, ${narrowDark.maxWidthDelta})`,
   );
+  assert.ok(
+    narrowDark.visibleAxisTicks.length >= 2,
+    `expected >= 2 visible narrow Contributors axis ticks, got: ${JSON.stringify(narrowDark.visibleAxisTicks)}`,
+  );
+  for (let i = 1; i < narrowDark.visibleAxisTicks.length; i += 1) {
+    assert.ok(
+      narrowDark.visibleAxisTicks[i].left >= narrowDark.visibleAxisTicks[i - 1].right - 0.5,
+      `narrow Contributors axis ticks overlapped: ${JSON.stringify(narrowDark.visibleAxisTicks)}`,
+    );
+  }
+  const narrowVisibleTickIndices = narrowDark.visibleAxisTicks.map((t) => t.index);
+  assert.equal(narrowDark.rowVisibleGuideIndices.length, narrowDark.rowCount);
+  for (const rowGuides of narrowDark.rowVisibleGuideIndices) {
+    assert.deepEqual(
+      rowGuides,
+      narrowVisibleTickIndices,
+      `narrow sparkline ::before guides (${JSON.stringify(rowGuides)}) did not match visible axis ticks (${JSON.stringify(narrowVisibleTickIndices)})`,
+    );
+  }
 
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],

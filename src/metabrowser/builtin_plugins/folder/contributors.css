@@ -108,7 +108,12 @@
   }
 }
 
+/* Establish the `pulse-timeline` container on the shared column wrapping BOTH the aggregate
+   timeline and the ranked directory so X-axis ticks and per-row vertical sparkline guides
+   always switch density breakpoints (`28rem` / `44rem`) in lockstep. */
 .folder-contributors-main {
+  container-type: inline-size;
+  container-name: pulse-timeline;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -177,6 +182,7 @@
 }
 
 .folder-contributors-bucket-slot {
+  position: relative;
   height: 100%;
   min-width: 0;
   display: flex;
@@ -185,8 +191,11 @@
 
 /* Vertical timeline bars encode commit volume in height, so hover lifts only the hovered
    bar's color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
-   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
+   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). `z-index: 1` keeps
+   bars crisp above subtle aligned vertical guide hairlines on per-row sparklines. */
 .folder-contributors-bar {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   height: var(--bar-height, 0%);
@@ -210,11 +219,11 @@
   }
 }
 
+/* Responsive increment ticks inherit `.pulse-timeline-axis` from `pulse.css`; identical
+   horizontal insets on `.folder-contributors-timeline-body` and `.folder-contributors-row`
+   keep every tick aligned directly above the per-row sparkline guide hairlines below. */
 .folder-contributors-axis-labels {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: var(--muted);
+  min-width: 0;
 }
 
 /* ── Band 2: Ranked Contributor Directory ────────────────────────────── */
@@ -343,7 +352,67 @@
   column-gap: 2px;
   align-items: end;
   height: 20px;
+  border-bottom: 1px solid var(--viz-border-subtle);
   min-width: 0;
+}
+
+/* Subtle vertical guide hairlines rendered via `::before` inside the exact CSS Grid bucket
+   columns matching the aggregate X-axis ticks above — zero extra DOM nodes per row and
+   subpixel-exact horizontal alignment at every viewport width (`pulse-timeline` container). */
+.folder-contributors-row-sparkline .folder-contributors-bucket-slot[data-guide-densities]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--viz-border-subtle);
+  pointer-events: none;
+  z-index: 0;
+  display: none;
+}
+
+.folder-contributors-row-sparkline
+  .folder-contributors-bucket-slot[data-guide-align="start"]::before {
+  left: 0;
+}
+
+.folder-contributors-row-sparkline
+  .folder-contributors-bucket-slot[data-guide-align="end"]::before {
+  left: auto;
+  right: 0;
+}
+
+.folder-contributors-row-sparkline
+  .folder-contributors-bucket-slot[data-guide-densities~="narrow"]::before {
+  display: block;
+}
+
+@container pulse-timeline (width >= 28rem) and (width < 44rem) {
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities~="medium"]::before {
+    display: block;
+  }
+
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities]:not(
+      [data-guide-densities~="medium"]
+    )::before {
+    display: none;
+  }
+}
+
+@container pulse-timeline (width >= 44rem) {
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities~="wide"]::before {
+    display: block;
+  }
+
+  .folder-contributors-row-sparkline
+    .folder-contributors-bucket-slot[data-guide-densities]:not(
+      [data-guide-densities~="wide"]
+    )::before {
+    display: none;
+  }
 }
 
 .folder-contributors-axis-dense .folder-contributors-timeline-chart,

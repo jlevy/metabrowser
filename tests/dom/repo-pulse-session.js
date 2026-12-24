@@ -37,6 +37,10 @@ const pulsePanelFile = path.join(
   repoRoot,
   "src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js",
 );
+const timelineChartFile = path.join(
+  repoRoot,
+  "src/metabrowser/builtin_plugins/folder/pulse-timeline-chart.js",
+);
 
 function createMiniDocument(rootKind = "git") {
   /** @param {string} tag */
@@ -324,6 +328,7 @@ async function main() {
 
   const registryMod = await import(pathToFileURL(registryFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
+  const timelineMod = await import(pathToFileURL(timelineChartFile).href);
 
   const vh = sandbox.MetabrowserViewHeader;
   const storeApi = sandbox.MetabrowserObjectStore;
@@ -2218,6 +2223,215 @@ async function main() {
       afterRefreshPoll500,
       afterMaxPolls,
       afterRefreshMaxPolls,
+    });
+  }
+
+  // ── Step 8: Shared pulse-timeline-chart.js captions, bucket_step, responsive pickAxisTicks, Overview DOM ──
+  {
+    const mkIso = (epoch) => new Date(epoch * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const day0 = Date.UTC(2026, 11, 1, 0, 0, 0) / 1000; // 2026-12-01T00:00:00Z
+    const hourBuckets24 = Array.from({ length: 24 }, (_, i) => ({
+      start: mkIso(day0 + i * 3600),
+      end: mkIso(day0 + (i + 1) * 3600),
+      commits: i % 5 === 0 ? 2 : 0,
+      authors: i % 5 === 0 ? 1 : 0,
+    }));
+    const dayBuckets7 = Array.from({ length: 7 }, (_, i) => ({
+      start: mkIso(day0 + i * 86400),
+      end: mkIso(day0 + (i + 1) * 86400),
+      commits: i,
+      authors: 1,
+    }));
+    const dayBuckets30 = Array.from({ length: 30 }, (_, i) => ({
+      start: mkIso(day0 + i * 86400),
+      end: mkIso(day0 + (i + 1) * 86400),
+      commits: i % 4,
+      authors: 1,
+    }));
+    const weekStart0 = Date.UTC(2026, 0, 5, 0, 0, 0) / 1000;
+    const weekBuckets52 = Array.from({ length: 52 }, (_, i) => ({
+      start: mkIso(weekStart0 + i * 7 * 86400),
+      end: mkIso(weekStart0 + (i + 1) * 7 * 86400),
+      commits: 1,
+      authors: 1,
+    }));
+    const quarterBuckets20 = Array.from({ length: 20 }, (_, i) => {
+      const y1 = 2020 + Math.floor((i * 3) / 12);
+      const m1 = (i * 3) % 12;
+      const y2 = 2020 + Math.floor(((i + 1) * 3) / 12);
+      const m2 = ((i + 1) * 3) % 12;
+      return {
+        start: mkIso(Date.UTC(y1, m1, 1) / 1000),
+        end: mkIso(Date.UTC(y2, m2, 1) / 1000),
+        commits: i + 1,
+        authors: 1,
+      };
+    });
+    const twoMonthBuckets = [
+      { start: "2020-01-01T00:00:00Z", end: "2020-03-01T00:00:00Z", commits: 2, authors: 1 },
+      { start: "2020-03-01T00:00:00Z", end: "2020-05-01T00:00:00Z", commits: 3, authors: 1 },
+    ];
+
+    const captions = {
+      h24: timelineMod.describeBucketUnit("hour", 1, "24h"),
+      d7: timelineMod.describeBucketUnit("day", 1, "7d"),
+      d30: timelineMod.describeBucketUnit("day", 1, "30d"),
+      w90d: timelineMod.describeBucketUnit("week", 1, "90d"),
+      w1y: timelineMod.describeBucketUnit("week", 1, "1y"),
+      m1All: timelineMod.describeBucketUnit("month", 1, "all"),
+      m2All: timelineMod.describeBucketUnit("month", 2, "all"),
+      m3All: timelineMod.describeBucketUnit("month", 3, "all"),
+      m6All: timelineMod.describeBucketUnit("month", 6, "all"),
+      inferredQuarter: timelineMod.describeBucketUnit("month", null, "all", quarterBuckets20),
+      inferredTwoMonth: timelineMod.describeBucketUnit("month", null, "all", twoMonthBuckets),
+    };
+
+    const summarizeTicks = (buckets, bucket, bucketStep = 1) => {
+      const narrow = timelineMod.pickAxisTicks(buckets, { bucket, bucketStep, density: "narrow" });
+      const medium = timelineMod.pickAxisTicks(buckets, { bucket, bucketStep, density: "medium" });
+      const wide = timelineMod.pickAxisTicks(buckets, { bucket, bucketStep, density: "wide" });
+      return {
+        counts: { narrow: narrow.length, medium: medium.length, wide: wide.length },
+        narrowLabels: narrow.map((t) => t.label),
+        mediumLabels: medium.map((t) => t.label),
+        wideLabels: wide.map((t) => t.label),
+        allUnique: [narrow, medium, wide].every(
+          (list) => new Set(list.map((t) => t.label)).size === list.length,
+        ),
+      };
+    };
+
+    // Review A (A2): verify `describeRepoPulse` infers 2-month and 3-month quarter steps on
+    // the live wire shape WITHOUT `cadence.bucket_step` alongside explicit `bucket_step`.
+    const baseAllPulse = {
+      is_repo: true,
+      generation: "tl-wire-1",
+      scope: "default",
+      window: "all",
+      default_branch: "main",
+      progress: { state: "ready", commits_scanned: 210, truncated: false },
+      totals: {
+        commits_default: 210,
+        commits_all: 210,
+        branches: 1,
+        tags: 0,
+        contributors_total: 1,
+      },
+      active_branches: [],
+      top_contributors: [],
+    };
+    const inferredQuarterDesc = pulseMod.describeRepoPulse(
+      { ...baseAllPulse, cadence: { unit: "month", buckets: quarterBuckets20 } },
+      null,
+      null,
+      { isGithub: false },
+    );
+    assert.equal(
+      inferredQuarterDesc.cadence.bucketStep,
+      3,
+      "Overview pulse must infer quarter step without cadence.bucket_step",
+    );
+    assert.equal(inferredQuarterDesc.cadence.caption, "Commits per quarter · All time");
+    const inferredTwoMonthDesc = pulseMod.describeRepoPulse(
+      { ...baseAllPulse, cadence: { unit: "month", buckets: twoMonthBuckets } },
+      null,
+      null,
+      { isGithub: false },
+    );
+    assert.equal(
+      inferredTwoMonthDesc.cadence.bucketStep,
+      2,
+      "Overview pulse must infer 2-month step without cadence.bucket_step",
+    );
+    assert.equal(inferredTwoMonthDesc.cadence.caption, "Commits per 2 months · All time");
+    // Review A (A1): verify 20-quarter wide ticks keep >= 14% fractional clearance everywhere.
+    const wideQuarters = inferredQuarterDesc.cadence.ticks.wide;
+    for (let i = 1; i < wideQuarters.length; i += 1) {
+      const gap = (wideQuarters[i].positionPct - wideQuarters[i - 1].positionPct) / 100;
+      assert.ok(
+        gap >= 0.14 - 1e-4,
+        `Overview 20-quarter wide tick gap ${gap.toFixed(4)} < 0.14 (${wideQuarters[i - 1].label} -> ${wideQuarters[i].label})`,
+      );
+    }
+
+    // Mount Overview panel on a multi-year quarterly cadence fixture and inspect rendered DOM.
+    const tlDoc = createMiniDocument("git");
+    const tlStore = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-tl", repository: "" }),
+    });
+    storeApi.registerPulseProjections(tlStore, {
+      fetch: async (url) => {
+        if (String(url).startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "tl-gen-1",
+            scope: "default",
+            window: "all",
+            default_branch: "main",
+            progress: { state: "ready", commits_scanned: 210, truncated: false },
+            totals: {
+              commits_default: 210,
+              commits_all: 210,
+              branches: 1,
+              tags: 0,
+              contributors_total: 1,
+            },
+            timeframe: {
+              first_commit_at: "2020-01-01T00:00:00Z",
+              last_commit_at: "2024-12-31T00:00:00Z",
+            },
+            cadence: { unit: "month", bucket_step: 3, buckets: quarterBuckets20 },
+            active_branches: [],
+            top_contributors: [],
+          });
+        }
+        return makeResponse(404, {});
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const tlPanelEl = tlDoc.createElement("div");
+    const tlMb = Object.assign(Object.create(mb), {
+      objects: tlStore,
+      fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+    });
+    const tlHandle = pulseMod.mountRepoPulsePanel(
+      tlPanelEl,
+      { path: "" },
+      { root: true, isGithub: false },
+      tlMb,
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    const domCaption =
+      tlPanelEl.querySelector(".repo-pulse-cadence-caption")?.textContent?.trim() ?? null;
+    const domTicks = tlPanelEl.querySelectorAll(".pulse-timeline-tick").map((el) => ({
+      index: Number(el.getAttribute("data-tick-index")),
+      label: el.textContent,
+      align: el.getAttribute("data-tick-align"),
+      densities: el.getAttribute("data-tick-densities"),
+    }));
+    const domSparkBucketsVar =
+      tlPanelEl.querySelector(".repo-pulse-sparkline")?.style.getPropertyValue("--pulse-buckets") ??
+      null;
+    tlHandle.dispose();
+
+    steps.push({
+      step: "shared pulse-timeline-chart: describeBucketUnit, responsive pickAxisTicks, and Overview timeline DOM",
+      captions,
+      ticks24h: summarizeTicks(hourBuckets24, "hour", 1),
+      ticks7d: summarizeTicks(dayBuckets7, "day", 1),
+      ticks30dSameMonth: summarizeTicks(dayBuckets30, "day", 1),
+      ticks1y: summarizeTicks(weekBuckets52, "week", 1),
+      ticksQuarters: summarizeTicks(quarterBuckets20, "month", 3),
+      overviewDom: {
+        caption: domCaption,
+        sparkBucketsVar: domSparkBucketsVar,
+        tickCount: domTicks.length,
+        firstTick: domTicks[0] ?? null,
+        lastTick: domTicks[domTicks.length - 1] ?? null,
+      },
     });
   }
 

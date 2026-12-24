@@ -167,7 +167,7 @@ $ node tests/dom/repo-pulse-session.js
           0,
           100
         ],
-        "cadenceFirstTip": "Nov 11 – Nov 18, 2024: 4 commits (2 authors)",
+        "cadenceFirstTip": "Nov 11 – Nov 17, 2024 · 4 commits (2 authors)",
         "contributorCount": 5,
         "contributorsTotal": 7,
         "recentKinds": [
@@ -373,6 +373,183 @@ $ node tests/dom/repo-pulse-session.js
         "standingMode": "quiet",
         "hasMetaNotice": true,
         "metaRetryText": "Retry"
+      }
+    },
+    {
+      "step": "shared pulse-timeline-chart: describeBucketUnit, responsive pickAxisTicks, and Overview timeline DOM",
+      "captions": {
+        "h24": "Commits per hour · Last 24h (UTC)",
+        "d7": "Commits per day · Last 7d",
+        "d30": "Commits per day · Last 30d",
+        "w90d": "Commits per week · Last 90d",
+        "w1y": "Commits per week · Last 1y",
+        "m1All": "Commits per month · All time",
+        "m2All": "Commits per 2 months · All time",
+        "m3All": "Commits per quarter · All time",
+        "m6All": "Commits per 6 months · All time",
+        "inferredQuarter": "Commits per quarter · All time",
+        "inferredTwoMonth": "Commits per 2 months · All time"
+      },
+      "ticks24h": {
+        "counts": {
+          "narrow": 3,
+          "medium": 5,
+          "wide": 7
+        },
+        "narrowLabels": [
+          "00:00",
+          "12:00",
+          "23:00"
+        ],
+        "mediumLabels": [
+          "00:00",
+          "06:00",
+          "12:00",
+          "18:00",
+          "23:00"
+        ],
+        "wideLabels": [
+          "00:00",
+          "04:00",
+          "08:00",
+          "12:00",
+          "16:00",
+          "20:00",
+          "23:00"
+        ],
+        "allUnique": true
+      },
+      "ticks7d": {
+        "counts": {
+          "narrow": 3,
+          "medium": 4,
+          "wide": 7
+        },
+        "narrowLabels": [
+          "Dec 1",
+          "Dec 4",
+          "Dec 7"
+        ],
+        "mediumLabels": [
+          "Dec 1",
+          "Dec 3",
+          "Dec 5",
+          "Dec 7"
+        ],
+        "wideLabels": [
+          "Dec 1",
+          "Dec 2",
+          "Dec 3",
+          "Dec 4",
+          "Dec 5",
+          "Dec 6",
+          "Dec 7"
+        ],
+        "allUnique": true
+      },
+      "ticks30dSameMonth": {
+        "counts": {
+          "narrow": 3,
+          "medium": 5,
+          "wide": 7
+        },
+        "narrowLabels": [
+          "Dec 1",
+          "Dec 16",
+          "Dec 30"
+        ],
+        "mediumLabels": [
+          "Dec 1",
+          "Dec 9",
+          "Dec 16",
+          "Dec 24",
+          "Dec 30"
+        ],
+        "wideLabels": [
+          "Dec 1",
+          "Dec 6",
+          "Dec 11",
+          "Dec 16",
+          "Dec 21",
+          "Dec 26",
+          "Dec 30"
+        ],
+        "allUnique": true
+      },
+      "ticks1y": {
+        "counts": {
+          "narrow": 3,
+          "medium": 5,
+          "wide": 7
+        },
+        "narrowLabels": [
+          "Jan 2026",
+          "Jul 2026",
+          "Dec 2026"
+        ],
+        "mediumLabels": [
+          "Jan 2026",
+          "Apr 2026",
+          "Jul 2026",
+          "Oct 2026",
+          "Dec 2026"
+        ],
+        "wideLabels": [
+          "Jan 2026",
+          "Mar 2026",
+          "May 2026",
+          "Jul 2026",
+          "Sep 2026",
+          "Nov 2026",
+          "Dec 2026"
+        ],
+        "allUnique": true
+      },
+      "ticksQuarters": {
+        "counts": {
+          "narrow": 3,
+          "medium": 5,
+          "wide": 7
+        },
+        "narrowLabels": [
+          "Jan 2020",
+          "Jul 2022",
+          "Oct 2024"
+        ],
+        "mediumLabels": [
+          "Jan 2020",
+          "Apr 2021",
+          "Jul 2022",
+          "Oct 2023",
+          "Oct 2024"
+        ],
+        "wideLabels": [
+          "Jan 2020",
+          "Oct 2020",
+          "Jul 2021",
+          "Jul 2022",
+          "Apr 2023",
+          "Jan 2024",
+          "Oct 2024"
+        ],
+        "allUnique": true
+      },
+      "overviewDom": {
+        "caption": "Commits per quarter · All time",
+        "sparkBucketsVar": "20",
+        "tickCount": 9,
+        "firstTick": {
+          "index": 0,
+          "label": "Jan 2020",
+          "align": "start",
+          "densities": "narrow medium wide"
+        },
+        "lastTick": {
+          "index": 19,
+          "label": "Oct 2024",
+          "align": "end",
+          "densities": "narrow medium wide"
+        }
       }
     }
   ]

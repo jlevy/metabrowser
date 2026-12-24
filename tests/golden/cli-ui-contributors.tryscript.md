@@ -353,6 +353,49 @@ $ node tests/dom/contributors-session.js
         "finalRequestedIdCount": 16,
         "requestedTopId": "git:000000000020"
       }
+    },
+    {
+      "step": "timeline axes: 30d non-duplicate day ticks, multi-month bucket_step, and aligned per-row sparkline guides",
+      "window30d": {
+        "caption": "Commits per day · Last 30d",
+        "startLabel": "Dec 1",
+        "endLabel": "Dec 30",
+        "startDiffersFromEnd": true,
+        "tickCounts": {
+          "narrow": 3,
+          "medium": 5,
+          "wide": 7
+        },
+        "mediumLabels": [
+          "Dec 1",
+          "Dec 9",
+          "Dec 16",
+          "Dec 24",
+          "Dec 30"
+        ],
+        "allDensitiesUnique": true
+      },
+      "twoMonthAll": {
+        "bucketStep": 2,
+        "caption": "Commits per 2 months · All time",
+        "firstTooltip": "Jan – Feb 2020 · 4 commits (2 authors)"
+      },
+      "domCheck": {
+        "caption": "Commits per day · Last 30d",
+        "tickLabels": [
+          "Dec 1",
+          "Dec 6",
+          "Dec 9",
+          "Dec 11",
+          "Dec 16",
+          "Dec 21",
+          "Dec 24",
+          "Dec 26",
+          "Dec 30"
+        ],
+        "aggGuideCount": 9,
+        "guidesMatchRowSparkline": true
+      }
     }
   ]
 }
