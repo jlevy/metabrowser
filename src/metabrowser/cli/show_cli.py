@@ -525,7 +525,7 @@ def _emit_show(
             "views": views,
             "model": model,
         }
-        typer.echo(format_structured(payload, "yaml" if fmt == "yaml" else "json"))
+        typer.echo(format_structured(payload, "yaml" if fmt == "yaml" else "json"), color=False)
         return
     object_line = "none" if obj is None else (f"{obj.type} {obj.id}" if obj.id else obj.type)
     typer.echo(f"show: {display_path}")

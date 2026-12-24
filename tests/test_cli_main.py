@@ -1514,7 +1514,7 @@ def test_walk_rejects_path_in_modes_that_cannot_scope_to_a_subtree(tmp_path: Pat
         assert result.exit_code == 2
         output = " ".join(_plain_output(result).split())
         assert "--path" in output
-        assert "requires --format json or yaml with --all-at-once" in output
+        assert "requires --json, --yaml, or --format json|yaml with --all-at-once" in output
 
 
 def test_walk_rejects_file_subpaths(tmp_path: Path) -> None:
