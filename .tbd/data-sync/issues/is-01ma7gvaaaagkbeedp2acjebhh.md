@@ -5,7 +5,7 @@ title: "Phase 2: Shared Conversation, metadata rail, /issue/<n> + /pull/<n> deta
 kind: feature
 status: in_progress
 priority: 1
-version: 10
+version: 11
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -22,7 +22,11 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-19T16:06:06.900Z
-updated_at: 2026-12-24T20:33:30.732Z
+updated_at: 2026-12-24T23:19:43.106Z
 started_at: 2026-12-24T20:33:30.731Z
 ---
 Implement Phase 5 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): extract shared builtin_plugins/github/conversation-view.js from pull-page.js, per-issue Model 3 ProviderBlobStore cache (issue-<n>.json + issue_refresh_stamps) and issue-markdown worker, /issue/<n> page and github.com/.../issues/<n> routing, bi-directional #N links across PRs/Issues, and full Overview/Activity/Contributors in-app upgrade.
+
+## Notes
+
+Submitted Formal GitHub Stack #1217 (PRs #1212-#1216) on top of Stack #1205 tip (stack/issues-p1-5-search-pulse-and-updates).
