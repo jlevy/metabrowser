@@ -5,14 +5,14 @@ title: Deduplicate cli-doctor.tryscript.md (~450 lines) and trim static-prose as
 kind: task
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m7x1jaewjm2pnxm8dnmnqdtq
 review: null
 created_at: 2026-12-23T16:49:39.893Z
-updated_at: 2026-12-24T02:25:30.230Z
+updated_at: 2026-12-24T11:40:28.493Z
 closed_at: 2026-12-24T02:25:30.230Z
 close_reason: "Merged in Phase 3 formal stack #1180 (#1177, #1178, #1179) -> origin/main bf2e9ef"
 resolution: null

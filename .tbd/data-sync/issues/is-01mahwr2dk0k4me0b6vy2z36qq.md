@@ -5,8 +5,8 @@ title: Deduplicate Pulls, Doctor, Pulse, and Contributors session goldens and ad
 kind: task
 status: closed
 priority: 1
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T16:46:27.762Z
-updated_at: 2026-12-23T17:56:12.709Z
+updated_at: 2026-12-24T11:40:31.395Z
 started_at: 2026-12-23T17:50:50.393Z
 closed_at: 2026-12-23T17:56:12.709Z
 close_reason: Implemented in Phase 1 Layer 3 (stack/err-p1-3-test-and-golden-cleanup)

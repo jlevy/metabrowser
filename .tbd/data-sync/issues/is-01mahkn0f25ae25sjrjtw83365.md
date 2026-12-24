@@ -5,8 +5,8 @@ title: Wire event-log Details disclosure into shared mountOperationalStatus and 
 kind: feature
 status: closed
 priority: 1
-version: 7
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T14:07:30.273Z
-updated_at: 2026-12-23T17:49:33.109Z
+updated_at: 2026-12-24T11:39:19.186Z
 started_at: 2026-12-23T17:34:43.673Z
 closed_at: 2026-12-23T17:49:33.109Z
 close_reason: Implemented in Phase 1 Layer 2 (stack/err-p1-2-mandatory-details-and-surfaces)

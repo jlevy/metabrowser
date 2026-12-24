@@ -5,8 +5,8 @@ title: "Guided review: review E's Lows on #677 (worst-case comment, walk drift t
 kind: task
 status: closed
 priority: 3
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/795
@@ -18,7 +18,7 @@ parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 hold: null
 hold_until: null
 created_at: 2026-11-24T20:53:23.529Z
-updated_at: 2026-12-23T14:18:04.185Z
+updated_at: 2026-12-24T11:39:28.541Z
 started_at: 2026-11-24T20:53:45.045Z
 closed_at: 2026-11-24T21:25:24.137Z
 close_reason: "Addressed in #795 (0c4e8720d): E1 MAX_ITEMS comment names deep flow nesting, re-measured at 2.69 s thread CPU, bound declined with reason; E2 test_the_shape_walk_reaches_every_nested_model; E3 three rewordings."

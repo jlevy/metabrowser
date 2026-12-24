@@ -5,8 +5,8 @@ title: "Guided review: the pager shows the arrow it should hide on the overview 
 kind: bug
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/795
@@ -15,7 +15,7 @@ labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 created_at: 2026-11-24T21:29:50.858Z
-updated_at: 2026-12-23T14:18:04.185Z
+updated_at: 2026-12-24T11:40:07.181Z
 closed_at: 2026-11-24T22:13:05.980Z
 close_reason: "Fixed in #795"
 resolution: null

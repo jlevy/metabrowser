@@ -5,14 +5,14 @@ title: Handle HTTP 409 future_format explicitly in macOS RepositoryCache.swift
 kind: bug
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m748xpx7bjg68tfaf3q4nxmj
 review: null
 created_at: 2026-12-23T16:49:38.831Z
-updated_at: 2026-12-24T02:25:31.016Z
+updated_at: 2026-12-24T11:40:13.588Z
 closed_at: 2026-12-24T02:25:31.016Z
 close_reason: "Merged in Phase 3 formal stack #1180 (#1177, #1178, #1179) -> origin/main bf2e9ef"
 resolution: null

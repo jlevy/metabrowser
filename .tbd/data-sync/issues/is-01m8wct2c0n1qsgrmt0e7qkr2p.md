@@ -5,8 +5,8 @@ title: Consolidate operational event logging and status presentation
 kind: task
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-02-operational-logging-and-status.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 delegate: codex@spud10
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-02T22:08:11.135Z
-updated_at: 2026-12-24T01:26:09.015Z
+updated_at: 2026-12-24T11:39:14.515Z
 started_at: 2026-12-02T22:22:46.120Z
 closed_at: 2026-12-24T01:26:09.015Z
 close_reason: "Merged in Phase 2 formal stack #1176 (#1172, #1173, #1174, #1175) -> origin/main 07ba16f"

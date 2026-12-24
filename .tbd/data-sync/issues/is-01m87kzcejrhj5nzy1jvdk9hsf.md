@@ -5,8 +5,8 @@ title: "Guided review: the notice's bulleted list overlaps the panel's left bord
 kind: bug
 status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/795
@@ -18,7 +18,7 @@ parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 hold: null
 hold_until: null
 created_at: 2026-11-24T20:29:22.207Z
-updated_at: 2026-12-23T14:18:04.185Z
+updated_at: 2026-12-24T11:40:19.850Z
 started_at: 2026-11-24T20:38:48.176Z
 closed_at: 2026-11-24T22:13:05.949Z
 close_reason: "Fixed in #795"

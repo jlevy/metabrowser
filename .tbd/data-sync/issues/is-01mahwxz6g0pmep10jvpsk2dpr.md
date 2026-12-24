@@ -5,14 +5,14 @@ title: Reconcile design-system-messages.md, design-system.md, arch-plugin-github
 kind: task
 status: closed
 priority: 2
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 review: null
 created_at: 2026-12-23T16:49:41.068Z
-updated_at: 2026-12-24T02:25:31.386Z
+updated_at: 2026-12-24T11:39:24.358Z
 closed_at: 2026-12-24T02:25:31.386Z
 close_reason: "Merged in Phase 3 formal stack #1180 (#1177, #1178, #1179) -> origin/main bf2e9ef"
 resolution: null

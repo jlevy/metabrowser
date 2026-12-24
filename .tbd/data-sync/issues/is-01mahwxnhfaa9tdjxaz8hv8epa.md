@@ -5,8 +5,8 @@ title: Make tests/test_notice_style.py self-discover all plugin CSS and .notice 
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T16:49:31.182Z
-updated_at: 2026-12-23T17:33:29.037Z
+updated_at: 2026-12-24T11:40:17.765Z
 started_at: 2026-12-23T17:09:30.700Z
 closed_at: 2026-12-23T17:33:29.037Z
 close_reason: Implemented in Phase 1 Layer 1 (stack/err-p1-1-outcome-policy-and-gates)

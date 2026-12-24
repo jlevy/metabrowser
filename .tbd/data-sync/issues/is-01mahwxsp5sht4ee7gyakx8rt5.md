@@ -5,14 +5,14 @@ title: Checkpoint SQLite WAL passively after pull_catalog.py _upgrade so header[
 kind: bug
 status: closed
 priority: 1
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m7x1jaewjm2pnxm8dnmnqdtq
 review: null
 created_at: 2026-12-23T16:49:35.428Z
-updated_at: 2026-12-24T02:25:29.111Z
+updated_at: 2026-12-24T11:39:08.716Z
 closed_at: 2026-12-24T02:25:29.111Z
 close_reason: "Merged in Phase 3 formal stack #1180 (#1177, #1178, #1179) -> origin/main bf2e9ef"
 resolution: null

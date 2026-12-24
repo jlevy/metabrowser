@@ -5,8 +5,8 @@ title: Align pull-files-view.js ARIA roles, stack-page.js copy/Details, row-read
 kind: bug
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T16:49:27.810Z
-updated_at: 2026-12-23T17:49:33.129Z
+updated_at: 2026-12-24T11:40:24.120Z
 started_at: 2026-12-23T17:34:43.695Z
 closed_at: 2026-12-23T17:49:33.129Z
 close_reason: Implemented in Phase 1 Layer 2 (stack/err-p1-2-mandatory-details-and-surfaces)

@@ -5,8 +5,8 @@ title: Audit every reader-facing notice and error for internal or excessive deta
 kind: task
 status: closed
 priority: 1
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/801
@@ -18,7 +18,7 @@ parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 hold: null
 hold_until: null
 created_at: 2026-11-24T20:31:11.931Z
-updated_at: 2026-12-23T14:18:04.185Z
+updated_at: 2026-12-24T11:40:01.936Z
 started_at: 2026-11-24T20:40:23.381Z
 closed_at: 2026-11-25T02:53:51.829Z
 close_reason: "Merged in #801 (2a0f9cfe2)"

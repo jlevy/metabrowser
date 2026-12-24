@@ -5,14 +5,14 @@ title: "Reader-message check: tell an exception's text by its type, not its rece
 kind: task
 status: closed
 priority: 3
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 labels: []
 dependencies: []
 parent_id: is-01m87ky2a36j5yg4pf9827xxd6
 review: null
 created_at: 2026-11-25T01:32:44.008Z
-updated_at: 2026-12-24T01:26:10.117Z
+updated_at: 2026-12-24T11:40:15.600Z
 closed_at: 2026-12-24T01:26:10.117Z
 close_reason: "Merged in Phase 2 formal stack #1176 (#1172, #1173, #1174, #1175) -> origin/main 07ba16f"
 resolution: null

@@ -5,8 +5,8 @@ title: Rebuild and install local metab CLI, build dev macOS app, and verify end-
 kind: task
 status: closed
 priority: 1
-version: 3
-spec_path: docs/project/specs/active/plan-2026-12-23-status-errors-and-compatibility-rigor.md
+version: 4
+spec_path: docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
@@ -15,7 +15,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2026-12-23T22:42:28.426Z
-updated_at: 2026-12-24T02:28:06.762Z
+updated_at: 2026-12-24T11:38:57.054Z
 started_at: 2026-12-24T02:25:32.497Z
 closed_at: 2026-12-24T02:28:06.762Z
 close_reason: Installed metab 0.19.0.dev90+bf2e9ef at /Users/levy/.local/bin/metab, verified CLI v2/doctor/cache list/loopback probe, built apps/macos/build/dev/Metabrowser.app (bf2e9efbf), and passed make macos-test (43/43 webkit-gate)
