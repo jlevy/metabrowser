@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     )
     from metabrowser.cache.urls import FileAnchor, GitSource, ProviderUrlReducer
     from metabrowser.mirror_refresh import PullRequestSet
+    from metabrowser.updates.registry import UpdateSource
 
 log = logging.getLogger(__name__)
 
@@ -293,6 +294,10 @@ class GithubProvider:
         from metabrowser.builtin_plugins.github.ref_pulls import served_ref_pulls
 
         return await served_ref_pulls(app)
+
+    async def update_sources(self, app: Any) -> tuple[UpdateSource, ...]:
+        del app
+        return ()
 
     def repository_context(
         self, source_url: str, *, revision: str, branch: str | None

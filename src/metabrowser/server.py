@@ -328,6 +328,7 @@ from metabrowser.tree_groups import (
     parse_group,
     parse_group_by,
 )
+from metabrowser.updates.routes import UPDATES_ROUTES
 from metabrowser.view_routes import (
     VIEW_ROUTE_PREFIX,
     decode_safe_commit_route,
@@ -6220,6 +6221,9 @@ routes = [
     # ``metabrowser.git.routes``: separate wire model, separate failure
     # modes, separate resource bounds.
     *GIT_ROUTES,
+    # Unified server-side activity composer (metabrowser.updates): deterministic
+    # UTC-span clumping across core Git and lazily discovered provider sources.
+    *UPDATES_ROUTES,
     # Read-only logical cache state for CLI parity. The table imports the cache and
     # the application home only inside a cache request; see ``metabrowser.cache.routes``.
     *CACHE_ROUTES,

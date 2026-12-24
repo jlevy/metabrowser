@@ -20,6 +20,7 @@ from metabrowser import server
 from metabrowser.builtin_plugins.github.pull_file_anchor import path_digest
 from metabrowser.builtin_plugins.github.urls import (
     GithubUrlReducer,
+    activity_url,
     contributors_url,
     file_anchor,
     pulls_url,
@@ -212,6 +213,11 @@ def test_the_contributors_graph_is_under_graphs_contributors() -> None:
     assert contributors_url("https://example.com/octo/demo") is None
 
 
+def test_the_activity_pulse_page_is_under_pulse() -> None:
+    assert activity_url(repository_url("octo", "demo")) == f"{CANONICAL}/pulse"
+    assert activity_url("https://example.com/octo/demo") is None
+
+
 def test_contributors_view_counterpart_maps_only_at_github_repo_root(tmp_path: Path) -> None:
     """``view=contributors`` maps ``/view/`` at a GitHub repo root to ``/graphs/contributors``,
     leaving subfolders, served subfolder prefixes, and non-GitHub repos untouched."""
@@ -269,6 +275,22 @@ def test_contributors_view_counterpart_maps_only_at_github_repo_root(tmp_path: P
     assert root_default.status_code == 200
     assert root_default.json()["counterpart"]["url"] == CANONICAL
 
+    root_activity = client.get("/api/counterpart", params={"page": "/view/", "view": "activity"})
+    assert root_activity.status_code == 200
+    assert root_activity.json() == {
+        "page": "/view/",
+        "counterpart": {
+            "provider": "github",
+            "label": "View on GitHub",
+            "url": f"{CANONICAL}/pulse",
+        },
+        "reason": None,
+    }
+
+    sub_activity = client.get("/api/counterpart", params={"page": "/view/src/", "view": "activity"})
+    assert sub_activity.status_code == 200
+    assert sub_activity.json()["counterpart"]["url"] == f"{CANONICAL}/tree/trunk/src"
+
     sub_contrib = client.get(
         "/api/counterpart", params={"page": "/view/src/", "view": "contributors"}
     )
@@ -320,6 +342,7 @@ def test_the_route_reaches_github_through_its_provider() -> None:
     assert host.pulls_url(clone_url) == f"{CANONICAL}/pulls"
     assert host.stack_url(clone_url, 70) == f"{CANONICAL}/stack/70"
     assert host.contributors_url(clone_url) == f"{CANONICAL}/graphs/contributors"
+    assert host.activity_url(clone_url) == f"{CANONICAL}/pulse"
     assert host.file_anchor(b"README.md") == FileAnchor(README_DIGEST)
     selection = RepositorySelection(kind="folder", ref_and_path=(COMMIT.encode(), b"docs"))
     assert host.web_url(clone_url, selection) == f"{CANONICAL}/tree/{COMMIT}/docs"
