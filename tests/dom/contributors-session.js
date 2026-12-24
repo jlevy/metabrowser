@@ -2280,6 +2280,144 @@ async function main() {
     });
   }
 
+  // ── Step 7 (mb-qdt9): Contributors flicker kill (`RECREATED_LOADING === 0`) ──
+  {
+    const doc = createMiniDocument();
+    const flickerSandbox = createSdkSandbox({ document: doc });
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+    globalThis.window = flickerSandbox;
+    globalThis.document = doc;
+    let loadingPreserved = false;
+    try {
+      let releaseContributors = () => {};
+      const contributorsGate = new Promise((resolve) => {
+        releaseContributors = resolve;
+      });
+      const flickerFetch = async (url) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/contributors")) {
+          await contributorsGate;
+          return makeResponse(200, SAMPLE_GIT_ENV);
+        }
+        if (u.startsWith("/api/git/contributor?")) {
+          return makeResponse(200, SAMPLE_GIT_DETAIL);
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, SAMPLE_GH_SNAPSHOT);
+        }
+        throw new Error(`Unexpected Step 7 fetch ${u}`);
+      };
+      const flickerStoreApi = flickerSandbox.MetabrowserObjectStore;
+      const flickerStore = flickerStoreApi.createObjectStore({
+        getScope: () => ({ revision: "rev-contrib-flicker", repository: "github.com/octo/demo" }),
+      });
+      flickerStoreApi.registerPulseProjections(flickerStore, {
+        fetch: flickerFetch,
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+        maxPolls: 10,
+      });
+      const mbFlicker = Object.assign(Object.create(flickerSandbox.metabrowser), {
+        objects: flickerStore,
+        navigation: {
+          current: () => ({ path: "", fragment: "" }),
+          open: async () => {},
+          openRoute: () => true,
+        },
+      });
+      const container = doc.createElement("div");
+      doc.body.append(container);
+      const handle = await viewMod.renderContributorsView(container, { path: "" }, mbFlicker, {
+        isGithub: true,
+        pagePath: "/view/",
+        debounceMs: 0,
+      });
+      const waitForCondition = async (predicate, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() >= deadline) {
+            throw new Error(`Timed out waiting for ${label}`);
+          }
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        await turn();
+      };
+      const loadingBefore = container.querySelector(".folder-contributors-loading");
+      assert.ok(loadingBefore, "expected initial Contributors loading block while pending");
+      await waitForCondition(
+        () => flickerStore.peekProjection({ name: "github-contributors" }) !== undefined,
+        "github-contributors settled while git-contributors pending",
+      );
+      const loadingAfter = container.querySelector(".folder-contributors-loading");
+      loadingPreserved = Boolean(loadingBefore) && loadingBefore === loadingAfter;
+      assert.equal(
+        loadingPreserved,
+        true,
+        "Contributors loading block must keep DOM node identity",
+      );
+      releaseContributors();
+      await waitForCondition(
+        () => !container.querySelector(".folder-contributors-loading"),
+        "Contributors loading cleared",
+      );
+      handle.dispose();
+
+      // A4: ensureContributorsStyles retries cleanly after stylesheet <link> load error.
+      const contribSheetLinks = [];
+      const contribSheetDoc = {
+        head: {
+          append(node) {
+            contribSheetLinks.push(node);
+            if (contribSheetLinks.length === 1) {
+              queueMicrotask(() => node._emit("error"));
+            } else {
+              node.sheet = {};
+              queueMicrotask(() => node._emit("load"));
+            }
+          },
+        },
+        querySelector() {
+          return contribSheetLinks.find((n) => n._connected) ?? null;
+        },
+        createElement() {
+          const listeners = new Map();
+          const el = {
+            rel: "",
+            href: "",
+            sheet: null,
+            _connected: true,
+            addEventListener(type, fn) {
+              listeners.set(type, fn);
+            },
+            remove() {
+              el._connected = false;
+            },
+            _emit(type) {
+              listeners.get(type)?.();
+            },
+          };
+          return el;
+        },
+      };
+      await viewMod.ensureContributorsStyles(contribSheetDoc);
+      assert.equal(contribSheetLinks.length, 1);
+      assert.equal(contribSheetLinks[0]._connected, false);
+      await viewMod.ensureContributorsStyles(contribSheetDoc);
+      assert.equal(contribSheetLinks.length, 2);
+      assert.equal(contribSheetLinks[1]._connected, true);
+    } finally {
+      globalThis.window = prevWindow;
+      globalThis.document = prevDocument;
+    }
+
+    steps.push({
+      step: "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
+      recreatedLoading: loadingPreserved ? 0 : 1,
+      stylesheetRetrySucceeded: true,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

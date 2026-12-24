@@ -405,6 +405,26 @@ $ node tests/dom/activity-session.js
         "describedHref": "/view/#pulse-releases",
         "mountedAnchorHref": "/view/#pulse-releases"
       }
+    },
+    {
+      "step": "mb-qdt9 flicker kill, zero duplicate updates race, 304 ETag polling, and speculative refresh",
+      "recreatedLoading": 0,
+      "updatesGetsWhileStalePrePost": 1,
+      "updatesGetsAfterGhSettled": 2,
+      "ghGetCount": 2,
+      "speculativePostBody": {
+        "speculative": true
+      },
+      "ifNoneMatchCount": 3,
+      "refreshingNotificationCount": 2,
+      "settledState": "current",
+      "settledRev": "rev-2",
+      "midReadUpgradePosts": [
+        {}
+      ],
+      "concurrentSpecPostAborted": true,
+      "stylesheetRetrySucceeded": true,
+      "switchedUpdatesKeyRefreshed": true
     }
   ]
 }

@@ -1078,6 +1078,84 @@ $ node tests/dom/repo-pulse-session.js
         "pulseExpanded": "true",
         "recentExpanded": "false"
       }
+    },
+    {
+      "step": "mb-qdt9 decoupled Recent Activity, Overview loading preservation, and root idle preloading gates",
+      "recreatedOverviewLoading": 0,
+      "updatesStartedWhilePulseIndexing": true,
+      "recentPaintedWhilePulseIndexing": [
+        "Early updates row painted while git-pulse indexes"
+      ],
+      "ghManyReleases": {
+        "preloadedSheets": [
+          "pulse-tab.css",
+          "activity.css",
+          "contributors.css"
+        ],
+        "warmedPulse30dChurn": true,
+        "warmedContributors": true,
+        "activityPostBody": {
+          "speculative": true
+        },
+        "releasesPostBody": {
+          "speculative": true
+        },
+        "githubRequestCount": 6
+      },
+      "ghFewReleases": {
+        "preloadedSheets": [
+          "pulse-tab.css",
+          "activity.css",
+          "contributors.css"
+        ],
+        "warmedPulse30dChurn": true,
+        "warmedContributors": true,
+        "activityPostBody": {
+          "speculative": true
+        },
+        "releasesPostBody": null,
+        "githubRequestCount": 4
+      },
+      "ghRateLimited": {
+        "preloadedSheets": [
+          "pulse-tab.css",
+          "activity.css",
+          "contributors.css"
+        ],
+        "warmedPulse30dChurn": true,
+        "warmedContributors": true,
+        "activityPostBody": null,
+        "releasesPostBody": null,
+        "githubRequestCount": 2
+      },
+      "localGitRoot": {
+        "preloadedSheets": [
+          "pulse-tab.css",
+          "activity.css",
+          "contributors.css"
+        ],
+        "warmedPulse30dChurn": true,
+        "warmedContributors": true,
+        "activityPostBody": null,
+        "releasesPostBody": null,
+        "githubRequestCount": 0
+      },
+      "subfolderCheck": {
+        "preloadedSheets": [],
+        "warmedPulse30dChurn": false,
+        "warmedContributors": false,
+        "activityPostBody": null,
+        "releasesPostBody": null,
+        "githubRequestCount": 2
+      },
+      "plainFolderCheck": {
+        "preloadedSheets": [],
+        "warmedPulse30dChurn": false,
+        "warmedContributors": false,
+        "activityPostBody": null,
+        "releasesPostBody": null,
+        "githubRequestCount": 0
+      }
     }
   ]
 }

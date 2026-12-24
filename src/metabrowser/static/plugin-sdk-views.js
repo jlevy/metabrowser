@@ -5496,10 +5496,6 @@
       proj.freshness = hadValue ? "refreshing" : "pending";
       proj.error = null;
 
-      const runner = isRefresh
-        ? /** @type {(options?: unknown) => unknown} */ (proj.source.refresh)
-        : proj.source.read;
-
       /** @type {Promise<unknown>} */
       let task;
       const clearFlight = () => {
@@ -5515,7 +5511,12 @@
           if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
             return undefined;
           }
-          return isRefresh ? runner(refreshOptions) : runner();
+          if (isRefresh && typeof proj.source.refresh === "function") {
+            return proj.source.refresh(refreshOptions);
+          }
+          return proj.source.read(
+            /** @type {MetabrowserProjectionAcquireOptions | undefined} */ (refreshOptions),
+          );
         })
         .then(
           (result) => {
@@ -5559,9 +5560,10 @@
      * top-N objects into `mb.objects` automatically.
      *
      * @param {MetabrowserProjectionRef} ref
+     * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
      * @returns {MetabrowserProjectionHandle}
      */
-    function projection(ref) {
+    function projection(ref, acquireOptions) {
       const key = canonicalParameterizedKey(ref);
       let proj = activeProjections.get(key);
       const isReused = Boolean(proj);
@@ -5634,9 +5636,11 @@
       proj.refs += 1;
       const retained = proj;
       if (retained.freshness === "absent") {
-        void runProjection(retained, false).catch(() => {});
+        void runProjection(retained, false, acquireOptions).catch(() => {});
       } else if (wasIdle && !retained.inFlight) {
-        retained.source.onResume?.(retained.value);
+        retained.source.onResume?.(retained.value, acquireOptions);
+      } else if (isReused && !wasIdle) {
+        retained.source.onAcquire?.(retained.value, acquireOptions);
       }
 
       let released = false;
@@ -6839,6 +6843,21 @@
       } catch {
         return null;
       }
+    }
+
+    /**
+     * Read an `ETag` response header safely across real `Response` objects and lightweight
+     * browserless test mocks that may omit `headers` or `headers.get`.
+     *
+     * @param {Response | null | undefined} response
+     * @returns {string | null}
+     */
+    function readResponseEtag(response) {
+      if (!response?.headers || typeof response.headers.get !== "function") {
+        return null;
+      }
+      const raw = response.headers.get("etag");
+      return typeof raw === "string" && raw.trim() ? raw.trim() : null;
     }
 
     /** @param {unknown} snapshot @returns {boolean} */
@@ -8227,8 +8246,12 @@
       let runToken = 0;
       let disposed = false;
       let autoRefreshAttempted = false;
+      let autoRefreshWasSpeculative = false;
+      let nonSpeculativeDemanded = false;
       /** @type {unknown} */
       let lastSnapshot = null;
+      /** @type {string | null} */
+      let lastEtag = null;
 
       /** @param {unknown} snapshot @returns {boolean} */
       function hasCachedData(snapshot) {
@@ -8291,29 +8314,51 @@
           activeController.abort();
           activeController = null;
         }
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
+        }
         pollCount = 0;
       }
 
-      /** @param {number} token */
-      async function fetchStatus(token) {
+      /**
+       * @param {number} token
+       * @param {{conditional?: boolean}} [options]
+       * @returns {Promise<{notModified: boolean, snapshot: unknown}>}
+       */
+      async function fetchStatus(token, options = {}) {
         const controller = new AbortController();
         activeController = controller;
+        /** @type {Record<string, string>} */
+        const headers = { Accept: "application/json" };
+        if (options.conditional === true && lastEtag !== null && lastSnapshot !== null) {
+          headers["If-None-Match"] = lastEtag;
+        }
         try {
           const response = await fetchImpl(GET_ROUTE, {
             method: "GET",
-            headers: { Accept: "application/json" },
+            headers,
             cache: "no-store",
             signal: controller.signal,
           });
+          if (response.status === 304) {
+            const freshEtag = readResponseEtag(response);
+            if (!disposed && token === runToken && freshEtag !== null) {
+              lastEtag = freshEtag;
+            }
+            return { notModified: true, snapshot: lastSnapshot };
+          }
           if (!response.ok) {
             const code = await readResponseCode(response);
             throw makeHttpError("GET", GET_ROUTE, response.status, code);
           }
+          const etag = readResponseEtag(response);
           const payload = await response.json();
           if (disposed || token !== runToken) {
-            return payload;
+            return { notModified: false, snapshot: payload };
           }
-          return payload;
+          lastEtag = etag;
+          return { notModified: false, snapshot: payload };
         } finally {
           if (activeController === controller) {
             activeController = null;
@@ -8370,7 +8415,7 @@
 
       /** @param {number} token */
       function schedulePoll(token) {
-        if (disposed || token !== runToken) {
+        if (disposed || token !== runToken || pollTimer !== null) {
           return;
         }
         if (pollCount >= maxPolls) {
@@ -8386,10 +8431,21 @@
             return;
           }
           try {
-            const next = await fetchStatus(token);
+            const fetched = await fetchStatus(token, { conditional: true });
             if (disposed || token !== runToken) {
               return;
             }
+            if (fetched.notModified) {
+              const stillRefreshing =
+                lastSnapshot &&
+                typeof lastSnapshot === "object" &&
+                /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
+              if (stillRefreshing) {
+                schedulePoll(token);
+              }
+              return;
+            }
+            const next = fetched.snapshot;
             lastSnapshot = next;
             const refreshing =
               next &&
@@ -8410,15 +8466,23 @@
         }, metadataPollMs);
       }
 
-      /** @param {number} token */
-      async function startBackgroundRefresh(token) {
+      /**
+       * @param {number} token
+       * @param {{retry?: boolean, speculative?: boolean}} [body]
+       */
+      async function startBackgroundRefresh(token, body = {}) {
         try {
-          const started = await postRefresh(token, {});
+          const started = await postRefresh(token, body);
           if (disposed || token !== runToken || !started?.activity) {
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.activity);
           const refreshing = env.refreshing === true;
+          if (refreshing) {
+            // POST flipped `refreshing` to true without returning the GET response ETag; clear
+            // `lastEtag` so poll 1 captures the refreshing-state ETag and subsequent polls hit 304.
+            lastEtag = null;
+          }
           if (hasCustomQuery) {
             if (refreshing) {
               if (lastSnapshot && typeof lastSnapshot === "object") {
@@ -8431,7 +8495,7 @@
               }
               schedulePoll(token);
             } else {
-              const exact = await fetchStatus(token);
+              const exact = (await fetchStatus(token)).snapshot;
               if (!disposed && token === runToken) {
                 lastSnapshot = exact;
                 controls?.update(exact, { freshness: "current" });
@@ -8456,10 +8520,11 @@
 
       return {
         scope: "repository",
-        async read() {
+        /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
+        async read(acquireOptions) {
           cancelWork();
           const token = runToken;
-          const snapshot = await fetchStatus(token);
+          const snapshot = (await fetchStatus(token)).snapshot;
           if (disposed || token !== runToken) {
             return snapshot;
           }
@@ -8471,14 +8536,18 @@
           if (refreshing) {
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
             autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+            autoRefreshWasSpeculative = speculative;
+            void startBackgroundRefresh(token, speculative ? { speculative: true } : {});
           }
           return snapshot;
         },
         async refresh(options) {
           cancelWork();
           autoRefreshAttempted = true;
+          autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = true;
           const token = runToken;
           const opts =
             options && typeof options === "object"
@@ -8501,7 +8570,7 @@
             return started?.activity ?? lastSnapshot;
           }
           if (!started?.activity) {
-            const fallback = await fetchStatus(token);
+            const fallback = (await fetchStatus(token)).snapshot;
             if (!disposed && token === runToken) {
               lastSnapshot = fallback;
             }
@@ -8510,7 +8579,7 @@
           const env = /** @type {Record<string, unknown>} */ (started.activity);
           if (env.refreshing !== true) {
             if (hasCustomQuery) {
-              const exact = await fetchStatus(token);
+              const exact = (await fetchStatus(token)).snapshot;
               if (!disposed && token === runToken) {
                 lastSnapshot = exact;
               }
@@ -8519,6 +8588,7 @@
             lastSnapshot = env;
             return env;
           }
+          lastEtag = null;
           if (!hasCustomQuery) {
             lastSnapshot = env;
             controls?.update(env, { freshness: "refreshing" });
@@ -8550,11 +8620,14 @@
             if (disposed || token !== runToken) {
               return latest;
             }
-            const next = await fetchStatus(token);
+            const fetched = await fetchStatus(token, { conditional: true });
             if (disposed || token !== runToken) {
               return latest;
             }
-            latest = /** @type {Record<string, unknown>} */ (next);
+            if (fetched.notModified) {
+              continue;
+            }
+            latest = /** @type {Record<string, unknown>} */ (fetched.snapshot);
             lastSnapshot = latest;
             if (latest.refreshing !== true) {
               return latest;
@@ -8584,13 +8657,19 @@
           }
         },
         onIdle() {
+          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
+            autoRefreshWasSpeculative = false;
             activePostController = null;
           }
           cancelWork();
         },
-        onResume(snapshot) {
+        /**
+         * @param {unknown} snapshot
+         * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
+         */
+        onResume(snapshot, acquireOptions) {
           if (disposed) {
             return;
           }
@@ -8599,21 +8678,52 @@
             snapshot &&
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const token = runToken;
+          const speculative = acquireOptions?.speculative === true;
+          if (!speculative) {
+            nonSpeculativeDemanded = true;
+          }
           if (refreshing) {
-            schedulePoll(token);
-          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
+            schedulePoll(runToken);
+          } else if (
+            (!autoRefreshAttempted || (!speculative && autoRefreshWasSpeculative)) &&
+            shouldAutoRefresh(snapshot)
+          ) {
+            cancelWork();
             autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+            autoRefreshWasSpeculative = speculative;
+            void startBackgroundRefresh(runToken, speculative ? { speculative: true } : {});
+          }
+        },
+        /**
+         * @param {unknown} snapshot
+         * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
+         */
+        onAcquire(snapshot, acquireOptions) {
+          if (disposed || acquireOptions?.speculative === true) {
+            return;
+          }
+          nonSpeculativeDemanded = true;
+          if (autoRefreshAttempted && autoRefreshWasSpeculative) {
+            const currentSnap = snapshot ?? lastSnapshot;
+            autoRefreshWasSpeculative = false;
+            if (shouldAutoRefresh(currentSnap)) {
+              cancelWork();
+              void startBackgroundRefresh(runToken, {});
+            }
           }
         },
         onInvalidate() {
           autoRefreshAttempted = false;
+          autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = false;
           lastSnapshot = null;
+          lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
+          nonSpeculativeDemanded = false;
+          lastEtag = null;
           cancelWork();
         },
       };
@@ -8665,8 +8775,12 @@
       let pageToken = 0;
       let disposed = false;
       let autoRefreshAttempted = false;
+      let autoRefreshWasSpeculative = false;
+      let nonSpeculativeDemanded = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
+      /** @type {string | null} */
+      let lastEtag = null;
 
       /** @param {unknown} snapshot @returns {boolean} */
       function hasCachedData(snapshot) {
@@ -8704,9 +8818,10 @@
        * unnecessary REST traffic until an explicit refresh is requested.
        *
        * @param {unknown} snapshot
+       * @param {boolean} [speculative]
        * @returns {{retry?: boolean, speculative?: boolean} | null}
        */
-      function autoRefreshBody(snapshot) {
+      function autoRefreshBody(snapshot, speculative = false) {
         if (!snapshot || typeof snapshot !== "object") {
           return null;
         }
@@ -8721,7 +8836,7 @@
         if (rec.backing === "repo_metadata") {
           return rec.complete === true ? null : { speculative: true };
         }
-        return {};
+        return speculative ? { speculative: true } : {};
       }
 
       /**
@@ -8784,27 +8899,53 @@
         pollCount = 0;
       }
 
-      /** @param {number} token @param {string | null} [after] */
-      async function fetchPage(token, after = null) {
+      /**
+       * @param {number} token
+       * @param {string | null} [after]
+       * @param {{conditional?: boolean}} [options]
+       * @returns {Promise<{notModified: boolean, snapshot: unknown}>}
+       */
+      async function fetchPage(token, after = null, options = {}) {
         const route = routeFor(after);
         const controller = new AbortController();
         activeController = controller;
+        /** @type {Record<string, string>} */
+        const headers = { Accept: "application/json" };
+        if (
+          after === null &&
+          options.conditional === true &&
+          lastEtag !== null &&
+          lastSnapshot !== null
+        ) {
+          headers["If-None-Match"] = lastEtag;
+        }
         try {
           const response = await fetchImpl(route, {
             method: "GET",
-            headers: { Accept: "application/json" },
+            headers,
             cache: "no-store",
             signal: controller.signal,
           });
+          if (response.status === 304) {
+            const freshEtag = readResponseEtag(response);
+            if (!disposed && token === runToken && after === null && freshEtag !== null) {
+              lastEtag = freshEtag;
+            }
+            return { notModified: true, snapshot: lastSnapshot };
+          }
           if (!response.ok) {
             const code = await readResponseCode(response);
             throw makeHttpError("GET", route, response.status, code);
           }
+          const etag = after === null ? readResponseEtag(response) : null;
           const payload = await response.json();
           if (disposed || token !== runToken) {
-            return payload;
+            return { notModified: false, snapshot: payload };
           }
-          return payload;
+          if (after === null) {
+            lastEtag = etag;
+          }
+          return { notModified: false, snapshot: payload };
         } finally {
           if (activeController === controller) {
             activeController = null;
@@ -8901,11 +9042,17 @@
             return;
           }
           try {
-            const next = await fetchPage(token, null);
+            const fetched = await fetchPage(token, null, { conditional: true });
             if (disposed || token !== runToken) {
               return;
             }
-            const effectiveNext = mergePreservingPaginated(lastSnapshot, next);
+            if (fetched.notModified) {
+              if (lastSnapshot?.refreshing === true) {
+                schedulePoll(token);
+              }
+              return;
+            }
+            const effectiveNext = mergePreservingPaginated(lastSnapshot, fetched.snapshot);
             if (effectiveNext && typeof effectiveNext === "object") {
               lastSnapshot = /** @type {Record<string, unknown>} */ (effectiveNext);
             }
@@ -8946,6 +9093,9 @@
           }
           const env = /** @type {Record<string, unknown>} */ (started.releases);
           const refreshing = env.refreshing === true;
+          if (refreshing) {
+            lastEtag = null;
+          }
           if (hasCustomLimit) {
             if (refreshing) {
               if (lastSnapshot && typeof lastSnapshot === "object") {
@@ -8955,7 +9105,7 @@
               }
               schedulePoll(token);
             } else {
-              const exact = await fetchPage(token, null);
+              const exact = (await fetchPage(token, null)).snapshot;
               if (!disposed && token === runToken) {
                 const effectiveExact = mergePreservingPaginated(lastSnapshot, exact);
                 if (effectiveExact && typeof effectiveExact === "object") {
@@ -8984,10 +9134,11 @@
         }
       }
 
-      async function readOnce() {
+      /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
+      async function readOnce(acquireOptions) {
         cancelWork();
         const token = runToken;
-        const snapshot = await fetchPage(token, null);
+        const snapshot = (await fetchPage(token, null)).snapshot;
         if (disposed || token !== runToken) {
           return snapshot;
         }
@@ -9001,9 +9152,11 @@
         if (refreshing) {
           schedulePoll(token);
         } else if (!autoRefreshAttempted) {
-          const body = autoRefreshBody(snapshot);
+          const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
+          const body = autoRefreshBody(snapshot, speculative);
           if (body !== null) {
             autoRefreshAttempted = true;
+            autoRefreshWasSpeculative = speculative;
             void startBackgroundRefresh(token, body);
           }
         }
@@ -9105,6 +9258,8 @@
 
           cancelWork();
           autoRefreshAttempted = true;
+          autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = true;
           const token = runToken;
           const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
@@ -9148,7 +9303,7 @@
               return started?.releases ?? lastSnapshot;
             }
             if (!started?.releases) {
-              const fallback = await fetchPage(token, null);
+              const fallback = (await fetchPage(token, null)).snapshot;
               if (disposed || token !== runToken) {
                 return fallback;
               }
@@ -9165,7 +9320,7 @@
             const env = /** @type {Record<string, unknown>} */ (started.releases);
             if (env.refreshing !== true) {
               if (hasCustomLimit) {
-                const exact = await fetchPage(token, null);
+                const exact = (await fetchPage(token, null)).snapshot;
                 if (disposed || token !== runToken) {
                   return exact;
                 }
@@ -9173,6 +9328,7 @@
               }
               return finalizeExplicit(env);
             }
+            lastEtag = null;
             /** @type {Record<string, unknown>} */
             let latest = env;
             if (!hasCustomLimit) {
@@ -9206,12 +9362,15 @@
               if (disposed || token !== runToken) {
                 return latest;
               }
-              const next = await fetchPage(token, null);
+              const fetched = await fetchPage(token, null, { conditional: true });
               if (disposed || token !== runToken) {
                 return latest;
               }
+              if (fetched.notModified) {
+                continue;
+              }
               latest = /** @type {Record<string, unknown>} */ (
-                mergePreservingPaginated(lastSnapshot, next)
+                mergePreservingPaginated(lastSnapshot, fetched.snapshot)
               );
               lastSnapshot = latest;
               if (latest.refreshing !== true) {
@@ -9256,12 +9415,18 @@
           }
         },
         onIdle() {
+          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
+            autoRefreshWasSpeculative = false;
           }
           cancelWork();
         },
-        onResume(snapshot) {
+        /**
+         * @param {unknown} snapshot
+         * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
+         */
+        onResume(snapshot, acquireOptions) {
           if (disposed) {
             return;
           }
@@ -9272,25 +9437,60 @@
             snapshot &&
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
-          const token = runToken;
+          const speculative = acquireOptions?.speculative === true;
+          if (!speculative) {
+            nonSpeculativeDemanded = true;
+          }
           if (refreshing) {
-            schedulePoll(token);
+            schedulePoll(runToken);
           } else if (!autoRefreshAttempted) {
-            const body = autoRefreshBody(snapshot);
+            const body = autoRefreshBody(snapshot, speculative);
             if (body !== null) {
               autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, body);
+              autoRefreshWasSpeculative = speculative;
+              void startBackgroundRefresh(runToken, body);
+            }
+          } else if (!speculative && autoRefreshWasSpeculative) {
+            const body = autoRefreshBody(snapshot, false);
+            autoRefreshWasSpeculative = false;
+            if (body !== null && body.speculative !== true) {
+              cancelWork();
+              void startBackgroundRefresh(runToken, body);
+            }
+          }
+        },
+        /**
+         * @param {unknown} snapshot
+         * @param {MetabrowserProjectionAcquireOptions} [acquireOptions]
+         */
+        onAcquire(snapshot, acquireOptions) {
+          if (disposed || acquireOptions?.speculative === true) {
+            return;
+          }
+          nonSpeculativeDemanded = true;
+          if (autoRefreshAttempted && autoRefreshWasSpeculative) {
+            const currentSnap = snapshot ?? lastSnapshot;
+            const body = autoRefreshBody(currentSnap, false);
+            autoRefreshWasSpeculative = false;
+            if (body !== null && body.speculative !== true) {
+              cancelWork();
+              void startBackgroundRefresh(runToken, body);
             }
           }
         },
         onInvalidate() {
           autoRefreshAttempted = false;
+          autoRefreshWasSpeculative = false;
+          nonSpeculativeDemanded = false;
           lastSnapshot = null;
+          lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
+          nonSpeculativeDemanded = false;
           lastSnapshot = null;
+          lastEtag = null;
           cancelWork();
         },
       };

@@ -4172,6 +4172,536 @@ async function main() {
     }
   }
 
+  // ── Step 14 (mb-qdt9): Decoupled Recent Activity, Pulse Overview loading preservation, & root Overview idle preload gating ──
+  {
+    const prevDoc = globalThis.document;
+    try {
+      // 14a. Decoupled Recent Activity starts `/api/updates` immediately while `git-pulse` is still indexing,
+      // AND `.repo-pulse-loading` keeps exact DOM identity while `repo-metadata` arrives mid-indexing!
+      const decoupledDoc = createMiniDocument("git");
+      globalThis.document = decoupledDoc;
+      /** @type {string[]} */
+      const decoupledReqs = [];
+      let releasePulseIndex = () => {};
+      const pulseIndexGate = new Promise((resolve) => {
+        releasePulseIndex = resolve;
+      });
+      let pulsePoll = 0;
+      const decoupledFetch = async (url) => {
+        const u = String(url);
+        decoupledReqs.push(u);
+        if (u.startsWith("/api/git/pulse/commits")) {
+          return makeResponse(200, {
+            is_repo: true,
+            available: false,
+            reason: "over_cap",
+            commits: [],
+          });
+        }
+        if (u.startsWith("/api/git/pulse")) {
+          pulsePoll += 1;
+          if (pulsePoll === 1) {
+            return makeResponse(200, {
+              is_repo: true,
+              generation: "idx-0",
+              window: "all",
+              scope: "default",
+              default_branch: "main",
+              served_ref: "main",
+              progress: { state: "indexing", commits_scanned: 1, truncated: false, reason: null },
+              totals: {
+                commits_default: 0,
+                commits_all: 0,
+                branches: 0,
+                tags: 0,
+                contributors_total: 0,
+              },
+              cadence: { unit: "week", buckets: [] },
+              top_contributors: [],
+              active_branches: [],
+            });
+          }
+          await pulseIndexGate;
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "idx-ready",
+            window: "all",
+            scope: "default",
+            default_branch: "main",
+            served_ref: "main",
+            progress: { state: "ready", commits_scanned: 5, truncated: false, reason: null },
+            totals: {
+              commits_default: 5,
+              commits_all: 5,
+              branches: 1,
+              tags: 0,
+              contributors_total: 1,
+            },
+            cadence: { unit: "week", buckets: [] },
+            top_contributors: [],
+            active_branches: [],
+          });
+        }
+        if (u.startsWith("/api/updates")) {
+          return makeResponse(200, {
+            is_repo: true,
+            rows: [
+              {
+                type: "event",
+                id: "ev-early-1",
+                kind: "commit",
+                title: "Early updates row painted while git-pulse indexes",
+                href: "/commit/1111111111111111111111111111111111111111",
+                updated_at: "2026-12-20T15:00:00Z",
+                actor: { name: "Alice" },
+              },
+            ],
+            sources: [],
+            counts_by_kind: {},
+          });
+        }
+        if (u.startsWith("/api/plugin/github/repo-metadata")) {
+          return makeResponse(200, {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            revision: "meta-rev-early",
+            refreshing: false,
+            last_refresh: { outcome: "succeeded", at: "2026-12-20T15:00:00Z" },
+            repository: {
+              type: "repository",
+              id: "root",
+              href: "/view/",
+              title: "octo/demo",
+              updated_at: "2026-12-20T15:00:00Z",
+              standing: {
+                stars: 42,
+                forks: 3,
+                watchers: 5,
+                open_issues: 1,
+                open_pull_requests: 2,
+                releases_total: 7,
+              },
+            },
+            releases: [],
+            releases_total: 7,
+          });
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            state: "current",
+            reason: null,
+            freshness: "current",
+            refreshing: false,
+            last_refresh: null,
+            attributions_by_git_id: {},
+            attributions_by_oid: {},
+            profiles: {},
+            pulls_by_login: {},
+            pulls_limited: false,
+            recent_pulls: [],
+          });
+        }
+        throw new Error(`Unexpected Step 14a fetch ${u}`);
+      };
+      const decoupledStore = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-decoupled", repository: "github.com/octo/demo" }),
+      });
+      storeApi.registerPulseProjections(decoupledStore, {
+        fetch: decoupledFetch,
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+      });
+      const decoupledMb = Object.assign(Object.create(mb), {
+        objects: decoupledStore,
+        whenIdle: undefined,
+        fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      });
+      const pulseHost = decoupledDoc.createElement("div");
+      const recentHost = decoupledDoc.createElement("div");
+      const pHandle = pulseMod.mountRepoPulsePanel(
+        pulseHost,
+        { path: "" },
+        { root: true, isGithub: true },
+        decoupledMb,
+        {},
+      );
+      const rHandle = pulseMod.mountRepoRecentActivityPanel(
+        recentHost,
+        { path: "" },
+        { root: true, isGithub: true },
+        decoupledMb,
+        {},
+      );
+      const waitForCondition = async (predicate, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() >= deadline) {
+            throw new Error(`Timed out waiting for ${label}`);
+          }
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        await turn();
+      };
+      const pulseLoadingBeforeMeta = pulseHost.querySelector(".repo-pulse-loading");
+      assert.ok(pulseLoadingBeforeMeta, "expected Pulse Overview loading node while indexing");
+      await waitForCondition(
+        () =>
+          recentHost.querySelectorAll(".repo-pulse-activity-title").length > 0 &&
+          decoupledStore.peekProjection({ name: "repo-metadata" }) !== undefined,
+        "Recent Activity painted and repo-metadata settled while git-pulse indexes",
+      );
+      const pulseLoadingAfterMeta = pulseHost.querySelector(".repo-pulse-loading");
+      const pulseLoadingPreserved =
+        Boolean(pulseLoadingBeforeMeta) && pulseLoadingBeforeMeta === pulseLoadingAfterMeta;
+      const updatesStartedWhilePulseIndexing = decoupledReqs.some((r) =>
+        r.startsWith("/api/updates"),
+      );
+      const recentPaintedWhilePulseIndexing = recentHost
+        .querySelectorAll(".repo-pulse-activity-title")
+        .map((el) => el.textContent.trim());
+      assert.equal(pulseLoadingPreserved, true);
+      assert.equal(updatesStartedWhilePulseIndexing, true);
+      assert.deepEqual(recentPaintedWhilePulseIndexing, [
+        "Early updates row painted while git-pulse indexes",
+      ]);
+      releasePulseIndex();
+      await waitForCondition(
+        () => !pulseHost.querySelector(".repo-pulse-loading"),
+        "Overview loading cleared after git-pulse settled",
+      );
+      pHandle.dispose();
+      rHandle.dispose();
+
+      // 14b. Idle preloader runs on GitHub root (`releases_total > 10` warms releases, `<= 10` skips releases),
+      // stays quiet during active `rate_limited` holds (A5), warms local-only Git with 0 GitHub calls,
+      // and NEVER runs on plain folders or subfolders!
+      async function runPreloadScenario({
+        rootKind,
+        path,
+        isGithub,
+        releasesTotal,
+        metaRateLimitResetAt = null,
+      }) {
+        const scenarioDoc = createMiniDocument(rootKind);
+        scenarioDoc.head = scenarioDoc.createElement("head");
+        globalThis.document = scenarioDoc;
+        /** @type {Array<{method: string, url: string, body: unknown}>} */
+        const reqs = [];
+        /** @type {Array<() => void>} */
+        const idleQueue = [];
+        let inFlightFetches = 0;
+        const scenarioFetch = async (url, init = {}) => {
+          inFlightFetches += 1;
+          try {
+            const u = String(url);
+            const method = init.method ?? "GET";
+            const body = init.body ? JSON.parse(String(init.body)) : null;
+            reqs.push({ method, url: u, body });
+            if (u.startsWith("/api/git/pulse/commits")) {
+              return makeResponse(200, {
+                is_repo: true,
+                available: false,
+                reason: "over_cap",
+                commits: [],
+              });
+            }
+            if (u.startsWith("/api/git/pulse")) {
+              return makeResponse(200, {
+                is_repo: rootKind !== "folder",
+                generation: "g-1",
+                window: u.includes("window=30d") ? "30d" : "all",
+                scope: "default",
+                default_branch: "main",
+                served_ref: "main",
+                progress: { state: "ready", commits_scanned: 5, truncated: false, reason: null },
+                totals: {
+                  commits_default: 5,
+                  commits_all: 5,
+                  branches: 1,
+                  tags: 0,
+                  contributors_total: 1,
+                },
+                cadence: { unit: "week", buckets: [] },
+                top_contributors: [],
+                active_branches: [],
+              });
+            }
+            if (u.startsWith("/api/git/contributors")) {
+              return makeResponse(200, {
+                is_repo: true,
+                generation: "gc-1",
+                window: "all",
+                scope: "default",
+                progress: { state: "ready", commits_scanned: 5, truncated: false, reason: null },
+                totals: {
+                  contributors_total: 1,
+                  contributors_matching: 1,
+                  contributors_active_30d: 1,
+                },
+                rows: [],
+                next_after: null,
+              });
+            }
+            if (u.startsWith("/api/plugin/github/repo-metadata")) {
+              const rateLimited = metaRateLimitResetAt !== null;
+              return makeResponse(200, {
+                state: "current",
+                reason: rateLimited ? "rate_limited" : null,
+                freshness: "current",
+                revision: "meta-1",
+                refreshing: false,
+                last_refresh: rateLimited
+                  ? {
+                      outcome: "rate_limited",
+                      at: "2026-12-20T15:00:00Z",
+                      reset_at: metaRateLimitResetAt,
+                    }
+                  : { outcome: "succeeded", at: "2026-12-20T15:00:00Z" },
+                repository: {
+                  type: "repository",
+                  id: "root",
+                  href: "/view/",
+                  title: "octo/demo",
+                  updated_at: "2026-12-20T15:00:00Z",
+                  standing: { releases_total: releasesTotal },
+                },
+                releases: [],
+                releases_total: releasesTotal,
+              });
+            }
+            if (u.startsWith("/api/plugin/github/contributors")) {
+              return makeResponse(200, {
+                state: "current",
+                reason: null,
+                freshness: "current",
+                refreshing: false,
+                last_refresh: null,
+                attributions_by_git_id: {},
+                attributions_by_oid: {},
+                profiles: {},
+                pulls_by_login: {},
+                pulls_limited: false,
+                recent_pulls: [],
+              });
+            }
+            if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
+              return makeResponse(200, {
+                refresh: "not_due",
+                activity: { state: "current", refreshing: false, revision: "act-1", releases: [] },
+              });
+            }
+            if (u.startsWith("/api/plugin/github/activity")) {
+              return makeResponse(200, {
+                state: "stale",
+                reason: null,
+                freshness: "stale",
+                refreshing: false,
+                revision: "act-0",
+                last_refresh: null,
+                releases: [],
+              });
+            }
+            if (u.startsWith("/api/plugin/github/releases-refresh") && method === "POST") {
+              return makeResponse(200, {
+                refresh: "not_due",
+                releases: {
+                  state: "current",
+                  backing: "releases",
+                  refreshing: false,
+                  revision: "rel-1",
+                  generation: "gen-1",
+                  rows: [],
+                  complete: true,
+                },
+              });
+            }
+            if (u.startsWith("/api/plugin/github/releases")) {
+              return makeResponse(200, {
+                state: "stale",
+                reason: null,
+                freshness: "stale",
+                backing: "releases",
+                refreshing: false,
+                revision: "rel-0",
+                generation: "gen-0",
+                last_refresh: null,
+                rows: [],
+                complete: false,
+                total_count: releasesTotal,
+              });
+            }
+            throw new Error(`Unexpected Step 14b fetch ${method} ${u}`);
+          } finally {
+            inFlightFetches -= 1;
+          }
+        };
+        const scenarioStore = storeApi.createObjectStore({
+          getScope: () => ({
+            revision: `rev-${rootKind}-${path}-${releasesTotal}-${metaRateLimitResetAt ?? "ok"}`,
+            repository: isGithub ? "github.com/octo/demo" : "",
+          }),
+        });
+        storeApi.registerPulseProjections(scenarioStore, {
+          fetch: scenarioFetch,
+          gitPollIntervalMs: 5,
+          metadataPollIntervalMs: 5,
+        });
+        const scenarioMb = Object.assign(Object.create(mb), {
+          objects: scenarioStore,
+          fileCatalog: {
+            snapshot: () => ({ complete: true, files: [] }),
+            subscribe: () => () => {},
+          },
+          whenIdle(fn) {
+            let active = true;
+            idleQueue.push(() => {
+              if (active) {
+                fn();
+              }
+            });
+            return () => {
+              active = false;
+            };
+          },
+        });
+        const host = scenarioDoc.createElement("div");
+        const handle = pulseMod.mountRepoPulsePanel(
+          host,
+          { path },
+          { root: path === "", isGithub },
+          scenarioMb,
+          {},
+        );
+        const expectInitialIdle = rootKind !== "folder" && path === "";
+        await waitForCondition(
+          () =>
+            inFlightFetches === 0 &&
+            (!expectInitialIdle || idleQueue.length > 0) &&
+            (!isGithub ||
+              path !== "" ||
+              scenarioStore.peekProjection({ name: "repo-metadata" }) !== undefined),
+          `initial preload mount (${rootKind}/${path})`,
+        );
+        // Flush scheduled idle tasks (may schedule releases preload in a second wave).
+        for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
+          for (const fn of idleQueue.splice(0)) {
+            fn();
+          }
+          await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
+        }
+        const preloadedSheets = scenarioDoc.head.children
+          .filter((el) => el.rel === "preload")
+          .map((el) => String(el.href).split("/").pop());
+        handle.dispose();
+        return {
+          preloadedSheets,
+          warmedPulse30dChurn: reqs.some(
+            (r) =>
+              r.url.includes("/api/git/pulse") &&
+              r.url.includes("window=30d") &&
+              r.url.includes("include_churn=1"),
+          ),
+          warmedContributors: reqs.some((r) => r.url.startsWith("/api/git/contributors")),
+          activityPostBody:
+            reqs.find((r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh")
+              ?.body ?? null,
+          releasesPostBody:
+            reqs.find((r) => r.method === "POST" && r.url === "/api/plugin/github/releases-refresh")
+              ?.body ?? null,
+          githubRequestCount: reqs.filter((r) => r.url.includes("/api/plugin/github/")).length,
+        };
+      }
+
+      const ghManyReleases = await runPreloadScenario({
+        rootKind: "git",
+        path: "",
+        isGithub: true,
+        releasesTotal: 15,
+      });
+      const ghFewReleases = await runPreloadScenario({
+        rootKind: "git",
+        path: "",
+        isGithub: true,
+        releasesTotal: 7,
+      });
+      const futureResetIso = new Date(Date.now() + 600_000).toISOString();
+      const ghRateLimited = await runPreloadScenario({
+        rootKind: "git",
+        path: "",
+        isGithub: true,
+        releasesTotal: 15,
+        metaRateLimitResetAt: futureResetIso,
+      });
+      const localGitRoot = await runPreloadScenario({
+        rootKind: "git",
+        path: "",
+        isGithub: false,
+        releasesTotal: 0,
+      });
+      const subfolderCheck = await runPreloadScenario({
+        rootKind: "git",
+        path: "src",
+        isGithub: true,
+        releasesTotal: 15,
+      });
+      const plainFolderCheck = await runPreloadScenario({
+        rootKind: "folder",
+        path: "",
+        isGithub: false,
+        releasesTotal: 0,
+      });
+
+      assert.deepEqual(ghManyReleases.preloadedSheets, [
+        "pulse-tab.css",
+        "activity.css",
+        "contributors.css",
+      ]);
+      assert.equal(ghManyReleases.warmedPulse30dChurn, true);
+      assert.equal(ghManyReleases.warmedContributors, true);
+      assert.deepEqual(ghManyReleases.activityPostBody, { speculative: true });
+      assert.deepEqual(ghManyReleases.releasesPostBody, { speculative: true });
+
+      assert.deepEqual(ghFewReleases.activityPostBody, { speculative: true });
+      assert.equal(ghFewReleases.releasesPostBody, null);
+
+      // A5: active future rate_limited hold keeps idle GitHub activity/releases warming silent.
+      assert.equal(ghRateLimited.activityPostBody, null);
+      assert.equal(ghRateLimited.releasesPostBody, null);
+      assert.equal(ghRateLimited.githubRequestCount, 2); // repo-metadata + contributors only
+
+      assert.equal(localGitRoot.warmedPulse30dChurn, true);
+      assert.equal(localGitRoot.warmedContributors, true);
+      assert.equal(localGitRoot.githubRequestCount, 0);
+
+      assert.deepEqual(subfolderCheck.preloadedSheets, []);
+      assert.equal(subfolderCheck.warmedPulse30dChurn, false);
+      assert.equal(subfolderCheck.warmedContributors, false);
+      assert.equal(subfolderCheck.activityPostBody, null);
+      assert.equal(subfolderCheck.releasesPostBody, null);
+
+      assert.deepEqual(plainFolderCheck.preloadedSheets, []);
+      assert.equal(plainFolderCheck.warmedPulse30dChurn, false);
+      assert.equal(plainFolderCheck.warmedContributors, false);
+      assert.equal(plainFolderCheck.githubRequestCount, 0);
+
+      steps.push({
+        step: "mb-qdt9 decoupled Recent Activity, Overview loading preservation, and root idle preloading gates",
+        recreatedOverviewLoading: pulseLoadingPreserved ? 0 : 1,
+        updatesStartedWhilePulseIndexing,
+        recentPaintedWhilePulseIndexing,
+        ghManyReleases,
+        ghFewReleases,
+        ghRateLimited,
+        localGitRoot,
+        subfolderCheck,
+        plainFolderCheck,
+      });
+    } finally {
+      globalThis.document = prevDoc;
+    }
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

@@ -308,3 +308,23 @@ def test_activity_default_branch_hint_stale_load_more_guard_and_fallback_release
         "describedHref": "/view/#pulse-releases",
         "mountedAnchorHref": "/view/#pulse-releases",
     }
+
+
+def test_activity_flicker_kill_duplicate_updates_race_and_304_etag_polling(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "mb-qdt9 flicker kill, zero duplicate updates race, 304 ETag polling, and speculative refresh"
+    ]
+    assert step["recreatedLoading"] == 0
+    assert step["updatesGetsWhileStalePrePost"] == 1
+    assert step["updatesGetsAfterGhSettled"] == 2
+    assert step["speculativePostBody"] == {"speculative": True}
+    assert step["ifNoneMatchCount"] == 3
+    assert step["refreshingNotificationCount"] == 2
+    assert step["settledState"] == "current"
+    assert step["settledRev"] == "rev-2"
+    assert step["midReadUpgradePosts"] == [{}]
+    assert step["concurrentSpecPostAborted"] is True
+    assert step["stylesheetRetrySucceeded"] is True
+    assert step["switchedUpdatesKeyRefreshed"] is True

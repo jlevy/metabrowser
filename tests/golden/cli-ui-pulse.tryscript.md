@@ -397,6 +397,23 @@ $ node tests/dom/pulse-session.js
         "stackedBars": 0,
         "noticeCount": 0
       }
+    },
+    {
+      "step": "mb-qdt9 Pulse flicker kill, 304 ETag releases polling, and warm github-activity reuse",
+      "recreatedLoading": 0,
+      "releasesSpeculativePostBody": {
+        "speculative": true
+      },
+      "releasesIfNoneMatchCount": 3,
+      "releasesRefreshingNotifications": 2,
+      "releasesSettledState": "current",
+      "releasesSettledRev": "rel-2",
+      "pullsKpiImmediatelyAvailable": true,
+      "repoMetadataSpeculativeNoLoopPosts": 1,
+      "releasesMidReadUpgradePosts": [
+        {}
+      ],
+      "pulseStylesheetRetrySucceeded": true
     }
   ]
 }

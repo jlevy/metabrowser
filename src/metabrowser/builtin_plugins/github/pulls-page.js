@@ -1032,12 +1032,15 @@ export function mountPullsPage(container, _ctx, mb) {
       retellAges,
       statusScan: (scan, endedAt) => pageRowReadiness?.scanned(scan, endedAt),
     });
-  } else if (
-    typeof window !== "undefined" &&
-    window.location?.pathname === "/pulls" &&
-    activeSession.controller.model().filter !== initialUrlFilter
-  ) {
-    activeSession.controller.setFilter(initialUrlFilter, { fromAddress: true });
+  } else {
+    activeSession.ensureStarted?.();
+    if (
+      typeof window !== "undefined" &&
+      window.location?.pathname === "/pulls" &&
+      activeSession.controller.model().filter !== initialUrlFilter
+    ) {
+      activeSession.controller.setFilter(initialUrlFilter, { fromAddress: true });
+    }
   }
   const currentSession = () => activeSession ?? standalone;
   const currentController = () => currentSession()?.controller ?? null;

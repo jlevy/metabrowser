@@ -7062,7 +7062,14 @@ export function mountPullsPanel(container, ctx, mb) {
       const page = refreshPage();
       return page?.canRefresh?.() === true ? page.refresh?.() : undefined;
     }),
-    refreshParts?.provide("pulls", () => controller.refresh()),
+    refreshParts?.provide("pulls", () => {
+      if (!panelStarted) {
+        return startPanelWork(panelShown).then(() =>
+          windowDisposed ? undefined : controller.refresh(),
+        );
+      }
+      return controller.refresh();
+    }),
     refreshParts?.provideTooltip?.("page", () => refreshPage()?.refreshDetail?.() ?? null),
     refreshParts?.provideTooltip?.("pulls", controller.refreshDetail),
   ];
@@ -7350,20 +7357,129 @@ export function mountPullsPanel(container, ctx, mb) {
   /** The tree a file row with focus is in. */
   const focused = () => (focusedTree === null ? undefined : trees.get(focusedTree)?.controller);
 
-  const stacks = watchStacks(
-    (index) => {
-      const hadMembership = stackIndex.byPull.size > 0;
-      stackIndex = index;
-      controller.setStacks(index);
-      if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
-        queueWindow();
-      }
+  // Measured in cold-load Chrome traces: launching the hidden Pulls panel's background
+  // burst (`pulls-refresh`, `pulls-prefetch`, `stack-change`, `pull-files-summary`, and
+  // 1 Hz `pull-cores-prepare`) while Overview is still loading stretched Overview's
+  // `git-pulse` from 1.35 s to 5.09–5.61 s. While hidden on non-Pulls routes, defer starting
+  // the panel until Overview's primary projections settle (capped at 1.5 s) and release
+  // immediately if the Pulls tab becomes visible, a pull/stack route opens, or Quick Search
+  // / Refresh needs it.
+  const HIDDEN_PREFETCH_CEILING_MS = 1500;
+  const refreshAhead = nav.refreshAhead === true;
+  /** @type {ReturnType<typeof watchStacks> | null} */
+  let activeStacks = null;
+  let panelStarted = false;
+  /** @type {Promise<unknown> | null} */
+  let initialStartPromise = null;
+  /** @type {number | null} */
+  let hiddenStartTimer = null;
+  /** @type {(() => void) | null} */
+  let detachOverviewSettled = null;
+
+  const stacks = Object.freeze({
+    /** @param {boolean} visible */
+    setShown(visible) {
+      activeStacks?.setShown(visible);
     },
-    nav.shown,
-    nav.refreshAhead === true,
-    requests,
-  );
-  void controller.start({ shown: nav.shown, refreshAhead: nav.refreshAhead });
+    dispose() {
+      activeStacks?.dispose();
+      activeStacks = null;
+    },
+  });
+
+  function clearHiddenStartWait() {
+    if (hiddenStartTimer !== null) {
+      window.clearTimeout(hiddenStartTimer);
+      hiddenStartTimer = null;
+    }
+    if (detachOverviewSettled !== null) {
+      detachOverviewSettled();
+      detachOverviewSettled = null;
+    }
+  }
+
+  /** @returns {boolean} */
+  function isOverviewPrimarySettled() {
+    const store = mb.objects;
+    if (!store || typeof store.peekProjection !== "function") {
+      return false;
+    }
+    const pulseSnap = store.peekProjection({
+      name: "git-pulse",
+      params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+    });
+    if (!pulseSnap || typeof pulseSnap !== "object") {
+      return false;
+    }
+    const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
+    if (pulseRec.is_repo === false) {
+      return true;
+    }
+    const progress =
+      pulseRec.progress && typeof pulseRec.progress === "object"
+        ? /** @type {Record<string, unknown>} */ (pulseRec.progress)
+        : null;
+    if (progress?.state !== "ready") {
+      return false;
+    }
+    const updatesSnap = store.peekProjection({
+      name: "updates",
+      params: { window: "30d", scope: "default" },
+    });
+    return Boolean(updatesSnap && typeof updatesSnap === "object");
+  }
+
+  /**
+   * @param {boolean} visibleNow
+   * @returns {Promise<unknown>}
+   */
+  function startPanelWork(visibleNow) {
+    if (panelStarted || windowDisposed) {
+      return initialStartPromise ?? Promise.resolve();
+    }
+    panelStarted = true;
+    clearHiddenStartWait();
+    activeStacks = watchStacks(
+      (index) => {
+        const hadMembership = stackIndex.byPull.size > 0;
+        stackIndex = index;
+        controller.setStacks(index);
+        if (!windowDisposed && painted.size > 0 && (hadMembership || index.byPull.size > 0)) {
+          queueWindow();
+        }
+      },
+      visibleNow,
+      refreshAhead,
+      requests,
+    );
+    initialStartPromise = controller.start({ shown: visibleNow, refreshAhead });
+    return initialStartPromise;
+  }
+
+  const pathname = typeof window !== "undefined" ? (window.location?.pathname ?? "") : "";
+  const isPullsRoute =
+    pathname === "/pulls" || pathname.startsWith("/pull/") || pathname.startsWith("/stack/");
+  const shouldDeferHiddenStart = !nav.shown && refreshAhead && !isPullsRoute;
+
+  if (!shouldDeferHiddenStart || isOverviewPrimarySettled()) {
+    startPanelWork(nav.shown);
+  } else {
+    const onOverviewSettled = () => {
+      startPanelWork(panelShown);
+    };
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("metabrowser:overview-primary-settled", onOverviewSettled, {
+        once: true,
+      });
+      detachOverviewSettled = () => {
+        window.removeEventListener("metabrowser:overview-primary-settled", onOverviewSettled);
+      };
+    }
+    hiddenStartTimer = window.setTimeout(() => {
+      hiddenStartTimer = null;
+      startPanelWork(panelShown);
+    }, HIDDEN_PREFETCH_CEILING_MS);
+  }
   showFileOwner(nav.current, nav.file ?? null);
   const unwatchPage = tab.onPageChange(followCurrentFile);
   followCurrentFile();
@@ -7376,16 +7492,25 @@ export function mountPullsPanel(container, ctx, mb) {
     stacks,
     requests,
     open: tab.open,
+    ensureStarted: () => startPanelWork(panelShown),
   });
   setActivePullsPanel(sharedSession);
 
   return Object.freeze({
     topPull: () => controller.topPull(),
     /** Quick Search selected this pull request (`pick`). @param {number} number */
-    pick: (number) => controller.pick(number),
+    pick: (number) => {
+      if (!panelStarted) {
+        startPanelWork(panelShown);
+      }
+      return controller.pick(number);
+    },
     /** @param {boolean} visible */
     setShown(visible) {
       panelShown = visible;
+      if (visible && !panelStarted) {
+        startPanelWork(true);
+      }
       if (!visible) {
         operational.update(null);
       }
@@ -7400,7 +7525,9 @@ export function mountPullsPanel(container, ctx, mb) {
         revealedPlace.scrollTop = tab.scrollRoot.scrollTop;
       }
       stacks.setShown(visible);
-      controller.setShown(visible);
+      if (panelStarted) {
+        controller.setShown(visible);
+      }
       if (visible) {
         operational.update(controller.operation());
         queueWindow();
@@ -7424,6 +7551,9 @@ export function mountPullsPanel(container, ctx, mb) {
      * @param {{preserveScroll?: boolean, again?: boolean, stack?: number | null}} [options]
      */
     setCurrent(number, file = null, options) {
+      if ((number !== null || (options?.stack ?? null) !== null) && !panelStarted) {
+        startPanelWork(panelShown);
+      }
       if (currentRow !== null && currentRow !== number) {
         trees.get(currentRow)?.controller.cancelWalk();
       }
@@ -7554,6 +7684,7 @@ export function mountPullsPanel(container, ctx, mb) {
         setActivePullsPanel(null);
       }
       windowDisposed = true;
+      clearHiddenStartWait();
       cancelCoreSample();
       if (windowFrame !== null) {
         window.cancelAnimationFrame(windowFrame);
@@ -7606,6 +7737,7 @@ export function mountPullsPanel(container, ctx, mb) {
  *   readonly stacks: ReturnType<typeof watchStacks>,
  *   readonly requests: import("./operational-requests.js").OperationalRequests,
  *   readonly open: PullsDependencies["open"],
+ *   readonly ensureStarted?: () => void,
  * }} ActivePullsPanel
  */
 

@@ -571,3 +571,50 @@ def test_overview_two_section_split_persisted_collapse_and_zero_duplicate_fetche
     assert step["afterCollapsePulse"] == {"pulseExpanded": "false", "recentExpanded": "true"}
     assert step["afterRemount1"] == {"pulseExpanded": "false", "recentExpanded": "true"}
     assert step["afterRemount2"] == {"pulseExpanded": "true", "recentExpanded": "false"}
+
+
+def test_overview_decoupled_recent_activity_loading_preservation_and_idle_preload_gates(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "mb-qdt9 decoupled Recent Activity, Overview loading preservation, and root idle preloading gates"
+    ]
+    assert step["recreatedOverviewLoading"] == 0
+    assert step["updatesStartedWhilePulseIndexing"] is True
+    assert step["recentPaintedWhilePulseIndexing"] == [
+        "Early updates row painted while git-pulse indexes"
+    ]
+    assert step["ghManyReleases"] == {
+        "preloadedSheets": ["pulse-tab.css", "activity.css", "contributors.css"],
+        "warmedPulse30dChurn": True,
+        "warmedContributors": True,
+        "activityPostBody": {"speculative": True},
+        "releasesPostBody": {"speculative": True},
+        "githubRequestCount": 6,
+    }
+    assert step["ghFewReleases"]["activityPostBody"] == {"speculative": True}
+    assert step["ghFewReleases"]["releasesPostBody"] is None
+    assert step["ghRateLimited"]["activityPostBody"] is None
+    assert step["ghRateLimited"]["releasesPostBody"] is None
+    assert step["ghRateLimited"]["githubRequestCount"] == 2
+    assert step["localGitRoot"] == {
+        "preloadedSheets": ["pulse-tab.css", "activity.css", "contributors.css"],
+        "warmedPulse30dChurn": True,
+        "warmedContributors": True,
+        "activityPostBody": None,
+        "releasesPostBody": None,
+        "githubRequestCount": 0,
+    }
+    assert step["subfolderCheck"]["preloadedSheets"] == []
+    assert step["subfolderCheck"]["warmedPulse30dChurn"] is False
+    assert step["subfolderCheck"]["warmedContributors"] is False
+    assert step["subfolderCheck"]["activityPostBody"] is None
+    assert step["subfolderCheck"]["releasesPostBody"] is None
+    assert step["plainFolderCheck"] == {
+        "preloadedSheets": [],
+        "warmedPulse30dChurn": False,
+        "warmedContributors": False,
+        "activityPostBody": None,
+        "releasesPostBody": None,
+        "githubRequestCount": 0,
+    }

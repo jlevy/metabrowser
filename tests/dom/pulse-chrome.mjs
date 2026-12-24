@@ -253,6 +253,34 @@ let failure = null;
 const report = {};
 
 try {
+  await cdp.send("Page.enable");
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      window.__recreatedLoading = 0;
+      const lastBySlot = new WeakMap();
+      const SLOT_SEL = ".folder-activity-state-slot, .folder-pulse-state-slot, .folder-contributors-state-slot, .repo-pulse-history, .repo-recent-activity-status";
+      const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (!(m.target instanceof Element) || !m.target.matches(SLOT_SEL)) continue;
+          const addedLoading = [...m.addedNodes].filter(
+            (n) => n instanceof Element && n.classList.contains("mb-delayed-loading"),
+          );
+          if (addedLoading.length > 0) {
+            const prev = lastBySlot.get(m.target);
+            for (const el of addedLoading) {
+              if (prev && prev !== el) {
+                window.__recreatedLoading += 1;
+              }
+              lastBySlot.set(m.target, el);
+            }
+          } else if (m.addedNodes.length > 0) {
+            lastBySlot.delete(m.target);
+          }
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    })();`,
+  });
   await cdp.send("Network.enable");
   const recordedUrls = [];
   cdp.on("Network.requestWillBeSent", (params) => {
@@ -659,7 +687,13 @@ try {
       return Boolean(m && m.counterpartHref === "https://github.com/octo/demo/pulse" && m.kpiCount >= 5);
     })()`,
   );
-  report.directHash = { ok: true };
+  const directHashRecreatedLoading = await d.evaluate(`window.__recreatedLoading ?? 0`);
+  assert.equal(
+    directHashRecreatedLoading,
+    0,
+    `direct /view/#pulse recreated loading nodes ${directHashRecreatedLoading} time(s)`,
+  );
+  report.directHash = { ok: true, recreatedLoading: directHashRecreatedLoading };
 
   // ── 3. GitHub repo subfolder (`/view/src/`): NO Pulse tab & 0 pulse requests ──
   await resetToBlank();
@@ -684,6 +718,8 @@ try {
       u.includes("pulse-view") ||
       u.includes("pulse-model") ||
       u.includes("pulse-tab.css") ||
+      u.includes("activity.css") ||
+      u.includes("contributors.css") ||
       u.includes("/api/git/pulse"),
   );
   assert.ok(
@@ -752,6 +788,8 @@ try {
       u.includes("pulse-view") ||
       u.includes("pulse-model") ||
       u.includes("pulse-tab.css") ||
+      u.includes("activity.css") ||
+      u.includes("contributors.css") ||
       u.includes("/api/git/pulse"),
   );
   assert.ok(!plainCheck.tabs.includes("pulse"));

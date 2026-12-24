@@ -1196,3 +1196,43 @@ def test_a_warmed_pull_request_reads_its_guides_first_step() -> None:
         "/api/plugin/github/guided-review?number=7&step=1",
         "/api/plugin/github/pull-markdown?number=7&part=body",
     ]
+
+
+def test_hidden_pulls_panel_startup_deferral_and_wakeup_paths() -> None:
+    """Hidden mountPullsPanel startup defers on non-Pulls routes until Overview settles or
+    the ceiling timer fires, wakes on every interaction path, executes retry: true on explicit
+    Refresh while deferred, and cleans up timers/listeners on dispose (Review A3)."""
+
+    facts = run_session("github-pulls-deferral-behavior.js")
+    assert facts["eventWakeResult"] == {
+        "deferredReqs": 0,
+        "ceilingMs": 1500,
+        "startedAfterEvent": True,
+        "ceilingClearedAfterEvent": True,
+        "listenersAfterEvent": 0,
+    }
+    assert facts["ceilingWakeResult"] == {
+        "startedAfterCeiling": True,
+        "listenersAfterCeiling": 0,
+    }
+    assert facts["immediateRoutes"] == {
+        "/pulls": {"startedImmediately": True, "ceilingTimerCount": 0},
+        "/pull/7": {"startedImmediately": True, "ceilingTimerCount": 0},
+        "/stack/1": {"startedImmediately": True, "ceilingTimerCount": 0},
+    }
+    assert facts["alreadySettledStarted"] is True
+    for label in ("setShown", "setCurrentPull", "setCurrentStack", "pick", "ensureStarted"):
+        assert facts["directWakeups"][label] == {
+            "started": True,
+            "ceilingCleared": True,
+            "listenerCleared": True,
+        }
+    assert facts["explicitRefreshResult"] == {
+        "startedCatalogGet": True,
+        "executedRetryRefresh": True,
+    }
+    assert facts["disposeCleanupResult"] == {
+        "timersAfterDispose": 0,
+        "listenersAfterDispose": 0,
+        "requestsAfterDispose": 0,
+    }

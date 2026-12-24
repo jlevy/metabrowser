@@ -340,6 +340,34 @@ let failure = null;
 const report = {};
 
 try {
+  await cdp.send("Page.enable");
+  await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      window.__recreatedLoading = 0;
+      const lastBySlot = new WeakMap();
+      const SLOT_SEL = ".folder-activity-state-slot, .folder-pulse-state-slot, .folder-contributors-state-slot, .repo-pulse-history, .repo-recent-activity-status";
+      const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (!(m.target instanceof Element) || !m.target.matches(SLOT_SEL)) continue;
+          const addedLoading = [...m.addedNodes].filter(
+            (n) => n instanceof Element && n.classList.contains("mb-delayed-loading"),
+          );
+          if (addedLoading.length > 0) {
+            const prev = lastBySlot.get(m.target);
+            for (const el of addedLoading) {
+              if (prev && prev !== el) {
+                window.__recreatedLoading += 1;
+              }
+              lastBySlot.set(m.target, el);
+            }
+          } else if (m.addedNodes.length > 0) {
+            lastBySlot.delete(m.target);
+          }
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    })();`,
+  });
   await cdp.send("Network.enable");
   const recordedUrls = [];
   cdp.on("Network.requestWillBeSent", (params) => {
@@ -480,6 +508,12 @@ try {
   assert.ok(
     Math.abs(afterLight.readmeTop - beforeStanding.readmeTop) <= TOLERANCE_PX,
     `README shifted on standing arrival: ${beforeStanding.readmeTop} -> ${afterLight.readmeTop}`,
+  );
+  const recreatedOverviewLoading = await d.evaluate(`window.__recreatedLoading ?? 0`);
+  assert.equal(
+    recreatedOverviewLoading,
+    0,
+    `Overview recreated loading nodes ${recreatedOverviewLoading} time(s)`,
   );
 
   // Standing content checks.
@@ -1134,7 +1168,10 @@ try {
       u.startsWith(plainFolderBase) &&
       (u.includes("/api/git/pulse") ||
         u.includes("/api/updates") ||
-        u.includes("/api/plugin/github/repo-metadata")),
+        u.includes("/api/plugin/github/repo-metadata") ||
+        u.includes("pulse-tab.css") ||
+        u.includes("activity.css") ||
+        u.includes("contributors.css")),
   );
   assert.equal(plainCheck.hasStanding, false, "plain folder should not emit standing row");
   assert.deepEqual(plainCheck.panels, ["File Overview", "README"]);

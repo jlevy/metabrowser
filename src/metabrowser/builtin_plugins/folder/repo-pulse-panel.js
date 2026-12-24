@@ -53,6 +53,183 @@ export const OVERVIEW_RAIL_MAX_TOPICS = 6;
 // Mirrors FIRST_ROLLUP_WAIT_MS in file-overview-panel.js: fast cached pulse answers paint on
 // frame 0 without growing the panel after commit; slower indexing paints the loading skeleton.
 export const FIRST_PULSE_WAIT_MS = 100;
+// Idle preload fires on the next idle browser frame via `requestIdleCallback` (bounded by this
+// ceiling on browsers without `requestIdleCallback`), warming sibling root tabs only after
+// Overview has painted and cleanly cancelling on disposal before it runs.
+const OVERVIEW_IDLE_PRELOAD_TIMEOUT_MS = 1500;
+// `repo-metadata` already embeds the latest 10 releases; only warm full `"github-releases"`
+// pagination when the repository has more releases than that preview carries.
+const OVERVIEW_RELEASES_PRELOAD_THRESHOLD = 10;
+// Matches `CONTRIBUTORS_PAGE_LIMIT` in `contributors-model.js` so warming `"git-contributors"`
+// hits the exact projection key `Contributors (C)` acquires on first click.
+const OVERVIEW_CONTRIBUTORS_PRELOAD_LIMIT = "50";
+const OVERVIEW_PRIMARY_SETTLED_EVENT = "metabrowser:overview-primary-settled";
+
+/** @type {WeakSet<Document>} */
+const preloadedTabStylesByDoc = new WeakSet();
+let tabModulesPreloaded = false;
+/** @type {WeakMap<MetabrowserObjectsApi, string>} */
+const notifiedOverviewSettledRevByStore = new WeakMap();
+
+/**
+ * Notify deferred hidden panels (such as the sidebar Pulls panel) once Overview's primary
+ * projections (`git-pulse` and `updates`) have settled for the current scope revision.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ */
+function notifyOverviewPrimarySettled(mb) {
+  const store = mb.objects;
+  if (!store || typeof store.peekProjection !== "function") {
+    return;
+  }
+  const rev = String(store.scope?.().revision ?? "");
+  if (notifiedOverviewSettledRevByStore.get(store) === rev) {
+    return;
+  }
+  const pulseSnap = store.peekProjection({
+    name: "git-pulse",
+    params: { window: "all", scope: "default", include_churn: "0", sync: "0" },
+  });
+  if (!pulseSnap || typeof pulseSnap !== "object") {
+    return;
+  }
+  const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
+  const pulseDone =
+    pulseRec.is_repo === false ||
+    (pulseRec.progress &&
+      typeof pulseRec.progress === "object" &&
+      /** @type {Record<string, unknown>} */ (pulseRec.progress).state === "ready");
+  if (!pulseDone) {
+    return;
+  }
+  const updatesSnap = store.peekProjection({
+    name: "updates",
+    params: { window: "30d", scope: "default" },
+  });
+  if (pulseRec.is_repo !== false && (!updatesSnap || typeof updatesSnap !== "object")) {
+    return;
+  }
+  notifiedOverviewSettledRevByStore.set(store, rev);
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    try {
+      window.dispatchEvent(new Event(OVERVIEW_PRIMARY_SETTLED_EVENT));
+    } catch {
+      // Ignore in minimal browserless harnesses without `Event`.
+    }
+  }
+}
+
+/**
+ * Whether a GitHub projection snapshot currently carries a refresh-outcome hold (`autoPause`),
+ * an active `rate_limited` hold, or `not_github` status so idle speculative warming stays silent.
+ *
+ * @param {unknown} snapshot
+ * @returns {boolean}
+ */
+function isGitHubSnapshotAutoPaused(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") {
+    return false;
+  }
+  const rec = /** @type {Record<string, unknown>} */ (snapshot);
+  if (rec.state === "not_github") {
+    return true;
+  }
+  const { refreshOutcomePolicy } = refreshOutcomeSdk();
+  const reason = typeof rec.reason === "string" ? rec.reason : "";
+  if (refreshOutcomePolicy(reason)?.autoPause === true) {
+    return true;
+  }
+  const last =
+    rec.last_refresh && typeof rec.last_refresh === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+      : null;
+  const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+  if (refreshOutcomePolicy(outcome)?.autoPause === true) {
+    return true;
+  }
+  if (reason === "rate_limited" || outcome === "rate_limited") {
+    const rawReset =
+      typeof rec.rate_limit_reset_at === "string" && rec.rate_limit_reset_at
+        ? rec.rate_limit_reset_at
+        : typeof last?.reset_at === "string" && last.reset_at
+          ? last.reset_at
+          : null;
+    if (!rawReset) {
+      return true;
+    }
+    const resetMs = Date.parse(rawReset);
+    return !Number.isFinite(resetMs) || resetMs > Date.now();
+  }
+  return false;
+}
+
+/**
+ * Extract `releases_total` from a `"repo-metadata"` snapshot, returning `null` when unknown.
+ *
+ * @param {unknown} metaSnap
+ * @returns {number | null}
+ */
+function readReleasesTotal(metaSnap) {
+  if (!metaSnap || typeof metaSnap !== "object") {
+    return null;
+  }
+  const rec = /** @type {Record<string, unknown>} */ (metaSnap);
+  if (typeof rec.releases_total === "number" && Number.isFinite(rec.releases_total)) {
+    return Math.max(0, Math.trunc(rec.releases_total));
+  }
+  const repo =
+    rec.repository && typeof rec.repository === "object"
+      ? /** @type {Record<string, unknown>} */ (rec.repository)
+      : null;
+  const standing =
+    repo?.standing && typeof repo.standing === "object"
+      ? /** @type {Record<string, unknown>} */ (repo.standing)
+      : null;
+  if (typeof standing?.releases_total === "number" && Number.isFinite(standing.releases_total)) {
+    return Math.max(0, Math.trunc(standing.releases_total));
+  }
+  return null;
+}
+
+/**
+ * Preload sibling root tab JS modules and stylesheets at idle with zero API cost.
+ * Strictly invoked from Git / GitHub repository root Overview (`path === ""`, `is_repo === true`).
+ *
+ * @param {Document} doc
+ */
+export function preloadRootTabAssets(doc) {
+  if (
+    doc &&
+    !preloadedTabStylesByDoc.has(doc) &&
+    doc.head &&
+    typeof doc.createElement === "function"
+  ) {
+    preloadedTabStylesByDoc.add(doc);
+    for (const sheet of ["./pulse-tab.css", "./activity.css", "./contributors.css"]) {
+      const href = new URL(sheet, import.meta.url).href;
+      const exists =
+        typeof doc.querySelector === "function" &&
+        Boolean(
+          doc.querySelector(`link[rel="stylesheet"][href="${href}"]`) ||
+            doc.querySelector(`link[rel="preload"][href="${href}"]`),
+        );
+      if (exists) {
+        continue;
+      }
+      const link = doc.createElement("link");
+      link.rel = "preload";
+      link.setAttribute("as", "style");
+      link.href = href;
+      doc.head.append(link);
+    }
+  }
+  if (!tabModulesPreloaded) {
+    tabModulesPreloaded = true;
+    void import("./pulse-view.js").catch(() => {});
+    void import("./activity-view.js").catch(() => {});
+    void import("./contributors-view.js").catch(() => {});
+  }
+}
 
 const UTC_MONTHS = Object.freeze([
   "Jan",
@@ -504,6 +681,156 @@ function parseOverviewRelease(raw) {
 }
 
 /**
+ * Map up to `OVERVIEW_RECENT_ITEMS` rows from a cached `/api/updates` snapshot into Overview
+ * `RecentActivityRow` records so `Recent Activity` can paint immediately without waiting on
+ * `git-pulse` indexing to complete.
+ *
+ * @param {unknown} updatesSnapshot
+ * @param {ReturnType<typeof parseGitHubIdentityLookup>} ghLookup
+ * @param {(oid: string) => string} fmtCommit
+ * @returns {RecentActivityRow[]}
+ */
+function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
+  /** @type {RecentActivityRow[]} */
+  const updatesMapped = [];
+  const rawUpdatesRows =
+    updatesSnapshot &&
+    typeof updatesSnapshot === "object" &&
+    Array.isArray(/** @type {Record<string, unknown>} */ (updatesSnapshot).rows)
+      ? /** @type {readonly unknown[]} */ (
+          /** @type {Record<string, unknown>} */ (updatesSnapshot).rows
+        )
+      : [];
+  for (const raw of rawUpdatesRows) {
+    if (updatesMapped.length >= OVERVIEW_RECENT_ITEMS) {
+      break;
+    }
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const rowType = rec.type === "update" ? "update" : rec.type === "event" ? "event" : null;
+    const id = typeof rec.id === "string" && rec.id ? rec.id : "";
+    const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
+    if (!rowType || !id || !title) {
+      continue;
+    }
+    const subjectObj =
+      rec.subject && typeof rec.subject === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.subject)
+        : null;
+    const subjectType = typeof subjectObj?.type === "string" ? subjectObj.type : "";
+    let primaryKind = "commit";
+    if (rowType === "event" && typeof rec.kind === "string" && rec.kind) {
+      primaryKind = rec.kind;
+    } else if (rowType === "update") {
+      const countsObj =
+        rec.counts && typeof rec.counts === "object"
+          ? /** @type {Record<string, unknown>} */ (rec.counts)
+          : {};
+      if (typeof countsObj.pushes === "number" || typeof countsObj.commits === "number") {
+        primaryKind = typeof countsObj.pushes === "number" ? "push" : "commit";
+      } else if (typeof countsObj.comments === "number") {
+        primaryKind = subjectType === "issue" ? "issue-comment" : "comment";
+      } else if (typeof countsObj.reviews === "number") {
+        primaryKind = "approved";
+      } else if (subjectType === "pull-request") {
+        primaryKind = "comment";
+      } else if (subjectType === "issue") {
+        primaryKind = "issue-comment";
+      } else if (subjectType === "release") {
+        primaryKind = "release";
+      } else if (subjectType === "commit") {
+        primaryKind = "commit";
+      } else {
+        const firstKey = Object.keys(countsObj)[0];
+        if (firstKey) {
+          primaryKind = firstKey;
+        }
+      }
+    }
+    /** @type {RecentActivityRow["kind"]} */
+    let kind = "commit";
+    let icon = "gitCommitHorizontal";
+    if (
+      primaryKind === "opened" ||
+      primaryKind === "merged" ||
+      primaryKind === "closed" ||
+      primaryKind === "approved" ||
+      primaryKind === "changes-requested" ||
+      primaryKind === "comment"
+    ) {
+      kind = "pull";
+      icon = "pull";
+    } else if (
+      primaryKind === "issue-opened" ||
+      primaryKind === "issue-closed" ||
+      primaryKind === "issue-comment"
+    ) {
+      kind = "issue";
+      icon = "issue";
+    } else if (primaryKind === "release") {
+      kind = "release";
+      icon = "tag";
+    } else if (
+      primaryKind === "branch-created" ||
+      primaryKind === "branch-deleted" ||
+      primaryKind === "force-push" ||
+      primaryKind === "ref-moved" ||
+      primaryKind === "tag-created"
+    ) {
+      kind = "branch";
+      icon = primaryKind === "tag-created" ? "tag" : "gitBranch";
+    }
+    const detailObj =
+      rec.detail && typeof rec.detail === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.detail)
+        : null;
+    /** @type {PulseRefPill | null} */
+    let refPill = null;
+    if (typeof detailObj?.tag_name === "string" && detailObj.tag_name.trim()) {
+      refPill = buildPulseRefPill(detailObj.tag_name, "tag");
+    } else if (typeof detailObj?.branch === "string" && detailObj.branch.trim()) {
+      refPill = buildPulseRefPill(detailObj.branch, "local");
+    } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
+      refPill = buildPulseRefPill(subjectObj.id, "local");
+    }
+    const fullCommitOid =
+      subjectType === "commit" && typeof subjectObj?.id === "string" && subjectObj.id.trim()
+        ? subjectObj.id.trim()
+        : typeof detailObj?.sha === "string" && detailObj.sha.trim()
+          ? detailObj.sha.trim()
+          : null;
+    const commitSha = fullCommitOid ? fmtCommit(fullCommitOid) : null;
+    const relHref = safeRelativeHref(rec.href);
+    const extHref = relHref ? null : safeHttpUrl(rec.href);
+    const normalizedActor = normalizeActorWithLookup(rec.actor, ghLookup, {
+      commitOid: fullCommitOid,
+    });
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    updatesMapped.push(
+      Object.freeze({
+        id: `${rowType}:${id}`,
+        kind,
+        icon,
+        title,
+        subtitle: null,
+        refPill,
+        commitSha,
+        actorName: normalizedActor.name,
+        actorLogin: normalizedActor.login,
+        avatarUrl: normalizedActor.avatarUrl,
+        href: relHref ?? extHref,
+        external: Boolean(extHref && !relHref),
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+      }),
+    );
+  }
+  return updatesMapped;
+}
+
+/**
  * Pure model describing every band of the `Repository Pulse` Overview panel from the shared
  * `"git-pulse"` projection, `"repo-metadata"` projection / canonical repository object, and
  * optional cached `"pulls"` collection.
@@ -733,7 +1060,13 @@ export function describeRepoPulse(
     severity,
   });
 
-  if (pulse && pulse.is_repo === false) {
+  const updatesObj =
+    options.updatesSnapshot && typeof options.updatesSnapshot === "object"
+      ? /** @type {Record<string, unknown>} */ (options.updatesSnapshot)
+      : null;
+  const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
+
+  if ((pulse && pulse.is_repo === false) || updatesObj?.is_repo === false) {
     return Object.freeze({
       state: "not_repo",
       errorMessage: null,
@@ -791,6 +1124,11 @@ export function describeRepoPulse(
   }
 
   if (!pulse || progressState === "indexing") {
+    const earlyUpdates = mapUpdatesRowsToRecentActivity(
+      options.updatesSnapshot,
+      ghLookup,
+      fmtCommit,
+    );
     return Object.freeze({
       state: "loading",
       errorMessage: null,
@@ -803,7 +1141,10 @@ export function describeRepoPulse(
       cadence: emptyCadence,
       commitBars: emptyCommitBars,
       topContributors: Object.freeze({ total: 0, rows: Object.freeze([]) }),
-      recentActivity: Object.freeze({ total: 0, rows: Object.freeze([]) }),
+      recentActivity: Object.freeze({
+        total: earlyUpdates.length,
+        rows: Object.freeze(earlyUpdates),
+      }),
     });
   }
 
@@ -871,8 +1212,6 @@ export function describeRepoPulse(
     typeof tf?.first_commit_at === "string" ? tf.first_commit_at : null,
     typeof tf?.last_commit_at === "string" ? tf.last_commit_at : null,
   );
-
-  const ghLookup = parseGitHubIdentityLookup(options.githubContributorsSnapshot);
 
   let latestCommit = null;
   if (pulse.latest_commit && typeof pulse.latest_commit === "object") {
@@ -1264,142 +1603,11 @@ export function describeRepoPulse(
   // Recent Activity digest (up to OVERVIEW_RECENT_ITEMS): prefer the shared `/api/updates`
   // projection when populated; fall back to local pulse + cached open PRs + latest release for
   // zero-CLS first paint and offline/standalone compatibility.
-  /** @type {RecentActivityRow[]} */
-  const updatesMapped = [];
-  const rawUpdatesRows =
-    options.updatesSnapshot &&
-    typeof options.updatesSnapshot === "object" &&
-    Array.isArray(/** @type {Record<string, unknown>} */ (options.updatesSnapshot).rows)
-      ? /** @type {readonly unknown[]} */ (
-          /** @type {Record<string, unknown>} */ (options.updatesSnapshot).rows
-        )
-      : [];
-  for (const raw of rawUpdatesRows) {
-    if (updatesMapped.length >= OVERVIEW_RECENT_ITEMS) {
-      break;
-    }
-    if (!raw || typeof raw !== "object") {
-      continue;
-    }
-    const rec = /** @type {Record<string, unknown>} */ (raw);
-    const rowType = rec.type === "update" ? "update" : rec.type === "event" ? "event" : null;
-    const id = typeof rec.id === "string" && rec.id ? rec.id : "";
-    const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : "";
-    if (!rowType || !id || !title) {
-      continue;
-    }
-    const subjectObj =
-      rec.subject && typeof rec.subject === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.subject)
-        : null;
-    const subjectType = typeof subjectObj?.type === "string" ? subjectObj.type : "";
-    let primaryKind = "commit";
-    if (rowType === "event" && typeof rec.kind === "string" && rec.kind) {
-      primaryKind = rec.kind;
-    } else if (rowType === "update") {
-      const countsObj =
-        rec.counts && typeof rec.counts === "object"
-          ? /** @type {Record<string, unknown>} */ (rec.counts)
-          : {};
-      if (typeof countsObj.pushes === "number" || typeof countsObj.commits === "number") {
-        primaryKind = typeof countsObj.pushes === "number" ? "push" : "commit";
-      } else if (typeof countsObj.comments === "number") {
-        primaryKind = subjectType === "issue" ? "issue-comment" : "comment";
-      } else if (typeof countsObj.reviews === "number") {
-        primaryKind = "approved";
-      } else if (subjectType === "pull-request") {
-        primaryKind = "comment";
-      } else if (subjectType === "issue") {
-        primaryKind = "issue-comment";
-      } else if (subjectType === "release") {
-        primaryKind = "release";
-      } else if (subjectType === "commit") {
-        primaryKind = "commit";
-      } else {
-        const firstKey = Object.keys(countsObj)[0];
-        if (firstKey) {
-          primaryKind = firstKey;
-        }
-      }
-    }
-    /** @type {RecentActivityRow["kind"]} */
-    let kind = "commit";
-    let icon = "gitCommitHorizontal";
-    if (
-      primaryKind === "opened" ||
-      primaryKind === "merged" ||
-      primaryKind === "closed" ||
-      primaryKind === "approved" ||
-      primaryKind === "changes-requested" ||
-      primaryKind === "comment"
-    ) {
-      kind = "pull";
-      icon = "pull";
-    } else if (
-      primaryKind === "issue-opened" ||
-      primaryKind === "issue-closed" ||
-      primaryKind === "issue-comment"
-    ) {
-      kind = "issue";
-      icon = "issue";
-    } else if (primaryKind === "release") {
-      kind = "release";
-      icon = "tag";
-    } else if (
-      primaryKind === "branch-created" ||
-      primaryKind === "branch-deleted" ||
-      primaryKind === "force-push" ||
-      primaryKind === "ref-moved" ||
-      primaryKind === "tag-created"
-    ) {
-      kind = "branch";
-      icon = primaryKind === "tag-created" ? "tag" : "gitBranch";
-    }
-    const detailObj =
-      rec.detail && typeof rec.detail === "object"
-        ? /** @type {Record<string, unknown>} */ (rec.detail)
-        : null;
-    /** @type {PulseRefPill | null} */
-    let refPill = null;
-    if (typeof detailObj?.tag_name === "string" && detailObj.tag_name.trim()) {
-      refPill = buildPulseRefPill(detailObj.tag_name, "tag");
-    } else if (typeof detailObj?.branch === "string" && detailObj.branch.trim()) {
-      refPill = buildPulseRefPill(detailObj.branch, "local");
-    } else if (subjectType === "ref" && typeof subjectObj?.id === "string") {
-      refPill = buildPulseRefPill(subjectObj.id, "local");
-    }
-    const fullCommitOid =
-      subjectType === "commit" && typeof subjectObj?.id === "string" && subjectObj.id.trim()
-        ? subjectObj.id.trim()
-        : typeof detailObj?.sha === "string" && detailObj.sha.trim()
-          ? detailObj.sha.trim()
-          : null;
-    const commitSha = fullCommitOid ? fmtCommit(fullCommitOid) : null;
-    const relHref = safeRelativeHref(rec.href);
-    const extHref = relHref ? null : safeHttpUrl(rec.href);
-    const normalizedActor = normalizeActorWithLookup(rec.actor, ghLookup, {
-      commitOid: fullCommitOid,
-    });
-    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
-    updatesMapped.push(
-      Object.freeze({
-        id: `${rowType}:${id}`,
-        kind,
-        icon,
-        title,
-        subtitle: null,
-        refPill,
-        commitSha,
-        actorName: normalizedActor.name,
-        actorLogin: normalizedActor.login,
-        avatarUrl: normalizedActor.avatarUrl,
-        href: relHref ?? extHref,
-        external: Boolean(extHref && !relHref),
-        updatedAt,
-        updatedEpoch: parseUtcEpochSeconds(updatedAt),
-      }),
-    );
-  }
+  const updatesMapped = mapUpdatesRowsToRecentActivity(
+    options.updatesSnapshot,
+    ghLookup,
+    fmtCommit,
+  );
 
   /** @type {RecentActivityRow[]} */
   const activityCandidates = [];
@@ -1645,15 +1853,16 @@ function isPlainPrimaryClick(mouse) {
  * sibling panel (`repo.recent-activity`, `mountRepoRecentActivityPanel`).
  *
  * @param {HTMLElement} container
- * @param {{path?: string, raw?: unknown}} _context
+ * @param {{path?: string, raw?: unknown}} context
  * @param {{root?: boolean, isGithub?: boolean}} data
  * @param {MetabrowserPublicSdk} mb
  * @param {{signal?: AbortSignal}} [options]
  */
-export function mountRepoPulsePanel(container, _context, data, mb, options = {}) {
+export function mountRepoPulsePanel(container, context, data, mb, options = {}) {
   const doc = container.ownerDocument ?? document;
   container.classList.add("repo-pulse-body");
   const isGithub = data?.isGithub === true;
+  const isRootPath = (context?.path || "") === "";
 
   const mainEl = doc.createElement("div");
   mainEl.className = "repo-pulse-main";
@@ -2074,16 +2283,19 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
   /** @param {RepoPulseDescription} desc */
   function paintHistoryAndCadence(desc) {
-    const sig = JSON.stringify({
-      state: desc.state,
-      errorMessage: desc.errorMessage,
-      errorRetryable: desc.errorRetryable,
-      history: desc.history,
-      counts: desc.counts,
-      contributorsTotal: desc.topContributors.total,
-      cadence: desc.cadence,
-      commitBars: desc.commitBars,
-    });
+    const sig =
+      desc.state === "loading"
+        ? "loading"
+        : JSON.stringify({
+            state: desc.state,
+            errorMessage: desc.errorMessage,
+            errorRetryable: desc.errorRetryable,
+            history: desc.history,
+            counts: desc.counts,
+            contributorsTotal: desc.topContributors.total,
+            cadence: desc.cadence,
+            commitBars: desc.commitBars,
+          });
     if (sig === lastHistorySig) {
       return;
     }
@@ -2483,12 +2695,183 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
   let lastAutoPulseRevision = mb.objects.scope().revision;
   let pinChangedEventSeen = window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
 
+  // Idle root-Overview preloader: strictly gated on repository root (`path === ""`,
+  // `is_repo === true`, `!pinStale`) after Overview's initial paint settles.
+  /** @type {MetabrowserProjectionHandle[]} */
+  const preloadHandles = [];
+  /** @type {(() => void) | null} */
+  let cancelIdlePreload = null;
+  /** @type {(() => void) | null} */
+  let cancelReleasesPreload = null;
+  let idlePreloadScheduled = false;
+  let idlePreloadExecuted = false;
+  let releasesPreloadScheduled = false;
+
+  function clearIdlePreload() {
+    if (cancelIdlePreload) {
+      cancelIdlePreload();
+      cancelIdlePreload = null;
+    }
+    if (cancelReleasesPreload) {
+      cancelReleasesPreload();
+      cancelReleasesPreload = null;
+    }
+    for (const handle of preloadHandles.splice(0)) {
+      handle.release();
+    }
+  }
+
+  /**
+   * Schedule an idle callback via `mb.whenIdle` when available, ignoring stripped browserless
+   * sandboxes whose VM global omits `performance` / `requestIdleCallback`.
+   *
+   * @param {() => void} fn
+   * @returns {(() => void) | null}
+   */
+  function scheduleIdleTask(fn) {
+    if (typeof mb.whenIdle !== "function") {
+      return null;
+    }
+    try {
+      return mb.whenIdle(fn, { timeout: OVERVIEW_IDLE_PRELOAD_TIMEOUT_MS });
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {unknown} metaSnap */
+  function maybeScheduleReleasesPreload(metaSnap) {
+    if (
+      !isGithub ||
+      !isRootPath ||
+      disposed ||
+      releasesPreloadScheduled ||
+      !idlePreloadExecuted ||
+      pinChangedEventSeen ||
+      window.MetabrowserSourcePinGuard?.hasChanged?.() === true ||
+      typeof mb.whenIdle !== "function"
+    ) {
+      return;
+    }
+    if (isGitHubSnapshotAutoPaused(metaSnap)) {
+      return;
+    }
+    const releasesTotal = readReleasesTotal(metaSnap);
+    if (releasesTotal === null || releasesTotal <= OVERVIEW_RELEASES_PRELOAD_THRESHOLD) {
+      return;
+    }
+    releasesPreloadScheduled = true;
+    cancelReleasesPreload = scheduleIdleTask(() => {
+      cancelReleasesPreload = null;
+      if (
+        disposed ||
+        pinChangedEventSeen ||
+        window.MetabrowserSourcePinGuard?.hasChanged?.() === true
+      ) {
+        return;
+      }
+      try {
+        preloadHandles.push(
+          mb.objects.projection({ name: "github-releases" }, { speculative: true }),
+        );
+      } catch {
+        // Projection not registered in stripped harnesses.
+      }
+    });
+  }
+
+  function scheduleRootIdlePreload() {
+    if (
+      !isRootPath ||
+      disposed ||
+      idlePreloadScheduled ||
+      detectRootKind() === "folder" ||
+      typeof mb.whenIdle !== "function"
+    ) {
+      return;
+    }
+    idlePreloadScheduled = true;
+    cancelIdlePreload = scheduleIdleTask(() => {
+      cancelIdlePreload = null;
+      if (
+        disposed ||
+        !isRootPath ||
+        detectRootKind() === "folder" ||
+        pinChangedEventSeen ||
+        window.MetabrowserSourcePinGuard?.hasChanged?.() === true
+      ) {
+        return;
+      }
+      const livePulse = pulseHandle.get();
+      if (
+        !livePulse ||
+        typeof livePulse !== "object" ||
+        /** @type {Record<string, unknown>} */ (livePulse).is_repo === false
+      ) {
+        return;
+      }
+      idlePreloadExecuted = true;
+      // 1. Zero-API-cost asset prefetch (tab modules + stylesheets).
+      preloadRootTabAssets(doc);
+      // 2. Local Git projection warming (0 GitHub API cost).
+      try {
+        preloadHandles.push(
+          mb.objects.projection({
+            name: "git-pulse",
+            params: { window: "30d", scope: "default", include_churn: "1", sync: "0" },
+          }),
+        );
+      } catch {
+        // Ignore when projection is unavailable.
+      }
+      try {
+        preloadHandles.push(
+          mb.objects.projection({
+            name: "git-contributors",
+            params: {
+              window: "all",
+              scope: "default",
+              sort: "commits",
+              include_bots: "1",
+              include_coauthors: "0",
+              limit: OVERVIEW_CONTRIBUTORS_PRELOAD_LIMIT,
+              sync: "0",
+            },
+          }),
+        );
+      } catch {
+        // Ignore when projection is unavailable.
+      }
+      // 3. Speculative GitHub warming (<= 3 core pts total, 0 GraphQL pts, honoring autoPause).
+      if (isGithub) {
+        const currentMeta =
+          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null;
+        if (!isGitHubSnapshotAutoPaused(currentMeta)) {
+          try {
+            preloadHandles.push(
+              mb.objects.projection(
+                { name: "github-activity", params: { window: "30d" } },
+                { speculative: true },
+              ),
+            );
+          } catch {
+            // Ignore when projection is unavailable.
+          }
+          maybeScheduleReleasesPreload(currentMeta);
+        }
+      }
+    });
+  }
+
   function repaint() {
     if (disposed) {
       return;
     }
     const pinStale =
       pinChangedEventSeen || window.MetabrowserSourcePinGuard?.hasChanged?.() === true;
+    if (pinStale) {
+      clearIdlePreload();
+    }
     const currentRevision = mb.objects.scope().revision;
     // Re-fetch at most once per distinct revision when a non-stale scope switch invalidates git-pulse.
     // Never auto-retry on a stale-pinned page (`409 pin_changed`): every guarded request would be refused.
@@ -2634,6 +3017,11 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
 
     if (desc.state !== "loading") {
       resolveInitial();
+      notifyOverviewPrimarySettled(mb);
+    }
+    if (!pinStale && desc.state === "ready" && pulseObj && pulseObj.is_repo !== false) {
+      scheduleRootIdlePreload();
+      maybeScheduleReleasesPreload(metaSnap);
     }
   }
 
@@ -2675,6 +3063,7 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
       return;
     }
     disposed = true;
+    clearIdlePreload();
     clearTimeout(readyTimer);
     resolveInitial();
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -2759,15 +3148,16 @@ export function mountRepoPulsePanel(container, _context, data, mb, options = {})
  * `Activity` (`Y`) with zero duplicate fetches.
  *
  * @param {HTMLElement} container
- * @param {{path?: string, raw?: unknown}} _context
+ * @param {{path?: string, raw?: unknown}} context
  * @param {{root?: boolean, isGithub?: boolean}} data
  * @param {MetabrowserPublicSdk} mb
  * @param {{signal?: AbortSignal}} [options]
  */
-export function mountRepoRecentActivityPanel(container, _context, data, mb, options = {}) {
+export function mountRepoRecentActivityPanel(container, context, data, mb, options = {}) {
   const doc = container.ownerDocument ?? document;
   container.classList.add("repo-recent-activity-body");
   const isGithub = data?.isGithub === true;
+  const isRootPath = (context?.path || "") === "";
 
   const statusSlot = doc.createElement("div");
   statusSlot.className = "repo-recent-activity-status";
@@ -2799,9 +3189,10 @@ export function mountRepoRecentActivityPanel(container, _context, data, mb, opti
   }
 
   /**
-   * Shared `"updates"` projection (`window=30d&scope=default`) acquired once `git-pulse`
-   * confirms a live ready repository so switching Overview -> Activity reuses the warm cache
-   * with zero extra fetches and stale/error pages never fire speculative `/api/updates` calls.
+   * Shared `"updates"` projection (`window=30d&scope=default`) acquired immediately on root
+   * repository Overview mount (decoupled from waiting on `git-pulse` `ready`) so `/api/updates`
+   * runs in parallel with indexing and switching Overview -> Activity reuses the warm cache
+   * with zero extra fetches. Hides cleanly if `/api/updates` or `git-pulse` reports `is_repo: false`.
    *
    * @type {MetabrowserProjectionHandle | null}
    */
@@ -2862,11 +3253,7 @@ export function mountRepoRecentActivityPanel(container, _context, data, mb, opti
       pulseSnap && typeof pulseSnap === "object"
         ? /** @type {Record<string, unknown>} */ (pulseSnap)
         : null;
-    const pulseProgress =
-      pulseObj?.progress && typeof pulseObj.progress === "object"
-        ? /** @type {Record<string, unknown>} */ (pulseObj.progress)
-        : null;
-    if (!pinStale && pulseObj && pulseObj.is_repo !== false && pulseProgress?.state === "ready") {
+    if (!pinStale && isRootPath && detectRootKind() !== "folder" && pulseObj?.is_repo !== false) {
       ensureUpdatesHandle();
       if (
         updatesHandle &&
@@ -2912,6 +3299,7 @@ export function mountRepoRecentActivityPanel(container, _context, data, mb, opti
       lastStatusSig = "";
       lastActivitySig = "";
       resolveInitial();
+      notifyOverviewPrimarySettled(mb);
       return;
     }
     if (slot instanceof HTMLElement) {
@@ -2922,7 +3310,10 @@ export function mountRepoRecentActivityPanel(container, _context, data, mb, opti
       updatesHandle && updatesHandle.freshness() === "pending" && updatesSnap === null,
     );
 
-    if (desc.state === "loading" || (desc.recentActivity.rows.length === 0 && updatesPending)) {
+    if (
+      (desc.state === "loading" && desc.recentActivity.rows.length === 0) ||
+      (desc.recentActivity.rows.length === 0 && updatesPending)
+    ) {
       activityList.hidden = true;
       const sig = "loading";
       if (sig !== lastStatusSig) {
@@ -2977,6 +3368,7 @@ export function mountRepoRecentActivityPanel(container, _context, data, mb, opti
         statusSlot.hidden = false;
       }
       resolveInitial();
+      notifyOverviewPrimarySettled(mb);
       return;
     }
 
@@ -2992,6 +3384,7 @@ export function mountRepoRecentActivityPanel(container, _context, data, mb, opti
     }
 
     resolveInitial();
+    notifyOverviewPrimarySettled(mb);
   }
 
   const onPinChanged = () => {

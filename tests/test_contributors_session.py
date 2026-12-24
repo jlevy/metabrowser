@@ -287,3 +287,13 @@ def test_contributor_aliases_override_precedence_and_deduped_summary(
         "contributorsTotal": 2,
         "contributorsActive30d": 2,
     }
+
+
+def test_contributors_flicker_kill_preserves_loading_node(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks"
+    ]
+    assert step["recreatedLoading"] == 0
+    assert step["stylesheetRetrySucceeded"] is True

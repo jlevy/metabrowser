@@ -413,6 +413,11 @@ $ node tests/dom/contributors-session.js
         "contributorsTotal": 2,
         "contributorsActive30d": 2
       }
+    },
+    {
+      "step": "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
+      "recreatedLoading": 0,
+      "stylesheetRetrySucceeded": true
     }
   ]
 }
