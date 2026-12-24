@@ -857,12 +857,24 @@ def _upgrade(db: sqlite3.Connection) -> bool:
 
 def _finish_upgrade(home: Path, slug: str) -> None:
     """Best-effort passive WAL checkpoint and legacy JSON sweep after an in-place upgrade."""
-    with contextlib.suppress(DirLockTimeoutError, PrivateStorageError, OSError, sqlite3.Error):
+    with contextlib.suppress(
+        DirLockTimeoutError,
+        PrivateStorageError,
+        OSError,
+        sqlite3.Error,
+        NotSqliteDatabaseError,
+        EmptyDatabaseError,
+        NewerCatalogError,
+        UnknownCatalogError,
+        CatalogUnusableError,
+    ):
         LOCAL_SQLITE_POOL.passive_checkpoint(
             home,
             _relative(slug),
             value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
             cache_kib=_CATALOG_CACHE_KIB,
+            inspect_header=_inspect_catalog_header,
+            admit_write=_admit_catalog_write,
         )
     _sweep_legacy_pulls_json(home, slug)
 

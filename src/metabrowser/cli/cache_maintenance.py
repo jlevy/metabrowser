@@ -672,8 +672,6 @@ def _source(tree: CacheTree, scan: _Scan, name: str) -> _Source:
     target = scan.measure(tree, _Target(path, _SOURCE, name))
     diagnostics = _diagnose_records(scan, path, problems)
     for store in stores_at("cache_source"):
-        if not os.path.lexists(tree.home / SOURCES / name / store.relative_path):
-            continue
         verdict = store.check(tree.home, name)
         if verdict is not None and verdict.status in ("newer", "unknown"):
             diagnostic = f"{store.relative_path}: {verdict.message}"

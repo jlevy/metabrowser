@@ -787,7 +787,7 @@ cache: problem: 1 cached source store(s) cannot be read by this release
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
   octo-demo-0123456789a/pulls/catalog.sqlite3: newer: catalog schema 99, where this release reads up to 8
-  fix: Upgrade Metabrowser to read the affected catalog(s), or clear an affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
+  fix: Upgrade Metabrowser to read this catalog, or clear the affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
 ? 0
 ```
 
@@ -801,7 +801,7 @@ cache: problem: 1 cached source store(s) cannot be read by this release
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
   octo-demo-0123456789a/pulls/catalog.sqlite3: unknown: the catalog uses an unsupported SQLite journal format
-  fix: Upgrade Metabrowser to read the affected catalog(s), or clear an affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
+  fix: Upgrade Metabrowser to read this catalog, or clear the affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
 ? 0
 ```
 

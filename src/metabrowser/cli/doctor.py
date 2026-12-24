@@ -69,6 +69,7 @@ import platform
 import re
 import shlex
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -788,33 +789,51 @@ def _overridden(check: Check, servers: str | None) -> Check:
     )
 
 
-def _incompatible_cache_sources(directory: Path) -> list[tuple[str, str, str, str]]:
-    """Read-only compatibility scan of ``<directory>/sources/*`` stores."""
+_CACHE_SCAN_DEADLINE_S: Final = 3.0
+_MAX_INCOMPATIBLE_SHOWN: Final = 10
+
+
+def _incompatible_cache_sources(
+    directory: Path,
+) -> tuple[list[tuple[str, str, str, str]], str | None, int]:
+    """Read-only compatibility scan of ``<directory>/sources/*`` stores.
+
+    Returns ``(incompatible, scan_error, skipped_count)`` where *scan_error* is non-``None``
+    when the directory listing itself could not be completed (never treating unreadable or
+    over-limit directories as clean).
+    """
 
     from metabrowser.cache.compatibility import stores_at
     from metabrowser.cache.identity import is_slug
     from metabrowser.cache.listing import ListingLimitError, list_private_directory
-    from metabrowser.cache.paths import SOURCES, source_directory
+    from metabrowser.cache.paths import SOURCES
+    from metabrowser.cache.projection import MAX_DIRECTORY_ENTRIES
     from metabrowser.home import PrivateStorageError
 
     source_stores = stores_at("cache_source")
     if not source_stores:
-        return []
+        return [], None, 0
     try:
-        names = list_private_directory(directory, SOURCES, max_entries=1024, shared="keep")
-    except (FileNotFoundError, ListingLimitError, PrivateStorageError, OSError):
-        return []
+        names = list_private_directory(
+            directory, SOURCES, max_entries=MAX_DIRECTORY_ENTRIES, shared="keep"
+        )
+    except FileNotFoundError:
+        return [], None, 0
+    except (ListingLimitError, PrivateStorageError, OSError) as exc:
+        return [], str(exc), 0
+    deadline = time.monotonic() + _CACHE_SCAN_DEADLINE_S
     found: list[tuple[str, str, str, str]] = []
-    for slug in sorted(names):
-        if not is_slug(slug):
-            continue
+    skipped = 0
+    slugs = [slug for slug in sorted(names) if is_slug(slug)]
+    for index, slug in enumerate(slugs):
+        if time.monotonic() >= deadline:
+            skipped = len(slugs) - index
+            break
         for store in source_stores:
-            if not os.path.lexists(directory / source_directory(slug) / store.relative_path):
-                continue
             verdict = store.check(directory, slug)
             if verdict is not None and verdict.status in ("newer", "unknown"):
                 found.append((slug, store.relative_path, verdict.status, verdict.message))
-    return found
+    return found, None, skipped
 
 
 def cache_check(*, app_path: str | None = None) -> Check:
@@ -915,13 +934,26 @@ def cache_check(*, app_path: str | None = None) -> Check:
                 "directory you own."
             ),
         )
-    incompatible = _incompatible_cache_sources(directory)
+    incompatible, scan_error, skipped_sources = _incompatible_cache_sources(directory)
     if incompatible:
+        shown = incompatible[:_MAX_INCOMPATIBLE_SHOWN]
         details.extend(
-            (f"{slug}/{rel}", f"{status}: {message}") for slug, rel, status, message in incompatible
+            (f"{slug}/{rel}", f"{status}: {message}") for slug, rel, status, message in shown
         )
+        if len(incompatible) > _MAX_INCOMPATIBLE_SHOWN:
+            details.append(("more", f"{len(incompatible) - _MAX_INCOMPATIBLE_SHOWN} more"))
+        if skipped_sources:
+            details.append(("unscanned", f"{skipped_sources} source(s) skipped after timeout"))
         slugs = sorted({slug for slug, _, _, _ in incompatible})
-        target = slugs[0] if len(slugs) == 1 else "<slug>"
+        shown_slugs = slugs[:_MAX_INCOMPATIBLE_SHOWN]
+        suffix = (
+            f", and {len(slugs) - _MAX_INCOMPATIBLE_SHOWN} more"
+            if len(slugs) > _MAX_INCOMPATIBLE_SHOWN
+            else ""
+        )
+        base_remedy = versioned_store("pull_catalog").remedy
+        if len(slugs) == 1:
+            base_remedy = base_remedy.replace("<slug>", slugs[0])
         summary = f"{len(incompatible)} cached source store(s) cannot be read by this release"
         return Check(
             "cache",
@@ -929,11 +961,25 @@ def cache_check(*, app_path: str | None = None) -> Check:
             "problem",
             summary,
             tuple(details),
-            Remedy(
-                "Upgrade Metabrowser to read the affected catalog(s), or clear an affected "
-                f"source with 'metab cache clean --source {target} --apply' and refresh it. "
-                f"Affected: {', '.join(slugs)}."
-            ),
+            Remedy(f"{base_remedy} Affected: {', '.join(shown_slugs)}{suffix}."),
+        )
+    if scan_error is not None:
+        details.append(("sources scan", scan_error))
+        return Check(
+            "cache",
+            heading,
+            "warning",
+            f"the cache directory is writable, but saved sources could not be scanned: {scan_error}",
+            tuple(details),
+        )
+    if skipped_sources:
+        details.append(("unscanned", f"{skipped_sources} source(s) skipped after timeout"))
+        return Check(
+            "cache",
+            heading,
+            "warning",
+            f"the cache directory is writable, but {skipped_sources} saved source(s) were not scanned in time",
+            tuple(details),
         )
     summary = "the cache directory is private and writable"
     return _cache_space(
