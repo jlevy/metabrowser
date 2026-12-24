@@ -840,6 +840,7 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
       canRefresh: false,
       refreshing: true,
       help: null,
+      action: "retry",
       failureAt: transient.envelope("?state=open").last_refresh.at,
     });
     assert.equal(transient.model().live, outage);

@@ -3440,6 +3440,104 @@ async function statusRemedies(page) {
   const otherVersion = await mount(other, false);
   say(otherVersion, "a direct link to a copy saved by another version");
   otherVersion.handle.dispose();
+  // `newer_cache` / `unknown_cache`: status line shows Reset saved data paired with Details,
+  // posts `{}` to cache-clear, ignores 409 body text, and triggers pull-refresh on 200.
+  for (const outcome of ["newer_cache", "unknown_cache"]) {
+    const cachePosts = [];
+    let clearStatus = 409;
+    globalThis.document = {
+      visibilityState: "visible",
+      addEventListener() {},
+      removeEventListener() {},
+      createElement: (tag) => new Element(tag),
+      importNode: () => new Element("svg"),
+    };
+    globalThis.window = {
+      location: { pathname: `/pull/${recorded.absent.body.number}` },
+      setTimeout: () => Symbol(),
+      clearTimeout() {},
+    };
+    const cacheEnvelope = {
+      ...structuredClone(recorded.absent.body),
+      last_refresh: {
+        outcome,
+        message: "SECRET_OUTCOME_DETAIL",
+        reset_at: null,
+        at: "2026-09-17T12:30:00Z",
+      },
+    };
+    globalThis.fetch = async (route, options = {}) => {
+      if (options.method === "POST") {
+        cachePosts.push({
+          route,
+          body: options.body,
+          contentType: options.headers?.["content-type"],
+        });
+        if (route === "/api/plugin/github/cache-clear") {
+          return {
+            status: clearStatus,
+            headers: { get: () => null },
+            json: async () =>
+              clearStatus === 409
+                ? { error: "SECRET_CACHE_CLEAR_ERROR", code: "cache_unwritable" }
+                : { cleared: 1, source: "https://github.com/octo/demo" },
+          };
+        }
+        return {
+          status: 202,
+          headers: { get: () => null },
+          json: async () => ({
+            pull: { ...structuredClone(recorded.absent.body), refreshing: true },
+          }),
+        };
+      }
+      return route.startsWith("/api/plugin/github/pull?")
+        ? { status: 200, headers: { get: () => null }, json: async () => cacheEnvelope }
+        : { status: 304, headers: { get: () => null } };
+    };
+    const container = new Element("main");
+    const handle = page.mountPullPage(
+      container,
+      { number: recorded.absent.body.number, tab: "" },
+      {
+        perf,
+        ensureAsset: async () => {},
+        whenIdle: require("./sdk-idle-fixture.js").whenIdle,
+        ensureKindAssets: async () => {},
+        ...require("./sdk-ref-fixture.js").refHelpers(document),
+        ...require("./sdk-ref-fixture.js").agesFrom(document, () => ({
+          label: "now",
+          className: "age",
+        })),
+        formatTimestamp: (seconds) => new Date(seconds * 1000).toISOString(),
+        navigation: { href: () => "/view/", async open() {} },
+        sourceKind: () => "filesystem",
+        icons: { toggle: "" },
+      },
+    );
+    await settle();
+    const status = container.querySelector(".github-pull-status");
+    const remedy = container.querySelector(".github-pull-remedy");
+    const details = container.querySelector(".github-pull-details-toggle");
+    assert.equal(remedy?.textContent, "Reset saved data", `${outcome} shows Reset saved data`);
+    assert(details && !details.hidden, `${outcome} pairs Reset saved data with Details`);
+    assert(!status.textContent.includes("SECRET_OUTCOME_DETAIL"));
+    remedy.events.get("click")();
+    await settle();
+    assert.deepEqual(cachePosts[0], {
+      route: "/api/plugin/github/cache-clear",
+      body: "{}",
+      contentType: "application/json",
+    });
+    assert(status.textContent.includes("Could not reset saved GitHub data."));
+    assert(!status.textContent.includes("SECRET_CACHE_CLEAR_ERROR"));
+    clearStatus = 200;
+    remedy.events.get("click")();
+    await settle();
+    assert.equal(cachePosts[1]?.route, "/api/plugin/github/cache-clear");
+    assert.equal(cachePosts[2]?.route, "/api/plugin/github/pull-refresh");
+    handle.dispose();
+  }
   return steps;
 }
 

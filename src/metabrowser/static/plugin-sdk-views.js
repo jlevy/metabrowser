@@ -5800,14 +5800,14 @@
     newer_cache: Object.freeze({
       text: "Saved GitHub data was written by a newer version of Metabrowser.",
       autoPause: true,
-      action: "none",
+      action: "reset_data",
       noticeVisible: true,
       severity: "error",
     }),
     unknown_cache: Object.freeze({
       text: "Saved GitHub data could not be verified for this version of Metabrowser.",
       autoPause: true,
-      action: "none",
+      action: "reset_data",
       noticeVisible: true,
       severity: "error",
     }),

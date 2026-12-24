@@ -601,6 +601,69 @@ async function run() {
     failures[name.slice("failed ".length)] =
       `${model.status} | ${op.state} | ${action} | details=${op.details !== null} | ${op.text}`;
   }
+  // Reset saved data on `newer_cache`: 409 ignores body text, 200 clears and re-fetches.
+  {
+    const resetCalls = [];
+    const resetPage = createPage();
+    const origRequest = resetPage.deps.request;
+    resetPage.deps.request = (method, route, options = {}) => {
+      resetCalls.push({ method, route, body: options.body });
+      if (route === "/api/plugin/github/cache-clear") {
+        if (resetCalls.filter((c) => c.route === route).length === 1) {
+          return Promise.resolve({
+            status: 409,
+            etag: null,
+            body: { error: "SECRET_CACHE_CLEAR_ERROR", code: "cache_unwritable" },
+          });
+        }
+        return Promise.resolve({
+          status: 200,
+          etag: null,
+          body: { cleared: 1, source: "https://github.com/octo/demo" },
+        });
+      }
+      if (route === "/api/plugin/github/pulls-refresh") {
+        return Promise.resolve({
+          status: 202,
+          etag: null,
+          body: { refresh: "started", pulls: { ...recorded.absent.body, refreshing: true } },
+        });
+      }
+      return origRequest(method, route, options);
+    };
+    const nodeAssert = require("node:assert/strict");
+    const resetCtrl = panel.createPullsController(resetPage.deps, { filter: "all", current: null });
+    void resetCtrl.start({ shown: true });
+    await settle();
+    await resetPage.answer(recorded["failed newer_cache"]);
+    await settle();
+    nodeAssert.equal(resetCtrl.model().connection?.action, "reset_data");
+    nodeAssert.deepEqual(resetCtrl.model().operation?.action, {
+      kind: "activate",
+      label: "Reset saved data",
+      disabled: false,
+    });
+    await resetCtrl.resetSavedData();
+    await settle();
+    nodeAssert.equal(resetCtrl.model().connection?.text, "Could not reset saved GitHub data.");
+    nodeAssert.ok(
+      !resetCtrl.model().connection.text.includes("SECRET_CACHE_CLEAR_ERROR"),
+      "reset error must ignore server body text",
+    );
+    nodeAssert.equal(resetCtrl.model().connection?.action, "reset_data");
+    await resetCtrl.resetSavedData();
+    await settle();
+    const clearCalls = resetCalls.filter((c) => c.route === "/api/plugin/github/cache-clear");
+    nodeAssert.equal(clearCalls.length, 2);
+    nodeAssert.deepEqual(clearCalls[0], {
+      method: "POST",
+      route: "/api/plugin/github/cache-clear",
+      body: {},
+    });
+    const refreshCalls = resetCalls.filter((c) => c.route === "/api/plugin/github/pulls-refresh");
+    nodeAssert.equal(refreshCalls.length, 1, "200 cache-clear must trigger a fresh pulls-refresh");
+    resetCtrl.dispose();
+  }
   for (const [name, context] of [
     ["a server with no GitHub repository", {}],
     ["a checkout whose origin cannot be listed", { checkout: true }],

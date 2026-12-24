@@ -1099,8 +1099,9 @@ _CACHE_ROUTES = (
 )
 SERVER_TEXT_ALLOWLIST: dict[tuple[str, str, str], str] = {
     ("builtin_plugins/github/sidekick.py", "mechanics", "cache_clear_handler"): (
-        "the cache-clear route is the command gh_lists.py offers for a damaged GitHub cache, "
-        "run with `metab --api`; no page calls it, and the cache is what it clears"
+        "the cache-clear route is called by `metab --api` and the Reset saved data action; "
+        "the browser ignores 409 JSON error body text and renders fixed reader copy without "
+        "'cache'"
     ),
     ("cache/projection.py", "mechanics", "_answer"): _CACHE_ROUTES,
     ("cache/projection.py", "mechanics", "_entries_layout"): _CACHE_ROUTES,

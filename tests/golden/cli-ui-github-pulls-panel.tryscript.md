@@ -470,6 +470,7 @@ $ node tests/dom/github-pulls-panel-session.js
           "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
           "canRefresh": true,
           "help": null,
+          "action": "retry",
           "failureAt": "2026-09-17T12:01:01Z"
         },
         "operation": {
@@ -512,6 +513,7 @@ $ node tests/dom/github-pulls-panel-session.js
           "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
           "canRefresh": true,
           "help": null,
+          "action": "retry",
           "failureAt": "2026-09-17T12:01:01Z"
         },
         "operation": {
@@ -732,8 +734,8 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "refused unknown_cache": []
   },
   "failures": {
-    "newer_cache": "absent | failed | activate:Retry | details=true | Saved GitHub data was written by a newer version of Metabrowser.",
-    "unknown_cache": "absent | failed | activate:Retry | details=true | Saved GitHub data could not be verified for this version of Metabrowser.",
+    "newer_cache": "absent | failed | activate:Reset saved data | details=true | Saved GitHub data was written by a newer version of Metabrowser.",
+    "unknown_cache": "absent | failed | activate:Reset saved data | details=true | Saved GitHub data could not be verified for this version of Metabrowser.",
     "not_logged_in": "current | degraded | activate:Retry | details=true | Run gh auth login --hostname github.com to sign in to GitHub. Showing the pull requests last loaded.",
     "gh_too_old": "current | degraded | link:Update GitHub CLI | details=true | GitHub CLI needs an update. Showing the pull requests last loaded.",
     "not_found_or_private": "current | degraded | activate:Retry | details=true | GitHub could not find this repository or grant access to it. Showing the pull requests last loaded.",

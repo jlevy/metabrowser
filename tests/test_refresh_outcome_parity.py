@@ -32,7 +32,7 @@ BUILTIN_PLUGINS = PACKAGE / "builtin_plugins"
 SANDBOX = REPO_ROOT / "tests" / "dom" / "sdk-sandbox.js"
 
 REQUIRED_POLICY_KEYS = frozenset({"text", "autoPause", "action", "noticeVisible", "severity"})
-VALID_ACTIONS = frozenset({"retry", "install_gh", "update_gh", "none"})
+VALID_ACTIONS = frozenset({"retry", "reset_data", "install_gh", "update_gh", "none"})
 VALID_SEVERITIES = frozenset({"warning", "error"})
 FORBIDDEN_LOCAL_SETS = (
     "WATCH_PAUSED",
