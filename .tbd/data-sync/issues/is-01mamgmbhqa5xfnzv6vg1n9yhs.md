@@ -5,7 +5,7 @@ title: "Badge, chip, and icon system: optical alignment, size/corner semantics, 
 kind: epic
 status: in_progress
 priority: 2
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
@@ -28,10 +28,10 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-24T19:32:00.218Z
+updated_at: 2026-12-24T19:57:15.384Z
 started_at: 2026-12-24T17:43:10.431Z
 ---
 
 ## Notes
 
-Stack #1194 MERGED (3316d5a40): #1192 (mb-n4hn, mb-c1nj), #1193 (mb-06g7). Stack #1197 OPEN: #1195 (mb-4j6k), #1196 (mb-8p74).
+Stack #1194 MERGED (3316d5a40): #1192 (mb-n4hn, mb-c1nj), #1193 (mb-06g7). Stack #1197 OPEN (4 PRs): #1195 (mb-4j6k), #1196 (mb-8p74), #1198 (mb-0rkx, mb-ryee, mb-8us2, mb-r0vi), #1199 (mb-y6tt).
