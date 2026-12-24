@@ -1350,6 +1350,7 @@ def _strip_swift_comments(source: str) -> list[tuple[int, str]]:
     """Return `(lineno, code)` pairs with `//` and nested `/* ... */` comments stripped."""
     result: list[tuple[int, str]] = []
     block_depth = 0
+    in_multiline = False
     for lineno, raw in enumerate(source.splitlines(), start=1):
         out: list[str] = []
         i = 0
@@ -1369,6 +1370,15 @@ def _strip_swift_comments(source: str) -> list[tuple[int, str]]:
                     continue
                 i += 1
                 continue
+            if in_multiline:
+                if raw[i : i + 3] == '"""':
+                    out.append('"""')
+                    in_multiline = False
+                    i += 3
+                    continue
+                out.append(ch)
+                i += 1
+                continue
             if in_string:
                 out.append(ch)
                 if ch == "\\" and i + 1 < length:
@@ -1385,6 +1395,11 @@ def _strip_swift_comments(source: str) -> list[tuple[int, str]]:
                 block_depth += 1
                 i += 2
                 continue
+            if raw[i : i + 3] == '"""':
+                out.append('"""')
+                in_multiline = True
+                i += 3
+                continue
             if ch == '"':
                 in_string = True
             out.append(ch)
@@ -1397,9 +1412,17 @@ def _paren_delta(code: str) -> int:
     """Net `(` minus `)` count outside double-quoted string literals."""
     delta = 0
     in_string = False
+    in_multiline = False
     i = 0
     length = len(code)
     while i < length:
+        if in_multiline:
+            if code[i : i + 3] == '"""':
+                in_multiline = False
+                i += 3
+                continue
+            i += 1
+            continue
         ch = code[i]
         if in_string:
             if ch == "\\" and i + 1 < length:
@@ -1408,6 +1431,10 @@ def _paren_delta(code: str) -> int:
             if ch == '"':
                 in_string = False
         else:
+            if code[i : i + 3] == '"""':
+                in_multiline = True
+                i += 3
+                continue
             if ch == '"':
                 in_string = True
             elif ch == "(":
@@ -1442,6 +1469,15 @@ def _swift_string_literals(code: str) -> list[tuple[str, list[str]]]:
                     depth = 1
                     start = i
                     while i < length and depth > 0:
+                        if code[i] == '"':
+                            i += 1
+                            while i < length and code[i] != '"':
+                                if code[i] == "\\" and i + 1 < length:
+                                    i += 2
+                                    continue
+                                i += 1
+                            i += 1
+                            continue
                         if code[i] == "(":
                             depth += 1
                         elif code[i] == ")":
@@ -1495,13 +1531,67 @@ def swift_findings(files: Iterable[Path]) -> list[Finding]:
         log_depth = 0
         sink_call_depth = 0
         in_sink_assignment = False
-        for lineno, code in _strip_swift_comments(path.read_text(encoding="utf-8")):
+        lines = _strip_swift_comments(path.read_text(encoding="utf-8"))
+        for idx, (lineno, code) in enumerate(lines):
             if log_depth > 0:
-                log_depth += _paren_delta(code)
-                continue
-            if _SWIFT_LOG_CALL.search(code):
-                log_depth = max(0, _paren_delta(code))
-                continue
+                delta = _paren_delta(code)
+                if log_depth + delta > 0:
+                    log_depth += delta
+                    continue
+                # Closing line of multi-line log call: skip only up to the matching `)`.
+                depth = log_depth
+                in_str = False
+                end = len(code)
+                j = 0
+                while j < len(code) and depth > 0:
+                    if in_str:
+                        if code[j] == "\\" and j + 1 < len(code):
+                            j += 2
+                            continue
+                        if code[j] == '"':
+                            in_str = False
+                    elif code[j] == '"':
+                        in_str = True
+                    elif code[j] == "(":
+                        depth += 1
+                    elif code[j] == ")":
+                        depth -= 1
+                        if depth == 0:
+                            end = j + 1
+                            break
+                    j += 1
+                log_depth = 0
+                code = code[end:]
+            while (log_match := _SWIFT_LOG_CALL.search(code)) is not None:
+                tail = code[log_match.start() :]
+                depth = 0
+                in_str = False
+                end = len(tail)
+                j = 0
+                opened = False
+                while j < len(tail):
+                    if in_str:
+                        if tail[j] == "\\" and j + 1 < len(tail):
+                            j += 2
+                            continue
+                        if tail[j] == '"':
+                            in_str = False
+                    elif tail[j] == '"':
+                        in_str = True
+                    elif tail[j] == "(":
+                        depth += 1
+                        opened = True
+                    elif tail[j] == ")":
+                        depth -= 1
+                        if opened and depth == 0:
+                            end = j + 1
+                            break
+                    j += 1
+                if opened and depth > 0:
+                    log_depth = depth
+                    code = code[: log_match.start()]
+                    break
+                code = code[: log_match.start()] + code[log_match.start() + end :]
             decl = _SWIFT_DECL.match(code)
             if decl:
                 function = decl.group(1) or decl.group(2)
@@ -1512,16 +1602,17 @@ def swift_findings(files: Iterable[Path]) -> list[Finding]:
                 )
             sink_match = _SWIFT_READER_SINK.search(code)
             scan_literals = sink_call_depth > 0 or in_sink_assignment or bool(sink_match)
+            next_starts_plus = idx + 1 < len(lines) and lines[idx + 1][1].lstrip().startswith("+")
             if sink_match:
                 if sink_match.group(0).rstrip().endswith("("):
                     tail = code[sink_match.start() :]
                     sink_call_depth = max(0, _paren_delta(tail))
                 else:
-                    in_sink_assignment = stripped.endswith(("=", "+"))
+                    in_sink_assignment = stripped.endswith(("=", "+")) or next_starts_plus
             elif sink_call_depth > 0:
                 sink_call_depth = max(0, sink_call_depth + _paren_delta(code))
             elif in_sink_assignment:
-                in_sink_assignment = stripped.endswith("+")
+                in_sink_assignment = stripped.endswith("+") or next_starts_plus
             if scan_literals:
                 for text, expressions in _swift_string_literals(code):
                     record = _swift_record(path, lineno, function, text, expressions)

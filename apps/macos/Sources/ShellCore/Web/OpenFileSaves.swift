@@ -137,7 +137,7 @@ public nonisolated enum OpenFileSaves {
                 reason: "no app on this Mac opens it, and Metabrowser is not allowed to save to Downloads. "
                     + "Allow it in System Settings > Privacy & Security > Files & Folders")
         }
-        WebLog.app.error("save to Downloads failed for \(name, privacy: .public): \(String(cString: strerror(code)), privacy: .public)")
+        WebLog.app.error("save to Downloads failed for \(name, privacy: .public): errno \(code) (\(String(cString: strerror(code)), privacy: .public))")
         return OpenFileFailure(
             name: name, reason: "no app on this Mac opens it, and a copy could not be saved to Downloads")
     }

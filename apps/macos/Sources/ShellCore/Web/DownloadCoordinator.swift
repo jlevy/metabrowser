@@ -67,7 +67,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             do {
                 replacement = try StagedDownload.prepare(for: destination)
             } catch {
-                WebLog.app.error("could not stage download for \(destination.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                WebLog.app.error("could not stage download for \(destination.lastPathComponent, privacy: .public): \(error, privacy: .public)")
                 self.reportFailure(
                     download,
                     DownloadFailure(
@@ -87,7 +87,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         do {
             try replacement.commit()
         } catch {
-            WebLog.app.error("could not commit download for \(finished.destination.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            WebLog.app.error("could not commit download for \(finished.destination.lastPathComponent, privacy: .public): \(error, privacy: .public)")
             reportFailure(
                 download,
                 DownloadFailure(
@@ -102,7 +102,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         failed?.replacement?.discard()
         let error = error as NSError
         guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) else { return }
-        WebLog.app.error("download failed for \(failed?.destination.lastPathComponent ?? "file", privacy: .public): \(error.localizedDescription, privacy: .public)")
+        WebLog.app.error("download failed for \(failed?.destination.lastPathComponent ?? "file", privacy: .public): \(error, privacy: .public)")
         reportFailure(
             download,
             DownloadFailure(

@@ -251,29 +251,16 @@ function analyzeExceptions(tree) {
   const caughtDecls = new Set();
   /** @type {Set<import("typescript").Node>} */
   const exceptionDecls = new Set();
-  /** @type {Map<string, import("typescript").FunctionLikeDeclarationBase[]>} */
-  const functionsByName = new Map();
+  /** @type {Set<import("typescript").Node>} */
+  const nonErrorDecls = new Set();
   /** @type {{decl: import("typescript").Node, init: import("typescript").Expression, overrideType: import("typescript").TypeNode | undefined}[]} */
   const varInits = [];
   /** @type {{targetDecl: import("typescript").Node, rhs: import("typescript").Expression}[]} */
   const assignments = [];
-  /** @type {{calleeName: string, args: readonly import("typescript").Expression[]}[]} */
+  /** @type {{targetFn: import("typescript").FunctionLikeDeclarationBase, args: readonly import("typescript").Expression[]}[]} */
   const helperCalls = [];
-  /** @type {{node: import("typescript").VariableDeclaration, init: import("typescript").Expression}[]} */
-  const objectDestructurings = [];
-
-  /** @param {string} name @param {import("typescript").FunctionLikeDeclarationBase} fn */
-  function registerFunction(name, fn) {
-    if (!name) {
-      return;
-    }
-    let list = functionsByName.get(name);
-    if (!list) {
-      list = [];
-      functionsByName.set(name, list);
-    }
-    list.push(fn);
-  }
+  /** @type {WeakMap<import("typescript").Node, import("typescript").FunctionLikeDeclarationBase>} */
+  const declToFn = new WeakMap();
 
   /** @param {import("typescript").FunctionLikeDeclarationBase} fn */
   function isCatchCallback(fn) {
@@ -287,18 +274,30 @@ function analyzeExceptions(tree) {
 
   /**
    * Collect declarations belonging directly to a lexical block/sourcefile (plus
-   * hoisted function declarations).
+   * hoisted `var` and function declarations).
    * @param {readonly import("typescript").Statement[]} statements
    * @param {Map<string, import("typescript").Node>} env
+   * @param {Map<string, import("typescript").Node>} varEnv
    */
-  function predeclareStatements(statements, env) {
+  function predeclareStatements(statements, env, varEnv) {
     for (const stmt of statements) {
       if (ts.isVariableStatement(stmt)) {
+        const targetEnv =
+          (stmt.declarationList.flags & ts.NodeFlags.BlockScoped) === 0 ? varEnv : env;
         for (const decl of stmt.declarationList.declarations) {
-          bindPattern(decl.name, decl, env);
+          bindPattern(decl.name, decl, targetEnv);
+          if (
+            ts.isIdentifier(decl.name) &&
+            decl.initializer &&
+            (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+          ) {
+            declToFn.set(decl, decl.initializer);
+          }
         }
       } else if (ts.isFunctionDeclaration(stmt) && stmt.name) {
-        registerFunction(stmt.name.text, stmt);
+        varEnv.set(stmt.name.text, stmt);
+        env.set(stmt.name.text, stmt);
+        declToFn.set(stmt, stmt);
       }
     }
   }
@@ -306,26 +305,27 @@ function analyzeExceptions(tree) {
   /**
    * @param {import("typescript").Node} node
    * @param {Map<string, import("typescript").Node>} env
+   * @param {Map<string, import("typescript").Node>} [varEnv]
    */
-  function walkScope(node, env) {
+  function walkScope(node, env, varEnv = env) {
     if (ts.isSourceFile(node)) {
       const inner = new Map(env);
-      predeclareStatements(node.statements, inner);
-      ts.forEachChild(node, (child) => walkScope(child, inner));
+      predeclareStatements(node.statements, inner, inner);
+      ts.forEachChild(node, (child) => walkScope(child, inner, inner));
       return;
     }
     if (ts.isBlock(node)) {
       const inner = new Map(env);
-      predeclareStatements(node.statements, inner);
-      ts.forEachChild(node, (child) => walkScope(child, inner));
+      predeclareStatements(node.statements, inner, varEnv);
+      ts.forEachChild(node, (child) => walkScope(child, inner, varEnv));
       return;
     }
     if (ts.isCaseBlock(node)) {
       const inner = new Map(env);
       for (const clause of node.clauses) {
-        predeclareStatements(clause.statements, inner);
+        predeclareStatements(clause.statements, inner, varEnv);
       }
-      ts.forEachChild(node, (child) => walkScope(child, inner));
+      ts.forEachChild(node, (child) => walkScope(child, inner, varEnv));
       return;
     }
     if (ts.isCatchClause(node)) {
@@ -335,26 +335,29 @@ function analyzeExceptions(tree) {
         if (ts.isIdentifier(node.variableDeclaration.name)) {
           caughtDecls.add(node.variableDeclaration);
           exceptionDecls.add(node.variableDeclaration);
+        } else if (ts.isObjectBindingPattern(node.variableDeclaration.name)) {
+          for (const el of node.variableDeclaration.name.elements) {
+            caughtDecls.add(el);
+            exceptionDecls.add(el);
+          }
         }
       }
-      walkScope(node.block, inner);
+      walkScope(node.block, inner, varEnv);
       return;
     }
     if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
       const inner = new Map(env);
       if (node.initializer && ts.isVariableDeclarationList(node.initializer)) {
+        const targetEnv =
+          (node.initializer.flags & ts.NodeFlags.BlockScoped) === 0 ? varEnv : inner;
         for (const decl of node.initializer.declarations) {
-          bindPattern(decl.name, decl, inner);
+          bindPattern(decl.name, decl, targetEnv);
         }
       }
-      ts.forEachChild(node, (child) => walkScope(child, inner));
+      ts.forEachChild(node, (child) => walkScope(child, inner, varEnv));
       return;
     }
     if (ts.isFunctionLike(node)) {
-      const name = functionName(node);
-      if (name && !ts.isFunctionDeclaration(node)) {
-        registerFunction(name, node);
-      }
       const inner = new Map(env);
       const isCaughtFn = isCatchCallback(node);
       for (const param of node.parameters) {
@@ -365,32 +368,46 @@ function analyzeExceptions(tree) {
             exceptionDecls.add(param);
           }
           const paramType = jsDocParamType(node, param.name.text);
-          if (typeNodeIsError(paramType)) {
-            exceptionDecls.add(param);
+          if (paramType) {
+            if (typeNodeIsError(paramType)) {
+              exceptionDecls.add(param);
+            } else {
+              nonErrorDecls.add(param);
+            }
           }
+        } else if (isCaughtFn && ts.isObjectBindingPattern(param.name)) {
+          for (const el of param.name.elements) {
+            caughtDecls.add(el);
+            exceptionDecls.add(el);
+          }
+        }
+        if (param.initializer) {
+          walkScope(param.initializer, inner, inner);
         }
       }
       if (node.body) {
-        walkScope(node.body, inner);
+        walkScope(node.body, inner, inner);
       }
       return;
     }
     if (ts.isVariableDeclaration(node)) {
       const declaredType = jsDocTypeOf(node);
       if (node.initializer) {
-        walkScope(node.initializer, env);
+        walkScope(node.initializer, env, varEnv);
         if (ts.isIdentifier(node.name)) {
           varInits.push({
             decl: node,
             init: node.initializer,
             overrideType: declaredType,
           });
-        } else if (ts.isObjectBindingPattern(node.name)) {
-          objectDestructurings.push({ node, init: node.initializer });
         }
       }
-      if (ts.isIdentifier(node.name) && typeNodeIsError(declaredType)) {
-        exceptionDecls.add(node);
+      if (ts.isIdentifier(node.name) && declaredType) {
+        if (typeNodeIsError(declaredType)) {
+          exceptionDecls.add(node);
+        } else {
+          nonErrorDecls.add(node);
+        }
       }
       return;
     }
@@ -404,20 +421,19 @@ function analyzeExceptions(tree) {
         declOf.set(node.left, targetDecl);
         assignments.push({ targetDecl, rhs: node.right });
       }
-      walkScope(node.right, env);
+      walkScope(node.right, env, varEnv);
       return;
     }
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
-      const calleeName = ts.isIdentifier(callee)
-        ? callee.text
-        : ts.isPropertyAccessExpression(callee)
-          ? callee.name.text
-          : "";
-      if (calleeName && node.arguments.length > 0 && ts.isIdentifier(callee)) {
-        helperCalls.push({ calleeName, args: node.arguments });
+      if (ts.isIdentifier(callee) && node.arguments.length > 0) {
+        const targetDecl = env.get(callee.text);
+        const targetFn = targetDecl ? declToFn.get(targetDecl) : undefined;
+        if (targetFn) {
+          helperCalls.push({ targetFn, args: node.arguments });
+        }
       }
-      ts.forEachChild(node, (child) => walkScope(child, env));
+      ts.forEachChild(node, (child) => walkScope(child, env, varEnv));
       return;
     }
     if (ts.isIdentifier(node)) {
@@ -520,26 +536,24 @@ function analyzeExceptions(tree) {
       }
     }
     for (const { targetDecl, rhs } of assignments) {
-      if (!exceptionDecls.has(targetDecl) && exprIsException(rhs)) {
+      if (
+        !nonErrorDecls.has(targetDecl) &&
+        !exceptionDecls.has(targetDecl) &&
+        exprIsException(rhs)
+      ) {
         exceptionDecls.add(targetDecl);
         changed = true;
       }
     }
-    for (const { calleeName, args } of helperCalls) {
-      const targets = functionsByName.get(calleeName);
-      if (!targets) {
-        continue;
-      }
-      for (const fn of targets) {
-        for (let i = 0; i < fn.parameters.length && i < args.length; i++) {
-          const param = fn.parameters[i];
-          if (param.dotDotDotToken || !ts.isIdentifier(param.name)) {
-            continue;
-          }
-          if (!exceptionDecls.has(param) && exprIsException(args[i])) {
-            exceptionDecls.add(param);
-            changed = true;
-          }
+    for (const { targetFn, args } of helperCalls) {
+      for (let i = 0; i < targetFn.parameters.length && i < args.length; i++) {
+        const param = targetFn.parameters[i];
+        if (param.dotDotDotToken || !ts.isIdentifier(param.name)) {
+          continue;
+        }
+        if (!nonErrorDecls.has(param) && !exceptionDecls.has(param) && exprIsException(args[i])) {
+          exceptionDecls.add(param);
+          changed = true;
         }
       }
     }
@@ -552,7 +566,6 @@ function analyzeExceptions(tree) {
     declOf,
     caughtDecls,
     exceptionDecls,
-    objectDestructurings: new Set(objectDestructurings.map((entry) => entry.node)),
     exprIsException,
     /** @param {import("typescript").Expression} expr */
     exprIsCaught(expr) {

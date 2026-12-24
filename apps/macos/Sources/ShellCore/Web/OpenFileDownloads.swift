@@ -62,7 +62,7 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            WebLog.app.error("could not create copy folder for \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            WebLog.app.error("could not create copy folder for \(name, privacy: .public): \(error, privacy: .public)")
             return finished(.failure(OpenFileFailure(
                 name: name, reason: "a copy could not be saved")))
         }
@@ -108,7 +108,7 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
         } catch let refused as OpenFileFailure {
             failure = refused
         } catch {
-            WebLog.app.error("could not seal copy for \(entry.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            WebLog.app.error("could not seal copy for \(entry.name, privacy: .public): \(error, privacy: .public)")
             failure = OpenFileFailure(
                 name: entry.name, reason: "its copy could not be prepared")
         }
@@ -122,7 +122,7 @@ public final class OpenFileDownloads: NSObject, WKDownloadDelegate {
         guard let entry = pending.removeValue(forKey: ObjectIdentifier(download)) else { return }
         try? FileManager.default.removeItem(at: entry.folder)
         if entry.declined == nil {
-            WebLog.app.error("open download failed for \(entry.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            WebLog.app.error("open download failed for \(entry.name, privacy: .public): \(error, privacy: .public)")
         }
         let reason = entry.declined ?? "its download did not finish"
         entry.finished(.failure(OpenFileFailure(name: entry.name, reason: reason)))

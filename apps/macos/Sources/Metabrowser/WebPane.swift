@@ -297,7 +297,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     }
 
     private func showFailure(_ error: any Error) {
-        AppLog.app.error("web pane load failed: \(error.localizedDescription, privacy: .public)")
+        AppLog.app.error("web pane load failed: \(error, privacy: .public)")
         location.stringValue = "Could not load this page."
     }
 
