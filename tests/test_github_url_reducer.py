@@ -208,7 +208,7 @@ _WEB_URL_SHAPES = [
     ),
     (
         "https://github.com/octo/demo/pulse",
-        RepositorySelection(kind="folder", view="activity"),
+        RepositorySelection(kind="folder", view="pulse"),
     ),
     (
         "https://github.com/octo/demo/activity",

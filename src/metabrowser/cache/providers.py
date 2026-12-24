@@ -185,8 +185,12 @@ class CounterpartHost(Protocol):
         """The page that shows the contributors graph of the repository at *clone_url*."""
         ...
 
+    def pulse_url(self, clone_url: str) -> str | None:
+        """The page that shows the repository pulse of the repository at *clone_url*."""
+        ...
+
     def activity_url(self, clone_url: str) -> str | None:
-        """The page that shows the activity pulse of the repository at *clone_url*."""
+        """The page that shows the repository activity of the repository at *clone_url*."""
         ...
 
     def file_anchor(self, path: bytes) -> FileAnchor:

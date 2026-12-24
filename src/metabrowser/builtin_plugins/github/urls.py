@@ -8,7 +8,8 @@ It claims only ``github.com`` (with or without ``www.``) and
 | URL | Selection |
 | --- | --- |
 | ``github.com/<o>/<r>`` (``.git``, trailing slash, ``www.``) | repository |
-| ``…/pulse``, ``…/activity`` | repository, Activity tab |
+| ``…/pulse`` | repository, Pulse tab |
+| ``…/activity`` | repository, Activity tab |
 | ``…/graphs/contributors`` | repository, Contributors tab |
 | ``…/tree/<ref-and-path>`` | tree |
 | ``…/blob/<ref-and-path>[#L10][#L10-L20][#L10C5-L20C8]`` (``?plain=1`` kept) | blob |
@@ -253,12 +254,20 @@ def contributors_url(clone_url: str) -> str | None:
     return f"{clone_url}/graphs/contributors"
 
 
-def activity_url(clone_url: str) -> str | None:
+def pulse_url(clone_url: str) -> str | None:
     """The github.com pulse page of *clone_url*, or ``None`` when it is not GitHub's."""
 
     if parse_repository_url(clone_url) is None:
         return None
     return f"{clone_url}/pulse"
+
+
+def activity_url(clone_url: str) -> str | None:
+    """The github.com activity page of *clone_url*, or ``None`` when it is not GitHub's."""
+
+    if parse_repository_url(clone_url) is None:
+        return None
+    return f"{clone_url}/activity"
 
 
 def file_anchor(path: bytes) -> FileAnchor:
@@ -525,7 +534,11 @@ def _repository_selection(
     if not rest:
         return RepositorySelection()
     page, args = rest[0], rest[1:]
-    if page in {"pulse", "activity"}:
+    if page == "pulse":
+        if args:
+            raise _unsupported(None, repo_url)
+        return RepositorySelection(kind="folder", view="pulse")
+    if page == "activity":
         if args:
             raise _unsupported(None, repo_url)
         return RepositorySelection(kind="folder", view="activity")
@@ -693,8 +706,10 @@ class GithubUrlReducer:
         match selection.kind:
             case "folder":
                 if selection.is_root:
-                    if selection.view == "activity":
+                    if selection.view == "pulse":
                         return f"{clone_url}/pulse"
+                    if selection.view == "activity":
+                        return f"{clone_url}/activity"
                     if selection.view == "contributors":
                         return f"{clone_url}/graphs/contributors"
                     return clone_url
@@ -747,6 +762,9 @@ class GithubCounterpartHost:
     def contributors_url(self, clone_url: str) -> str | None:
         return contributors_url(clone_url)
 
+    def pulse_url(self, clone_url: str) -> str | None:
+        return pulse_url(clone_url)
+
     def activity_url(self, clone_url: str) -> str | None:
         return activity_url(clone_url)
 
@@ -790,5 +808,6 @@ __all__ = [
     "file_anchor",
     "parse_repository_url",
     "pulls_url",
+    "pulse_url",
     "repository_url",
 ]

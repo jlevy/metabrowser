@@ -773,6 +773,15 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
               return;
             }
             const currentHref = row.getAttribute("href");
+            if (currentHref?.startsWith("/view/#pulse")) {
+              if (typeof mb.navigation?.open === "function") {
+                mouse.preventDefault();
+                const hashIdx = currentHref.indexOf("#");
+                const fragment = hashIdx >= 0 ? currentHref.slice(hashIdx + 1) : "pulse";
+                void mb.navigation.open({ path: "", fragment }, { viewId: "pulse" });
+              }
+              return;
+            }
             if (currentHref?.startsWith("/view/#activity")) {
               if (typeof mb.navigation?.open === "function") {
                 mouse.preventDefault();

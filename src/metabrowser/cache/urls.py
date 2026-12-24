@@ -101,7 +101,7 @@ class RepositorySelection:
     ``pull_tab`` is the tab of the pull request's page the URL names, with an empty value
     for Conversation, and ``pull_file`` the changed file a Changes tab URL anchors, which
     the provider resolves once the pull request is open. ``view`` names a root folder view
-    (such as ``"activity"`` or ``"contributors"``) when a provider web URL selects one of
+    (such as ``"pulse"``, ``"activity"``, or ``"contributors"``) when a provider web URL selects one of
     the repository root's tabs. The generic grammar never invents a selection.
     """
 

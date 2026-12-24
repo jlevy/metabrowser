@@ -646,6 +646,9 @@ def test_a_served_commit_url_opens_at_the_commit_it_resolved_to() -> None:
     assert selection_view_href(tree, (b"docs",), commit=_FULL_ID).startswith("/view/")
     # Root folder view selections carry their view fragment on `/view/`.
     assert (
+        selection_view_href(RepositorySelection(kind="folder", view="pulse"), ()) == "/view/#pulse"
+    )
+    assert (
         selection_view_href(RepositorySelection(kind="folder", view="activity"), ())
         == "/view/#activity"
     )
@@ -678,7 +681,7 @@ def test_a_served_changes_url_opens_at_the_file_its_anchor_resolved_to() -> None
     [
         # One reading only: the page is known without a mirror.
         ("https://github.com/o/r/tree/main", "/view/"),
-        ("https://github.com/o/r/pulse", "/view/#activity"),
+        ("https://github.com/o/r/pulse", "/view/#pulse"),
         ("https://github.com/o/r/activity", "/view/#activity"),
         ("https://github.com/o/r/graphs/contributors", "/view/#contributors"),
         ("https://github.com/o/r/tree/refs/tags/v1.0", "/view/"),

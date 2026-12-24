@@ -22,10 +22,19 @@ container_class = "content-body folder-overview-host"
 
 [[view]]
 kind = "folder"
+id = "pulse"
+label = "Pulse"
+key = "l"
+before = "activity"
+directory_offer = "metabrowser.repository_context:offers_git_repo_root"
+container_class = "content-body folder-pulse-host"
+
+[[view]]
+kind = "folder"
 id = "activity"
 label = "Activity"
 key = "y"
-before = "treemap"
+before = "contributors"
 directory_offer = "metabrowser.repository_context:offers_git_repo_root"
 container_class = "content-body folder-activity-host"
 

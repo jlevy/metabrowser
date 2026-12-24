@@ -324,11 +324,14 @@
     }
     if (
       !target.path &&
-      (frag === "activity" ||
-        frag === "activity-releases" ||
-        frag === "activity-refs" ||
-        /^activity(?:[?&]|$)/.test(frag))
+      (frag === "pulse" ||
+        frag === "pulse-releases" ||
+        frag === "pulse-refs" ||
+        /^pulse(?:[?&]|$)/.test(frag))
     ) {
+      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("pulse"));
+    }
+    if (!target.path && (frag === "activity" || /^activity(?:[?&]|$)/.test(frag))) {
       return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("activity"));
     }
     return null;
@@ -9477,7 +9480,7 @@
       relWrap.append(iconWrap);
       const link = doc.createElement("a");
       link.className = "view-header-standing-link";
-      link.setAttribute("href", "/view/#activity-releases");
+      link.setAttribute("href", "/view/#pulse-releases");
       link.setAttribute("data-standing-action", "releases");
       link.textContent = desc.latestRelease.tagName;
       link.addEventListener("click", (event) => {
@@ -9494,10 +9497,7 @@
         }
         if (typeof mb.navigation?.open === "function") {
           mouse.preventDefault();
-          void mb.navigation.open(
-            { path: "", fragment: "activity-releases" },
-            { viewId: "activity" },
-          );
+          void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
         }
       });
       relWrap.append(link);

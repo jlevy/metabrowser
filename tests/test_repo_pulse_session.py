@@ -85,11 +85,11 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     assert local["metadataNotice"] is False
     github = step["github"]
     assert github["hasRail"] is True
-    assert "releases:3:/view/#activity-releases" in github["counts"]
+    assert "releases:3:/view/#pulse-releases" in github["counts"]
     assert "pulls:2:/pulls" in github["counts"]
     assert "issues:5:https://github.com/octo/demo/issues" in github["counts"]
     assert github["recentKinds"][0] == "pull:/pull/41"
-    assert "release:/view/#activity-releases" in github["recentKinds"]
+    assert "release:/view/#pulse-releases" in github["recentKinds"]
     assert step["failureNotice"] == {
         "showNotice": True,
         "severity": "error",
@@ -360,16 +360,16 @@ def test_shared_kpi_strip_and_digest_rows_overview_navigation_and_identity(
     assert keys == ["commits", "contributors", "pulls", "issues", "branches", "releases"]
     # Branches and Releases are separate KPI boxes, never bundled together.
     by_key = {c["key"]: c for c in step["kpiCards"]}
-    assert by_key["branches"]["href"] == "/view/#activity-refs"
-    assert by_key["releases"]["href"] == "/view/#activity-releases"
+    assert by_key["branches"]["href"] == "/view/#pulse-refs"
+    assert by_key["releases"]["href"] == "/view/#pulse-releases"
     assert by_key["contributors"]["href"] == "/view/#contributors"
     assert by_key["contributors"]["value"] == "4"
     assert step["openedNav"] == [
         {"route": "/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
         {"target": {"path": ""}, "opts": {"viewId": "contributors"}},
         {"route": "/pulls"},
-        {"target": {"path": "", "fragment": "activity-refs"}, "opts": {"viewId": "activity"}},
-        {"target": {"path": "", "fragment": "activity-releases"}, "opts": {"viewId": "activity"}},
+        {"target": {"path": "", "fragment": "pulse-refs"}, "opts": {"viewId": "pulse"}},
+        {"target": {"path": "", "fragment": "pulse-releases"}, "opts": {"viewId": "pulse"}},
     ]
     assert step["fallbackRecentActor"] == "Alice Octocat"
     assert step["fallbackRecentAvatar"] == "https://avatars.githubusercontent.com/u/1?s=40"
@@ -474,7 +474,7 @@ def test_stacked_commit_bars_grouping_scaling_and_overview_compact_chart(
     assert ov["bracketCount"] == 0
     assert ov["navCalls"] == [
         {"route": "/commit/1111111111111111111111111111111111111111"},
-        {"target": {"path": ""}, "opts": {"viewId": "activity"}},
+        {"target": {"path": ""}, "opts": {"viewId": "pulse"}},
     ]
     assert step["busyOverviewFallback"] == {
         "commitBarCalls": 0,

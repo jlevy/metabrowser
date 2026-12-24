@@ -1,5 +1,4 @@
-/* Activity (`Y`) root folder view: 4-band repository pulse, standalone Releases,
-   two-column Branches & Tags, and unified News Feed.
+/* Activity (`Y`) root folder view: dedicated chronological Activity Feed.
    Loaded lazily on demand via `ensureActivityStyles` in `activity-view.js`
    (zero bytes on startup or on folders/tabs that never open Activity). */
 
@@ -75,587 +74,54 @@
 .folder-activity-content {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   min-width: 0;
 }
 
-.folder-activity-band {
+/* ── Dedicated Chronological Activity Feed (`mb.objects.mountList`) ──── */
+
+.folder-activity-feed {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
 
-/* ── Band 1: Pulse Summary ───────────────────────────────────────────── */
-
-/* Band 1 reuses the shared `.pulse-kpi-strip` and `.pulse-kpi*` tally-box grammar from
-   `pulse.css` (loaded via `manifest.toml` `extra_styles`) so Activity and Overview paint
-   identical calm hairline KPI boxes on `--bg`. Container-responsive spread switches from a
-   2-up narrow grid (< 36rem) to an auto-fitting full-width row on regular/wide panes so
-   KPI boxes fill the pane horizontally without cramping or horizontal overflow. */
-.folder-activity-kpi-grid {
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-}
-
-@container activity-pane (width < 36rem) {
-  .folder-activity-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* Proportional horizontal velocity bars (zero Chart.js), separated from KPIs by a calm hairline. */
-.folder-activity-velocity-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-block: 10px 2px;
-  border-top: 1px solid var(--viz-border-subtle);
-  min-width: 0;
-}
-
-/* Velocity rows spread label | track | legend across one horizontal line on regular/wide
-   panes (`>= 42rem`) and stack into a single vertical column below `42rem` so the track and
-   counts never clip or force horizontal overflow. */
-.folder-activity-velocity-row {
-  display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-@container activity-pane (width < 42rem) {
-  .folder-activity-velocity-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-}
-
-.folder-activity-velocity-label {
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
-  white-space: nowrap;
-}
-
-.folder-activity-velocity-track {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  height: 8px;
-  width: 100%;
-  background: var(--viz-surface-sunken);
-  border-radius: var(--radius-chrome);
-  overflow: hidden;
-  min-width: 0;
-}
-
-.folder-activity-velocity-seg {
-  display: block;
-  flex: 0 1 var(--seg-width, 0%);
-  width: var(--seg-width, 0%);
-  height: 100%;
-  border-radius: var(--radius-chrome);
-}
-
-/* Merged pull requests and completed issues share the host merged purple token (hue 296). */
-.folder-activity-velocity-seg-merged {
-  background: var(--chart-series-merge);
-}
-
-.folder-activity-velocity-seg-opened {
-  background: var(--chart-series-info);
-}
-
-.folder-activity-velocity-seg-closed {
-  background: var(--chart-series-error);
-}
-
-.folder-activity-velocity-legend {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-/* Charts row: Commit Cadence Histogram + 7-bar Mon–Sun Weekday Chart.
-   Stacks vertically below `52rem` and spreads `2.2fr | 1fr` side by side at `width >= 52rem`
-   so multi-bucket commit cadence keeps generous horizontal room next to the 7-day breakdown. */
-.folder-activity-charts-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  min-width: 0;
-}
-
-@container activity-pane (width >= 52rem) {
-  .folder-activity-charts-grid {
-    grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
-    align-items: stretch;
-  }
-}
-
-/* Charts sit directly on `--bg` under borderless `.section-heading` titles with one aligned rule. */
-.folder-activity-chart-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.folder-activity-chart-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 12px;
-  padding-block-end: var(--section-heading-divider-gap);
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-
-.folder-activity-chart-heading {
-  margin: 0;
-  padding: 0;
-  border-bottom: 0;
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.folder-activity-chart-hint {
-  color: var(--muted);
-}
-
-/* Joined `Per commit | By period` mode switcher inside the Commit Cadence card head when
-   bounded stacked commit bars are available (`mb-62nb`). */
-.folder-activity-chart-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* Activity full-height stacked commit chart matches `.folder-activity-cadence-chart` (72px)
-   so switching between `Per commit` and `By period` keeps a stable vertical rhythm. */
-.folder-activity-commit-bars {
-  height: 72px;
-}
-
-.folder-activity-cadence-chart {
-  display: grid;
-  grid-template-columns: repeat(var(--cadence-buckets, 1), minmax(0, 1fr));
-  column-gap: 2px;
-  align-items: end;
-  height: 72px;
-  padding-block-start: 4px;
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-
-.folder-activity-cadence-slot {
-  appearance: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  background: transparent;
-  height: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: flex-end;
-  cursor: pointer;
-}
-
-.folder-activity-cadence-slot:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-
-/* Vertical bars encode commit volume in height, so hover lifts only the hovered mark's
-   color via `--viz-data-mark-hover-filter` on `--viz-hover-grow-*` and never scales Y
-   (`docs/design-system.md`, "Timelines Name Their Unit and Increments"). */
-.folder-activity-bar {
-  display: block;
-  width: 100%;
-  height: var(--bar-height, 0%);
-  border-radius: var(--radius-chrome);
-  background: var(--chart-series-info);
-  transition: filter var(--viz-hover-grow-duration) var(--viz-hover-grow-ease);
-}
-
-.folder-activity-bar-zero {
-  height: 2px;
-  background: var(--border);
-}
-
-.folder-activity-cadence-slot:hover > .folder-activity-bar-active,
-.folder-activity-weekday-col:hover .folder-activity-bar-active {
-  filter: var(--viz-data-mark-hover-filter);
-}
-
-.folder-activity-cadence-slot.selected > .folder-activity-bar {
-  background: var(--highlight-bar);
-}
-
-.folder-activity-cadence-slot.selected {
-  background: var(--highlight-bg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .folder-activity-bar {
-    transition: none;
-  }
-}
-
-/* Responsive increment ticks inherit `.pulse-timeline-axis` from `pulse.css` so Activity's
-   cadence X-axis scales identically to Overview and Contributors across container widths. */
-.folder-activity-axis-labels {
-  min-width: 0;
-}
-
-.folder-activity-weekday-chart {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  column-gap: 6px;
-  align-items: end;
-  height: 92px;
-  min-width: 0;
-}
-
-.folder-activity-weekday-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  height: 100%;
-  min-width: 0;
-}
-
-.folder-activity-weekday-slot {
-  width: 100%;
-  flex: 1 1 auto;
-  display: flex;
-  align-items: flex-end;
-  border-bottom: 1px solid var(--border);
-}
-
-.folder-activity-weekday-label {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.folder-activity-weekday-pending > .recent-loading {
-  height: 72px;
-  margin: 0;
-}
-
-/* ── Band 2 (Standalone Releases) & Band 3 (Two-Column Branches and Tags) ─ */
-
-/* Borderless collapsible sections sit directly on `--bg` under standard small-caps
-   `.section-heading` titles with transparent `.section-disclosure-trigger` buttons so
-   Releases and Branches & Tags read as calm peers above the feed (`docs/design-system.md`,
-   "Section Headings"). */
-.folder-activity-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.folder-activity-section-heading {
-  margin: 0;
-}
-
-.folder-activity-section-toggle {
-  width: 100%;
-  justify-content: flex-start;
-}
-
-.folder-activity-section-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* Band 2 — Standalone Releases list and inline "Show all" / "Load more" pagination footer.
-   Each release row carries a standalone notched `mb.refChip(..., { kind: "tag", menu: "inline" })`
-   so Copy / View This Tag / Open on GitHub live uniformly in the ref menu with zero ad-hoc buttons. */
-.folder-activity-releases-list,
-.folder-activity-refs-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.folder-activity-release-item,
-.folder-activity-ref-item {
-  border-top: 1px solid var(--viz-border-subtle);
-  padding-block: 7px;
-  min-width: 0;
-}
-
-.folder-activity-release-item:first-child,
-.folder-activity-ref-item:first-child {
-  border-top: 0;
-  padding-block-start: 2px;
-}
-
-.folder-activity-release-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  min-width: 0;
-}
-
-.folder-activity-release-lead {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.folder-activity-release-title {
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.folder-activity-release-actor {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  min-width: 0;
-}
-
-.folder-activity-release-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  margin-inline-start: auto;
-}
-
-.folder-activity-release-notes-toggle {
-  font-size: var(--body-font-size);
-  color: var(--muted);
-}
-
-.folder-activity-release-notes {
-  margin-block-start: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--viz-border-subtle);
-  border-radius: var(--radius-chrome);
-  background: var(--bg);
-  min-width: 0;
-}
-
-.folder-activity-release-excerpt,
-.folder-activity-release-trunc {
-  margin: 0;
-  color: var(--muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.folder-activity-release-trunc {
-  margin-block-start: 8px;
-}
-
-.folder-activity-releases-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-  padding-block-start: 6px;
-  border-top: 1px solid var(--viz-border-subtle);
-  color: var(--muted);
-}
-
-/* Band 3 — Container-responsive two-column `Branches | Tags` spread: stacks vertically in
-   narrow panes (< 52rem) and spreads 50/50 side by side at `width >= 52rem` so branch and
-   tag rows keep generous room for ref chips, commit SHAs, right-aligned ages, and line-2 PRs. */
-.folder-activity-refs-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px 24px;
-  min-width: 0;
-}
-
-@container activity-pane (width >= 52rem) {
-  .folder-activity-refs-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-  }
-}
-
-.folder-activity-refs-col {
+.folder-activity-feed-head {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
 
-.folder-activity-refs-col-heading {
+.folder-activity-feed-heading {
   margin: 0;
-  padding-block-end: var(--section-heading-divider-gap);
-  border-bottom: 1px solid var(--viz-border-subtle);
 }
 
-.folder-activity-refs-col-footer {
-  padding-block-start: 4px;
-}
-
-.folder-activity-refs-empty {
-  margin: 0;
-  padding-block: 4px;
+.folder-activity-coverage {
   color: var(--muted);
 }
 
-/* Ref-row anatomy mirrors `source-ref-selector.js`: line 1 holds the standalone inline
-   `mb.refChip` + `.source-ref-selector-badge` on the left and `.git-commit-sha` + right-aligned
-   age on the right; line 2 (when a branch heads a PR) shows state icon + bold title + `#N` + `+K`. */
-.folder-activity-ref-item {
+.folder-activity-kind-chips {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.folder-activity-ref-main {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  min-width: 0;
-}
-
-.folder-activity-ref-lead {
-  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 
-.folder-activity-ref-meta {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  margin-inline-start: auto;
-}
-
-/* Commit SHA links keep `.git-commit-sha`'s muted gray ink at rest and on hover; only the
-   underline signals interactivity (`docs/design-system.md`, "Short Commit IDs"). */
-.folder-activity-ref-sha {
-  color: var(--muted);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.folder-activity-action-link {
-  color: var(--link);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.folder-activity-ref-sha:hover,
-.folder-activity-action-link:hover {
-  text-decoration: underline;
-}
-
-.folder-activity-ref-sha:focus-visible,
-.folder-activity-action-link:focus-visible,
-.folder-activity-ref-pull:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-
-/* Line-2 linked pull request row matching `source-ref-selector.js` (`pullLine`): state glyph
-   slot, bold title truncated with ellipsis, pull number in `--pull-number-weight`, and `+K`
-   muted remainder count. Fallback icon colors read strictly host semantic tokens (including
-   `--status-merged-text` hue 296) so Activity never depends on the lazy GitHub stylesheet. */
-.folder-activity-ref-pull {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.folder-activity-feed-list-host {
   min-width: 0;
-  color: var(--text);
-  text-decoration: none;
-  border-radius: var(--radius-chrome);
 }
 
-.folder-activity-ref-pull:hover {
-  text-decoration: underline;
+.folder-activity-feed-list-host .mb-object-section-heading {
+  padding-inline: 0;
 }
 
-.folder-activity-ref-pull-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: var(--tree-icon-slot);
-  color: var(--muted);
+.folder-activity-feed-list-host .mb-object-row--wide-row {
+  padding-inline: 8px;
 }
 
-.folder-activity-ref-pull-icon > svg {
-  width: var(--icon-glyph);
-  height: var(--icon-glyph);
-}
-
-.folder-activity-ref-pull-icon[data-pull-state="open"] {
-  color: var(--status-success-text);
-}
-
-.folder-activity-ref-pull-icon[data-pull-state="merged"] {
-  color: var(--status-merged-text);
-}
-
-.folder-activity-ref-pull-icon[data-pull-state="closed"] {
-  color: var(--status-error-text);
-}
-
-.folder-activity-ref-pull-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-  font-weight: var(--weight-bold);
-}
-
-/* Pull numbers reuse `.source-ref-selector-pull-number` for `--pull-number-weight`. */
-.folder-activity-ref-pull-number {
-  flex: none;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.folder-activity-ref-pull-more {
-  flex: none;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-/* Ages end each release, ref, and clumped child row, right-aligned ("Ages End the Row"). */
-.folder-activity-release-age,
-.folder-activity-ref-age,
-.folder-activity-child-age {
-  flex: none;
-  white-space: nowrap;
-  text-align: end;
-}
-
-.folder-activity-inline-icon,
 .folder-activity-feed-icon {
   display: inline-flex;
   align-items: center;
@@ -666,7 +132,6 @@
   color: var(--muted);
 }
 
-.folder-activity-inline-icon > svg,
 .folder-activity-feed-icon > svg {
   width: 100%;
   height: 100%;
@@ -722,43 +187,6 @@
 .folder-activity-badge-merged {
   background: var(--badge-merged-bg);
   color: var(--badge-merged-text);
-}
-
-/* ── Band 3: Unified News Feed (`mb.objects.mountList`) ──────────────── */
-
-.folder-activity-feed-head {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.folder-activity-feed-heading {
-  margin: 0;
-}
-
-.folder-activity-coverage {
-  color: var(--muted);
-}
-
-.folder-activity-kind-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.folder-activity-feed-list-host {
-  min-width: 0;
-}
-
-.folder-activity-feed-list-host .mb-object-section-heading {
-  padding-inline: 0;
-}
-
-.folder-activity-feed-list-host .mb-object-row--wide-row {
-  padding-inline: 8px;
 }
 
 .folder-activity-feed-title {
@@ -851,14 +279,16 @@ a.folder-activity-child-row:focus-visible {
   color: var(--muted);
 }
 
-.folder-activity-child-empty,
-.folder-activity-child-note {
-  color: var(--muted);
+.folder-activity-child-age {
+  flex: none;
+  white-space: nowrap;
+  text-align: end;
 }
 
 .folder-activity-child-empty,
 .folder-activity-child-note {
   margin: 4px 6px 8px;
+  color: var(--muted);
 }
 
 .folder-activity-pagination {

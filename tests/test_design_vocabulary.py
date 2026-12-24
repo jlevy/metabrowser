@@ -2195,9 +2195,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/overview.js": (
         '"folder-overview-panel-toggle section-disclosure-trigger disclosure-toggle"',
     ),
-    "folder/activity-view.js": (
-        '"section-disclosure-trigger disclosure-toggle folder-activity-section-toggle"',
-        '"section-disclosure-trigger disclosure-toggle folder-activity-release-notes-toggle"',
+    "folder/pulse-view.js": (
+        '"section-disclosure-trigger disclosure-toggle folder-pulse-section-toggle"',
+        '"section-disclosure-trigger disclosure-toggle folder-pulse-release-notes-toggle"',
     ),
     "folder/contributors-view.js": (
         '"section-disclosure-trigger disclosure-toggle folder-contributors-identities-toggle"',
@@ -5368,11 +5368,11 @@ def test_folder_chart_bars_never_scale_value_axis_on_hover() -> None:
             (".repo-pulse-spark-slot:hover > .repo-pulse-spark-bar-active",),
         ),
         (
-            "activity.css",
-            ".folder-activity-bar",
+            "pulse.css",
+            ".folder-pulse-bar",
             (
-                ".folder-activity-cadence-slot:hover > .folder-activity-bar-active",
-                ".folder-activity-weekday-col:hover .folder-activity-bar-active",
+                ".folder-pulse-cadence-slot:hover > .folder-pulse-bar-active",
+                ".folder-pulse-weekday-col:hover .folder-pulse-bar-active",
             ),
         ),
         (
@@ -5468,8 +5468,9 @@ def test_folder_views_keep_borderless_section_headings_and_calm_grounds() -> Non
             f'folder/{path.name} uses unstyled `.chip.active`; set data-active="true" instead'
         )
         assert not re.search(
-            r'\.id\s*=\s*["\']activity-releases["\']|id=["\']activity-releases["\']', text
-        ), f'folder/{path.name} sets duplicate static id="activity-releases"; use data-section'
+            r'\.id\s*=\s*["\'](?:activity|pulse)-releases["\']|id=["\'](?:activity|pulse)-releases["\']',
+            text,
+        ), f"folder/{path.name} sets duplicate static id='*-releases'; use data-section"
         # Every `<button>` carrying `section-disclosure-trigger` in folder/ wires `aria-controls`.
         # `distribution-view.js` creates row disclosures inside `ensureRow` and sets
         # `rowHandle.disclosure.setAttribute("aria-controls", ...)` in the update pass below
@@ -5545,9 +5546,12 @@ def test_folder_views_use_ref_chips_and_inline_ref_menus() -> None:
         ".folder-activity-tag-chip",
         ".folder-activity-branch-name",
         ".folder-activity-pin-btn",
+        ".folder-pulse-tag-chip",
+        ".folder-pulse-branch-name",
+        ".folder-pulse-pin-btn",
     )
     banned_js = re.compile(
-        r"""["']View (?:branch|tag)["']|/api/source/pin\b|folder-activity-(?:tag-chip|branch-name|pin-btn)""",
+        r"""["']View (?:branch|tag)["']|/api/source/pin\b|folder-(?:activity|pulse)-(?:tag-chip|branch-name|pin-btn)""",
     )
     offenders: list[str] = []
     for sheet in sorted(folder_dir.glob("*.css")):
@@ -5563,13 +5567,18 @@ def test_folder_views_use_ref_chips_and_inline_ref_menus() -> None:
         "Use mb.refChip(..., { menu: 'inline' }) instead of ad-hoc branch/tag buttons or custom "
         "ref chip markup:\n  " + "\n  ".join(offenders)
     )
+    pulse_view = _strip_js_comments((folder_dir / "pulse-view.js").read_text(encoding="utf-8"))
+    assert "mb.refChip" in pulse_view, "pulse-view.js must build ref chips via mb.refChip"
+    assert 'menu: "inline"' in pulse_view, (
+        "pulse-view.js must use standalone inline ref menus on non-clickable rows"
+    )
+    assert "mountRefMenus" not in pulse_view, (
+        "standalone non-clickable rows delegate inline ref menus via plugin-sdk-views.js without mountRefMenus"
+    )
     activity_view = _strip_js_comments(
         (folder_dir / "activity-view.js").read_text(encoding="utf-8")
     )
     assert "mb.refChip" in activity_view, "activity-view.js must build ref chips via mb.refChip"
-    assert 'menu: "inline"' in activity_view, (
-        "activity-view.js must use standalone inline ref menus on non-clickable rows"
-    )
     assert "mountRefMenus" not in activity_view, (
-        "standalone non-clickable rows delegate inline ref menus via plugin-sdk-views.js without mountRefMenus"
+        "activity-view.js uses static ref chips inside clickable feed rows without mountRefMenus"
     )
