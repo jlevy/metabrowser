@@ -927,6 +927,29 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/pull-commit-comparison",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-commits",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/pull-commits-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/pull-comparison",
       "methods": [
         "GET",
@@ -1449,7 +1472,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 132
+  "count": 135
 }
 ? 0
 ```

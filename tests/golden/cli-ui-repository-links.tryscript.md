@@ -273,15 +273,30 @@ $ node tests/dom/repository-links-session.js localized
         "url": "https://github.com/example/docs/pull/12/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "result": {
           "kind": "route",
-          "href": "/commit/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-          "localization": "commit",
-          "pull": null
+          "href": "/pull/12/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "localization": "pull",
+          "pull": {
+            "number": 12,
+            "tab": "commits",
+            "file": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "stack": false
+          }
         }
       },
       {
         "label": "its commit list",
         "url": "https://github.com/example/docs/pull/12/commits",
-        "result": null
+        "result": {
+          "kind": "route",
+          "href": "/pull/12/commits",
+          "localization": "pull",
+          "pull": {
+            "number": 12,
+            "tab": "commits",
+            "file": "",
+            "stack": false
+          }
+        }
       },
       {
         "label": "a comment on it",
@@ -663,7 +678,17 @@ $ node tests/dom/repository-links-session.js localized
       {
         "label": "a number first, then a pull request's page",
         "url": "https://github.com/example/docs/pull/7/commits",
-        "result": null
+        "result": {
+          "kind": "route",
+          "href": "/pull/7/commits",
+          "localization": "pull",
+          "pull": {
+            "number": 7,
+            "tab": "commits",
+            "file": "",
+            "stack": false
+          }
+        }
       },
       {
         "label": "a folder named with digits",

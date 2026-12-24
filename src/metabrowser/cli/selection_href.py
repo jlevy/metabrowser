@@ -51,6 +51,8 @@ def selection_view_href(
         href = format_issue_href(selection.issue)
         return f"{href}#{selection.comment_anchor}" if selection.comment_anchor else href
     if selection.kind == "commit" and commit is not None:
+        if selection.pull_request is not None:
+            return format_pull_href(selection.pull_request, "commits", commit)
         return format_commit_href(commit)
     if selection.kind == "folder" and selection.is_root and selection.view:
         if selection.view == "issues":

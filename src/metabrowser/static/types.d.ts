@@ -4934,7 +4934,7 @@ declare global {
         /** The pull request or stack a `pull` route opens, for a page that opens it in place. */
         pull: Readonly<{
           number: number;
-          tab: "" | "files" | "checks" | "changes";
+          tab: "" | "commits" | "files" | "checks" | "changes";
           file: string;
           stack: boolean;
         }> | null;

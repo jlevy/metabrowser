@@ -80,7 +80,7 @@ route-backed selections of `cli/show_cli.py` register them.
 | `sqlite` | A file that would be `binary` and starts with `SQLite format 3\0` (a `magic` rule), whatever its name | Info | The `sqlite/info` hook: the database as a reader process read it ([Reading SQLite Databases](arch-plugin-system.md#reading-sqlite-databases)) |
 | `binary` | Non-text files | Bytes | The `binary/chunk` hook’s bounded byte windows |
 | `comparison` | No file; the Commits tab selects it for `/commit/<rev>[/<inner>]` | The `diff` kind’s views | `diff/comparison` document in File Diff Format |
-| `pull-request` | No file; the shell selects it for `/pull/<n>[/files[/<path>] or /checks]` | Pull request, which draws its own Conversation `C`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names; beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-plugin-github.md#operational-status)) |
+| `pull-request` | No file; the shell selects it for `/pull/<n>[/commits[/<sha>], /files[/<path>], /docs, /guided, or /checks]` | Pull request, which draws its own Conversation `C`, Commits `M`, Docs `D`, Changes `G`, and Checks `E` tabs | `github/pull` envelope and the hooks it names (`github/pull-commits`, `github/pull-commit-comparison`, `github/pull-comparison`, `github/pull-files`); beside its record, the operational status (`PullStatus`), its head’s checks (`PullChecks`), both in `pull_status.py`, and the verdict on them (`Readiness`, `pull_readiness.py`) ([Operational Status](arch-plugin-github.md#operational-status)) |
 | `pull-stack` | No file; the shell selects it for `/stack/<n>[/guided, /docs, or /changes[/<path>]]` | Stack, which draws its own Diff summary in its header and its own Guided Review, Docs, and Changes tabs | `github/stack` envelope, the `github/stack-comparison` document it names, the `github/guided-review` answer by `stack`, and the `github/pull-statuses` answer for its open members, whose readiness ends their rows |
 | `pull-request-list` | No file; the Pulls tab mounts it, and the pane renders the wide-row collection at `/pulls` | Pull requests | `github/pulls` envelope of canonical `pull-request` object summaries (`PullRequestSummary`), shared through `mb.objects` with `changes` (`github/pull-files-summary`) and `readiness` (`github/pull-statuses`) facet lanes; `/pulls` mounts the wide-row collection via `mb.mountViewHeaderFrame` and `mb.objects.mountList` ([Object Data Model](arch-object-model.md)) |
 | `issue-list` | No file; the Issues tab mounts it, and the pane renders the wide-row collection at `/issues` | Issues | `github/issues` envelope of canonical `issue` object summaries (`IssueSummary`) with shared SQLite filtering, sorting, keyset pagination, and facets ([GitHub Pull Requests](arch-plugin-github.md)) |
@@ -287,7 +287,8 @@ by [Markdown Views](arch-diff-pipeline.md#markdown-views)), `github/pull-size`,
 `github/pulls-refresh`, `github/issues`, `github/issues-refresh`, `github/issue`,
 `github/issue-refresh`, `github/issue-markdown`, `github/issue-timeline`,
 `github/issues-prefetch`, `github/pulls-prefetch`, `github/pull-files`,
-`github/pull-files-refresh`, `github/pull-files-summary`, `github/pull-statuses`,
+`github/pull-files-refresh`, `github/pull-files-summary`, `github/pull-commits`,
+`github/pull-commits-refresh`, `github/pull-commit-comparison`, `github/pull-statuses`,
 `github/stacks`, `github/stacks-refresh`, `github/stack-change`, `github/stack`,
 `github/stack-comparison`, `github/labels`, `github/labels-refresh`,
 `github/repo-metadata`, `github/repo-metadata-refresh`, `github/contributors`,

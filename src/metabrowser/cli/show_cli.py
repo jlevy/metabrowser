@@ -309,6 +309,40 @@ def _describe_stack(payload: dict[str, Any], tab: str, file: str) -> str:
     return "stack envelope; " + " ".join(parts)
 
 
+async def _pull_commits_of(app: Any, number: int, index_timeout_s: float) -> dict[str, Any] | None:
+    """The cached commit list of a pull request, or ``None`` when unavailable. Offline-only."""
+
+    response = await _fetch(
+        app,
+        "/api/plugin/github/pull-commits",
+        {"number": str(number)},
+        index_timeout_s=index_timeout_s,
+        needs_index=False,
+    )
+    if response.incomplete or response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _describe_pull_commits(commits: dict[str, Any] | None, sha: str = "") -> str:
+    """Summarize the commit list (and optional selected commit) for ``--show``."""
+
+    if commits is None:
+        return f"commit={sha} commits=unavailable" if sha else "commits=unavailable"
+    parts = [f"commits_state={commits.get('state')}"]
+    if commits.get("commit_source") is not None:
+        parts.append(f"commit_source={commits['commit_source']}")
+    if isinstance(commits.get("total"), int):
+        parts.append(f"commits_total={commits['total']}")
+    if sha:
+        parts.append(f"commit={sha}")
+    return " ".join(parts)
+
+
 async def _pull_files_of(app: Any, number: int, index_timeout_s: float) -> dict[str, Any] | None:
     """The cached list of a pull request's changed files, as the Pulls tab reads it, or
     ``None`` when the route does not answer one. Reads the cache and runs no ``gh``."""
@@ -830,7 +864,11 @@ async def _ashow_prepared(
         kind = "pull-request"
         views = server._views_for_kind(kind)
         model = _describe_pull(payload, tab)
-        if file:
+        if tab == "commits":
+            model += "; " + _describe_pull_commits(
+                await _pull_commits_of(server.app, number, index_timeout_s), file
+            )
+        elif file:
             model += "; " + _describe_pull_file(
                 await _pull_files_of(server.app, number, index_timeout_s), file
             )

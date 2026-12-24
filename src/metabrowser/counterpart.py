@@ -170,6 +170,7 @@ type PageKind = Literal[
     "folder",
     "root",
     "pull",
+    "pull_commit",
     "pull_file",
     "commit",
     "commit_file",
@@ -213,10 +214,12 @@ PAGES: Final[dict[PageKind, PageCounterpart]] = {
         ("uncommitted", "untracked", "ignored", "missing", "not_on_origin"),
     ),
     "pull": PageCounterpart(
-        "/pull/<n>, /pull/<n>/conversation, /pull/<n>/files, /pull/<n>/guided, /pull/<n>/checks",
-        "pull/<n>, pull/<n>, pull/<n>/files, pull/<n>, pull/<n>/checks",
+        "/pull/<n>, /pull/<n>/conversation, /pull/<n>/commits, /pull/<n>/files, "
+        "/pull/<n>/guided, /pull/<n>/checks",
+        "pull/<n>, pull/<n>, pull/<n>/commits, pull/<n>/files, pull/<n>, pull/<n>/checks",
         (),
     ),
+    "pull_commit": PageCounterpart("/pull/<n>/commits/<sha>", "pull/<n>/commits/<sha>", ()),
     "pull_file": PageCounterpart("/pull/<n>/files/<path>", "pull/<n>/files#diff-<hash>", ()),
     "commit": PageCounterpart("/commit/<sha>", "commit/<sha>", ("not_on_origin",)),
     "commit_file": PageCounterpart(
@@ -277,7 +280,16 @@ class _Page:
     """
 
     kind: Literal[
-        "view", "pull", "pull_file", "commit", "commit_file", "pulls", "issues", "issue", "stack"
+        "view",
+        "pull",
+        "pull_commit",
+        "pull_file",
+        "commit",
+        "commit_file",
+        "pulls",
+        "issues",
+        "issue",
+        "stack",
     ]
     path: tuple[bytes, ...] = ()
     logical: str = ""
@@ -403,6 +415,8 @@ def _parse(
         return None
     pull = decode_safe_pull_route(raw)
     if pull is not None:
+        if pull.tab == "commits" and pull.file:
+            return _Page("pull_commit", number=pull.number, commit=pull.file)
         if pull.file:
             return _Page("pull_file", path=(pull.file.encode("utf-8"),), number=pull.number)
         return _Page("pull", number=pull.number, tab=pull.tab)
@@ -501,6 +515,12 @@ async def _selection(
                 kind="pull-request",
                 pull_request=page.number,
                 pull_tab="files" if page.tab == "docs" else page.tab,
+            )
+        case "pull_commit":
+            return RepositorySelection(
+                kind="commit",
+                commit=page.commit,
+                pull_request=page.number,
             )
         case "pull_file":
             return RepositorySelection(

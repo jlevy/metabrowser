@@ -274,6 +274,27 @@ route = "pull-files-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_files_refresh_handler"
 methods = ["POST"]
 
+# One pull request's ordered commit list, from the local repository store over
+# comparison.base..comparison.head or cached GitHub REST pulls/<n>/commits blobs.
+# Offline-only; never calls gh or fetches Git.
+[[data_hook]]
+route = "pull-commits"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_commits_handler"
+methods = ["GET"]
+
+# Start or join one pull request's commit list refresh (local Git first, REST fallback).
+[[data_hook]]
+route = "pull-commits-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_commits_refresh_handler"
+methods = ["POST"]
+
+# First-parent File Diff Format comparison of one commit admitted in PR #n's comparison,
+# served from the PR's mirror or checkout overlay store. Never fetches on GET.
+[[data_hook]]
+route = "pull-commit-comparison"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:pull_commit_comparison_handler"
+methods = ["GET"]
+
 # Background prefetch: a visible page names what the reader is likely to open next, and
 # one lane per repository refreshes it behind every reader's request, within caps and the
 # rate-limit governor. GET reports the lane from memory; POST replaces its queue.

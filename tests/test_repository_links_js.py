@@ -91,7 +91,11 @@ def test_an_in_app_page_is_the_one_the_server_opens_the_link_at() -> None:
     for context, row in routes:
         href = row["result"]["href"]
         path_only = href.split("#", 1)[0]
-        if row["result"]["pull"] is not None and row["result"]["pull"]["file"]:
+        if (
+            row["result"]["pull"] is not None
+            and row["result"]["pull"]["file"]
+            and row["result"]["pull"]["tab"] != "commits"
+        ):
             continue  # A text's changed file: test_a_texts_changed_file_opens_in_changes.
         if row["result"]["pull"] is not None and row["result"]["pull"]["stack"]:
             decoded = decode_safe_stack_route(path_only.encode())
@@ -163,7 +167,9 @@ def test_a_texts_changed_file_opens_in_changes() -> None:
     changed = [
         (context, row)
         for context, row in _rows("route")
-        if row["result"]["pull"] is not None and row["result"]["pull"]["file"]
+        if row["result"]["pull"] is not None
+        and row["result"]["pull"]["file"]
+        and row["result"]["pull"]["tab"] != "commits"
     ]
     assert {row["result"]["pull"]["stack"] for _, row in changed} == {False, True}
     for context, row in changed:

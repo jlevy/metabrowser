@@ -639,7 +639,7 @@ def test_a_served_commit_url_opens_at_the_commit_it_resolved_to() -> None:
     in_pull = RepositorySelection(kind="commit", commit=_FULL_ID, pull_request=7)
 
     assert selection_view_href(short, (), commit=_FULL_ID) == f"/commit/{_FULL_ID}"
-    assert selection_view_href(in_pull, (), commit=_FULL_ID) == f"/commit/{_FULL_ID}"
+    assert selection_view_href(in_pull, (), commit=_FULL_ID) == f"/pull/7/commits/{_FULL_ID}"
     assert selection_view_href(short, ()) == "/view/"
     # Only a commit's selection opens at a commit, whatever the pin resolved to.
     tree = RepositorySelection(kind="folder", ref_and_path=(b"main", b"docs"))

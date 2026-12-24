@@ -1651,6 +1651,9 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `issue-markdown` | `GET` | One text of a cached issue record (`body` or `issue_comment/<id>`), rendered inert |
 | `issue-timeline` | `POST` | Conversation’s bounded timeline of comments, lifecycle, label, assignment, and cross-reference events |
 | `issues-prefetch` | `GET`, `POST` | The background issue prefetch lane’s report, or a new speculative queue for it |
+| `pull-commits` | `GET` | A pull request’s ordered commit list (local Git first, conditional REST fallback) |
+| `pull-commits-refresh` | `POST` | That commit list’s single-flight refresh |
+| `pull-commit-comparison` | `GET` | Single-commit diff comparison for one commit admitted by a pull request’s comparison |
 | `pull-files` | `GET` | A pull request’s changed files |
 | `pull-files-refresh` | `POST` | That list’s refresh |
 | `pull-files-summary` | `GET` | What each named pull request’s cached list of changed files sums to, for its row’s change line |

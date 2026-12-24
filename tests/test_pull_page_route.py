@@ -35,6 +35,10 @@ STYLES_CSS = PAGE_JS.parent / "styles.css"
         (b"/pull/7/", (7, "", "")),
         (b"/pull/7/files", (7, "files", "")),
         (b"/pull/7/files/", (7, "files", "")),
+        (b"/pull/7/commits", (7, "commits", "")),
+        (b"/pull/7/commits/", (7, "commits", "")),
+        (b"/pull/7/commits/abcdef0", (7, "commits", "abcdef0")),
+        (b"/pull/7/commits/" + b"a" * 40, (7, "commits", "a" * 40)),
         (b"/pull/7/checks", (7, "checks", "")),
         (b"/pull/7/checks/", (7, "checks", "")),
         (b"/pull/9999999999", (9999999999, "", "")),
@@ -46,8 +50,11 @@ STYLES_CSS = PAGE_JS.parent / "styles.css"
         (b"/pull/7/files/.github/workflows/ci.yml", (7, "files", ".github/workflows/ci.yml")),
         (b"/pull/0", None),
         (b"/pull/07", None),
-        (b"/pull/7/commits", None),
         (b"/pull/7/commits/x", None),
+        (b"/pull/7/commits/abcdef", None),
+        (b"/pull/7/commits/ABCDEF0", None),
+        (b"/pull/7/commits/abcdef0/", None),
+        (b"/pull/7/commits/abcdef0/extra", None),
         (b"/pull/7/checks/x", None),
         (b"/pull/7/%63hecks", None),
         (b"/pull/7/x", None),
@@ -78,7 +85,9 @@ def test_the_pull_route_grammar(raw: bytes, decoded: tuple[int, str, str] | None
 def test_format_pull_href_refuses_what_the_route_does_not_parse() -> None:
     for number, tab, file in (
         (0, "", ""),
-        (7, "commits", ""),
+        (7, "nope", ""),
+        (7, "commits", "not-a-sha"),
+        (7, "commits", "abcdef"),
         (10**10, "", ""),
         (7, "", "src/app.py"),
         (7, "checks", "src/app.py"),
@@ -108,9 +117,16 @@ def test_the_pull_route_serves_the_shell_and_the_plugin_for_its_kind() -> None:
         config = re.search(r"configureAssets\((\{.*?\})\);", shell.text)
         assert config is not None and '"pull-request": ["github"]' in config.group(1)
         assert client.get("/pull/7/checks").status_code == 200
+        assert client.get("/pull/7/commits").status_code == 200
+        assert client.get("/pull/7/commits/abcdef0").status_code == 200
         # One changed file's address is the same page, and its path is never looked up.
         assert client.get("/pull/7/files/no/such/file.py").status_code == 200
-        for refused in ("/pull/0", "/pull/7/commits", "/pull/7/files/src/", "/pull/7/files/%2E%2E"):
+        for refused in (
+            "/pull/0",
+            "/pull/7/commits/x",
+            "/pull/7/files/src/",
+            "/pull/7/files/%2E%2E",
+        ):
             answer = client.get(refused)
             assert (answer.status_code, answer.text) == (400, "This address is not a pull request.")
 

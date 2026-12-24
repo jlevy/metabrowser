@@ -32,6 +32,9 @@ _NON_FAIL_CLOSED_MODULES: dict[str, str] = {
     "metabrowser.builtin_plugins.github.provider_format": (
         "holds payload schema version constants for lazy format_id() computation; the catalog store itself is registered in VERSIONED_STORES"
     ),
+    "metabrowser.builtin_plugins.github.pull_commits": (
+        "PULL_COMMITS_SCHEMA versions disposable per-PR commit-list cache payloads replaced on mismatch"
+    ),
     "metabrowser.builtin_plugins.github.pull_list": (
         "PULL_FILES_SCHEMA versions disposable per-PR file-list cache payloads replaced on mismatch"
     ),

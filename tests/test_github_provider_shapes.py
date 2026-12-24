@@ -95,6 +95,7 @@ _KEPT: Final[dict[str, str]] = {
     "pull_catalog.CatalogRefreshTiming": "how long a list refresh took",
     "pull_catalog.CatalogState": "the catalog's checkpoint",
     "pull_catalog.CatalogVacuumRecord": "when the catalog was last compacted",
+    "pull_commits.PullCommitList": "a pull request's commits, a payload",
     "pull_core_cache.CachedCore": "a pull request's prepared core, a payload",
     "pull_core_cache.CachedCoreFailure": "the last failure to prepare cores",
     "pull_labels.LabelCache": "a repository's labels, a payload",

@@ -3,7 +3,7 @@ tests/test_github_provider_shapes.py reads them. The digest is PROVIDER_SHAPES i
 src/metabrowser/builtin_plugins/github/provider_format.py, an input of the
 provider format's id: a store is shared only by builds with these shapes.
 
-shapes 79c50213f396aa41be765ebf39655bd3cae2123f0218adf69822bf64f06ffe08
+shapes cd2cc67a6a82ceb1e2deb78a000157971c12d04bc0f1e66f511cb660fad44868
 
 Kept, each with every model it holds:
 
@@ -18,6 +18,7 @@ Kept, each with every model it holds:
   pull_catalog.CatalogRefreshTiming: how long a list refresh took
   pull_catalog.CatalogState: the catalog's checkpoint
   pull_catalog.CatalogVacuumRecord: when the catalog was last compacted
+  pull_commits.PullCommitList: a pull request's commits, a payload
   pull_core_cache.CachedCore: a pull request's prepared core, a payload
   pull_core_cache.CachedCoreFailure: the last failure to prepare cores
   pull_labels.LabelCache: a repository's labels, a payload
@@ -350,6 +351,50 @@ pull_catalog.CatalogVacuumRecord
   epoch: str {max_length=64, min_length=1}
   rows: int {ge=0}
   vacuumed_at: datetime with a zone
+
+pull_commits.CommitTrailer
+  config extra='forbid', strict=True
+  key: str {max_length=64, min_length=1}
+  value: str {max_length=512, min_length=1}
+
+pull_commits.PullCommitList
+  config extra='forbid', strict=True
+  base: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none = None
+  base_ref: str | none = None
+  capped: bool = False
+  commit_source: literal['local', 'github']
+  commits: tuple[pull_commits.PullCommitRow, ...] = ()
+  complete: bool = True
+  etags: dict[str, str] = (made when absent)
+  fetched_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  head: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none = None
+  number: int {ge=1, le=9999999999}
+  reader: str {pattern='^gh:[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'} | none = None
+  schema_version: literal[1] = 1
+  source: str {max_length=4096, pattern='^https://'}
+  truncated: bool = False
+
+pull_commits.PullCommitRow
+  config extra='forbid', strict=True
+  additions: (int | none) {ge=0} = None
+  author_avatar_url: (str | none) {BeforeValidator avatar_url} | none = None
+  author_is_bot: bool = False
+  author_login: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  author_name: str = ''
+  authored_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  body: str = ''
+  body_truncated: bool = False
+  changed_files: (int | none) {ge=0} = None
+  committed_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  committer_login: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  committer_name: str = ''
+  deletions: (int | none) {ge=0} = None
+  html_url: str {max_length=4096, pattern='^https://'} | none = None
+  parents: tuple[str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'}, ...] = ()
+  sha: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'}
+  subject: str
+  trailers: tuple[pull_commits.CommitTrailer, ...] = ()
+  verified: bool | none = None
 
 pull_core_cache.CachedCore
   config extra='forbid'
