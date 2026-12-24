@@ -275,6 +275,9 @@ struct LiveMetabTests {
         ("https://github.com/jlevy/metabrowser", PresentPlan.Kind.folder, true, "https://github.com/jlevy/metabrowser"),
         ("https://github.com/JLevy/Metabrowser.git", .folder, true, "https://github.com/jlevy/metabrowser"),
         ("https://github.com/jlevy/metabrowser/pull/540/files", .pullRequest, false, "https://github.com/jlevy/metabrowser/pull/540/files"),
+        ("https://github.com/jlevy/metabrowser/issues/1", .issue, false, "https://github.com/jlevy/metabrowser/issues/1"),
+        ("https://github.com/jlevy/metabrowser/issues", .folder, true, "https://github.com/jlevy/metabrowser/issues"),
+        ("https://github.com/jlevy/metabrowser/pulls", .folder, true, "https://github.com/jlevy/metabrowser/pulls"),
         ("https://github.com/jlevy/metabrowser/tree/main/docs", .folder, false, "https://github.com/jlevy/metabrowser/tree/main/docs"),
         // A ref with a `/`: the page is null, which the app does not need.
         ("https://github.com/jlevy/metabrowser/blob/claude/app-open-urls/docs/macos-app.md", .file, false,
@@ -291,8 +294,8 @@ struct LiveMetabTests {
     }
 
     @Test(arguments: [
-        ("https://github.com/jlevy/metabrowser/issues/1", "unsupported_github_url"),
-        ("https://github.com/jlevy/metabrowser/pulls", "unsupported_github_url"),
+        ("https://github.com/jlevy/metabrowser/actions", "unsupported_github_url"),
+        ("https://github.com/jlevy/metabrowser/wiki", "unsupported_github_url"),
     ])
     func metabsRefusalIsReadWhole(_ link: String, _ code: String) async throws {
         guard case .refused(let refusal) = try await dryRun(link) else {
@@ -346,8 +349,9 @@ struct LiveMetabTests {
     /// for window placement on success and shows `metab`'s reason on refusal.
     @Test(arguments: [
         ("https://github.com/jlevy/metabrowser/pull/540", true),
+        ("https://github.com/jlevy/metabrowser/issues/1", true),
         ("https://github.com/jlevy/metabrowser/blob/main/docs/guide-macos-app.md", true),
-        ("https://github.com/jlevy/metabrowser/issues/1", false),
+        ("https://github.com/jlevy/metabrowser/actions", false),
         ("https://github.com/jlevy/metabrowser/pull/0", false),
     ])
     func theOpenURLPanelSaysWhatMetabAnswers(_ text: String, _ opens: Bool) async throws {

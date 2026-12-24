@@ -670,11 +670,11 @@ exit: 3
 --- launch_services ---
 --- open ---
 --- server ---
-# metab open https://github.com/octo/demo/issues/5
+# metab open https://github.com/octo/demo/actions
 exit: 3
 --- stdout ---
 --- stderr ---
-Error: GitHub issues pages are not opened; open the repository at https://github.com/octo/demo (unsupported_github_url)
+Error: GitHub actions pages are not opened; open the repository at https://github.com/octo/demo (unsupported_github_url)
 --- launch_services ---
 --- open ---
 --- server ---

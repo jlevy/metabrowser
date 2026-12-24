@@ -122,6 +122,20 @@ _WEB_URL_SHAPES = [
         RepositorySelection(kind="pull-request", pull_request=12),
     ),
     (
+        "https://github.com/octo/demo/pull/12#issuecomment-55",
+        RepositorySelection(kind="pull-request", pull_request=12, comment_anchor="issuecomment-55"),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#pullrequestreview-77",
+        RepositorySelection(
+            kind="pull-request", pull_request=12, comment_anchor="pullrequestreview-77"
+        ),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#discussion_r88",
+        RepositorySelection(kind="pull-request", pull_request=12, comment_anchor="discussion_r88"),
+    ),
+    (
         "https://github.com/octo/demo/pull/12/files",
         RepositorySelection(kind="pull-request", pull_request=12, pull_tab="files"),
     ),
@@ -219,6 +233,44 @@ _WEB_URL_SHAPES = [
         RepositorySelection(kind="folder", view="contributors"),
     ),
     (
+        "https://github.com/octo/demo/pulls",
+        RepositorySelection(kind="folder", view="pulls"),
+    ),
+    (
+        "https://github.com/octo/demo/issues",
+        RepositorySelection(kind="folder", view="issues"),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42",
+        RepositorySelection(kind="issue", issue=42),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#issuecomment-99",
+        RepositorySelection(kind="issue", issue=42, comment_anchor="issuecomment-99"),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#issuecomment-12345678901234567890",
+        RepositorySelection(
+            kind="issue", issue=42, comment_anchor="issuecomment-12345678901234567890"
+        ),
+    ),
+    (
+        "https://github.com/octo/demo/pull/12#pullrequestreview-12345678901234567890",
+        RepositorySelection(
+            kind="pull-request",
+            pull_request=12,
+            comment_anchor="pullrequestreview-12345678901234567890",
+        ),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#issuecomment-123456789012345678901",
+        RepositorySelection(kind="issue", issue=42),
+    ),
+    (
+        "https://github.com/octo/demo/issues/42#top",
+        RepositorySelection(kind="issue", issue=42),
+    ),
+    (
         "https://raw.githubusercontent.com/octo/demo/main/docs/a.md",
         RepositorySelection(kind="file", ref_and_path=(b"main", b"docs", b"a.md")),
     ),
@@ -310,7 +362,34 @@ def test_web_url_shapes_carry_their_selection(value: str, expected: RepositorySe
         ("https://github.com/octo", "unsupported_github_url", "github.com/octo is an account"),
         ("https://github.com/settings/profile", "reserved_owner", "github.com/settings"),
         ("https://github.com/orgs/octo/repositories", "reserved_owner", "github.com/orgs"),
-        ("https://github.com/octo/demo/issues/5", "unsupported_github_url", "issues pages"),
+        ("https://github.com/octo/demo/issues/0", "invalid_issue", CANONICAL),
+        ("https://github.com/octo/demo/issues/x", "invalid_issue", CANONICAL),
+        ("https://github.com/octo/demo/issues/new", "unsupported_github_url", "this GitHub page"),
+        (
+            "https://github.com/octo/demo/issues/assigned",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/issues/created_by",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/issues/mentioned",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/issues/5/extra",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
+        (
+            "https://github.com/octo/demo/pulls/assigned",
+            "unsupported_github_url",
+            "this GitHub page",
+        ),
         ("https://github.com/octo/demo/actions", "unsupported_github_url", "actions pages"),
         (
             "https://github.com/octo/demo/pulse/monthly",

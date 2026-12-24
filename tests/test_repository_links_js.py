@@ -93,24 +93,17 @@ def test_an_in_app_page_is_the_one_the_server_opens_the_link_at() -> None:
         path_only = href.split("#", 1)[0]
         if row["result"]["pull"] is not None and row["result"]["pull"]["file"]:
             continue  # A text's changed file: test_a_texts_changed_file_opens_in_changes.
-        if href == "/pulls":
-            assert urlsplit(row["url"]).path.endswith("/pulls"), row
-            continue
-        if href == "/issues":
-            assert urlsplit(row["url"]).path.endswith("/issues"), row
-            continue
-        if row["result"]["localization"] == "issue":
-            assert decode_safe_issue_route(path_only.encode()) == row["result"]["issue"]["number"]
-            continue
         if row["result"]["pull"] is not None and row["result"]["pull"]["stack"]:
             decoded = decode_safe_stack_route(path_only.encode())
             assert decoded is not None and decoded.number == row["result"]["pull"]["number"], row
             continue
         selection = _reduced(row["url"]).selection
         commit = selection.commit if selection.kind == "commit" else None
-        assert selection_view_href(selection, (), commit=commit) == path_only, (context, row)
+        assert selection_view_href(selection, (), commit=commit) == href, (context, row)
         assert (
-            decode_safe_pull_route(path_only.encode()) is not None
+            href in {"/pulls", "/issues"}
+            or decode_safe_pull_route(path_only.encode()) is not None
+            or decode_safe_issue_route(path_only.encode()) is not None
             or decode_safe_commit_route(path_only.encode()) is not None
         ), href
 

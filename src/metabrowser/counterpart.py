@@ -360,17 +360,13 @@ async def page_counterpart(
         selection = await _selection(parsed, repository, host)
         if isinstance(selection, str):
             return _none(page, selection)
-        # The list of pull requests and a native stack are the pages no selection names.
+        # A native stack is the one page no RepositorySelection names.
         if selection is not None:
             url = host.web_url(clone_url, selection)
         elif parsed.kind == "stack":
             url = host.stack_url(clone_url, parsed.number)
-        elif parsed.kind == "issues":
-            url = host.issues_url(clone_url)
-        elif parsed.kind == "issue":
-            url = host.issue_url(clone_url, parsed.number)
         else:
-            url = host.pulls_url(clone_url)
+            url = None
     if url is None:
         return _none(page, "no_repository")
     return CounterpartAnswer(
@@ -491,8 +487,14 @@ async def _selection(
     from metabrowser.cache.urls import RepositorySelection
 
     match page.kind:
-        case "pulls" | "issues" | "issue" | "stack":
+        case "stack":
             return None
+        case "pulls":
+            return RepositorySelection(kind="folder", view="pulls")
+        case "issues":
+            return RepositorySelection(kind="folder", view="issues")
+        case "issue":
+            return RepositorySelection(kind="issue", issue=page.number)
         case "pull":
             # GitHub has no Docs tab: its documents are among the files it changes.
             return RepositorySelection(

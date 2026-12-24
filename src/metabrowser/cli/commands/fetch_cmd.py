@@ -80,6 +80,8 @@ def _fetch_action(
             "pin": resolved.commit,
             "path": GitPath(resolved.path).display() if resolved.path else None,
             "pull_request": selection.pull_request,
+            "issue": selection.issue,
+            "comment_anchor": selection.comment_anchor or None,
         }
     OutputManager(context).structured_data(payload)
 
