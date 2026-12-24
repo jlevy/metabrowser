@@ -26,12 +26,14 @@ and an anti-tradeoff component regression guard in paired ``--baseline-metab`` v
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -432,11 +434,15 @@ def load_weights(path: Path | None) -> dict[str, float]:
         raise ValueError(f"unknown weight component(s): {', '.join(unknown)}")
     merged = dict(DEFAULT_COMPONENT_WEIGHTS)
     for key, val in source_map.items():
-        if isinstance(val, bool) or not isinstance(val, int | float) or float(val) < 0.0:
-            raise ValueError(f"weight for {key!r} must be a non-negative number")
-        merged[key] = float(val)
-    if sum(merged.values()) <= 0.0:
-        raise ValueError("component weights must sum to a positive number")
+        if isinstance(val, bool) or not isinstance(val, int | float):
+            raise ValueError(f"weight for {key!r} must be a finite non-negative number")
+        fval = float(val)
+        if not math.isfinite(fval) or fval < 0.0:
+            raise ValueError(f"weight for {key!r} must be a finite non-negative number")
+        merged[key] = fval
+    total = sum(merged.values())
+    if not math.isfinite(total) or total <= 0.0:
+        raise ValueError("component weights must sum to a finite positive number")
     return merged
 
 
@@ -445,9 +451,13 @@ def normalize_component_weights(
     active_components: Sequence[str],
 ) -> dict[str, float]:
     """Re-normalize component weights over ``active_components`` so they sum to ``1.0``."""
-    active = [name for name in active_components if name in weights and weights[name] > 0.0]
+    active = [
+        name
+        for name in active_components
+        if name in weights and math.isfinite(weights[name]) and weights[name] > 0.0
+    ]
     total = sum(weights[name] for name in active)
-    if total <= 0.0:
+    if not math.isfinite(total) or total <= 0.0:
         return {}
     return {name: round(weights[name] / total, 6) for name in active}
 
@@ -541,27 +551,58 @@ def compare_weighted_scores(
     ctrl_comps = cast("dict[str, dict[str, Any]]", control_score.get("components") or {})
     cand_comps = cast("dict[str, dict[str, Any]]", candidate_score.get("components") or {})
 
-    component_deltas: dict[str, dict[str, float]] = {}
+    component_deltas: dict[str, dict[str, float | None]] = {}
     regressions: list[dict[str, Any]] = []
-    for name in sorted(set(ctrl_comps.keys()) & set(cand_comps.keys())):
-        c_val = float(ctrl_comps[name]["score"])
-        n_val = float(cand_comps[name]["score"])
-        delta = round(n_val - c_val, 2)
-        component_deltas[name] = {
-            "control": c_val,
-            "candidate": n_val,
-            "delta": delta,
-        }
-        if delta < -abs(regression_threshold):
+    missing_components: list[str] = []
+    for name in sorted(set(ctrl_comps.keys()) | set(cand_comps.keys())):
+        in_ctrl = name in ctrl_comps
+        in_cand = name in cand_comps
+        if in_ctrl and not in_cand:
+            c_val = float(ctrl_comps[name]["score"])
+            missing_components.append(name)
+            component_deltas[name] = {
+                "control": c_val,
+                "candidate": None,
+                "delta": None,
+            }
             regressions.append(
                 {
                     "component": name,
                     "control_score": c_val,
-                    "candidate_score": n_val,
-                    "delta": delta,
+                    "candidate_score": None,
+                    "delta": None,
                     "threshold": -abs(regression_threshold),
+                    "reason": "missing_in_candidate",
                 }
             )
+            continue
+        if in_ctrl and in_cand:
+            c_val = float(ctrl_comps[name]["score"])
+            n_val = float(cand_comps[name]["score"])
+            delta = round(n_val - c_val, 2)
+            component_deltas[name] = {
+                "control": c_val,
+                "candidate": n_val,
+                "delta": delta,
+            }
+            if delta < -abs(regression_threshold):
+                regressions.append(
+                    {
+                        "component": name,
+                        "control_score": c_val,
+                        "candidate_score": n_val,
+                        "delta": delta,
+                        "threshold": -abs(regression_threshold),
+                        "reason": "score_regression",
+                    }
+                )
+        else:
+            n_val = float(cand_comps[name]["score"])
+            component_deltas[name] = {
+                "control": None,
+                "candidate": n_val,
+                "delta": None,
+            }
     return {
         "rubric_version": SCORE_RUBRIC_VERSION,
         "control_weighted_score": round(ctrl_total, 2),
@@ -570,8 +611,9 @@ def compare_weighted_scores(
         "control_min_component_score": float(control_score.get("min_component_score", 0.0)),
         "candidate_min_component_score": float(candidate_score.get("min_component_score", 0.0)),
         "component_deltas": component_deltas,
+        "missing_components": missing_components,
         "component_regressions": regressions,
-        "anti_tradeoff_ok": len(regressions) == 0,
+        "anti_tradeoff_ok": len(regressions) == 0 and len(missing_components) == 0,
     }
 
 
@@ -1178,26 +1220,37 @@ def extract_rubric_metrics(
         if gh_parts:
             metrics["warm_gh_activity_releases_ms"] = round(sum(gh_parts) / len(gh_parts), 2)
 
-        etag_map = cast(
-            "Mapping[str, Mapping[str, Any]]",
+        live_gh = cast("Mapping[str, Any]", backend.get("live_github_refreshes") or {})
+        prewarm_etag = cast(
+            "Mapping[str, Any]",
             cast("Mapping[str, Any]", backend.get("post_startup_prewarm") or {}).get("etag_304")
             or {},
         )
+        live_etag = cast("Mapping[str, Any]", live_gh.get("etag_304_after_gh_warm") or {})
+        etag_map: dict[str, Mapping[str, Any]] = {}
+        for source_etag in (prewarm_etag, live_etag):
+            for key, entry in source_etag.items():
+                if isinstance(entry, Mapping):
+                    etag_map[key] = cast("Mapping[str, Any]", entry)
         savings: list[float] = []
         for entry in etag_map.values():
+            first_status = entry.get("first_status")
+            if first_status is not None and first_status != 200:
+                continue
             b200 = entry.get("bytes_200")
             st304 = cast("list[Any]", entry.get("warm_304_statuses") or [])
             b304 = cast("list[Any]", entry.get("warm_304_bytes") or [])
-            if isinstance(b200, int) and b200 > 0 and st304:
-                if all(s == 304 for s in st304) and b304:
+            if isinstance(b200, int) and not isinstance(b200, bool) and b200 > 0:
+                if st304 and all(s == 304 for s in st304) and b304:
                     avg_304 = sum(int(x) for x in b304) / len(b304)
                     savings.append(max(0.0, min(1.0, 1.0 - avg_304 / b200)))
                 else:
+                    # Missing ETag header or non-304 response earns 0.0 wire savings rather than
+                    # being skipped and re-normalized away.
                     savings.append(0.0)
         if savings:
             metrics["etag_304_wire_savings_ratio"] = round(sum(savings) / len(savings), 4)
 
-        live_gh = cast("Mapping[str, Any]", backend.get("live_github_refreshes") or {})
         if live_gh:
             act_ref = cast("Mapping[str, Any]", live_gh.get("activity_refresh") or {})
             rel_ref = cast("Mapping[str, Any]", live_gh.get("releases_refresh") or {})
@@ -1206,18 +1259,44 @@ def extract_rubric_metrics(
             if isinstance(rel_ref.get("total_to_settled_ms"), int | float):
                 metrics["releases_refresh_ms"] = float(rel_ref["total_to_settled_ms"])
             gh_rep = cast("Mapping[str, Any]", live_gh.get("gh_requests_report") or {})
-            repeats_list = cast("list[Any]", gh_rep.get("repeats") or [])
-            metrics["gh_repeats_count"] = float(
-                sum(
-                    int(cast("Mapping[str, Any]", item).get("repeated", 1))
-                    for item in repeats_list
-                    if isinstance(item, Mapping)
-                )
-            )
             total_blk = cast(
                 "Mapping[str, Any]",
                 gh_rep.get("total") or gh_rep.get("requests") or {},
             )
+            if gh_rep:
+                duplicates_blk = total_blk.get("duplicates")
+                if isinstance(duplicates_blk, Mapping):
+                    dup_map = cast("Mapping[str, Any]", duplicates_blk)
+                    inf_raw = dup_map.get("in_flight", 0)
+                    rep_raw = dup_map.get("repeated", 0)
+                    inf_count = (
+                        int(inf_raw)
+                        if isinstance(inf_raw, int | float) and not isinstance(inf_raw, bool)
+                        else 0
+                    )
+                    rep_count = (
+                        int(rep_raw)
+                        if isinstance(rep_raw, int | float) and not isinstance(rep_raw, bool)
+                        else 0
+                    )
+                    metrics["gh_repeats_count"] = float(max(0, inf_count) + max(0, rep_count))
+                else:
+                    repeats_list = cast("list[Any]", gh_rep.get("repeats") or [])
+                    total_repeats = 0
+                    for item in repeats_list:
+                        if not isinstance(item, Mapping):
+                            continue
+                        item_map = cast("Mapping[str, Any]", item)
+                        if "in_flight" not in item_map and "repeated" not in item_map:
+                            total_repeats += 1
+                            continue
+                        inf_raw = item_map.get("in_flight", 0)
+                        rep_raw = item_map.get("repeated", 0)
+                        if isinstance(inf_raw, int | float) and not isinstance(inf_raw, bool):
+                            total_repeats += max(0, int(inf_raw))
+                        if isinstance(rep_raw, int | float) and not isinstance(rep_raw, bool):
+                            total_repeats += max(0, int(rep_raw))
+                    metrics["gh_repeats_count"] = float(total_repeats)
             peak = total_blk.get("peak_in_flight")
             if not isinstance(peak, int | float):
                 peak = cast("Mapping[str, Any]", gh_rep.get("in_flight") or {}).get("peak")
@@ -1308,6 +1387,112 @@ def _install_offline_gh_shim(bin_dir: Path) -> None:
     os.chmod(shim, 0o700)
 
 
+def _pgid_alive(pgid: int) -> bool:
+    """Return True if at least one owned process is still alive in POSIX process group ``pgid``."""
+    if os.name != "posix" or not hasattr(os, "killpg"):
+        return False
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+    return True
+
+
+def _terminate_process_group(
+    proc: subprocess.Popen[Any],
+    *,
+    started_new_session: bool = True,
+    grace_s: float = 5.0,
+    kill_wait_s: float = 3.0,
+) -> None:
+    """Terminate ``proc`` and (on POSIX) its entire process group: SIGTERM -> grace -> SIGKILL."""
+    use_pg = os.name == "posix" and hasattr(os, "killpg")
+    pgid: int | None = None
+    if use_pg:
+        own_pgrp = os.getpgrp()
+        if proc.poll() is None:
+            try:
+                candidate_pgid = os.getpgid(proc.pid)
+            except (OSError, ProcessLookupError):
+                candidate_pgid = None
+            if candidate_pgid is not None and candidate_pgid != own_pgrp:
+                pgid = candidate_pgid
+        elif started_new_session and proc.pid != own_pgrp and _pgid_alive(proc.pid):
+            pgid = proc.pid
+
+    if proc.poll() is None:
+        try:
+            if pgid is not None:
+                os.killpg(pgid, signal.SIGTERM)
+            else:
+                proc.terminate()
+        except (OSError, ProcessLookupError):
+            pass
+        try:
+            proc.wait(timeout=grace_s)
+        except (OSError, subprocess.SubprocessError):
+            with contextlib.suppress(OSError, ProcessLookupError):
+                if pgid is not None:
+                    os.killpg(pgid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                proc.wait(timeout=kill_wait_s)
+
+    # Sweep any surviving descendants in the dedicated process group (e.g., Chrome after node exits)
+    if pgid is not None and _pgid_alive(pgid):
+        with contextlib.suppress(OSError, ProcessLookupError):
+            os.killpg(pgid, signal.SIGTERM)
+        deadline = time.monotonic() + min(grace_s, 2.0)
+        while time.monotonic() < deadline and _pgid_alive(pgid):
+            time.sleep(0.05)
+        if _pgid_alive(pgid):
+            with contextlib.suppress(OSError, ProcessLookupError):
+                os.killpg(pgid, signal.SIGKILL)
+            kill_deadline = time.monotonic() + min(kill_wait_s, 1.0)
+            while time.monotonic() < kill_deadline and _pgid_alive(pgid):
+                time.sleep(0.05)
+
+
+def _wait_for_http_ready(
+    base: str,
+    proc: Any,
+    *,
+    path: str = "/view/",
+    timeout_s: float = 10.0,
+    poll_interval_s: float = 0.05,
+    req_fn: Callable[..., tuple[int, float, int, Any, dict[str, str]]] = _http_req,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> None:
+    """Poll ``path`` until HTTP 200, sleeping between retries and failing on timeout or exit."""
+    deadline = monotonic_fn() + timeout_s
+    last_status: int | None = None
+    last_error: str | None = None
+    while True:
+        rc = proc.poll()
+        if rc is not None:
+            raise RuntimeError(f"metab serve exited during readiness probe ({rc})")
+        try:
+            st, _, _, _, _ = req_fn(base, path, timeout=5.0)
+            last_status = st
+            last_error = None
+            if st == 200:
+                return
+        except OSError as exc:
+            last_error = str(exc)
+        if monotonic_fn() >= deadline:
+            detail = (
+                f"last_status={last_status}"
+                if last_status is not None
+                else f"last_error={last_error}"
+            )
+            raise RuntimeError(
+                f"metab serve {path} did not return HTTP 200 within {timeout_s:.1f}s ({detail})"
+            )
+        sleep_fn(poll_interval_s)
+
+
 def _start_ephemeral_server(
     metab_cmd: Sequence[str],
     target: Path,
@@ -1320,75 +1505,71 @@ def _start_ephemeral_server(
     work_root.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="pulse-bench-srv-", dir=str(work_root)))
     os.chmod(tmp, 0o700)
-    cache_dir = cache_dir_override if cache_dir_override is not None else (tmp / "cache")
-    config_dir = tmp / "config"
-    state_dir = tmp / "state"
-    if cache_dir_override is None and cache_seed is not None:
-        try:
+    proc: subprocess.Popen[str] | None = None
+    try:
+        cache_dir = cache_dir_override if cache_dir_override is not None else (tmp / "cache")
+        config_dir = tmp / "config"
+        state_dir = tmp / "state"
+        if cache_dir_override is None and cache_seed is not None:
             shutil.copytree(cache_seed, cache_dir, symlinks=True)
             os.chmod(cache_dir, 0o700)
-        except Exception:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise
 
-    env = dict(os.environ)
-    env["METABROWSER_CACHE_DIR"] = str(cache_dir)
-    env["METABROWSER_CONFIG_DIR"] = str(config_dir)
-    env["METABROWSER_STATE_DIR"] = str(state_dir)
-    if not live_github:
-        offline_bin = tmp / "offline-bin"
-        _install_offline_gh_shim(offline_bin)
-        env["PATH"] = f"{offline_bin}{os.pathsep}{env.get('PATH', '')}"
+        env = dict(os.environ)
+        env["METABROWSER_CACHE_DIR"] = str(cache_dir)
+        env["METABROWSER_CONFIG_DIR"] = str(config_dir)
+        env["METABROWSER_STATE_DIR"] = str(state_dir)
+        if not live_github:
+            offline_bin = tmp / "offline-bin"
+            _install_offline_gh_shim(offline_bin)
+            env["PATH"] = f"{offline_bin}{os.pathsep}{env.get('PATH', '')}"
 
-    port = _free_port()
-    log_path = tmp / "server.log"
-    log_file = log_path.open("w", encoding="utf-8")
-    proc = subprocess.Popen(
-        [
-            *metab_cmd,
-            "serve",
-            str(target),
-            "--no-open",
-            "--port",
-            str(port),
-            "--cache-dir",
-            str(cache_dir),
-            "--config-dir",
-            str(config_dir),
-        ],
-        stdin=subprocess.PIPE,
-        stdout=log_file,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-    )
-    deadline = time.monotonic() + 30.0
-    bound_port: int | None = None
-    while time.monotonic() < deadline:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
-        match = SERVING_RE.search(text)
-        if match:
-            bound_port = int(match.group(1))
-            break
-        if proc.poll() is not None:
-            log_file.close()
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise RuntimeError(f"metab serve exited early ({proc.returncode}):\n{text[-2000:]}")
-        time.sleep(0.05)
-    log_file.close()
-    if bound_port is None:
-        _stop_ephemeral_server(proc, tmp)
-        raise RuntimeError("metab serve did not bind within 30 s")
+        port = _free_port()
+        log_path = tmp / "server.log"
+        with log_path.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.Popen(
+                [
+                    *metab_cmd,
+                    "serve",
+                    str(target),
+                    "--no-open",
+                    "--port",
+                    str(port),
+                    "--cache-dir",
+                    str(cache_dir),
+                    "--config-dir",
+                    str(config_dir),
+                ],
+                stdin=subprocess.PIPE,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env=env,
+                start_new_session=(os.name == "posix"),
+            )
 
-    base = f"http://127.0.0.1:{bound_port}"
-    for _ in range(100):
-        try:
-            st, _, _, _, _ = _http_req(base, "/view/", timeout=5.0)
-            if st == 200:
+        deadline = time.monotonic() + 30.0
+        bound_port: int | None = None
+        while time.monotonic() < deadline:
+            text = log_path.read_text(encoding="utf-8", errors="replace")
+            match = SERVING_RE.search(text)
+            if match:
+                bound_port = int(match.group(1))
                 break
-        except OSError:
+            if proc.poll() is not None:
+                raise RuntimeError(f"metab serve exited early ({proc.returncode}):\n{text[-2000:]}")
             time.sleep(0.05)
-    return proc, base, tmp, cache_dir
+        if bound_port is None:
+            raise RuntimeError("metab serve did not bind within 30 s")
+
+        base = f"http://127.0.0.1:{bound_port}"
+        _wait_for_http_ready(base, proc)
+        return proc, base, tmp, cache_dir
+    except BaseException:
+        if proc is not None:
+            _stop_ephemeral_server(proc, tmp)
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+        raise
 
 
 def _stop_ephemeral_server(
@@ -1402,15 +1583,7 @@ def _stop_ephemeral_server(
             proc.stdin.close()
     except OSError:
         pass
-    try:
-        proc.terminate()
-        proc.wait(timeout=5.0)
-    except (OSError, subprocess.SubprocessError):
-        try:
-            proc.kill()
-            proc.wait(timeout=3.0)
-        except (OSError, subprocess.SubprocessError):
-            pass
+    _terminate_process_group(proc, started_new_session=(os.name == "posix"))
     if not keep_tmp:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1932,29 +2105,49 @@ def _run_probe_node(
     work_root.mkdir(parents=True, exist_ok=True)
     profile_dir = Path(tempfile.mkdtemp(prefix="pulse-bench-chrome-", dir=str(work_root)))
     plan_file = profile_dir.with_suffix(".plan.json")
+    proc: subprocess.Popen[str] | None = None
+    use_new_session = os.name == "posix"
     try:
         plan = {
             "viewport": {"width": viewport[0], "height": viewport[1]},
             "scenarios": list(scenarios),
         }
-        plan_file.write_text(json.dumps(plan), encoding="utf-8")
-        proc = subprocess.run(
+        plan_file.write_text(json.dumps(plan, allow_nan=False), encoding="utf-8")
+        proc = subprocess.Popen(
             [node, str(PROBE_SCRIPT), str(profile_dir), f"@{plan_file}"],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_s,
-            check=False,
+            start_new_session=use_new_session,
         )
-        if proc.stderr:
-            sys.stderr.write(proc.stderr)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired as exc:
+            _terminate_process_group(proc, started_new_session=use_new_session)
+            try:
+                stdout, stderr = proc.communicate(timeout=5.0)
+            except (OSError, subprocess.SubprocessError):
+                stdout, stderr = "", ""
+            if stderr:
+                sys.stderr.write(stderr)
+            raise RuntimeError(
+                f"pulse-activity-probe.mjs timed out after {timeout_s:.1f}s"
+            ) from exc
+        except BaseException:
+            _terminate_process_group(proc, started_new_session=use_new_session)
+            raise
+        _terminate_process_group(proc, started_new_session=use_new_session, grace_s=2.0)
+        if stderr:
+            sys.stderr.write(stderr)
         if proc.returncode != 0:
             raise RuntimeError(
-                f"pulse-activity-probe.mjs failed ({proc.returncode}):\n"
-                f"{proc.stderr}\n{proc.stdout[:1000]}"
+                f"pulse-activity-probe.mjs failed ({proc.returncode}):\n{stderr}\n{stdout[:1000]}"
             )
-        loaded: Any = json.loads(proc.stdout)
+        loaded: Any = json.loads(stdout)
         return cast("dict[str, Any]", loaded)
     finally:
+        if proc is not None and proc.poll() is None:
+            _terminate_process_group(proc, started_new_session=use_new_session)
         plan_file.unlink(missing_ok=True)
         shutil.rmtree(profile_dir, ignore_errors=True)
 
@@ -1995,68 +2188,70 @@ def run_chrome_suite(
     finally:
         _stop_ephemeral_server(proc_a, tmp_a)
 
-    # Scenario B1 (if cache_seed) + Scenario C (warm server)
+    # Scenario B1 (if cache_seed) + Scenario C (warm server), followed by B2 sharing tmp_bc's cache
     proc_bc, base_bc, tmp_bc, cache_bc = _start_ephemeral_server(
         metab_cmd, target, work_root, cache_seed=cache_seed, live_github=live_github
     )
     try:
-        tour_list: list[dict[str, Any]] = []
-        if cache_seed is not None:
-            tour_list.append(
-                {
-                    "name": "scenario_b1_cold_server_copied_disk_cache",
-                    "mode": "full_tour",
-                    "baseUrl": base_bc,
-                    "opts": {"overviewDwellMs": dwell_ms, "expectLiveGithub": live_github},
-                }
-            )
-        else:
-            # Warm the server before measuring Scenario C when no cache_seed was supplied
-            _run_route_suite(base_bc, "prewarm_for_c")
-        tour_list.append(
-            {
-                "name": "scenario_c_warm_server_warm_cache",
-                "mode": "full_tour",
-                "baseUrl": base_bc,
-                "opts": {
-                    "overviewDwellMs": dwell_ms,
-                    "doWarmTabRoundTrip": True,
-                    "expectLiveGithub": live_github,
-                },
-            }
-        )
-        out_bc = _run_probe_node(tour_list, work_root, viewport=viewport)
-        browser_version = str(out_bc.get("browser_version") or browser_version)
-        raw_scenarios.update(cast("dict[str, Any]", out_bc.get("scenarios") or {}))
-    finally:
-        _stop_ephemeral_server(proc_bc, tmp_bc, keep_tmp=cache_seed is not None)
-
-    # Scenario B2: Cold server against the freshly refreshed disk cache from B1
-    if cache_seed is not None:
-        proc_b2, base_b2, tmp_b2, _ = _start_ephemeral_server(
-            metab_cmd,
-            target,
-            work_root,
-            cache_dir_override=cache_bc,
-            live_github=live_github,
-        )
         try:
-            out_b2 = _run_probe_node(
-                [
+            tour_list: list[dict[str, Any]] = []
+            if cache_seed is not None:
+                tour_list.append(
                     {
-                        "name": "scenario_b2_cold_server_fresh_disk_cache",
+                        "name": "scenario_b1_cold_server_copied_disk_cache",
                         "mode": "full_tour",
-                        "baseUrl": base_b2,
+                        "baseUrl": base_bc,
                         "opts": {"overviewDwellMs": dwell_ms, "expectLiveGithub": live_github},
                     }
-                ],
-                work_root,
-                viewport=viewport,
+                )
+            else:
+                # Warm the server before measuring Scenario C when no cache_seed was supplied
+                _run_route_suite(base_bc, "prewarm_for_c")
+            tour_list.append(
+                {
+                    "name": "scenario_c_warm_server_warm_cache",
+                    "mode": "full_tour",
+                    "baseUrl": base_bc,
+                    "opts": {
+                        "overviewDwellMs": dwell_ms,
+                        "doWarmTabRoundTrip": True,
+                        "expectLiveGithub": live_github,
+                    },
+                }
             )
-            raw_scenarios.update(cast("dict[str, Any]", out_b2.get("scenarios") or {}))
+            out_bc = _run_probe_node(tour_list, work_root, viewport=viewport)
+            browser_version = str(out_bc.get("browser_version") or browser_version)
+            raw_scenarios.update(cast("dict[str, Any]", out_bc.get("scenarios") or {}))
         finally:
-            _stop_ephemeral_server(proc_b2, tmp_b2)
-            shutil.rmtree(tmp_bc, ignore_errors=True)
+            _stop_ephemeral_server(proc_bc, tmp_bc, keep_tmp=cache_seed is not None)
+
+        # Scenario B2: Cold server against the freshly refreshed disk cache from B1
+        if cache_seed is not None:
+            proc_b2, base_b2, tmp_b2, _ = _start_ephemeral_server(
+                metab_cmd,
+                target,
+                work_root,
+                cache_dir_override=cache_bc,
+                live_github=live_github,
+            )
+            try:
+                out_b2 = _run_probe_node(
+                    [
+                        {
+                            "name": "scenario_b2_cold_server_fresh_disk_cache",
+                            "mode": "full_tour",
+                            "baseUrl": base_b2,
+                            "opts": {"overviewDwellMs": dwell_ms, "expectLiveGithub": live_github},
+                        }
+                    ],
+                    work_root,
+                    viewport=viewport,
+                )
+                raw_scenarios.update(cast("dict[str, Any]", out_b2.get("scenarios") or {}))
+            finally:
+                _stop_ephemeral_server(proc_b2, tmp_b2)
+    finally:
+        shutil.rmtree(tmp_bc, ignore_errors=True)
 
     # Targeted Scenarios D1 (exact Overview dwell -> click Activity), D2 (direct cold), D3 (direct seeded)
     d_specs: list[tuple[str, str, Path | None]] = [
@@ -2298,7 +2493,15 @@ def build_experiment_snippet(
     if paired_score_diff is not None:
         regs = cast("list[Mapping[str, Any]]", paired_score_diff.get("component_regressions") or [])
         if regs:
-            reg_names = ", ".join(f"{r['component']} ({r['delta']:+.1f})" for r in regs)
+            reg_parts: list[str] = []
+            for r in regs:
+                delta = r.get("delta")
+                if isinstance(delta, int | float):
+                    reg_parts.append(f"{r['component']} ({delta:+.1f})")
+                else:
+                    reason = str(r.get("reason") or "missing_in_candidate")
+                    reg_parts.append(f"{r['component']} ({reason})")
+            reg_names = ", ".join(reg_parts)
             annotations.append(
                 {
                     "kind": "limitation",
@@ -2380,22 +2583,33 @@ def render_summary_markdown(summary: Mapping[str, Any]) -> str:
             ]
         )
         for cname, cdelta in cast(
-            "Mapping[str, Mapping[str, float]]", diff.get("component_deltas") or {}
+            "Mapping[str, Mapping[str, float | None]]", diff.get("component_deltas") or {}
         ).items():
-            lines.append(
-                f"| `{cname}` | {cdelta['control']:.1f} | {cdelta['candidate']:.1f} | "
-                f"{cdelta['delta']:+.1f} |"
-            )
+            c_val = cdelta.get("control")
+            n_val = cdelta.get("candidate")
+            d_val = cdelta.get("delta")
+            c_str = f"{c_val:.1f}" if isinstance(c_val, int | float) else "missing"
+            n_str = f"{n_val:.1f}" if isinstance(n_val, int | float) else "missing"
+            d_str = f"{d_val:+.1f}" if isinstance(d_val, int | float) else "-"
+            lines.append(f"| `{cname}` | {c_str} | {n_str} | {d_str} |")
         lines.append("")
         regs = cast("list[Mapping[str, Any]]", diff.get("component_regressions") or [])
         if regs:
-            lines.append("### Component Regressions (> 2.0 pts)")
+            lines.append("### Component Regressions (> 2.0 pts or Missing)")
             lines.append("")
             for reg in regs:
-                lines.append(
-                    f"- `{reg['component']}`: {reg['control_score']:.1f} -> "
-                    f"{reg['candidate_score']:.1f} ({reg['delta']:+.1f} pts)"
-                )
+                c_sc = reg.get("control_score")
+                n_sc = reg.get("candidate_score")
+                d_sc = reg.get("delta")
+                c_sc_str = f"{float(c_sc):.1f}" if isinstance(c_sc, int | float) else "missing"
+                if isinstance(n_sc, int | float) and isinstance(d_sc, int | float):
+                    lines.append(
+                        f"- `{reg['component']}`: {c_sc_str} -> "
+                        f"{float(n_sc):.1f} ({float(d_sc):+.1f} pts)"
+                    )
+                else:
+                    reason = str(reg.get("reason") or "missing_in_candidate")
+                    lines.append(f"- `{reg['component']}`: {c_sc_str} -> missing ({reason})")
             lines.append("")
         results = cast("list[Mapping[str, Any]]", summary.get("paired_results") or [])
         if results:
@@ -2746,6 +2960,34 @@ def _count_tracked_files(target: Path) -> int:
     return 1
 
 
+def format_paired_labels(baseline_path: str, candidate_path: str) -> tuple[str, str]:
+    """Build distinct, non-absolute control/candidate labels for ``experiment-snippet.yaml``."""
+    p_ctrl = Path(os.path.normpath(os.path.expanduser(baseline_path)))
+    p_cand = Path(os.path.normpath(os.path.expanduser(candidate_path)))
+    if p_ctrl.name and p_cand.name and p_ctrl.name != p_cand.name:
+        return p_ctrl.name, p_cand.name
+
+    ctrl_parts = [p for p in p_ctrl.parts if p not in ("", os.sep, "/")]
+    cand_parts = [p for p in p_cand.parts if p not in ("", os.sep, "/")]
+    max_depth = min(len(ctrl_parts), len(cand_parts))
+    for depth in range(2, max_depth + 1):
+        c_tail = "/".join(ctrl_parts[-depth:])
+        n_tail = "/".join(cand_parts[-depth:])
+        if c_tail != n_tail:
+            return f"control ({c_tail})", f"candidate ({n_tail})"
+
+    if ctrl_parts != cand_parts:
+        c_tail = "/".join(ctrl_parts[-min(len(ctrl_parts), 3) :]) or "metab"
+        n_tail = "/".join(cand_parts[-min(len(cand_parts), 3) :]) or "metab"
+        return f"control ({c_tail})", f"candidate ({n_tail})"
+    base_name = p_ctrl.name or "metab"
+    return f"control ({base_name})", f"candidate ({base_name})"
+
+
+def _handle_sigterm(signum: int, _frame: Any) -> None:
+    raise SystemExit(128 + signum)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     viewport = parse_viewport(args.viewport)
@@ -2767,11 +3009,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     work_root = out_dir / "_ephemeral"
     target_files = _count_tracked_files(target)
 
+    prev_sigterm: Any = None
+    sigterm_installed = False
+    try:
+        prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
+        sigterm_installed = True
+    except (ValueError, OSError, AttributeError):
+        sigterm_installed = False
+
     try:
         if args.baseline_metab and args.candidate_metab:
             summary = _run_paired_comparison(args, weights, viewport, target, cache_seed, out_dir)
             browser_label = (
                 "Headless Chrome" if args.mode in ("chrome", "all") else "None, loopback HTTP only"
+            )
+            control_label, candidate_label = format_paired_labels(
+                args.baseline_metab, args.candidate_metab
             )
             snippet = build_experiment_snippet(
                 mode=args.mode,
@@ -2783,8 +3036,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 score_report=cast("Mapping[str, Any]", summary["candidate_score"]),
                 paired_results=cast("list[Mapping[str, Any]]", summary["paired_results"]),
                 paired_score_diff=cast("Mapping[str, Any]", summary["score_comparison"]),
-                control_label=Path(args.baseline_metab).name,
-                candidate_label=Path(args.candidate_metab).name,
+                control_label=control_label,
+                candidate_label=candidate_label,
             )
         else:
             metab_cmd = resolve_metab_command(args.metab or None)
@@ -2852,7 +3105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
         (out_dir / "summary.json").write_text(
-            json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+            json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
         )
         (out_dir / "summary.md").write_text(render_summary_markdown(summary), encoding="utf-8")
         (out_dir / "experiment-snippet.yaml").write_text(
@@ -2869,6 +3122,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     finally:
+        if sigterm_installed:
+            with contextlib.suppress(ValueError, OSError, AttributeError):
+                signal.signal(signal.SIGTERM, prev_sigterm)
         shutil.rmtree(work_root, ignore_errors=True)
 
 

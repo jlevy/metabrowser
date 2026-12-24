@@ -54,6 +54,40 @@ function resolveChromeExecutable(requested) {
   throw new Error("Chrome or Chromium was not found; set CHROME_BIN or pass chrome in the plan");
 }
 
+/** @type {(() => Promise<void>) | null} */
+let activeChromeCleanup = null;
+/** @type {Promise<void> | null} */
+let signalShutdownPromise = null;
+
+/**
+ * Install SIGINT/SIGTERM handlers that cleanly close Chrome and delete its ephemeral profile.
+ * @returns {() => void}
+ */
+function installSignalHandlers() {
+  /** @param {NodeJS.Signals} sig */
+  const onSignal = (sig) => {
+    const exitCode = sig === "SIGINT" ? 130 : 143;
+    if (!signalShutdownPromise) {
+      signalShutdownPromise = (async () => {
+        try {
+          if (activeChromeCleanup) {
+            await activeChromeCleanup();
+          }
+        } catch {}
+      })();
+    }
+    void signalShutdownPromise.finally(() => {
+      process.exit(exitCode);
+    });
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  return () => {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  };
+}
+
 /**
  * @param {import("node:child_process").ChildProcess} chrome
  * @param {Connection | null} conn
@@ -63,7 +97,7 @@ async function stopChrome(chrome, conn, profileDir) {
   try {
     if (conn) {
       try {
-        await conn.send("Browser.close", {}, undefined, 5000);
+        await conn.send("Browser.close", {}, undefined, 1500);
       } catch {}
       conn.close();
     }
@@ -72,7 +106,7 @@ async function stopChrome(chrome, conn, profileDir) {
     try {
       chrome.kill("SIGTERM");
     } catch {}
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 1500;
     while (chrome.exitCode === null && chrome.signalCode === null && Date.now() < deadline) {
       await sleep(50);
     }
@@ -141,6 +175,24 @@ async function launchChrome({
 
   /** @type {Connection | null} */
   let conn = null;
+  /** @type {Promise<void> | null} */
+  let closePromise = null;
+  const close = () => {
+    if (!closePromise) {
+      closePromise = (async () => {
+        try {
+          await stopChrome(chrome, conn, profileDir);
+        } finally {
+          if (activeChromeCleanup === close) {
+            activeChromeCleanup = null;
+          }
+        }
+      })();
+    }
+    return closePromise;
+  };
+  activeChromeCleanup = close;
+
   try {
     /** @type {string | null} */
     let wsUrl = null;
@@ -254,15 +306,6 @@ async function launchChrome({
       mobile: false,
     });
 
-    let closed = false;
-    const close = async () => {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      await stopChrome(chrome, conn, profileDir);
-    };
-
     return {
       conn,
       page,
@@ -274,7 +317,7 @@ async function launchChrome({
       close,
     };
   } catch (error) {
-    await stopChrome(chrome, conn, profileDir);
+    await close();
     throw error;
   }
 }
@@ -361,7 +404,8 @@ const PROBE_SCRIPT = `(() => {
     }
   }, true);
 
-  // 1. Passive fetch wrapper capturing exact API response payloads & timings
+  // 1. Passive fetch wrapper capturing exact API response timings without blocking on JSON parse
+  const pendingSummaryParses = new Set();
   const origFetch = window.fetch.bind(window);
   window.fetch = async function patchedFetch(input, init) {
     const url = typeof input === "string" ? input : (input && input.url) || String(input);
@@ -386,34 +430,43 @@ const PROBE_SCRIPT = `(() => {
       const ct = resp.headers.get("content-type") || "";
       if (ct.includes("application/json")) {
         try {
-          const data = await resp.clone().json();
-          if (data && typeof data === "object") {
-            const s = {};
-            if (data.progress && typeof data.progress === "object") {
-              s.progress = data.progress.state;
-              s.scanned = data.progress.commits_scanned;
-            }
-            if (typeof data.state === "string") s.state = data.state;
-            if (typeof data.freshness === "string") s.freshness = data.freshness;
-            if (typeof data.refreshing === "boolean") s.refreshing = data.refreshing;
-            if (typeof data.refresh === "string") s.refresh = data.refresh;
-            if (typeof data.available === "boolean") s.available = data.available;
-            if (typeof data.reason === "string") s.reason = data.reason;
-            if (typeof data.revision === "string") s.rev = data.revision.slice(0, 12);
-            if (Array.isArray(data.rows)) s.rows = data.rows.length;
-            if (Array.isArray(data.refs)) s.refs = data.refs.length;
-            if (Array.isArray(data.sources)) {
-              s.sources = data.sources.map((x) => x.id + ":" + x.state);
-            }
-            if (data.churn && typeof data.churn === "object") s.churn = data.churn.state;
-            for (const nested of ["repo_metadata", "activity", "releases", "contributors"]) {
-              if (data[nested] && typeof data[nested] === "object") {
-                s[nested + "_state"] = data[nested].state;
-                s[nested + "_refreshing"] = data[nested].refreshing;
+          const cloned = resp.clone();
+          const parseJob = cloned
+            .json()
+            .then((data) => {
+              if (data && typeof data === "object") {
+                const s = {};
+                if (data.progress && typeof data.progress === "object") {
+                  s.progress = data.progress.state;
+                  s.scanned = data.progress.commits_scanned;
+                }
+                if (typeof data.state === "string") s.state = data.state;
+                if (typeof data.freshness === "string") s.freshness = data.freshness;
+                if (typeof data.refreshing === "boolean") s.refreshing = data.refreshing;
+                if (typeof data.refresh === "string") s.refresh = data.refresh;
+                if (typeof data.available === "boolean") s.available = data.available;
+                if (typeof data.reason === "string") s.reason = data.reason;
+                if (typeof data.revision === "string") s.rev = data.revision.slice(0, 12);
+                if (Array.isArray(data.rows)) s.rows = data.rows.length;
+                if (Array.isArray(data.refs)) s.refs = data.refs.length;
+                if (Array.isArray(data.sources)) {
+                  s.sources = data.sources.map((x) => x.id + ":" + x.state);
+                }
+                if (data.churn && typeof data.churn === "object") s.churn = data.churn.state;
+                for (const nested of ["repo_metadata", "activity", "releases", "contributors"]) {
+                  if (data[nested] && typeof data[nested] === "object") {
+                    s[nested + "_state"] = data[nested].state;
+                    s[nested + "_refreshing"] = data[nested].refreshing;
+                  }
+                }
+                rec.summary = s;
               }
-            }
-            rec.summary = s;
-          }
+            })
+            .catch(() => {})
+            .finally(() => {
+              pendingSummaryParses.delete(parseJob);
+            });
+          pendingSummaryParses.add(parseJob);
         } catch {}
       }
       return resp;
@@ -676,6 +729,20 @@ const PROBE_SCRIPT = `(() => {
     snapshot() {
       return state;
     },
+    async drain(timeoutMs = 2000) {
+      const deadline = performance.now() + timeoutMs;
+      while (pendingSummaryParses.size > 0 && performance.now() < deadline) {
+        const remaining = Math.max(10, deadline - performance.now());
+        await Promise.race([
+          Promise.allSettled(Array.from(pendingSummaryParses)),
+          new Promise((resolve) => setTimeout(resolve, remaining)),
+        ]);
+      }
+    },
+    async drainAndSnapshot(timeoutMs = 2000) {
+      await this.drain(timeoutMs);
+      return state;
+    },
   };
 })();`;
 
@@ -895,7 +962,7 @@ async function runScenario(browser, scenario) {
     return {
       mode,
       waits: { activity: actWait },
-      probe: await drv.evaluate(`window.__pulseBenchProbe.snapshot()`),
+      probe: await drv.evaluate(`window.__pulseBenchProbe.drainAndSnapshot()`),
       network: browser.networkEntries.slice(netStart),
       exceptions: browser.exceptions.slice(excStart),
       consoleErrors: browser.consoleErrors.slice(errStart),
@@ -914,7 +981,7 @@ async function runScenario(browser, scenario) {
     return {
       mode,
       waits: { activity: actWait },
-      probe: await drv.evaluate(`window.__pulseBenchProbe.snapshot()`),
+      probe: await drv.evaluate(`window.__pulseBenchProbe.drainAndSnapshot()`),
       network: browser.networkEntries.slice(netStart),
       exceptions: browser.exceptions.slice(excStart),
       consoleErrors: browser.consoleErrors.slice(errStart),
@@ -983,7 +1050,7 @@ async function runScenario(browser, scenario) {
     waits: { overview: ovWait, activity: actWait, pulse: pulseWait, contributors: contribWait },
     clicks: { activity: tActClick, pulse: tPulseClick, contributors: tContribClick },
     warmSwitch,
-    probe: await drv.evaluate(`window.__pulseBenchProbe.snapshot()`),
+    probe: await drv.evaluate(`window.__pulseBenchProbe.drainAndSnapshot()`),
     network: browser.networkEntries.slice(netStart),
     exceptions: browser.exceptions.slice(excStart),
     consoleErrors: browser.consoleErrors.slice(errStart),
@@ -1005,14 +1072,17 @@ async function main() {
   }
   const plan = loadPlan(planArg);
   const viewport = plan.viewport || { width: 1440, height: 900 };
-  const browser = await launchChrome({
-    profileDir,
-    chromeBin: plan.chrome,
-    headed: Boolean(plan.headed),
-    width: Number(viewport.width) || 1440,
-    height: Number(viewport.height) || 900,
-  });
+  const uninstallSignals = installSignalHandlers();
+  /** @type {Awaited<ReturnType<typeof launchChrome>> | null} */
+  let browser = null;
   try {
+    browser = await launchChrome({
+      profileDir,
+      chromeBin: plan.chrome,
+      headed: Boolean(plan.headed),
+      width: Number(viewport.width) || 1440,
+      height: Number(viewport.height) || 900,
+    });
     await browser.page.send("Page.addScriptToEvaluateOnNewDocument", { source: PROBE_SCRIPT });
     /** @type {Record<string, unknown>} */
     const scenarios = {};
@@ -1032,7 +1102,10 @@ async function main() {
     };
     process.stdout.write(JSON.stringify(output));
   } finally {
-    await browser.close();
+    if (browser) {
+      await browser.close();
+    }
+    uninstallSignals();
   }
 }
 

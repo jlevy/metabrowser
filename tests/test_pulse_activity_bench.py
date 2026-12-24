@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from itertools import pairwise
@@ -208,6 +209,450 @@ def test_anti_tradeoff_guard_flags_component_regression_even_when_composite_impr
     flagged = [reg["component"] for reg in diff["component_regressions"]]
     assert flagged == ["visual_stability"]
     assert candidate["min_component_score"] < control["components"]["visual_stability"]["score"]
+
+
+def test_load_weights_rejects_unknown_negative_zero_and_non_finite_values(tmp_path: Path) -> None:
+    bad_toml_cases = [
+        ("unknown.toml", "[weights]\nnot_a_component = 0.5\n"),
+        ("negative.toml", "[weights]\nvisual_stability = -0.1\n"),
+        (
+            "all_zero.toml",
+            "[weights]\nvisual_stability = 0.0\noverview_landing = 0.0\n"
+            "tab_responsiveness = 0.0\nbackend_serving = 0.0\nprovider_refresh = 0.0\n",
+        ),
+        ("nan.toml", "[weights]\nvisual_stability = nan\n"),
+        ("pos_inf.toml", "[weights]\nvisual_stability = inf\n"),
+        ("neg_inf.toml", "[weights]\nvisual_stability = -inf\n"),
+        ("bool.toml", "[weights]\nvisual_stability = true\n"),
+    ]
+    for filename, content in bad_toml_cases:
+        path = tmp_path / filename
+        path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError):
+            BENCH.load_weights(path)
+
+    bad_json_cases = [
+        ("nan.json", '{"visual_stability": NaN}'),
+        ("pos_inf.json", '{"visual_stability": Infinity}'),
+        ("neg_inf.json", '{"visual_stability": -Infinity}'),
+        ("negative.json", '{"visual_stability": -1}'),
+    ]
+    for filename, content in bad_json_cases:
+        path = tmp_path / filename
+        path.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError):
+            BENCH.load_weights(path)
+
+
+def test_anti_tradeoff_guard_flags_dropped_component_and_renders_cleanly() -> None:
+    control = BENCH.compute_weighted_score(
+        {
+            "recreated_loading_total": 0.0,
+            "strobe_transitions_total": 0.0,
+            "warm_updates_ms": 350.0,
+        }
+    )
+    # Candidate drops visual_stability completely while improving backend_serving.
+    candidate = BENCH.compute_weighted_score({"warm_updates_ms": 10.0})
+    diff = BENCH.compare_weighted_scores(control, candidate)
+    assert diff["anti_tradeoff_ok"] is False
+    assert diff["missing_components"] == ["visual_stability"]
+    assert diff["component_deltas"]["visual_stability"] == {
+        "control": control["components"]["visual_stability"]["score"],
+        "candidate": None,
+        "delta": None,
+    }
+    assert len(diff["component_regressions"]) == 1
+    reg = diff["component_regressions"][0]
+    assert reg["component"] == "visual_stability"
+    assert reg["candidate_score"] is None
+    assert reg["delta"] is None
+    assert reg["reason"] == "missing_in_candidate"
+
+    paired_result = BENCH.summarize_paired_metric("warm_updates_ms", [350.0], [10.0])
+    snippet = BENCH.build_experiment_snippet(
+        mode="all",
+        runs=1,
+        viewport="1440x900",
+        browser_label="Headless Chrome",
+        target_files=100,
+        live_github=False,
+        score_report=candidate,
+        paired_results=[paired_result],
+        paired_score_diff=diff,
+    )
+    jsonschema.validate(snippet["experiment"], EXPERIMENT_SCHEMA)
+    md = BENCH.render_summary_markdown(
+        {
+            "paired": True,
+            "mode": "all",
+            "runs": 1,
+            "live_github": False,
+            "viewport": "1440x900",
+            "dwell_ms": 3000,
+            "score_comparison": diff,
+            "paired_results": [paired_result],
+        }
+    )
+    assert "visual_stability" in md
+    assert "missing_in_candidate" in md
+
+
+def test_etag_missing_scores_zero_and_strictly_below_304() -> None:
+    def _backend_with_etag(entry: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "post_startup_prewarm": {
+                "routes": {"overview_git_pulse": {"total_to_ready_ms_median": 50.0}},
+                "etag_304": {"github_activity_30d": entry},
+            }
+        }
+
+    missing_etag = _backend_with_etag(
+        {
+            "first_status": 200,
+            "etag": None,
+            "bytes_200": 200_000,
+            "warm_304_statuses": [],
+            "warm_304_bytes": [],
+        }
+    )
+    etag_200 = _backend_with_etag(
+        {
+            "first_status": 200,
+            "etag": '"v1"',
+            "bytes_200": 200_000,
+            "warm_304_statuses": [200, 200],
+            "warm_304_bytes": [200_000, 200_000],
+        }
+    )
+    etag_304 = _backend_with_etag(
+        {
+            "first_status": 200,
+            "etag": '"v1"',
+            "bytes_200": 200_000,
+            "warm_304_statuses": [304, 304],
+            "warm_304_bytes": [0, 0],
+        }
+    )
+    non_200_route = _backend_with_etag(
+        {
+            "first_status": 409,
+            "etag": None,
+            "bytes_200": 80,
+            "warm_304_statuses": [],
+            "warm_304_bytes": [],
+        }
+    )
+
+    m_missing = BENCH.extract_rubric_metrics(missing_etag, None)
+    m_200 = BENCH.extract_rubric_metrics(etag_200, None)
+    m_304 = BENCH.extract_rubric_metrics(etag_304, None)
+    m_409 = BENCH.extract_rubric_metrics(non_200_route, None)
+
+    assert m_missing["etag_304_wire_savings_ratio"] == 0.0
+    assert m_200["etag_304_wire_savings_ratio"] == 0.0
+    assert m_304["etag_304_wire_savings_ratio"] == 1.0
+    assert "etag_304_wire_savings_ratio" not in m_409
+
+    s_missing = BENCH.compute_weighted_score(m_missing)["components"]["backend_serving"]["score"]
+    s_200 = BENCH.compute_weighted_score(m_200)["components"]["backend_serving"]["score"]
+    s_304 = BENCH.compute_weighted_score(m_304)["components"]["backend_serving"]["score"]
+    assert s_missing <= s_200
+    assert s_missing < s_304
+
+
+def test_etag_304_after_gh_warm_is_incorporated_for_live_github_runs() -> None:
+    backend = {
+        "post_startup_prewarm": {
+            "routes": {"overview_git_pulse": {"total_to_ready_ms_median": 50.0}},
+            "etag_304": {
+                "github_activity_30d": {
+                    "first_status": 200,
+                    "etag": None,
+                    "bytes_200": 500,
+                    "warm_304_statuses": [],
+                    "warm_304_bytes": [],
+                }
+            },
+        },
+        "live_github_refreshes": {
+            "etag_304_after_gh_warm": {
+                "github_activity_30d": {
+                    "first_status": 200,
+                    "etag": '"gh-warm-1"',
+                    "bytes_200": 200_000,
+                    "warm_304_statuses": [304, 304, 304],
+                    "warm_304_bytes": [0, 0, 0],
+                },
+                "github_releases": {
+                    "first_status": 200,
+                    "etag": '"gh-warm-2"',
+                    "bytes_200": 40_000,
+                    "warm_304_statuses": [304, 304, 304],
+                    "warm_304_bytes": [0, 0, 0],
+                },
+            }
+        },
+    }
+    metrics = BENCH.extract_rubric_metrics(backend, None)
+    assert metrics["etag_304_wire_savings_ratio"] == 1.0
+
+
+def test_gh_repeats_count_includes_in_flight_and_repeated_without_double_counting() -> None:
+    def _live_backend(gh_report: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "live_github_refreshes": {
+                "activity_refresh": {"total_to_settled_ms": 2500.0},
+                "releases_refresh": {"total_to_settled_ms": 1500.0},
+                "gh_requests_report": gh_report,
+            }
+        }
+
+    clean = _live_backend(
+        {
+            "requests": {"duplicates": {"in_flight": 0, "repeated": 0}, "peak_in_flight": 2},
+            "repeats": [],
+        }
+    )
+    in_flight_only = _live_backend(
+        {
+            "requests": {"duplicates": {"in_flight": 3, "repeated": 0}, "peak_in_flight": 2},
+            "repeats": [
+                {"asks": "gh api user", "fingerprint": "fp1", "in_flight": 3, "repeated": 0}
+            ],
+        }
+    )
+    both_uncapped = _live_backend(
+        {
+            "requests": {"duplicates": {"in_flight": 2, "repeated": 3}, "peak_in_flight": 2},
+            "repeats": [
+                {"asks": "gh api user", "fingerprint": "fp1", "in_flight": 1, "repeated": 1}
+            ],
+        }
+    )
+    repeats_fallback = _live_backend(
+        {
+            "requests": {"peak_in_flight": 2},
+            "repeats": [
+                {"asks": "gh api a", "fingerprint": "fp1", "in_flight": 2, "repeated": 1},
+                {"asks": "gh api b", "fingerprint": "fp2", "in_flight": 1, "repeated": 0},
+            ],
+        }
+    )
+
+    m_clean = BENCH.extract_rubric_metrics(clean, None)
+    m_inf = BENCH.extract_rubric_metrics(in_flight_only, None)
+    m_both = BENCH.extract_rubric_metrics(both_uncapped, None)
+    m_fallback = BENCH.extract_rubric_metrics(repeats_fallback, None)
+
+    assert m_clean["gh_repeats_count"] == 0.0
+    assert m_inf["gh_repeats_count"] == 3.0
+    assert m_both["gh_repeats_count"] == 5.0
+    assert m_fallback["gh_repeats_count"] == 4.0
+
+    s_clean = BENCH.compute_weighted_score(m_clean)["components"]["provider_refresh"]["score"]
+    s_inf = BENCH.compute_weighted_score(m_inf)["components"]["provider_refresh"]["score"]
+    assert s_inf < s_clean
+
+
+def test_format_paired_labels_disambiguates_colliding_metab_basenames() -> None:
+    ctrl, cand = BENCH.format_paired_labels(
+        "/path/to/control/bin/metab",
+        "/path/to/candidate/bin/metab",
+    )
+    assert ctrl != cand
+    assert "control/bin/metab" in ctrl
+    assert "candidate/bin/metab" in cand
+    assert "/path/to" not in ctrl
+    assert "/path/to" not in cand
+
+    aa_ctrl, aa_cand = BENCH.format_paired_labels(
+        "/env/venv/bin/metab",
+        "/env/venv/bin/metab",
+    )
+    assert aa_ctrl != aa_cand
+    assert aa_ctrl.startswith("control")
+    assert aa_cand.startswith("candidate")
+
+    diff_ctrl, diff_cand = BENCH.format_paired_labels("/bin/metab-old", "/bin/metab-new")
+    assert (diff_ctrl, diff_cand) == ("metab-old", "metab-new")
+
+
+def test_wait_for_http_ready_sleeps_on_non_200_and_fails_on_timeout_or_exit() -> None:
+    class _StubProc:
+        def __init__(self, rc: int | None = None) -> None:
+            self._rc = rc
+
+        def poll(self) -> int | None:
+            return self._rc
+
+    # Non-200 responses must sleep between retries before succeeding on 200.
+    statuses = iter([503, 500, 200])
+    sleeps: list[float] = []
+    clock = [0.0]
+
+    def _sleep(dt: float) -> None:
+        sleeps.append(dt)
+        clock[0] += dt
+
+    BENCH._wait_for_http_ready(
+        "http://127.0.0.1:9999",
+        _StubProc(None),
+        timeout_s=1.0,
+        poll_interval_s=0.05,
+        req_fn=lambda *_a, **_kw: (next(statuses), 1.0, 0, None, {}),
+        sleep_fn=_sleep,
+        monotonic_fn=lambda: clock[0],
+    )
+    assert sleeps == [0.05, 0.05]
+
+    # Persistent non-200 must raise RuntimeError at deadline instead of returning unhealthy server.
+    sleeps_timeout: list[float] = []
+    clock_timeout = [0.0]
+
+    def _sleep_timeout(dt: float) -> None:
+        sleeps_timeout.append(dt)
+        clock_timeout[0] += dt
+
+    with pytest.raises(RuntimeError, match="last_status=503"):
+        BENCH._wait_for_http_ready(
+            "http://127.0.0.1:9999",
+            _StubProc(None),
+            timeout_s=0.15,
+            poll_interval_s=0.05,
+            req_fn=lambda *_a, **_kw: (503, 1.0, 0, None, {}),
+            sleep_fn=_sleep_timeout,
+            monotonic_fn=lambda: clock_timeout[0],
+        )
+    assert len(sleeps_timeout) >= 2
+
+    # Dead process fails immediately without probing HTTP.
+    with pytest.raises(RuntimeError, match="exited during readiness probe"):
+        BENCH._wait_for_http_ready(
+            "http://127.0.0.1:9999",
+            _StubProc(1),
+            req_fn=lambda *_a, **_kw: pytest.fail("should not issue HTTP request to dead proc"),
+        )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups required")
+def test_terminate_process_group_reaps_child_and_grandchild() -> None:
+    proc = subprocess.Popen(
+        ["/bin/sh", "-c", "sleep 30 & echo $!; wait"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    assert proc.stdout is not None
+    grandchild_line = proc.stdout.readline().strip()
+    assert grandchild_line.isdigit()
+    grandchild_pid = int(grandchild_line)
+
+    BENCH._terminate_process_group(proc, started_new_session=True, grace_s=1.0, kill_wait_s=1.0)
+    assert proc.poll() is not None
+    with pytest.raises(ProcessLookupError):
+        os.kill(grandchild_pid, 0)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX startup script required")
+def test_start_ephemeral_server_cleans_up_on_readiness_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_metab = tmp_path / "fake-metab"
+    pid_file = tmp_path / "child.pid"
+    fake_metab.write_text(
+        f"#!/bin/sh\necho $$ > {pid_file}\n"
+        "echo 'Serving repo at http://127.0.0.1:65432/view/'\n"
+        "sleep 30\n",
+        encoding="utf-8",
+    )
+    os.chmod(fake_metab, 0o700)
+    work_root = tmp_path / "work"
+
+    def _boom(*_args: Any, **_kwargs: Any) -> None:
+        raise KeyboardInterrupt("simulated startup interrupt")
+
+    monkeypatch.setattr(BENCH, "_wait_for_http_ready", _boom)
+    with pytest.raises(KeyboardInterrupt):
+        BENCH._start_ephemeral_server([str(fake_metab)], tmp_path, work_root)
+
+    # Temp directory must be removed and spawned server process must be dead.
+    assert list(work_root.iterdir()) == []
+    child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    with pytest.raises(ProcessLookupError):
+        os.kill(child_pid, 0)
+
+
+def test_probe_script_nonblocking_fetch_parse_and_drain() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    probe_path = LOOP / "pulse-activity-probe.mjs"
+    syntax = subprocess.run([node, "--check", str(probe_path)], capture_output=True, text=True)
+    assert syntax.returncode == 0, syntax.stderr
+
+    # Extract PROBE_SCRIPT and verify patchedFetch returns resp before cloned.json() resolves,
+    # while drainAndSnapshot() waits for rec.summary to populate.
+    driver = """
+import fs from "node:fs";
+import vm from "node:vm";
+
+const src = fs.readFileSync(process.argv[1], "utf8");
+const m = src.match(/const PROBE_SCRIPT = `([\\s\\S]*?)`;\\n/);
+if (!m) throw new Error("PROBE_SCRIPT not found");
+const probeCode = m[1].replace(/\\\\`/g, "`").replace(/\\\\\\\\s\\+/g, "\\\\s+");
+
+let resolveJson;
+const slowJson = new Promise((r) => { resolveJson = r; });
+const fakeResp = {
+  status: 200,
+  headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) },
+  clone: () => ({ json: () => slowJson }),
+};
+
+const sandbox = {
+  window: {},
+  document: {
+    documentElement: null,
+    addEventListener: () => {},
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  },
+  Element: { prototype: { replaceChildren: () => {} } },
+  MutationObserver: class { observe() {} },
+  PerformanceObserver: class { observe() {} },
+  performance: { now: () => 10.0 },
+  requestAnimationFrame: () => 1,
+  setTimeout,
+  clearTimeout,
+};
+sandbox.window = sandbox;
+sandbox.fetch = async () => fakeResp;
+
+vm.runInNewContext(probeCode, sandbox);
+const returned = await sandbox.window.fetch("http://127.0.0.1:9999/api/updates?window=30d");
+if (returned !== fakeResp) throw new Error("patchedFetch did not return original response");
+const beforeDrain = sandbox.window.__pulseBenchProbe.snapshot().fetches[0].summary;
+if (beforeDrain !== null) throw new Error("summary populated before async JSON resolved");
+
+setTimeout(() => resolveJson({ state: "current", refreshing: false, rows: [1, 2, 3] }), 25);
+const drained = await sandbox.window.__pulseBenchProbe.drainAndSnapshot(2000);
+const summary = drained.fetches[0].summary;
+if (!summary || summary.state !== "current" || summary.rows !== 3) {
+  throw new Error("drainAndSnapshot did not capture async summary: " + JSON.stringify(summary));
+}
+process.stdout.write("OK");
+"""
+    res = subprocess.run(
+        [node, "--input-type=module", "-e", driver, str(probe_path)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
+    assert res.stdout == "OK"
 
 
 # ---------------------------------------------------------------------------
