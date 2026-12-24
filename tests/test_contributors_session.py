@@ -17,11 +17,23 @@ from typing import Any
 
 import pytest
 
+from metabrowser.builtin_plugins.github.contributors import ContributorsEnvelope
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
+from tests.js_literal_extract import extract_last_refresh_literals
 from tests.required_tools import require_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = ROOT / "tests" / "dom" / "contributors-session.js"
 SESSION_TIMEOUT_S = 30
+
+
+def test_contributors_session_refresh_stamps_match_backend_contract() -> None:
+    stamps = extract_last_refresh_literals(SESSION)
+    assert stamps, "expected at least one last_refresh fixture in contributors-session.js"
+    for stamp in stamps:
+        validated = PullRefreshStamp.model_validate(stamp)
+        assert validated.outcome
+    assert "last_refresh" in ContributorsEnvelope.__annotations__
 
 
 @pytest.fixture(scope="module")
