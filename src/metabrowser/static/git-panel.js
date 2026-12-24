@@ -909,7 +909,7 @@
     }
     revisionGroup += "</span>";
     if (commit.refs?.length) {
-      revisionGroup += `<span class="git-commit-refs">${renderRefBadges(commit.refs, compact ? false : "inline")}</span>`;
+      revisionGroup += `<span class="git-commit-refs">${renderRefBadges(commit.refs, compact ? false : "inline", compact ? "compact" : "standard")}</span>`;
     }
     revisionGroup += "</span>";
     const resolvedAuthor = resolveCommitAuthor(commit);
@@ -1508,7 +1508,7 @@
       if (refs?.length) {
         const group = document.createElement("span");
         group.className = "git-commit-refs";
-        group.innerHTML = renderRefBadges(refs, "inline");
+        group.innerHTML = renderRefBadges(refs, "inline", "standard");
         mounted.identity.append(group);
       }
       mounted.refs = key;
@@ -3221,9 +3221,10 @@
   /**
    * @param {MetabrowserGitRef[]} refs
    * @param {"inline"|"sibling"|false} [menu]
+   * @param {"compact"|"standard"} [size]
    * @returns {string}
    */
-  function renderRefBadges(refs, menu = "sibling") {
+  function renderRefBadges(refs, menu = "sibling", size = "compact") {
     return refs
       .map((ref) =>
         window.metabrowser.refChipHtml(ref.name, {
@@ -3233,6 +3234,7 @@
           head: ref.is_head,
           ref: ref.id,
           menu,
+          size,
         }),
       )
       .join("");

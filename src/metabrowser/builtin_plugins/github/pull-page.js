@@ -7473,7 +7473,7 @@ export function mountPullPage(container, ctx, mb) {
               repository: pull.baseRepository,
               ref: baseRef,
             },
-            { kind: "remote" },
+            { kind: "remote", size: "standard" },
           );
         },
       ),

@@ -479,6 +479,16 @@ type MetabrowserRefChipOptions = {
   snapshot?: string;
   /** The Files source chip is current. Its menu omits in-app navigation. */
   current?: boolean;
+  /** Compact (16px, default) for dense lists/history, or standard (18px) for headers. */
+  size?: "compact" | "standard";
+};
+
+type MetabrowserStatusBadgeOptions = {
+  compact?: boolean;
+  tone?: "completed" | "failed" | "running" | "pending" | "adapter" | "compressed" | "live";
+  className?: string;
+  title?: string;
+  doc?: Document;
 };
 
 type MetabrowserRepositoryContext = Readonly<{
@@ -2167,6 +2177,8 @@ type MetabrowserSdk = {
   fileTypeIcon(path: string): MetabrowserFileTypeIcon;
   refChipHtml(name: string, options?: MetabrowserRefChipOptions): string;
   refChip(name: string, options?: MetabrowserRefChipOptions): HTMLElement;
+  /** A standard (20px) or compact (16px) static status badge. */
+  statusBadge(label: string, options?: MetabrowserStatusBadgeOptions): HTMLSpanElement;
   /** A merge as source → target: two ref chips and the one shared arrow, left to right. */
   mergeRefs(
     source: { name: string } & MetabrowserRefChipOptions,

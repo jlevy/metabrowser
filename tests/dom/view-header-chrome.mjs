@@ -279,7 +279,16 @@ const READ = `(() => {
     box: box(item),
   })) : [];
   const pane = document.getElementById('preview-pane');
-  const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const token = (name) => {
+    const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    if (!raw.startsWith('calc(')) return raw;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;width:' + 'var(' + name + ')';
+    document.body.append(probe);
+    const resolved = getComputedStyle(probe).width;
+    probe.remove();
+    return resolved;
+  };
   return {
     // The tokens the layout is held to, as the page resolves them.
     tokens: Object.fromEntries(

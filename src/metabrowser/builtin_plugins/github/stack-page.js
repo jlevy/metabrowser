@@ -2363,7 +2363,7 @@ export function mountStackPage(container, ctx, mb) {
             mb.mergeRefs(
               { name: merge.head, ref: `refs/remotes/origin/${merge.head}` },
               { name: merge.base, ref: `refs/remotes/origin/${merge.base}` },
-              { kind: "remote" },
+              { kind: "remote", size: "standard" },
             ),
           ]),
     );

@@ -534,10 +534,20 @@
   }
 }
 
-/* Live. The pill says whether the table follows its file (table-view.js, "Live"); it is a `.btn`. */
+/* Live. The pill says whether the table follows its file (table-view.js, "Live"); it is a
+   pill-sized control matching `.table-chip` (`--chip-height`, 24px). */
 /* Absent until it first shows; after that it keeps its slot while hidden, so the toolbar
    keeps its box as the watch drops and returns ("Regions Keep Their Boxes"). It sits
    between the fit note and Columns, which stay where they are. */
+.table-live-pill {
+  display: inline-block;
+  align-content: center;
+  block-size: var(--chip-height);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  line-height: calc(var(--chip-height) - 2 * var(--btn-border-width));
+  text-box: trim-both cap alphabetic;
+}
 .table-live-pill[hidden]:not([data-slot]) {
   display: none;
 }

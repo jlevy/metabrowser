@@ -960,17 +960,17 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     /** @type {Array<string | Node>} */
     const statNodes = [...mb.countPartsNodes(statParts)];
     if (desc.shallow) {
-      const badge = doc.createElement("span");
-      badge.className = "file-header-badge folder-contributors-shallow-badge";
-      badge.textContent = desc.shallowSince
+      const label = desc.shallowSince
         ? `Shallow history since ${desc.shallowSince}`
         : "Shallow history";
+      const badge = mb.statusBadge(label, { className: "folder-contributors-shallow-badge", doc });
       statNodes.push(badge);
     }
     if (desc.truncated) {
-      const badge = doc.createElement("span");
-      badge.className = "file-header-badge folder-contributors-shallow-badge";
-      badge.textContent = "History window capped";
+      const badge = mb.statusBadge("History window capped", {
+        className: "folder-contributors-shallow-badge",
+        doc,
+      });
       statNodes.push(badge);
     }
     summaryStats.replaceChildren(...statNodes);
@@ -1116,14 +1116,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           loginNodes.push(loginSpan);
         }
         if (row.isBot) {
-          const botBadge = doc.createElement("span");
-          botBadge.className = "file-header-badge folder-contributors-badge";
-          botBadge.textContent = "Bot";
+          const botBadge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
           loginNodes.push(botBadge);
         } else if (desc.isGithub && row.unlinked) {
-          const unlinkedBadge = doc.createElement("span");
-          unlinkedBadge.className = "file-header-badge folder-contributors-badge";
-          unlinkedBadge.textContent = "Unlinked";
+          const unlinkedBadge = mb.statusBadge("Unlinked", {
+            className: "folder-contributors-badge",
+            doc,
+          });
           loginNodes.push(unlinkedBadge);
         }
         cached.loginWrap.replaceChildren(...loginNodes);

@@ -1674,7 +1674,7 @@ _PULL_HEAD_REF: Final = re.compile(r"refs/pull/([1-9][0-9]{0,9})/head")
 
 def _source_ref_chip_html(name: str, kind: str) -> str:
     return (
-        f'<span class="git-ref git-ref-{kind}">'
+        f'<span class="git-ref git-ref-{kind} git-ref-standard">'
         f'<span class="git-ref-label">{html_escape(name)}</span></span>'
     )
 
