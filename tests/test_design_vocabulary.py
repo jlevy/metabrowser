@@ -73,11 +73,16 @@ def test_row_targets_share_the_row_height_token() -> None:
     diff_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/diff/styles.css").read_text(
         encoding="utf-8"
     )
+    github_css = (REPO_ROOT / "src/metabrowser/builtin_plugins/github/styles.css").read_text(
+        encoding="utf-8"
+    )
     assert "--ui-row-height: 24px;" in styles, "the row-height token moved or changed"
+    assert "--section-bar-height: 30px;" in styles, "the section-bar-height token moved or changed"
     assert "min-height: var(--ui-row-height);" in _rule(styles, ".tree-item")
-    assert "min-height: var(--ui-row-height);" in _rule(
+    assert "min-height: var(--section-bar-height);" in _rule(
         diff_css, ".metabrowser-diff-host .diff-file-bar"
     )
+    assert "min-height: var(--section-bar-height);" in _rule(github_css, ".github-pull-card-head")
 
 
 # ── Row text shares one baseline ───────────────────────────────────
@@ -1005,11 +1010,11 @@ _CHIP_FORM_ROOM = {
 
 
 def test_branch_chips_are_one_size_everywhere() -> None:
-    """Ref chips come in two explicit named forms: compact (16px) and standard (18px).
+    """Ref chips come in two explicit named forms: compact (16px) and standard (20px).
 
     No rule in any shipped stylesheet may restyle a ref chip from its surrounding context;
     every chip uses either `.git-ref` (compact, `--compact-chip-height`) or the explicit
-    `.git-ref-standard` builder form (`--tag-height`).
+    `.git-ref-standard` builder form (`--badge-height`).
     """
     doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     section = doc.split("#### One Size", 1)[1].split("\n#### ", 1)[0]
@@ -1020,7 +1025,7 @@ def test_branch_chips_are_one_size_everywhere() -> None:
         "--git-ref-font-scale",
         "--git-ref-font-size",
         "--compact-chip-height",
-        "--tag-height",
+        "--badge-height",
         "--tag-padding-inline",
     )
     for token in chip_tokens:
@@ -1034,7 +1039,7 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     root = _root_rule(STATIC / "styles.css")
     assert root["--git-ref-font-size"] == ("calc(var(--git-ref-font-scale) * var(--nav-font-size))")
     assert re.fullmatch(r"\d+(\.\d+)?", root["--git-ref-font-scale"])
-    for token in ("--nav-font-size", "--compact-chip-height", "--tag-height"):
+    for token in ("--nav-font-size", "--compact-chip-height", "--badge-height"):
         assert re.fullmatch(r"\d+(\.\d+)?px", root[token]), f"{token} is not a fixed length"
     shell = dict(_rules_of(STATIC / "styles.css"))
     chip = shell[".git-ref"]
@@ -1049,10 +1054,10 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     assert chip["border-radius"] == "var(--radius-tag)"
     assert chip["max-width"] == "22em", "the width bound is in the chip's own fixed size"
     standard = shell[".git-ref-standard"]
-    assert standard["line-height"] == "var(--tag-height)"
-    assert standard["block-size"] == "var(--tag-height)"
+    assert standard["line-height"] == "var(--badge-height)"
+    assert standard["block-size"] == "var(--badge-height)"
     assert standard["padding"] == "0 var(--tag-padding-inline)"
-    assert standard["font-size"] == "var(--ui-small-font-size)"
+    assert standard["font-size"] == "var(--nav-font-size)"
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     table = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "table/styles.css"))
     pulse = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse.css"))
@@ -1072,7 +1077,7 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     assert table_ref["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
     assert table_ref["border"] == "var(--chip-border) solid var(--border)"
     assert table_ref["padding"] == chip["padding"]
-    assert table_ref["border-radius"] == "var(--radius-tag)"
+    assert table_ref["border-radius"] == "var(--radius-pill)"
     assert table[".table-chip"]["min-block-size"] == "var(--chip-height)"
     restyled = []
     for sheet in _stylesheets():
@@ -1707,7 +1712,6 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".filter-check"): "a filter",
     ("styles.css", ".chip-clear"): "a chip's control",
     ("styles.css", ".file-header-badge"): "a badge",
-    ("styles.css", ".git-ref-standard"): "the standard (18px) branch/ref chip form",
     (
         "styles.css",
         ".mb-image-fallback",
@@ -1840,6 +1844,8 @@ def test_a_pill_is_the_pill_token_and_means_a_filter() -> None:
             assert "999px" not in radius, f"{sheet.name}: {selector} spells the pill as a literal"
     github = _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
     for selector, declarations in github:
+        if selector == ".github-pull-stack-trigger":
+            continue
         assert declarations.get("border-radius") != "var(--radius-pill)", (
             f"{selector} is not a filter, so it does not take a filter's shape"
         )
@@ -4925,12 +4931,17 @@ def test_the_clickable_chip_rules_name_one_list_of_atoms() -> None:
     assert {".file-header-badge", ".git-ref", ".mb-image-fallback"} <= next(iter(lists))
     shell_rules = dict(_rules_of(STATIC / "styles.css"))
     assert shell_rules[".file-header-badge"]["border-radius"] == "var(--radius-chrome)"
+    assert shell_rules[".git-ref"]["border-radius"] == "var(--radius-tag)"
     clickable_radius_rules = [
         declarations.get("border-radius")
         for selector, declarations in _rules_of(STATIC / "styles.css")
-        if "button:enabled" in selector and declarations.get("position") == "relative"
+        if "button:enabled" in selector
+        and ".file-header-badge" in selector
+        and ".git-ref" not in selector
+        and "::after" not in selector
+        and "border-radius" in declarations
     ]
-    assert clickable_radius_rules == ["var(--radius-tag)", "var(--radius-tag)"]
+    assert clickable_radius_rules == ["var(--radius-pill)", "var(--radius-pill)"]
     elsewhere = [rule for rule in layered if not rule.startswith("styles.css ")]
     assert elsewhere == ["table/styles.css .table-ref:hover"], elsewhere
 

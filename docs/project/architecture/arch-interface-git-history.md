@@ -251,15 +251,14 @@ Ref chips come in two explicit named builder forms, never restyled from their
 surrounding context:
 
 - **Compact (default `.git-ref`):** Used in space-tight contexts—Git commit history
-  lines, ref-chooser dropdown list rows, hover cards, and dense tables—where the box
-  uses `--compact-chip-height`, `--compact-chip-padding-inline`, and
+  lines, ref-chooser dropdown menus and list rows, hover cards, and dense tables—where
+  the box uses `--compact-chip-height`, `--compact-chip-padding-inline`, and
   `--git-ref-font-size` in `src/metabrowser/static/styles.css`.
 - **Standard (`.git-ref-standard` via `{ size: "standard" }`):** Used in prominent
-  headers—the Files-tab top-level branch chooser (`source-ref-selector.js`),
+  headers—the Files-tab top-level branch chooser trigger (`source-ref-selector.js`),
   pull-request headers, stack headers, `/pulls` wide rows, and commit page headers—where
-  the box uses `--tag-height` (kept shorter than `--badge-height` since branch names
-  tend to be long), `--tag-padding-inline`, and `--ui-small-font-size` in
-  `src/metabrowser/static/styles.css`.
+  the box uses `--badge-height`, trimmer `--tag-padding-inline`, and `--nav-font-size`
+  in `src/metabrowser/static/styles.css`.
 
 Nothing about a chip follows the text it sits in.
 When the type was a ratio of that text and the box stayed one height, a name sat level
@@ -267,11 +266,11 @@ in a history row and low in a commit’s header, where the text is larger.
 
 | Property | Rule | Why |
 | --- | --- | --- |
-| Size | `--git-ref-font-size` (compact) / `--ui-small-font-size` (standard) | Fixed lengths, never derived from surrounding text |
+| Size | `--git-ref-font-size` (compact) / `--nav-font-size` (standard) | Fixed lengths, never derived from surrounding text |
 | Weight | `--weight-bold` | The name carries the meaning |
-| Line height | `--compact-chip-height` / `--tag-height` | Sets box height and centers the label; compact fits a `HEAD` ring inside a history row |
+| Line height | `--compact-chip-height` / `--badge-height` | Sets box height and centers the label; compact fits a `HEAD` ring inside a history row |
 | Corner | `--radius-tag` | Distinct ref-chip identity across contexts |
-| Padding | `--compact-chip-padding-inline` / `--tag-padding-inline` | Tags add room on the left for their notch; the menu chevron overlays the chip ([Action Menu](#action-menu)) |
+| Padding | `--compact-chip-padding-inline` / `--tag-padding-inline` | Inverse chips take trimmer inline padding; tags add room on the left for their notch; the menu chevron overlays the chip ([Action Menu](#action-menu)) |
 | Width | A maximum in em, ellipsized, with the full name in its tooltip | Scales in em of each tier’s own font size; the measurement is beside it |
 
 `test_branch_chips_are_one_size_everywhere` in `tests/test_design_vocabulary.py` holds

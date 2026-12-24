@@ -395,7 +395,7 @@
      a pull request's. The measurements are in
      explorations/performance-loop/design-rule-measurements.md, "Branch
      Chip Sizes". */
-  --git-ref-font-scale: 0.9;
+  --git-ref-font-scale: 0.85;
   --git-ref-font-size: calc(var(--git-ref-font-scale) * var(--nav-font-size));
   --document-body-font-size: 15px;
   --kpress-host-font-size-base: var(--document-body-font-size);
@@ -484,11 +484,16 @@
   /* Section disclosures place one quiet chevron immediately after the title.
      The em-sized glyph follows the surrounding heading rather than creating a
      second icon tier. Folder-tree chevrons remain a separate leading control. */
-  /* One row height for every row-like activation target: tree rows,
-     tally rows, the diff file bar. 13px row text in a 19.5px line plus
-     2px pads — and exactly --icon-btn-size, so a revealed icon button
-     never stretches a row. */
+  /* One row height for every list row and inline control: tree rows,
+     tally rows, and toolbar controls. 13px row text in a 19.5px line
+     plus 2px pads — and exactly --icon-btn-size, so a revealed icon
+     button never stretches a row. */
   --ui-row-height: 24px;
+  /* Shared 3-step vertical rhythm: 24px list rows and controls
+     (--ui-row-height), 30px bordered box headers and tab bars
+     (--section-bar-height), and 34px top pane chrome
+     (--pane-header-row-height). */
+  --section-bar-height: 30px;
   /* One nesting step in trees and structured tables. Rows add this to
      their starting padding per level, so depth reads in the text
      position while the hover and selection shapes stay constant. */
@@ -624,11 +629,12 @@
   --radius-circle: 50%;
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
-  /* Inline labels and references share an outer height, including any border. */
+  /* Inline labels and references share an outer height, including any border.
+     Solid-inverse compact chips take tighter 4px inline padding. */
   --compact-chip-height: 16px;
-  --compact-chip-padding-inline: 5px;
-  /* Standard branch chips and tags (18px, never 20px since branch names run long). */
-  --tag-height: 18px;
+  --compact-chip-padding-inline: 4px;
+  /* Trimmer inline padding for standard inverse ref chips (20px tall, 0 6px
+     vs 0 8px on pill badges). */
   --tag-padding-inline: 6px;
   /* Standard status and pull-request badges (20px across core and GitHub). */
   --badge-height: 20px;
@@ -852,6 +858,7 @@
      holds 91% of them. A container condition takes no var(), so the condition is a number
      tests/test_view_header_chrome.py holds to this and the tokens beside it. */
   --view-header-title-room: 450px;
+  /* Tab bars (.tab-bar / .tab-btn) land at --section-bar-height (30px). */
   --file-tab-padding-x: 12px;
   --file-tab-padding-y: 4px;
   --file-tab-align-adjust: 3px;
@@ -1533,14 +1540,12 @@
      HEAD is on (git-graph.js). Local, which only a checkout's history
      shows, is a blue-green: clear of that blue, of a merged pull
      request's purple (--github-pull-merged), and of the tag's amber.
-     Its chroma is the most sRGB holds at this lightness and hue. Hue is
-     not the only signal between the two: a remote branch's name carries
-     its remote, as `origin/topic` does.
-     WCAG contrast of the text on --git-ref-bg, the same for the solid
-     trunk form that swaps the two: remote 5.22:1, local 5.00:1, tag
-     5.31:1. */
-  --git-ref-remote: oklch(0.5 0.1 259.52);
-  --git-ref-local: oklch(0.5 0.085 205);
+     Hue is not the only signal between the two: a remote branch's name
+     carries its remote, as `origin/topic` does.
+     WCAG contrast against --git-ref-bg (solid inverse chips): remote
+     5.21:1, local 5.04:1, tag 5.31:1. */
+  --git-ref-remote: oklch(0.5 0.08 259.52);
+  --git-ref-local: oklch(0.5 0.065 205);
   --git-ref-tag: oklch(0.5 0.14 71.1);
   /* Branch and tag chips carry their own ground, so a ref never reads as
      a filter chip: a near-neutral at the value of the surfaces beside
@@ -6268,7 +6273,7 @@ a.tab-btn {
 .mb-image-fallback {
   background: var(--viz-surface);
   border: var(--chip-border) solid var(--viz-border);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-pill);
   box-sizing: border-box;
   color: var(--link);
   display: inline-block;
@@ -8838,10 +8843,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 
 .git-ref-standard {
-  block-size: var(--tag-height);
+  block-size: var(--badge-height);
   padding: 0 var(--tag-padding-inline);
-  line-height: var(--tag-height);
-  font-size: var(--ui-small-font-size);
+  line-height: var(--badge-height);
+  font-size: var(--nav-font-size);
 }
 .git-ref-standard.git-ref-tag {
   padding-left: calc(4px + var(--tag-padding-inline));
@@ -8858,7 +8863,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
    The extra left padding keeps the text clear of the notch. */
 .git-ref-tag {
   --git-ref-ink: var(--git-ref-tag);
-  padding-left: 9px;
+  padding-left: calc(4px + var(--compact-chip-padding-inline));
   clip-path: polygon(4px 0, 100% 0, 100% 100%, 4px 100%, 0 50%);
 }
 
@@ -9005,7 +9010,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   margin-block: calc((var(--page-header-row-height) - var(--compact-chip-height)) / 2);
 }
 .page-header .git-commit-refs > .git-ref-standard {
-  margin-block: calc((var(--page-header-row-height) - var(--tag-height)) / 2);
+  margin-block: calc((var(--page-header-row-height) - var(--badge-height)) / 2);
 }
 .git-commit-ages {
   gap: 0.3em;
@@ -9338,7 +9343,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
     padding-block: calc((var(--compact-chip-height) - 1cap) / 2);
   }
   .git-ref-standard > .git-ref-label {
-    padding-block: calc((var(--tag-height) - 1cap) / 2);
+    padding-block: calc((var(--badge-height) - 1cap) / 2);
   }
 }
 :where(.git-ref-action) {
@@ -9459,13 +9464,18 @@ pre.metabrowser-source-lines.source-excerpt > code {
   /* biome-ignore lint/complexity/noImportantStyles: no context's link underline may reach a chip, at any specificity. */
   text-decoration-line: none !important;
 }
-/* A clickable chip holds the layer its hover lays over it and takes the rounded
-   interactive corner (--radius-tag); static badges remain square (--radius-chrome). */
+/* A clickable chip holds the layer its hover lays over it. Static badges stay square
+   (--radius-chrome), clickable button-like badges and image chips take full pills
+   (--radius-pill), and branch/ref chips (.git-ref) keep softly rounded corners
+   (--radius-tag). */
 :where(a:any-link, button:enabled) > :is(.file-header-badge, .git-ref, .mb-image-fallback),
 :is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled) {
   position: relative;
-  border-radius: var(--radius-tag);
   cursor: pointer;
+}
+:where(a:any-link, button:enabled) > :is(.file-header-badge, .mb-image-fallback),
+:is(.file-header-badge, .mb-image-fallback):is(a:any-link, button:enabled) {
+  border-radius: var(--radius-pill);
 }
 /* The hover ground: `--chip-hover-overlay` over the whole chip, its fill and its ink, which
    it darkens together, or in the dark theme lightens, so the ink keeps its contrast on any

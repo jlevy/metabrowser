@@ -3150,12 +3150,12 @@ async function main() {
           const labelHeight = shape.labels[0]?.height;
           const branchHeight = shape.branchChipHeights[0];
           check(
-            `${theme}: labels are compact, branch chips are standard, and both sit below the state badge`,
+            `${theme}: labels are compact and branch chips match the standard state badge height`,
             shape.branchChipHeights.length === 2 &&
               shape.branchChipHeights.every((height) => height === branchHeight) &&
               shape.labels.every((chip) => chip.height === labelHeight) &&
               labelHeight < branchHeight &&
-              branchHeight < shape.statusBadgeHeight,
+              branchHeight === shape.statusBadgeHeight,
             JSON.stringify({
               branches: shape.branchChipHeights,
               labels: shape.labels.map((chip) => chip.height),
