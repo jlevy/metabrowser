@@ -3,10 +3,11 @@ type: is
 id: is-01mamkmmgbjyyp2z56v8mwqgnq
 title: "P1.2: Shared entity models, issue_list/issue_catalog/issue_list_refresh, shared catalog_query filter/sort engine, and issues/pulls routes"
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies:
   - type: blocks
@@ -14,6 +15,9 @@ dependencies:
   - type: blocks
     target: is-01mamkmpq95hx5mrmtxwjthwcr
 parent_id: is-01ma7gv981qj12njsytmqckv4s
+hold: null
+hold_until: null
 created_at: 2026-12-24T18:05:01.322Z
-updated_at: 2026-12-24T18:05:03.592Z
+updated_at: 2026-12-24T18:19:01.821Z
+started_at: 2026-12-24T18:19:01.819Z
 ---
