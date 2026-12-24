@@ -528,7 +528,10 @@ def _clear_process_caches(home: Path, slug: str) -> None:
     prefix = (str(home), slug)
     for module_name, hook in (
         ("metabrowser.builtin_plugins.github.pull_catalog", "_clear_warm_overlay_for_source"),
+        ("metabrowser.builtin_plugins.github.issue_catalog", "_clear_warm_overlay_for_source"),
+        ("metabrowser.builtin_plugins.github.catalog_query", "_clear_caches_for_source"),
         ("metabrowser.builtin_plugins.github.pull_list", "_clear_unwritten_for_source"),
+        ("metabrowser.builtin_plugins.github.issue_list", "_clear_unwritten_for_source"),
         ("metabrowser.builtin_plugins.github.pull_status_store", "_clear_unwritten_for_source"),
         ("metabrowser.builtin_plugins.github.pull_stacks", "_clear_unwritten_for_source"),
         ("metabrowser.builtin_plugins.github.pull_labels", "_clear_caches_for_source"),

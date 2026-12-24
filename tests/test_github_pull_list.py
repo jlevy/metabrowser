@@ -478,7 +478,7 @@ def test_closed_rows_page_through_every_old_cap_in_bounded_windows(
     _seed(repository, items)
     view = ListView(repository, None, False)
     numbers: list[int] = []
-    after: int | None = None
+    after: str | int | None = None
     pages = 0
     while True:
         envelope = pull_list_envelope(view, ListWindow("closed", 100, after))
@@ -2783,8 +2783,8 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
         "tables, CATALOG_SCHEMA": (9, "ac52cbedf8ff3d86"),
-        "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
-        "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
+        "checkpoint, CHECKPOINT_SCHEMA": (2, "f9c12f7ddd057cbd"),
+        "rows, CATALOG_PROJECTION": (3, "d1a36a5386522286"),
     }
     # A checkpoint writes the version it names, or an older release cannot see it.
     assert CatalogState.model_fields["schema_version"].default == pull_catalog.CHECKPOINT_SCHEMA

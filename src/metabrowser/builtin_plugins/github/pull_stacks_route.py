@@ -55,10 +55,12 @@ def member_identity(record: PullRecord | None, row: PullListRow | None) -> Membe
             record.pull.title,
             record.pull.author,
             record.pull.author_avatar_url,
-            row.labels if row is not None else tuple(label.name for label in record.pull.labels),
+            row.label_names
+            if row is not None
+            else tuple(label.name for label in record.pull.labels),
         )
     if row is not None:
-        return MemberIdentity(row.title, row.author, row.author_avatar_url, row.labels)
+        return MemberIdentity(row.title, row.author, row.author_avatar_url, row.label_names)
     return MemberIdentity(None, None, None, None)
 
 

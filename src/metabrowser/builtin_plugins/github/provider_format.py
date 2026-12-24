@@ -57,6 +57,8 @@ PROVIDER_STORE_PROTOCOL: Final = 1
 REPO_METADATA_SCHEMA_VERSION: Final = 1
 REPO_RELEASES_SCHEMA_VERSION: Final = 1
 REPO_ACTIVITY_SCHEMA_VERSION: Final = 1
+ISSUE_CHECKPOINT_SCHEMA: Final = 1
+ISSUE_CATALOG_PROJECTION: Final = 1
 
 # The version each model of the provider store declares on itself, as
 # ``<module>.<class>.<field>`` and the values its ``Literal`` admits. These are copies:
@@ -81,7 +83,7 @@ PAYLOAD_VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
 # this is not the digest of what it reads and prints the one that is. A model that
 # changes shape therefore moves the id, and two branches that change one differently get
 # two ids. ``tests/golden/github-provider-shapes.txt`` shows the shapes this names.
-PROVIDER_SHAPES: Final = "e6563e3aaade81f423649d7fb98022bd018c41f7df29873ba5ff1ade53ee1030"
+PROVIDER_SHAPES: Final = "9588cd6754e8c67c28271b6afe0eace0fabba4d458867d299e95fcef951dacae"
 
 # How much of the fingerprint an id shows, in hexadecimal digits: 48 bits. An id only has
 # to tell apart the formats that ever share one cache, and among a thousand of those a
@@ -111,6 +113,8 @@ def format_inputs() -> dict[str, object]:
             "CATALOG_PROJECTION": pull_catalog.CATALOG_PROJECTION,
             "CATALOG_SCHEMA": pull_catalog.CATALOG_SCHEMA,
             "CHECKPOINT_SCHEMA": pull_catalog.CHECKPOINT_SCHEMA,
+            "ISSUE_CATALOG_PROJECTION": ISSUE_CATALOG_PROJECTION,
+            "ISSUE_CHECKPOINT_SCHEMA": ISSUE_CHECKPOINT_SCHEMA,
             "PROVIDER_STORE_PROTOCOL": PROVIDER_STORE_PROTOCOL,
             "PULL_FILES_SCHEMA": pull_list.PULL_FILES_SCHEMA,
             "PULL_RECORD_PROJECTION": pull_record.PULL_RECORD_PROJECTION,
@@ -148,6 +152,8 @@ def format_id() -> str:
 
 
 __all__ = [
+    "ISSUE_CATALOG_PROJECTION",
+    "ISSUE_CHECKPOINT_SCHEMA",
     "PAYLOAD_VERSIONS",
     "PROVIDER_SHAPES",
     "PROVIDER_STORE_PROTOCOL",

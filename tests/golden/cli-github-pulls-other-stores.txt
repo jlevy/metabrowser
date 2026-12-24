@@ -44,6 +44,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---
@@ -120,6 +121,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 --- stderr ---

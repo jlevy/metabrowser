@@ -23,6 +23,12 @@ _PRAGMA_USER_VERSION_RE = re.compile(r"(?i)\bPRAGMA\b[^;]*\buser_version\b")
 # and test_ast_gate_has_no_stale_allowlist_entries fails when a module stops matching
 # or is deleted.
 _NON_FAIL_CLOSED_MODULES: dict[str, str] = {
+    "metabrowser.builtin_plugins.github.issue_catalog": (
+        "ISSUE_CHECKPOINT_SCHEMA versions the issue_checkpoint row stored inside pull_catalog.sqlite3 (CATALOG_SCHEMA)"
+    ),
+    "metabrowser.builtin_plugins.github.provider_format": (
+        "holds payload schema version constants for lazy format_id() computation; the catalog store itself is registered in VERSIONED_STORES"
+    ),
     "metabrowser.builtin_plugins.github.pull_list": (
         "PULL_FILES_SCHEMA versions disposable per-PR file-list cache payloads replaced on mismatch"
     ),

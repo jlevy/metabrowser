@@ -192,6 +192,18 @@ if args[:1] == ["api"]:
         elif fields.get("query", "").startswith("query VisiblePullCores("):
             slots = [f"n{{i}}" for i in range(8)]
             path = "graphql:visible-cores:" + ",".join(fields[key] for key in slots if key in fields)
+        elif fields.get("query", "").lstrip().startswith(("query IssuesCatalog(", "query IssuesCatalogActivity(")):
+            query = fields.get("query", "")
+            tail = query.split("page:issues", 1)[-1]
+            if "field:UPDATED_AT" in tail and ("states:OPEN" in tail or "states:CLOSED" in tail):
+                state = "closed" if "states:CLOSED" in tail else "open"
+            elif "field:UPDATED_AT" in tail and query.lstrip().startswith("query IssuesCatalogActivity("):
+                state = "activity"
+            elif "field:UPDATED_AT" in tail:
+                state = "updated"
+            else:
+                state = "closed" if "states:CLOSED" in tail else "open" if "states:OPEN" in tail else "all"
+            path = "graphql:issues-" + state + ":" + fields.get("cursor", "start")
         else:
             query = fields.get("query", "")
             tail = query.split("page:pullRequests", 1)[-1]
@@ -1533,16 +1545,27 @@ def catalog_entries(
                         "updatedAt": item["updated_at"],
                         "closedAt": item.get("closed_at"),
                         "author": item.get("user"),
+                        "authorAssociation": item.get("author_association"),
+                        "reviewDecision": item.get("review_decision"),
+                        "totalCommentsCount": item.get("comments", 0),
                         "baseRefName": item["base"]["ref"],
                         "headRefName": item["head"]["ref"],
                         "headRefOid": item["head"]["sha"],
                         "headRepository": {"nameWithOwner": head["full_name"]} if head else None,
                         "labels": {
                             "nodes": [
-                                {"name": label["name"]} for label in item.get("labels", [])[:100]
+                                {
+                                    "name": label["name"],
+                                    "color": label.get("color"),
+                                    "description": label.get("description"),
+                                }
+                                for label in item.get("labels", [])[:100]
                             ],
                             "pageInfo": {"hasNextPage": len(item.get("labels", [])) > 100},
                         },
+                        "assignees": {"nodes": list(item.get("assignees", []))[:10]},
+                        "milestone": item.get("milestone"),
+                        "reactions": {"totalCount": item.get("reactions_count", 0)},
                     }
                 )
             key = f"graphql:{name}:{cursor}"
@@ -2809,6 +2832,308 @@ def _install_activity_golden_fixture(directory: Path) -> None:
     install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
 
 
+def issue_item(
+    number: int,
+    title: str,
+    *,
+    state: str = "open",
+    state_reason: str | None = None,
+    author: str | None = "contributor",
+    author_is_bot: bool = False,
+    author_association: str | None = "CONTRIBUTOR",
+    created_at: str | None = None,
+    updated_at: str | None = None,
+    closed_at: str | None = None,
+    labels: list[dict[str, Any]] | None = None,
+    assignees: list[dict[str, Any]] | None = None,
+    milestone: dict[str, Any] | None = None,
+    issue_type: dict[str, Any] | None = None,
+    sub_issues: dict[str, Any] | None = None,
+    comments_count: int = 0,
+    reactions_count: int = 0,
+    locked: bool = False,
+    pinned: bool = False,
+) -> dict[str, Any]:
+    """Build one synthetic normalized issue dict for fixture/catalog tests."""
+    minute = number % 60
+    hour = (number // 60) % 24
+    default_ts = f"2026-09-16T{hour:02d}:{minute:02d}:00Z"
+    created = created_at or default_ts
+    updated = updated_at or created
+    closed = closed_at if closed_at is not None else (updated if state == "closed" else None)
+    user: dict[str, Any] | None = None
+    if author is not None:
+        user = {
+            "__typename": "Bot" if author_is_bot else "User",
+            "login": author,
+            "avatar_url": (
+                "https://avatars.githubusercontent.com/in/15368?s=40"
+                if author_is_bot
+                else "https://avatars.githubusercontent.com/u/9919?s=40"
+            ),
+        }
+    return {
+        "number": number,
+        "title": title,
+        "state": state,
+        "state_reason": state_reason,
+        "user": user,
+        "author_association": author_association,
+        "created_at": created,
+        "updated_at": updated,
+        "closed_at": closed,
+        "labels": list(labels or ()),
+        "assignees": list(assignees or ()),
+        "milestone": milestone,
+        "issue_type": issue_type,
+        "sub_issues": sub_issues,
+        "comments_count": comments_count,
+        "reactions_count": reactions_count,
+        "locked": locked,
+        "pinned": pinned,
+    }
+
+
+def default_issue_items() -> list[dict[str, Any]]:
+    """Small representative synthetic issue set covering open/completed/not_planned, labels, types, and bots."""
+    milestone_v13 = {
+        "number": 1,
+        "title": "v1.3",
+        "state": "OPEN",
+        "dueOn": "2026-11-01T00:00:00Z",
+    }
+    return [
+        issue_item(
+            101,
+            "feat: add GitHub Issues browsing tab",
+            state="open",
+            author="maintainer",
+            author_association="OWNER",
+            created_at="2026-09-16T10:00:00Z",
+            updated_at="2026-09-16T18:00:00Z",
+            labels=[
+                {"name": "enhancement", "color": "2700af", "description": "New feature or request"},
+                {"name": "ui", "color": "0e8a16", "description": "User interface"},
+            ],
+            assignees=[
+                {
+                    "__typename": "User",
+                    "login": "maintainer",
+                    "avatar_url": "https://avatars.githubusercontent.com/u/9919?s=40",
+                }
+            ],
+            milestone=milestone_v13,
+            issue_type={"name": "Feature", "color": "BLUE", "description": "A new capability"},
+            sub_issues={"total": 5, "completed": 2, "percentCompleted": 40},
+            comments_count=4,
+            reactions_count=9,
+        ),
+        issue_item(
+            102,
+            "fix: handle empty cache directory cleanly",
+            state="open",
+            author="github-actions",
+            author_is_bot=True,
+            author_association="NONE",
+            created_at="2026-09-15T14:00:00Z",
+            updated_at="2026-09-16T12:00:00Z",
+            labels=[{"name": "bug", "color": "d73a4a", "description": "Something isn't working"}],
+            issue_type={"name": "Bug", "color": "RED", "description": "A reported defect"},
+            comments_count=1,
+            reactions_count=2,
+        ),
+        issue_item(
+            99,
+            "docs: document local SQLite WAL layout",
+            state="closed",
+            state_reason="COMPLETED",
+            author="contributor",
+            author_association="CONTRIBUTOR",
+            created_at="2026-09-10T09:00:00Z",
+            updated_at="2026-09-12T16:00:00Z",
+            closed_at="2026-09-12T16:00:00Z",
+            milestone=milestone_v13,
+            issue_type={"name": "Task", "color": "YELLOW", "description": "A scoped work item"},
+            comments_count=3,
+            reactions_count=5,
+        ),
+        issue_item(
+            98,
+            "chore: drop deprecated legacy fallback",
+            state="closed",
+            state_reason="NOT_PLANNED",
+            author="contributor",
+            author_association="CONTRIBUTOR",
+            created_at="2026-09-08T08:00:00Z",
+            updated_at="2026-09-09T11:00:00Z",
+            closed_at="2026-09-09T11:00:00Z",
+            labels=[{"name": "invalid", "color": "e4e669", "description": None}],
+            comments_count=0,
+            reactions_count=0,
+        ),
+    ]
+
+
+def issue_catalog_entries(
+    items: list[dict[str, Any]],
+    *,
+    reader: str = READER,
+    repository_id: str = "R_demo",
+    has_issues_enabled: bool = True,
+) -> dict[str, Any]:
+    """Fixed GraphQL pages for IssuesCatalog creation backfill, activity prefixes, and deltas."""
+    effective_items = items if has_issues_enabled else []
+    totals = {
+        "all": len(effective_items),
+        "open": sum(item["state"] == "open" for item in effective_items),
+    }
+    totals["closed"] = totals["all"] - totals["open"]
+    latest = max((item["updated_at"] for item in effective_items), default=None)
+    entries: dict[str, Any] = {}
+    for name in ("all", "open", "closed", "activity", "updated"):
+        selected = [
+            item
+            for item in effective_items
+            if name not in {"open", "closed"} or item["state"] == name
+        ]
+        selected.sort(
+            key=lambda item: (
+                item["created_at" if name == "all" else "updated_at"],
+                item["number"],
+            ),
+            reverse=True,
+        )
+        cursor_name = "all" if name == "activity" else name
+        prefix_head = (
+            [{"number": selected[0]["number"], "updatedAt": selected[0]["updated_at"]}]
+            if selected
+            else []
+        )
+        for offset in range(0, max(1, len(selected)), 100):
+            cursor = f"{cursor_name}-{offset}" if offset else "start"
+            batch = selected[offset : offset + 100]
+            nodes = []
+            for item in batch:
+                nodes.append(
+                    {
+                        "number": item["number"],
+                        "title": item["title"],
+                        "state": item["state"].upper(),
+                        "stateReason": item.get("state_reason"),
+                        "locked": item.get("locked", False),
+                        "createdAt": item["created_at"],
+                        "updatedAt": item["updated_at"],
+                        "closedAt": item.get("closed_at"),
+                        "author": item.get("user"),
+                        "authorAssociation": item.get("author_association"),
+                        "labels": {
+                            "nodes": list(item.get("labels", []))[:100],
+                            "pageInfo": {"hasNextPage": len(item.get("labels", [])) > 100},
+                        },
+                        "assignees": {"nodes": list(item.get("assignees", []))[:10]},
+                        "milestone": item.get("milestone"),
+                        "issueType": item.get("issue_type"),
+                        "subIssuesSummary": item.get("sub_issues"),
+                        "comments": {"totalCount": item.get("comments_count", 0)},
+                        "reactions": {"totalCount": item.get("reactions_count", 0)},
+                    }
+                )
+            key = f"graphql:issues-{name}:{cursor}"
+            body = {
+                "data": {
+                    "rateLimit": {"cost": 2},
+                    "viewer": {"login": reader},
+                    "repository": {
+                        "id": repository_id,
+                        "hasIssuesEnabled": has_issues_enabled,
+                        **{label: {"totalCount": count} for label, count in totals.items()},
+                        "latest": {"nodes": [{"updatedAt": latest}] if latest else []},
+                        "prefixHead": {"nodes": prefix_head},
+                        "page": {
+                            "nodes": nodes,
+                            "pageInfo": {
+                                "hasNextPage": offset + 100 < len(selected),
+                                "endCursor": f"{cursor_name}-{offset + len(batch)}"
+                                if batch
+                                else None,
+                            },
+                        },
+                    },
+                }
+            }
+            entries[key] = ok(key, body)
+    return entries
+
+
+def seed_issue_catalog(
+    repository: ListedRepository,
+    items: list[dict[str, Any]],
+    *,
+    reader: str = READER,
+    fetched_at: str = "2026-10-01T12:00:00Z",
+    complete: bool = True,
+    repository_id: str = "R_demo",
+    has_issues_enabled: bool = True,
+    backfill_capped: bool = False,
+) -> Any:
+    """Seed actual bounded Issues catalog publications directly into SQLite WAL."""
+    from metabrowser.builtin_plugins.github.issue_catalog import (
+        ISSUE_CATALOG_PROJECTION,
+        IssueCatalogState,
+        publish_issue_page,
+        read_issue_catalog,
+    )
+    from metabrowser.builtin_plugins.github.issue_list_refresh import (
+        _row,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    totals = {"all": len(items), "open": sum(item["state"] == "open" for item in items)}
+    totals["closed"] = totals["all"] - totals["open"]
+    state = read_issue_catalog(repository.home, repository.slug)
+    ordered = sorted(items, key=lambda item: item["number"], reverse=True)
+    for offset in range(0, max(1, len(ordered)), 100):
+        proposed = IssueCatalogState(
+            projection_version=ISSUE_CATALOG_PROJECTION,
+            source=repository.source,
+            repository_id=repository_id,
+            reader=f"gh:{reader}",
+            has_issues_enabled=has_issues_enabled,
+            fetched_at=fetched_at,
+            count_at=fetched_at,
+            totals=totals,
+            covered={name: min(offset + 100, totals[name]) for name in totals},
+            done={name: complete and offset + 100 >= len(ordered) for name in totals},
+            backfill_capped=backfill_capped,
+            watermark=max((item["updated_at"] for item in items), default=None),
+        )
+        if (
+            state is not None
+            and state.reader == proposed.reader
+            and state.repository_id == repository_id
+        ):
+            proposed = proposed.model_copy(update={"epoch": state.epoch})
+        rows = tuple(_row(item)[0] for item in ordered[offset : offset + 100])
+        assert publish_issue_page(repository, state, proposed, rows)
+        state = read_issue_catalog(repository.home, repository.slug)
+    assert state is not None
+    return state
+
+
+def _install_issues_golden_fixture(directory: Path) -> None:
+    """Install fake-gh + checkout + plainroot for ``cli-github-issues.tryscript.md``."""
+    origin = build_origin(directory)
+    clone_checkout(origin, directory / "checkout")
+    plain = directory / "plainroot"
+    plain.mkdir(exist_ok=True)
+    (plain / "README.md").write_text("# Plain\n", encoding="utf-8")
+    (directory / "empty.json").write_text("{}\n", encoding="utf-8")
+    api = {
+        **issue_catalog_entries(default_issue_items()),
+        **repo_metadata_entries(origin),
+    }
+    install_fake_gh(directory, {"auth": account(), "api": api, "api_failure": None})
+
+
 def scenario(origin: Origin) -> dict[str, Any]:
     """Signed in as :data:`READER`, answering every read of pull requests 7 to 10."""
 
@@ -2818,6 +3143,7 @@ def scenario(origin: Origin) -> dict[str, Any]:
         **api_entries(origin),
         **lists,
         **catalog_entries(items),
+        **issue_catalog_entries(default_issue_items()),
         **label_entries(),
         **repo_metadata_entries(origin),
         **contributor_profiles_entries(origin),
@@ -3491,6 +3817,8 @@ if __name__ == "__main__":
         _install_activity_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--releases-fake-gh":
         _install_releases_golden_fixture(Path(sys.argv[1]).resolve())
+    elif len(sys.argv) == 3 and sys.argv[2] == "--issues-fake-gh":
+        _install_issues_golden_fixture(Path(sys.argv[1]).resolve())
     elif len(sys.argv) == 3 and sys.argv[2] == "--checkout":
         build_checkout_home(Path(sys.argv[1]).resolve())
     elif (

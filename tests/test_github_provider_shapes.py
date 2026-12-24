@@ -87,6 +87,8 @@ _KEPT: Final[dict[str, str]] = {
     "activity.RepoActivityPayload": "a repository's activity, in its record",
     "contributors.ContributorProfile": "a contributor's profile row",
     "contributors._ContributorsRefreshOp": "the outcome of a contributors refresh",
+    "issue_catalog.IssueCatalogState": "the issues catalog's checkpoint",
+    "issue_list.IssueListRow": "an issue's row in the list",
     "provider_seed.StoreBirth": "the record that a store was reset, format.json",
     "pull_catalog.CatalogRefreshTiming": "how long a list refresh took",
     "pull_catalog.CatalogState": "the catalog's checkpoint",
@@ -119,6 +121,7 @@ _NOT_KEPT: Final[dict[str, str]] = {
     "guided_review.CollectionGroup": "part of a guide, which is read for each answer",
     "guided_review.CollectionItem": "part of a guide, which is read for each answer",
     "guided_review.CollectionReference": "part of a guide, which is read for each answer",
+    "issue_list.IssueSummary": "what an issues list answers with, made from a kept row",
     "pull_list.PullRequestSummary": "what a list answers with, made from a kept row",
     "pull_manifest._ManifestRecord": (
         "kept in the manifest bank beside a repository store, which is no provider store "

@@ -148,7 +148,7 @@ $ node tests/dom/github-pulls-panel-session.js
         "duration_ms": 300,
         "provider": "github_cli",
         "request_count": 3,
-        "response_body_bytes": 45891
+        "response_body_bytes": 62740
       }
     },
     {

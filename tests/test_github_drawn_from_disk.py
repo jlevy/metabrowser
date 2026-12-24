@@ -374,6 +374,7 @@ def _build(root: Path, origin: Origin) -> Built:
         )
         _post(root, f"{ROUTES}/activity-refresh", {})
         _post(root, f"{ROUTES}/releases-refresh", {})
+        _post(root, f"{ROUTES}/issues-refresh", {})
         envelope = run_metab(["api", f"{ROUTES}/pull?number=7", "-C", CANONICAL]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
@@ -495,6 +496,19 @@ def _rows(_built: Built, result: Invocation) -> None:
         and seven["updated_at"]
         and seven["head"]["sha"]
     )
+
+
+def _issues(_built: Built, result: Invocation) -> None:
+    listed = answer(result)
+    assert listed["state"] in {"current", "stale"} and listed["complete"] is True
+    assert listed["has_issues_enabled"] is True
+    numbers = [row["number"] for row in listed["rows"]]
+    assert numbers == [101, 102]
+    first = listed["rows"][0]
+    assert first["type"] == "issue" and first["href"] == "/issue/101"
+    assert first["issue_type"]["name"] == "Feature"
+    assert first["sub_issues"] == {"total": 5, "completed": 2, "percent_completed": 40}
+    assert listed["facets"]["authors"] and listed["facets"]["labels"]
 
 
 def _search(_built: Built, result: Invocation) -> None:
@@ -713,6 +727,13 @@ _COMPARES: Final = frozenset({"rev-parse", "merge-base", "diff"})
 
 ELEMENTS: Final[tuple[Drawn, ...]] = (
     Drawn("Rows: state, title, author, age", "Pulls tab", "pulls", _fixed("state=open"), _rows),
+    Drawn(
+        "Issues list: state, title, labels, facets",
+        "Issues tab",
+        "issues",
+        _fixed("state=open"),
+        _issues,
+    ),
     Drawn("Quick Search completion", "shell", "pulls", _fixed("q=7"), _search),
     Drawn(
         "Row change line",
@@ -853,6 +874,7 @@ JOBS: Final[dict[str, str]] = {
     "pull-refresh": "starts the record's refresh, which reads GitHub and fetches the head",
     "pull-cores-prepare": "starts a batch of cores, one GraphQL read",
     "pulls-refresh": "starts the catalog's scan, and the scan of every open pull request's status",
+    "issues-refresh": "starts the Issues catalog's scan and bounded closed-issue backfill",
     "pull-files-refresh": "starts a changed-files list's refresh",
     "stacks-refresh": "starts the stack snapshot's read",
     "labels-refresh": "starts the label set's read",

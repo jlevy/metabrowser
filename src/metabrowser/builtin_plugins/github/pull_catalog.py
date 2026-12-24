@@ -157,8 +157,9 @@ log = logging.getLogger(__name__)
 CATALOG_SCHEMA = 9
 # Version 2 separates each tab's activity cursor from the creation-order backfill.
 CHECKPOINT_SCHEMA = 2
-# 2 added each row's head commit, which a cached record and file list are checked against.
-CATALOG_PROJECTION = 2
+# 2 added each row's head commit; 3 added colored labels, bot/association flags,
+# comments/reactions counts, assignees, milestone, and review decision.
+CATALOG_PROJECTION = 3
 # SQLite's primary result codes for a file that is not a database or is damaged.
 _DAMAGED_CODES: Final = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 # And for a condition of the moment, which says nothing about what the file declares.
@@ -1748,11 +1749,14 @@ def _clear_warm_overlay_for_source(home: str, slug: str) -> None:
 
 
 def _copy_wire_row(row: dict[str, Any]) -> dict[str, Any]:
+    milestone = row.get("milestone")
     return row | {
         "actor": None if row["actor"] is None else dict(row["actor"]),
         "base": dict(row["base"]),
         "head": dict(row["head"]),
         "labels": [dict(label) for label in row["labels"]],
+        "assignees": [dict(assignee) for assignee in row.get("assignees", ())],
+        "milestone": None if milestone is None else dict(milestone),
     }
 
 
@@ -2716,6 +2720,18 @@ def _prepare_carried(db: sqlite3.Connection) -> None:
         PullListRow.model_validate_json(body)
     for (body,) in db.execute("SELECT body FROM pull_status"):
         PullStatus.model_validate_json(body)
+    issue_checkpoint = db.execute(
+        "SELECT body FROM repo_ops WHERE key = 'issue_checkpoint'"
+    ).fetchone()
+    has_issues = db.execute("SELECT 1 FROM issues LIMIT 1").fetchone() is not None
+    if issue_checkpoint is not None or has_issues:
+        from metabrowser.builtin_plugins.github.issue_catalog import IssueCatalogState
+        from metabrowser.builtin_plugins.github.issue_list import IssueListRow
+
+        if issue_checkpoint is not None:
+            IssueCatalogState.model_validate_json(issue_checkpoint[0])
+        for (body,) in db.execute("SELECT body FROM issues"):
+            IssueListRow.model_validate_json(body)
 
 
 def _pointers_in_turn(db: sqlite3.Connection) -> list[tuple[object, object]]:
@@ -3573,12 +3589,12 @@ def _row_scalars(
         int(row.draft),
         row.merged_at,
         row.created_at,
-        0,
-        0,
-        "",
-        "",
-        encode_sentinel_terms(row.labels),
-        "",
+        row.comments_count,
+        row.reactions_count,
+        row.milestone.title if row.milestone is not None else "",
+        row.review_decision or "",
+        encode_sentinel_terms([label.name for label in row.labels]),
+        encode_sentinel_terms([a.login or a.name for a in row.assignees]),
     )
 
 

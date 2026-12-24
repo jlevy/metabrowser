@@ -1866,7 +1866,13 @@ async function main() {
         "utf8",
       ),
     );
-    const newerCacheBody = { ...recordedPanel["failed newer_cache"].body, list: "open" };
+    const recordedFailures = JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, "tests/fixtures/github-pulls-failures-responses.json"),
+        "utf8",
+      ),
+    );
+    const newerCacheBody = { ...recordedFailures["failed newer_cache"].body, list: "open" };
     const absentBody = { ...recordedPanel.absent.body, list: "open" };
     const calls = [];
     let clearStatus = 409;

@@ -1641,6 +1641,8 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `guided-review` | `GET` | One ordered step and its excerpts from the cached PR description and pinned comparison |
 | `pulls` | `GET` | A catalog window, or a search with `q` |
 | `pulls-refresh` | `POST` | The catalog job, and the scan of every open pull request’s status when it is due |
+| `issues` | `GET` | A filtered, sorted Issues catalog window with facets, or Quick Search completions with `mode=quick` |
+| `issues-refresh` | `POST` | The resumable Issues catalog scan and bounded closed-issue backfill job |
 | `pull-files` | `GET` | A pull request’s changed files |
 | `pull-files-refresh` | `POST` | That list’s refresh |
 | `pull-files-summary` | `GET` | What each named pull request’s cached list of changed files sums to, for its row’s change line |

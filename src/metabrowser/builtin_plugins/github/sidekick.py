@@ -828,33 +828,47 @@ async def pulls_handler(request: Request) -> Response:
     poll cheaply. Search returns only its lightweight results and catalog status.
     """
 
+    from metabrowser.builtin_plugins.github.catalog_query import (
+        CatalogQueryError,
+        StaleCursorError,
+        parse_catalog_query,
+    )
     from metabrowser.builtin_plugins.github.pull_catalog import catalog_search
     from metabrowser.builtin_plugins.github.pull_list_route import (
-        ListRequestError,
+        ListWindow,
         envelope_etag,
         list_view,
-        list_window,
         pull_list_envelope,
-        search_query,
     )
 
-    if (raw_query := request.query_params.get("q")) is not None:
-        try:
-            query = search_query(raw_query)
-        except ListRequestError as exc:
-            return _invalid_request(str(exc))
+    try:
+        query = parse_catalog_query("pull", request.query_params)
+    except CatalogQueryError as exc:
+        return _invalid_request(str(exc))
+    if query.mode == "quick":
+        assert query.q is not None
         await _resolve(request)
         view = list_view(request.app, "all")
-        matches = await asyncio.to_thread(catalog_search, view.repository, query)
+        matches = await asyncio.to_thread(catalog_search, view.repository, query.q)
         return JSONResponse({**matches, "refreshing": view.refreshing}, headers=_NO_STORE)
 
-    try:
-        window = list_window(request.query_params)
-    except ListRequestError as exc:
-        return _invalid_request(str(exc))
+    window = ListWindow(
+        name=query.state,
+        limit=query.limit,
+        after=query.after,
+        at=query.at,
+        filter_query=query,
+    )
     await _resolve(request)
     view = list_view(request.app, window.name)
-    envelope = await asyncio.to_thread(pull_list_envelope, view, window)
+    try:
+        envelope = await asyncio.to_thread(pull_list_envelope, view, window)
+    except StaleCursorError as exc:
+        return JSONResponse(
+            {"error": str(exc), "code": "catalog_stale"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
     if envelope["reason"] != "not_github":
         _warm_page_modules()
     etag = envelope_etag(envelope, window)
@@ -862,6 +876,103 @@ async def pulls_handler(request: Request) -> Response:
     if matches_if_none_match(request, etag):
         return Response(status_code=304, headers=headers)
     return JSONResponse(dict(envelope), headers=headers)
+
+
+async def issues_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/issues`` — cache-only filtered Issues window or Quick Search."""
+
+    from metabrowser.builtin_plugins.github.catalog_query import (
+        CatalogQueryError,
+        StaleCursorError,
+        parse_catalog_query,
+    )
+    from metabrowser.builtin_plugins.github.issue_catalog import issue_catalog_search
+    from metabrowser.builtin_plugins.github.issue_list_route import (
+        envelope_etag,
+        issue_list_envelope,
+        issue_list_view,
+        read_issue_catalog_window,
+    )
+
+    try:
+        query = parse_catalog_query("issue", request.query_params)
+    except CatalogQueryError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = issue_list_view(request.app)
+    if query.mode == "quick":
+        assert query.q is not None
+        matches = await asyncio.to_thread(issue_catalog_search, view.repository, query.q)
+        return JSONResponse({**matches, "refreshing": view.refreshing}, headers=_NO_STORE)
+
+    try:
+        found = await asyncio.to_thread(read_issue_catalog_window, view, query)
+    except StaleCursorError as exc:
+        return JSONResponse(
+            {"error": str(exc), "code": "catalog_stale"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    envelope = issue_list_envelope(view, found, query)
+    etag = envelope_etag(envelope, query)
+    headers = {**_NO_STORE, "etag": etag}
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(dict(envelope), headers=headers)
+
+
+async def issues_refresh_handler(request: Request) -> JSONResponse:
+    """``POST /api/plugin/github/issues-refresh`` — start or join resumable Issues catalog scan."""
+
+    from metabrowser.builtin_plugins.github import gh_lanes
+    from metabrowser.builtin_plugins.github.catalog_query import (
+        CatalogFilterQuery,
+        CatalogQueryError,
+    )
+    from metabrowser.builtin_plugins.github.issue_list_route import (
+        issue_list_envelope,
+        issue_list_view,
+        issue_refresh_request,
+        probe_issue_list,
+        read_issue_catalog_window,
+        refresh_wanted,
+        start_refresh,
+        status_route,
+    )
+
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = issue_refresh_request(body)
+    except CatalogQueryError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = issue_list_view(request.app)
+    if view.repository is None or view.coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    wanted = await asyncio.to_thread(refresh_wanted, view, ask)
+    with gh_lanes.serving(ask.lane):
+        if wanted == "probe":
+            wanted = await probe_issue_list(view)
+        window = CatalogFilterQuery(entity="issue", state=ask.name, sort="created", limit=0)
+        found = await asyncio.to_thread(read_issue_catalog_window, view, window)
+        with _whose(ask.retry):
+            started = start_refresh(view, ask, wanted=wanted)
+    after = issue_list_view(request.app)
+    if not after.refreshing:
+        found = await asyncio.to_thread(read_issue_catalog_window, after, window)
+    envelope = issue_list_envelope(after, found, window)
+    answer = {
+        "refresh": started,
+        "issues": dict(envelope),
+        "status_route": status_route(ask.name),
+    }
+    return JSONResponse(answer, status_code=200 if started == "not_due" else 202, headers=_NO_STORE)
 
 
 async def pulls_refresh_handler(request: Request) -> JSONResponse:
@@ -2077,6 +2188,8 @@ __all__ = [
     "pull_rendered_diff_handler",
     "pull_size_handler",
     "pull_statuses_handler",
+    "issues_handler",
+    "issues_refresh_handler",
     "pulls_handler",
     "pulls_prefetch_handler",
     "stack_change_handler",
