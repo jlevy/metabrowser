@@ -110,6 +110,25 @@
   min-width: 0;
 }
 
+.folder-activity-actor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.folder-activity-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+  flex: none;
+}
+
+.folder-activity-chip-remove > svg {
+  width: 100%;
+  height: 100%;
+}
+
 .folder-activity-feed-list-host {
   min-width: 0;
 }

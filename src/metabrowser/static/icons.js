@@ -22,11 +22,6 @@
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 
   var ICONS = {
-    // Lucide `layers`, icons/layers.svg at 896aba0d195a4fec38ad7c4a90d00cb3389ebfea.
-    layers:
-      "<svg " +
-      SA +
-      '><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>',
     copy: // Lucide `copy`
       "<svg " +
       SA +
@@ -64,10 +59,6 @@
       "<svg " +
       SA +
       '><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>',
-    print: // Lucide `printer`
-      "<svg " +
-      SA +
-      '><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>',
     monitor: // Lucide `monitor`
       "<svg " +
       SA +
@@ -90,12 +81,10 @@
       "<svg " +
       SA +
       '><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>',
-    // Reading-font glyphs (bespoke, not Lucide): a serif vs a sans "A". Use
-    // the generic CSS families so the glyph itself shows the difference the
-    // option makes.
-    serif:
-      '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><text x="12" y="18" text-anchor="middle" font-size="20" font-weight="600" font-family="serif">A</text></svg>',
-    sans: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><text x="12" y="18" text-anchor="middle" font-size="20" font-weight="600" font-family="sans-serif">A</text></svg>',
+    // Reading-font glyphs matching KPress's vector icon sprite (`kpress-icon-serif` and
+    // `kpress-icon-sans`), so they render identically across platforms without <text> fonts.
+    serif: `<svg ${SA}><path d="M7 20 12 5l5 15"/><path d="M8.7 15h6.6"/><path d="M5 20h4"/><path d="M15 20h4"/><path d="M10.5 5h3"/></svg>`,
+    sans: `<svg ${SA}><path d="M6 20 12 4l6 16"/><path d="M8.2 14h7.6"/></svg>`,
     // The disclosure chevron, every one in the product.
     toggle: // Lucide `chevron-right`
       '<svg class="toggle-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',

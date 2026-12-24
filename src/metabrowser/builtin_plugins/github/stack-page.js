@@ -1993,8 +1993,9 @@ export function mountStackPage(container, ctx, mb) {
   const openedStrut = rowStrut();
   // The Layers glyph in the title's icon slot, where a pull request's state is, then the
   // stack's label, its number where a pull request's is.
-  const layers = mb.icons?.layers
-    ? new DOMParser().parseFromString(mb.icons.layers, "text/html").body.firstElementChild
+  const layersMarkup = mb.pulseGlyph?.("layers") || "";
+  const layers = layersMarkup
+    ? new DOMParser().parseFromString(layersMarkup, "text/html").body.firstElementChild
     : null;
   const { heading: title } = titleHeading(
     h(

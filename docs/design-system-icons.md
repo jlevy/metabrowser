@@ -313,7 +313,7 @@ in `/`, so neither draws a folder icon.
 | `circleSlash`, Lucide `circle-slash` | Plugin | A check was skipped, or ended neutral | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `circleStop`, Lucide `circle-stop` | Plugin | A check was cancelled | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `circleDashed`, Lucide `circle-dashed` | Plugin | GitHub has not said yet whether a pull request can merge | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
-| `fileQuestionMark`, Lucide `file-question-mark` | Plugin | No merge status has been observed for the current commit and base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
+| `circleQuestionMark`, Lucide `circle-question-mark` | Plugin | No merge status has been observed for the current commit and base | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `fileDiff`, Lucide `file-diff` | Plugin | A reviewer requested changes to a pull request | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `fileCheck`, Lucide `file-check` | Plugin | A pull request’s changes are approved: its Merge status row | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
 | `eye`, Lucide `eye` | Plugin | A pull request waits for a review it requires | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -328,7 +328,7 @@ in `/`, so neither draws a folder icon.
 | `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | The link’s | `--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `arrowRight`, Lucide `arrow-right` | View bundle | Navigate within Metabrowser from a menu, including View This Branch, View This Tag, and View PR Head in Metabrowser | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
 | `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
-| `layers`, Lucide `layers` | Registry | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/icons.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
+| `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
 | `PERSON_GLYPH`, Lucide `circle-user-round` | View bundle | A person with no avatar, in an actor identity’s box | `static/plugin-sdk-views.js` | `--muted` | `--actor-avatar-size`, the avatar it stands in for |
 | `star`, Lucide `star` | View bundle | Repository star count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `gitFork`, Lucide `git-fork` | View bundle | Repository fork count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
@@ -459,14 +459,14 @@ The title carries the meaning; the symbol only marks the tab.
 | `.fold-expander[aria-expanded="true"]::before`, Lucide `chevrons-down-up` | CSS mask | Contract: an open fold expander, a button’s `aria-expanded` or a native summary’s `details[open]`, folds its content back. KPress’s table-of-contents collapse-all glyph | `static/styles.css` | As `chevrons-up-down` | As `chevrons-up-down` |
 | `.mb-image-fallback::before`, Lucide `image` | CSS mask | An image a rendered document’s page does not load, drawn before its alt text | `static/styles.css` | The link’s own ink (`currentcolor`) | `1.1em` of the chip’s text |
 | `copy`, Lucide `copy` | Registry | Copy an identifier or a block’s content to the clipboard; also the Archives category’s shape | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
-| `print`, Lucide `printer` | Registry | Print the document | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
+| `PRINT_GLYPH`, Lucide `printer` | Plugin | Print the document | `builtin_plugins/markdown/print-indicator.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
 | `gear`, Lucide `settings` | Registry | Open the Metabrowser menu | `static/icons.js` | `--muted` at rest, `--text` on hover | `--icon-glyph` |
 | `REFRESH_SVG`, Lucide `rotate-cw` | Shell | Refresh: the navigation’s one Refresh, at the top of the navigation pane just before the Metabrowser menu’s gear on every page, which refreshes what the page shows, the parts on screen first; the server writes it into the page with its button | `shell_glyphs.py` | `--muted` at rest, `--text` on hover; dimmed while it waits | `--icon-glyph` |
 | `monitor`, Lucide `monitor` | Registry | The system theme, in the menu’s theme chooser; also the Media category’s shape | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`: a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `sun`, Lucide `sun` | Registry | The light theme | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
 | `moon`, Lucide `moon` | Registry | The dark theme | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
-| `serif`, bespoke | Registry | The serif reading font: an “A” in the generic serif family | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
-| `sans`, bespoke | Registry | The sans reading font: an “A” in the generic sans-serif family | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
+| `serif`, KPress `serif` | Registry | The serif reading font: a vector “A” matching KPress’s `serif` icon | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
+| `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | One step over `--icon-glyph`, as `monitor` |
 | `↑` | Text | The parent folder, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
 | `→` | Text | From one to the other: a rename, a mode or type change, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
@@ -479,11 +479,11 @@ The title carries the meaning; the symbol only marks the tab.
 | `⏎` | Text | A line with no newline at its end, in a diff | `builtin_plugins/diff/diff-view.js` | `--muted` | The text’s |
 | `‹` | Text | Opens the hex code the binary view shows for a byte that is not printable ASCII, such as `‹FF›` | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
 | `›` | Text | Closes a byte’s hex code in the binary view | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
-| `☰` | Text | The table of contents toggle in an untrusted document’s render | `builtin_plugins/markdown/inert-toc.js` | KPress’s muted document ink | The text’s |
 | `↑` | Text | A table column sorted ascending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `↓` | Text | A table column sorted descending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |
-| `×` | Text | Removes a table’s or Activity tab’s active filter, at the end of its chip | `builtin_plugins/folder/activity-view.js`, `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | The chip’s |
+| `REMOVE_GLYPH`, Lucide `x` | Plugin | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
+| `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
 
 <!-- END GENERATED ICON TABLE: ui-chrome-and-actions -->
@@ -531,15 +531,8 @@ Each of these breaks a rule above, and is listed so that nobody copies it.
   theme.
 - **One drawing, two names.** The PDF family declares `fileText`, which is the drawing
   `doc` is, the Documentation category’s shape that PDF would take anyway.
-- **A character stands in for a drawn glyph.** An untrusted document’s table of contents
-  toggle types `☰` where a trusted render draws KPress’s Lucide `list`.
 - **The Metabrowser menu’s GitHub link ends in `→`**, where a link to GitHub elsewhere
   carries the GitHub mark.
-- **Two glyphs one plugin draws are in the registry.** Only the GitHub plugin draws
-  `layers`, and only the Markdown plugin’s print button draws `print`, yet both are
-  registry glyphs that every folder’s startup pays for.
-  `print` stayed when the print button moved from the shell’s header into a rendered
-  document.
 - **The app’s failure screen draws its warning triangle in color.**
   `exclamationmark.triangle.fill` renders in Apple’s multicolor yellow, where every
   other symbol takes its menu’s template ink and every other glyph `currentColor`.

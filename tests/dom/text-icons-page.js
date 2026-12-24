@@ -74,7 +74,7 @@ other.innerHTML = `<div class="menu-item"><span class="menu-item-icon">${window.
 <div class="search-palette-option"><span class="search-palette-icon">${window.MetabrowserIcons.file}</span><span>Search result</span></div>
 <div><span id="category"></span>Category</div>
 <span class="counterpart"><span class="counterpart-group"><a class="chip counterpart-open"><span class="counterpart-mark">${window.MetabrowserIcons.file}</span><span class="counterpart-label">View on GitHub</span></a></span></span>
-<span class="github-pull-stack-trigger"><span class="github-pull-stack-icon">${window.MetabrowserIcons.layers}</span>Stack</span>`;
+<span class="github-pull-stack-trigger"><span class="github-pull-stack-icon">${mb.pulseGlyph("layers")}</span>Stack</span>`;
 const category = new DOMParser().parseFromString(window.MetabrowserIcons.doc, "text/html").body
   .firstElementChild;
 category.classList.add("category-icon");

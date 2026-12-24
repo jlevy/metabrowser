@@ -139,9 +139,9 @@ def test_the_page_parses_no_html_but_through_the_inert_allowlist() -> None:
     assert source.count("new DOMParser()") == 1
     # A review comment's fold draws its own glyph (`.fold-expander`), so the page parses no
     # chevron.
-    assert source.count("registryIcon(") == 1
-    assert 'registryIcon("layers")' in source and 'registryIcon("toggle")' not in source
-    assert 'parseFromString(mb.icons[name] || "", "text/html")' in source
+    assert source.count("onDemandGlyph(") == 1
+    assert 'onDemandGlyph("layers")' in source and 'onDemandGlyph("toggle")' not in source
+    assert 'parseFromString(mb.pulseGlyph?.(name) || "", "text/html")' in source
     assert "document.importNode(stackSvg, true)" in source
     assert "insertAdjacentHTML" not in source and "outerHTML" not in source
     assert source.count('rel: "noopener noreferrer"') == 1
