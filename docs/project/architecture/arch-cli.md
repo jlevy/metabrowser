@@ -27,9 +27,11 @@ backing domain module.
 Shared global options, help layout, color control, error handling, and target resolution
 live in `cli/core/`:
 
-- `cli/core/context.py` (`CommandContext`): carries global flags (`as_json`, `color`,
-  `log_level`, `config_dir`, `cache_dir`) across parent and child commands, plus
-  `should_colorize` and `argv` pre-scanners for early help/version coloring.
+- `cli/core/context.py` (`CommandContext`): carries global flags (`output_format`,
+  `color`, `log_level`, `config_dir`, `cache_dir`) across parent and child commands,
+  resolves `--format text|json|yaml` alongside `--json` and `--yaml` shorthands (exiting
+  `2` on conflicts), provides `should_colorize` (always ANSI-free for `json` and
+  `yaml`), and pre-scans `argv` for early help/version coloring.
 - `cli/core/options.py`: cached global-option attachment (`attach_global_options`),
   resource-group assembly (`build_resource_group`), context finalization and storage
   override enforcement (`prepare_command_context`), shared parameter helpers
@@ -41,8 +43,11 @@ live in `cli/core/`:
 - `cli/core/target.py`: classifies a `<target>` or `-C`/`--root` into a local path or
   Git source (`classify_target`, `require_local_target`, `selection_as_git_source`,
   `resolve_target_or_event_log`) and enforces `--ref`/`--checkout` applicability.
-- `cli/core/output.py` (`OutputManager`, `emit_error`): plain stderr `Error:` formatting
-  (never JSON, even under `--json`) and structured JSON/text stdout helpers.
+- `cli/core/output.py` (`OutputManager`, `render_table`, `emit_error`): plain stderr
+  `Error:` formatting (`OutputManager.error` and `emit_error` stay plain text even under
+  structured output; `metab plugins show <missing>` retains its structured stderr error
+  payload), shared JSON and lazy-imported YAML serializers, and an ANSI-aware,
+  terminal-sanitized, zero-trailing-padding table renderer.
 
 | Command | Command module | Backing module(s) |
 | --- | --- | --- |
@@ -189,10 +194,10 @@ keys, and status codes, rather than only the library beneath a route; the parity
   Every other record keeps its traceback, a warning as well as an error.
   A served server never enters `command_console`, so its log keeps the traceback.
   The record is not changed, so every other handler gets it whole.
-- **Output.** With no format flag, the output is the transcript every golden pins: the
-  route, the status, and the envelope.
-  An explicit `--json` or `--format json|yaml` prints the document alone, for a tool to
-  parse. The exit status is nonzero unless the route succeeded.
+- **Output.** With no format flag (or `--format text`), the output is the transcript
+  every golden pins: the route, the status, and the envelope.
+  An explicit `--json`, `--yaml`, or `--format json|yaml` prints the document alone, for
+  a tool to parse. The exit status is nonzero unless the route succeeded.
 
 `metab show` and `metab check` use the same client.
 On a Git source, `git_pin_cli.py` attaches a `GitRevisionSubject` and drives the same

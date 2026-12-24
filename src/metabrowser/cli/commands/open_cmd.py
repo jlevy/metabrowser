@@ -81,7 +81,7 @@ def _open_action(
         local=is_plain_local_root(expanded) or names_existing_path(expanded),
         path=path,
         dry_run=dry_run,
-        as_json=context.as_json,
+        output_format=context.output_format,
         app_bundle_id=app_bundle_id,
         open_in=open_in,
     )

@@ -13,9 +13,11 @@ import typer
 from metabrowser.cli.common import validate_log_level
 from metabrowser.cli.core.context import (
     DEFAULT_COLOR,
+    DEFAULT_FORMAT,
     CommandContext,
     get_command_context,
     parse_color_choice,
+    parse_output_format,
 )
 from metabrowser.cli.core.help import MetabCommand, MetabGroup
 from metabrowser.open_in import OPEN_IN_CHOICES
@@ -28,15 +30,27 @@ DEFAULT_GCP_ZONE: Final = "us-central1-b"
 DEFAULT_BIND_HOST: Final = "127.0.0.1"
 DEFAULT_SERVE_PORT: Final = DEFAULT_BROWSER_PORT
 
+_FORMAT_OPTION_NAMES: Final[frozenset[str]] = frozenset({"output_format", "as_json", "as_yaml"})
 
-def _merge_bool(field: str) -> Callable[[typer.Context, Any, bool], bool]:
-    def callback(ctx: typer.Context, _param: Any, value: bool) -> bool:
-        if value:
-            context = get_command_context(ctx)
-            setattr(context, field, True)
-        return value
 
-    return callback
+def _format_callback(ctx: typer.Context, _param: Any, value: str | None) -> str | None:
+    if value is None:
+        return None
+    parsed = parse_output_format(value)
+    get_command_context(ctx).merge(output_format=parsed)
+    return parsed
+
+
+def _json_callback(ctx: typer.Context, _param: Any, value: bool) -> bool:
+    if value:
+        get_command_context(ctx).merge(as_json=True)
+    return value
+
+
+def _yaml_callback(ctx: typer.Context, _param: Any, value: bool) -> bool:
+    if value:
+        get_command_context(ctx).merge(as_yaml=True)
+    return value
 
 
 def _color_callback(ctx: typer.Context, _param: Any, value: str | None) -> str | None:
@@ -84,7 +98,7 @@ def validate_open_in(value: str | None) -> str | None:
 
 
 @lru_cache(maxsize=2)
-def _build_global_option_params(*, allow_json: bool = True) -> tuple[Any, ...]:
+def _build_global_option_params(*, allow_format: bool = True) -> tuple[Any, ...]:
     """Construct the shared global option parameters via Typer's public API (cached).
 
     Using ``typer.Typer`` + ``typer.Option`` instead of instantiating ``TyperOption``
@@ -94,13 +108,32 @@ def _build_global_option_params(*, allow_json: bool = True) -> tuple[Any, ...]:
     """
 
     def _template(
+        output_format: Annotated[
+            str | None,
+            typer.Option(
+                "--format",
+                metavar="<fmt>",
+                expose_value=False,
+                callback=_format_callback,
+                help=f"Output format: text, json, yaml (default: {DEFAULT_FORMAT}).",
+            ),
+        ] = None,
         as_json: Annotated[
             bool,
             typer.Option(
                 "--json",
                 expose_value=False,
-                callback=_merge_bool("as_json"),
-                help="Output structured JSON to stdout.",
+                callback=_json_callback,
+                help="Output structured JSON (shorthand for --format json).",
+            ),
+        ] = False,
+        as_yaml: Annotated[
+            bool,
+            typer.Option(
+                "--yaml",
+                expose_value=False,
+                callback=_yaml_callback,
+                help="Output structured YAML (shorthand for --format yaml).",
             ),
         ] = False,
         color: Annotated[
@@ -145,23 +178,23 @@ def _build_global_option_params(*, allow_json: bool = True) -> tuple[Any, ...]:
             ),
         ] = "",
     ) -> None:
-        del as_json, color, cache_dir, config_dir, log_level
+        del output_format, as_json, as_yaml, color, cache_dir, config_dir, log_level
 
     mini = typer.Typer(rich_markup_mode=None, add_completion=False)
     mini.command()(_template)
     params = tuple(typer.main.get_command(mini).params)
-    if allow_json:
+    if allow_format:
         return params
-    return tuple(param for param in params if param.name != "as_json")
+    return tuple(param for param in params if param.name not in _FORMAT_OPTION_NAMES)
 
 
-def attach_global_options(command: Any, *, allow_json: bool = True) -> Any:
+def attach_global_options(command: Any, *, allow_format: bool = True) -> Any:
     """Attach the shared global options to a command or group so they work before or after it."""
     params = list(command.params)
     existing_names = {param.name for param in params}
     global_params = [
         copy.copy(param)
-        for param in _build_global_option_params(allow_json=allow_json)
+        for param in _build_global_option_params(allow_format=allow_format)
         if param.name not in existing_names
     ]
     command.params = [*params, *global_params]
@@ -176,12 +209,14 @@ def build_resource_group(
 ) -> MetabGroup:
     """Build a resource `MetabGroup` with global options attached to the group and every leaf."""
     group = MetabGroup(name=name, help=help, no_args_is_help=True)
-    attach_global_options(group, allow_json=any(allow_json for _, _, allow_json in subcommands))
-    for sub_name, fn, allow_json in subcommands:
+    attach_global_options(
+        group, allow_format=any(allow_format for _, _, allow_format in subcommands)
+    )
+    for sub_name, fn, allow_format in subcommands:
         sub_app = typer.Typer(rich_markup_mode=None, add_completion=False)
         sub_app.command(name=sub_name, cls=MetabCommand)(fn)
         group.add_command(
-            attach_global_options(typer.main.get_command(sub_app), allow_json=allow_json),
+            attach_global_options(typer.main.get_command(sub_app), allow_format=allow_format),
             name=sub_name,
         )
     return group
@@ -190,16 +225,19 @@ def build_resource_group(
 def prepare_command_context(
     ctx: typer.Context,
     *,
-    allow_json: bool = True,
+    allow_format: bool = True,
     allow_cache_dir: bool = True,
     allow_config_dir: bool = True,
     config_dir_error: str | None = None,
     use_cache_lease: bool = False,
 ) -> CommandContext:
-    """Finalize storage overrides and optional cache-use lease for a subcommand."""
+    """Finalize format resolution, storage overrides, and optional cache-use lease."""
     context = get_command_context(ctx)
-    if not allow_json and context.as_json:
-        ctx.fail(f"--json is not supported by `{ctx.command_path}`")
+    if not allow_format:
+        if context.has_explicit_format():
+            ctx.fail(f"{context.format_flag_label()} is not supported by `{ctx.command_path}`")
+    else:
+        context.resolve_output_format(ctx)
     if not allow_cache_dir and context.cache_dir is not None:
         ctx.fail(f"--cache-dir is not valid with `{ctx.command_path}`")
     if not allow_config_dir and context.explicit_config_dir:

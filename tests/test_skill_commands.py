@@ -1600,10 +1600,10 @@ def test_an_unknown_flag_fails(skill: str) -> None:
 
 def test_a_flag_its_mode_refuses_fails(skill: str) -> None:
     mutated = _mutated(
-        skill, "<invocation> fetch <url>\n", "<invocation> fetch <url> --format json\n"
+        skill, "<invocation> fetch <url>\n", "<invocation> fetch <url> --port 8080\n"
     )
     findings = mode_findings(mutated)
-    assert len(findings) == 1 and "No such option: --format" in findings[0]
+    assert len(findings) == 1 and "No such option: --port" in findings[0]
 
 
 def test_the_mode_check_runs_the_cli_up_to_its_dispatch() -> None:
@@ -1611,8 +1611,9 @@ def test_the_mode_check_runs_the_cli_up_to_its_dispatch() -> None:
 
     assert mode_refusal(("plugins", "list", "--json")) is None
     assert mode_refusal(("api", "/api/routes", "-C", "root", "--json")) is None
-    refused = mode_refusal(("fetch", "https://github.com/o/r", "--format", "json"))
-    assert refused is not None and "No such option: --format" in refused
+    assert mode_refusal(("fetch", "https://github.com/o/r", "--format", "json")) is None
+    refused = mode_refusal(("fetch", "https://github.com/o/r", "--port", "8080"))
+    assert refused is not None and "No such option: --port" in refused
     unknown = mode_refusal(("serve", "root", "--no-sreve"))
     assert unknown is not None and "--no-sreve" in unknown
 
@@ -1663,7 +1664,7 @@ def test_an_indented_or_tilde_block_is_checked(skill: str, fence: str) -> None:
     block = (
         f"\n  {fence}shell\n"
         "  <invocation> fetch <url> --no-sreve\n"
-        "  <invocation> fetch <url> --format json\n"
+        "  <invocation> fetch <url> --port 8080\n"
         "  <invocation> api /api/routes -C <url> --json > <tmp>/routes.json &&\n"
         "    jq -r '.routes[].path' <tmp>/routes.json\n"
         f"  {fence}\n"
@@ -1673,7 +1674,7 @@ def test_an_indented_or_tilde_block_is_checked(skill: str, fence: str) -> None:
     assert "--no-sreve is not an option of metab" in [
         finding.split(": ", 1)[1] for finding in flag_findings(mutated, option_names())
     ]
-    assert any("No such option: --format" in found for found in mode_findings(mutated))
+    assert any("No such option: --port" in found for found in mode_findings(mutated))
     assert any("routes.json" in found for found in recipe_findings(mutated, GOLDEN.read_text()))
 
 

@@ -73,15 +73,21 @@ succeeded
 ? 0
 ```
 
-`--no-serve` prints lines for a person and takes no `--format`.
+`metab fetch` accepts `--format json` (and `--json`/`--yaml`), emitting the structured
+acquisition report on stdout while cache-hit status stays on stderr.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab fetch https://github.com/octo/demo/pull/7 --format json 2>&1
-Usage: metab fetch [OPTIONS] URL
-Try 'metab fetch --help' for help.
+$ METABROWSER_CONFIG_DIR=$PWD/url/config METABROWSER_CACHE_DIR=$PWD/url/home metab fetch https://github.com/octo/demo/pull/7 --format json > tmp/fetch.json
+using the clone of https://github.com/octo/demo cached in [CWD]/url/home, fetched less than a minute ago
+? 0
+```
 
-Error: No such option: --format
-? 2
+```console
+$ jq -r '.acquired, .selection.kind, .selection.pull_request' tmp/fetch.json
+https://github.com/octo/demo
+pull-request
+7
+? 0
 ```
 
 ## Test: the diff is the record’s comparison route

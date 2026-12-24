@@ -21,17 +21,6 @@ from metabrowser.cli.core.target import (
     refuse_ref_on_source,
 )
 
-_API_FORMATS = ("json", "yaml")
-
-
-def _validate_api_format(value: str | None) -> str | None:
-    if value is None:
-        return None
-    normalized = value.strip().lower()
-    if normalized not in _API_FORMATS:
-        raise typer.BadParameter(f"must be one of {', '.join(_API_FORMATS)}", param_hint="--format")
-    return normalized
-
 
 def _api_action(
     ctx: typer.Context,
@@ -52,14 +41,6 @@ def _api_action(
         "--data",
         metavar="<file>",
         help="Send FILE (or `-` for stdin) as the POST request body.",
-        show_default=False,
-    ),
-    fmt: str | None = typer.Option(
-        None,
-        "--format",
-        metavar="<fmt>",
-        callback=_validate_api_format,
-        help="Structured envelope format without transcript headers: json or yaml.",
         show_default=False,
     ),
     ref: str | None = typer.Option(
@@ -113,8 +94,6 @@ def _api_action(
 ) -> None:
     """Issue one /api/ route in-process without a listening port."""
     context = prepare_command_context(ctx, use_cache_lease=True)
-    if context.as_json and fmt == "yaml":
-        ctx.fail("--json conflicts with --format yaml")
     if event_log:
         if is_option_explicit(ctx, "root"):
             ctx.fail("--event-log names the root directory; do not pass -C/--root beside it")
@@ -124,9 +103,9 @@ def _api_action(
     else:
         target_root = root
 
-    if context.as_json or fmt == "json":
+    if context.as_json:
         api_fmt, api_headers = "json", False
-    elif fmt == "yaml":
+    elif context.as_yaml:
         api_fmt, api_headers = "yaml", False
     else:
         api_fmt, api_headers = "json", True

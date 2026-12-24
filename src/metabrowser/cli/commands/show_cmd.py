@@ -90,7 +90,7 @@ def _show_action(
     """Show route, kind, views, and model for one selection."""
     context = prepare_command_context(ctx, use_cache_lease=True)
     explicit_root = is_option_explicit(ctx, "root")
-    fmt = "json" if context.as_json else "text"
+    fmt = context.output_format
 
     if event_log:
         if explicit_root:

@@ -12,7 +12,13 @@ from typing import Any, Final
 import typer
 import typer.core
 
-from metabrowser.cli.core.context import ColorChoice, color_option_from_argv, get_command_context
+from metabrowser.cli.core.context import (
+    ColorChoice,
+    OutputFormat,
+    color_option_from_argv,
+    get_command_context,
+    structured_format_in_argv,
+)
 from metabrowser.cli.core.output import Palette, create_palette
 
 
@@ -31,7 +37,9 @@ MAX_HELP_WIDTH: Final = 88
 # Option parameter names treated as Global Options across every command/group.
 GLOBAL_OPTION_NAMES: Final[frozenset[str]] = frozenset(
     {
+        "output_format",
         "as_json",
+        "as_yaml",
         "color",
         "cache_dir",
         "config_dir",
@@ -48,16 +56,21 @@ def _help_width() -> int:
 
 
 def _help_palette(ctx: Any) -> Palette:
+    if getattr(ctx, "color", None) is False:
+        return Palette(enabled=False)
     color: ColorChoice
-    as_json = False
+    output_format: OutputFormat | None = None
+    structured = False
     root = ctx.find_root()
     if hasattr(root, "obj") and root.obj is not None and hasattr(root.obj, "color"):
         color = root.obj.color
-        as_json = bool(getattr(root.obj, "as_json", False))
+        output_format = getattr(root.obj, "output_format", None)
+        structured = bool(getattr(root.obj, "is_structured", False))
     else:
         color = color_option_from_argv()
+        structured = structured_format_in_argv()
     is_tty = bool(getattr(sys.stdout, "isatty", lambda: False)())
-    return create_palette(color, is_tty=is_tty, as_json=as_json)
+    return create_palette(color, is_tty=is_tty, structured=structured, output_format=output_format)
 
 
 def _format_option_records(

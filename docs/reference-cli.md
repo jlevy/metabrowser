@@ -39,10 +39,14 @@ as `.` or a path or URL. Inspection commands (`show`, `api`, `diff`) take their 
 argument first (`<selection>`, `<route>`, or `<spec>`) and default `-C`/`--root` to the
 current directory `.`.
 
-Global options (`--color auto|always|never`, `--log-level LEVEL`, `--config-dir DIR`,
-`--cache-dir DIR`) are accepted before the subcommand or after it, except where a
-command forbids an override (`metab open` refuses `--config-dir`; `metab docs` and
-`metab help` refuse `--config-dir` and `--cache-dir`).
+Global options (`--format text|json|yaml`, `--json`, `--yaml`,
+`--color auto|always|never`, `--log-level LEVEL`, `--config-dir DIR`, `--cache-dir DIR`)
+are accepted before the subcommand or after it, except where a command forbids an option
+(`serve`, `remote`, `check`, `help`, `recent add|forget|clear`, and `logs serve` are
+text-only and reject format flags; `metab open` refuses `--config-dir`; `metab docs` and
+`metab help` refuse `--config-dir` and `--cache-dir`). `--json` and `--yaml` are
+shorthands for `--format json` and `--format yaml`, and conflicting format flags exit
+`2`. Structured output (`json` and `yaml`) is always ANSI-free.
 
 ### What ROOT Names
 
@@ -465,7 +469,8 @@ status: 200
 }
 ```
 
-- **`--json` or `--format json|yaml`:** stdout is the answer alone, so it parses.
+- **`--format json|yaml`, `--json`, or `--yaml`:** stdout is the answer alone, so it
+  parses (default `--format text` prints the transcript headers above the body).
 - **`--data FILE`:** sends `FILE`, or stdin for `-`, as a POST body.
   A body larger than any route accepts is refused before anything is sent.
 - **Following work:** a POST that starts background work, such as a refresh, waits for
@@ -523,7 +528,7 @@ metab walk ./notes --json --stream          # one record per line, in walk order
 metab walk ./notes --type .md --age 7d      # the navigation pane's filters
 ```
 
-- **`--json` or `--format text|json|yaml`:** output format.
+- **`--format text|json|yaml`, `--json`, or `--yaml`:** output format.
   `--detail summary|dirs|all` sets how much the text report shows.
 - **`--stream`:** one walker record per line, as the live feed sends them; the default,
   `--all-at-once`, prints the whole `/api/tree` answer.
@@ -549,7 +554,8 @@ metab diff <revision> -C ./repo --patch src/main.py  # one file's hunks
 metab diff <revision> -C ./repo --check          # rebuild and verify
 ```
 
-`--json` prints JSON instead of text.
+`--json`, `--yaml`, or `--format json|yaml` prints the structured change set instead of
+text (not valid alongside `--patch` or `--check`).
 [Browsing history](reference-git-history.md#diffs-from-a-terminal) explains the output,
 `--check`, and the route that compares revisions of a Git source.
 
@@ -557,7 +563,8 @@ metab diff <revision> -C ./repo --check          # rebuild and verify
 
 ```shell
 metab check ./notes          # pass or fail for the navigation requests
-metab plugins list           # list accepted plugins and discovery errors
+metab plugins list           # compact table of discovered plugins and discovery errors
+metab plugins list --verbose # also list full data-hook route names per plugin
 metab plugins show agents    # show Agent Session Browser's resolved manifest
 metab doctor                 # health, capability limits, and remedies
 metab doctor --json          # the same report for scripts and agents
@@ -567,8 +574,12 @@ metab doctor --json          # the same report for scripts and agents
 and ends with `result: pass` or a failure.
 For the underlying data, `metab api` is more direct.
 `metab plugins list`, `metab plugins show`, and `metab doctor` accept `--plugins-dir`
-and `--json`. The JSON inventory includes both `plugins` and `errors`. Discovery errors
-leave the accepted plugins in the output and set a nonzero exit status.
+and the global output format flags (`--format text|json|yaml`, `--json`, `--yaml`). The
+default `metab plugins list` table summarizes each plugin’s active `HOOKS` count so the
+table fits within 88 columns; pass `-v`/`--verbose` to list hook routes underneath, or
+run `metab plugins show <name>` for one plugin’s full manifest.
+The structured inventory includes both `plugins` and `errors`. Discovery errors leave
+the accepted plugins in the output and set a nonzero exit status.
 See [inspecting plugins](plugin-sdk-reference.md#inspecting-plugins).
 [Diagnose Your Setup](guide-installation.md#diagnose-your-setup) explains how to choose
 the right runtime, use the remedies, and share a report with an agent.

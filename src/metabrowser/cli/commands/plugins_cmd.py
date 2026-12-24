@@ -8,6 +8,7 @@ from typing import Any
 import typer
 
 from metabrowser.cli.core.options import build_resource_group, prepare_command_context
+from metabrowser.cli.core.output import OutputManager
 
 
 def _plugins_list(
@@ -19,12 +20,18 @@ def _plugins_list(
         help="Extra plugin directory to include (repeatable).",
         show_default=False,
     ),
+    verbose: bool = typer.Option(
+        False,
+        "-v",
+        "--verbose",
+        help="Include full hook route names under each plugin in text output.",
+    ),
 ) -> None:
     """List every discovered plugin and any discovery errors."""
     context = prepare_command_context(ctx)
     from metabrowser.cli.plugins import list_plugins
 
-    list_plugins(plugins_dir, as_json=context.as_json)
+    list_plugins(plugins_dir, output=OutputManager(context), verbose=verbose)
 
 
 def _plugins_show(
@@ -42,7 +49,7 @@ def _plugins_show(
     context = prepare_command_context(ctx)
     from metabrowser.cli.plugins import show_plugin
 
-    show_plugin(name, plugins_dir, as_json=context.as_json)
+    show_plugin(name, plugins_dir, output=OutputManager(context))
 
 
 def build_plugins_command() -> Any:

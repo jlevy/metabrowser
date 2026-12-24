@@ -37,7 +37,7 @@ def _fetch_action(
             "URL is a local path; `metab fetch` acquires a file:// or https:// Git source"
         )
 
-    if not context.as_json:
+    if not context.is_structured:
         from metabrowser.cli.acquire_cli import run_no_serve
 
         run_no_serve(classified, log_level=context.log_level, checkout=checkout)
@@ -81,7 +81,7 @@ def _fetch_action(
             "path": GitPath(resolved.path).display() if resolved.path else None,
             "pull_request": selection.pull_request,
         }
-    OutputManager(context).json_data(payload)
+    OutputManager(context).structured_data(payload)
 
 
 def build_fetch_command() -> Any:

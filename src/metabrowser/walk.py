@@ -29,8 +29,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from metabrowser.cancellable_thread import run_cancellable_thread
 from metabrowser.fs_record import FsEntry
 from metabrowser.inventory_engine.contract import (
@@ -376,6 +374,7 @@ def _entry_to_dict(entry: FsEntry) -> dict[str, Any]:
 
 
 def _to_yaml(data: Any) -> str:
+    import yaml
 
     return yaml.safe_dump(data, sort_keys=False, default_flow_style=False, allow_unicode=True)
 

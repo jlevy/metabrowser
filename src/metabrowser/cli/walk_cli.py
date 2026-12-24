@@ -41,13 +41,6 @@ RECENCY_WINDOW_CHOICES: tuple[str, ...] = tuple(
 _SIZE_SUFFIXES: dict[str, int] = {"k": 1024, "m": 1024**2, "g": 1024**3}
 
 
-def validate_format(value: str) -> str:
-    """Click callback: reject a ``--format`` outside the walker's formats."""
-    if value not in FORMATS:
-        raise typer.BadParameter(f"must be one of {', '.join(FORMATS)}")
-    return value
-
-
 def validate_detail(value: str) -> str:
     """Click callback: reject a ``--detail`` outside the report levels."""
     if value not in DETAIL_LEVELS:
@@ -143,7 +136,7 @@ def _run_walk(
         raise CLIError(f"invalid --format {fmt!r}; expected one of {', '.join(FORMATS)}")
     if subpath and (fmt == "text" or stream):
         raise typer.BadParameter(
-            "requires --format json or yaml with --all-at-once",
+            "requires --json, --yaml, or --format json|yaml with --all-at-once",
             param_hint="--path",
         )
     if subpath:

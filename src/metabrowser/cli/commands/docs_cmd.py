@@ -32,8 +32,18 @@ def _docs_action(
 
         directory, _ref = _docs_root()
         output = OutputManager(context)
-        if output.as_json:
-            output.json_data(
+
+        def _render_index() -> None:
+            p = output.stdout_palette
+            output.text(p.title("Manuals (`metab docs <topic>`):"))
+            width = max(len(entry.name) for entry in TOPICS)
+            for entry in TOPICS:
+                size = _size(_read_topic(directory, entry))
+                padded = entry.name.ljust(width)
+                output.text(f"  {p.command(padded)}  {p.dim(f'{size:>12}')}  {entry.description}")
+
+        if output.is_structured:
+            output.structured_data(
                 {
                     "topics": [
                         {
@@ -46,11 +56,7 @@ def _docs_action(
                 }
             )
             return
-        output.text("Manuals (`metab docs <topic>`):")
-        width = max(len(entry.name) for entry in TOPICS)
-        for entry in TOPICS:
-            size = _size(_read_topic(directory, entry))
-            output.text(f"  {entry.name:<{width}}  {size:>12}  {entry.description}")
+        _render_index()
         return
 
     import sys
@@ -68,10 +74,11 @@ def _docs_action(
     markdown = _manual_links(
         _read_topic(directory, by_name[topic]),
         ref=ref,
-        terminal=not context.as_json and sys.stdout.isatty(),
+        terminal=not context.is_structured and sys.stdout.isatty(),
     )
-    if context.as_json:
-        OutputManager(context).json_data(
+    output = OutputManager(context)
+    if output.is_structured:
+        output.structured_data(
             {
                 "name": topic,
                 "description": by_name[topic].description,

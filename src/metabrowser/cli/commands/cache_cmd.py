@@ -11,6 +11,7 @@ from metabrowser.cli.core.options import (
     is_option_explicit,
     prepare_command_context,
 )
+from metabrowser.cli.core.output import OutputManager
 
 
 def _validate_min_size_option(value: str) -> str:
@@ -53,7 +54,7 @@ def _cache_list(
         all_entries=False,
         apply=False,
         admit_legacy=False,
-        as_json=context.as_json,
+        output=OutputManager(context),
     )
 
 
@@ -116,7 +117,7 @@ def _cache_clean(
         all_entries=all_entries,
         apply=apply,
         admit_legacy=admit_legacy,
-        as_json=context.as_json,
+        output=OutputManager(context),
     )
 
 

@@ -42,8 +42,8 @@ def _diff_action(
     context = prepare_command_context(ctx)
     if patch is not None and check:
         ctx.fail("--patch and --check are mutually exclusive")
-    if context.as_json and (patch is not None or check):
-        ctx.fail("--json is not valid with --patch or --check")
+    if context.is_structured and (patch is not None or check):
+        ctx.fail(f"{context.format_flag_label()} is not valid with --patch or --check")
 
     root_path = require_local_target(ctx, root, command_label="diff", param_name="root")
     from metabrowser.cli.diff_cli import run_diff
@@ -51,7 +51,7 @@ def _diff_action(
     run_diff(
         root_path,
         spec=spec,
-        fmt="json" if context.as_json else "text",
+        fmt=context.output_format,
         patch_path=patch,
         check=check,
     )

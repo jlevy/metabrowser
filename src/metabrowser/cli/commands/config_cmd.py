@@ -37,27 +37,30 @@ def _format_scalar(value: object) -> str:
 
 
 def _echo_settings(output: OutputManager, config_path: Any, values: list[Any]) -> None:
-    from metabrowser.invisible_chars import display_segment
+    payload = {
+        "config_file": str(config_path),
+        "settings": [_wire_setting(value) for value in values],
+    }
 
-    if output.as_json:
-        output.json_data(
-            {
-                "config_file": str(config_path),
-                "settings": [_wire_setting(value) for value in values],
-            }
-        )
-        return
-    output.text(f"Configuration: {display_segment(os.fsencode(config_path))}")
-    for value in values:
-        setting = value.definition
-        source = (
-            "default"
-            if value.source == "default"
-            else f"config; default {_format_scalar(setting.default)}"
-        )
-        output.text(f"{setting.name} = {_format_scalar(value.value)} ({source})")
-        output.text(f"  {setting.help}")
-        output.text(f"  {setting.applies}")
+    def _render_text() -> None:
+        from metabrowser.invisible_chars import display_segment
+
+        p = output.stdout_palette
+        output.text(f"{p.title('Configuration:')} {display_segment(os.fsencode(config_path))}")
+        for value in values:
+            setting = value.definition
+            source = (
+                "default"
+                if value.source == "default"
+                else f"config; default {_format_scalar(setting.default)}"
+            )
+            val_text = _format_scalar(value.value)
+            styled_val = p.bold(val_text) if value.source != "default" else val_text
+            output.text(f"{p.command(setting.name)} = {styled_val} {p.dim(f'({source})')}")
+            output.text(f"  {setting.help}")
+            output.text(f"  {p.dim(setting.applies)}")
+
+    output.data(payload, _render_text)
 
 
 def _config_show(ctx: typer.Context) -> None:
@@ -83,15 +86,11 @@ def _config_get(
 
     value = read_config_setting(config_setting_definition(key))
     output = OutputManager(context)
-    if output.as_json:
-        output.json_data(
-            {
-                "config_file": str(configuration_directory() / CONFIG_RECORD),
-                **_wire_setting(value),
-            }
-        )
-        return
-    output.text(_format_scalar(value.value))
+    payload = {
+        "config_file": str(configuration_directory() / CONFIG_RECORD),
+        **_wire_setting(value),
+    }
+    output.data(payload, lambda: output.text(_format_scalar(value.value)))
 
 
 def _config_set(

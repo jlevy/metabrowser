@@ -356,14 +356,32 @@ A    side.txt  [+1]
 ? 0
 ```
 
-## Test: yaml output is refused, not silently wrong
+## Test: YAML output emits the hydrated document
 
 ```console
-$ metab diff HEAD -C repo --format yaml 2>&1
+$ metab diff HEAD -C repo --format yaml > diff.yaml
+? 0
+```
+
+```console
+$ head -n 6 diff.yaml
+manifest:
+  files:
+  - additions: 1
+    availability: ready
+    binary: false
+    deletions: 1
+? 0
+```
+
+## Test: invalid --format value is refused
+
+```console
+$ metab diff HEAD -C repo --format bogus 2>&1
 Usage: metab diff [OPTIONS] SPEC
 Try 'metab diff --help' for help.
 
-Error: No such option: --format
+Error: Invalid value for --format: 'bogus' is not one of text, json, yaml
 ? 2
 ```
 
