@@ -649,6 +649,17 @@ async def _pin_commit_id(
     raise SelectionNotFoundError(f"no commit with that ID is in {where}")
 
 
+async def resolve_exact_commit(
+    target: RepositoryStoreTarget, oid: str, *, where: str = "the mirror"
+) -> str:
+    """Confirm an exact commit address without looking up any ref labels."""
+
+    resolved = await _pin_commit_id(target, oid, where=where)
+    if resolved != oid:
+        raise SelectionNotFoundError(f"no commit with that ID is in {where}")
+    return resolved
+
+
 async def _ref_at(target: RepositoryStoreTarget, commit: str, refs: tuple[str, ...]) -> str | None:
     """The first of *refs* whose tip in the mirror is *commit*, or ``None``."""
 
