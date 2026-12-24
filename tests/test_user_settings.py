@@ -418,7 +418,7 @@ def test_future_config_format_is_refused_without_a_write() -> None:
 def test_non_portable_config_allows_matching_or_absent_format() -> None:
     from metabrowser.config_file import configured_value
 
-    update_setting("inventory_max_files", "7")
+    update_config_setting("inventory_max_files", "7")
     path = configuration_directory() / CONFIG_RECORD
     assert configured_value(
         "inventory_max_files",

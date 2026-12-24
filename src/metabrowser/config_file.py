@@ -482,7 +482,7 @@ def configured_value(
                 f"{display_segment(os.fsencode(path))} has no config mapping; {fix}"
             )
         typed_values = cast(dict[object, object], values)
-        if (fmt := typed_values.get("format")) is not None and fmt != CONFIG_FORMAT:
+        if "format" in typed_values and typed_values["format"] != CONFIG_FORMAT:
             raise ConfigSettingError(
                 f"{display_segment(os.fsencode(path))} has an unsupported configuration format; "
                 "upgrade Metabrowser or repair its config format"

@@ -456,9 +456,14 @@ private nonisolated enum Fixture {
         #expect(questions.isIdle)
         #expect(questions.endBurst().isEmpty)
         let alert = LinkAlert.futureCacheFormat(
-            "jlevy/tbd", found: "f09", supported: "f04", message: "Upgrade metab.", count: 2)
+            "jlevy/tbd",
+            found: "f09",
+            supported: "f04",
+            message: "This Metabrowser cache directory uses format f09, and this release reads formats up to f04. Upgrade Metabrowser.",
+            count: 2)
         #expect(alert.detail.contains("f09"))
         #expect(alert.detail.contains("f04"))
+        #expect(alert.detail.components(separatedBy: "f09").count == 2)
         #expect(alert.detail.contains("Help > Check Setup"))
         #expect(alert.links == .notOpened(2))
 

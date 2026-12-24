@@ -879,7 +879,7 @@ def test_serve_prints_stderr_warning_for_newer_recent_targets_format(
         ),
     ):
         result = CliRunner().invoke(
-            _app, [str(served), "--no-open", "--host", "127.0.0.1", "--port", "18765"]
+            _cli, ["serve", str(served), "--no-open", "--host", "127.0.0.1", "--port", "18765"]
         )
     assert result.exit_code == 0, result.output
     assert "Upgrade Metabrowser" in result.stderr

@@ -325,17 +325,19 @@ def _make_data_hook_handler(
             layout_mod = sys.modules.get("metabrowser.cache.layout")
             if layout_mod is not None and isinstance(exc, layout_mod.FutureLayoutFormatError):
                 future = cast("FutureLayoutFormatError", exc)
+                kind = "configuration" if future.storage == "configuration" else "cache"
                 LOG.warning(
-                    "metabrowser data-hook %s/%s refused future cache format (%s > %s)",
+                    "metabrowser data-hook %s/%s refused future %s format (%s > %s)",
                     plugin.name,
                     route,
+                    kind,
                     future.found,
                     future.supported,
                 )
                 return JSONResponse(
                     {
                         "error": (
-                            "Metabrowser's cache was written by a newer release. "
+                            f"Metabrowser's {kind} was written by a newer release. "
                             "Upgrade Metabrowser to read it."
                         ),
                         "detail": str(future),

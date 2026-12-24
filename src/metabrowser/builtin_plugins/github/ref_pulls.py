@@ -228,10 +228,10 @@ async def served_ref_pulls(app: Any) -> GithubRefPulls | None:
 
     try:
         await ensure_resolved(app)
+        repository = served_repository(app)
     except FutureLayoutFormatError as exc:
         log.warning("PR ref badges unavailable because the cache uses a newer format: %s", exc)
         return None
-    repository = served_repository(app)
     if repository is None:
         return None
     coordinator = refresh_coordinator(app)

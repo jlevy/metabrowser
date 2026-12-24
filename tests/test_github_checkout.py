@@ -1281,7 +1281,11 @@ def test_existing_checkout_source_refuses_unknown_cache_before_writing(
         asyncio.run(checkout_module.claim_source(repository))
     assert refused.value.state == expected_state
     if expected_state == "newer_cache":
-        assert "Upgrade metab" in str(refused.value)
+        if damage == "config_future":
+            assert "METABROWSER_CONFIG_DIR" in str(refused.value)
+            assert "--cache-clear" not in str(refused.value)
+        else:
+            assert "Upgrade metab" in str(refused.value)
     else:
         assert str(refused.value) == "the repository could not be recorded in the cache"
 
@@ -1401,6 +1405,9 @@ def test_future_layout_format_routes_and_ref_pulls_degrade_cleanly(
 
     home = tmp_path / "future-home"
     build_future_home(home)
+    before = {
+        str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()
+    }
     checkout = clone_checkout(pull_origin, tmp_path / "checkout")
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
     server._set_root_dir(checkout)  # pyright: ignore[reportPrivateUsage]
@@ -1429,3 +1436,7 @@ def test_future_layout_format_routes_and_ref_pulls_degrade_cleanly(
     assert "found" in body
     assert "supported" in body
     assert "Upgrade Metabrowser" in body["error"]
+    after = {
+        str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()
+    }
+    assert after == before

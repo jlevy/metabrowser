@@ -225,7 +225,7 @@ def test_a_copy_of_what_the_check_reads_passes(tmp_path: Path) -> None:
         # A key a listed file reads of an answer, by a subscript or a coding key.
         (
             _append(CACHE, '\nfunc slug(_ source: [String: Any]) -> Any? { source["slug"] }\n'),
-            "reads the key `slug`, which cache-sources does not declare",
+            "reads the key `slug`, which cache-sources, cache-sources-future-format does not declare",
         ),
         (
             _replace(RECENT, 'case openedAt = "opened_at"', 'case openedAt = "opened"'),

@@ -286,7 +286,9 @@ async def acquire_checkout_store(
         # Its message names the reservation's lock file, for a reader to find the holder.
         raise CheckoutStoreError("refreshing_elsewhere", str(exc)) from exc
     except FutureLayoutFormatError as exc:
-        raise CheckoutStoreError("newer_cache", str(exc)) from exc
+        raise CheckoutStoreError(
+            "newer_cache", f"format {exc.found} is newer than supported {exc.supported}"
+        ) from exc
     except (
         AcquisitionError,
         RecordError,
@@ -497,10 +499,11 @@ class CheckoutStore:
                 try:
                     cached = await asyncio.to_thread(_cached, origin.source, origin.home)
                 except FutureLayoutFormatError as exc:
-                    log.warning("the checkout's store uses a newer cache format: %s", exc)
+                    kind = "configuration" if exc.storage == "configuration" else "cache"
+                    log.warning("the checkout's store uses a newer %s format: %s", kind, exc)
                     self._failed(
                         "newer_cache",
-                        f"format {exc.found} is newer than supported {exc.supported}",
+                        f"{kind} format {exc.found} is newer than supported {exc.supported}",
                     )
                 else:
                     if cached is not None:

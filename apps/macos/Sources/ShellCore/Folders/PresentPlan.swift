@@ -183,12 +183,12 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
             versions = "Your cache uses a format newer than this metab supports."
         }
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let advice = trimmed.isEmpty
-            ? "Upgrade metab, then try again."
+        let body = trimmed.isEmpty
+            ? "\(versions) Upgrade metab, then try again."
             : trimmed
         return LinkAlert(
             message: "Upgrade metab to open \(name)",
-            detail: "\(versions) \(advice) Open Help > Check Setup… to inspect your metab installation.",
+            detail: "\(body) Open Help > Check Setup… to inspect your metab installation.",
             links: .notOpened(count))
     }
 }

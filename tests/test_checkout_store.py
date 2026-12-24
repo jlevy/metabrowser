@@ -1191,7 +1191,7 @@ def test_future_layout_format_is_reported_as_newer_cache_without_retry(
             )
         )
     assert caught.value.code == "newer_cache"
-    assert "Upgrade Metabrowser" in str(caught.value)
+    assert str(caught.value) == "format f05 is newer than supported f04"
 
     server._set_root_dir(folder.checkout)  # pyright: ignore[reportPrivateUsage]
     serve_checkout_store()
