@@ -73,7 +73,9 @@ from metabrowser.builtin_plugins.github.pull_record import (
     PullRefreshStamp,
     cut_escaped,
     escaped_size,
+    normalize_persisted_stamp_outcome,
     note_refresh_outcome,
+    parse_refresh_stamp_json,
 )
 from metabrowser.builtin_plugins.github.repo_metadata import (
     RELEASE_NOTES_BLOB_KIND,
@@ -675,7 +677,9 @@ def _decode_op_row(
     ):
         return None
     try:
-        stamp = PullRefreshStamp.model_validate(raw.get("last_refresh"))
+        stamp = PullRefreshStamp.model_validate(
+            normalize_persisted_stamp_outcome(raw.get("last_refresh"))
+        )
     except (ValueError, ValidationError):
         return None
     raw_seq = raw.get("seq", 0)
@@ -761,7 +765,7 @@ def _read_list_refresh_in_tx(db: sqlite3.Connection) -> PullRefreshStamp | None:
     if row is None:
         return None
     try:
-        return PullRefreshStamp.model_validate_json(row.body)
+        return parse_refresh_stamp_json(row.body)
     except (ValueError, ValidationError):
         return None
 
@@ -788,7 +792,7 @@ def _read_repo_metadata_in_tx(
     ):
         return None
     try:
-        stamp = PullRefreshStamp.model_validate_json(stamp_json)
+        stamp = parse_refresh_stamp_json(stamp_json)
     except (ValueError, ValidationError):
         return None
     payload: RepoMetadataPayload | None = None

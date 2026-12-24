@@ -65,6 +65,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     cut_escaped,
     escaped_size,
     note_refresh_outcome,
+    parse_refresh_stamp_json,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
@@ -997,7 +998,7 @@ def publish_repo_metadata(
             existing_stamp: PullRefreshStamp | None = None
             if existing_raw is not None:
                 with contextlib.suppress(ValueError):
-                    existing_stamp = PullRefreshStamp.model_validate_json(existing_raw[4])
+                    existing_stamp = parse_refresh_stamp_json(existing_raw[4])
             held = _UNWRITTEN.last_refresh(home, repository.source, existing_stamp)
             now_utc = pull_list.utc_now()
             active_rate_hold = stamp.outcome == "rate_limited" and pull_list.rate_limit_holds(

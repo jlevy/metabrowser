@@ -458,6 +458,10 @@ try {
   };
 
   // Band 2: Click inline "Show all" -> expands all 7 cached releases from `/api/plugin/github/releases`!
+  await reach(
+    "interact",
+    `document.querySelectorAll(".folder-activity-release-item").length === 5 && document.querySelector(".folder-activity-releases-show-all") !== null`,
+  );
   const releasesBeforeShowAll = await d.evaluate(
     `document.querySelectorAll(".folder-activity-release-item").length`,
   );

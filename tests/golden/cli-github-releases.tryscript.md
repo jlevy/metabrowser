@@ -45,7 +45,7 @@ prepend `$PWD/fake-gh-bin` (installed by `github_pull_fixture.py --releases-fake
 ## Test: non-GitHub folder returns `not_github` on GET and 409 on POST
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/releases
+$ metab api /api/plugin/github/releases -C plainroot --cache-dir home --config-dir config
 api: /api/plugin/github/releases
 status: 200
 {
@@ -75,7 +75,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config plainroot --api /api/plugin/github/releases-refresh --data empty.json
+$ metab api /api/plugin/github/releases-refresh -C plainroot --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/releases-refresh
 status: 409
 {
@@ -89,7 +89,7 @@ Error: /api/plugin/github/releases-refresh returned HTTP 409
 ## Test: offline GET before any refresh answers `absent` and never impersonates plain Git tags
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/releases
+$ metab api /api/plugin/github/releases -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases
 status: 200
 {
@@ -121,12 +121,12 @@ status: 200
 ## Test: offline GET falls back to `repo_metadata` 10-release preview with `complete: false`
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/repo-metadata-refresh --data empty.json >/dev/null
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/repo-metadata-refresh -C checkout --cache-dir home --config-dir config --data empty.json >/dev/null
 ? 0
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/releases?limit=2'
+$ metab api '/api/plugin/github/releases?limit=2' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases?limit=2
 status: 200
 {
@@ -205,7 +205,7 @@ status: 200
 ## Test: POST releases-refresh populates all 12 releases and spills release #1 notes
 
 ```console
-$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab --cache-dir home --config-dir config checkout --api /api/plugin/github/releases-refresh --data empty.json
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/releases-refresh -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/releases-refresh
 status: 202
 {
@@ -779,7 +779,7 @@ status: 200
 ## Test: offline pagination walks all 12 releases with `limit=5` and `after` cursor
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/releases?limit=5'
+$ metab api '/api/plugin/github/releases?limit=5' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases?limit=5
 status: 200
 {
@@ -930,7 +930,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/releases?limit=5&after=v1:0bddc1a1fc0a32f7:5'
+$ metab api '/api/plugin/github/releases?limit=5&after=v1:0bddc1a1fc0a32f7:5' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases?limit=5&after=v1:0bddc1a1fc0a32f7:5
 status: 200
 {
@@ -1081,7 +1081,7 @@ status: 200
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/releases?limit=5&after=v1:0bddc1a1fc0a32f7:10'
+$ metab api '/api/plugin/github/releases?limit=5&after=v1:0bddc1a1fc0a32f7:10' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases?limit=5&after=v1:0bddc1a1fc0a32f7:10
 status: 200
 {
@@ -1165,7 +1165,7 @@ status: 200
 ## Test: POST releases-refresh while fresh returns 200 `not_due` without calling `gh`
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api /api/plugin/github/releases-refresh --data empty.json
+$ metab api /api/plugin/github/releases-refresh -C checkout --cache-dir home --config-dir config --data empty.json
 api: /api/plugin/github/releases-refresh
 status: 200
 {
@@ -1483,7 +1483,7 @@ status: 200
 ## Test: offline GET release-markdown renders spilled notes for release #1 (beyond top-10 preview)
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/release-markdown?id=RE_kwDOrel0001'
+$ metab api '/api/plugin/github/release-markdown?id=RE_kwDOrel0001' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/release-markdown?id=RE_kwDOrel0001
 status: 200
 {
@@ -1502,7 +1502,7 @@ status: 200
 ## Test: strict query validation returns 400 and stale cursor returns 409
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/releases?limit=0'
+$ metab api '/api/plugin/github/releases?limit=0' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases?limit=0
 status: 400
 {
@@ -1514,7 +1514,7 @@ Error: /api/plugin/github/releases?limit=0 returned HTTP 400
 ```
 
 ```console
-$ metab --cache-dir home --config-dir config checkout --api '/api/plugin/github/releases?after=v1:0000000000000000:5'
+$ metab api '/api/plugin/github/releases?after=v1:0000000000000000:5' -C checkout --cache-dir home --config-dir config
 api: /api/plugin/github/releases?after=v1:0000000000000000:5
 status: 409
 {
