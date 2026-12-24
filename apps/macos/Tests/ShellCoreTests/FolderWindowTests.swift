@@ -273,9 +273,18 @@ import WebKit
                 - min(navigation.copy.frame.maxX, navigation.openInBrowser.frame.maxX)
             #expect(iconSpacing == 4)
             #expect(address.frame.width >= 65)
+            #expect(field.frame.width <= NavigationTitleBar.maxFieldWidth)
             let compact = width == window.minSize.width
             #expect(address.stringValue == (compact ? path : url.absoluteString))
-            #expect(address.accessibilityHelp() == (compact ? url.absoluteString : nil))
+            #expect(address.accessibilityHelp() == url.absoluteString)
+            if !compact {
+                #expect(abs(field.frame.maxX - navigation.bounds.maxX) <= tolerance)
+                #expect(field.frame.minX > navigation.forward.frame.maxX + 20)
+                let dragPoint = NSPoint(
+                    x: (navigation.forward.frame.maxX + field.frame.minX) / 2,
+                    y: navigation.bounds.midY)
+                #expect(navigation.hitTest(navigation.convert(dragPoint, to: navigation.superview)) == nil)
+            }
         }
         navigation.update(FolderNavigationState(url: nil, back: false, forward: false))
         #expect(!navigation.copy.isEnabled && !navigation.openInBrowser.isEnabled)

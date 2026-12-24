@@ -6,6 +6,12 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     static let copyToolTip = "Copy local URL"
     static let copiedToolTip = "Copied"
     static let openInBrowserToolTip = "Open in default browser"
+    /// Compact maximum width for the read-only local URL pill so it stays right-aligned
+    /// beside the trailing mark and preserves generous window-drag space in the center.
+    static let maxFieldWidth: CGFloat = 290
+    /// Minimum text width required to keep the local origin visible with middle truncation
+    /// before falling back to the path-only form at very narrow window widths.
+    private static let originVisibleMinimumTextWidth: CGFloat = 150
 
     private enum DisabledToolTipSlot: Int {
         case back = 1
@@ -102,10 +108,18 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
             leading = max(own.minX, zoom?.maxX ?? 0)
         }
         let trailing = trailingView.frame.width
-        // The gap after the field serves as a window drag target beside the project mark.
-        let width = floor(max(0, window.frame.width - leading - trailing - 30))
+        // Keep a narrow margin beside the trailing mark; the open space between the
+        // navigation arrows and the right-aligned URL pill serves as the main drag target.
+        let width = floor(max(0, window.frame.width - leading - trailing - 10))
         if abs(width - frame.width) >= 1 { setFrameSize(NSSize(width: width, height: frame.height)) }
         needsLayout = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self else { return hit }
+        let local = convert(point, from: superview)
+        return disabledToolTipText(at: local) != nil ? self : nil
     }
 
     override func layout() {
@@ -119,7 +133,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let iconWidth: CGFloat = 23
         let iconGap: CGFloat = 4
         let addressInset = 1 + 2 * (iconWidth + iconGap)
-        let addressTrailingInset: CGFloat = 3
+        let addressTrailingInset: CGFloat = 8
         let fieldMinimumWidth = addressInset + 65 + addressTrailingInset
         let chooserWidth = max(0, min(
             174, 126 + (bounds.width - 310) * 0.21,
@@ -133,8 +147,10 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let forwardX = backX + arrowWidth + controlGap
         position(back, at: backX, y: controlY, width: arrowWidth, height: controlHeight)
         position(forward, at: forwardX, y: controlY, width: arrowWidth, height: controlHeight)
-        let fieldX = forwardX + arrowWidth + controlGap
-        let fieldWidth = max(0, bounds.width - fieldX)
+        let fieldLeadingFloor = forwardX + arrowWidth + controlGap
+        let availableFieldWidth = max(0, bounds.width - fieldLeadingFloor)
+        let fieldWidth = min(availableFieldWidth, Self.maxFieldWidth)
+        let fieldX = bounds.width - fieldWidth
         position(field, at: fieldX, y: controlY, width: fieldWidth, height: controlHeight)
         position(copy, at: fieldX + 1, y: controlY, width: iconWidth, height: controlHeight)
         position(openInBrowser, at: fieldX + 1 + iconWidth + iconGap, y: controlY,
@@ -263,12 +279,13 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
             return
         }
         let full = url.absoluteString
-        let width = (full as NSString).size(withAttributes: [.font: addressFont]).width
+        let fullWidth = (full as NSString).size(withAttributes: [.font: addressFont]).width
         let available = address.cell?.titleRect(forBounds: address.bounds).width ?? address.bounds.width
-        let fits = width <= available
-        address.stringValue = fits ? full : compactPath(of: url)
-        address.toolTip = fits ? nil : full
-        address.setAccessibilityHelp(fits ? nil : full)
+        let fitsFull = fullWidth <= available
+        let showFull = fitsFull || available >= Self.originVisibleMinimumTextWidth
+        address.stringValue = showFull ? full : compactPath(of: url)
+        address.toolTip = fitsFull ? nil : full
+        address.setAccessibilityHelp(fitsFull ? nil : full)
     }
 
     private func compactPath(of url: URL) -> String {
