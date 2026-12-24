@@ -2767,6 +2767,9 @@ def test_v3_rollback_catalog_upgrades_in_place_to_v4_wal_preserving_rows_and_sta
     calls = _provider(monkeypatch, items)
     assert pull_catalog.upgrade_catalog(repository)
     assert calls == []
+    # Passive checkpoint flushes the bumped user_version into the main DB header before pool close.
+    header = _path(repository).read_bytes()[:100]
+    assert int.from_bytes(header[60:64]) == pull_catalog.CATALOG_SCHEMA
     LOCAL_SQLITE_POOL.close_all()
     with contextlib.closing(sqlite3.connect(_path(repository))) as db:
         assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)

@@ -1190,6 +1190,8 @@ class LocalSqlitePool:
         value_max_bytes: int = sqlite_access.VALUE_MAX_BYTES,
         cache_kib: int = DEFAULT_CACHE_KIB,
         lock_name: str = MAINTENANCE_LOCK_NAME,
+        inspect_header: Callable[[bytes], None] | None = None,
+        admit_write: Callable[[sqlite3.Connection], None] | None = None,
     ) -> tuple[int, int, int]:
         """Run ``PRAGMA wal_checkpoint(PASSIVE)`` under :class:`DirLock`."""
         directory, _, _ = relative_path.rpartition("/")
@@ -1201,6 +1203,8 @@ class LocalSqlitePool:
                 relative_path,
                 value_max_bytes=value_max_bytes,
                 cache_kib=cache_kib,
+                inspect_header=inspect_header,
+                admit_write=admit_write,
             ) as conn,
         ):
             row = conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()

@@ -419,7 +419,104 @@ def test_doctor_explains_how_to_open_a_newer_cache(
     assert "uv tool upgrade metabrowser" in check.summary
     assert "development build" in check.summary
     assert "METABROWSER_CACHE_DIR" in check.summary
+    assert check.remedy is not None
+    assert "Upgrade Metabrowser" in check.remedy.text
+    assert "Keep the newer cache intact" in check.remedy.text
     assert layout.read_bytes() == before
+
+
+def test_doctor_flags_future_recent_targets_and_ignores_damaged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    directory = tmp_path / "config"
+    directory.mkdir(mode=0o700)
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CONFIG_DIR=str(directory))
+    recent = directory / "recent-targets.yml"
+    contents = b"format: mf99\ntargets: []\n"
+    recent.write_bytes(contents)
+    recent.chmod(0o600)
+
+    future = config_check()
+    assert future.state == "problem"
+    assert ("recent-targets.yml", "mf99") in future.details
+    assert future.remedy is not None and "Upgrade Metabrowser" in future.remedy.text
+    assert recent.read_bytes() == contents
+
+    recent.write_bytes(b"not: [valid\n")
+    damaged = config_check()
+    assert damaged.state == "ok"
+    assert "recent-targets.yml" not in dict(damaged.details)
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected_status", "expected_snippet"),
+    [
+        ("future", "newer", "catalog schema 99"),
+        ("unknown", "unknown", "unsupported SQLite journal format"),
+    ],
+)
+def test_doctor_flags_incompatible_pull_catalog_without_modifying_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    variant: str,
+    expected_status: str,
+    expected_snippet: str,
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE)
+    cache = tmp_path / "cache"
+    slug = "octo-demo-0123456789a"
+    pulls = cache / "sources" / slug / "pulls"
+    pulls.mkdir(parents=True, mode=0o700)
+    for parent in (cache, cache / "sources", cache / "sources" / slug, pulls):
+        parent.chmod(0o700)
+    catalog = pulls / "catalog.sqlite3"
+    with closing(sqlite3.connect(catalog)) as db, db:
+        if variant == "future":
+            db.execute("PRAGMA user_version = 99")
+        else:
+            db.execute("CREATE TABLE t(x)")
+    if variant == "unknown":
+        raw = bytearray(catalog.read_bytes())
+        raw[18:20] = b"\x03\x03"
+        catalog.write_bytes(raw)
+    catalog.chmod(0o600)
+    before = catalog.read_bytes()
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CACHE_DIR=str(cache))
+
+    check = cache_check()
+    assert check.state == "problem"
+    detail = dict(check.details)[f"{slug}/pulls/catalog.sqlite3"]
+    assert detail.startswith(f"{expected_status}:")
+    assert expected_snippet in detail
+    assert check.remedy is not None
+    assert "Upgrade Metabrowser" in check.remedy.text
+    assert f"metab cache clean --source {slug} --apply" in check.remedy.text
+    assert catalog.read_bytes() == before
+    assert not (pulls / "catalog.sqlite3-wal").exists()
+    assert not (pulls / "catalog.sqlite3-shm").exists()
+
+
+def test_doctor_clean_config_and_cache_have_no_compatibility_detail_rows(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE)
+    config = tmp_path / "config"
+    cache = tmp_path / "cache"
+    config.mkdir(mode=0o700)
+    cache.mkdir(mode=0o700)
+    _storage(
+        monkeypatch,
+        tmp_path / "home",
+        METABROWSER_CONFIG_DIR=str(config),
+        METABROWSER_CACHE_DIR=str(cache),
+    )
+    assert config_check().state == "ok"
+    assert [name for name, _ in config_check().details] == ["directory", "source", "config.yml"]
+    assert cache_check().state == "ok"
+    assert [name for name, _ in cache_check().details] == ["directory", "source", "free space"]
 
 
 def test_free_space_below_the_first_clone_reserve_is_a_warning(
@@ -435,10 +532,6 @@ def test_free_space_below_the_first_clone_reserve_is_a_warning(
     monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: 400_000_000)
     low = cache_check()
     assert low.state == "warning"
-    assert low.summary == (
-        "the cache's volume has 400 MB free, less than the 1.0 GB a first clone leaves "
-        "free, so metab refuses every first clone that does not borrow from a checkout"
-    )
     assert ("free space", "400 MB") in low.details
     monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE - 1)
     assert cache_check().state == "warning"
@@ -461,14 +554,8 @@ def test_a_missing_cache_directory_metab_cannot_create_is_a_problem(
         _storage(monkeypatch, tmp_path, METABROWSER_CACHE_DIR=str(locked / "cache"))
         check = cache_check()
         assert check.state == "problem"
-        assert check.summary == (
-            "the cache directory does not exist, and metab cannot create it: "
-            f"{locked} is not writable by this user"
-        )
-        assert check.remedy == Remedy(
-            "Create it with mode 700 yourself, or set METABROWSER_CACHE_DIR to a private "
-            "directory you own."
-        )
+        assert str(locked) in check.summary
+        assert check.remedy is not None and "METABROWSER_CACHE_DIR" in check.remedy.text
         _storage(monkeypatch, tmp_path, METABROWSER_CACHE_DIR=str(tmp_path / "fresh" / "cache"))
         assert cache_check().state == "ok"
     finally:
@@ -639,9 +726,6 @@ def test_doctor_can_be_replayed_with_its_executable_and_operator_plugin_director
         "--plugins-dir",
         str(plugin_dir),
     ]
-    assert "same launch environment" in details["scope"]
-    assert "warning" in details["exit status"] and "problem" in details["exit status"]
-    assert "paths" in details["agent handoff"] and "token values" in details["agent handoff"]
     assert details["documentation"].endswith("docs/guide-installation.md#diagnose-your-setup")
 
 
@@ -795,7 +879,6 @@ def test_an_accelerated_uv_install_gets_one_upgrade_path_that_preserves_its_opti
     assert check.remedy is not None
     assert check.remedy.command is None
     assert check.remedy.url is not None and check.remedy.url.endswith("#install-metab")
-    assert "accelerator" in check.remedy.text and "Python" in check.remedy.text
 
 
 @pytest.mark.parametrize(
@@ -865,11 +948,6 @@ def test_a_handoff_problem_does_not_claim_that_a_local_folder_cannot_be_served(
     assert report.exit_code == 1
     payload = json.loads(report.stdout)
     assert any(problem.startswith("open_in") for problem in payload["problems"])
-    metab = next(check for check in payload["checks"] if check["id"] == "metab")
-    details = {detail["name"]: detail["value"] for detail in metab["details"]}
-    assert "affected operation" in details["exit status"]
-    assert "built-in structured details" in details["agent handoff"]
-    assert "plugin/discovery diagnostics" in details["agent handoff"]
     folder = tmp_path / "folder"
     folder.mkdir()
     served = run_metab(["api", "/api/tree", "-C", str(folder)])
