@@ -583,6 +583,13 @@
   /* Centered text-adjacent marks sit optically above their slots. Translate the
      SVG so the label, slot and hit target keep their geometry. */
   --text-icon-offset-y: -1px;
+  /* Inline icons inside badges and block headings align to the optical midpoint
+     between the capital center and lowercase x-height center (crossbar of "e"),
+     extending slightly below the baseline rather than floating above cap center.
+     Measured 2026-12-24 in Chrome on 12px Source Sans 3 (cap 7.91px, ex 5.95px)
+     and SF Pro (cap 8.45px, ex 6.44px): places a 14px glyph within 0.48px of the
+     18px badge inner center and 0.49px of the lowercase e-crossbar center. */
+  --badge-icon-vertical-align: calc((1cap + 1ex) / 4 - var(--icon-glyph) / 2);
   /* Files navigation centers a fixed slot before text. On the live README at
      13px, Source Sans 3's name ink centered about 0.55px above the file glyph.
      An additional half-pixel lift brings the two together (Chrome, 2026-12-03). */
@@ -1320,6 +1327,9 @@
   --badge-adapter-text: oklch(44% 0.146 267.3);
   --badge-compressed-bg: oklch(93.9% 0 89.9);
   --badge-compressed-text: oklch(46.5% 0 89.9);
+  /* Live badge text sits on --file-age-fill-live over --bg; same hue (72) darkened
+     to 5.46:1 contrast in light mode (vs 2.16:1 for --file-age-live itself). */
+  --badge-live-text: oklch(48% 0.13 72);
 
   /* Secondary muted tone (slate) for metadata/labels on charts & stats.
      Distinct from --muted which is the warmer bootstrap grey. */
@@ -1731,6 +1741,7 @@
   --badge-adapter-text: oklch(85% 0.1 267.3);
   --badge-compressed-bg: oklch(32% 0 89.9);
   --badge-compressed-text: oklch(84% 0 89.9);
+  --badge-live-text: var(--file-age-live);
 }
 
 /* Which of the two colors on the element is live. Both are written once, when
@@ -2602,15 +2613,14 @@ details[open] > summary.fold-expander::before {
    (docs/design-system.md, "File-Type Category Icons"). It is a mark beside text, so
    --icon-glyph, and it takes the heading's ink through currentColor, the gray every
    category heading reads in, never its format's colour. The heading's type is
-   unchanged. In a flex heading it centers on the line; in a block one it sits on the
-   text as a lowercase letter's descent does, the glyph's lower edge 2px under the
-   baseline, so its middle meets the capitals' middle. */
+   unchanged. In a flex heading it centers on the line; in a block one it aligns via
+   --badge-icon-vertical-align (midpoint of cap and x-height centers). */
 .category-icon {
   flex: none;
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   margin-right: var(--category-icon-gap);
-  vertical-align: -2px;
+  vertical-align: var(--badge-icon-vertical-align);
 }
 .tree-section-heading .category-icon {
   align-self: center;
@@ -3946,7 +3956,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
     .link-destination-icon
   )
   > svg,
-svg.category-icon {
+.tree-section-heading svg.category-icon {
   translate: 0 var(--text-icon-offset-y);
 }
 .tree-item-icon > svg {
@@ -3963,8 +3973,9 @@ svg.category-icon {
 }
 /* Compression overlay — reuses the existing 16x16 envelope as the
    positioning anchor and tucks a small badge into the bottom-right.
-   The 14x14 SVG leaves 1px slack each side, so a 9px badge sits
-   inside the bound without disturbing parent flex math. Future
+   The 14x14 SVG leaves 1px slack each side, so a 10px badge sits
+   inside the bound without disturbing parent flex math (8px inner box
+   for the 7px/1 glyph under border-box). Future
    archive formats (.zst/.br/.xz) reuse this component; only the
    inner glyph changes. */
 .tree-item-icon.is-compressed {
@@ -3974,14 +3985,17 @@ svg.category-icon {
   position: absolute;
   right: -1px;
   bottom: -1px;
-  min-width: 9px;
-  height: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 10px;
+  height: 10px;
   padding: 0 1px;
   border-radius: var(--radius-chrome);
   background: var(--bg);
   border: 1px solid var(--border);
   color: var(--muted);
-  font: var(--weight-bold) 7px / 9px var(--font-mono);
+  font: var(--weight-bold) 7px / 1 var(--font-mono);
   text-align: center;
   pointer-events: none;
 }
@@ -5367,12 +5381,12 @@ a.tab-btn {
   gap: 6px;
 }
 .view-header-standing-badge-muted {
-  background: var(--viz-surface);
-  color: var(--muted);
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
 }
 .view-header-standing-badge-warning {
-  background: var(--viz-surface);
-  color: var(--status-warning-text);
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
 }
 .view-header-standing-item {
   display: inline-flex;
@@ -5395,6 +5409,7 @@ a.tab-btn {
 .view-header-standing-icon > svg {
   width: 100%;
   height: 100%;
+  translate: 0 var(--text-icon-offset-y);
 }
 .view-header-standing-link {
   color: inherit;
@@ -5757,8 +5772,10 @@ a.tab-btn {
   block-size: calc(1lh + 2 * 2px);
   padding: 2px 8px;
   border-radius: var(--radius-chrome);
+  font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-bold);
+  line-height: 1.5;
   white-space: nowrap;
   align-content: center;
   text-box: trim-both cap alphabetic;
@@ -7518,6 +7535,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .link-card-mark svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
+  translate: 0 var(--text-icon-offset-y);
 }
 /* A label in a tooltip, as a File Overview segment names its category: the label type
    in the tooltip's muted ink. Measured in Chrome on 2026-11-23, light theme, on the
@@ -7817,11 +7835,13 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--tree-icon-slot);
+  min-width: var(--tree-icon-slot);
+  width: auto;
   flex: none;
   color: var(--muted);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-bold);
+  white-space: nowrap;
 }
 .tree-empty-note {
   padding: 2px 12px 2px calc(28px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
@@ -7974,7 +7994,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 .badge-live {
   background: var(--file-age-fill-live);
-  color: var(--file-age-live);
+  color: var(--badge-live-text);
   animation: pulse-dot 1.5s ease-in-out infinite;
 }
 
@@ -8216,6 +8236,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   .git-history-skeleton {
     animation: none;
     opacity: 0.7;
+  }
+  .badge-live {
+    animation: none;
   }
   :root {
     --transition-disclosure: 1ms ease;

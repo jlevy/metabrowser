@@ -82,8 +82,8 @@
 }
 
 .repo-pulse-shallow-badge {
-  background: var(--viz-surface);
-  color: var(--status-warning-text);
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
 }
 
 .repo-pulse-counts-row {
@@ -336,6 +336,7 @@
 .repo-pulse-inline-icon > svg {
   width: 100%;
   height: 100%;
+  translate: 0 var(--text-icon-offset-y);
 }
 
 .repo-pulse-activity-title {
@@ -415,12 +416,17 @@
 
 .repo-pulse-topic {
   display: inline-block;
-  padding: 1px 6px;
-  border: 1px solid var(--viz-border);
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--viz-border);
   border-radius: var(--radius-tag);
-  background: var(--viz-surface);
+  background: var(--viz-surface-sunken);
   color: var(--muted);
+  font-size: var(--ui-small-font-size);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   white-space: nowrap;
+  align-content: center;
+  text-box: trim-both cap alphabetic;
 }
 
 .repo-pulse-topic-more {

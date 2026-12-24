@@ -144,8 +144,8 @@
 }
 
 .folder-contributors-shallow-badge {
-  background: var(--viz-surface);
-  color: var(--status-warning-text);
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
 }
 
 /* Identical horizontal inset (`padding-inline: 10px`, zero horizontal borders) on both
@@ -288,14 +288,25 @@
   white-space: nowrap;
 }
 
+.folder-contributors-login-wrap {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.folder-contributors-login-wrap:empty {
+  display: none;
+}
+
 .folder-contributors-login {
   color: var(--muted);
   white-space: nowrap;
 }
 
 .folder-contributors-badge {
-  background: var(--viz-surface);
-  color: var(--muted);
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
 }
 
 .folder-contributors-row-meta {
@@ -395,7 +406,7 @@
 .folder-contributors-profile-sub {
   display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   color: var(--muted);
 }
