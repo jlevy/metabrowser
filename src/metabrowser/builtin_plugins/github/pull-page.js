@@ -1468,7 +1468,11 @@ function checkNotes(envelope, head) {
     return ["Only some checks are shown."];
   }
   return !shown && typeof envelope.status_unavailable === "string"
-    ? ["Checks could not be loaded."]
+    ? [
+        envelope.status_unavailable === "rate_limited"
+          ? rateLimitText(null)
+          : refreshFailureText(envelope.status_unavailable, {}, "Checks could not be loaded."),
+      ]
     : [];
 }
 
@@ -8753,7 +8757,11 @@ export function mountPullPage(container, ctx, mb) {
           if (summaryLate.childNodes.length === 1) {
             summaryLate.append(
               " ",
-              detailsToggle("summary details", () => ({ client: mb.eventReports?.page })),
+              detailsToggle("summary details", () => ({
+                client: mb.eventReports?.page ?? null,
+                since: null,
+                until: null,
+              })),
             );
           }
           if (summaryRow.firstChild === summaryPending) {
@@ -8788,9 +8796,6 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /** @param {number} ms */
-  const utcSecond = (ms) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
-
   /**
    * The records behind the failure shown: the failures in the window before the refresh
    * ended, to a minute after it, for the records written as it ended (its job's end, and the
@@ -8799,15 +8804,7 @@ export function mountPullPage(container, ctx, mb) {
    * @returns {MetabrowserEventDetailsQuery}
    */
   function failureQuery() {
-    const at = Date.parse(shown?.failureAt ?? "");
-    const reports = mb.eventReports;
-    const windowMs = (reports?.failureWindowS ?? 3600) * 1000;
-    return {
-      client: reports?.page,
-      ...(Number.isFinite(at)
-        ? { since: utcSecond(at - windowMs), until: utcSecond(at + 60_000) }
-        : {}),
-    };
+    return mb.failureDetailsQuery(shown?.failureAt ?? null);
   }
 
   /**

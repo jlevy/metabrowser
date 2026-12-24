@@ -3514,6 +3514,9 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.operational-status-details {
+  flex: 1 0 100%;
+}
 .source-freshness {
   flex: 0 0 auto;
   display: flex;

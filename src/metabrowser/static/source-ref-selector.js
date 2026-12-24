@@ -480,7 +480,14 @@
    * @returns {MetabrowserOperationalStatus | null} */
   function originOperation(store, requesting, error) {
     if (requesting || (error === null && store.refreshing)) {
-      return { state: "working", text: "Fetching origin refs…", busy: true, action: null };
+      return {
+        state: "working",
+        text: "Fetching origin refs…",
+        busy: true,
+        retrying: false,
+        action: null,
+        details: null,
+      };
     }
     const outcome = store.last_outcome?.outcome;
     const successful =
@@ -503,7 +510,9 @@
       state: paused ? "paused" : "failed",
       text,
       busy: false,
-      action: { label: "Retry", disabled: false },
+      retrying: false,
+      action: { kind: "activate", label: "Retry", disabled: false },
+      details: { at: store.last_outcome?.at ?? null },
     };
   }
 

@@ -14,12 +14,12 @@ patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
 before: >-
   mkdir -p ok/uses-md gaps/needs-absent gaps/loop-a gaps/loop-b gaps/on-loop override/markdown &&
-  printf '[plugin]\nname = "uses-md"\nsdk_version = "0.8"\nrequires = ["markdown"]\n' > ok/uses-md/manifest.toml &&
-  printf '[plugin]\nname = "needs-absent"\nsdk_version = "0.8"\nrequires = ["absent"]\n' > gaps/needs-absent/manifest.toml &&
-  printf '[plugin]\nname = "loop-a"\nsdk_version = "0.8"\nrequires = ["loop-b"]\n' > gaps/loop-a/manifest.toml &&
-  printf '[plugin]\nname = "loop-b"\nsdk_version = "0.8"\nrequires = ["markdown", "loop-a"]\n' > gaps/loop-b/manifest.toml &&
-  printf '[plugin]\nname = "on-loop"\nsdk_version = "0.8"\nrequires = ["loop-a"]\n' > gaps/on-loop/manifest.toml &&
-  printf '[plugin]\nname = "markdown"\nsdk_version = "0.8"\nrequires = ["absent"]\n' > override/markdown/manifest.toml &&
+  printf '[plugin]\nname = "uses-md"\nsdk_version = "0.9"\nrequires = ["markdown"]\n' > ok/uses-md/manifest.toml &&
+  printf '[plugin]\nname = "needs-absent"\nsdk_version = "0.9"\nrequires = ["absent"]\n' > gaps/needs-absent/manifest.toml &&
+  printf '[plugin]\nname = "loop-a"\nsdk_version = "0.9"\nrequires = ["loop-b"]\n' > gaps/loop-a/manifest.toml &&
+  printf '[plugin]\nname = "loop-b"\nsdk_version = "0.9"\nrequires = ["markdown", "loop-a"]\n' > gaps/loop-b/manifest.toml &&
+  printf '[plugin]\nname = "on-loop"\nsdk_version = "0.9"\nrequires = ["loop-a"]\n' > gaps/on-loop/manifest.toml &&
+  printf '[plugin]\nname = "markdown"\nsdk_version = "0.9"\nrequires = ["absent"]\n' > override/markdown/manifest.toml &&
   for dir in ok/uses-md gaps/needs-absent gaps/loop-a gaps/loop-b gaps/on-loop override/markdown; do printf '// No code: this plugin exists for its manifest.\n' > "$dir/index.js"; done
 ---
 # Golden tests: declared plugin dependencies
@@ -47,7 +47,7 @@ $ metab --plugins-dir ok --plugin uses-md
 name:            uses-md
 display_name:    (none)
 version:         0.0.0
-sdk_version:     0.8
+sdk_version:     0.9
 source:          local:[SANDBOX]/ok/uses-md
 static_root:     [SANDBOX]/ok/uses-md
 requires:        markdown

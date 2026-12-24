@@ -2,7 +2,7 @@
 name = "pdf"
 display_name = "PDF"
 version = "0.0.1"
-sdk_version = "0.8"
+sdk_version = "0.9"
 # PDFium renders a first page for the preview card (render_child.py), in a child process.
 python_requires = ["pypdfium2", "starlette"]
 

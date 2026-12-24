@@ -42,7 +42,7 @@ from metabrowser.keymap import view_key_error
 # built-in manifest in the same commit. The host ships no shims for older
 # values: an external plugin is expected to update and declare it. See
 # docs/dev-workflow.md "Compatibility and Legacy Code".
-PLUGIN_SDK_VERSION = "0.8"
+PLUGIN_SDK_VERSION = "0.9"
 
 # Metabrowser 0.4.0 allowed manifests to omit sdk_version. Such a manifest
 # targets the only SDK that existed under that contract. Keep this value pinned

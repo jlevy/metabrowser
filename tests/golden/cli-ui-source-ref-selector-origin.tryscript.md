@@ -136,7 +136,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -179,7 +181,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -220,7 +224,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -260,7 +266,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -304,7 +312,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -426,7 +436,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -469,7 +481,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -513,9 +527,14 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "failed",
             "text": "Could not refresh origin refs.",
             "busy": false,
+            "retrying": false,
             "action": {
+              "kind": "activate",
               "label": "Retry",
               "disabled": false
+            },
+            "details": {
+              "at": "2026-09-17T14:00:00Z"
             }
           }
         },
@@ -644,7 +663,9 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "working",
             "text": "Fetching origin refs…",
             "busy": true,
-            "action": null
+            "retrying": false,
+            "action": null,
+            "details": null
           }
         },
         "error": null
@@ -684,9 +705,14 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "failed",
             "text": "The origin refresh request could not be confirmed.",
             "busy": false,
+            "retrying": false,
             "action": {
+              "kind": "activate",
               "label": "Retry",
               "disabled": false
+            },
+            "details": {
+              "at": null
             }
           }
         },
@@ -726,9 +752,14 @@ $ node tests/dom/source-ref-selector-origin-session.js
             "state": "failed",
             "text": "The origin refresh request could not be confirmed.",
             "busy": false,
+            "retrying": false,
             "action": {
+              "kind": "activate",
               "label": "Retry",
               "disabled": false
+            },
+            "details": {
+              "at": null
             }
           }
         },

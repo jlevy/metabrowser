@@ -2533,6 +2533,10 @@
 .github-pull-stack-notice-row > .btn {
   flex: none;
 }
+.github-pull-stack-notice-row > .event-log-details {
+  flex: 1 0 100%;
+  min-width: 0;
+}
 
 /* A content advisory stays with the list, apart from operational navigation status. */
 .github-pulls-advisory {
@@ -2546,6 +2550,11 @@
   flex-direction: column;
   min-width: 0;
   background: var(--bg);
+}
+.github-pulls-page-status {
+  padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
 }
 .github-pulls-page-body {
   display: flex;

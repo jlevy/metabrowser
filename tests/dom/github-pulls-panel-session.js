@@ -1129,16 +1129,25 @@ function operationalStory() {
       state: "degraded",
       text: "Could not refresh the list.",
       busy: false,
-      action: { label: "Retry", disabled: false },
+      retrying: false,
+      action: { kind: "activate", label: "Retry", disabled: false },
+      details: { at: "2026-09-17T12:00:00Z" },
     };
     first.update(failed);
-    const [message, retry] = first.element.childNodes;
+    const [message, retry, _link, detailsToggle] = first.element.childNodes;
     assert(host.childNodes.length === 1, "one operational status owns the host");
     assert(message.getAttribute("role") === "status", "held rows use a polite status");
+    assert(!detailsToggle.hidden, "failure operational status shows Details");
+    assert(detailsToggle.getAttribute("aria-expanded") === "false", "Details starts collapsed");
     retry.focus();
     retry.listeners.get("click")();
     assert(presses === 1, "Retry invokes exactly the supplied operation");
-    first.update({ ...failed, busy: true, action: { label: "Retry", disabled: true } });
+    first.update({
+      ...failed,
+      busy: true,
+      retrying: true,
+      action: { kind: "activate", label: "Retry", disabled: true },
+    });
     retry.listeners.get("click")();
     assert(presses === 1 && document.activeElement === retry, "retrying is inert and keeps focus");
     first.update(null);
@@ -1156,9 +1165,23 @@ function operationalStory() {
       !host.hidden && !first.element.hidden && replacement.element.hidden,
       "a hidden lazy scope cannot erase the active operational status",
     );
-    replacement.update({ state: "working", text: "Loading files…", busy: true, action: null });
+    replacement.update({
+      state: "working",
+      text: "Loading files…",
+      busy: true,
+      retrying: false,
+      action: null,
+      details: null,
+    });
     const pending = replacement.element.childNodes.at(-1);
-    replacement.update({ state: "working", text: "Loading files…", busy: true, action: null });
+    replacement.update({
+      state: "working",
+      text: "Loading files…",
+      busy: true,
+      retrying: false,
+      action: null,
+      details: null,
+    });
     assert(
       pending === replacement.element.childNodes.at(-1) &&
         pending.getAttribute("aria-label") === "Loading files…" &&

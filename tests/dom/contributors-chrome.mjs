@@ -628,7 +628,12 @@ try {
     "local_ready",
     `(() => {
       const shown = ${COMMITTED_VIEW};
-      return Boolean(shown && shown.tab.dataset.tab === "overview" && shown.view.querySelector(".repo-pulse-contributor-row"));
+      return Boolean(
+        document.documentElement?.dataset.shellToolsReady === "true" &&
+          shown &&
+          shown.tab.dataset.tab === "overview" &&
+          shown.view.querySelector(".repo-pulse-contributor-row"),
+      );
     })()`,
   );
   await press("c");

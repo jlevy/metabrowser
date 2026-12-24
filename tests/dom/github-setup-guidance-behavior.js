@@ -45,7 +45,7 @@ globalThis.window = {
   for (const [state, help, said] of [
     ["gh_missing", "install", "GitHub CLI is not installed."],
     ["gh_too_old", "update", "GitHub CLI needs an update."],
-    ["not_logged_in", undefined, "Run gh auth login --hostname github.com to sign in to GitHub."],
+    ["not_logged_in", null, "Run gh auth login --hostname github.com to sign in to GitHub."],
   ]) {
     const envelope = files[`failed ${state}`];
     assert.equal(envelope.last_refresh.outcome, state);
@@ -66,7 +66,7 @@ globalThis.window = {
       assert.equal(fileFailure.retry, true);
       assert.equal(fileFailure.help, help);
       assert.equal(fileFailure.text, said);
-      assert.equal(detail.failureHelp, help);
+      assert.equal(detail.failureHelp, help ?? undefined);
       assert.equal(detail.failure, said);
       if (last.message !== null) {
         for (const text of [catalogFailure.text, fileFailure.text, detail.failure]) {
@@ -91,7 +91,7 @@ globalThis.window = {
     const notice = catalog.refreshFailure(supplied, (at) => at);
     assert.equal(
       notice.help,
-      undefined,
+      null,
       "permission/network/rate failures must not become installation failures",
     );
     assert(!notice.text.includes("Install"));

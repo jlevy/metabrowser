@@ -331,7 +331,8 @@ const CHECKOUT_NOT_LISTED =
  *   countSummary: {total: MetabrowserCountParts, scope: MetabrowserCountParts | null} | null,
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
- *     canRefresh: boolean, retrying?: true, refreshing?: true, help?: "install" | "update"} | null,
+ *     canRefresh: boolean, retrying?: true, refreshing?: true, help: "install" | "update" | null,
+ *     failureAt: string | null} | null,
  *   operation: MetabrowserOperationalStatus | null,
  *   advisory: string | null,
  *   refreshingRows?: number[],
@@ -421,7 +422,7 @@ function pullsCount(count, formatCount) {
  * @param {PullsEnvelope} envelope
  * @param {(iso: string) => string} formatTime
  * @param {{includeWhileRefreshing?: boolean}} [options]
- * @returns {{text: string, help?: "install" | "update"} | null}
+ * @returns {{text: string, help: "install" | "update" | null, at: string | null} | null}
  */
 export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = false } = {}) {
   const last = envelope.last_refresh;
@@ -434,12 +435,14 @@ export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = 
   }
   if (last.outcome === "rate_limited") {
     return {
-      text: rateLimitText(last.reset_at === null ? null : formatTime(last.reset_at)),
+      text: rateLimitText(last.reset_at == null ? null : formatTime(last.reset_at)),
+      help: null,
+      at: last.at ?? null,
     };
   }
   const text = refreshFailureText(last.outcome, FAILURES, REFRESH_FAILED);
-  const help = setupHelp(last.outcome);
-  return { text, ...(help === undefined ? {} : { help }) };
+  const help = setupHelp(last.outcome) ?? null;
+  return { text, help, at: last.at ?? null };
 }
 
 /** @param {PullsEnvelope | null} envelope @param {number} nowMs */
@@ -487,20 +490,22 @@ export function describeOperationalStatus(connection, holding) {
         : "failed",
     text: connection.text,
     busy,
-    ...(connection.retrying ? { retrying: true } : {}),
+    retrying: connection.retrying === true,
     action:
-      help !== undefined
+      help === "install" || help === "update"
         ? {
+            kind: "link",
             label: help === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
             href: "https://cli.github.com/",
-            disabled: false,
           }
         : connection.canRefresh || busy
           ? {
+              kind: "activate",
               label: "Retry",
               disabled: !connection.canRefresh,
             }
           : null,
+    details: { at: connection.failureAt },
   };
 }
 
@@ -599,6 +604,8 @@ export function describePulls(envelope, page) {
       state: online ? (working ? "working" : "unavailable") : "paused",
       text: online ? (working ? FETCHING : (page.error ?? "")) : "Offline.",
       canRefresh: online && !working,
+      help: null,
+      failureAt: null,
     };
     model.live = model.connection.text;
     model.operation = describeOperationalStatus(model.connection, false);
@@ -624,29 +631,46 @@ export function describePulls(envelope, page) {
   const asking = page.requesting === true || envelope.refreshing;
   const working = asking || envelope.state === "pending" || envelope.state === "absent";
   if (!online) {
-    model.connection = { state: "paused", text: `Offline.${cached}`, canRefresh: false };
+    model.connection = {
+      state: "paused",
+      text: `Offline.${cached}`,
+      canRefresh: false,
+      help: null,
+      failureAt: null,
+    };
   } else if (page.error !== null) {
     model.connection = {
       state: "unavailable",
       text: page.error + cached,
       canRefresh: !heldByRate && !asking,
+      help: null,
+      failureAt: null,
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if (failure !== null) {
     model.connection = {
-      ...failure,
       state: "paused",
       text: failure.text + cached,
       canRefresh: !heldByRate && !asking,
+      help: failure.help,
+      failureAt: failure.at,
       ...(asking ? (holding ? { refreshing: true } : { retrying: true }) : {}),
     };
   } else if ((working || page.more) && !holding) {
-    model.connection = { state: "working", text: FETCHING, canRefresh: false };
+    model.connection = {
+      state: "working",
+      text: FETCHING,
+      canRefresh: false,
+      help: null,
+      failureAt: null,
+    };
   } else {
     model.connection = {
       state: "connected",
       text: "",
       canRefresh: !working,
+      help: null,
+      failureAt: null,
       ...(working ? { refreshing: true } : {}),
     };
   }
