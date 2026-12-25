@@ -225,12 +225,17 @@
 .folder-activity-feed-pill {
   flex: none;
   display: inline-block;
-  padding: 0 5px;
-  border: 1px solid var(--viz-border);
-  border-radius: var(--radius-tag);
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--viz-border);
+  border-radius: var(--radius-chrome);
   background: var(--viz-surface);
   color: var(--muted);
+  font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  align-content: center;
+  text-box: trim-both cap alphabetic;
   white-space: nowrap;
 }
 

@@ -297,8 +297,14 @@ function ensureFeedObjectViews(mb) {
     actorSlot.className = "folder-activity-feed-actor-slot";
     actorSlot.hidden = true;
 
-    const badgeEl = doc.createElement("span");
-    badgeEl.className = "file-header-badge folder-activity-kind-badge";
+    const badgeEl =
+      typeof mb.statusBadge === "function"
+        ? mb.statusBadge("", { className: "folder-activity-kind-badge", doc })
+        : (() => {
+            const el = doc.createElement("span");
+            el.className = "file-header-badge folder-activity-kind-badge";
+            return el;
+          })();
 
     const detailEl = doc.createElement("span");
     detailEl.className = "folder-activity-feed-detail";

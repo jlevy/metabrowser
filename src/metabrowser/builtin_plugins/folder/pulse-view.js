@@ -1730,21 +1730,22 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
             leadNodes.push(titleSpan);
           }
 
+          /** @param {string} label @param {string} className */
+          const makeReleaseBadge = (label, className) =>
+            typeof mb.statusBadge === "function"
+              ? mb.statusBadge(label, { className, doc })
+              : (() => {
+                  const el = doc.createElement("span");
+                  el.className = `file-header-badge ${className}`;
+                  el.textContent = label;
+                  return el;
+                })();
           if (rel.isLatest) {
-            const badge = doc.createElement("span");
-            badge.className = "file-header-badge folder-pulse-badge-success";
-            badge.textContent = "Latest";
-            leadNodes.push(badge);
+            leadNodes.push(makeReleaseBadge("Latest", "folder-pulse-badge-success"));
           } else if (rel.isDraft) {
-            const badge = doc.createElement("span");
-            badge.className = "file-header-badge folder-pulse-badge-neutral";
-            badge.textContent = "Draft";
-            leadNodes.push(badge);
+            leadNodes.push(makeReleaseBadge("Draft", "folder-pulse-badge-neutral"));
           } else if (rel.isPrerelease) {
-            const badge = doc.createElement("span");
-            badge.className = "file-header-badge folder-pulse-badge-warning";
-            badge.textContent = "Pre-release";
-            leadNodes.push(badge);
+            leadNodes.push(makeReleaseBadge("Pre-release", "folder-pulse-badge-warning"));
           }
           lead.replaceChildren(...leadNodes);
 
