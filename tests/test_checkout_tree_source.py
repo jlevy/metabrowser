@@ -157,19 +157,19 @@ def test_root_index_memo_respects_lower_max_files(
         wide = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=100)
         wide.share_root_index(memo)
         narrow = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=1)
+        # Register `late` before `wide.blob_index()` populates `memo` so `_blob_index_oid()`
+        # exercises its shared-memo lookup path rather than an eager `share_root_index` cache hit.
+        late = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=1)
+        late.share_root_index(memo)
+        assert late.cached_root_index is None
         try:
             wide_index = await wide.blob_index()
             assert wide_index is not None and len(wide_index.blobs) > 1
             narrow.share_root_index(memo)
             assert await narrow.blob_index() is None
-            # Also exercise lookup when memo is populated after share_root_index.
-            late = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=1)
-            late.share_root_index(memo)
-            try:
-                assert await late.blob_index() is None
-            finally:
-                await late.aclose()
+            assert await late.blob_index() is None
         finally:
+            await late.aclose()
             await narrow.aclose()
             await wide.aclose()
 
@@ -281,3 +281,162 @@ def test_qualified_softschema_reads_do_not_leak_leases_or_cross_branches(
             assert not any("Item" in tid for tid in ids_c), ids_c
     finally:
         server._set_root_dir(Path.cwd())  # pyright: ignore[reportPrivateUsage]
+
+
+def test_qualified_softschema_scans_survive_pin_switches_and_detached_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.softschema import pinned_index
+    from metabrowser.content_errors import SourceChangedError
+    from metabrowser.directory_content import resolve_content_directory
+    from metabrowser.source import AttachedFilesystemSubject, attach_subject, source_for_read
+    from metabrowser.storage_lease import cache_use_scope
+
+    admit_installed_git(monkeypatch)
+    root = tmp_path.resolve() / "softschema-concurrent"
+    root.mkdir()
+    git(root, "init", "-q", "--initial-branch=main")
+    (root / "README.md").write_text("# Root\n", encoding="utf-8")
+    git(root, "add", "README.md")
+    git(root, "commit", "-q", "-m", "initial")
+    base = git(root, "rev-parse", "HEAD")
+
+    git(root, "checkout", "-q", "-b", "branch-a", base)
+    docs = root / "docs"
+    docs.mkdir(exist_ok=True)
+    (docs / "item.schema.json").write_text(
+        '{"type":"object","x-softschema":{"contract":"example:Item/v1"}}\n',
+        encoding="utf-8",
+    )
+    (docs / "items.yaml").write_text(
+        "softschema: example:Item/v1\nname: alpha\n",
+        encoding="utf-8",
+    )
+    git(root, "add", "docs")
+    git(root, "commit", "-q", "-m", "add branch-a")
+
+    git(root, "checkout", "-q", "-b", "branch-c", base)
+    docs.mkdir(exist_ok=True)
+    (docs / "note.schema.json").write_text(
+        '{"type":"object","x-softschema":{"contract":"example:Note/v1"}}\n',
+        encoding="utf-8",
+    )
+    (docs / "notes.yaml").write_text(
+        "softschema: example:Note/v1\nname: gamma\n",
+        encoding="utf-8",
+    )
+    git(root, "add", "docs")
+    git(root, "commit", "-q", "-m", "add branch-c")
+    git(root, "checkout", "-q", "main")
+
+    wire = GitPath((b"docs",)).to_wire()
+    checkout = CheckoutRevisions(root)
+
+    async def run() -> None:
+        # K1a: A default-pin generation change and new-generation request must not cancel
+        # an in-flight qualified SoftSchema scan or roll `_state` backwards.
+        pinned_index._reset()  # pyright: ignore[reportPrivateUsage]
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        original_scan = pinned_index.scan_pinned_collection
+
+        async def gated_scan(scan_root: object) -> object:
+            entered.set()
+            await release.wait()
+            return await original_scan(scan_root)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(pinned_index, "scan_pinned_collection", gated_scan)
+        attach_subject(AttachedFilesystemSubject(root))
+        async with checkout.open_tree_source(TreeSource("branch", "branch-a")) as subj_a:
+            with source_for_read(subj_a):
+                folder_a = await resolve_content_directory(wire)
+                assert folder_a is not None
+                qual_task = asyncio.create_task(pinned_index.open_pinned(folder_a, wait=True))
+                await asyncio.wait_for(entered.wait(), 5)
+                # Switch default process pin to bump generation, and run a new-generation offer.
+                attach_subject(AttachedFilesystemSubject(root))
+                async with checkout.open_tree_source(TreeSource("branch", "branch-c")) as subj_c:
+                    with source_for_read(subj_c):
+                        folder_c = await resolve_content_directory(wire)
+                        assert folder_c is not None
+                        assert await pinned_index.offers_pinned(folder_c) is True
+                release.set()
+                source_a = await qual_task
+                assert any("Item" in t.id for t in source_a.tables())
+
+        # K1b: A qualified read joining an in-flight process-pin scan on the same commit must
+        # retry detached rather than returning 409 source_changed when the default pin switches.
+        pinned_index._reset()  # pyright: ignore[reportPrivateUsage]
+        pin_entered = asyncio.Event()
+        pin_release = asyncio.Event()
+        first_call = True
+
+        async def pin_gated_scan(scan_root: object) -> object:
+            nonlocal first_call
+            if first_call:
+                first_call = False
+                pin_entered.set()
+                await pin_release.wait()
+            return await original_scan(scan_root)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(pinned_index, "scan_pinned_collection", pin_gated_scan)
+        async with checkout.open_tree_source(TreeSource("branch", "branch-a")) as pin_subj:
+            attach_subject(pin_subj)
+            pin_folder = await resolve_content_directory(wire)
+            assert pin_folder is not None
+            pin_task = asyncio.create_task(pinned_index.open_pinned(pin_folder, wait=True))
+            await asyncio.wait_for(pin_entered.wait(), 5)
+            async with checkout.open_tree_source(TreeSource("branch", "branch-a")) as qual_subj:
+                with source_for_read(qual_subj):
+                    qual_folder = await resolve_content_directory(wire)
+                    assert qual_folder is not None
+                    joined = asyncio.create_task(pinned_index.open_pinned(qual_folder, wait=True))
+                    await asyncio.sleep(0)
+                    # Switch the process pin while both requests await the process-pin scan.
+                    attach_subject(AttachedFilesystemSubject(root))
+                    pin_release.set()
+                    with pytest.raises(SourceChangedError):
+                        await pin_task
+                    recovered = await joined
+                    assert any("Item" in t.id for t in recovered.tables())
+
+        # K2: Closing the owning CacheUseScope cancels in-flight detached scans cleanly.
+        pinned_index._reset()  # pyright: ignore[reportPrivateUsage]
+        scope_entered = asyncio.Event()
+        scope_never = asyncio.Event()
+
+        async def scope_gated_scan(scan_root: object) -> object:
+            scope_entered.set()
+            await scope_never.wait()
+            return await original_scan(scan_root)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(pinned_index, "scan_pinned_collection", scope_gated_scan)
+        with cache_use_scope():
+            async with checkout.open_tree_source(TreeSource("branch", "branch-a")) as scope_subj:
+                with source_for_read(scope_subj):
+                    scope_folder = await resolve_content_directory(wire)
+                    assert scope_folder is not None
+                    await pinned_index.open_pinned(scope_folder, wait=False)
+                    await asyncio.wait_for(scope_entered.wait(), 5)
+                    state = pinned_index._state  # pyright: ignore[reportPrivateUsage]
+                    assert state is not None and len(state.scans) == 1
+                    (bg_task,) = tuple(state.scans.values())
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(bg_task, 5)
+        assert bg_task.cancelled()
+
+        # K3: Request-scoped AttachedFilesystemSubject handles detach cleanly across teardown.
+        worktree_subject = AttachedFilesystemSubject(root)
+        with source_for_read(worktree_subject):
+            wt_dir = await resolve_content_directory("")
+            assert wt_dir is not None
+            ctx = wt_dir.detached()
+            detached_dir = await ctx.__aenter__()
+        try:
+            listing = await detached_dir.list_entries(max_entries=10)
+            assert any(entry.name == b"README.md" for entry in listing.entries)
+        finally:
+            await ctx.__aexit__(None, None, None)
+        pinned_index._reset()  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(run())

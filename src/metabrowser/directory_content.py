@@ -140,9 +140,22 @@ class DirectoryRef:
     @asynccontextmanager
     async def detached(self) -> AsyncGenerator[DirectoryRef]:
         """Yield a directory handle that can outlive a request-scoped read's teardown."""
-        pin = as_git_revision_subject(self._session.subject)
-        if pin is None or not self._session.request_scoped:
+        if not self._session.request_scoped:
             yield self
+            return
+        pin = as_git_revision_subject(self._session.subject)
+        if pin is None:
+            detached_session = SourceSession(
+                self._session.subject,
+                self._session.generation,
+                SourceLease(generation=self._session.generation),
+                request_scoped=True,
+            )
+            try:
+                reader = self._session.subject.content.directory_reader()
+                yield DirectoryRef(self.parts, reader, detached_session)
+            finally:
+                detached_session.close()
             return
         from metabrowser.git.tree_source import GitRevisionSubject, GitTreeSource
 
