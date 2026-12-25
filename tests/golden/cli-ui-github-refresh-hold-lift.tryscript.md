@@ -14,13 +14,17 @@ A warm-up refused by its own speculative share is answered with the page’s own
 none, so the page that opens next asks.
 A held projection asks nothing until its hold’s time, then reads and makes the automatic
 ask it held. An answer that still names a time already due, as from a server whose clock
-is behind, or a read that fails, is read again after a wait that doubles to a bound
-(`REVALIDATION_RETRY_MS`), and a server that keeps naming a time a moment ahead is read
-no faster. The hourly ceiling, which names no time, is read again only when a surface
-takes the projection.
-The one timer lives while a surface holds the projection and for the run that armed it,
-and a lift on a hidden page waits until the page is shown.
+is behind, or a read that fails, is read again after a wait (`REVALIDATION_RETRY_MS`)
+that doubles to a bound (`REVALIDATION_RETRY_MAX_MS`), and a server that keeps naming a
+time a moment ahead is read no faster.
+The hourly ceiling, which names no time, is read again only when a surface takes the
+projection.
+The one timer lives while a surface holds the projection and for the run that
+armed it, and a lift on a hidden page waits until the page is shown.
 A contributor’s own lookup is sent whatever the hold, for the server to judge.
+A lift asks speculatively only when every surface holding the projection took it so, and
+a hold weeks ahead waits as long as the platform’s timer can count
+(`MAX_TIMER_DELAY_MS`), then reads once and waits again.
 
 ```console
 $ node tests/dom/github-refresh-hold-lift-session.js
@@ -414,6 +418,108 @@ $ node tests/dom/github-refresh-hold-lift-session.js
         "said": "GitHub rate limit reached. Next attempt after 3:10 PM.",
         "armed": [
           "2026-12-20T15:10:00Z"
+        ]
+      }
+    },
+    {
+      "story": "a lift asks as eagerly as its holders",
+      "name": "github-activity",
+      "holders": [
+        "speculative"
+      ],
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/activity",
+          "15:10:00 POST /api/plugin/github/activity-refresh {\"speculative\":true} -> started",
+          "15:10:00 GET /api/plugin/github/activity"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a lift asks as eagerly as its holders",
+      "name": "github-activity",
+      "holders": [
+        "speculative",
+        "eager"
+      ],
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/activity",
+          "15:10:00 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/activity"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a lift asks as eagerly as its holders",
+      "name": "github-releases",
+      "holders": [
+        "speculative"
+      ],
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/releases",
+          "15:10:00 POST /api/plugin/github/releases-refresh {\"speculative\":true} -> started",
+          "15:10:00 GET /api/plugin/github/releases"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a lift asks as eagerly as its holders",
+      "name": "github-releases",
+      "holders": [
+        "speculative",
+        "eager"
+      ],
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/releases",
+          "15:10:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/releases"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a hold weeks ahead waits within the platform's timer",
+      "name": "repo-metadata",
+      "held": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "held",
+        "said": "GitHub rate limit reached. Next attempt after 2/18/27, 3:00 PM.",
+        "armed": [
+          "2027-01-14T11:31:23.647Z"
+        ]
+      },
+      "dayLater": {
+        "asked": [],
+        "work": "held",
+        "said": "GitHub rate limit reached. Next attempt after 2/18/27, 3:00 PM.",
+        "armed": [
+          "2027-01-14T11:31:23.647Z"
+        ]
+      },
+      "atBound": {
+        "asked": [
+          "11:31:23 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "held",
+        "said": "GitHub rate limit reached. Next attempt after 2/18/27, 3:00 PM.",
+        "armed": [
+          "2027-02-08T08:02:47.294Z"
         ]
       }
     }

@@ -2,7 +2,8 @@
 
 ``tests/dom/refresh-hold-notices-behavior.js`` runs the production models of the Pulse
 panel, Pulse, Activity, and Contributors browserlessly with the real SDK, under every hold
-an envelope can name, with nothing saved and with saved data on screen.
+an envelope can name, with nothing saved and with saved data on screen, and the Pulls
+list under the rate limit, the one hold its envelope names.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ from metabrowser.builtin_plugins.github.repository_snapshot import HoldReason
 from tests.golden_harness import run_session
 
 SURFACES: Final = frozenset({"pulse panel", "pulse", "activity", "contributors"})
+# The Pulls list's envelope names a refused ask's rate limit, and no other hold.
+PULLS_LIST: Final = "pulls list"
 # Holds of ordinary operation: background updates wait on the budget, the hourly ceiling,
 # or a failed ask's backoff. Saved data stays readable meanwhile.
 ORDINARY_HOLDS: Final = frozenset({"budget_floor", "self_ceiling", "backoff"})
@@ -34,7 +37,7 @@ def test_every_hold_meets_every_surface_with_and_without_data(notices: dict[str,
         for reason in notices["reasons"]
         for state in WITH_DATA | {"absent"}
         for surface in SURFACES
-    }
+    } | {("rate_limit", state, PULLS_LIST) for state in WITH_DATA | {"absent"}}
 
 
 def test_an_ordinary_hold_says_nothing_while_data_is_on_screen(notices: dict[str, Any]) -> None:
@@ -52,7 +55,10 @@ def test_a_rate_limit_keeps_data_on_screen_quiet_too(notices: dict[str, Any]) ->
     loud = [
         row
         for row in notices["matrix"]
-        if row["reason"] == "rate_limit" and row["state"] in WITH_DATA and row["show"]
+        if row["reason"] == "rate_limit"
+        and row["state"] in WITH_DATA
+        and row["show"]
+        and row["surface"] in SURFACES
     ]
     assert loud == []
 
@@ -69,12 +75,17 @@ def test_a_hold_with_nothing_saved_says_why(notices: dict[str, Any]) -> None:
 
 def test_a_notice_says_the_time_on_the_callers_clock(notices: dict[str, Any]) -> None:
     """Each surface is asked on the hold's own day, so the time it names stands alone."""
-    timed = [row for row in notices["matrix"] if row["state"] == "absent" and row["holdText"]]
-    assert timed
+    timed = [
+        row
+        for row in notices["matrix"]
+        if row["holdText"]
+        and row["reason"] != "self_ceiling"
+        and (row["state"] == "absent" or row["surface"] == PULLS_LIST)
+    ]
+    assert {row["surface"] for row in timed} == SURFACES | {PULLS_LIST}
     for row in timed:
-        if row["reason"] != "self_ceiling":
-            assert "/" not in row["holdText"], row
-            assert row["message"] is not None and "/" not in row["message"], row
+        assert "/" not in row["holdText"], row
+        assert row["message"] is not None and "/" not in row["message"], row
 
 
 def test_no_notice_prints_a_raw_stamp(notices: dict[str, Any]) -> None:

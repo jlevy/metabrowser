@@ -78,7 +78,9 @@ function createClock() {
     setTimeout(fn, delayMs) {
       const id = nextId;
       nextId += 1;
-      timers.set(id, { at: now + delayMs, fn });
+      // A delay past a signed 32-bit millisecond count overflows the platform's timer, which
+      // then fires at once, in browsers and in Node alike.
+      timers.set(id, { at: now + (delayMs > 2 ** 31 - 1 ? 1 : delayMs), fn });
       return id;
     },
     clearTimeout(id) {
@@ -496,6 +498,53 @@ async function main() {
       name: "github-contributors",
       reason,
       taken: world.look(handle),
+    });
+    handle.release();
+  }
+
+  // 8. A lift asks as eagerly as the surfaces that hold the projection: speculatively only
+  // when every one took it so, as Overview's warm-up does.
+  for (const name of ["github-activity", "github-releases"]) {
+    for (const holders of [["speculative"], ["speculative", "eager"]]) {
+      const world = createWorld();
+      world.server.holdUntil = LIFT;
+      const handles = holders.map((holder) =>
+        world.store.projection({ name }, holder === "speculative" ? { speculative: true } : {}),
+      );
+      await settle();
+      world.look(handles[0]);
+      await world.clock.moveTo(LIFT);
+      stories.push({
+        story: "a lift asks as eagerly as its holders",
+        name,
+        holders,
+        lifted: world.look(handles[0]),
+      });
+      for (const handle of handles) {
+        handle.release();
+      }
+    }
+  }
+
+  // 9. A hold weeks ahead waits within what the platform's timer can count, and then waits
+  // again: it is not read in a loop.
+  {
+    const world = createWorld();
+    world.server.holdUntil = T0 + 60 * 24 * 3_600_000;
+    world.server.reason = "rate_limit";
+    const handle = world.store.projection({ name: "repo-metadata" });
+    await settle();
+    const held = world.look(handle);
+    await world.clock.moveTo(T0 + 24 * 3_600_000);
+    const dayLater = world.look(handle);
+    const bound = Date.parse(dayLater.armed[0] ?? "");
+    await world.clock.moveTo(bound);
+    stories.push({
+      story: "a hold weeks ahead waits within the platform's timer",
+      name: "repo-metadata",
+      held,
+      dayLater,
+      atBound: world.look(handle),
     });
     handle.release();
   }

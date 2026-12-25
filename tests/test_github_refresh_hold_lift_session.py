@@ -182,6 +182,27 @@ def test_a_contributors_own_lookup_is_the_servers_to_hold(record: dict[str, Any]
         assert posts[0].endswith("-> not_due" if entry["reason"] == "rate_limit" else "-> started")
 
 
+def test_a_lift_asks_as_eagerly_as_the_surfaces_that_hold_it(record: dict[str, Any]) -> None:
+    stories = _stories(record, "a lift asks as eagerly as its holders")
+    assert {entry["name"] for entry in stories} == {"github-activity", "github-releases"}
+    for entry in stories:
+        (post,) = _posts(entry["lifted"]["asked"])
+        speculative_only = "eager" not in entry["holders"]
+        assert (_body(post).get("speculative") is True) == speculative_only, entry
+
+
+def test_a_hold_weeks_ahead_is_not_read_until_the_timer_can_wait_no_longer(
+    record: dict[str, Any],
+) -> None:
+    (entry,) = _stories(record, "a hold weeks ahead waits within the platform's timer")
+    held, day_later, at_bound = entry["held"], entry["dayLater"], entry["atBound"]
+    assert held["work"] == "held" and len(held["armed"]) == 1, entry
+    assert day_later["asked"] == [] and day_later["armed"] == held["armed"], entry
+    # At the timer's bound it reads, offline, still held, and waits again.
+    assert at_bound["asked"] == _gets(at_bound["asked"]) and len(at_bound["asked"]) == 1, entry
+    assert at_bound["work"] == "held" and len(at_bound["armed"]) == 1, entry
+
+
 def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
     record: dict[str, Any],
 ) -> None:
