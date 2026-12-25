@@ -93,13 +93,13 @@ $ node tests/dom/source-ref-selector-keys-session.js
     {
       "key": "Tab from the row refs/remotes/origin/feature",
       "taken": true,
-      "focus": "topic",
+      "focus": "Branches",
       "listOpen": true
     },
     {
       "key": "Option-Tab from the row refs/remotes/origin/feature",
       "taken": true,
-      "focus": "topic",
+      "focus": "Branches",
       "listOpen": true
     },
     {
@@ -154,13 +154,13 @@ $ node tests/dom/source-ref-selector-keys-session.js
       "adopted": false,
       "opened": true,
       "closed": true,
-      "summary": "Pinned revision · origin/topic"
+      "summary": "Local mode · read-only revision"
     },
     {
       "adopted": true,
       "opened": true,
       "closed": true,
-      "summary": "Working tree · 42382ea"
+      "summary": "Local mode"
     }
   ],
   "originRetry": {

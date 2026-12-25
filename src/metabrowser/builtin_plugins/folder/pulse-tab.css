@@ -8,9 +8,8 @@
    GitHub Releases (`#pulse-releases`), and Band 3 collapsible two-column
    Branches | Tags (`#pulse-refs`). */
 
-.folder-pulse-host {
-  padding-block: 16px 32px;
-  padding-inline: var(--file-tab-padding-x);
+.preview-pane:has(> .folder-pulse-host[data-active-view="true"]) > * {
+  --reading-unit: var(--content-wide-max-width);
 }
 
 .folder-pulse {
@@ -19,7 +18,10 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
+  max-width: var(--content-wide-max-width);
   min-width: 0;
+  padding-block-end: calc(var(--content-padding-y) * 1.5);
   font-size: var(--body-font-size);
   font-variant-numeric: var(--tabular-numerals);
   color: var(--text);

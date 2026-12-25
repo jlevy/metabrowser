@@ -367,23 +367,10 @@
     });
   }
 
-  /** @param {number | null | undefined} epochSeconds @returns {string | undefined} */
-  function exactTimestampTip(epochSeconds) {
-    if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) {
-      return undefined;
-    }
-    const fmt = window.metabrowser?.formatTimestamp;
-    if (typeof fmt !== "function") {
-      return undefined;
-    }
-    const text = fmt(epochSeconds);
-    return text || undefined;
-  }
-
   /**
    * Delegated click handler for frame-0 synchronous `.view-header-standing` HTML links
-   * (`renderRepoStandingHtml`) so clicking the latest release or license chip navigates
-   * cleanly in-app even before `mountRepoStanding` repaints live DOM nodes.
+   * (`renderRepoStandingHtml`) so clicking the license link navigates cleanly in-app even
+   * before `mountRepoStanding` repaints live DOM nodes.
    *
    * @param {Event} event
    */
@@ -414,13 +401,6 @@
     }
     const nav = window.metabrowser?.navigation;
     if (typeof nav?.open !== "function") {
-      return;
-    }
-    const action = link.getAttribute("data-standing-action");
-    const href = link.getAttribute("href");
-    if (action === "releases" || href === "/view/#pulse-releases") {
-      mouse.preventDefault();
-      void nav.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
       return;
     }
     const licensePath = link.getAttribute("data-standing-license-path");
@@ -529,15 +509,6 @@
     return `${text}M`;
   }
 
-  /** @param {unknown} raw @returns {number | null} */
-  function parseUtcEpochSeconds(raw) {
-    if (typeof raw !== "string" || !raw.trim()) {
-      return null;
-    }
-    const ms = Date.parse(raw);
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
-  }
-
   /** @param {string} path */
   function encodeRepoPath(path) {
     return path
@@ -590,8 +561,6 @@
         forkParent: null,
         counters: Object.freeze([]),
         license: null,
-        latestRelease: null,
-        ci: null,
       });
     }
 
@@ -611,8 +580,6 @@
           forkParent: null,
           counters: Object.freeze([]),
           license: null,
-          latestRelease: null,
-          ci: null,
         });
       }
       const hasError = Boolean(options.metadataError);
@@ -628,8 +595,6 @@
         forkParent: null,
         counters: Object.freeze([]),
         license: null,
-        latestRelease: null,
-        ci: null,
       });
     }
 
@@ -720,56 +685,6 @@
       }
     }
 
-    let latestRelease = null;
-    if (standing.latest_release && typeof standing.latest_release === "object") {
-      const rel = /** @type {Record<string, unknown>} */ (standing.latest_release);
-      const tagName = typeof rel.tag_name === "string" ? rel.tag_name.trim() : "";
-      if (tagName) {
-        const publishedAt =
-          typeof rel.published_at === "string" && rel.published_at
-            ? rel.published_at
-            : typeof rel.updated_at === "string" && rel.updated_at
-              ? rel.updated_at
-              : null;
-        latestRelease = Object.freeze({
-          tagName,
-          title: typeof rel.title === "string" && rel.title.trim() ? rel.title.trim() : tagName,
-          publishedAt,
-          publishedEpoch: parseUtcEpochSeconds(publishedAt),
-          href: safeHttpUrl(rel.url ?? rel.href),
-          isPrerelease: rel.is_prerelease === true,
-        });
-      }
-    }
-
-    let ci = null;
-    const rawCi =
-      typeof standing.default_branch_ci_state === "string"
-        ? standing.default_branch_ci_state.trim().toLowerCase()
-        : "";
-    if (rawCi === "success") {
-      ci = Object.freeze({
-        state: "success",
-        label: "Passing",
-        tone: /** @type {const} */ ("success"),
-        icon: /** @type {const} */ ("circleCheck"),
-      });
-    } else if (rawCi === "failure" || rawCi === "error") {
-      ci = Object.freeze({
-        state: rawCi,
-        label: "Failing",
-        tone: /** @type {const} */ ("error"),
-        icon: /** @type {const} */ ("circleX"),
-      });
-    } else if (rawCi === "pending" || rawCi === "expected") {
-      ci = Object.freeze({
-        state: rawCi,
-        label: "Pending",
-        tone: /** @type {const} */ ("warning"),
-        icon: /** @type {const} */ ("clock"),
-      });
-    }
-
     return Object.freeze({
       visible: true,
       mode: "ready",
@@ -777,8 +692,6 @@
       forkParent,
       counters: Object.freeze(counters),
       license,
-      latestRelease,
-      ci,
     });
   }
 
@@ -861,28 +774,6 @@
         `<span class="view-header-standing-item view-header-standing-license"${tip}>` +
           `<span class="view-header-standing-icon" aria-hidden="true">${glyph("scale")}</span>` +
           `${licInner}</span>`,
-      );
-    }
-    if (desc.latestRelease) {
-      const tagInner = `<a class="view-header-standing-link" href="/view/#pulse-releases" data-standing-action="releases">${escapeHtml(desc.latestRelease.tagName)}</a>`;
-      const age =
-        desc.latestRelease.publishedEpoch !== null && typeof helpers.ageLabelHtml === "function"
-          ? helpers.ageLabelHtml(desc.latestRelease.publishedEpoch, {
-              style: "relative",
-              tip: exactTimestampTip(desc.latestRelease.publishedEpoch),
-            })
-          : "";
-      items.push(
-        '<span class="view-header-standing-item view-header-standing-release">' +
-          `<span class="view-header-standing-icon" aria-hidden="true">${glyph("tag")}</span>` +
-          `${tagInner}${age ? ` ${age}` : ""}</span>`,
-      );
-    }
-    if (desc.ci) {
-      items.push(
-        `<span class="view-header-standing-item view-header-standing-ci view-header-standing-ci-${escapeHtml(desc.ci.tone)}" data-standing-ci="${escapeHtml(desc.ci.state)}">` +
-          `<span class="view-header-standing-icon" aria-hidden="true">${glyph(desc.ci.icon)}</span>` +
-          `${escapeHtml(desc.ci.label)}</span>`,
       );
     }
 

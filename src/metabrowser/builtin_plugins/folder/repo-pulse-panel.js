@@ -42,11 +42,12 @@ import {
 } from "./pulse-timeline-chart.js";
 
 // Bounded Overview digest row counts (docs/project/specs/active/plan-2026-12-14-repository-pulse-and-overview.md).
-// Five rows keep each Overview section compact so README stays visible on first paint.
-export const OVERVIEW_TOP_CONTRIBUTORS = 5;
-export const OVERVIEW_RECENT_ITEMS = 5;
-export const OVERVIEW_ACTIVE_BRANCHES = 5;
-export const OVERVIEW_RECENT_RELEASES = 5;
+// One shared preview cap keeps every Overview summary list balanced so README stays visible on first paint.
+export const OVERVIEW_PREVIEW_LIMIT = 4;
+export const OVERVIEW_TOP_CONTRIBUTORS = OVERVIEW_PREVIEW_LIMIT;
+export const OVERVIEW_RECENT_ITEMS = OVERVIEW_PREVIEW_LIMIT;
+export const OVERVIEW_ACTIVE_BRANCHES = OVERVIEW_PREVIEW_LIMIT;
+export const OVERVIEW_RECENT_RELEASES = OVERVIEW_PREVIEW_LIMIT;
 // Cap topic chips painted in the compact 15 rem Overview rail so up to 20 repository topics
 // stay concise and never push the rail taller than a typical Repository Pulse body.
 export const OVERVIEW_RAIL_MAX_TOPICS = 6;
@@ -2185,13 +2186,14 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
       const head = doc.createElement("div");
       head.className = "repo-pulse-rail-releases-head";
-      const label = doc.createElement("span");
-      label.className = "repo-pulse-rail-label";
+      const label = doc.createElement("h3");
+      label.className = "section-heading repo-pulse-rail-label";
       label.innerHTML = headingTallyHtml(
         "Releases",
         about.releasesTotal !== null && about.releasesTotal > 0
           ? mb.formatInteger(about.releasesTotal)
           : null,
+        "Total",
       );
       const allLink = doc.createElement("a");
       allLink.className = "repo-pulse-rail-link repo-pulse-all-releases";
@@ -2618,6 +2620,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     contributorsHeading.innerHTML = headingTallyHtml(
       "Top Contributors",
       top.total > 0 ? mb.formatInteger(top.total) : null,
+      "Total",
     );
     paintTopContributorsList(mb, doc, contributorsList, top.rows, contributorCache);
   }
@@ -2637,8 +2640,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
     if (visibleBranches.length > 0) {
       branchesHeading.innerHTML = headingTallyHtml(
-        "Branches",
+        "Recent Branches",
         branchesCount > 0 ? mb.formatInteger(branchesCount) : null,
+        "Total",
       );
       /** @type {HTMLLIElement[]} */
       const branchNodes = [];
@@ -3509,7 +3513,7 @@ export function resolveRepoRootPanel(context) {
  */
 export function createRepoPulsePanel(mb) {
   return Object.freeze({
-    label: "Pulse Overview",
+    label: "Repo Summary",
     sectionName: "pulse-overview",
     placement: /** @type {const} */ ("summary"),
     order: -10,

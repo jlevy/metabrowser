@@ -688,14 +688,16 @@ PULSE_MAX_CONCURRENT_READS: Final[int] = 2
 # ``GIT_AGES_RETRY_AFTER_S`` so a failing repository does not spin-loop on polls.
 PULSE_RETRY_AFTER_S: Final[float] = 30.0
 
-# Top contributors returned on Overview's compact Repository Pulse digest. Chosen for the
-# ~210–250 px Overview height budget (5 rows x ~24 px = ~120 px alongside headers, ~0.8 KB
-# wire payload) and balanced with ``OVERVIEW_RECENT_ITEMS`` in the 50/50 digest grid.
-OVERVIEW_TOP_CONTRIBUTORS: Final[int] = 5
+# Shared preview-row limit across Overview's summary lists (contributors, branches,
+# releases, and recent activity), keeping peer cards visually balanced above the README
+# and matching ``OVERVIEW_PREVIEW_LIMIT`` in ``builtin_plugins/folder/repo-pulse-panel.js``.
+OVERVIEW_PREVIEW_LIMIT: Final[int] = 4
 
-# Recent activity rows returned on Overview's compact Repository Pulse digest, symmetric
-# with ``OVERVIEW_TOP_CONTRIBUTORS`` in the 50/50 Overview digest grid.
-OVERVIEW_RECENT_ITEMS: Final[int] = 5
+# Top contributors returned on Overview's compact Repository Pulse digest.
+OVERVIEW_TOP_CONTRIBUTORS: Final[int] = OVERVIEW_PREVIEW_LIMIT
+
+# Recent activity rows returned on Overview's compact Repository Pulse digest.
+OVERVIEW_RECENT_ITEMS: Final[int] = OVERVIEW_PREVIEW_LIMIT
 
 # Page size defaults and cap for ``GET /api/git/contributors``.
 # Measured 2026-12-20: 50 rows with 52–90 bucket sparklines serialize to 35–41 KB JSON
@@ -979,6 +981,7 @@ __all__ = [
     "INVENTORY_REFRESH_TTL_S",
     "INVENTORY_WALKER_EMIT_BATCH",
     "LIVE_FILE_WINDOW_S",
+    "OVERVIEW_PREVIEW_LIMIT",
     "OVERVIEW_RECENT_ITEMS",
     "OVERVIEW_TOP_CONTRIBUTORS",
     "PENDING_TALLY_DIAGNOSTIC_DELAY_MS",

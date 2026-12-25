@@ -625,8 +625,7 @@ a.pulse-commit-bracket--stack:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 24px;
-  padding-block-start: 10px;
-  border-top: 1px solid var(--viz-border-subtle);
+  padding-block-start: 8px;
   min-width: 0;
 }
 
@@ -643,16 +642,14 @@ a.pulse-commit-bracket--stack:hover {
   min-width: 0;
 }
 
-/* Each digest column carries `.section-heading` on its heading and shares one calm bottom
-   hairline across the heading and its trailing drill-down link on `--bg`. */
+/* Each digest column carries `.section-heading` on its heading with no bottom divider:
+   horizontal rules appear at the top-level section level only. */
 .repo-pulse-col-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  padding-block-end: var(--section-heading-divider-gap);
-  border-bottom: 1px solid var(--viz-border-subtle);
 }
 
 .repo-pulse-col-heading {
@@ -906,7 +903,6 @@ a.pulse-commit-bracket--stack:hover {
   align-items: center;
   gap: 8px 14px;
   padding-block-start: 8px;
-  border-top: 1px solid var(--viz-border-subtle);
   color: var(--muted);
   min-width: 0;
 }
@@ -920,13 +916,12 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .repo-pulse-rail-label {
-  display: inline-flex;
-  align-items: baseline;
-  font-size: var(--label-font-size);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  color: var(--label-color);
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  display: flex;
+  align-items: center;
+  min-width: 0;
   white-space: nowrap;
 }
 
@@ -1068,7 +1063,6 @@ a.pulse-commit-bracket--stack:hover {
       width: 15rem;
       padding-inline: 1.2rem 0.7rem;
       padding-block-start: 0;
-      border-top: 0;
       flex-direction: column;
       align-items: flex-start;
       gap: 8px;
@@ -1149,7 +1143,7 @@ a.pulse-commit-bracket--stack:hover {
 /* ── Sibling `Recent Activity` Overview panel (`repo.recent-activity`) ──
    Abbreviated projection of `Activity` (`Y`): shares `--folder-overview-card-width` and
    `--folder-overview-text-inset` with `Pulse Overview`, `File Overview`, and `README`,
-   reserving line-unit height for `OVERVIEW_RECENT_ITEMS` (5 rows + 4px gaps) so async
+   reserving line-unit height for `OVERVIEW_RECENT_ITEMS` (4 rows + 4px gaps) so async
    `/api/updates` and `repo-metadata` arrivals produce 0 px README CLS. */
 .repo-recent-activity-body {
   display: flex;
@@ -1161,7 +1155,7 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .repo-recent-activity-list {
-  min-height: calc(var(--ui-row-height) * 5 + 16px);
+  min-height: calc(var(--ui-row-height) * 4 + 12px);
 }
 
 .repo-recent-activity-loading > .recent-loading {

@@ -214,14 +214,22 @@ export function exactTimestampTip(mb, epochSeconds) {
  *
  * @param {string} label
  * @param {string | null} figure
+ * @param {string} [suffix]
  * @returns {string}
  */
-export function headingTallyHtml(label, figure) {
+export function headingTallyHtml(label, figure, suffix = "") {
   const safeLabel = escapeHtml(label);
   if (!figure) {
     return `<span>${safeLabel}</span>`;
   }
   const safeFigure = escapeHtml(figure);
+  const safeSuffix = suffix ? escapeHtml(suffix) : "";
+  if (safeSuffix) {
+    return (
+      `<span>${safeLabel}</span>` +
+      `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${safeFigure}</span> ${safeSuffix}</span>`
+    );
+  }
   return (
     `<span>${safeLabel}</span>` +
     `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${safeFigure}</span></span>`

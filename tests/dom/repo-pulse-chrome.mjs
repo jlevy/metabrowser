@@ -10,7 +10,7 @@
 // - `Pulse Overview` (`data-section="pulse-overview"`, `Full pulse` -> `#pulse`) and
 //   `Recent Activity` (`data-section="recent-activity"`, `All activity` -> `#activity`) render
 //   as sibling collapsible sections above `File Overview` and `README`, aligned to
-//   `--file-tab-padding-x` / `--folder-overview-card-width`, with independent persisted
+//   `--content-padding-x` (`--folder-overview-text-inset: 0px`) / `--folder-overview-card-width`, with independent persisted
 //   collapsed state across reloads.
 // - Wide-band (`>= 70rem`) 15 rem right rail aligns with File Overview's legend rail and
 //   clears `Recent Activity` and KPress's README TOC; narrow band stacks cleanly with zero
@@ -124,7 +124,6 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const legendRailRect = legendRail?.getBoundingClientRect() ?? null;
   const tocRect = readmeToc?.getBoundingClientRect() ?? null;
   const starsEl = standing?.querySelector('[data-standing-counter="stars"]');
-  const ciEl = standing?.querySelector("[data-standing-ci]");
   const firstBar =
     view.querySelector(".pulse-commit-seg-add") ?? view.querySelector(".repo-pulse-spark-bar");
   const rootStyle = getComputedStyle(document.documentElement);
@@ -135,10 +134,12 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     standingMode: standing?.getAttribute("data-standing-mode") ?? null,
     standingText: standing?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
     starsTip: starsEl?.getAttribute("data-tip-text") ?? null,
-    ciState: ciEl?.getAttribute("data-standing-ci") ?? null,
+    hasRelease: Boolean(standing?.querySelector(".view-header-standing-release")),
+    hasCi: Boolean(standing?.querySelector("[data-standing-ci]")),
     standingHeight: standingRect ? standingRect.height : null,
     tabBarTop: tabBarRect ? tabBarRect.top : null,
     readmeTop: readmeRect ? readmeRect.top : null,
+    cardLeft: cardRect ? cardRect.left : null,
     cardRight: cardRect ? cardRect.right : null,
     panels: panelInfo,
     pulseRail: pulseRailRect
@@ -275,7 +276,6 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
       bg: getComputedStyle(document.body).backgroundColor,
       text: getComputedStyle(document.body).color,
       barBg: firstBar ? getComputedStyle(firstBar).backgroundColor : null,
-      ciColor: ciEl ? getComputedStyle(ciEl).color : null,
       remPx: Number.parseFloat(rootStyle.fontSize),
     },
   };
@@ -464,7 +464,7 @@ try {
       if (!shown) return false;
       const standing = shown.pane.querySelector(":scope > .view-header .view-header-standing");
       const hasStanding = Boolean(standing && standing.getAttribute("data-standing-mode") === "pending");
-      const hasPulseReady = shown.view.querySelectorAll(".repo-pulse-contributor-row").length >= 5;
+      const hasPulseReady = shown.view.querySelectorAll(".repo-pulse-contributor-row").length >= 4;
       const hasLegend = Boolean(shown.view.querySelector(".file-overview-body .file-type-summary-legend-item"));
       const hasToc = Boolean(shown.view.querySelector(".folder-overview-panel-document .kpress-toc"));
       return hasStanding && hasPulseReady && hasLegend && hasToc;
@@ -517,19 +517,22 @@ try {
   );
 
   // Standing content checks.
-  for (const token of ["Public", "12.4k", "342", "1.1k", "MIT", "v1.2.0", "Passing"]) {
+  for (const token of ["Public", "12.4k", "342", "1.1k", "MIT"]) {
     assert.ok(
       afterLight.standingText.includes(token),
       `expected standing text to contain ${token}, got: ${afterLight.standingText}`,
     );
   }
+  assert.equal(afterLight.standingText.includes("v1.2.0"), false);
+  assert.equal(afterLight.standingText.includes("Passing"), false);
+  assert.equal(afterLight.hasRelease, false);
+  assert.equal(afterLight.hasCi, false);
   assert.equal(afterLight.starsTip, "12,400 stars");
-  assert.equal(afterLight.ciState, "success");
 
   // Panel ordering (amended RP-1), sibling sections, heading actions, default expansion, and alignment.
   assert.deepEqual(
     afterLight.panels.map((p) => p.label),
-    ["Pulse Overview", "Recent Activity", "File Overview", "README"],
+    ["Repo Summary", "Recent Activity", "Files Summary", "README"],
   );
   assert.deepEqual(
     afterLight.panels.map((p) => p.section),
@@ -600,17 +603,39 @@ try {
     `expected Releases rail tally 7, got: ${afterLight.railReleases.headingText}`,
   );
   assert.equal(afterLight.railReleases.allReleasesHref, "/view/#pulse-releases");
-  const expectedRailReleaseTags = [
-    "v1.2.0",
-    "v1.1.0",
-    "v1.0.0",
-    "v0.9.0-rc.1",
-    "v0.8.0-preview-release-long-tag",
-  ];
+  const expectedRailReleaseTags = ["v1.2.0", "v1.1.0", "v1.0.0", "v0.9.0-rc.1"];
+  assert.ok(
+    afterLight.railReleases.headingText.includes("Releases") &&
+      !afterLight.railReleases.headingText.includes("Recent Releases") &&
+      afterLight.railReleases.headingText.includes("Total"),
+    `expected Releases Total heading, got: ${afterLight.railReleases.headingText}`,
+  );
+  const railReleasesHeadBounds = await d.evaluate(`(() => {
+    const head = document.querySelector(".repo-pulse-rail-releases-head");
+    const link = head?.querySelector(".repo-pulse-all-releases");
+    const hr = head?.getBoundingClientRect();
+    const lr = link?.getBoundingClientRect();
+    return {
+      headRight: hr?.right ?? Infinity,
+      linkRight: lr?.right ?? Infinity,
+    };
+  })()`);
+  assert.ok(
+    railReleasesHeadBounds.headRight <= afterLight.pulseRail.right + 1.0 &&
+      railReleasesHeadBounds.linkRight <= afterLight.pulseRail.right + 1.0,
+    `Releases heading row overflowed right rail: ${JSON.stringify(railReleasesHeadBounds)} vs ${afterLight.pulseRail.right}`,
+  );
+  const branchesHeadingText = await d.evaluate(
+    `document.querySelector(".repo-pulse-branches .repo-pulse-col-heading")?.textContent?.replace(/\\s+/g, " ").trim() ?? ""`,
+  );
+  assert.ok(
+    branchesHeadingText.includes("Recent Branches") && branchesHeadingText.includes("Total"),
+    `expected Recent Branches Total heading, got: ${branchesHeadingText}`,
+  );
   assert.deepEqual(
     afterLight.railReleases.rows.map((r) => r.tag),
     expectedRailReleaseTags,
-    `expected 5 non-draft rail releases, got ${JSON.stringify(afterLight.railReleases.rows)}`,
+    `expected 4 non-draft rail releases, got ${JSON.stringify(afterLight.railReleases.rows)}`,
   );
   for (const relRow of afterLight.railReleases.rows) {
     assert.equal(relRow.href, "/view/#pulse-releases");
@@ -627,7 +652,7 @@ try {
 
   // Contributor share-bar vertical alignment invariant (`mb-rq3c`) across differing commit
   // digit counts (12 / 3 / 1) and relative age label widths.
-  assert.equal(afterLight.contributorTracks.rows.length, 5);
+  assert.equal(afterLight.contributorTracks.rows.length, 4);
   assert.ok(
     afterLight.contributorTracks.distinctCommitTexts.includes("12") &&
       afterLight.contributorTracks.distinctCommitTexts.includes("1"),
@@ -648,8 +673,8 @@ try {
   assert.ok(afterLight.recentRows >= 1, "expected recent activity rows in Recent Activity panel");
   for (const panel of afterLight.panels) {
     assert.ok(
-      Math.abs(panel.textX - afterLight.tabX) <= TOLERANCE_PX,
-      `${panel.label} textX ${panel.textX} drifted from tabX ${afterLight.tabX}`,
+      Math.abs(panel.textX - afterLight.cardLeft) <= TOLERANCE_PX,
+      `${panel.label} textX ${panel.textX} drifted from cardLeft ${afterLight.cardLeft}`,
     );
     assert.ok(
       Math.abs(panel.headingRight - afterLight.cardRight) <= TOLERANCE_PX,
@@ -705,7 +730,14 @@ try {
       `Overview axis ticks overlapped: ${JSON.stringify(afterLight.visibleAxisTicks)}`,
     );
   }
-  assert.equal(afterLight.contributorRows, 5, "expected 5 top contributors");
+  assert.equal(afterLight.contributorRows, 4, "expected 4 top contributors");
+  const contributorsHeadingText = await d.evaluate(
+    `document.querySelector(".repo-pulse-contributors .repo-pulse-col-heading")?.textContent?.replace(/\\s+/g, " ").trim() ?? ""`,
+  );
+  assert.ok(
+    contributorsHeadingText.includes("Total"),
+    `expected Top Contributors heading to include "Total", got: ${contributorsHeadingText}`,
+  );
 
   // Invariant (E1): `[hidden]` on `.repo-pulse-rail` and `.repo-pulse-digest` must compute
   // `display: none` with zero phantom flex-gap height shift on README when hidden -> shown.
@@ -1126,9 +1158,9 @@ try {
     "local-only Git repo should show no GitHub error notice",
   );
   assert.deepEqual(localCheck.panels, [
-    "Pulse Overview",
+    "Repo Summary",
     "Recent Activity",
-    "File Overview",
+    "Files Summary",
     "README",
   ]);
   assert.equal(
@@ -1174,7 +1206,7 @@ try {
         u.includes("contributors.css")),
   );
   assert.equal(plainCheck.hasStanding, false, "plain folder should not emit standing row");
-  assert.deepEqual(plainCheck.panels, ["File Overview", "README"]);
+  assert.deepEqual(plainCheck.panels, ["Files Summary", "README"]);
   assert.equal(
     plainPulseReqs.length,
     0,

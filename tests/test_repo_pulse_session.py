@@ -61,11 +61,8 @@ def test_root_header_standing_model_and_provisional_honesty(
     assert len(ready["counters"]) == 3
     assert ready["forkParent"]["url"].startswith("https://")
     assert ready["license"]["href"].startswith("/")
-    assert ready["ci"]["tone"] == "success"
     assert step["unsafeAndFailure"]["forkUrl"] is None
-    assert step["unsafeAndFailure"]["releaseHref"] is None
     assert step["unsafeAndFailure"]["licenseSpdx"] is None
-    assert step["unsafeAndFailure"]["ci"]["tone"] == "error"
     assert step["provisionalModes"]["pendingCounters"] == 0
     assert step["provisionalModes"]["quietCounters"] == 0
     assert step["provisionalModes"]["hiddenLocal"] == "hidden"
@@ -97,7 +94,6 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
         "v1.1.0",
         "v1.0.0",
         "v0.9.0-rc.1",
-        "v0.8.0",
     ]
     assert github["multiRecentReleases"][3]["isPrerelease"] is True
     assert all(r["hasPublishedEpoch"] for r in github["multiRecentReleases"])
@@ -543,7 +539,6 @@ def test_overview_two_section_split_persisted_collapse_and_zero_duplicate_fetche
         "v1.9.0",
         "v1.8.0",
         "v1.7.0-rc.1",
-        "v1.6.0",
     ]
     assert all(r["href"] == "/view/#pulse-releases" for r in rail_releases["rows"])
     assert all(r["hasAgeText"] and r["ageHasTip"] for r in rail_releases["rows"])

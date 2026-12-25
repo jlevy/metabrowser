@@ -783,6 +783,10 @@
      which wider windows step up (the rules after this block). */
   --content-padding-x: 24px;
   --content-padding-y: 16px;
+  /* Wide data/dashboard views (Pulse, Activity, Contributors, Treemap): wider than
+     a prose reading column (--doc-measure) so charts, KPI strips, and split layouts
+     breathe, while capping over-stretching on ultrawide monitors. */
+  --content-wide-max-width: 1280px;
   /* The room between a bordered box's edge and the prose in it, each side
      (docs/design-system.md, "Boxed Prose"). The pane inset, 12px, put a description's h2 13px
      from the border (owner, 2026-11-20). github.com pads `.comment-body` 16px, measured
@@ -3312,15 +3316,11 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   min-width: 0;
 }
 .source-ref-selector-current {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   padding: 2px var(--menu-row-inset);
+  color: var(--muted);
   white-space: nowrap;
-}
-.source-ref-selector-current > .git-ref {
-  flex-shrink: 1;
-  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .source-ref-selector-pull-number {
   font-weight: var(--pull-number-weight);
@@ -3504,10 +3504,16 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   flex: 0 0 auto;
 }
 .source-ref-selector-working-tree-name {
+  display: inline-flex;
+  align-items: center;
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.source-ref-selector-working-tree-name > .git-ref {
+  flex-shrink: 1;
+  min-width: 0;
 }
 .source-ref-selector-location {
   display: flex;
@@ -5474,18 +5480,6 @@ a.tab-btn {
 .view-header-standing-link:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
-}
-.view-header-standing-ci-success,
-.view-header-standing-ci-success > .view-header-standing-icon {
-  color: var(--status-success-text);
-}
-.view-header-standing-ci-error,
-.view-header-standing-ci-error > .view-header-standing-icon {
-  color: var(--status-error-text);
-}
-.view-header-standing-ci-warning,
-.view-header-standing-ci-warning > .view-header-standing-icon {
-  color: var(--status-warning-text);
 }
 .view-header-standing-pending {
   --loading-block-inline-size: min(100%, 18rem);
@@ -8858,7 +8852,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .git-ref-standard.git-ref-tag {
   --git-ref-tag-notch: 8px;
-  padding-left: calc(var(--git-ref-tag-notch) + var(--tag-padding-inline));
+  padding-left: calc(var(--git-ref-tag-notch) / 2 + var(--tag-padding-inline));
 }
 
 .git-ref-remote {
@@ -8873,7 +8867,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .git-ref-tag {
   --git-ref-ink: var(--git-ref-tag);
   --git-ref-tag-notch: 6px;
-  padding-left: calc(var(--git-ref-tag-notch) + var(--compact-chip-padding-inline));
+  padding-left: calc(var(--git-ref-tag-notch) / 2 + var(--compact-chip-padding-inline));
   clip-path: polygon(
     var(--git-ref-tag-notch) 0,
     100% 0,
@@ -9543,6 +9537,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .link-destination-icon {
   --link-icon-size: var(--icon-glyph);
+  /* Replaces generated U+2009 because PT Serif, Georgia, and Times lack a glyph
+     for U+2009 and can render a .notdef square box. 0.2em is the typographic thin
+     space (1/5 em, matching 3px at 15px) and stays inside the aria-hidden icon box. */
+  --link-icon-gap: 0.2em;
   /* The inline-flex slot ends this far below the baseline. Center the drawing on
      the font's capital band within that slot. On the live 15px PT Serif README,
      the document glyph's bottom moved from −0.37px to +0.58px (Chrome, 2026-12-03). */
@@ -9555,10 +9553,13 @@ pre.metabrowser-source-lines.source-excerpt > code {
   line-height: 0;
   vertical-align: calc(-1 * var(--link-icon-baseline-sink));
 }
-/* The space stays inside the hidden icon and follows the label's typography. */
-.link-destination-icon:not(.link-icon-leading)::before,
-.link-icon-leading::after {
-  content: "\2009";
+/* The gap stays inside the aria-hidden icon box and scales with the label's typography
+   without injecting a Unicode space glyph that serif webfonts may lack. */
+.link-destination-icon:not(.link-icon-leading) {
+  padding-inline-start: var(--link-icon-gap);
+}
+.link-icon-leading {
+  padding-inline-end: var(--link-icon-gap);
 }
 .link-destination-icon > .github-pull-state-icon {
   width: auto;
@@ -9619,13 +9620,14 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .mb-object-row-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   min-width: 0;
 }
 .mb-object-disclosure {
   flex: none;
   width: 24px;
   height: 24px;
+  margin-block-start: 8px;
   margin-inline-start: 4px;
   appearance: none;
   border: 0;
@@ -9633,6 +9635,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+}
+.mb-object-row-line:has(> :is(.mb-object-row--compact, .mb-object-row--nav-row))
+  > .mb-object-disclosure {
+  margin-block-start: 4px;
 }
 .mb-object-disclosure:hover {
   background: var(--hover-bg);
@@ -9653,7 +9659,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "lead title trail"
-    "lead meta  trail";
+    ".    meta  trail";
   column-gap: 10px;
   row-gap: 2px;
   padding: 10px var(--content-padding-x);
@@ -9668,7 +9674,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
     "lead title trail"
-    "lead meta  trail";
+    ".    meta  trail";
   column-gap: 6px;
   row-gap: 1px;
   padding: 6px 10px;
@@ -9691,6 +9697,8 @@ pre.metabrowser-source-lines.source-excerpt > code {
   grid-area: lead;
   display: inline-flex;
   align-items: center;
+  align-self: start;
+  min-height: 1lh;
 }
 .mb-object-slot-title {
   grid-area: title;

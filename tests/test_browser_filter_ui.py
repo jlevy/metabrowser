@@ -102,7 +102,7 @@ def test_folder_rollups_use_coordinated_totals_and_breakdown_sections() -> None:
     distribution = (folder_root / "distribution-view.js").read_text()
     treemap = (folder_root / "treemap.js").read_text()
 
-    assert 'label: "File Overview"' in overview_panel
+    assert 'label: "Files Summary"' in overview_panel
     assert "defaultExpanded: true" in overview_panel
     assert '"folder.file-overview"' in index
     assert '<h2 class="section-heading tm-totals-heading">Files</h2>' in treemap

@@ -746,7 +746,7 @@ def test_a_mirror_pin_shell_has_the_selector_loaded_on_demand(served: TestClient
         ' aria-haspopup="dialog" aria-expanded="false"'
         ' data-tip-text="Switch branch or tag">'
         '<span class="source-ref-selector-label" id="source-ref-selector-label">'
-        '<span class="git-ref git-ref-remote git-ref-standard">'
+        '<span class="git-ref git-ref-remote">'
         '<span class="git-ref-label">topic</span></span></span>'
         '<span class="source-ref-selector-caret" aria-hidden="true"></span>'
         "</button></div></div>"

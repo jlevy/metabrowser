@@ -6,8 +6,12 @@
    the page like a figure with margins rather than bleeding edge to
    edge; the shared width cap keeps cells from over-stretching on very
    wide panes. */
+.preview-pane:has(> .folder-treemap-host[data-active-view="true"]) > * {
+  --reading-unit: var(--content-wide-max-width);
+}
+
 .folder-treemap-host {
-  --tm-max-width: 1240px;
+  --tm-max-width: var(--content-wide-max-width);
   display: flex;
   flex-direction: column;
 }

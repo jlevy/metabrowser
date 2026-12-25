@@ -614,7 +614,6 @@ async function clickControl(selector) {
   return sourceHit;
 }
 
-const TAG_CHIP = ".source-ref-selector-current button[data-ref-menu]";
 const REF_MENU = "[data-ref-action-menu]";
 
 async function chooserName() {
@@ -696,7 +695,7 @@ async function observedHeadNames() {
     }
     const moved = recording.working_tree_moved.body;
     await showHead({ ...moved, working_tree: { ...moved.working_tree, head_name: longBranch } });
-    const narrowOpenPanel = await openLongRefPanel(longBranch);
+    const narrowOpenPanel = await openLongRefPanel();
     return { names, narrowOpenPanel };
   } finally {
     await chrome.evaluate(`(async () => {
@@ -707,7 +706,7 @@ async function observedHeadNames() {
   }
 }
 
-async function openLongRefPanel(longBranch) {
+async function openLongRefPanel() {
   const before = await chrome.evaluate(`(() => {
     const pane = document.querySelector(".tree-pane");
     const previous = pane.style.cssText;
@@ -717,18 +716,21 @@ async function openLongRefPanel(longBranch) {
   try {
     await openPanel();
     const layout = await chrome.evaluate(`(() => {
+      const panel = document.querySelector(".source-ref-selector-panel");
       const summary = document.querySelector(".source-ref-selector-current");
-      const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});
+      const chip = document.querySelector(".source-ref-selector-working-tree .git-ref");
       const name = chip.querySelector(".git-ref-label");
+      const row = chip.closest(".source-ref-selector-working-tree");
       const box = chip.getBoundingClientRect();
-      const bounds = summary.getBoundingClientRect();
-      const branch = ${JSON.stringify(longBranch)};
+      const rowBounds = row.getBoundingClientRect();
+      const summaryBox = summary.getBoundingClientRect();
+      const panelBounds = panel.getBoundingClientRect();
       return {
-        contained: box.left >= bounds.left && box.right <= bounds.right,
+        summary: summary.textContent.trim(),
+        summaryContained: summaryBox.left >= panelBounds.left && summaryBox.right <= panelBounds.right,
+        noDuplicateChip: summary.querySelector(".git-ref, button") === null,
+        contained: box.left >= rowBounds.left && box.right <= rowBounds.right,
         truncated: name.scrollWidth > name.clientWidth,
-        actionHit: document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === chip,
-        fullName: chip.getAttribute("aria-label") === "Actions for " + branch &&
-          JSON.parse(chip.dataset.refMenu).name === branch,
       };
     })()`);
     await capture("working-tree-long-branch-panel");
@@ -960,18 +962,32 @@ try {
   result.tag = await filePage("README.md");
   result.names.tag = await chooserName();
   await openPanel();
+  const tagSummary = await chrome.evaluate(`(() => {
+    const current = document.querySelector(".source-ref-selector-current");
+    return {
+      summary: current.textContent.trim(),
+      noDuplicateChip: current.querySelector(".git-ref, button") === null,
+    };
+  })()`);
+  await closePanel();
   result.tagMenu = await chrome.evaluate(`(async () => {
-    const chip = document.querySelector(${JSON.stringify(TAG_CHIP)});
+    const tagChip = window.metabrowser.refChip("v1", {
+      kind: "tag",
+      ref: "refs/tags/v1",
+      current: true,
+    });
+    tagChip.id = "test-inline-tag";
     const toggle = ${SELECTOR};
+    tagChip.dataset.returnFocus = toggle.id;
+    document.querySelector(".header-path").after(tagChip);
     const before = toggle.getBoundingClientRect().width;
-    const summary = chip.parentElement.textContent.trim();
-    chip.closest("button").focus();
+    tagChip.focus();
     const modifiedArrow = new KeyboardEvent("keydown", {
       key: "ArrowDown", bubbles: true, cancelable: true, metaKey: true,
     });
-    const arrowLeftAlone = chip.dispatchEvent(modifiedArrow) &&
+    const arrowLeftAlone = tagChip.dispatchEvent(modifiedArrow) &&
       document.querySelector("[data-ref-action-menu]") === null;
-    chip.click();
+    tagChip.click();
     const menu = document.querySelector("[data-ref-action-menu]");
     const copy = menu.querySelector("button");
     let copied;
@@ -982,7 +998,8 @@ try {
     await Promise.resolve();
     delete navigator.clipboard;
     const answer = {
-      summary,
+      summary: ${JSON.stringify(tagSummary.summary)},
+      noDuplicateChip: ${JSON.stringify(tagSummary.noDuplicateChip)},
       context: menu.getAttribute("aria-label"),
       items: [...menu.querySelectorAll(".menu-item")].map(item => item.textContent),
       copied,
@@ -1021,8 +1038,7 @@ try {
     document.activeElement.id === "test-inline-ref"`);
   await chrome.evaluate('document.getElementById("test-inline-ref").remove()');
 
-  await openPanel();
-  const direct = await clickControl(TAG_CHIP);
+  const direct = await clickControl("#test-inline-tag");
   const opened = await chrome.evaluate(`
     document.querySelector(${JSON.stringify(REF_MENU)})?.contains(document.activeElement) === true`);
   await pressKey("Escape", "Escape", 27);
@@ -1036,6 +1052,7 @@ try {
   await chrome.evaluate(`${SELECTOR}.click()`);
   const closed = await chrome.evaluate(`!document.querySelector(${JSON.stringify(REF_MENU)}) &&
     document.querySelector(".source-ref-selector-panel").hidden`);
+  await chrome.evaluate('document.getElementById("test-inline-tag").remove()');
   result.tagMenu.repeatClick = { direct, opened, chooserOpened, closed };
   // A press on the Working tree tab, from the tag's page, switches at once.
   await openPanel();

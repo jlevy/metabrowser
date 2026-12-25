@@ -72,13 +72,13 @@ def _enclosing_blocks(css: str, index: int) -> list[str]:
 
 
 def test_overview_text_has_one_inset_at_every_width() -> None:
-    """Host text starts on the tab label; no container query moves it.
+    """Host text starts on the shared outer edge; no container query moves it.
 
     The card's width still follows KPress's bands, but the text inset is declared once,
-    on the host in the screen rules and inside no ``@container`` block. When it
-    followed the README's prose inset, the panel labels stepped from 0.75 to 4 to
-    2.5 rem as the pane widened. tests/test_folder_overview_alignment.py measures the
-    edge in Chrome; this holds the declaration where Chrome is not installed.
+    on the host in the screen rules and inside no ``@container`` block, at ``0px`` so
+    section headings and surface bodies align directly with their underline rule, the
+    README card edge, and sibling tabs. tests/test_folder_overview_alignment.py measures
+    the edge in Chrome; this holds the declaration where Chrome is not installed.
     """
 
     css = _overview_rules()
@@ -87,7 +87,7 @@ def test_overview_text_has_one_inset_at_every_width() -> None:
     scope = _enclosing_blocks(css, declarations[0])
     assert not [prelude for prelude in scope if prelude.startswith("@container")], scope
     assert scope == ["@media screen", ".folder-overview-host"]
-    assert "--folder-overview-text-inset: var(--file-tab-padding-x);" in css
+    assert "--folder-overview-text-inset: 0px;" in css
 
 
 def test_the_readme_card_fills_the_same_column_as_every_other_panel() -> None:

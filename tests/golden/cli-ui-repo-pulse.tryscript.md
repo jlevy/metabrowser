@@ -94,29 +94,14 @@ $ node tests/dom/repo-pulse-session.js
           "spdxId": "MIT",
           "href": "/view/LICENSE",
           "tooltip": "MIT License"
-        },
-        "latestReleaseTag": "v1.2.0",
-        "ci": {
-          "state": "success",
-          "label": "Passing",
-          "tone": "success",
-          "icon": "circleCheck"
         }
       },
       "unsafeAndFailure": {
         "forkUrl": null,
-        "releaseHref": null,
         "licenseLabel": "Custom License",
         "licenseSpdx": null,
-        "ci": {
-          "state": "failure",
-          "label": "Failing",
-          "tone": "error",
-          "icon": "circleX"
-        },
         "singularStar": "star"
       },
-      "pendingCiTone": "warning",
       "provisionalModes": {
         "pendingCold": "pending",
         "pendingCounters": 0,
@@ -173,7 +158,7 @@ $ node tests/dom/repo-pulse-session.js
           100
         ],
         "cadenceFirstTip": "Nov 11 – Nov 17, 2024 · 4 commits (2 authors)",
-        "contributorCount": 5,
+        "contributorCount": 4,
         "contributorsTotal": 7,
         "recentKinds": [
           "commit:add pulse panel",
@@ -219,12 +204,6 @@ $ node tests/dom/repo-pulse-session.js
             "tagName": "v0.9.0-rc.1",
             "title": "Release Candidate 1",
             "isPrerelease": true,
-            "hasPublishedEpoch": true
-          },
-          {
-            "tagName": "v0.8.0",
-            "title": "Demo 0.8.0",
-            "isPrerelease": false,
             "hasPublishedEpoch": true
           }
         ],
@@ -999,13 +978,6 @@ $ node tests/dom/repo-pulse-session.js
             "tag": "v1.7.0-rc.1",
             "href": "/view/#pulse-releases",
             "rowTip": "Release 1.7 RC1 (Pre-release)",
-            "hasAgeText": true,
-            "ageHasTip": true
-          },
-          {
-            "tag": "v1.6.0",
-            "href": "/view/#pulse-releases",
-            "rowTip": "Release 1.6",
             "hasAgeText": true,
             "ageHasTip": true
           }

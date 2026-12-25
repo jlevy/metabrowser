@@ -250,15 +250,15 @@ ref it is, whether it is trunk, and whether `HEAD` is on it.
 Ref chips come in two explicit named builder forms, never restyled from their
 surrounding context:
 
-- **Compact (default `.git-ref`):** Used in space-tight contexts—Git commit history
-  lines, ref-chooser dropdown menus and list rows, hover cards, and dense tables—where
-  the box uses `--compact-chip-height`, `--compact-chip-padding-inline`, and
-  `--git-ref-font-size` in `src/metabrowser/static/styles.css`.
+- **Compact (default `.git-ref`):** Used in space-tight contexts—the Files-tab branch
+  chooser trigger (`source-ref-selector.js`), Git commit history lines, ref-chooser
+  dropdown menus and list rows, hover cards, and dense tables—where the box uses
+  `--compact-chip-height`, `--compact-chip-padding-inline`, and `--git-ref-font-size` in
+  `src/metabrowser/static/styles.css`.
 - **Standard (`.git-ref-standard` via `{ size: "standard" }`):** Used in prominent
-  headers—the Files-tab top-level branch chooser trigger (`source-ref-selector.js`),
-  pull-request headers, stack headers, `/pulls` wide rows, and commit page headers—where
-  the box uses `--badge-height`, trimmer `--tag-padding-inline`, and `--nav-font-size`
-  in `src/metabrowser/static/styles.css`.
+  headers—pull-request headers, stack headers, `/pulls` wide rows, and commit page
+  headers—where the box uses `--badge-height`, trimmer `--tag-padding-inline`, and
+  `--nav-font-size` in `src/metabrowser/static/styles.css`.
 
 Nothing about a chip follows the text it sits in.
 When the type was a ratio of that text and the box stayed one height, a name sat level

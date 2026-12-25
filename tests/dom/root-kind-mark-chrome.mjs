@@ -199,11 +199,9 @@ const INFO_ICON = `(() => {
 async function checkCheckoutDetails() {
   const chooser = "#nav-source-ref .source-ref-selector-toggle";
   const chip = `${chooser} .git-ref`;
-  const currentChip = "#source-ref-selector-current .git-ref-action";
   const chooserOpen = `document.querySelector(${JSON.stringify(chooser)})
     .getAttribute("aria-expanded") === "true"`;
   const revisionCopy = "#root-details .git-commit-revision-copy";
-  const menu = "[data-ref-action-menu]";
   await browser.waitFor(`document.querySelector(${JSON.stringify(chip)}) !== null`, STEP_MS);
   const state = await browser.evaluate(`(() => {
     const chip = document.querySelector(${JSON.stringify(chip)});
@@ -272,58 +270,20 @@ async function checkCheckoutDetails() {
   );
   await click(TRIGGER);
   await click(chip);
-  await browser.waitFor(
-    `${chooserOpen} && document.querySelector(${JSON.stringify(currentChip)}) !== null`,
-    STEP_MS,
-  );
+  await browser.waitFor(chooserOpen, STEP_MS);
   check(
-    "clicking the branch opens the chooser with current-source actions in its summary",
+    "clicking the branch opens the chooser with a single-line mode heading",
     await browser.evaluate(`(() => {
       const current = document.getElementById("source-ref-selector-current");
-      const chip = current.querySelector(".git-ref-action");
-      return current.textContent === ${JSON.stringify(`Working tree · ${state.branch}`)} &&
-        chip.textContent === ${JSON.stringify(state.branch)} &&
-        chip.matches(".git-ref-local") &&
-        current.closest(".source-ref-selector-panel").hidden === false;
+      const panel = current.closest(".source-ref-selector-panel");
+      const box = current.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      return current.textContent === "Local mode" &&
+        current.querySelector(".git-ref, button") === null &&
+        panel.hidden === false &&
+        box.left >= bounds.left && box.right <= bounds.right;
     })()`),
   );
-  await click(currentChip);
-  await browser.waitFor(`document.querySelector(${JSON.stringify(menu)}) !== null`, STEP_MS);
-  const menuState = await browser.evaluate(`(() => {
-    const menu = document.querySelector(${JSON.stringify(menu)});
-    return {
-      open: menu.contains(document.activeElement),
-      label: menu.getAttribute("aria-label"),
-      labels: [...menu.querySelectorAll(".menu-item")].map(item => item.textContent),
-      url: menu.querySelector("a")?.href,
-    };
-  })()`);
-  check(
-    "the working tree's current branch menu offers copy and GitHub",
-    menuState.open &&
-      menuState.label === `Local branch ${state.branch}` &&
-      menuState.labels.join("|") === "Copy Branch Name|Open on GitHub" &&
-      menuState.url === `https://github.com/Octo/Demo/tree/refs/heads/${state.branch}`,
-    JSON.stringify(menuState),
-  );
-  await click(`${menu} button`);
-  check(
-    "the branch menu copies its full name and stays open",
-    (await browser.evaluate("window.rootDetailsClipboard")) === state.branch &&
-      (await browser.evaluate(
-        `document.querySelector(${JSON.stringify(menu)})?.contains(document.activeElement)`,
-      )),
-  );
-  const escaped = await browser.evaluate(`(() => {
-    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
-      key: "Escape", bubbles: true, cancelable: true,
-    }));
-    return document.activeElement.matches(${JSON.stringify(chooser)}) &&
-      document.querySelector(${JSON.stringify(menu)}) === null;
-  })()`);
-  check("Escape closes the branch menu and restores the visible chooser's focus", escaped);
-  await click(chooser);
-  await browser.waitFor(chooserOpen, STEP_MS);
   const closedWithoutFocus = await browser.evaluate(`(() => {
     const chooser = document.querySelector(${JSON.stringify(chooser)});
     document.querySelector(${JSON.stringify(TRIGGER)})
@@ -335,14 +295,7 @@ async function checkCheckoutDetails() {
     closedWithoutFocus,
   );
   await click(chooser);
-  await click(currentChip);
-  await browser.waitFor(`document.querySelector(${JSON.stringify(menu)}) !== null`, STEP_MS);
-  await click(chooser);
-  check(
-    "the source button replaces ref actions with the chooser",
-    (await browser.evaluate(chooserOpen)) &&
-      (await browser.evaluate(`document.querySelector(${JSON.stringify(menu)}) === null`)),
-  );
+  await browser.waitFor(chooserOpen, STEP_MS);
   await click(chooser);
   check("a second source-button click closes the chooser", !(await browser.evaluate(chooserOpen)));
   await browser.evaluate("delete navigator.clipboard");

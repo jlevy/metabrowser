@@ -165,7 +165,7 @@ export function mountFileOverviewPanel(
  */
 export function createFileOverviewPanel(mb, palette, projectionPool, rollupControls) {
   return Object.freeze({
-    label: "File Overview",
+    label: "Files Summary",
     placement: /** @type {const} */ ("summary"),
     presentation: /** @type {const} */ ("surface"),
     required: false,

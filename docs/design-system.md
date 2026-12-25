@@ -914,6 +914,22 @@ comment beside the steps for the one case, a navigation pane dragged very wide i
 window, where that is not exact.
 `tests/test_reading_column_chrome.py` measures the steps in headless Chrome.
 
+Every view host mounted with `.content-body` inherits this outer gutter and
+`--reading-inset` directly from `.content-body`—plugins never replace horizontal padding
+on their host container.
+Only the three full-bleed viewer hosts are exempt: `.metabrowser-binary-host` (hex
+dump), `.metabrowser-html-host` (sandboxed iframe), and `.metabrowser-pdf-host` (PDF
+canvas). `test_content_body_hosts_preserve_shared_outer_gutter` in
+`tests/test_design_vocabulary.py` enforces this across all manifests and stylesheets.
+
+Inside that shared outer gutter, each view uses one of three horizontal width roles:
+
+| Width role | Token | Views |
+| --- | --- | --- |
+| Reading column | `--doc-measure` | Markdown documents, Overview, pull request Conversation / Guided Review / Checks, commits |
+| Wide dashboard | `--content-wide-max-width` | Pulse, Activity, Contributors, and Treemap (each opts into `--reading-unit` when the nav pane is collapsed) |
+| Full pane | Pane width less outer gutters | Source, Diff, Table, Event Log |
+
 ### Reading Width
 
 Prose reads at a width the reader sets, in **characters**, through “Max text width” in
@@ -1535,7 +1551,9 @@ console line or an error’s own text is not held to it.
 An icon that identifies a link’s destination goes before its label in reading order.
 The icon stays on the same line as the adjacent label text.
 The rest of the link wraps with the surrounding prose.
-Inline icons use their glyph’s natural width and a thin space beside the label.
+Inline icons use their glyph’s natural width and a CSS inline-padding thin-space gap
+(`--link-icon-gap` in `src/metabrowser/static/styles.css`, never a generated Unicode
+space glyph that fonts may lack) beside the label.
 Link cards use the navigation row’s icon gap.
 A resolved file link, its tooltip, and the file’s navigation row use the same file-type
 glyph and theme-aware color.
@@ -1713,8 +1731,8 @@ what `.field` owns.
 
 | Use | Height token | Components |
 | --- | --- | --- |
-| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in commit history, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
-| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in the Files-tab branch chooser trigger, pull-request and stack headers, `/pulls` wide rows, and commit headers |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in the Files-tab branch chooser trigger, commit history, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in pull-request and stack headers, `/pulls` wide rows, and commit headers |
 | Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
 | Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
@@ -2030,6 +2048,13 @@ The pull request and stack ages and a guided review’s chip beside its step lab
 this rule. Inline prose already shares a baseline, and Checks and requirement rows use
 baseline flex or grid alignment.
 Standalone chips keep their own capital centering.
+
+**Leading icons and disclosures align to the first line on multiline rows.** When a
+leading icon or disclosure chevron applies to a multi-row or wrapping item
+(`.mb-object-row--wide-row`, `.mb-object-row--nav-row`, `.github-pull-title`), the
+leading slot occupies row 1 only (`"lead title trail"` / `". meta trail"`) and centers
+within the first line (`align-self: start; min-height: 1lh;`), never vertically centered
+across multiple lines.
 `tests/dom/github-pull-header-chrome.mjs` and
 `tests/dom/github-stack-page-layout-chrome.mjs` put zero-height inline markers beside
 the actual label and adjacent text to measure their baselines, including the Merged
@@ -2972,8 +2997,8 @@ Resolve its complete host-owned `svg`, `className`, and `style` descriptor with
 filename matcher, SVG, or palette into a component.
 The navigation tree, plugin views, and aggregate rows therefore change together when a
 file type is added. Ordinary inline file links draw at the same `--icon-glyph` height as
-navigation, with their SVG’s intrinsic aspect ratio and a thin space before the text.
-They reserve no fixed-width slot; navigation keeps its column.
+navigation, with their SVG’s intrinsic aspect ratio and `--link-icon-gap` padding before
+the text. They reserve no fixed-width slot; navigation keeps its column.
 Display contexts such as a view header and measured treemap labels keep their explicit
 glyph sizing.
 
@@ -3501,7 +3526,7 @@ the same gutter and keep the card’s edge.
 `tests/test_overview_readme_toc_chrome.py` measures the prose and rail against the
 opened file, and the shared edge in each band.
 
-The **File Overview** section begins expanded: one control row with the Files / Bytes
+The **Files Summary** section begins expanded: one control row with the Files / Bytes
 measure and the `.filter-check` **Show ignored** checkbox, the same as navigation’s,
 then three tally rows, **Files**, **Ignored**, and **Total** set off by a hairline, then
 the legend and the Details table, under no heading of their own, since they ask the same
@@ -4130,6 +4155,13 @@ ref section. Everywhere branches and tags appear outside the navigation chooser,
 ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) and
 its uniform ref menu rather than ad-hoc “View branch” or “View tag” buttons.
 
+**Section-level dividers.** Horizontal divider rules belong only at top-level section
+headers, never above or below sub-section headings or secondary rails inside a section.
+Sub-section headings that introduce a multi-row list and drill-down link still use
+`.section-heading` (`<h3>`, `--body-font-size`, `--text`, `border-bottom: 0`) regardless
+of column width; muted `--label-font-size` labels are reserved for inline key/value
+metadata.
+
 ### Overview Summarizes Peer Tabs
 
 Every summary section on `Overview` (`O`) is a briefer, collapsible projection of a peer
@@ -4138,6 +4170,12 @@ detail tab (`Activity`, `Contributors`, `Commits`, `Pulls`, `Issues`, and `Treem
 separate simplified component.
 That keeps key facts concise above the fold while the `README` starts immediately below,
 and ensures drilling into any peer tab feels like expanding the same surface.
+
+**Uniform preview cap.** Every preview list on `Overview` (`Top Contributors`,
+`Recent Branches`, `Releases`, and `Recent Activity`) shares `OVERVIEW_PREVIEW_LIMIT`
+(`src/metabrowser/settings.py` and
+`src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js`) so peer summary lists stay
+visually balanced above the `README`.
 
 ### Spread Complementary Information Across Wide Panes
 
@@ -4151,10 +4189,10 @@ panes:
 
 - **Wide panes:** float legends, metadata rails, companion charts, paired lists, and
   master-detail panes side by side whenever horizontal room improves scanning—for
-  example, aligned 15 rem right rails on `Overview` (`Pulse Overview` About with recent
-  releases, `File Overview` legend, `README` TOC), side-by-side `Top Contributors` and
-  `Branches`, single-row KPI strips, side-by-side commit-cadence and weekday charts,
-  two-column `Branches` and `Tags`, side-by-side `Contributors` directory and
+  example, aligned 15 rem right rails on `Overview` (`Repo Summary` About with recent
+  releases, `Files Summary` legend, `README` TOC), side-by-side `Top Contributors` and
+  `Recent Branches`, single-row KPI strips, side-by-side commit-cadence and weekday
+  charts, two-column `Branches` and `Tags`, side-by-side `Contributors` directory and
   hairline-separated profile panel, and wider X-axis tick density on timelines.
 - **Narrow panes:** stack those same pairs vertically with zero horizontal clipping and
   no nested scrollboxes.
@@ -4641,15 +4679,12 @@ source to that action.
 The `W` shortcut opens the same list.
 The list spans the pane to give ref names, commit IDs, and ages room.
 
-The chooser begins with a compact current-source summary: **Working tree** and its
-branch or detached commit, or **Pinned revision** and the ref or commit being served.
-A named branch or tag has its shared
-[action menu](project/architecture/arch-interface-git-history.md#action-menu) in this
-summary, with copy and open actions.
-The panel keeps its width when a ref name is long.
-The chip shrinks to fit the summary, and its action and accessible name still use the
-full ref.
-Closing that action menu with Escape returns focus to the outer chooser button.
+The chooser begins with a quiet single-line mode heading: **Local mode** for a
+checkout’s working tree, **Local mode · read-only revision** for a revision pinned from
+a local checkout, **Cloud mirror mode** for a cloud mirror, or **Local mirror mode** for
+a local repository mirror.
+It does not repeat the trigger’s ref chip or add a duplicate action button at the top of
+the panel. The mode line truncates if the pane is narrow so the panel keeps its width.
 
 The chooser has a tab for each list, a filter box, and one row per ref.
 A mirror’s tabs are **Branches** and **Tags**, and a checkout’s are **Working tree**,
@@ -5007,6 +5042,14 @@ read as a total of the heading’s row rather than the size of its group.
 - **Accessible name.** The dot is hidden from assistive technology, so the heading reads
   its name and its count: Chrome names a Files section “OLDER 10,004 files”, in the
   label register’s capitals.
+- **Sliced previews qualify their totals.** When a heading introduces a capped preview
+  slice rather than the whole population (`Top Contributors`, `Recent Branches`,
+  `Releases`), the heading passes a `"Total"` suffix to `headingTallyHtml` (e.g.,
+  `Top Contributors · 8 Total`, `Releases · 26 Total`, with the numeral bold in
+  `.heading-tally-figure` and `Total` regular in `.heading-tally`) so readers can tell
+  the full population from the preview rows below; narrow-rail sub-headings stay concise
+  so the heading, tally, and drill-down link fit on one line.
+  Full lists on peer detail tabs keep plain counts.
 - **A row of a tree is not a heading.** A Pulls stack group’s row says its stack’s size,
   “Stack #286 · 4 pulls”, in this place, beside its name after a dot, but it is a row
   that opens and closes, in the nav’s type and the text’s ink, not a heading over a

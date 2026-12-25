@@ -139,17 +139,9 @@ $ node tests/dom/pulse-session.js
         "legacyActivityRefs": null
       },
       "viewHeaderRelease": {
-        "descExternalHref": "https://github.com/octo/demo/releases/tag/v2.0.0",
-        "htmlPointsToInAppFragment": true,
-        "clickOpenedTarget": {
-          "target": {
-            "path": "",
-            "fragment": "pulse-releases"
-          },
-          "opts": {
-            "viewId": "pulse"
-          }
-        }
+        "omitsReleaseLink": true,
+        "omitsReleaseItem": true,
+        "omitsCiItem": true
       },
       "ghActivityProjection": {
         "state": "current",
