@@ -23,6 +23,9 @@ const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const root = path.resolve(__dirname, "../..");
 const RETRY_AT = "2026-12-20T16:00:00Z";
+// The clock every surface is asked on: the hold's own day, an hour before it lifts, so a
+// surface that read another clock would name the date as well as the time.
+const NOW_MS = Date.parse("2026-12-20T15:00:00Z");
 const LAST_SUCCESS = {
   outcome: "succeeded",
   message: null,
@@ -114,6 +117,7 @@ function said(notice) {
         isGithub: true,
         formatInteger: String,
         metadataWork: mb.refreshWork(null, metadata),
+        nowMs: NOW_MS,
       });
       return {
         show: desc.metadataStatus.showNotice,
@@ -128,7 +132,7 @@ function said(notice) {
           null,
           null,
           ui,
-          { isGithub: true, formatInteger: String },
+          { isGithub: true, formatInteger: String, nowMs: NOW_MS },
         ).githubNotice,
       ),
     activity: (state, fields) =>
@@ -137,7 +141,7 @@ function said(notice) {
           updates,
           { state, activity_items: [], event_items: [], ...fields },
           ui,
-          { isGithub: true, githubInFlight: false },
+          { isGithub: true, githubInFlight: false, nowMs: NOW_MS },
         ).githubNotice,
       ),
     contributors: (state, fields) =>
@@ -146,7 +150,7 @@ function said(notice) {
           contributorsGit,
           { state, rows: [], ...fields },
           {},
-          { isGithub: true },
+          { isGithub: true, nowMs: NOW_MS },
         ).githubNotice,
       ),
   };
@@ -164,7 +168,7 @@ function said(notice) {
           surface,
           show,
           message: message === null ? null : String(message).replace(/Retry$/u, ""),
-          holdText: mb.refreshHoldText(fields.hold),
+          holdText: mb.refreshHoldText(fields.hold, NOW_MS),
         });
       }
     }

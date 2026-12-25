@@ -447,7 +447,8 @@ export function formatPulseFragment(options = {}) {
  *   pinStale: boolean,
  *   ghError?: unknown,
  *   fallbackText?: string,
- * }} options
+ *   nowMs?: number,
+ * }} options `nowMs` is the clock a held attempt's time is said on.
  * @returns {GitHubActivityNotice}
  */
 export function describeGitHubActivityNotice(ghAct, options) {
@@ -485,7 +486,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
       noticeSeverity = policy.severity;
       noticeMessage =
         failureKind === "rate_limited"
-          ? sdk.rateLimitText(resetAt)
+          ? sdk.rateLimitText(resetAt, options.nowMs)
           : sdk.refreshFailureText(failureKind, {}, fallback);
       offer = noticeOffer(policy.action);
     } else if (!ghHasData && options.ghError) {
@@ -512,7 +513,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
     if (!showNotice && !ghHasData && hold !== null) {
       showNotice = true;
       noticeSeverity = "warning";
-      noticeMessage = sdk.refreshHoldText(hold);
+      noticeMessage = sdk.refreshHoldText(hold, options.nowMs);
       offer = noticeOffer("retry");
     }
   }
@@ -630,6 +631,7 @@ function parseBranchPullChips(raw) {
  *   pulseError?: unknown,
  *   ghError?: unknown,
  *   pinStale?: boolean,
+ *   nowMs?: number,
  * }} [options]
  * @returns {PulseViewDescription}
  */
@@ -717,6 +719,7 @@ export function describePulseView(
     pinStale,
     ghError: options.ghError,
     fallbackText: "Could not load GitHub pulse data; showing local Git metrics.",
+    nowMs: options.nowMs,
   });
 
   const defaultBranch =

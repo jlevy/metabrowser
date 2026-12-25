@@ -67,6 +67,16 @@ def test_a_hold_with_nothing_saved_says_why(notices: dict[str, Any]) -> None:
             assert row["message"] == row["holdText"], row
 
 
+def test_a_notice_says_the_time_on_the_callers_clock(notices: dict[str, Any]) -> None:
+    """Each surface is asked on the hold's own day, so the time it names stands alone."""
+    timed = [row for row in notices["matrix"] if row["state"] == "absent" and row["holdText"]]
+    assert timed
+    for row in timed:
+        if row["reason"] != "self_ceiling":
+            assert "/" not in row["holdText"], row
+            assert row["message"] is not None and "/" not in row["message"], row
+
+
 def test_no_notice_prints_a_raw_stamp(notices: dict[str, Any]) -> None:
     for row in notices["matrix"]:
         assert notices["retryAt"] not in str(row["message"]), row

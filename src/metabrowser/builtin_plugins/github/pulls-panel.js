@@ -421,11 +421,15 @@ function pullsCount(count, formatCount) {
 /**
  * What a list's last refresh failure says to a reader. Paging checks the settled
  * state, while the operational status can keep showing it during a recovery attempt.
+ * A rate limit names when it lifts on *nowMs*'s clock.
  * @param {PullsEnvelope} envelope
- * @param {{includeWhileRefreshing?: boolean}} [options]
+ * @param {{includeWhileRefreshing?: boolean, nowMs?: number}} [options]
  * @returns {{text: string, help: "install" | "update" | null, action: RefreshOutcomePolicy["action"], outcome: string, at: string | null} | null}
  */
-export function refreshFailure(envelope, { includeWhileRefreshing = false } = {}) {
+export function refreshFailure(
+  envelope,
+  { includeWhileRefreshing = false, nowMs = Date.now() } = {},
+) {
   const last = envelope.last_refresh;
   if (
     last === null ||
@@ -436,7 +440,7 @@ export function refreshFailure(envelope, { includeWhileRefreshing = false } = {}
   }
   if (last.outcome === "rate_limited") {
     return {
-      text: rateLimitText(last.reset_at ?? null),
+      text: rateLimitText(last.reset_at ?? null, nowMs),
       help: null,
       action: refreshOutcomePolicy(last.outcome)?.action ?? "retry",
       outcome: last.outcome,
@@ -621,7 +625,7 @@ export function describePulls(envelope, page) {
     model.operation = describeOperationalStatus(model.connection, false);
     return model;
   }
-  const failure = refreshFailure(envelope, { includeWhileRefreshing: true });
+  const failure = refreshFailure(envelope, { includeWhileRefreshing: true, nowMs: page.nowMs });
   const holding =
     envelope.fetched > 0 ||
     page.rows.length > 0 ||

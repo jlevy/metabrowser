@@ -1235,7 +1235,8 @@ export function capDetailGitIds(gitIds, maxIds = MAX_CONTRIBUTOR_DETAIL_IDS) {
  *   ghError?: unknown,
  *   pinStale?: boolean,
  *   updatedAt?: string | null,
- * }} [options]
+ *   nowMs?: number,
+ * }} [options] `nowMs` is the clock a held attempt's time is said on.
  * @returns {ContributorsViewDescription}
  */
 export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, options = {}) {
@@ -1304,7 +1305,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         severity: policy.severity,
         message:
           failureKind === "rate_limited"
-            ? sdk.rateLimitText(resetAt)
+            ? sdk.rateLimitText(resetAt, options.nowMs)
             : sdk.refreshFailureText(
                 failureKind,
                 {},
@@ -1332,7 +1333,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       githubNotice = Object.freeze({
         show: true,
         severity: "warning",
-        message: sdk.refreshHoldText(hold),
+        message: sdk.refreshHoldText(hold, options.nowMs),
         ...noticeOffer("retry"),
       });
     }
