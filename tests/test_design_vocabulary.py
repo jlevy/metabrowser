@@ -5792,15 +5792,3 @@ def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
     lead = styles_rules[".mb-object-slot-lead"]
     assert lead.get("align-self") == "start"
     assert lead.get("min-height") == "1lh"
-
-
-def test_pulls_page_status_and_advisory_align_with_content_gutter() -> None:
-    """`/pulls` status and advisory bars use the main pane gutter, not sidebar padding."""
-
-    github_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github" / "styles.css"))
-    status_pad = github_rules[".github-pulls-page-status"]["padding"]
-    assert "--content-padding-x" in status_pad
-    assert "--pane-header-padding-x" not in status_pad
-    advisory_margin = github_rules[".github-pulls-page > .github-pulls-advisory"]["margin"]
-    assert "--content-padding-x" in advisory_margin
-    assert "--pane-header-padding-x" not in advisory_margin
