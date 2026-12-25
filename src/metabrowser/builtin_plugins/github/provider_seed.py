@@ -49,7 +49,10 @@ after, so a copy that an owner's write crossed is discarded and made again. One 
 write-ahead log nobody owns cannot be read that way, and that is how a stopped server
 leaves every store it wrote: its catalog and its log are copied as files into this
 build's store, and SQLite recovers the copy there
-(:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.copy_database`). One thread of
+(:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.copy_database`). So is one whose
+writer died inside a transaction and left a rollback journal, which is how the
+releases before write-ahead logs kept the catalog: the journal is rolled back in the
+copy, as that version's next start would roll it back where it lies. One thread of
 this process at a time is at a candidate (``pull_catalog._alone_at``).
 
 SQLite itself makes two exceptions for any reader of a database that a live process has
@@ -59,7 +62,9 @@ owner closes, removing its log and index, between this build's look at the files
 its opening them, the read-only open creates an empty ``-wal`` and a ``-shm`` beside
 the catalog, as the catalog's next opener would: no saved data changes, and the
 catalog file is untouched (measured 2026-12-25 on SQLite 3.55.0: a read-only open of a
-catalog in WAL mode with no log leaves a 0-byte ``-wal`` and a 32,768-byte ``-shm``).
+catalog in WAL mode with no log leaves a 0-byte ``-wal`` and a 32,768-byte ``-shm``; one
+that may not write the index, as a read where the store stands is opened, leaves the
+empty ``-wal`` alone).
 
 **What a failure leaves.** The copy is built under a name of its own beside the catalog
 and renamed into place without replacing
@@ -89,11 +94,14 @@ into when the reason has passed, and the write that asked fails with that reason
 Until the store is born, **a read answers from the best earlier store where it stands**
 (:func:`stand_in`): the version before showed what it had saved from that same catalog,
 and this one would otherwise show a repository never fetched. Only the catalog stands
-in, read-only and as this build reads its own. A payload is read from this build's
-store alone, so one that was not carried reads as one never fetched. Nothing is written
-for it, and it settles nothing: a list is committed against the state its writer read,
-so a write planned from an earlier store's catalog lands only in a store born from
-that same catalog (``pull_catalog._commit``).
+in, read-only and as this build reads its own. One left with its log, as a stopped
+server leaves it, is read in place too, through an index of the log that SQLite builds
+in its own memory, so the read needs no room for a copy and writes nothing
+(:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`). A payload
+is read from this build's store alone, so one that was not carried reads as one never
+fetched. Nothing is written for it, and it settles nothing: a list is committed
+against the state its writer read, so a write planned from an earlier store's catalog
+lands only in a store born from that same catalog (``pull_catalog._commit``).
 
 **Bounds.** One catalog is carried, of at most :data:`SEED_CATALOG_MAX_BYTES`, with at
 most :data:`SEED_BLOBS_MAX` payloads of :data:`SEED_BLOB_BYTES_MAX` together; at most
@@ -153,24 +161,39 @@ log = logging.getLogger(__name__)
 # and this build's list comes from GitHub, as for a repository first visited.
 #
 # Measured 2026-12-25 with devtools/bench_provider_seed.py on Linux (4 CPUs, ext4, a load
-# under 1.3): the first read of an unborn store, from finding no catalog to its answer,
-# as the median of 5 with the slowest. Beside a catalog of this schema: 30 ms (36) for
-# 3.1 MiB, 207 ms (209) for 29.4 MiB, 978 ms (1,004) for 145.3 MiB, and 2,928 ms (2,979)
-# for 474.2 MiB, so about 6.5 ms a MiB. Beside one of schema 5, whose upgrade builds the
-# title index and is the costliest: 45 ms (47) for 3.5 MiB, 396 ms (466) for 33.8 MiB,
-# 1,778 ms (2,100) for 167.1 MiB, and 5,459 ms (6,024) for 501.8 MiB, so about 11 ms a
-# MiB. The bound is therefore a carry of three to six seconds, once for a repository,
-# where the same list from GitHub is thousands of requests.
+# under 1.6): the first read of an unborn store, from finding no catalog to its answer,
+# with no payload to carry, as the median of 5 with the slowest. Beside a catalog of
+# this schema that its owner closed: 28 ms (29) for 3.1 MiB, 200 ms (204) for 29.3 MiB,
+# 923 ms (950) for 145.3 MiB, and 2,757 ms (2,767) for 474.7 MiB, so about 6 ms a MiB.
+# Beside one of schema 5, whose upgrade builds the title index and is the costliest:
+# 44 ms (65) for 3.5 MiB, 335 ms (341) for 33.8 MiB, 1,610 ms (1,701) for 167.1 MiB, and
+# 4,479 ms (4,576) for 500.4 MiB, so about 9 ms a MiB. The bound is therefore a carry of
+# three to five seconds, once for a repository, where the same list from GitHub is
+# thousands of requests.
+#
+# How the owner left the store changes little. With the owner at work and a page of
+# rows in its log, the same four sizes took 28 ms (28), 198 ms (202), 914 ms (950), and
+# 2,768 ms (2,830), and of schema 5 45 ms (48), 334 ms (337), 1,670 ms (1,790), and
+# 4,464 ms (4,507). Left with that log by an owner that was killed, which is copied as
+# files: 26 ms (27), 183 ms (192), 858 ms (862), and 2,579 ms (2,662), and of schema 5
+# 41 ms (41), 320 ms (418), 1,557 ms (1,591), and 4,297 ms (4,390).
 SEED_CATALOG_MAX_BYTES: Final = 512 * 1024 * 1024
 # How many stores of other formats are looked at. A source holds one for each provider
-# format that ever opened it and was not yet collected.
+# format that ever opened it and was not yet collected. Every store's name is read
+# whatever their number, and so is the record of a Reset in each, since the bound is on
+# what is opened and not on what is known of. Measured as above (--stores) in a source
+# of that many stores, each with a catalog and a Reset record: naming the candidates
+# took 0.1 ms (0.6) among 3, 0.8 ms (1.0) among 32, 5.9 ms (7.1) among 256, and 23.4 ms
+# (27.8) among 1,024; finding the last Reset 0.4 ms (2.5), 3.8 ms (4.0), 29.7 ms (30.4),
+# and 118.9 ms (119.3). A read pays both until the store is born or a stand-in is
+# remembered.
 SEED_STORES_MAX: Final = 32
 # How long a read waits for another process or thread that is carrying into the same
 # store, after which it answers from the store as it stands and the next read finds the
-# rows. Above the slowest carry measured at the bounds, 6.0 s for the catalog, 0.8 s to
+# rows. Above the slowest carry measured at the bounds, 4.6 s for the catalog, 0.8 s to
 # choose the payloads, and 0.8 s to copy them, so that a read arriving second still sees
-# the rows; on a slower disk the wait can end first, and that read answers as for a
-# repository not yet fetched.
+# the rows; on a slower disk the wait can end first, and that read answers from the
+# earlier store where it stands.
 SEED_READ_WAIT_S: Final = 10.0
 # How many payloads are carried with a catalog, and how many bytes of them. Kinds of
 # payload take turns, each giving the one it observed most recently
@@ -180,9 +203,9 @@ SEED_READ_WAIT_S: Final = 10.0
 # last. The rest are fetched when next wanted.
 #
 # Measured as above, with the payloads in equal numbers of five kinds. A payload costs
-# its file, not its size: 2,048 of 8 KiB added 554 ms to a carry (761 against 207,
-# 270 us each), and 2,048 of 64 KiB, which is the byte bound, 704 ms (736 against 32,
-# 344 us each); 500 added 225 ms, and 4,096 of one kind, before the count was set,
+# its file, not its size: 2,048 of 8 KiB added 517 ms to a carry (717 against 200,
+# 252 us each), and 2,048 of 64 KiB, which is the byte bound, 701 ms (730 against 29,
+# 342 us each); 500 added 209 ms, and 4,096 of one kind, before the count was set,
 # 1,056 ms. So the two bounds hold the copying under a second. Choosing them reads
 # every pointer the catalog holds (--pointers in the same tool): 21 ms (24) among
 # 20,000, 64 ms (66) among 100,000, 226 ms (258) among 500,000, and 795 ms (814) among
@@ -283,8 +306,10 @@ class Unread:
     """What a look answers for a candidate that reads only from a copy of it.
 
     Its log holds what no connection can read where the candidate stands, which is how
-    a stopped server leaves every store it wrote. The copy is made once, into this
-    build's store, and is then both the look and the carry (:func:`ensure_born`).
+    a stopped server leaves every store it wrote, or its writer died inside a
+    transaction and left a journal that only a connection that may write rolls back.
+    The copy is made once, into this build's store, and is then both the look and the
+    carry (:func:`ensure_born`).
     """
 
 
@@ -626,6 +651,15 @@ def stand_in(
     one whose list a reader cleared. The choice is remembered until a file of any
     candidate changes, a Reset is recorded, or a carry refuses one, so a read looks
     once, not every time.
+
+    Measured 2026-12-25 with ``devtools/bench_provider_seed.py --standing``, on the
+    machine of the bounds above: a read answered from a store its owner closed, has
+    open, or left with its log takes 1.2 to 1.4 ms, and the next 0.7 to 0.8 ms, for
+    catalogs from 3.0 to 166.6 MiB. A store left with a log and no index file beside
+    it is read through the pool's private copy for one request, which costs its size
+    and room in the temporary folder, and past ``COPY_MAX_BYTES`` in
+    :mod:`metabrowser.sqlite_access` it does not stand in. Nor does one left with a
+    journal, which no read rolls back.
     """
 
     if _exists(home / source_pulls_catalog(slug)) or _exists(home / source_pulls_birth(slug)):

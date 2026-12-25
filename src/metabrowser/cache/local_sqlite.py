@@ -29,7 +29,9 @@ directly. It enforces five invariants by construction:
    :data:`metabrowser.sqlite_access.COPY_MAX_BYTES`). A stopped server leaves such a log
    behind, so this is the ordinary state of a database nobody has open. A caller that
    keeps the copy (:meth:`LocalSqlitePool.copy_database`) has it made where it will
-   stay, bounded by what that caller allows.
+   stay, bounded by what that caller allows. A caller that reads another owner's
+   database and must write nothing beside it can ask for such a log to be read where it
+   stands (*in_place* of :meth:`LocalSqlitePool.read_connection`).
 5. **Deterministic teardown.** Pooled connections run ``PRAGMA optimize`` on clean write
    close and close automatically on :func:`metabrowser.storage_lease.cache_use_scope` exit,
    ``clear_pulls``, observed inode replacement, and between tests; forked children detach
@@ -106,6 +108,13 @@ _CANCELABLE_BUSY_SLICE_MS: Final = 50
 # Only waited when a cold immutable read observes a fresh mtime within this window.
 _RACY_MTIME_S: Final = 0.02
 _READ_RETRY_BUDGET_S: Final = 1.5
+# The oldest SQLite on which reading an unowned log where it stands was measured
+# (2026-12-25, and on 3.55.0; `tests/test_local_sqlite_wal.py` holds what was seen). Asked
+# to open a log's index read-only (`readonly_shm=1`), SQLite since 3.22.0 does not
+# believe an index no live connection vouches for, and reads the log through one it
+# builds in its own memory. A library older than 3.22.0 believes that file as it lies,
+# and one older than what was measured takes the private copy.
+UNOWNED_LOG_IN_PLACE_MIN_LIBRARY: Final = (3, 45, 1)
 # Disable CPython's per-connection LRU statement cache (matching sqlite_access._connection).
 # On free-threaded Python (3.14t, PEP 703 biased refcounting), a pooled connection with
 # check_same_thread=False prepares statements on worker threads; closing it from another
@@ -1621,6 +1630,7 @@ class LocalSqlitePool:
         inspect_header: Callable[[bytes], None] | None = None,
         deadline: float | None = None,
         private_copy: bool = True,
+        in_place: bool = False,
     ) -> T:
         """Execute *fn* on a read-only connection, retrying lock-free validation races."""
         return run_retried_read(
@@ -1633,6 +1643,7 @@ class LocalSqlitePool:
                 inspect_header=inspect_header,
                 deadline=deadline,
                 private_copy=private_copy,
+                in_place=in_place,
             ),
             fn,
             deadline=deadline,
@@ -1650,6 +1661,7 @@ class LocalSqlitePool:
         inspect_header: Callable[[bytes], None] | None = None,
         deadline: float | None = None,
         private_copy: bool = True,
+        in_place: bool = False,
     ) -> Generator[sqlite3.Connection]:
         """Yield a read-only connection following the four-case read-only WAL matrix.
 
@@ -1664,7 +1676,13 @@ class LocalSqlitePool:
           ``COPY_MAX_BYTES``). With *private_copy* false it raises
           :class:`UnownedLogError` and copies nothing: for a caller that reads only where
           the database stands, and copies it elsewhere when it cannot
-          (:meth:`copy_database`).
+          (:meth:`copy_database`). With *in_place* the log is first read where it
+          stands, through an index of it that SQLite builds in its own memory, which
+          writes and creates nothing beside the database and has no bound on its size;
+          the copy is made only where that cannot be done. That is for a caller that
+          reads another owner's database, as the one thread of its process that is at
+          it: closing any other descriptor of the files would drop the lock that
+          keeps an arriving writer's checkpoint from under the read.
         """
         # Try Case 1 first when a slot already exists with an active pooled connection.
         while True:
@@ -1781,6 +1799,7 @@ class LocalSqlitePool:
             inspect_header=inspect_header,
             deadline=deadline,
             private_copy=private_copy,
+            in_place=in_place,
         ) as conn:
             yield conn
 
@@ -1796,6 +1815,7 @@ class LocalSqlitePool:
         inspect_header: Callable[[bytes], None] | None,
         deadline: float | None,
         private_copy: bool,
+        in_place: bool,
     ) -> Generator[sqlite3.Connection]:
         """Run cold ``0 -> 1`` read-only admission and open under Case 2, Case 3, or Case 4."""
         # First observe cold while checking whether a slot exists (and registering an
@@ -1815,6 +1835,7 @@ class LocalSqlitePool:
                     inspect_header=inspect_header,
                     deadline=deadline,
                     private_copy=private_copy,
+                    in_place=in_place,
                 ) as conn:
                     yield conn
                 return
@@ -1892,6 +1913,50 @@ class LocalSqlitePool:
                         yield case3_conn
                     finally:
                         _close_reader_cleanly(case3_conn)
+                    return
+
+            # Case 4 where the database stands, for a caller that asked. `readonly_shm=1`
+            # has SQLite open the log's index read-only; with no live connection to vouch
+            # for that file it does not map it, and reads the log into an index in its own
+            # memory for each read. An index file has to exist, whatever it holds. Where
+            # there is none, on an older library, and wherever the open fails, the read
+            # goes on to the copy below.
+            if (
+                in_place
+                and obs.shm is not None
+                and sqlite_access.library_version() >= UNOWNED_LOG_IN_PLACE_MIN_LIBRARY
+            ):
+                standing: sqlite3.Connection | None = None
+                try:
+                    standing = sqlite3.connect(
+                        obs.path.as_uri() + "?mode=ro&readonly_shm=1",
+                        uri=True,
+                        timeout=BUSY_TIMEOUT_MS / 1000.0,
+                        isolation_level=None,
+                        cached_statements=_CACHED_STATEMENTS,
+                    )
+                    _configure_read_connection(
+                        standing,
+                        read_opcodes=read_opcodes,
+                        deadline=deadline,
+                        value_max_bytes=value_max_bytes,
+                        cache_kib=cache_kib,
+                    )
+                    standing.execute("BEGIN")
+                    standing.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+                    standing.execute("ROLLBACK")
+                    current = os.lstat(obs.path)
+                    if (current.st_dev, current.st_ino) != (obs.main.dev, obs.main.ino):
+                        raise OSError(errno.ESTALE, "the database changed while it was opened")
+                except (sqlite3.Error, OSError):
+                    if standing is not None:
+                        _close_reader_cleanly(standing)
+                        standing = None
+                if standing is not None:
+                    try:
+                        yield standing
+                    finally:
+                        _close_reader_cleanly(standing)
                     return
 
             # Case 4: Unowned or unwritable dirty WAL -> bounded private 0700 $TMPDIR copy.
@@ -2617,6 +2682,7 @@ __all__ = [
     "DIR_LOCK_TIMEOUT_S",
     "LOCAL_SQLITE_POOL",
     "MAINTENANCE_LOCK_NAME",
+    "UNOWNED_LOG_IN_PLACE_MIN_LIBRARY",
     "WAL_AUTOCHECKPOINT_PAGES",
     "WAL_FALLBACK_CHECKPOINT_BYTES",
     "WRITE_RETRY_BUDGET_S",

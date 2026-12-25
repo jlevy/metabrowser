@@ -1409,6 +1409,35 @@ def test_a_store_that_cannot_be_written_shows_what_the_earlier_version_kept(
     assert changed(theirs, snapshot(earlier)) == []
 
 
+@pytest.mark.parametrize("owner", OWNERS)
+def test_a_store_left_with_its_log_stands_in_where_no_copy_of_it_can_be_made(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, owner: str
+) -> None:
+    """A stopped server's store answers reads where it stands, with no copy and no write.
+
+    Every server leaves its store with a log. On a disk with no room, the temporary
+    folder's included, this build can neither carry that store nor copy it to read it,
+    and the version before showed its list all the same. So the read goes to the store
+    where it stands: what the log holds is shown, whatever the store's size, and no
+    byte of the earlier store is written.
+    """
+
+    earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
+    with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
+        pass
+    theirs = snapshot(earlier)
+    no_room = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    monkeypatch.setattr(provider_seed, "_could_be_written", lambda _home, _slug: False)
+    monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
+    monkeypatch.setattr(sqlite_access, "_private_copy", _raising(no_room))
+    for _ in range(2):
+        assert _numbers(repository) == [1, 2, 99]
+        _as_a_new_process()
+    assert not _own(repository).exists()
+    LOCAL_SQLITE_POOL.close_all()
+    assert changed(theirs, snapshot(earlier)) == []
+
+
 def test_a_failure_nobody_expects_is_said_once_for_a_read(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

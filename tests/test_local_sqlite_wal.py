@@ -1022,6 +1022,156 @@ def test_a_read_that_may_not_copy_says_the_log_is_unowned(
         assert _fingerprint(home) == before
 
 
+def _made_in(db: sqlite3.Connection) -> list[int]:
+    return [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
+
+
+def _no_copy(*_args: object) -> Path:
+    raise AssertionError("a private copy was made of a database to be read where it stands")
+
+
+# What the index file beside a log nobody owns can hold: SQLite believes none of it.
+_INDEX_LEFT = ("as its owner left it", "as it was before the owner's last commit", "empty", "noise")
+
+
+@pytest.mark.parametrize("index", _INDEX_LEFT)
+@pytest.mark.usefixtures("leases_released")
+def test_a_log_nobody_owns_is_read_where_it_stands_with_nothing_written_or_copied(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, index: str
+) -> None:
+    """Asked to, the pool reads what a killed owner committed last, and writes nothing.
+
+    The rows are in the log alone, newer than the database's main file, and nobody has
+    the log open. SQLite, told it may not write the log's index, reads the log through
+    an index it builds in its own memory, so what the index file holds does not count,
+    and no byte beside the database is written, created, or copied. The bound on one
+    request's private copy, set here below the database, is not this read's.
+    """
+
+    home, relative, _target = theirs
+    database = home / relative
+    shm = Path(f"{database}-shm")
+    with owned_by_another_process(database, _ONE_MORE):
+        pass
+    earlier = shm.read_bytes()
+    with owned_by_another_process(database, [("INSERT INTO made VALUES (?)", [101])]):
+        pass
+    if index == "as it was before the owner's last commit":
+        shm.write_bytes(earlier)
+    elif index == "empty":
+        shm.write_bytes(b"")
+    elif index == "noise":
+        shm.write_bytes(os.urandom(len(earlier)))
+    monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
+    monkeypatch.setattr(sqlite_access, "_private_copy", _no_copy)
+    before = snapshot(home / "theirs")
+    for _ in range(2):
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True) == [
+            0,
+            1,
+            2,
+            100,
+            101,
+        ]
+    assert changed(before, snapshot(home / "theirs")) == []
+
+
+@pytest.mark.parametrize("why", ["no index file", "an older library"])
+@pytest.mark.usefixtures("leases_released")
+def test_a_log_that_cannot_be_read_where_it_stands_is_read_from_a_copy_as_before(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """Where SQLite cannot read the log in place, asking for it changes nothing.
+
+    SQLite opens no log without an index file beside it, and a library older than the
+    one measured is not asked: the read takes the private copy, a caller that allows
+    none hears that the log is unowned, and nothing is created beside the database.
+    """
+
+    home, relative, _target = theirs
+    copy = sqlite_access._private_copy  # pyright: ignore[reportPrivateUsage]
+    copies: list[Path] = []
+
+    def counted(obs: sqlite_access.Observation, scratch: Path) -> Path:
+        copies.append(scratch)
+        return copy(obs, scratch)
+
+    with _left(home, relative, "left by an owner that was killed, with rows in the log") as rows:
+        if why == "no index file":
+            os.unlink(f"{home / relative}-shm")
+        else:
+            oldest = local_sqlite.UNOWNED_LOG_IN_PLACE_MIN_LIBRARY
+            monkeypatch.setattr(
+                sqlite_access, "library_version", lambda: (*oldest[:2], oldest[2] - 1)
+            )
+        monkeypatch.setattr(sqlite_access, "_private_copy", counted)
+        before = snapshot(home / "theirs")
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True) == rows
+        assert len(copies) == 1
+        with pytest.raises(UnownedLogError):
+            LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True, private_copy=False)
+        assert changed(before, snapshot(home / "theirs")) == []
+
+
+_ARRIVES = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=0.2)
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("INSERT INTO made VALUES (200)")
+print(*db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone(), flush=True)
+if sys.argv[2] == "closes":
+    db.close()
+print("done", flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.mark.parametrize("then", ["stays", "closes"])
+@pytest.mark.usefixtures("leases_released")
+def test_an_owner_that_arrives_during_a_read_in_place_moves_nothing_under_it(
+    theirs: tuple[Path, str, str], then: str
+) -> None:
+    """One read is one moment of the database, whatever an owner that arrives does.
+
+    The owner writes a row, checkpoints, and stays or closes, all while a read is open.
+    The read holds the lock a checkpoint needs, so the row goes to the log, no page of
+    the main file moves, and the owner's close removes neither the log nor its index:
+    the read answers as it began, and no entry beside the database comes or goes. The
+    next read then sees a moment of its own.
+    """
+
+    home, relative, _target = theirs
+    folder = home / "theirs"
+    with _left(home, relative, "left by an owner that was killed, with rows in the log") as rows:
+        names = sorted(entry.name for entry in folder.iterdir())
+        main = (home / relative).read_bytes()
+        with LOCAL_SQLITE_POOL.read_connection(home, relative, in_place=True) as db:
+            db.execute("BEGIN")
+            assert _made_in(db) == rows
+            owner = subprocess.Popen(
+                [sys.executable, "-c", _ARRIVES, str(home / relative), then],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert owner.stdout is not None
+                answer = owner.stdout.readline().split()
+                assert answer[::2] == ["1", "0"], owner.communicate(timeout=10)
+                assert owner.stdout.readline().strip() == "done"
+                assert _made_in(db) == rows
+                assert (home / relative).read_bytes() == main
+                assert sorted(entry.name for entry in folder.iterdir()) == names
+                db.execute("ROLLBACK")
+                assert _made_in(db) in (rows, [*rows, 200])
+            finally:
+                owner.kill()
+                owner.communicate(timeout=10)
+        assert sorted(entry.name for entry in folder.iterdir()) == names
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True) == [*rows, 200]
+
+
 @pytest.mark.parametrize("how", KEPT_AS)
 @pytest.mark.usefixtures("leases_released")
 def test_copy_database_refuses_a_database_past_the_callers_bound(

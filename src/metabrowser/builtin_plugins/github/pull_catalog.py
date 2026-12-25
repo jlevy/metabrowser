@@ -649,12 +649,14 @@ def _database_at(
     write: bool = False,
     read_opcodes: int = 100_000,
     private_copy: bool = True,
+    in_place: bool = False,
 ) -> Generator[sqlite3.Connection]:
     """:func:`_database` for the catalog at *relative* below *home*.
 
     This build's own, or the one another version keeps, which only a read ever opens
     (:func:`_look_at_candidate`, :func:`_read`). *private_copy* false reads it only where
-    it stands (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`).
+    it stands, and *in_place* reads a log nobody owns where it stands before it copies
+    (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`).
     """
     try:
         if write:
@@ -676,6 +678,7 @@ def _database_at(
                 cache_kib=_CATALOG_CACHE_KIB,
                 inspect_header=_inspect_catalog_header,
                 private_copy=private_copy,
+                in_place=in_place,
             ) as connection:
                 yield connection
     except NotSqliteDatabaseError as exc:
@@ -735,7 +738,7 @@ def _read[T](
     if standing is None:
         return attempt()
     try:
-        return _read_at(home, standing.catalog, fn, read_opcodes=read_opcodes)
+        return _read_at(home, standing.catalog, fn, read_opcodes=read_opcodes, in_place=True)
     except (NewerCatalogError, UnknownCatalogError, CatalogUnusableError) as exc:
         # What stood in when it was looked at no longer does, and it is not this
         # build's catalog to refuse: this build's store has none.
@@ -810,6 +813,7 @@ def _read_at[T](
     *,
     read_opcodes: int = 100_000,
     private_copy: bool = True,
+    in_place: bool = False,
 ) -> T:
     """Run *fn* on a read connection to a catalog another version keeps, at *relative*.
 
@@ -819,7 +823,12 @@ def _read_at[T](
     with _alone_at(home, relative):
         return run_retried_read(
             lambda: _database_at(
-                home, relative, write=False, read_opcodes=read_opcodes, private_copy=private_copy
+                home,
+                relative,
+                write=False,
+                read_opcodes=read_opcodes,
+                private_copy=private_copy,
+                in_place=in_place,
             ),
             fn,
         )
@@ -2176,7 +2185,7 @@ def _candidate_busy(exc: sqlite3.Error | OSError) -> provider_seed.CarryDeferred
     """*exc*, met while a candidate and nothing else was being read, as why the carry waits.
 
     The candidate's owner is writing it or holds it locked, a journal lies beside it
-    that only its owner may roll back, or its files cannot be opened or read: each is
+    that cannot be rolled back in a copy, or its files cannot be opened or read: each is
     :class:`~.provider_seed.CandidateBusyError`, which counts against the candidate while
     its files stay as they are. Two are conditions of this process and count against
     nothing: no memory is ``None``, for the caller to raise as it is, and no room is
@@ -2233,7 +2242,8 @@ def _look_at_candidate(
     newer version before anything is opened, and :func:`_state` admits only a schema this
     build has or upgrades, with a checkpoint it reads. ``None`` for any other, which is
     left as it is. :data:`~.provider_seed.UNREAD` for one whose log no connection reads
-    in place, the state a stopped server leaves: it is read from its copy
+    in place, the state a stopped server leaves, and for one whose writer died inside a
+    transaction and left its journal: it is read from its copy
     (:func:`_stage_candidate`), never from one in the temporary folder, so nothing but
     the candidate is touched here and a failure is the candidate's alone
     (:func:`_candidate_busy`).
@@ -2261,14 +2271,16 @@ def _look_where_it_stands(home: Path, relative: str) -> provider_seed.Carriable 
     """Whether a read can answer from the catalog at *relative*, and when its list was fetched.
 
     For :func:`~.provider_seed.stand_in`: what a read of this build's own catalog admits,
-    a schema it reads without upgrading, through the read every catalog gets, a private
-    copy of an unowned log included. ``None`` for a catalog this build does not read so.
+    a schema it reads without upgrading, through the read every catalog gets. A log
+    nobody owns, which is how a stopped server leaves its store, is read where it stands
+    and nothing is written beside it or copied; only one with no index file beside it
+    is read from a private copy. ``None`` for a catalog this build does not read so.
     What says nothing about the catalog is raised, a directory that is not private
     among it: the same read may pass once the reader has put that right.
     """
 
     try:
-        return _fetched(_read_at(home, relative, _state))
+        return _fetched(_read_at(home, relative, _state, in_place=True))
     except PrivateStorageError:
         raise
     except (*_NOT_CARRIED, OversizedUnrecoveredWalError):
@@ -2291,10 +2303,12 @@ def _stage_candidate(
     log no connection reads in place is copied as its files, the main file and the log,
     into this build's store, where opening the copy recovers it as its owner's next
     start would have: a stopped server leaves every catalog it wrote so, and a catalog
-    past what one request may copy was otherwise never carried. Either way the copy is
-    then given a rollback journal, which folds a log into it and leaves the file alone
-    the whole database, and what :func:`_look_at_candidate` would say of the candidate
-    is read from the copy.
+    past what one request may copy was otherwise never carried. One whose writer died
+    inside a transaction is copied with its journal, which the same opening rolls back:
+    the releases before write-ahead logs left a catalog so when they were killed in a
+    write. Either way the copy is then given a rollback journal, which folds a log into
+    it and leaves the file alone the whole database, and what
+    :func:`_look_at_candidate` would say of the candidate is read from the copy.
 
     ``None`` for a candidate that turns out not to be one this build keeps; the copy is
     the caller's to remove. The pool says whose a failure of the copy is. One of
