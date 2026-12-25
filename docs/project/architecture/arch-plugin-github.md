@@ -1229,6 +1229,24 @@ read-only caches.
   a contributor never waits behind background batches.
   The server never reads that choice off a body’s shape: a view’s automatic batch can
   hold one login and no commit, and it waits for every hold an automatic ask waits for.
+- **A view asks for what its rows lack.** The Contributors tab and Overview’s Top
+  Contributors each keep one standing ask (`createIdentityAsk` in
+  `builtin_plugins/folder/contributors-model.js`) for the commits and logins their rows
+  still lack (`collectEnrichmentTargets`, the selected contributor’s first, so a capped
+  batch always names the row a reader chose).
+  A question is sent once for each hold its answers name, so the answer to one POST
+  never starts the next, and a view answered with a failed job asks again when that
+  job’s backoff lifts; nothing is sent while a job runs or a hold stands.
+  The view in view asks as the reader’s page; one kept behind another tab asks
+  `speculative`, from the share for work nobody is looking at, and asks afresh when it
+  comes into view, since a refusal from that share alone names no hold.
+  A batch that `joined` a running job was dropped, because a job reads only what its own
+  ask named, so the `"github-contributors"` source (`static/plugin-sdk-views.js`) sends
+  it again when that job ends; a contributor’s own lookup joins only a job for the same
+  contributor. The browser keeps no record of which targets a job took: the server alone
+  knows. The `identities` parts of `tests/dom/contributors-session.js` and
+  `tests/dom/repo-pulse-session.js` run both surfaces against
+  `tests/dom/contributors-recorded-server.js`, which answers as these routes do.
 - **Unlinked is GitHub’s answer, never the lack of one.** A row reads **Unlinked** only
   where `attributions_by_oid` holds null under its sample commit.
   A row with no key there is `unknown` (`ContributorIdentity`): not asked yet, being
@@ -1378,7 +1396,8 @@ null when nothing names it.
   again then, behind what it shows, while a surface holds it and the page is shown, and
   whenever a surface takes it; a hold that names no time (`self_ceiling`) is read again
   only then. An automatic ask the server held is not spent, so the read after a lift asks
-  again ([Revalidation](arch-object-model.md#revalidation)).
+  again ([Revalidation](arch-object-model.md#revalidation)). A view’s ask for its rows’
+  GitHub identities is not spent by a failed job either ([Contributors](#contributors)).
 
 ## Background Prefetch
 

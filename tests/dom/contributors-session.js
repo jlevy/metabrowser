@@ -5,16 +5,21 @@
 // `mountCounterpart(corner, page, { view: "contributors" })` + `preferredView` on the exact
 // production sources.
 //
-// `node tests/dom/contributors-session.js` prints one JSON record;
-// `tests/test_contributors_session.py` holds it to invariants and
-// `tests/golden/cli-ui-contributors.tryscript.md` pins the transcript.
+// `node tests/dom/contributors-session.js` prints one JSON record, and
+// `node tests/dom/contributors-session.js identities` prints the stories of
+// `contributors-identity-stories.js`: what the tab asks GitHub about its rows' accounts.
+// `tests/test_contributors_session.py` holds both to invariants and
+// `tests/golden/cli-ui-contributors.tryscript.md` pins the transcripts.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
+const { runIdentityStories } = require("./contributors-identity-stories.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
+// Which record to print: the session's steps, or the `identities` stories.
+const PART = process.argv[2] ?? "steps";
 
 const emitWarning = process.emitWarning;
 process.emitWarning = (warning, ...rest) => {
@@ -729,6 +734,19 @@ async function main() {
   const viewMod = await import(pathToFileURL(viewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
 
+  if (PART === "identities") {
+    const identities = await runIdentityStories({
+      assert,
+      createMiniDocument,
+      viewMod,
+      gitEnv: SAMPLE_GIT_ENV,
+      gitDetail: SAMPLE_GIT_DETAIL,
+    });
+    process.stdout.write(`${JSON.stringify(identities, null, 2)}\n`);
+    return;
+  }
+  assert.equal(PART, "steps", `unknown part ${PART}`);
+
   // ── Step 1: Pure contributors-model.js unification, sorting, filtering, profile, Overview merge ──
   {
     const mergedDefault = model.describeContributorsView(
@@ -846,6 +864,16 @@ async function main() {
         unknown: model.describeContributorProfile(unknownBob, null, countsOnly, {}).identities
           .label,
       },
+      // A capped batch names the selected contributor's commit first.
+      cappedBatch: [
+        ...model.collectEnrichmentTargets(SAMPLE_GIT_ROWS, countsOnly, { maxBatch: 2 }).sampleOids,
+      ],
+      cappedBatchWithSelection: [
+        ...model.collectEnrichmentTargets(SAMPLE_GIT_ROWS, countsOnly, {
+          maxBatch: 2,
+          firstId: "git:dddddddddddd",
+        }).sampleOids,
+      ],
     };
 
     const detailWithIds = {

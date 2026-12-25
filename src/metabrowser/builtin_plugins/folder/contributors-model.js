@@ -592,10 +592,12 @@ function parseGitHubSnapshot(ghSnapshot) {
  * Collect unresolved commit OIDs and missing/stale GitHub logins (up to `maxBatch`) from a list
  * of local Git contributor rows against the current cached GitHub contributors snapshot.
  * OIDs already marked `null` (definitively unlinked) in `attributions_by_oid` are skipped.
+ * Rows are taken in order, the row `firstId` names ahead of the rest, so a capped batch
+ * always covers the contributor a reader selected.
  *
  * @param {readonly unknown[]} gitRows
  * @param {unknown} ghSnapshot
- * @param {{maxBatch?: number}} [options]
+ * @param {{maxBatch?: number, firstId?: string | null}} [options]
  * @returns {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>}
  */
 export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
@@ -606,6 +608,16 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
   if (!Array.isArray(gitRows) || gitRows.length === 0) {
     return Object.freeze({ sampleOids: Object.freeze([]), logins: Object.freeze([]) });
   }
+  const firstId = options.firstId ?? null;
+  /** @param {unknown} raw @returns {boolean} */
+  const isFirst = (raw) =>
+    firstId !== null &&
+    raw !== null &&
+    typeof raw === "object" &&
+    /** @type {Record<string, unknown>} */ (raw).id === firstId;
+  const ordered = gitRows.some(isFirst)
+    ? [...gitRows.filter(isFirst), ...gitRows.filter((raw) => !isFirst(raw))]
+    : gitRows;
   const { attributionsByOid, attributionsByGitId, profilesByLower } =
     parseGitHubSnapshot(ghSnapshot);
   /** @type {string[]} */
@@ -617,7 +629,7 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
   /** @type {Set<string>} */
   const seenLogins = new Set();
 
-  for (const raw of gitRows) {
+  for (const raw of ordered) {
     if (!raw || typeof raw !== "object") {
       continue;
     }
@@ -659,6 +671,105 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
   return Object.freeze({
     sampleOids: Object.freeze(sampleOids),
     logins: Object.freeze(logins),
+  });
+}
+
+/**
+ * A view's standing ask for the GitHub identities of the rows it shows. The view calls
+ * `want` on every paint with what its rows still lack (`collectEnrichmentTargets`), and
+ * one question is asked once for each hold its answers name:
+ *
+ * - Nothing is sent while GitHub is being asked or the snapshot's hold stands.
+ * - A question is sent when it is new, or when the snapshot names another hold than the
+ *   last answer to it did: the backoff a failed job left has lifted, or a held ask is free
+ *   to go. Asking used to spend the question whatever the answer, so a view answered with
+ *   a failure never asked again (mb-fonb). The answer to one POST still never starts the
+ *   next, whatever either clock says, because the same answer names the same hold.
+ * - An ask that ended with no answer of its own, superseded by a reader's Retry or
+ *   aborted with its projection, was never judged: it is forgotten, and `revisit` lets the
+ *   view ask again.
+ * - A request that failed stays asked, so a server that cannot answer is not asked in a
+ *   loop; the view's notice offers Retry.
+ *
+ * The tab in view asks as a visible page. A view kept behind another tab asks
+ * speculatively, from the share kept for work nobody is looking at (`gh_budget.py`), which
+ * is refused without a word when that share is spent: `forget` when the view comes into
+ * view asks again as the page the reader is looking at. The server alone knows which
+ * targets a job took, so nothing here records them.
+ *
+ * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error" | "refresh">} handle
+ * @param {Pick<MetabrowserPublicSdk, "refreshWork" | "autoRefreshHeld">} sdk
+ * @param {{revisit: () => void}} options `revisit` repaints the view, which asks again
+ */
+export function createIdentityAsk(handle, sdk, options) {
+  /** @type {{question: string, hold: string | null, answered: boolean} | null} */
+  let last = null;
+
+  /** @param {unknown} snapshot @returns {string | null} */
+  const holdNamed = (snapshot) => {
+    const hold = sdk.refreshWork(null, snapshot).hold;
+    return hold === null ? null : `${hold.reason}@${hold.retry_at ?? ""}`;
+  };
+
+  return Object.freeze({
+    /**
+     * @param {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>} targets
+     * @param {{inView: boolean}} view
+     */
+    want(targets, view) {
+      const snapshot = handle.get();
+      if (!snapshot || (targets.sampleOids.length === 0 && targets.logins.length === 0)) {
+        return;
+      }
+      if (
+        sdk.refreshWork(handle, snapshot).state === "in_flight" ||
+        sdk.autoRefreshHeld(snapshot)
+      ) {
+        return;
+      }
+      // The question is what is asked about, in any order: choosing another of the same
+      // rows asks nothing new.
+      const question = JSON.stringify([[...targets.sampleOids].sort(), [...targets.logins].sort()]);
+      const hold = holdNamed(snapshot);
+      if (last !== null && last.question === question && (!last.answered || last.hold === hold)) {
+        return;
+      }
+      const mine = { question, hold, answered: false };
+      last = mine;
+      const unjudged = () => {
+        if (last === mine) {
+          last = null;
+          options.revisit();
+        }
+      };
+      handle
+        .refresh({
+          sample_oids: [...targets.sampleOids],
+          logins: [...targets.logins],
+          ...(view.inView ? {} : { speculative: true }),
+        })
+        .then(
+          (answer) => {
+            if (answer === undefined) {
+              unjudged();
+            } else if (last === mine) {
+              mine.hold = holdNamed(answer);
+              mine.answered = true;
+            }
+          },
+          () => {
+            if (sdk.refreshWork(handle).state !== "failed") {
+              unjudged();
+            } else if (last === mine) {
+              mine.answered = true;
+            }
+          },
+        );
+    },
+    /** Forget what was asked, so the next `want` asks whatever its rows lack. */
+    forget() {
+      last = null;
+    },
   });
 }
 

@@ -8384,6 +8384,65 @@
         }
       }
 
+      /**
+       * Wait one poll interval, or until this run's work is cancelled.
+       *
+       * @returns {Promise<void>}
+       */
+      function pollWait() {
+        return new Promise((resolve) => {
+          const done = () => {
+            if (pollWaiterResolve === done) {
+              pollWaiterResolve = null;
+            }
+            resolve(undefined);
+          };
+          pollWaiterResolve = done;
+          pollTimer = setTimer(() => {
+            pollTimer = null;
+            done();
+          }, metadataPollMs);
+        });
+      }
+
+      /**
+       * Follow the job *env* says is running until an envelope says it has ended, and
+       * return that envelope; or the newest one read when this run is over first. A job
+       * still running after the last poll is a failure.
+       *
+       * @param {number} token
+       * @param {Record<string, unknown>} env
+       * @returns {Promise<Record<string, unknown>>}
+       */
+      async function pollUntilSettled(token, env) {
+        if (!targetLogin) {
+          lastSnapshot = env;
+          controls?.update(env, { freshness: "refreshing" });
+        }
+        let latest = env;
+        while (!disposed && token === runToken && pollCount < maxPolls) {
+          pollCount += 1;
+          await pollWait();
+          if (disposed || token !== runToken) {
+            return latest;
+          }
+          const next = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return latest;
+          }
+          latest = /** @type {Record<string, unknown>} */ (next);
+          lastSnapshot = latest;
+          if (latest.refreshing !== true) {
+            return latest;
+          }
+          controls?.update(latest, { freshness: "refreshing" });
+        }
+        if (!disposed && token === runToken && latest.refreshing === true) {
+          throw new Error("GitHub contributor refresh timed out.");
+        }
+        return latest;
+      }
+
       return {
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
@@ -8423,19 +8482,47 @@
             }
             return latest;
           }
-          const started = await postRefresh(token, body);
-          if (disposed || token !== runToken) {
-            return started?.contributors ?? lastSnapshot;
-          }
-          if (!started?.contributors) {
-            const fallback = await fetchStatus(token);
-            if (!disposed && token === runToken) {
-              lastSnapshot = fallback;
+          // An ask that joins a job already running is dropped: that job reads only what
+          // its own ask named (`start_refresh` in builtin_plugins/github/contributors.py).
+          // So once the job it joined has ended this ask is sent again, for the server to
+          // judge on its own. A contributor's own lookup joins only a job for that same
+          // contributor, which reads what it asked for. Each send follows a wait and
+          // counts as a poll, so a server that is always busy ends the wait as a job that
+          // never ends does.
+          const joinsOnlyItsOwn = asSent(body).selected === true;
+          for (;;) {
+            const started = await postRefresh(token, body);
+            if (disposed || token !== runToken) {
+              return started?.contributors ?? lastSnapshot;
             }
-            return fallback;
-          }
-          const env = /** @type {Record<string, unknown>} */ (started.contributors);
-          if (env.refreshing !== true) {
+            if (!started?.contributors) {
+              const fallback = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = fallback;
+              }
+              return fallback;
+            }
+            const env = /** @type {Record<string, unknown>} */ (started.contributors);
+            const dropped = started.refresh === "joined" && !joinsOnlyItsOwn;
+            // Poll until settled so explicit callers awaiting refresh(options) see updated data.
+            const settled = env.refreshing === true ? await pollUntilSettled(token, env) : null;
+            if (disposed || token !== runToken) {
+              return settled ?? env;
+            }
+            if (dropped && pollCount < maxPolls) {
+              pollCount += 1;
+              if (settled === null) {
+                // The job ended as this ask joined it.
+                await pollWait();
+                if (disposed || token !== runToken) {
+                  return env;
+                }
+              }
+              continue;
+            }
+            if (settled !== null) {
+              return settled;
+            }
             if (targetLogin) {
               const targeted = await fetchStatus(token);
               if (!disposed && token === runToken) {
@@ -8446,45 +8533,6 @@
             lastSnapshot = env;
             return env;
           }
-          if (!targetLogin) {
-            lastSnapshot = env;
-            controls?.update(env, { freshness: "refreshing" });
-          }
-          // Poll until settled so explicit callers awaiting refresh(options) see updated data.
-          let latest = env;
-          while (!disposed && token === runToken && pollCount < maxPolls) {
-            pollCount += 1;
-            await new Promise((resolve) => {
-              const done = () => {
-                if (pollWaiterResolve === done) {
-                  pollWaiterResolve = null;
-                }
-                resolve(undefined);
-              };
-              pollWaiterResolve = done;
-              pollTimer = setTimer(() => {
-                pollTimer = null;
-                done();
-              }, metadataPollMs);
-            });
-            if (disposed || token !== runToken) {
-              return latest;
-            }
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return latest;
-            }
-            latest = /** @type {Record<string, unknown>} */ (next);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
-            }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("GitHub contributor refresh timed out.");
-          }
-          return latest;
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {

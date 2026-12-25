@@ -632,7 +632,9 @@ tab and request none of its scripts, styles, or contributor routes.
   mark in the heading’s status slot says identities are on their way, and it is out of
   the flow, so its arrival moves nothing.
   While the tab waits with no account on screen it says why and offers Retry, as Pulse
-  and Activity do.
+  and Activity do. The tab in view asks as the reader’s page and asks afresh each time it
+  comes into view; [Contributors](arch-plugin-github.md#contributors) says when it asks
+  and what the server remembers.
 - **Overview drill-down and counterpart routing.** In `Pulse Overview` (`repo.pulse`),
   Overview Top Contributors applies the same GitHub identity merge
   (`mergeOverviewTopContributors`), offers **All contributors** to open `Contributors`

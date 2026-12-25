@@ -1248,3 +1248,139 @@ $ node tests/dom/repo-pulse-session.js
 }
 ? 0
 ```
+
+## Top Contributors’ GitHub Identities
+
+What Overview asks GitHub about its top contributors’ accounts.
+The production panel, store, and `"github-contributors"` source run against
+`tests/dom/contributors-recorded-server.js`, which answers the two contributors routes
+as the server does, on a clock the session moves.
+Each scene prints the requests since the scene before, with the time since Overview
+opened, and then the Top Contributors rows, which carry `@login` once GitHub has named
+an account.
+Overview `inView` asks as the reader’s page, and Overview kept behind another
+tab asks speculatively.
+
+```console
+$ node tests/dom/repo-pulse-session.js identities
+{
+  "stories": [
+    {
+      "story": "in view, Overview asks as the reader's page",
+      "scenes": [
+        {
+          "when": "Overview opens",
+          "inView": true,
+          "asked": [
+            "+0.00s GET contributors -> stale",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "GitHub has answered",
+          "inView": true,
+          "asked": [
+            "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
+            "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers",
+            "+2.00s GET contributors -> current",
+            "+2.00s POST {\"sample_oids\":[\"fae0000\"]} -> not_due"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob",
+            "Fae"
+          ]
+        }
+      ]
+    },
+    {
+      "story": "a job fails, and Overview asks again when the backoff lifts",
+      "scenes": [
+        {
+          "when": "Overview opens and its job fails",
+          "inView": true,
+          "asked": [
+            "+0.00s GET contributors -> stale",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started",
+            "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
+            "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers HTTP 500",
+            "+2.00s GET contributors -> stale, held (backoff) until +62.00s"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "a second before the backoff lifts",
+          "inView": true,
+          "asked": [],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "the backoff lifts",
+          "inView": true,
+          "asked": [
+            "+62.00s GET contributors -> stale",
+            "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started",
+            "+62.25s GET contributors -> stale, a job is running (7 times, the last at +63.75s)",
+            "+64.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers",
+            "+64.00s GET contributors -> current",
+            "+64.00s POST {\"sample_oids\":[\"fae0000\"]} -> not_due"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob",
+            "Fae"
+          ]
+        }
+      ]
+    },
+    {
+      "story": "behind another tab Overview asks speculatively, and in view as the reader's page",
+      "scenes": [
+        {
+          "when": "Overview is kept behind another tab, the speculative share spent",
+          "inView": false,
+          "asked": [
+            "+0.00s GET contributors -> stale",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"speculative\":true} -> not_due"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "the reader opens Overview",
+          "inView": true,
+          "asked": [
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started",
+            "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
+            "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers",
+            "+2.00s GET contributors -> current",
+            "+2.00s POST {\"sample_oids\":[\"fae0000\"]} -> not_due"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob",
+            "Fae"
+          ]
+        }
+      ]
+    }
+  ]
+}
+? 0
+```

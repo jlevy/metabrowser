@@ -11,6 +11,7 @@ import {
   CONTRIBUTORS_PAGE_LIMIT,
   capDetailGitIds,
   collectEnrichmentTargets,
+  createIdentityAsk,
   describeContributorProfile,
   describeContributorsView,
   formatContributorFragment,
@@ -260,19 +261,10 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   /** @type {ReturnType<typeof setTimeout> | null} */
   let searchDebounceTimer = null;
-  /** @type {string | null} */
-  let lastAutoEnrichSig = null;
-  /** @type {Set<string>} */
-  const batchedEnrichOids = new Set();
-  /** @type {Set<string>} */
-  const attemptedUnlinkedOids = new Set();
-
-  /** Forget which rows GitHub was asked about, so the next paint asks for every one again. */
-  function forgetEnrichment() {
-    lastAutoEnrichSig = null;
-    batchedEnrichOids.clear();
-    attemptedUnlinkedOids.clear();
-  }
+  // Whether this tab is the one in view, which decides how its rows are asked about: a
+  // tab kept behind another asks from the share for work nobody is looking at. The
+  // active-view subscription below says so at once; a host without one shows the tab.
+  let inView = true;
 
   // ── Root DOM structure ────────────────────────────────────────────────
   const instanceId = `folder-contributors-${++contributorsInstanceSequence}`;
@@ -614,6 +606,11 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {MetabrowserProjectionHandle | null} */
   const ghHandle = isGithub ? mb.objects.projection({ name: "github-contributors" }) : null;
   const unsubGh = ghHandle ? ghHandle.subscribe(() => repaint()) : () => {};
+  const identityAsk = ghHandle
+    ? createIdentityAsk(ghHandle, mb, { revisit: () => repaint() })
+    : null;
+  /** Forget which rows GitHub was asked about, so the next paint asks for every one again. */
+  const forgetEnrichment = () => identityAsk?.forget();
   // A reset of saved GitHub data drops every profile it was told, so the rows are asked
   // about again once the restarted projection answers.
   const unsubSavedData = isGithub ? mb.savedGitHubData.subscribe(forgetEnrichment) : () => {};
@@ -777,10 +774,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
    * Ensure the targeted `"github-contributors"` (`?login=...&recent_limit=10`) handle matches
    * the selected contributor on GitHub repositories, fetching their `recent_pulls` and profile.
    *
+   * A selected contributor with no login has no page of their own to ask for: the tab's
+   * standing ask names their commit first (`repaint`).
+   *
    * @param {import("./contributors-model.js").MergedContributorRow | null} selectedRow
-   * @param {boolean} pinStale
    */
-  function syncTargetedGitHubHandle(selectedRow, pinStale) {
+  function syncTargetedGitHubHandle(selectedRow) {
     const login = isGithub && selectedRow?.login ? selectedRow.login : "";
     if (!login) {
       if (targetedGhHandle) {
@@ -789,37 +788,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         targetedGhHandle.release();
         targetedGhHandle = null;
         targetedGhLogin = "";
-      }
-      // If GitHub has not answered for a row with a valid sample OID not yet queried or
-      // covered by the speculative batch, trigger one targeted lookup once no GitHub fetch
-      // is in flight.
-      if (
-        isGithub &&
-        ghHandle &&
-        !pinStale &&
-        selectedRow?.identity === "unknown" &&
-        selectedRow.sampleCommitOid &&
-        !batchedEnrichOids.has(selectedRow.sampleCommitOid) &&
-        !attemptedUnlinkedOids.has(selectedRow.sampleCommitOid)
-      ) {
-        const ghFreshness = ghHandle.freshness();
-        const ghSnap = ghHandle.get();
-        if (
-          ghFreshness !== "refreshing" &&
-          ghFreshness !== "pending" &&
-          ghSnap &&
-          !mb.autoRefreshHeld(ghSnap)
-        ) {
-          const rec = /** @type {Record<string, unknown>} */ (ghSnap);
-          const byOid =
-            rec.attributions_by_oid && typeof rec.attributions_by_oid === "object"
-              ? /** @type {Record<string, unknown>} */ (rec.attributions_by_oid)
-              : {};
-          if (!Object.hasOwn(byOid, selectedRow.sampleCommitOid) && rec.refreshing !== true) {
-            attemptedUnlinkedOids.add(selectedRow.sampleCommitOid);
-            void ghHandle.refresh({ sample_oids: [selectedRow.sampleCommitOid] }).catch(() => {});
-          }
-        }
       }
       return;
     }
@@ -886,7 +854,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** Fetch again for the rows shown now, forgetting which of them were already asked for. */
   function refreshFromNotice() {
     forgetEnrichment();
-    const targets = collectEnrichmentTargets(noticeRows, null);
+    const targets = collectEnrichmentTargets(noticeRows, null, { firstId: selectedId });
     return ghHandle?.refresh({
       sample_oids: [...targets.sampleOids],
       logins: [...targets.logins],
@@ -1767,38 +1735,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       ? (ghHandle.error() ?? (ghHandle.freshness() === "error" ? true : null))
       : null;
 
-    // Trigger bounded speculative GitHub enrichment once per unresolved batch (never on local-only).
-    const ghFreshness = ghHandle?.freshness() ?? "absent";
-    if (
-      isGithub &&
-      ghHandle &&
-      !pinStale &&
-      ghFreshness !== "refreshing" &&
-      ghFreshness !== "pending" &&
-      rawRows.length > 0 &&
-      ghSnap &&
-      !mb.autoRefreshHeld(ghSnap)
-    ) {
-      const ghObj = /** @type {Record<string, unknown>} */ (ghSnap);
-      if (ghObj.refreshing !== true) {
-        const targets = collectEnrichmentTargets(rawRows, ghSnap);
-        if (targets.sampleOids.length > 0 || targets.logins.length > 0) {
-          const batchSig = JSON.stringify(targets);
-          if (batchSig !== lastAutoEnrichSig) {
-            lastAutoEnrichSig = batchSig;
-            for (const oid of targets.sampleOids) {
-              batchedEnrichOids.add(oid);
-            }
-            void ghHandle
-              .refresh({
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                speculative: true,
-              })
-              .catch(() => {});
-          }
-        }
-      }
+    // The tab's standing ask for the identities its rows lack, the selected contributor's
+    // first so the capped batch always names the row the reader chose.
+    if (identityAsk && !pinStale && rawRows.length > 0) {
+      identityAsk.want(collectEnrichmentTargets(rawRows, ghSnap, { firstId: selectedId }), {
+        inView,
+      });
     }
 
     const desc = describeContributorsView(
@@ -1920,7 +1862,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     }
     renderedSelectedId = nextRenderedId;
     syncDetailHandle(desc.selectedRow);
-    syncTargetedGitHubHandle(desc.selectedRow, pinStale);
+    syncTargetedGitHubHandle(desc.selectedRow);
 
     const detailSnap = detailHandle?.get() ?? null;
     const detailError = detailHandle
@@ -1949,6 +1891,14 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const handleActiveChange = (active) => {
     if (disposed) {
       return;
+    }
+    const cameIntoView = active && !inView;
+    inView = active;
+    if (cameIntoView) {
+      // Coming into view, the tab asks afresh as the page the reader is looking at: what
+      // a background ask was refused, or a commit pushed since, is asked for again.
+      forgetEnrichment();
+      repaint();
     }
     const slot = findCounterpartSlot();
     if (!slot || typeof mb.mountCounterpart !== "function") {
@@ -2082,7 +2032,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       }
       if (ghHandle) {
         const { rows } = collectLoadedDirectory();
-        const targets = collectEnrichmentTargets(rows, null);
+        const targets = collectEnrichmentTargets(rows, null, { firstId: selectedId });
         const opts =
           targets.sampleOids.length > 0 || targets.logins.length > 0
             ? {
