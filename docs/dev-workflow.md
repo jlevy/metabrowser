@@ -982,17 +982,17 @@ before a regression fix where practical, keep implementation, documentation, and
 public-hygiene changes together when they describe one contract, and review the wheel
 contents as well as the diff for unintended files or private residue.
 
-**Drive CI and stacked PRs to green without pausing.** Treat a failing or cancelled
-check, a conflict against `main`, or an unreviewed layer as unfinished work rather than
-a checkpoint for user confirmation.
-When CI fails on a pull request or stack you own:
+**Recovering failing, cancelled, or conflicting CI.** When a pull request or stack you
+own has a failing check, a cancelled run, or a conflict against `main`:
 
-- Read the failing job logs and identify the root cause rather than guessing.
-- Land code or conflict fixes on the layer that owns the change, rebase upper layers
-  onto it, push, and watch `ci-ok` to completion across every layer.
-- Follow the active tbd review, addressing, and merge workflow through to its end state
-  by default; pause only when a real product or design choice, a missing policy grant,
-  or an unrecoverable external outage blocks progress.
+- For a failing check, inspect the failing job logs (`gh run view --log-failed` or the
+  job log API) and identify the root cause rather than guessing.
+- For a cancelled run, check whether a newer push superseded it (`cancel-in-progress`
+  cancels prior PR runs); if the current head’s run was cancelled without a replacement,
+  rerun it under `github-workflows`.
+- Land code or conflict fixes on the layer that owns the change, update stacks with
+  `gh stack sync` or `gh stack rebase --upstack` so every upper layer picks up the fix,
+  push, and watch `ci-ok` to green across every layer.
 
 **Changelog entries are fragments.** Put user-visible changes in the
 [CLI queue](../changelog.d/README.md) or
