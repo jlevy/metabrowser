@@ -77,7 +77,10 @@ from tests.github_pull_fixture import (
     make_v4_catalog,
     seed_catalog,
 )
-from tests.provider_store_support import snapshot
+from tests.provider_store_support import (
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    snapshot,
+)
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="owner-only cache is POSIX-only")
 
@@ -654,6 +657,7 @@ def _temporary(home: Path) -> list[str]:
     return sorted(entry.name for entry in staging.iterdir()) if staging.exists() else []
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_carried_blobs_are_whole_private_copies_and_their_source_is_only_read(home: Path) -> None:
     """Each blob arrives under its name with its bytes, this directory's own file."""
 
@@ -727,6 +731,7 @@ _NOT_WHAT_IT_NAMES = [
 @pytest.mark.parametrize(
     "spoil", _NOT_WHAT_IT_NAMES, ids=lambda spoil: spoil.__name__.strip("_").replace("_", " ")
 )
+@pytest.mark.usefixtures("leases_released")
 def test_a_blob_that_is_not_what_its_name_says_is_left_out_and_left_as_it_is(
     home: Path, spoil: Callable[[Path, Path, bytes], None]
 ) -> None:
@@ -750,6 +755,7 @@ def test_a_blob_that_is_not_what_its_name_says_is_left_out_and_left_as_it_is(
     assert _temporary(home) == []
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_a_blob_already_there_counts_only_with_the_bytes_it_names(home: Path) -> None:
     """A copy a crashed carry left is found again; a file of other bytes is not a copy."""
 
@@ -776,6 +782,7 @@ def test_a_blob_already_there_counts_only_with_the_bytes_it_names(home: Path) ->
     assert (home / blob_relative_path(_INTO, half_name)).read_bytes() == half
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_a_carry_of_nothing_creates_nothing(home: Path) -> None:
     """No blob directory is made for a store with no payload to bring, or none it can name."""
 

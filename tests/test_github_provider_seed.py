@@ -33,6 +33,7 @@ from typing import Any
 
 import pytest
 
+from metabrowser import storage_lease
 from metabrowser.builtin_plugins.github import (
     provider_format,
     provider_seed,
@@ -110,6 +111,7 @@ from tests.provider_store_support import (
     ANOTHER_FORMAT,
     built_apart,
     changed,
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
     snapshot,
     store_of_format,
 )
@@ -121,6 +123,9 @@ from tests.test_github_releases import (  # pyright: ignore[reportPrivateUsage]
     _sample_rest_releases,
     _seed_releases,
 )
+
+# Every test here opens more than one cache home.
+pytestmark = pytest.mark.usefixtures("leases_released")
 
 SOURCE = FixtureSource("https", CANONICAL)
 SLUG = SOURCE.slug
@@ -1540,3 +1545,17 @@ def test_a_rate_limit_the_earlier_version_met_still_holds_after_the_carry(
         assert hold is not None and hold["reason"] == "rate_limit"
         assert pull_list.parse_stamp(hold["retry_at"]) == reset
         assert not snapshot_of.wanted(repository, False)
+
+
+# ── The homes these tests open ─────────────────────────────────────────
+
+
+def test_a_store_built_apart_leaves_its_home_released(repository: ListedRepository) -> None:
+    """The home a store is built in is released when the store is built.
+
+    A lease held longer is a descriptor kept open for every store a test builds.
+    """
+
+    held = set(storage_lease._LEASES)  # pyright: ignore[reportPrivateUsage]
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    assert set(storage_lease._LEASES) == held  # pyright: ignore[reportPrivateUsage]

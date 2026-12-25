@@ -46,6 +46,9 @@ from tests.github_pull_fixture import (
     generated_item,
     seed_catalog,
 )
+from tests.provider_store_support import (
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+)
 
 SOURCE = FixtureSource("https", CANONICAL)
 STAMP = FETCHED_AT.isoformat().replace("+00:00", "Z")
@@ -731,6 +734,7 @@ def made(tmp_path: Path) -> tuple[Path, str, Path]:
     return home, "made/made.sqlite3", home / "made"
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_initialize_from_publishes_the_database_its_build_wrote(
     made: tuple[Path, str, Path],
 ) -> None:
@@ -755,6 +759,7 @@ def test_initialize_from_publishes_the_database_its_build_wrote(
     assert _staged(directory) == []
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_initialize_from_never_replaces_a_database_that_is_there(
     made: tuple[Path, str, Path],
 ) -> None:
@@ -787,6 +792,7 @@ def test_initialize_from_never_replaces_a_database_that_is_there(
 
 
 @pytest.mark.parametrize("how", ["declines", "raises", "leaves a journal", "leaves a log"])
+@pytest.mark.usefixtures("leases_released")
 def test_initialize_from_publishes_nothing_a_build_did_not_finish(
     made: tuple[Path, str, Path], how: str
 ) -> None:
@@ -813,6 +819,7 @@ def test_initialize_from_publishes_nothing_a_build_did_not_finish(
     assert _staged(directory) == []
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_initialize_from_clears_what_a_crashed_call_left_and_nothing_else(
     made: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
@@ -848,6 +855,7 @@ def test_initialize_from_clears_what_a_crashed_call_left_and_nothing_else(
     assert _rows(home / relative) == 3
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_initialize_from_waits_its_turn_and_then_gives_up(made: tuple[Path, str, Path]) -> None:
     """Held by another, the lock is waited for as long as asked, and nothing is staged."""
 
@@ -879,6 +887,7 @@ print(int(LOCAL_SQLITE_POOL.initialize_from(home, relative, build)))
 """
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_initialize_from_by_several_processes_publishes_one_whole_database(
     made: tuple[Path, str, Path],
 ) -> None:

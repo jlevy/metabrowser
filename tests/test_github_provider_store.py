@@ -72,10 +72,14 @@ from tests.provider_store_support import (
     ANOTHER_FORMAT,
     built_apart,
     catalog_of_format,
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
     snapshot,
     store_of_format,
 )
 from tests.test_github_pull_list import _provider  # pyright: ignore[reportPrivateUsage]
+
+# Every test here opens more than one cache home.
+pytestmark = pytest.mark.usefixtures("leases_released")
 
 SOURCE = FixtureSource("https", CANONICAL)
 

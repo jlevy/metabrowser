@@ -31,6 +31,9 @@ from tests.cache_home_fixture import (
     build_empty_home,
 )
 from tests.github_pull_fixture import CANONICAL, FETCHED_AT, generated_item, seed_catalog
+from tests.provider_store_support import (
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+)
 
 _SHELL = Path(metabrowser.__file__).parent / "static" / "plugin-sdk-views.js"
 _DEADLINE = re.compile(r"^ *const SAVED_DATA_CLEAR_TIMEOUT_MS = ([0-9][0-9_]*);$", re.MULTILINE)
@@ -47,6 +50,7 @@ def _page_deadline_ms() -> int:
     return int(found[0].replace("_", ""))
 
 
+@pytest.mark.usefixtures("leases_released")
 def test_the_page_outwaits_a_clear_that_waited_for_the_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
