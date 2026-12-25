@@ -8,8 +8,9 @@ points and preserves the content-derived ``revision``), stepping down ``per_page
 Tier 2 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
 (``kind="repo_releases"``, ``entity_key="<reader>"``) paired with a lightweight
 operational/stamp row in ``repo_ops`` (``key="repo_releases:<reader>"``) inside the
-unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``) without
-bumping ``CATALOG_SCHEMA``.
+unified per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`), without bumping
+``CATALOG_SCHEMA``.
 
 Oversized release bodies (``>= 4096`` JSON-escaped UTF-8 bytes) spill to the exact same
 ``kind="release-notes"``, ``entity_key="<reader>:release-<safe_id>"`` Tier 2 blob

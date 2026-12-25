@@ -6,7 +6,8 @@ and ``/api/updates`` provider sources stored in ``repo_ops``.
 through :mod:`.gh` with conditional ``If-None-Match`` ETags (``304 Not Modified`` spends
 zero rate-limit points and leaves the content-derived ``revision`` unchanged), rolling-merges
 normalized rows into ``repo_ops`` (under ``key = "repo_activity:<reader>"``) inside the
-unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``), decoupled from
+unified per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`), decoupled from
 ``checkpoint.revision`` and isolated per ``reader`` (``gh:<login>``).
 
 ``GET /api/plugin/github/activity`` reads strictly from disk and in-process memory in one
