@@ -51,6 +51,7 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogUnusableError,
     NewerCatalogError,
     UnknownCatalogError,
+    bear_store,
     catalog_refusal,
     failure_line,
     publish_page,
@@ -462,6 +463,8 @@ async def refresh_pull_list(
     try:
         repository = await claim_source(repository)
         source_claimed = True
+        # Before GitHub is asked: a store that cannot be born now could keep no page.
+        await _write_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
         await _write_catalog(repository, partial(upgrade_catalog, repository))
         login = await active_account()

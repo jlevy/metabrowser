@@ -963,9 +963,10 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
     A read answers from the earlier store where that can be read, and as for a
     repository never visited where it cannot. A write fails with the reason, however
     often it is made: none of these is a fault of the store to carry, so it is never
-    given up on. A refresh that GitHub answers ends as one whose cache cannot be
-    written, and no catalog stands in this build's store when the reason has passed:
-    the carry is then made, of the store that was the best all along.
+    given up on. A refresh ends as one whose cache cannot be written, before it asks
+    GitHub for a page it could not keep, and no catalog stands in this build's store
+    when the reason has passed: the carry is then made, of the store that was the best
+    all along.
 
     What the refresh tells its reader is a sentence about the carry and holds none of
     the failure's own text, which can name a file below the home.
@@ -976,7 +977,7 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
     kept = {store: snapshot(store) for store in (best, lesser)}
     where, function, failing, heard, readable = _NOT_NOW[reason]
     catalog = repository.home / source_pulls_catalog(SLUG)
-    _provider(monkeypatch, [generated_item(number) for number in (1, 2, 3)])
+    asked = _provider(monkeypatch, [generated_item(number) for number in (1, 2, 3)])
 
     with monkeypatch.context() as stopped:
         stopped.setattr(where, function, failing)
@@ -991,6 +992,7 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
         with pytest.raises(PullDataError) as refused:
             asyncio.run(refresh_pull_list(repository, "all", retry=True))
         assert refused.value.state == "cache_unwritable"
+        assert asked == [], "GitHub was asked for a page that could not be kept"
         why = heard_each_time[-1]
         if isinstance(why, provider_seed.CarryDeferredError):
             told = str(refused.value)
@@ -1355,6 +1357,12 @@ def test_a_store_that_cannot_be_written_shows_what_the_earlier_version_kept(
             "missing"
         )
         assert store.read_stamp(PULL_RECORD_BLOB_KIND, "1") is None
+        # What is asked of the catalog a write would touch is never asked of theirs.
+        with monkeypatch.context() as own_only:
+            asked_of_theirs = AssertionError("an earlier store was asked about this build's")
+            own_only.setattr(provider_seed, "stand_in", _raising(asked_of_theirs))
+            assert pull_catalog.upgrade_catalog(repository) is False
+            assert pull_catalog.catalog_refusal(repository.home, SLUG) is None
         if which == "this build's store" or modes_deny():
             # The directory's own refusal, or the home's that it cannot make one there.
             with pytest.raises((PermissionError, PrivateStorageError)):

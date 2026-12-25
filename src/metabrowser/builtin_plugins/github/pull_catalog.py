@@ -1258,8 +1258,28 @@ def write_catalog_refresh_timing(
         log.debug("could not keep pull-request catalog refresh timing: %s", exc)
 
 
+def bear_store(repository: ListedRepository) -> None:
+    """Settle the birth of this build's store before a refresh asks GitHub. Blocking.
+
+    A refresh keeps what GitHub answers in this build's store, and its first write to a
+    store that has never held anything carries an earlier version's catalog into it
+    (:func:`_bear`). Where that cannot be done now, the write fails, and it would fail
+    after every fetch with the request already spent: on a cache this process may not
+    write, on a disk with no room for the copy, while another process holds the store's
+    lock. So a refresh takes that step first. This carries, or raises what the write
+    would have raised. It creates no empty catalog, and does nothing for a store that is
+    born or has nothing to carry.
+    """
+
+    _bear(repository.home, repository.slug)
+
+
 def upgrade_catalog(repository: ListedRepository) -> bool:
-    """Prepare an existing v1/v3/v4/v5/v6/v7 cache locally. Return whether the current schema is ready."""
+    """Prepare an existing v1/v3/v4/v5/v6/v7 cache locally. Return whether the current schema is ready.
+
+    It asks about this build's own catalog, which the upgrade then writes, and never
+    about an earlier store a read would answer from.
+    """
     try:
 
         def inspect(db: sqlite3.Connection) -> tuple[bool, bool]:
@@ -1269,7 +1289,7 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
             listed = _state(db, allow_previous=True)
             return False, listed is not None and listed.source == repository.source
 
-        ready, should_upgrade = _read(repository.home, repository.slug, inspect)
+        ready, should_upgrade = _read(repository.home, repository.slug, inspect, stand_in=False)
         if ready or not should_upgrade:
             return ready
     except (FileNotFoundError, CatalogUnusableError, OversizedUnrecoveredWalError):
@@ -2092,12 +2112,20 @@ def catalog_row(home: Path, slug: str, number: int) -> PullListRow | None:
         return None
 
 
-def _initialize_path(home: Path, slug: str) -> None:
-    # A store that has never held anything is born from what an earlier version kept,
-    # before anything of it is created here: the empty catalog below would make it born
-    # with nothing. A carry that cannot be made now raises, so this write fails, creates
-    # nothing, and leaves the store unborn.
+def _bear(home: Path, slug: str) -> None:
+    """Carry what an earlier version kept into a store about to be written. Blocking.
+
+    A store that has never held anything is born from an earlier version's catalog
+    before a write creates anything of it: the empty catalog a write would create makes
+    the store born with nothing. A carry that cannot be made now raises, so the write
+    fails, creates nothing, and leaves the store unborn.
+    """
+
     _born(home, slug, wait_s=DIR_LOCK_TIMEOUT_S, creating=True)
+
+
+def _initialize_path(home: Path, slug: str) -> None:
+    _bear(home, slug)
     ensure_pulls_directory(home, slug)
     if not private_directory_is_writable(home, source_pulls_directory(slug)):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
