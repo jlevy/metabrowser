@@ -12,12 +12,10 @@ dual-stack, so it answers at ``[::1]`` as well as at the ``127.0.0.1`` it prints
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 import time
-import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -34,9 +32,10 @@ from tests.test_nav_metadata_chrome import (
     _log_tail,
     _private,
     _stop_server,
+    served_names,
 )
 
-pytestmark = pytest.mark.timeout(_BANNER_BUDGET_S + _SERVING_BUDGET_S + _SERVER_STOP_S + 10)
+pytestmark = pytest.mark.timeout(_BANNER_BUDGET_S + 2 * _SERVING_BUDGET_S + _SERVER_STOP_S + 10)
 
 _SERVING_URL = re.compile(r"^Serving .* at (http://\S+/view/)", re.MULTILINE)
 
@@ -68,12 +67,6 @@ def _printed_url(server: subprocess.Popen[str], log: Path) -> str:
             pytest.fail(f"the server exited before its banner: {_log_tail(log)!r}")
         time.sleep(0.05)
     pytest.fail(f"no banner within {_BANNER_BUDGET_S:g} s: {_log_tail(log)!r}")
-
-
-def _listed_names(origin: str) -> list[str]:
-    with urllib.request.urlopen(f"{origin}/api/tree", timeout=10) as response:
-        listing = json.load(response)
-    return sorted(entry["name"] for entry in listing["tree"])
 
 
 @pytest.mark.parametrize(
@@ -135,7 +128,7 @@ def test_a_server_answers_at_the_url_it_prints_for_its_host(
         # urllib sends the URL's own host, brackets and all, as the Host header, so
         # this is also the Host allowlist admitting the address the server printed.
         for reached in (printed_host, *also_answers_at):
-            assert _listed_names(f"http://{reached}:{printed.port}") == ["only.md"], reached
+            assert served_names(f"http://{reached}:{printed.port}") == ["only.md"], reached
         assert server.poll() is None, _log_tail(log)
     finally:
         _stop_server(server)
