@@ -520,6 +520,11 @@ A research record stays here while it informs open work, and moves to
 
 ## Reviews
 
+- [Online performance and offline graceful handling, 2026-12-25](reviews/review-2026-12-25-offline-online-graceful-handling.md):
+  end-to-end engineering design review of aggressive online prefetching, offline and
+  degraded-network resilience across cloud mirrors and local checkouts, the two-plane
+  connectivity model, the Refresh button status indicator, and a lightweight
+  fault-injection simulation harness
 - [Bead and spec audit, 2026-11-14](reviews/review-2026-11-14-bead-and-spec-audit.md):
   every bead closed, updated, or held in the audit after 0.12.0, with its evidence
 - [Changes to existing behavior in the v0.12 stack](reviews/review-2026-10-01-v012-changes-to-existing-behavior.md):
