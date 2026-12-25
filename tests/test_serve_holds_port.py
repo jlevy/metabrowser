@@ -16,10 +16,8 @@ folder's own file back from the address its server printed. Before, every pair o
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
-import urllib.request
 from pathlib import Path
 
 import pytest
@@ -35,19 +33,14 @@ from tests.test_nav_metadata_chrome import (
     _read_port,
     _stop_server,
     _wait_until_serving,
+    served_names,
 )
 
 # Pairs started, one after another: each is a fresh race for one port.
 _PAIRS = 3
 pytestmark = pytest.mark.timeout(
-    _PAIRS * 2 * (_BANNER_BUDGET_S + _SERVING_BUDGET_S + _SERVER_STOP_S) + 10
+    _PAIRS * 2 * (_BANNER_BUDGET_S + 2 * _SERVING_BUDGET_S + _SERVER_STOP_S) + 10
 )
-
-
-def _listed_names(port: int) -> list[str]:
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/tree", timeout=10) as response:
-        listing = json.load(response)
-    return sorted(entry["name"] for entry in listing["tree"])
 
 
 @pytest.mark.parametrize("pair", range(_PAIRS))
@@ -93,7 +86,7 @@ def test_two_servers_started_together_on_one_port_each_serve_their_own_folder(
         tails = [_log_tail(log) for log in logs]
         assert len(set(ports)) == 2, f"both servers printed one port: {tails}"
         for name, announced in zip(names, ports, strict=True):
-            assert _listed_names(announced) == [f"{name}.md"], (
+            assert served_names(f"http://127.0.0.1:{announced}") == [f"{name}.md"], (
                 f"the address {name} printed serves another folder: {tails}"
             )
         assert [server.poll() for server in servers] == [None, None], tails
