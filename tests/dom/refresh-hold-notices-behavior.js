@@ -6,7 +6,8 @@
 // Every hold an envelope can name (`REFRESH_HOLD_TEXT` and a rate limit) meets each
 // surface with nothing saved and with saved data on screen, stale or current. A paused
 // background update with data on screen is normal operation, so it says nothing; a hold
-// only explains data that is missing. `tests/test_refresh_hold_notices.py` holds the
+// only explains data that is missing. The Pulls list (`describePulls`), whose envelope
+// names only a rate limit, meets that one. `tests/test_refresh_hold_notices.py` holds the
 // printed matrix to that.
 //
 //   node tests/dom/refresh-hold-notices-behavior.js
@@ -76,6 +77,9 @@ function said(notice) {
     ["repo-pulse-panel.js", "pulse-model.js", "activity-model.js", "contributors-model.js"].map(
       load,
     ),
+  );
+  const pulls = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
   );
 
   const pulseSnapshot = {
@@ -155,12 +159,56 @@ function said(notice) {
       ),
   };
 
+  /** The Pulls list under the rate limit `heldFields` names, with *state*'s saved rows. */
+  const pullsList = (state, fields) => {
+    const saved = state !== "absent";
+    const desc = pulls.describePulls(
+      {
+        state,
+        reason: fields.reason,
+        source: "https://github.com/octo/demo",
+        list: "all",
+        fetched_at: saved ? LAST_SUCCESS.at : null,
+        checked_at: null,
+        reader: saved ? "gh:octo-reader" : null,
+        fresh_for_s: 60,
+        probe_every_s: null,
+        refreshing: false,
+        last_refresh: fields.last_refresh,
+        total: saved ? 1 : null,
+        repository_total: saved ? 1 : null,
+        filter_totals: saved ? { all: 1, open: 1, closed: 0 } : null,
+        count_at: saved ? LAST_SUCCESS.at : null,
+        catalog_fetched: saved ? 1 : 0,
+        generation: saved ? "g1" : null,
+        fetched: saved ? 1 : 0,
+        complete: saved,
+        truncated: false,
+        limit: 100,
+        next_after: null,
+        rows: [],
+      },
+      {
+        filter: "all",
+        rows: [],
+        rowsVersion: 1,
+        nowMs: NOW_MS,
+        formatCount: String,
+        more: false,
+        error: null,
+      },
+    );
+    const text = desc.connection.text;
+    return { show: text !== "", message: text === "" ? null : text };
+  };
+
   const reasons = [...Object.keys(mb.REFRESH_HOLD_TEXT), "rate_limit"];
   const matrix = [];
   for (const reason of reasons) {
     for (const state of ["absent", "stale", "current"]) {
       const fields = heldFields(reason, state !== "absent");
-      for (const [surface, describe] of Object.entries(surfaces)) {
+      const met = { ...surfaces, ...(reason === "rate_limit" ? { "pulls list": pullsList } : {}) };
+      for (const [surface, describe] of Object.entries(met)) {
         const { show, message } = describe(state, fields);
         matrix.push({
           reason,

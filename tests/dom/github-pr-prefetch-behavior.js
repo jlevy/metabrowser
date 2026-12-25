@@ -5,13 +5,16 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const raw = require("../fixtures/github-pulls-panel-responses.json").open_current.body;
 const rows = raw.rows.slice(0, 24).map(JSON.parse);
+// The rows a shown list's view holds at the top: 18, as Chromium painted the recorded
+// catalog in a 1280 by 900 window (2026-12-25).
+const VIEW_ROWS = 18;
 const settle = async () => {
   for (let n = 0; n < 12; n++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
 };
 async function run() {
-  const { createPullsController } = await import(
+  const { createPullsController, PEEK_MS } = await import(
     pathToFileURL(
       path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github/pulls-panel.js"),
     ).href
@@ -21,6 +24,8 @@ async function run() {
     busyUntil = 0,
     failure = null,
     cold = false,
+    // How long a cold catalog's first read takes once an ask starts it.
+    firstReadMs = 1000,
     refreshing = false,
     inventory = rows,
     resetAt = null,
@@ -48,6 +53,9 @@ async function run() {
     // for the share or the catalog's backfill is.
     heldFailure = undefined,
     heldUntil = 0,
+    // The failure a demand is answered `held` with, by its body and the time; undefined
+    // answers it as ever. A held lane's batches are, as the share holds background work.
+    heldWhen = () => undefined,
   } = {}) {
     let now = 0,
       online = true,
@@ -76,13 +84,59 @@ async function run() {
     let currentFailure = failure;
     let catalogGeneration = raw.generation;
     let catalogReadyAt = cold ? Infinity : 0;
+    // The rows in view, as the scenario last put them there with `prepareVisible`; null is
+    // the top of the list, before the scenario names any.
+    let viewport = null;
+    let sampleTimer = null;
+    // The list's envelope as `list_envelope` builds it before the catalog lists anything:
+    // `pending` while its first read runs, `absent` before any, with no generation.
+    const unlisted = () => ({
+      ...raw,
+      state: catalogReadyAt === Infinity ? "absent" : "pending",
+      reason: catalogReadyAt === Infinity ? "not_cached" : null,
+      refreshing: catalogReadyAt !== Infinity,
+      generation: null,
+      rows: [],
+      fetched: 0,
+      total: null,
+      next_after: null,
+      complete: false,
+      last_refresh: null,
+    });
+    // The window of list *name* after *after*, as a listed catalog answers it.
+    const listed = (name, limit, after) => {
+      const available = inventory.filter(
+        (row) => row.number < after && (name === "all" || row.state === name),
+      );
+      const window = available.slice(0, limit);
+      return {
+        ...raw,
+        source: catalogSource,
+        reader: catalogReader,
+        state: "current",
+        refreshing,
+        complete: !refreshing,
+        generation: catalogGeneration,
+        list: name,
+        total: inventory.length,
+        fetched: inventory.length,
+        next_after: available.length > limit && window.length > 0 ? window.at(-1).number : null,
+        rows: window,
+      };
+    };
     const deps = {
       request: async (method, route, options) => {
         requests.push({ method, route, body: options.body });
         if (route.endsWith("pull-cores-prepare")) {
           const body = options.body;
           if (body.numbers.length > 0) {
-            const sent = { at: now, state: body.state, numbers: body.numbers, aborted: null };
+            const sent = {
+              at: now,
+              lane: body.lane,
+              state: body.state,
+              numbers: body.numbers,
+              aborted: null,
+            };
             prepares.push(sent);
             if (body.numbers.includes(failingNumber) || fails(body, now)) {
               sent.failed = true;
@@ -126,6 +180,10 @@ async function run() {
           }
           if (heldFailure !== undefined && now < heldUntil) {
             return { status: 200, body: { preparation: "held", failure: heldFailure } };
+          }
+          const heldBy = heldWhen(body, now);
+          if (heldBy !== undefined) {
+            return { status: 200, body: { preparation: "held", failure: heldBy } };
           }
           if (heldCore?.owner === body.window.id && !heldCore.cancelled) {
             return { status: 202, body: { preparation: "joined" } };
@@ -264,19 +322,32 @@ async function run() {
               releaseRefresh = resolve;
             });
           }
-          catalogReadyAt = now + 1000;
+          // As `pulls_refresh_handler` answers. Before the catalog lists anything, the first
+          // ask starts its first read and a later one joins it. Over a listed catalog, an ask
+          // joins the job running or finds nothing due, and its envelope is the list's as
+          // `GET pulls` with `limit=0` reads it: its generation and totals, and no rows.
+          if (notGithub) {
+            return {
+              status: 409,
+              body: { error: "this server serves no GitHub repository", code: "not_github" },
+            };
+          }
+          let refresh = refreshing ? "joined" : "not_due";
+          if (now < catalogReadyAt) {
+            refresh = catalogReadyAt === Infinity ? "started" : "joined";
+          }
+          if (refresh === "started") {
+            catalogReadyAt = now + firstReadMs;
+          }
+          const state = options.body.state;
           return {
-            status: 202,
+            status: refresh === "not_due" ? 200 : 202,
             body: {
-              pulls: {
-                ...raw,
-                state: "pending",
-                refreshing: true,
-                generation: null,
-                rows: [],
-                fetched: 0,
-                next_after: null,
-              },
+              refresh,
+              pulls: now < catalogReadyAt ? unlisted() : listed(state, 0, Infinity),
+              status_route: `/api/plugin/github/pulls?state=${state}&limit=0`,
+              status_scan: "not_due",
+              status_scan_at: null,
             },
           };
         }
@@ -289,52 +360,17 @@ async function run() {
           };
         }
         if (now < catalogReadyAt) {
-          return {
-            status: 200,
-            etag: null,
-            body: {
-              ...raw,
-              state: catalogReadyAt === Infinity ? "absent" : "pending",
-              reason: "not_cached",
-              refreshing: catalogReadyAt !== Infinity,
-              generation: null,
-              rows: [],
-              fetched: 0,
-              total: null,
-              next_after: null,
-              complete: false,
-              last_refresh: null,
-            },
-          };
+          return { status: 200, etag: null, body: unlisted() };
         }
         const q = new URL(route, "http://example").searchParams;
         if (q.get("state") === "all" && failedCatalogReads > 0) {
           failedCatalogReads -= 1;
           throw new Error("one transient local read failure");
         }
-        const after = Number(q.get("after")) || Infinity;
-        const limit = Number(q.get("limit"));
-        const available = inventory.filter(
-          (row) => row.number < after && (q.get("state") === "all" || row.state === q.get("state")),
-        );
-        const window = available.slice(0, limit);
         return {
           status: 200,
           etag: null,
-          body: {
-            ...raw,
-            source: catalogSource,
-            reader: catalogReader,
-            state: "current",
-            refreshing,
-            complete: !refreshing,
-            generation: catalogGeneration,
-            list: q.get("state"),
-            total: inventory.length,
-            fetched: inventory.length,
-            next_after: available.length > limit ? window.at(-1).number : null,
-            rows: window,
-          },
+          body: listed(q.get("state"), Number(q.get("limit")), Number(q.get("after")) || Infinity),
         };
       },
       schedule(fn, delay) {
@@ -347,7 +383,33 @@ async function run() {
       isVisible: () => visible,
       isOnline: () => online,
       formatCount: (count) => count.toLocaleString("en-US"),
-      render() {},
+      // After each paint the view reads which painted rows are in view and asks for them
+      // (`queueCoreSample` in pulls-panel.js): PEEK_MS after the frame that follows the
+      // paint, whose own few milliseconds this leaves out, superseding a read still
+      // waiting, and only while the tab is shown and the page visible. Until the scenario
+      // scrolls, the rows in view are the top VIEW_ROWS of what was painted.
+      render(model) {
+        if (!shown) {
+          return;
+        }
+        timers.delete(sampleTimer);
+        const painted = model.rows.map((row) => row.number);
+        sampleTimer = ++serial;
+        timers.set(sampleTimer, {
+          at: now + PEEK_MS,
+          delay: PEEK_MS,
+          fn() {
+            sampleTimer = null;
+            if (visible) {
+              controller.prepareVisible(
+                viewport === null
+                  ? painted.slice(0, VIEW_ROWS)
+                  : painted.filter((number) => viewport.includes(number)),
+              );
+            }
+          },
+        });
+      },
       markCurrent() {},
       markAnchor() {},
       reveal() {},
@@ -383,7 +445,14 @@ async function run() {
     };
     const controller = createPullsController(deps);
     return {
-      controller,
+      // A scenario's `prepareVisible` is the reader scrolling those rows into view.
+      controller: {
+        ...controller,
+        prepareVisible(numbers) {
+          viewport = numbers.slice();
+          controller.prepareVisible(numbers);
+        },
+      },
       requests,
       prepares,
       heldAnswers,
@@ -509,6 +578,7 @@ async function run() {
         controller.onFocus();
       },
       now: () => now,
+      listedAt: () => catalogReadyAt,
     };
   }
   let settledOwnershipReleases = 0;
@@ -1096,6 +1166,32 @@ async function run() {
     held.controller.dispose();
   }
 
+  // The view does not wait for a held walk, as Chromium showed for this case (2026-12-25):
+  // a cold list whose first read takes 40 s, with every batch of the walk held. The rows in
+  // view are asked for once the list lands and is painted.
+  const heldCold = rig({
+    cold: true,
+    shown: true,
+    firstReadMs: 40000,
+    heldWhen: (body) => (body.lane === "background" ? null : undefined),
+  });
+  await heldCold.start();
+  await heldCold.until(() => heldCold.now() >= heldCold.listedAt() + 35000, 2000);
+  const sinceListed = heldCold.prepares
+    .filter((p) => p.at >= heldCold.listedAt())
+    .map((p) => ({ ...p, at: p.at - heldCold.listedAt() }));
+  // When each batch in view was first asked for: the server answers one `joined` until its
+  // job ends, and the controller then asks again.
+  const firstAsked = new Map();
+  for (const p of sinceListed.filter((p) => p.lane === "visible")) {
+    firstAsked.set(p.numbers.join(","), firstAsked.get(p.numbers.join(",")) ?? p.at);
+  }
+  const laneHolds = {
+    listedAtMs: heldCold.listedAt(),
+    viewBatchesAskedAfterMs: [...firstAsked.values()],
+  };
+  heldCold.controller.dispose();
+
   return {
     catalogRows: rows.length,
     settledOwnershipReleases,
@@ -1119,6 +1215,7 @@ async function run() {
     tornDown,
     staggeredFailures,
     heldBackoff,
+    laneHolds,
   };
 }
 run()

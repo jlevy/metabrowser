@@ -4532,6 +4532,17 @@
   // The longest delay `setTimeout` keeps: past it, browsers and Node fire at once. A later
   // revalidation fires at this bound, reads again, and is armed again from the answer.
   const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+  // The least a projection's revalidation waits, and its first wait when the time its value
+  // names is not ahead: an answer that still names a hold already due, or a read that
+  // failed. The server lifts a hold within 10 ms of its `retry_at` (measured), but a browser
+  // whose clock runs ahead of the server's (`metab remote`) reads too early and is refused:
+  // 30 ms ahead was enough in Chromium, and one or two waits of two seconds cleared clocks up
+  // to 3 s apart. As the floor of every wait it also bounds how often a server can be read.
+  const REVALIDATION_RETRY_MS = 2000;
+  // Each wait for a time that is still not ahead doubles, to this. The hold's sentence names
+  // a minute ("Next attempt after 5:04 PM"), so a lift seen within a minute keeps it true to
+  // its own precision.
+  const REVALIDATION_RETRY_MAX_MS = 60_000;
   const GENERATION_PAIR_RE = /^(\d+):(\d+)$/;
 
   /** @param {string} value */
@@ -4883,6 +4894,7 @@
      *   source: MetabrowserProjectionSource,
      *   eagerRefs: number,
      *   revalidation: {cancel: () => void} | null,
+     *   revalidationRetryMs: number,
      * }} ActiveProjection
      */
     /** @type {Map<string, ActiveProjection>} */
@@ -5649,17 +5661,6 @@
     }
 
     /**
-     * The acquire options of what holds *proj* now: speculative only when every holder took
-     * it speculatively, so a read the store starts asks as eagerly as its holders do.
-     *
-     * @param {ActiveProjection} proj
-     * @returns {MetabrowserProjectionAcquireOptions | undefined}
-     */
-    function heldOptions(proj) {
-      return proj.eagerRefs > 0 ? undefined : { speculative: true };
-    }
-
-    /**
      * Read *proj* again behind what it shows, as its source asked: its freshness stays until
      * the answer lands, so a surface keeps saying what it holds meanwhile. Joins a read on
      * its way.
@@ -5670,7 +5671,7 @@
       if (proj.inFlight || proj.disposed || proj.refs <= 0) {
         return;
       }
-      void runProjection(proj, false, heldOptions(proj), true).catch(() => {});
+      void runProjection(proj, false, undefined, true).catch(() => {});
     }
 
     /** @param {ActiveProjection} proj */
@@ -5683,22 +5684,31 @@
     /**
      * Arm *proj*'s one revalidation at the time its source names for its value, while a
      * surface holds it. It belongs to the epoch it was armed in, so a restart, invalidation,
-     * or superseding refresh leaves it nothing to do; it waits for the page to be shown
-     * rather than reading in a hidden one; and a time already past arms nothing, so an
-     * answer that still names one is not read again at once.
+     * or superseding refresh leaves it nothing to do, and it waits for the page to be shown
+     * rather than reading in a hidden one. It never waits less than `REVALIDATION_RETRY_MS`:
+     * a time that is not that far ahead, as an answer still naming a hold already due or a
+     * read that failed leaves, is read again after a wait that doubles each time to
+     * `REVALIDATION_RETRY_MAX_MS`, until an answer names no time or one ahead.
      *
      * @param {ActiveProjection} proj
      */
     function armRevalidation(proj) {
       clearRevalidation(proj);
       const at = revalidationTime(proj);
-      if (at === null || !Number.isFinite(at) || proj.disposed || proj.refs <= 0) {
+      if (at === null || !Number.isFinite(at)) {
+        // Nothing to wait for, or only for a surface to take it.
+        proj.revalidationRetryMs = REVALIDATION_RETRY_MS;
         return;
       }
-      const delay = at - now();
-      if (!(delay > 0)) {
+      if (proj.disposed || proj.refs <= 0) {
         return;
       }
+      const ahead = at - now();
+      const retrying = !(ahead >= REVALIDATION_RETRY_MS);
+      if (!retrying) {
+        proj.revalidationRetryMs = REVALIDATION_RETRY_MS;
+      }
+      const delay = retrying ? proj.revalidationRetryMs : ahead;
       const epoch = proj.epoch;
       /** @type {(() => void) | null} */
       let stopWaiting = null;
@@ -5713,6 +5723,12 @@
           return;
         }
         proj.revalidation = null;
+        if (retrying) {
+          proj.revalidationRetryMs = Math.min(
+            proj.revalidationRetryMs * 2,
+            REVALIDATION_RETRY_MAX_MS,
+          );
+        }
         revalidate(proj);
       };
       const timer = setTimer(
@@ -5837,7 +5853,8 @@
               throw error;
             }
             clearFlight();
-            // The value it keeps is still due when it was: a superseded run's timer is gone.
+            // The value it keeps is still due when it was, and a revalidation that failed is
+            // tried again after its wait: a superseded run's timer is gone.
             armRevalidation(proj);
             if (isAbortError(error)) {
               proj.error = null;
@@ -5917,6 +5934,13 @@
                   : "error";
             notifyProjection(target);
           },
+          /**
+           * Whether every surface holding the projection now took it speculatively, as none
+           * holding it did: what a source asks of its own accord is speculative only then.
+           */
+          speculative() {
+            return target === null || target.eagerRefs === 0;
+          },
           /** @param {Promise<unknown>} work */
           track(work) {
             if (!target || target.disposed || activeProjections.get(key) !== target) {
@@ -5970,6 +5994,7 @@
           source,
           eagerRefs: 0,
           revalidation: null,
+          revalidationRetryMs: REVALIDATION_RETRY_MS,
         };
         target = proj;
         activeProjections.set(key, proj);
@@ -8886,7 +8911,6 @@
       let disposed = false;
       let autoRefreshAttempted = false;
       let autoRefreshWasSpeculative = false;
-      let nonSpeculativeDemanded = false;
       /** @type {unknown} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -9144,8 +9168,7 @@
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
         revalidateAt: holdLiftsAt,
-        /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
-        async read(acquireOptions) {
+        async read() {
           cancelWork();
           const token = runToken;
           const snapshot = (await fetchStatus(token)).snapshot;
@@ -9160,7 +9183,7 @@
           if (refreshing) {
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
-            const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
+            const speculative = controls?.speculative?.() === true;
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
             trackWork(
@@ -9174,7 +9197,6 @@
           cancelWork();
           autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = true;
           const token = runToken;
           const opts =
             options && typeof options === "object"
@@ -9284,7 +9306,6 @@
           }
         },
         onIdle() {
-          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
             autoRefreshWasSpeculative = false;
@@ -9306,9 +9327,6 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
-          if (!speculative) {
-            nonSpeculativeDemanded = true;
-          }
           if (refreshing) {
             schedulePoll(runToken);
           } else if (
@@ -9332,7 +9350,6 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          nonSpeculativeDemanded = true;
           if (autoRefreshAttempted && autoRefreshWasSpeculative) {
             const currentSnap = snapshot ?? lastSnapshot;
             autoRefreshWasSpeculative = false;
@@ -9345,14 +9362,12 @@
         onInvalidate() {
           autoRefreshAttempted = false;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
-          nonSpeculativeDemanded = false;
           lastEtag = null;
           cancelWork();
         },
@@ -9406,7 +9421,6 @@
       let disposed = false;
       let autoRefreshAttempted = false;
       let autoRefreshWasSpeculative = false;
-      let nonSpeculativeDemanded = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -9747,8 +9761,7 @@
         }
       }
 
-      /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
-      async function readOnce(acquireOptions) {
+      async function readOnce() {
         cancelWork();
         const token = runToken;
         const snapshot = (await fetchPage(token, null)).snapshot;
@@ -9765,7 +9778,7 @@
         if (refreshing) {
           schedulePoll(token);
         } else if (!autoRefreshAttempted) {
-          const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
+          const speculative = controls?.speculative?.() === true;
           const body = autoRefreshBody(snapshot, speculative);
           if (body !== null) {
             autoRefreshAttempted = true;
@@ -9874,7 +9887,6 @@
           cancelWork();
           autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = true;
           const token = runToken;
           const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
@@ -10030,7 +10042,6 @@
           }
         },
         onIdle() {
-          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
             autoRefreshWasSpeculative = false;
@@ -10053,9 +10064,6 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
-          if (!speculative) {
-            nonSpeculativeDemanded = true;
-          }
           if (refreshing) {
             schedulePoll(runToken);
           } else if (!autoRefreshAttempted) {
@@ -10082,7 +10090,6 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          nonSpeculativeDemanded = true;
           if (autoRefreshAttempted && autoRefreshWasSpeculative) {
             const currentSnap = snapshot ?? lastSnapshot;
             const body = autoRefreshBody(currentSnap, false);
@@ -10096,14 +10103,12 @@
         onInvalidate() {
           autoRefreshAttempted = false;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
