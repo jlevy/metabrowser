@@ -324,13 +324,15 @@ $ node tests/dom/contributors-session.js
           "show": true,
           "severity": "error",
           "message": "Could not load GitHub contributor profiles; showing local Git data.",
-          "actionLabel": "Retry"
+          "actionLabel": "Retry",
+          "actionKind": "retry"
         },
         "http429": {
           "show": true,
           "severity": "warning",
           "message": "GitHub rate limit reached.",
-          "actionLabel": "Retry"
+          "actionLabel": "Retry",
+          "actionKind": "retry"
         }
       },
       "clientFilterPagination": {

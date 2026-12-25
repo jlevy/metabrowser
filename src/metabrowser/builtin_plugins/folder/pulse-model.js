@@ -79,7 +79,8 @@ export function refreshOutcomeSdk() {
  *   show: boolean,
  *   severity: "warning" | "error" | null,
  *   message: string | null,
- *   actionLabel: "Fetch" | "Retry" | null,
+ *   actionLabel: "Fetch" | "Retry" | "Reset saved data" | null,
+ *   actionKind?: "retry" | "reset_data" | null,
  * }>} GitHubActivityNotice
  *
  * @typedef {Readonly<{
@@ -469,8 +470,10 @@ export function describeGitHubActivityNotice(ghAct, options) {
   let noticeSeverity = null;
   /** @type {string | null} */
   let noticeMessage = null;
-  /** @type {"Fetch" | "Retry" | null} */
+  /** @type {"Fetch" | "Retry" | "Reset saved data" | null} */
   let noticeAction = null;
+  /** @type {"retry" | "reset_data" | null} */
+  let noticeActionKind = null;
 
   if (options.isGithub && !options.pinStale) {
     const sdk = refreshOutcomeSdk();
@@ -492,7 +495,14 @@ export function describeGitHubActivityNotice(ghAct, options) {
         failureKind === "rate_limited"
           ? sdk.rateLimitText(resetAt)
           : sdk.refreshFailureText(failureKind, {}, fallback);
-      noticeAction = policy.action === "retry" ? "Retry" : null;
+      noticeAction =
+        policy.action === "reset_data"
+          ? "Reset saved data"
+          : policy.action === "retry"
+            ? "Retry"
+            : null;
+      noticeActionKind =
+        policy.action === "reset_data" ? "reset_data" : policy.action === "retry" ? "retry" : null;
     } else if (!ghHasData && options.ghError) {
       const errObj =
         typeof options.ghError === "object" && options.ghError !== null
@@ -504,11 +514,13 @@ export function describeGitHubActivityNotice(ghAct, options) {
         noticeSeverity = "warning";
         noticeMessage = sdk.rateLimitText(null);
         noticeAction = "Retry";
+        noticeActionKind = "retry";
       } else if (errStatus !== 409) {
         showNotice = true;
         noticeSeverity = "error";
         noticeMessage = fallback;
         noticeAction = "Retry";
+        noticeActionKind = "retry";
       }
     }
   }
@@ -517,6 +529,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
     severity: noticeSeverity,
     message: noticeMessage,
     actionLabel: noticeAction,
+    ...(noticeActionKind !== null ? { actionKind: noticeActionKind } : {}),
   });
 }
 

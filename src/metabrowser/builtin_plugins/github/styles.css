@@ -2584,9 +2584,14 @@
   background: var(--bg);
 }
 .github-pulls-page-status {
-  padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+  padding: var(--nav-metadata-padding-y) var(--content-padding-x) var(--nav-metadata-padding-y)
+    calc(var(--content-padding-x) + var(--reading-inset, 0px));
   border-bottom: 1px solid var(--border);
   color: var(--muted);
+}
+.github-pulls-page > .github-pulls-advisory {
+  margin: var(--nav-metadata-padding-y) var(--content-padding-x) var(--nav-metadata-padding-y)
+    calc(var(--content-padding-x) + var(--reading-inset, 0px));
 }
 .github-pulls-page-body {
   display: flex;

@@ -153,7 +153,8 @@ $ node tests/dom/activity-session.js
         "show": true,
         "severity": "warning",
         "message": "GitHub rate limit reached.",
-        "actionLabel": "Retry"
+        "actionLabel": "Retry",
+        "actionKind": "retry"
       }
     },
     {

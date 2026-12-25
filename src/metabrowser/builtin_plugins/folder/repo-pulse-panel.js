@@ -385,7 +385,8 @@ function refreshOutcomeSdk() {
  *     pending: boolean,
  *     showNotice: boolean,
  *     noticeText: string | null,
- *     actionLabel: "Fetch" | "Retry" | null,
+ *     actionLabel: "Fetch" | "Retry" | "Reset saved data" | null,
+ *     actionKind?: "retry" | "reset_data" | null,
  *     severity: "error" | "warning" | null,
  *   }>,
  *   about: Readonly<{
@@ -924,8 +925,10 @@ export function describeRepoPulse(
   let showNotice = false;
   /** @type {string | null} */
   let noticeText = null;
-  /** @type {"Fetch" | "Retry" | null} */
+  /** @type {"Fetch" | "Retry" | "Reset saved data" | null} */
   let actionLabel = null;
+  /** @type {"retry" | "reset_data" | null} */
+  let actionKind = null;
   /** @type {"error" | "warning" | null} */
   let severity = null;
 
@@ -950,7 +953,14 @@ export function describeRepoPulse(
         outcome === "rate_limited"
           ? sdk.rateLimitText(resetAt)
           : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
-      actionLabel = policy.action === "retry" ? "Retry" : null;
+      actionLabel =
+        policy.action === "reset_data"
+          ? "Reset saved data"
+          : policy.action === "retry"
+            ? "Retry"
+            : null;
+      actionKind =
+        policy.action === "reset_data" ? "reset_data" : policy.action === "retry" ? "retry" : null;
       severity = policy.severity;
     }
   }
@@ -958,6 +968,7 @@ export function describeRepoPulse(
     showNotice = true;
     noticeText = "Could not load GitHub repository metadata.";
     actionLabel = "Retry";
+    actionKind = "retry";
     severity = "error";
   }
 
@@ -1058,6 +1069,7 @@ export function describeRepoPulse(
     showNotice,
     noticeText,
     actionLabel,
+    ...(actionKind !== null ? { actionKind } : {}),
     severity,
   });
 
@@ -2081,6 +2093,27 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       btn.className = "btn";
       btn.textContent = status.actionLabel;
       btn.addEventListener("click", () => {
+        if (status.actionKind === "reset_data") {
+          btn.disabled = true;
+          void fetch("/api/plugin/github/cache-clear", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          })
+            .then((response) => {
+              if (!response.ok) {
+                text.textContent = "Could not reset saved GitHub data.";
+                btn.disabled = false;
+                return;
+              }
+              return metadataHandle.refresh().catch(() => {});
+            })
+            .catch(() => {
+              text.textContent = "Could not reset saved GitHub data.";
+              btn.disabled = false;
+            });
+          return;
+        }
         void metadataHandle.refresh().catch(() => {});
       });
       notice.append(btn);

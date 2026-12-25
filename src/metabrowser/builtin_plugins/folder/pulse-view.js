@@ -1026,6 +1026,27 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       btn.className = "btn";
       btn.textContent = notice.actionLabel;
       btn.addEventListener("click", () => {
+        if (notice.actionKind === "reset_data") {
+          btn.disabled = true;
+          void fetch("/api/plugin/github/cache-clear", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+          })
+            .then((response) => {
+              if (!response.ok) {
+                msg.textContent = "Could not reset saved GitHub data.";
+                btn.disabled = false;
+                return;
+              }
+              return ghActivityHandle?.refresh({ retry: true }).catch(() => {});
+            })
+            .catch(() => {
+              msg.textContent = "Could not reset saved GitHub data.";
+              btn.disabled = false;
+            });
+          return;
+        }
         void ghActivityHandle?.refresh({ retry: true }).catch(() => {});
       });
       box.append(btn);

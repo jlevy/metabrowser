@@ -1393,6 +1393,17 @@ export function mountPullsPage(container, _ctx, mb) {
             scrollRoot,
             ariaLabel: "Pull requests",
             emptyText: "No pull requests match this filter.",
+            renderEmpty(host) {
+              const current = currentController()?.model();
+              if (current && current.operation !== null && current.empty === null) {
+                host.replaceChildren();
+                return;
+              }
+              const emptyEl = doc.createElement("div");
+              emptyEl.className = "mb-object-empty";
+              emptyEl.textContent = "No pull requests match this filter.";
+              host.replaceChildren(emptyEl);
+            },
             state: viewState,
             onActivate(object) {
               if (activeSession?.controller.snapshot().shown && typeof object.number === "number") {

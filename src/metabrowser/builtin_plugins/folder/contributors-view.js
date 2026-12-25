@@ -885,13 +885,36 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         batchedEnrichOids.clear();
         attemptedUnlinkedOids.clear();
         const targets = collectEnrichmentTargets(rawRows, null);
-        void ghHandle
-          .refresh({
-            sample_oids: [...targets.sampleOids],
-            logins: [...targets.logins],
-            retry: true,
+        const runRefresh = () =>
+          ghHandle
+            ?.refresh({
+              sample_oids: [...targets.sampleOids],
+              logins: [...targets.logins],
+              retry: true,
+            })
+            .catch(() => {});
+        if (notice.actionKind === "reset_data") {
+          btn.disabled = true;
+          void fetch("/api/plugin/github/cache-clear", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
           })
-          .catch(() => {});
+            .then((response) => {
+              if (!response.ok) {
+                msg.textContent = "Could not reset saved GitHub data.";
+                btn.disabled = false;
+                return;
+              }
+              return runRefresh();
+            })
+            .catch(() => {
+              msg.textContent = "Could not reset saved GitHub data.";
+              btn.disabled = false;
+            });
+          return;
+        }
+        void runRefresh();
       });
       box.append(btn);
     }

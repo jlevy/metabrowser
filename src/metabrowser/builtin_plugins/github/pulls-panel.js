@@ -4750,16 +4750,20 @@ export function createPullsController(deps, options = {}) {
       }
       const unhydratedRows = list.rows.length === 0 && envelope.fetched > 0;
       const requesting = isActive && refreshReads.size > 0;
+      const hasFailure =
+        refreshFailure(envelope, deps.formatTime, { includeWhileRefreshing: true }) !== null;
+      const paused = hasFailure || watchPaused(envelope) || rateHoldMs(envelope, deps.now()) > 0;
       const refreshing =
         online() &&
         (envelope.refreshing ||
           requesting ||
           (isActive &&
+            !paused &&
             envelope.reason !== "not_github" &&
             (envelope.state === "pending" || envelope.state === "absent")));
       /** @type {"absent" | "loading" | "pending" | "current" | "stale" | "unavailable"} */
       const status =
-        list.error !== null
+        list.error !== null || (hasFailure && envelope.state === "absent")
           ? "unavailable"
           : unhydratedRows
             ? isActive

@@ -124,7 +124,8 @@ $ node tests/dom/pulse-session.js
         "show": true,
         "severity": "warning",
         "message": "GitHub rate limit reached.",
-        "actionLabel": "Retry"
+        "actionLabel": "Retry",
+        "actionKind": "retry"
       }
     },
     {

@@ -177,7 +177,8 @@ function refreshOutcomeSdk() {
  *     show: boolean,
  *     severity: "warning" | "error" | null,
  *     message: string | null,
- *     actionLabel: "Fetch" | "Retry" | null,
+ *     actionLabel: "Fetch" | "Retry" | "Reset saved data" | null,
+ *     actionKind?: "retry" | "reset_data" | null,
  *   }>,
  *   summary: Readonly<{
  *     contributorsTotal: number,
@@ -1342,7 +1343,15 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
                 {},
                 "Could not load GitHub contributor profiles; showing local Git data.",
               ),
-        actionLabel: policy.action === "retry" ? "Retry" : null,
+        actionLabel:
+          policy.action === "reset_data"
+            ? "Reset saved data"
+            : policy.action === "retry"
+              ? "Retry"
+              : null,
+        ...(policy.action === "reset_data" || policy.action === "retry"
+          ? { actionKind: policy.action }
+          : {}),
       });
     } else if (!ghHasData && options.ghError) {
       const errObj =
@@ -1357,6 +1366,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
           ? sdk.rateLimitText(null)
           : "Could not load GitHub contributor profiles; showing local Git data.",
         actionLabel: "Retry",
+        actionKind: "retry",
       });
     }
   }
