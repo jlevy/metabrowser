@@ -126,38 +126,28 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let chooserHeight: CGFloat = 28
         // AppKit gives both title-bar accessories the full title-bar height.
         let controlY = bounds.midY - controlHeight / 2
-        let arrowWidth = Self.arrowWidth
-        let controlGap = Self.controlGap
-        let copyWidth = Self.copyWidth
-        let pairGap = Self.pairGap
-        let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
-        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
-        let chooserWidth = max(0, min(
-            174, 126 + (bounds.width - 310) * 0.21,
-            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
+        let metrics = horizontalMetrics(forWidth: bounds.width)
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
         }
-        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: chooserWidth, height: chooserHeight)
-        let backX = chooserWidth + controlGap
-        let forwardX = backX + arrowWidth + controlGap
-        position(back, at: backX, y: controlY, width: arrowWidth, height: controlHeight)
-        position(forward, at: forwardX, y: controlY, width: arrowWidth, height: controlHeight)
+        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: metrics.chooserWidth, height: chooserHeight)
+        let backX = metrics.chooserWidth + Self.controlGap
+        let forwardX = backX + Self.arrowWidth + Self.controlGap
+        position(back, at: backX, y: controlY, width: Self.arrowWidth, height: controlHeight)
+        position(forward, at: forwardX, y: controlY, width: Self.arrowWidth, height: controlHeight)
 
-        let trailingFloor = forwardX + arrowWidth + controlGap
-        let availableForURL = max(0, bounds.width - trailingFloor - copyWidth - pairGap)
-        let presentation = resolveAddressPresentation(availableForURL: availableForURL)
-        let urlButtonWidth = min(availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
+        let presentation = resolveAddressPresentation(availableForURL: metrics.availableForURL)
+        let urlButtonWidth = min(metrics.availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
         let openX = bounds.width - urlButtonWidth
-        let copyX = max(trailingFloor, openX - pairGap - copyWidth)
-        position(copy, at: copyX, y: controlY, width: copyWidth, height: controlHeight)
+        let copyX = max(metrics.trailingFloor, openX - Self.pairGap - Self.copyWidth)
+        position(copy, at: copyX, y: controlY, width: Self.copyWidth, height: controlHeight)
         position(openInBrowser, at: openX, y: controlY, width: urlButtonWidth, height: controlHeight)
 
         let hintSize: CGFloat = 14
         let hintY = controlY - 3
-        position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
-        position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        position(backHint, at: backX + Self.arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        position(forwardHint, at: forwardX + Self.arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         applyAddressPresentation(presentation)
         openInBrowser.layoutSubtreeIfNeeded()
         refreshDisabledToolTips()
@@ -279,18 +269,26 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let fitsFull: Bool
     }
 
-    private func availableURLWidthForCurrentBounds() -> CGFloat {
-        let arrowWidth = Self.arrowWidth
-        let controlGap = Self.controlGap
-        let copyWidth = Self.copyWidth
-        let pairGap = Self.pairGap
+    private struct HorizontalMetrics {
+        let chooserWidth: CGFloat
+        let trailingFloor: CGFloat
+        let availableForURL: CGFloat
+    }
+
+    private func horizontalMetrics(forWidth totalWidth: CGFloat) -> HorizontalMetrics {
         let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
-        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
+        let trailingMinimumWidth = Self.copyWidth + Self.pairGap + urlMinimumWidth
         let chooserWidth = max(0, min(
-            174, 126 + (bounds.width - 310) * 0.21,
-            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
-        let trailingFloor = chooserWidth + 2 * arrowWidth + 3 * controlGap
-        return max(0, bounds.width - trailingFloor - copyWidth - pairGap)
+            174, 126 + (totalWidth - 310) * 0.21,
+            totalWidth - 2 * Self.arrowWidth - 3 * Self.controlGap - trailingMinimumWidth))
+        let trailingFloor = chooserWidth + 2 * Self.arrowWidth + 3 * Self.controlGap
+        let availableForURL = max(0, totalWidth - trailingFloor - Self.copyWidth - Self.pairGap)
+        return HorizontalMetrics(
+            chooserWidth: chooserWidth, trailingFloor: trailingFloor, availableForURL: availableForURL)
+    }
+
+    private func availableURLWidthForCurrentBounds() -> CGFloat {
+        horizontalMetrics(forWidth: bounds.width).availableForURL
     }
 
     private func resolveAddressPresentation(availableForURL: CGFloat) -> AddressPresentation {

@@ -411,12 +411,19 @@ struct SwipeNavigationTests {
     }
 
     @Test func swipeIndicatorPaletteMaintainsContrastAcrossModesAndAccents() {
+        let pureWhite = SwipeIndicatorColor(red: 1.0, green: 1.0, blue: 1.0)
         let lightHudBase = SwipeIndicatorColor(red: 0.96, green: 0.96, blue: 0.96)
         let darkHudBase = SwipeIndicatorColor(red: 0.22, green: 0.22, blue: 0.23)
+        // All 8 macOS System Settings accents, including macOS 26.5 pink/blue/red sRGB values.
         let accents: [(String, SwipeIndicatorColor)] = [
             ("graphite", SwipeIndicatorColor(red: 0.596, green: 0.596, blue: 0.596)),
-            ("blue", SwipeIndicatorColor(red: 0.0, green: 0.48, blue: 1.0)),
+            ("blue", SwipeIndicatorColor(red: 0.0, green: 0.478, blue: 1.0)),
+            ("purple", SwipeIndicatorColor(red: 0.686, green: 0.322, blue: 0.871)),
+            ("pink", SwipeIndicatorColor(red: 0.969, green: 0.310, blue: 0.620)),
+            ("red", SwipeIndicatorColor(red: 1.0, green: 0.231, blue: 0.188)),
+            ("orange", SwipeIndicatorColor(red: 1.0, green: 0.584, blue: 0.0)),
             ("yellow", SwipeIndicatorColor(red: 1.0, green: 0.80, blue: 0.0)),
+            ("green", SwipeIndicatorColor(red: 0.204, green: 0.780, blue: 0.349)),
         ]
 
         // Light mode unarmed darkens the light HUD backdrop visibly against white pages.
@@ -431,23 +438,46 @@ struct SwipeNavigationTests {
                 let armed = SwipeIndicatorPalette.resolve(isDark: isDark, armed: true, accent: accent)
                 let idleSurface = idle.tint.composited(over: hudBase)
                 let armedSurface = armed.tint.composited(over: hudBase)
+                let worstLightSurface = armed.tint.composited(over: pureWhite)
 
-                // Neutral unarmed surfaces exceed text-grade 4.5:1; armed chromatic fills
-                // (including macOS system blue #007aff) exceed WCAG 2.1 SC 1.4.11's 3.0:1
-                // non-text graphical icon contrast requirement.
+                // Neutral unarmed surfaces exceed text-grade 4.5:1; armed surfaces exceed
+                // WCAG 2.1 SC 1.4.11's 3.0:1 non-text graphical icon contrast over both
+                // HUD backdrops and worst-case pure white in light mode.
                 #expect(
                     SwipeIndicatorColor.contrastRatio(idle.icon, idleSurface) >= 4.5,
                     "idle icon contrast too low for \(name) dark=\(isDark)")
                 #expect(
-                    SwipeIndicatorColor.contrastRatio(armed.icon, armedSurface) >= 3.5,
+                    SwipeIndicatorColor.contrastRatio(armed.icon, armedSurface) >= 3.0,
                     "armed icon contrast too low for \(name) dark=\(isDark)")
+                if !isDark {
+                    #expect(
+                        SwipeIndicatorColor.contrastRatio(armed.icon, worstLightSurface) >= 3.0,
+                        "armed icon contrast over white too low for \(name)")
+                }
                 #expect(
                     armed != idle,
                     "armed and idle palettes must remain visually distinct for \(name) dark=\(isDark)")
             }
         }
-        // System blue keeps crisp white ink while bright yellow switches to dark ink.
+        // System blue keeps crisp white ink while bright yellow and borderline light-mode pink
+        // switch to dark ink to preserve WCAG 3.0:1 contrast over white.
         #expect(SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[1].1).icon.relativeLuminance > 0.9)
-        #expect(SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[2].1).icon.relativeLuminance < 0.05)
+        #expect(SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[3].1).icon.relativeLuminance < 0.05)
+        #expect(SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[6].1).icon.relativeLuminance < 0.05)
+
+        // Chromatic-spread threshold (0.08): near-neutral falls back to Graphite, chromatic tints directly.
+        let nearNeutral = SwipeIndicatorColor(red: 0.50, green: 0.54, blue: 0.57)
+        let chromatic = SwipeIndicatorColor(red: 0.50, green: 0.54, blue: 0.59)
+        #expect(
+            SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: nearNeutral)
+                == SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[0].1))
+        #expect(
+            SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: chromatic).tint.blue == chromatic.blue)
+
+        // Out-of-range P3 extended sRGB / non-finite channels clamp cleanly to 0...1.
+        let clamped = SwipeIndicatorColor(red: -0.25, green: 1.4, blue: .nan, alpha: .infinity)
+        #expect(clamped == SwipeIndicatorColor(red: 0, green: 1, blue: 0, alpha: 1))
+        let ratio = SwipeIndicatorColor.contrastRatio(clamped, pureWhite)
+        #expect(ratio.isFinite && ratio >= 1.0 && ratio <= 21.0)
     }
 }

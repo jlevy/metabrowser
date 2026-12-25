@@ -88,10 +88,14 @@ public struct SwipeIndicatorColor: Equatable, Sendable {
     public let alpha: Double
 
     public init(red: Double, green: Double, blue: Double, alpha: Double = 1.0) {
-        self.red = red
-        self.green = green
-        self.blue = blue
-        self.alpha = alpha
+        self.red = Self.clamp(red)
+        self.green = Self.clamp(green)
+        self.blue = Self.clamp(blue)
+        self.alpha = Self.clamp(alpha)
+    }
+
+    private static func clamp(_ value: Double) -> Double {
+        value.isNaN ? 0 : min(1, max(0, value))
     }
 
     /// Relative luminance per WCAG 2.1 for an opaque sRGB color.
@@ -104,7 +108,7 @@ public struct SwipeIndicatorColor: Equatable, Sendable {
 
     /// Composites this translucent color over an opaque `background` color.
     public func composited(over background: SwipeIndicatorColor) -> SwipeIndicatorColor {
-        let a = max(0, min(1, alpha))
+        let a = alpha
         let inv = 1 - a
         return SwipeIndicatorColor(
             red: red * a + background.red * inv,
@@ -131,6 +135,9 @@ public struct SwipeIndicatorPalette: Equatable, Sendable {
     /// Minimum RGB channel spread to treat the system accent color as chromatic rather than
     /// neutral Graphite.
     private static let chromaticSpreadThreshold: Double = 0.08
+    /// Worst-case backdrop behind the translucent armed tint for WCAG contrast selection.
+    private static let lightBackdrop = SwipeIndicatorColor(red: 1.0, green: 1.0, blue: 1.0)
+    private static let darkBackdrop = SwipeIndicatorColor(red: 0.22, green: 0.22, blue: 0.23)
 
     public let tint: SwipeIndicatorColor
     public let border: SwipeIndicatorColor
@@ -175,13 +182,15 @@ public struct SwipeIndicatorPalette: Equatable, Sendable {
 
         let spread = max(accent.red, accent.green, accent.blue) - min(accent.red, accent.green, accent.blue)
         if spread >= chromaticSpreadThreshold {
+            let tint = SwipeIndicatorColor(red: accent.red, green: accent.green, blue: accent.blue, alpha: 0.92)
             let opaqueAccent = SwipeIndicatorColor(red: accent.red, green: accent.green, blue: accent.blue, alpha: 1.0)
-            // Prefer white ink on dark/medium system accents (Blue, Purple, Pink, Red) whenever
-            // white clears WCAG 2.1 SC 1.4.11 non-text contrast (3.0:1); use dark ink on bright
-            // accents (Yellow, Green, Orange) where white would lose contrast.
-            let icon = SwipeIndicatorColor.contrastRatio(lightInk, opaqueAccent) >= 3.0 ? lightInk : darkInk
+            // Evaluate white-ink contrast against the translucent tint composited over the
+            // mode's worst-case backdrop (pure white in light mode, dark HUD gray in dark mode)
+            // so borderline accents like macOS Pink never drop below WCAG 2.1 SC 1.4.11 (3.0:1).
+            let effectiveSurface = tint.composited(over: isDark ? darkBackdrop : lightBackdrop)
+            let icon = SwipeIndicatorColor.contrastRatio(lightInk, effectiveSurface) >= 3.0 ? lightInk : darkInk
             return SwipeIndicatorPalette(
-                tint: SwipeIndicatorColor(red: accent.red, green: accent.green, blue: accent.blue, alpha: 0.92),
+                tint: tint,
                 border: opaqueAccent,
                 borderWidth: 1.0,
                 icon: icon,

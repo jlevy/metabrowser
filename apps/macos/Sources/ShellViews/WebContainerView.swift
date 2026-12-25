@@ -98,6 +98,7 @@ public final class SwipeIndicatorView: NSView {
     private let forwardSymbol = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 18, weight: .semibold))
     private var systemColorsObserver: NSObjectProtocol?
+    private var appliedArmed: Bool?
     public private(set) var state: SwipeIndicatorState?
     public private(set) var currentPalette: SwipeIndicatorPalette = SwipeIndicatorPalette.resolve(
         isDark: false, armed: false, accent: SwipeIndicatorColor(red: 0.5, green: 0.5, blue: 0.5))
@@ -157,6 +158,10 @@ public final class SwipeIndicatorView: NSView {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let systemColorsObserver {
+            NotificationCenter.default.removeObserver(systemColorsObserver)
+            self.systemColorsObserver = nil
+        }
         guard window != nil else { return }
         systemColorsObserver = NotificationCenter.default.addObserver(
             forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
@@ -179,7 +184,9 @@ public final class SwipeIndicatorView: NSView {
             return
         }
         iconView.image = next.direction == .back ? backSymbol : forwardSymbol
-        applyAppearance()
+        if appliedArmed != next.armed {
+            applyAppearance()
+        }
         relayout(in: webFrame)
         isHidden = false
     }
@@ -196,6 +203,7 @@ public final class SwipeIndicatorView: NSView {
 
     private func applyAppearance() {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let armed = state?.armed == true
         var accent = SwipeIndicatorColor(red: 0.5, green: 0.5, blue: 0.5)
         NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
             if let srgb = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
@@ -206,7 +214,8 @@ public final class SwipeIndicatorView: NSView {
                     alpha: Double(srgb.alphaComponent))
             }
         }
-        let palette = SwipeIndicatorPalette.resolve(isDark: dark, armed: state?.armed == true, accent: accent)
+        let palette = SwipeIndicatorPalette.resolve(isDark: dark, armed: armed, accent: accent)
+        appliedArmed = armed
         currentPalette = palette
         tintView.layer?.backgroundColor = Self.nsColor(palette.tint).cgColor
         backdrop.layer?.borderWidth = palette.borderWidth
