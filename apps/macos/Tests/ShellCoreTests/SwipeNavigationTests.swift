@@ -409,4 +409,45 @@ struct SwipeNavigationTests {
         let noneAfterReengage = nav.handleTracking(gestureAmount: 0.85, phase: .none, isComplete: false)
         #expect(noneAfterReengage.commit == nil && !noneAfterReengage.shouldStop)
     }
+
+    @Test func swipeIndicatorPaletteMaintainsContrastAcrossModesAndAccents() {
+        let lightHudBase = SwipeIndicatorColor(red: 0.96, green: 0.96, blue: 0.96)
+        let darkHudBase = SwipeIndicatorColor(red: 0.22, green: 0.22, blue: 0.23)
+        let accents: [(String, SwipeIndicatorColor)] = [
+            ("graphite", SwipeIndicatorColor(red: 0.596, green: 0.596, blue: 0.596)),
+            ("blue", SwipeIndicatorColor(red: 0.0, green: 0.48, blue: 1.0)),
+            ("yellow", SwipeIndicatorColor(red: 1.0, green: 0.80, blue: 0.0)),
+        ]
+
+        // Light mode unarmed darkens the light HUD backdrop visibly against white pages.
+        let lightIdle = SwipeIndicatorPalette.resolve(isDark: false, armed: false, accent: accents[0].1)
+        let lightIdleSurface = lightIdle.tint.composited(over: lightHudBase)
+        #expect(lightIdleSurface.relativeLuminance < lightHudBase.relativeLuminance - 0.25)
+
+        for (name, accent) in accents {
+            for isDark in [false, true] {
+                let hudBase = isDark ? darkHudBase : lightHudBase
+                let idle = SwipeIndicatorPalette.resolve(isDark: isDark, armed: false, accent: accent)
+                let armed = SwipeIndicatorPalette.resolve(isDark: isDark, armed: true, accent: accent)
+                let idleSurface = idle.tint.composited(over: hudBase)
+                let armedSurface = armed.tint.composited(over: hudBase)
+
+                // Neutral unarmed surfaces exceed text-grade 4.5:1; armed chromatic fills
+                // (including macOS system blue #007aff) exceed WCAG 2.1 SC 1.4.11's 3.0:1
+                // non-text graphical icon contrast requirement.
+                #expect(
+                    SwipeIndicatorColor.contrastRatio(idle.icon, idleSurface) >= 4.5,
+                    "idle icon contrast too low for \(name) dark=\(isDark)")
+                #expect(
+                    SwipeIndicatorColor.contrastRatio(armed.icon, armedSurface) >= 3.5,
+                    "armed icon contrast too low for \(name) dark=\(isDark)")
+                #expect(
+                    armed != idle,
+                    "armed and idle palettes must remain visually distinct for \(name) dark=\(isDark)")
+            }
+        }
+        // System blue keeps crisp white ink while bright yellow switches to dark ink.
+        #expect(SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[1].1).icon.relativeLuminance > 0.9)
+        #expect(SwipeIndicatorPalette.resolve(isDark: false, armed: true, accent: accents[2].1).icon.relativeLuminance < 0.05)
+    }
 }

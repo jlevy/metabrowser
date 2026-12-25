@@ -79,6 +79,132 @@ public enum SwipeIndicatorLayout {
     }
 }
 
+/// sRGB color tuple used by `SwipeIndicatorPalette` so appearance contrast rules stay pure
+/// and testable in `ShellCore` without AppKit color-space conversions.
+public struct SwipeIndicatorColor: Equatable, Sendable {
+    public let red: Double
+    public let green: Double
+    public let blue: Double
+    public let alpha: Double
+
+    public init(red: Double, green: Double, blue: Double, alpha: Double = 1.0) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+
+    /// Relative luminance per WCAG 2.1 for an opaque sRGB color.
+    public var relativeLuminance: Double {
+        func linearize(_ channel: Double) -> Double {
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * linearize(red) + 0.7152 * linearize(green) + 0.0722 * linearize(blue)
+    }
+
+    /// Composites this translucent color over an opaque `background` color.
+    public func composited(over background: SwipeIndicatorColor) -> SwipeIndicatorColor {
+        let a = max(0, min(1, alpha))
+        let inv = 1 - a
+        return SwipeIndicatorColor(
+            red: red * a + background.red * inv,
+            green: green * a + background.green * inv,
+            blue: blue * a + background.blue * inv,
+            alpha: 1.0)
+    }
+
+    /// WCAG contrast ratio between two opaque colors (in `1...21`).
+    public static func contrastRatio(_ a: SwipeIndicatorColor, _ b: SwipeIndicatorColor) -> Double {
+        let l1 = max(a.relativeLuminance, b.relativeLuminance)
+        let l2 = min(a.relativeLuminance, b.relativeLuminance)
+        return (l1 + 0.05) / (l2 + 0.05)
+    }
+}
+
+/// Appearance- and accent-aware surface colors for `SwipeIndicatorView`.
+///
+/// Over white pages in light mode, a bare `.hudWindow` `NSVisualEffectView` blends to ~96%
+/// white and disappears; adding a neutral smoke tint when unarmed and a high-contrast filled
+/// surface when armed (with a dedicated charcoal/frosted fallback when the user's macOS
+/// accent is neutral Graphite) keeps both states prominent in light and dark mode.
+public struct SwipeIndicatorPalette: Equatable, Sendable {
+    /// Minimum RGB channel spread to treat the system accent color as chromatic rather than
+    /// neutral Graphite.
+    private static let chromaticSpreadThreshold: Double = 0.08
+
+    public let tint: SwipeIndicatorColor
+    public let border: SwipeIndicatorColor
+    public let borderWidth: CGFloat
+    public let icon: SwipeIndicatorColor
+    public let shadowOpacity: Float
+
+    public init(
+        tint: SwipeIndicatorColor,
+        border: SwipeIndicatorColor,
+        borderWidth: CGFloat,
+        icon: SwipeIndicatorColor,
+        shadowOpacity: Float
+    ) {
+        self.tint = tint
+        self.border = border
+        self.borderWidth = borderWidth
+        self.icon = icon
+        self.shadowOpacity = shadowOpacity
+    }
+
+    public static func resolve(isDark: Bool, armed: Bool, accent: SwipeIndicatorColor) -> SwipeIndicatorPalette {
+        let darkInk = SwipeIndicatorColor(red: 0.10, green: 0.10, blue: 0.12, alpha: 1.0)
+        let lightInk = SwipeIndicatorColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+
+        if !armed {
+            if isDark {
+                return SwipeIndicatorPalette(
+                    tint: SwipeIndicatorColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.10),
+                    border: SwipeIndicatorColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.24),
+                    borderWidth: 1.0,
+                    icon: SwipeIndicatorColor(red: 0.94, green: 0.94, blue: 0.96, alpha: 1.0),
+                    shadowOpacity: 0.30)
+            }
+            return SwipeIndicatorPalette(
+                tint: SwipeIndicatorColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.18),
+                border: SwipeIndicatorColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.26),
+                borderWidth: 1.0,
+                icon: darkInk,
+                shadowOpacity: 0.24)
+        }
+
+        let spread = max(accent.red, accent.green, accent.blue) - min(accent.red, accent.green, accent.blue)
+        if spread >= chromaticSpreadThreshold {
+            let opaqueAccent = SwipeIndicatorColor(red: accent.red, green: accent.green, blue: accent.blue, alpha: 1.0)
+            // Prefer white ink on dark/medium system accents (Blue, Purple, Pink, Red) whenever
+            // white clears WCAG 2.1 SC 1.4.11 non-text contrast (3.0:1); use dark ink on bright
+            // accents (Yellow, Green, Orange) where white would lose contrast.
+            let icon = SwipeIndicatorColor.contrastRatio(lightInk, opaqueAccent) >= 3.0 ? lightInk : darkInk
+            return SwipeIndicatorPalette(
+                tint: SwipeIndicatorColor(red: accent.red, green: accent.green, blue: accent.blue, alpha: 0.92),
+                border: opaqueAccent,
+                borderWidth: 1.0,
+                icon: icon,
+                shadowOpacity: isDark ? 0.34 : 0.28)
+        }
+
+        if isDark {
+            return SwipeIndicatorPalette(
+                tint: SwipeIndicatorColor(red: 0.92, green: 0.92, blue: 0.94, alpha: 0.90),
+                border: SwipeIndicatorColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.45),
+                borderWidth: 1.0,
+                icon: darkInk,
+                shadowOpacity: 0.34)
+        }
+        return SwipeIndicatorPalette(
+            tint: SwipeIndicatorColor(red: 0.14, green: 0.14, blue: 0.16, alpha: 0.88),
+            border: SwipeIndicatorColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.38),
+            borderWidth: 1.0,
+            icon: lightInk,
+            shadowOpacity: 0.28)
+    }
+}
+
 /// Pure state machine for trackpad two-finger horizontal swipe navigation on a folder page.
 ///
 /// Decides whether a precise horizontal scroll gesture starts AppKit's fluid swipe

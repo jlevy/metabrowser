@@ -197,12 +197,21 @@ private final class NavigationPulseTarget: NSObject {
         let state = SwipeIndicatorState(direction: .back, progress: 1.0, armed: true, isVisible: true)
 
         indicator.userInterfaceLayoutDirection = .leftToRight
+        indicator.appearance = NSAppearance(named: .aqua)
+        indicator.update(SwipeIndicatorState(direction: .back, progress: 0.2, armed: false, isVisible: true), in: webFrame)
+        #expect(indicator.currentPalette.tint.alpha >= 0.15 && indicator.currentPalette.tint.red < 0.2)
+
         indicator.update(state, in: webFrame)
         #expect(!indicator.isHidden)
         #expect(indicator.frame.minX == SwipeIndicatorLayout.edgeInset)
         #expect(indicator.layer?.cornerRadius == SwipeIndicatorLayout.cornerRadius)
         #expect(indicator.layer?.cornerCurve == .continuous)
         #expect(indicator.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        let lightArmed = indicator.currentPalette
+
+        indicator.appearance = NSAppearance(named: .darkAqua)
+        indicator.update(state, in: webFrame)
+        #expect(indicator.currentPalette.shadowOpacity > lightArmed.shadowOpacity)
 
         indicator.userInterfaceLayoutDirection = .rightToLeft
         indicator.relayout(in: webFrame)
@@ -546,6 +555,22 @@ private final class NavigationPulseTarget: NSObject {
                 withFrame: bar.openInBrowser.addressLabel.bounds, in: bar.openInBrowser.addressLabel)
             #expect(expansion.isEmpty, "URL \(url) falsely truncated inside NavigationURLButton")
         }
+
+        // Truncated URLs align toward the trailing arrow in both LTR and RTL so no dead air opens before ↗.
+        bar.update(
+            FolderNavigationState(
+                url: URL(string: "http://127.0.0.1:8457/tree/branch/main/docs/very-long-file-name-for-truncation.md")!,
+                back: true, forward: true))
+        bar.openInBrowser.userInterfaceLayoutDirection = .leftToRight
+        bar.layoutSubtreeIfNeeded()
+        #expect(bar.openInBrowser.addressLabel.alignment == .right)
+        #expect(bar.openInBrowser.arrowView.frame.minX == bar.openInBrowser.addressLabel.frame.maxX)
+
+        bar.openInBrowser.userInterfaceLayoutDirection = .rightToLeft
+        bar.layoutSubtreeIfNeeded()
+        #expect(bar.openInBrowser.addressLabel.alignment == .left)
+        #expect(bar.openInBrowser.addressLabel.frame.minX == bar.openInBrowser.arrowView.frame.maxX)
+        bar.openInBrowser.userInterfaceLayoutDirection = .leftToRight
 
         // A7: Narrow window falling back to compactPath hugs the compact path tightly without an empty gap.
         host.setContentSize(NSSize(width: 440, height: 120))
