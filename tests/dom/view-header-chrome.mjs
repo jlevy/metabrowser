@@ -99,8 +99,8 @@ async function serve() {
   };
 }
 
-// What a corner's View on GitHub button draws: its group's box, the hooks the macOS app reads
-// (mb-4wqh), its mark's box, its label's size, the inks and fills of its link and chevron
+// What a header's View on GitHub button draws: its group's box, the hooks the macOS app reads
+// (mb-4wqh), its mark's box, the inks and fills of its link and chevron
 // and its frame (`buttonInks`, apart from the header's own `inks`), and the tokens they
 // should resolve to, read from a probe painted with each. As a function's source, so READ
 // and COMMIT_READ share it in the page.
@@ -128,11 +128,9 @@ const BUTTON_SOURCE = `(corner) => {
   const more = button.querySelector('.counterpart-more');
   const paint = (el) => ({ ink: getComputedStyle(el).color, fill: getComputedStyle(el).backgroundColor });
   const frame = getComputedStyle(group);
-  const label = button.querySelector('.counterpart-label');
   return {
     button: box(group),
     markBox: box(button.querySelector('.counterpart-mark svg')),
-    buttonFont: label ? getComputedStyle(label).fontSize : null,
     hooks: {
       root: button.hasAttribute('data-view-on-github'),
       label: open ? open.getAttribute('aria-label') : null,
@@ -168,9 +166,8 @@ const BUTTON_SOURCE = `(corner) => {
 // The top bar's rhythm across the divider (mb-ch82, mb-tatf, mb-tl7p): the navigation's
 // path row, its rule, and its name's baseline; the Metabrowser menu's gear's center; and in
 // the main view's header *scope*, the
-// eyebrow's rule and its address's baseline, Up's box and paint at rest, the title's first
-// line's baseline and the View on GitHub label's, and the room the title's first line leaves
-// the corner. Its own function, so READ and COMMIT_READ share it in the page.
+// eyebrow's rule and its address's baseline, Up's box and paint at rest, and the title's
+// first line's baseline. Its own function, so READ and COMMIT_READ share it in the page.
 const RHYTHM_SOURCE = `(scope) => {
   const round = (n) => Math.round(n * 100) / 100;
   const box = (el) => {
@@ -225,7 +222,6 @@ const RHYTHM_SOURCE = `(scope) => {
     upBox: box(up),
     upRest: up ? { border: getComputedStyle(up).borderTopColor, ground: getComputedStyle(up).backgroundColor } : null,
     titleBaseline: firstBaseline(scope && scope.querySelector('.page-heading')),
-    labelBaseline: firstBaseline(scope && scope.querySelector('.view-header-end .counterpart-label')),
     // A room not drawn, display: none, still computes its width.
     titleRoom: group ? (getComputedStyle(group, '::before').display === 'none' ? 0 : parseFloat(getComputedStyle(group, '::before').width) || 0) : null,
   };

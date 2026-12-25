@@ -1352,7 +1352,7 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
   await document.fonts.ready;
   await frames();
   const landsAt = tabBarOf(inHand);
-  const inHandTitle = round(inHand.querySelector(".github-pull-header h1").getBoundingClientRect().height);
+  const inHandTitle = round(inHand.querySelector(".github-pull-title-row").getBoundingClientRect().height);
   opened.dispose();
   document.documentElement.style.setProperty("--loading-state-delay", "60s");
   let answer = null;
@@ -1385,7 +1385,7 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
       cold: header.classList.contains("github-pull-cold"),
       // The cold title the Pulls tab's row titles, the record's shape, or "Pull request #7".
       seeded: header.querySelector("h1")?.classList.contains("github-pull-title-with-state") ?? false,
-      title: round(header.querySelector("h1")?.getBoundingClientRect().height ?? 0),
+      title: round(header.querySelector(".github-pull-title-row")?.getBoundingClientRect().height ?? 0),
       tabBar: tabColumn ? tabBarOf(container) : null,
       live: tabColumn ? [...tabColumn.querySelectorAll(".tab-btn")].map((link) => link.checkVisibility({ visibilityProperty: true }) && !link.closest("[inert]")) : [],
       // The Diff summary's row: its pending placeholder from first paint (mb-30dz), and
@@ -1454,36 +1454,13 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
     tabBarsShown: [...new Set(seen.filter((state) => Number(state.header) > 0).map((state) => state.tabBar))],
   };
 }`;
-// The baselines of the title's first line and of the corner's button label, which the
-// corner sets on one line (mb-tatf; docs/design-system.md, "View on GitHub"): a probe of no
-// size before each one's first text rests on its first line's baseline. The title's text
-// is a clamped box and the label a flex item, so each text is wrapped in an inline span
-// with its probe for the read, and put back.
-const CORNER_BASELINE = `(title, label) => {
-  const first = (node) => {
-    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
-      acceptNode: (text) => (text.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP),
-    });
-    const text = walker.nextNode();
-    if (!text) return null;
-    const probe = document.createElement("span");
-    probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
-    const wrap = document.createElement("span");
-    text.parentNode.insertBefore(wrap, text);
-    wrap.append(probe, text);
-    const y = probe.getBoundingClientRect().top;
-    wrap.replaceWith(text);
-    return Math.round(y * 100) / 100;
-  };
-  return { title: first(title), label: label ? first(label) : null };
-}`;
 
-// The View on GitHub button in the pull request header's corner (mb-4wqh;
+// The View on GitHub button beside the pull request's title (mb-4wqh;
 // docs/design-system.md, "View on GitHub"), drawn by the SDK's `mountCounterpart` from what
 // `GET /api/counterpart` answers, here a stand-in answer for the page's address, which
 // tests/golden/cli-api-counterpart.tryscript.md pins. Read: where the button is in the page,
-// its label's baseline and the title's first one (CORNER_BASELINE), its size, where the
-// title's text and number end, the title's room for it, and the inks and fills of its parts
+// and where it would be over a held second line, its size, where the title's text and
+// number end, the title's room for it, and the inks and fills of its parts
 // and frame, beside the tokens each should resolve to in this theme, read from a probe
 // painted with them. The reading column is the width the server gives a page by
 // default, *maxChars* characters (`--doc-max-chars`), so a wide pane's column ends short of
@@ -1591,7 +1568,12 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
   const at = box(container);
   const placed = box(group);
   const chevron = box(more);
+  // A page that landed slowly holds an empty second line under a one-line title.
+  header.classList.add("github-pull-title-held");
+  const heldTop = round(box(group).top - at.top);
+  header.classList.remove("github-pull-title-held");
   return {
+    heldTop,
     button: {
       top: round(placed.top - at.top),
       end: round(at.right - placed.right),
@@ -1600,7 +1582,6 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
       width: round(placed.width),
     },
     afterTitle: corner.previousElementSibling === title,
-    baselines: (${CORNER_BASELINE})(title.querySelector(".github-pull-title-text"), button.querySelector(".counterpart-label")),
     marked: corner.hasAttribute("data-counterpart"),
     hooks: {
       root: button.hasAttribute("data-view-on-github"),
@@ -3023,7 +3004,7 @@ async function main() {
               );
               const near = (a, b) => Math.abs(a - b) <= 0.5;
               check(
-                `${where}: the button is drawn in the header's corner, after the title, the corner marked for its room`,
+                `${where}: the button is drawn after the title, in a slot marked for its room`,
                 read.button !== null && read.afterTitle && read.marked,
                 JSON.stringify(read),
               );
@@ -3060,6 +3041,11 @@ async function main() {
                 `${where}: the button is the corner's height and fits reserved width`,
                 near(button.height, tokens.height) && button.width <= tokens.reservedWidth + 0.5,
                 JSON.stringify({ button, tokens }),
+              );
+              check(
+                `${where}: the button stays on the title's line over a held second line`,
+                near(read.heldTop, button.top),
+                JSON.stringify({ heldTop: read.heldTop, top: button.top }),
               );
               widths.add(button.width);
               const key = `${width} ${theme}`;

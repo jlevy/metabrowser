@@ -43,6 +43,16 @@
 .github-pull-header {
   padding: var(--view-header-padding-top) var(--content-padding-x) var(--page-header-end-padding);
 }
+/* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
+   "View on GitHub"). The row holds the empty second line, not the title, and packs both at
+   its top, so a held one-line title keeps the button beside it. */
+.github-pull-title-row {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  place-content: start;
+  align-items: end;
+  column-gap: 8px;
+}
 /* A cold header seen with its title "Pull request #7", held at two lines (below) for want
    of the Pulls tab's row to title it with, has the record's title keep the two lines for
    the page's life (pull-page.js, `holdColdPage`), so a record read slower than the quiet
@@ -52,24 +62,11 @@
    their own lines. Measured in Chrome 152 at 560 px before the hold, 2026-11-18: a one-line
    title's slow landing moved the tab bar up 30 px, from 240 to 210, and with no labels row
    to keep, 56 px, to 184. */
-.github-pull-title-held .github-pull-title {
-  min-height: 2lh;
-}
-/* Title row: the PR/stack heading and the icon-only View on GitHub control directly
-   beside the `#number` (docs/design-system.md, "View on GitHub"). */
-.github-pull-title-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-.github-pull-title-row > .github-pull-title {
-  flex: 0 1 auto;
-  min-width: 0;
+.github-pull-title-held .github-pull-title-row,
+.github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
+  min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
 .github-pull-title-row > .view-header-end {
-  flex: none;
-  align-self: flex-end;
   margin-block-end: calc(
     (
       var(--page-title-font-size) *
@@ -124,13 +121,11 @@
   line-clamp: 2;
   overflow: hidden;
 }
-/* The title while the record is on its way, "Pull request #7", holds the record's two
-   lines, the most a record's title takes, and is cut short there. Where the title leaves the
-   corner's button its room in a narrow pane it wrapped to three: at 320 px, 90 px tall where
-   a record's title is 60, so the tab bar moved 30 px as the record landed (Chrome 152,
-   mb-4wqh). */
+/* The title while the record is on its way, "Pull request #7", is cut short at the record's
+   two lines, the most a record's title takes, which its row holds (above). In a narrow pane
+   it wrapped to three beside the button: at 320 px, 90 px tall where a record's title is 60,
+   so the tab bar moved 30 px as the record landed (Chrome 152, mb-4wqh). */
 .github-pull-title:not(.github-pull-title-with-state) {
-  min-height: 2lh;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

@@ -37,18 +37,13 @@ has not finished. This judges the record:
   the navigation's, the header with no rule of its own but its eyebrow's, and the tab
   bar's one rule under it;
 - the View on GitHub button (mb-4wqh), on a folder served as a checkout whose origin is
-  on github.com: in the header's corner at the end of the title's first line, its label on
-  the title's baseline (mb-tatf), at its tokens' end inset and height, inside the room the
-  title's first line leaves it from first paint; in a main view too narrow for that room
-  beside a title, on the eyebrow's row instead, centered on its line, inside the room the
-  eyebrow's end leaves it; its link and its menu’s Open in Browser use the item’s GitHub page through
-  the hooks the macOS app reads, in the text ink with a muted chevron in a joined chip
-  group's frame, at a chip's size rather than the title's; its menu, opened with a click
-  and walked with the arrow keys, Home, End, Escape, and Tab, every item on top where it
-  is drawn; a file the checkout does not track, whose corner keeps its room and draws
-  nothing; and a commit's page, its button placed in the page as a view header's is, on its
-  subject's baseline, its subject leaving it room only where the reading column reaches it
-  and its first line `--page-title-gap` under the subject (mb-wcbc);
+  on github.com: right after the title, at its token's height and inside the width its slot
+  holds from first paint; its link and its menu's Open in Browser use the item's GitHub
+  page through the hooks the macOS app reads, in muted ink with a muted chevron in a joined
+  chip group's frame; its menu, opened with a click and walked with the arrow keys, Home,
+  End, Escape, and Tab, every item on top where it is drawn; a file the checkout does not
+  track, whose slot collapses; and a commit's page, its button right after its subject and
+  its first line `--page-title-gap` under the subject (mb-wcbc);
 - whole: no name cut short or run past its row, so no name has a tooltip, every metadata
   item shown whole inside the header, and nothing in the header past its box. The long
   name has an unbroken run, a digest's 64 hex digits, so it wraps inside a word too;
@@ -182,16 +177,6 @@ _TITLES = {
 # widest of those names, the file's, is 426 px, with the title gap and its widest line,
 # "26 B · just now", 535 px (Chrome 152, 2026-11-18).
 _INLINE_FROM_PX = 800
-_STYLES = Path(__file__).resolve().parents[1] / "src" / "metabrowser" / "static" / "styles.css"
-
-
-def test_the_corner_leaves_a_narrow_title_its_row() -> None:
-    """View on GitHub sits inline beside the title with no reserved corner-room float."""
-
-    css = _STYLES.read_text(encoding="utf-8")
-    assert "--view-header-counterpart-width:" in css
-    assert "--counterpart-icon-size: var(--menu-seg-icon-size);" in css
-    assert "--view-header-corner-room" not in css
 
 
 def _links(commit: str) -> dict[str, str]:
