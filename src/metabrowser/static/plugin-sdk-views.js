@@ -8012,66 +8012,6 @@
       let autoRefreshAttempted = false;
       /** @type {unknown} */
       let lastSnapshot = null;
-      // The targets, commit OIDs and logins, this source has asked GitHub about
-      // speculatively. It is the ask's one owner: its own automatic ask, Overview's
-      // enrichment, and the Contributors view's each go through it, so a target already
-      // asked is not sent again, whoever asks and however often a view is opened. One is
-      // asked again once an answer names a hold, as an ask the server held is not spent, or
-      // when the ask got no answer, and after an invalidation.
-      /** @type {Set<string>} */
-      const askedSpeculatively = new Set();
-
-      /** @param {{sample_oids?: string[], logins?: string[]}} body @returns {string[]} */
-      function targetKeys(body) {
-        return [
-          ...(body.sample_oids ?? []).map((oid) => `oid:${oid.toLowerCase()}`),
-          ...(body.logins ?? []).map((login) => `login:${login.toLowerCase()}`),
-        ];
-      }
-
-      /**
-       * *body* less the targets already asked speculatively, which it then counts as asked;
-       * null when it leaves nothing to ask. An ask that is not speculative, a reader's or a
-       * contributor page's own, is sent whole.
-       *
-       * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
-       * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean} | null}
-       */
-      function claimSpeculative(body) {
-        if (body.speculative !== true) {
-          return body;
-        }
-        const { sample_oids: askedOids = [], logins: askedLogins = [], ...rest } = body;
-        const oids = askedOids.filter((oid) => !askedSpeculatively.has(`oid:${oid.toLowerCase()}`));
-        const logins = askedLogins.filter(
-          (login) => !askedSpeculatively.has(`login:${login.toLowerCase()}`),
-        );
-        if (oids.length === 0 && logins.length === 0) {
-          return null;
-        }
-        const claimed = {
-          ...(oids.length > 0 ? { sample_oids: oids } : {}),
-          ...(logins.length > 0 ? { logins } : {}),
-          ...rest,
-        };
-        for (const key of targetKeys(claimed)) {
-          askedSpeculatively.add(key);
-        }
-        return claimed;
-      }
-
-      /**
-       * Count *body*'s targets as not asked, when its answer named a hold or never came.
-       *
-       * @param {{sample_oids?: string[], logins?: string[], speculative?: boolean}} body
-       */
-      function forgetAsked(body) {
-        if (body.speculative === true) {
-          for (const key of targetKeys(body)) {
-            askedSpeculatively.delete(key);
-          }
-        }
-      }
 
       /** @param {unknown} snapshot @returns {boolean} */
       function hasCachedData(snapshot) {
@@ -8390,14 +8330,12 @@
         try {
           const started = await postRefresh(token, body);
           if (disposed || token !== runToken || !started?.contributors) {
-            forgetAsked(body);
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.contributors);
           // An ask the server held is not spent: once the hold lifts, the next read asks again.
           if (readRefreshHold(env.hold) !== null) {
             autoRefreshAttempted = false;
-            forgetAsked(body);
           }
           const refreshing = env.refreshing === true;
           if (targetLogin) {
@@ -8418,7 +8356,6 @@
             schedulePoll(token);
           }
         } catch (error) {
-          forgetAsked(body);
           if (disposed || token !== runToken) {
             return;
           }
@@ -8450,24 +8387,16 @@
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               autoRefreshAttempted = true;
-              const claimed = claimSpeculative(targets);
-              if (claimed) {
-                trackWork(controls, startBackgroundRefresh(token, claimed));
-              }
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
           return snapshot;
         },
         async refresh(options) {
-          const asked = normalizeRefreshBody(options);
-          const body = asked === null ? null : claimSpeculative(asked);
-          if (asked !== null && body === null && lastSnapshot !== null) {
-            // Every target was asked already: nothing is sent, and what is on hand answers.
-            return lastSnapshot;
-          }
           cancelWork();
           autoRefreshAttempted = true;
           const token = runToken;
+          const body = normalizeRefreshBody(options);
           if (!body) {
             const latest = await fetchStatus(token);
             if (!disposed && token === runToken) {
@@ -8475,20 +8404,11 @@
             }
             return latest;
           }
-          /** @type {Awaited<ReturnType<typeof postRefresh>>} */
-          let started;
-          try {
-            started = await postRefresh(token, body);
-          } catch (error) {
-            forgetAsked(body);
-            throw error;
-          }
+          const started = await postRefresh(token, body);
           if (disposed || token !== runToken) {
-            forgetAsked(body);
             return started?.contributors ?? lastSnapshot;
           }
           if (!started?.contributors) {
-            forgetAsked(body);
             const fallback = await fetchStatus(token);
             if (!disposed && token === runToken) {
               lastSnapshot = fallback;
@@ -8496,9 +8416,6 @@
             return fallback;
           }
           const env = /** @type {Record<string, unknown>} */ (started.contributors);
-          if (readRefreshHold(env.hold) !== null) {
-            forgetAsked(body);
-          }
           if (env.refreshing !== true) {
             if (targetLogin) {
               const targeted = await fetchStatus(token);
@@ -8625,16 +8542,12 @@
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               autoRefreshAttempted = true;
-              const claimed = claimSpeculative(targets);
-              if (claimed) {
-                trackWork(controls, startBackgroundRefresh(token, claimed));
-              }
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
         },
         onInvalidate() {
           autoRefreshAttempted = false;
-          askedSpeculatively.clear();
           lastSnapshot = null;
           cancelWork();
         },

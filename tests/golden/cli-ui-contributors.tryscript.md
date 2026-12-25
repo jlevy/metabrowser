@@ -19,9 +19,7 @@ rendering (facts, safe-URL validation, collapsible merged-identities disclosure,
 areas, recent commits, recent pull requests), Overview Top Contributors merging, cursor
 pagination, avatar `<img>` preservation across `refresh()`, live `#contributor=<id>`
 fragment handoff, counterpart URL switching and restoration, listener cleanup on
-`dispose()`, offline local-only Git repositories, and that the `"github-contributors"`
-source asks GitHub about each speculative enrichment target once, whether Contributors,
-a second mount of it, or Overview asks.
+`dispose()`, and offline local-only Git repositories.
 
 ```console
 $ node tests/dom/contributors-session.js
@@ -453,12 +451,24 @@ $ node tests/dom/contributors-session.js
               "dependabot[bot]"
             ],
             "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
           }
         ]
       },
       "liftWhileMounted": {
         "postsWhileHeld": 0,
         "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
           {
             "logins": [
               "dependabot[bot]"
@@ -475,27 +485,15 @@ $ node tests/dom/contributors-session.js
               "dependabot[bot]"
             ],
             "speculative": true
-          }
-        ]
-      }
-    },
-    {
-      "step": "A speculative enrichment target is asked once, whoever asks",
-      "asked": {
-        "mounted": [
+          },
           {
             "logins": [
               "dependabot[bot]"
             ],
             "speculative": true
           }
-        ],
-        "openedAgain": [],
-        "overview": []
-      },
-      "targetsAsked": [
-        "login dependabot[bot]"
-      ]
+        ]
+      }
     }
   ]
 }

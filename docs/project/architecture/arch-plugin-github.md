@@ -1220,12 +1220,6 @@ read-only caches.
   coordinator key (`contributors_login_job_key`), capped at `MAX_CONTRIBUTOR_LOGIN_JOBS`
   (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
   behind background batches.
-- **One owner of the speculative ask.** The browser’s `"github-contributors"` source
-  sends every speculative target, its own stale profiles’ logins and the commit OIDs and
-  logins Overview’s and Contributors’ enrichment name, and asks about each target once
-  while it lives (`claimSpeculative`), however many surfaces ask or how often a view
-  opens. A target is asked again once an answer names a hold or none came, and after an
-  invalidation.
 
 ## Repository Activity and Release Notes
 
