@@ -52,6 +52,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
 from metabrowser.cache.acquire import acquire_source
+from metabrowser.cache.paths import source_pulls_catalog
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, RepositorySelection
@@ -283,7 +284,7 @@ def _record(
             # catalog, its stamp, and the clock are then put back for the stories that follow.
             from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 
-            catalog_rel = f"sources/{published.slug}/pulls/catalog.sqlite3"
+            catalog_rel = source_pulls_catalog(published.slug)
             probed_catalog = home / catalog_rel
             probe_snapshot = tmp_path / "before-probes.sqlite3"
             LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, probe_snapshot)

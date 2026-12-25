@@ -1730,8 +1730,9 @@ def make_released_catalog(repository: ListedRepository, **updates: object) -> No
 
     from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
 
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     clear_warm_overlay()
     path = repository.home / relative
@@ -1760,8 +1761,9 @@ def make_v3_catalog(repository: ListedRepository) -> None:
 
     from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
 
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     clear_warm_overlay()
     path = repository.home / relative
@@ -1784,8 +1786,9 @@ def make_v4_catalog(repository: ListedRepository) -> None:
 
     from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
 
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     clear_warm_overlay()
     path = repository.home / relative
@@ -1808,8 +1811,9 @@ def make_v5_catalog(repository: ListedRepository) -> None:
 
     from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
 
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     clear_warm_overlay()
     path = repository.home / relative
@@ -1829,8 +1833,9 @@ def make_v6_catalog(repository: ListedRepository) -> None:
 
     from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
 
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     clear_warm_overlay()
     path = repository.home / relative
@@ -1849,8 +1854,9 @@ def make_v7_catalog(repository: ListedRepository) -> None:
 
     from metabrowser.builtin_plugins.github.pull_catalog import clear_warm_overlay
     from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+    from metabrowser.cache.paths import source_pulls_catalog
 
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     clear_warm_overlay()
     path = repository.home / relative

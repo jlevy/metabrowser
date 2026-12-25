@@ -79,7 +79,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     read_repo_metadata,
 )
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
-from metabrowser.cache.paths import source_pulls_directory
+from metabrowser.cache.paths import source_pulls_catalog, source_pulls_directory
 from metabrowser.diff.markdown_projection_worker import InertRenderRefused
 from metabrowser.git.pulse import contributor_id_for
 from metabrowser.objects.common import Actor
@@ -373,9 +373,7 @@ def test_future_catalog_schema_is_refused_as_newer_cache_without_replacement(
 ) -> None:
     seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         db.execute(f"PRAGMA user_version={CATALOG_SCHEMA + 1}")
@@ -414,7 +412,7 @@ def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effect
         downgrade(repository)
 
     pulls_dir = repository.home / source_pulls_directory(repository.slug)
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     pull_catalog.clear_warm_overlay()
 
@@ -1133,9 +1131,7 @@ def test_corrupted_stored_etags_are_discarded_on_read_and_self_heal_on_refresh(
 ) -> None:
     _seed_sample_activity(repository)
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         (raw_body,) = db.execute(
@@ -1173,9 +1169,7 @@ def test_safe_http_url_and_avatar_url_strip_poisoned_sqlite_rows_on_read(
 
     # Directly poison persisted JSON in SQLite with javascript:, data:, and off-origin URLs.
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         (raw_op,) = db.execute(
@@ -1705,9 +1699,7 @@ def test_release_markdown_inline_spilled_xss_sanitization_and_errors(
 
         # 4. Fallback link_base percent-encodes release.tag_name when release.url is absent.
         db_path = _catalog_db_path(served_repo)
-        LOCAL_SQLITE_POOL.close_database(
-            served_repo.home, f"sources/{served_repo.slug}/pulls/catalog.sqlite3"
-        )
+        LOCAL_SQLITE_POOL.close_database(served_repo.home, source_pulls_catalog(served_repo.slug))
         pull_catalog.clear_warm_overlay()
         with contextlib.closing(sqlite3.connect(db_path)) as db, db:
             (raw_meta,) = db.execute("SELECT payload_json FROM repo_metadata").fetchone()
