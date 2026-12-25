@@ -3,15 +3,19 @@ type: is
 id: is-01mamkmtgkvhvswpgvezqej35d
 title: "P3.3: Grouped in-app Conversation commits, timeline ref/SHA grammar, and cross-surface commit/title/#N vocabulary unification"
 kind: task
-status: open
+status: in_progress
 priority: 2
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
+delegate: antigravity-99f81b03@spud10.local
 labels: []
 dependencies: []
 parent_id: is-01mamjydsj214xbaa8bb2p3q67
+hold: null
+hold_until: null
 created_at: 2026-12-24T18:05:07.473Z
-updated_at: 2026-12-24T19:23:59.557Z
+updated_at: 2026-12-25T00:23:33.600Z
+started_at: 2026-12-25T00:23:33.599Z
 ---
 
 ## Notes

@@ -5,7 +5,7 @@ title: "P3.2: PR Commits tab list view and /pull/<n>/commits/<sha> single-commit
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -16,6 +16,10 @@ parent_id: is-01mamjydsj214xbaa8bb2p3q67
 hold: null
 hold_until: null
 created_at: 2026-12-24T18:05:06.893Z
-updated_at: 2026-12-24T23:56:49.450Z
+updated_at: 2026-12-25T00:23:30.461Z
 started_at: 2026-12-24T23:56:49.449Z
 ---
+
+## Notes
+
+Committed P3.2 on stack/issues-p3-2-pr-commits-tab-ui: day-grouped pull-commits-view.js list view with body/trailer disclosure, head check summary pill, 7-char commitRef + copy, single-commit Prev/Next detail view with diff plugin + pull-commit-comparison mount & clean disposal, pull-page.js showCommit/land wiring, DOM session & golden, design-vocabulary & icon-catalog compliance.
