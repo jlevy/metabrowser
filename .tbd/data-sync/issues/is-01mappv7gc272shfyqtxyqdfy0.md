@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 12
+version: 13
 labels: []
 dependencies: []
 child_order_hints:
@@ -19,7 +19,7 @@ child_order_hints:
   - is-01maq7cchh2kjdgqjwqh8etms6
   - is-01maq9t4gnrqefnx1xsce58xn4
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-25T20:27:45.579Z
+updated_at: 2026-12-25T20:29:07.861Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -37,7 +37,7 @@ Merged to main, CI green at b58ec20d4:
 
 Not merged:
 - https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu): on hold for a technical ruling; see that bead.
-- Cache isolation Phase 1 and the carry-over of older saved data (mb-al2p, mb-ktdy): being tested, no pull request yet; see those beads.
+- Cache isolation Phase 1 and the carry-over of older saved data (mb-al2p, mb-ktdy): draft https://github.com/jlevy/metabrowser/pull/1236 holds the committed half; see those beads.
 
 Not started: mb-tqjx, mb-g4x2, mb-f6f6, mb-6f7f, mb-mt16, mb-yy3a, mb-bt1x, mb-2pyo.
 Decisions for the maintainer: mb-h6kq, mb-kju1.
