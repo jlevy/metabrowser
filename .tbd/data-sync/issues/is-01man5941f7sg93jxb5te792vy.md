@@ -3,17 +3,22 @@ type: is
 id: is-01man5941f7sg93jxb5te792vy
 title: Activity tab misses handleGhActivitySettlement() on mount when Overview idle preload already settled github-activity
 kind: bug
-status: in_progress
+status: closed
 priority: 1
-version: 2
+version: 3
 delegate: antigravity-9c04149d@spud10.local
 labels: []
 dependencies: []
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-24T23:13:18.382Z
-updated_at: 2026-12-25T01:53:20.774Z
+updated_at: 2026-12-25T12:24:07.501Z
 started_at: 2026-12-25T01:53:20.770Z
+closed_at: 2026-12-25T12:24:07.501Z
+close_reason: "Merged PR #1222 onto main at 050d64f71ea74e8856471e5259cf9076df9802a4 (22/22 CI checks green)"
+resolution: null
+duplicate_of: null
 ---
 Root cause of intermittent test_activity_chrome.py failures on origin/main (introduced by f6b742153 idle preloading):
 
