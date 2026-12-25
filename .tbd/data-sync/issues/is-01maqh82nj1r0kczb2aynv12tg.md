@@ -1,0 +1,15 @@
+---
+type: is
+id: is-01maqh82nj1r0kczb2aynv12tg
+title: Contributors says Unlinked before GitHub has answered
+kind: bug
+status: open
+priority: 2
+version: 1
+labels: []
+dependencies: []
+parent_id: is-01mappv7gc272shfyqtxyqdfy0
+created_at: 2026-12-25T21:20:55.986Z
+updated_at: 2026-12-25T21:20:55.986Z
+---
+Found 2026-12-25 by running the real server (fake gh) and Chromium on main b58ec20d4. Every row reads Unlinked while the first job runs, and stays so under a hold with no notice or Retry. contributors-model.js sets unlinked from a missing login. The envelope already tells the cases apart: attributions_by_oid holds null only when GitHub confirmed there is no account, and has no key while unknown. Same family as mb-oy3b.
