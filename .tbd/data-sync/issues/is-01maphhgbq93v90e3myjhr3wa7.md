@@ -3,13 +3,17 @@ type: is
 id: is-01maphhgbq93v90e3myjhr3wa7
 title: Switch View on GitHub split button to icon-only muted logo + dropdown placed beside item title/PR number
 kind: task
-status: open
+status: in_progress
 priority: 2
-version: 1
+version: 2
+delegate: antigravity-d2790870@spud10.local
 labels: []
 dependencies: []
+hold: null
+hold_until: null
 created_at: 2026-12-25T12:06:50.486Z
-updated_at: 2026-12-25T12:06:50.486Z
+updated_at: 2026-12-25T13:00:40.564Z
+started_at: 2026-12-25T13:00:40.562Z
 ---
 Change the View on GitHub split button (counterpartButton in src/metabrowser/static/plugin-sdk-views.js, .counterpart-group in src/metabrowser/static/styles.css) from [logo] GitHub | v to a clean, somewhat larger standard muted gray GitHub icon next to the same dropdown chevron ([logo] | v) with the same click, hover, tooltip, copy-link, and open-in-browser functionality.
 
