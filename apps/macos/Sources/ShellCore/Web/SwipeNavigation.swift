@@ -110,17 +110,20 @@ public struct SwipeNavigation: Sendable {
         public let historyAvailable: Bool
         public let canGoBack: Bool
         public let canGoForward: Bool
+        public let isRTL: Bool
 
         public init(
             isSwipeTrackingEnabled: Bool,
             historyAvailable: Bool,
             canGoBack: Bool,
-            canGoForward: Bool
+            canGoForward: Bool,
+            isRTL: Bool = false
         ) {
             self.isSwipeTrackingEnabled = isSwipeTrackingEnabled
             self.historyAvailable = historyAvailable
             self.canGoBack = canGoBack
             self.canGoForward = canGoForward
+            self.isRTL = isRTL
         }
 
         public var canSwipeEitherWay: Bool {
@@ -131,21 +134,37 @@ public struct SwipeNavigation: Sendable {
             guard isSwipeTrackingEnabled, historyAvailable else { return false }
             return direction == .back ? canGoBack : canGoForward
         }
+
+        /// Maps a physical horizontal scroll delta (`> 0` pulling right, `< 0` pulling left)
+        /// to logical history direction, mirroring in RTL layouts.
+        public func direction(forPhysicalDelta delta: Double) -> NavigationHistoryRequests.Direction {
+            (delta > 0) != isRTL ? .back : .forward
+        }
     }
 
     public struct TrackingPlan: Equatable, Sendable {
         public let initialDirection: NavigationHistoryRequests.Direction
-        public let canGoBack: Bool
-        public let canGoForward: Bool
+        public let expectedSign: Double
+        public let dampenMin: Double
+        public let dampenMax: Double
 
-        public var dampenMin: Double { canGoForward ? -1.0 : 0.0 }
-        public var dampenMax: Double { canGoBack ? 1.0 : 0.0 }
+        public init(
+            initialDirection: NavigationHistoryRequests.Direction,
+            isRTL: Bool = false
+        ) {
+            self.initialDirection = initialDirection
+            let sign: Double = ((initialDirection == .back) != isRTL) ? 1.0 : -1.0
+            self.expectedSign = sign
+            self.dampenMin = sign < 0 ? -1.0 : 0.0
+            self.dampenMax = sign > 0 ? 1.0 : 0.0
+        }
     }
 
     public enum ScrollPhase: Equatable, Sendable {
         case mayBegin
         case began
         case changed
+        case stationary
         case ended
         case cancelled
         case none
@@ -179,11 +198,13 @@ public struct SwipeNavigation: Sendable {
             generation: UInt64,
             boundary: HorizontalScrollBoundary?,
             accumulatedX: Double,
-            accumulatedY: Double
+            accumulatedAbsY: Double,
+            fromMayBegin: Bool
         )
         case contentScroll
         case tracking(
             initialDirection: NavigationHistoryRequests.Direction,
+            expectedSign: Double,
             endedAmount: Double?,
             hasCommitted: Bool
         )
@@ -195,7 +216,14 @@ public struct SwipeNavigation: Sendable {
 
     /// Whether a probe is currently expected for the active gesture.
     public var isCandidatePendingProbe: Bool {
-        if case .candidate(_, boundary: nil, _, _) = mode { return true }
+        if case .candidate(_, boundary: nil, _, _, _) = mode { return true }
+        return false
+    }
+
+    /// Whether `.mayBegin` already started (and possibly already resolved) a candidate
+    /// for the upcoming `.began` event of the same gesture.
+    public var hasPreparedMayBeginCandidate: Bool {
+        if case .candidate(_, _, _, _, fromMayBegin: true) = mode { return true }
         return false
     }
 
@@ -206,28 +234,29 @@ public struct SwipeNavigation: Sendable {
         generation: UInt64,
         availability: Availability,
         hasPreciseDeltas: Bool,
-        hasMomentum: Bool
+        hasMomentum: Bool,
+        fromMayBegin: Bool = false
     ) -> Bool {
         guard hasPreciseDeltas, !hasMomentum, availability.canSwipeEitherWay else {
             mode = .contentScroll
             return false
         }
-        mode = .candidate(generation: generation, boundary: nil, accumulatedX: 0, accumulatedY: 0)
+        mode = .candidate(
+            generation: generation, boundary: nil, accumulatedX: 0, accumulatedAbsY: 0,
+            fromMayBegin: fromMayBegin)
         return true
     }
 
     /// Delivers the asynchronous DOM boundary probe for `generation`. Late results from
-    /// older gestures are ignored.
+    /// older gestures are ignored. Preserves `.candidate` (including `blocksOverscroll`)
+    /// so a `.mayBegin` pre-probe is not discarded when `.began` arrives.
     public mutating func resolveProbe(_ boundary: HorizontalScrollBoundary, generation: UInt64) {
-        guard case .candidate(let activeGeneration, nil, let dx, let dy) = mode,
+        guard case .candidate(let activeGeneration, nil, let dx, let absY, let fromMayBegin) = mode,
               activeGeneration == generation
         else { return }
-        if boundary.blocksOverscroll {
-            mode = .contentScroll
-            return
-        }
         mode = .candidate(
-            generation: activeGeneration, boundary: boundary, accumulatedX: dx, accumulatedY: dy)
+            generation: activeGeneration, boundary: boundary,
+            accumulatedX: dx, accumulatedAbsY: absY, fromMayBegin: fromMayBegin)
     }
 
     /// Processes a scroll-wheel event and returns whether to pass it to WebKit or start
@@ -263,61 +292,77 @@ public struct SwipeNavigation: Sendable {
         case .tracking:
             return .consume
 
-        case .candidate(let generation, let boundary, let prevX, let prevY):
-            let totalX = prevX + dx
-            let totalY = prevY + dy
-            let absX = abs(totalX)
-            let absY = abs(totalY)
-
-            // Vertical gesture immediately locks to content scrolling.
-            if absY >= Self.axisDeadzonePoints && absY >= absX {
+        case .candidate(let generation, let boundary, let prevX, let prevAbsY, _):
+            if boundary?.blocksOverscroll == true {
                 mode = .contentScroll
                 return .passThrough
             }
 
-            // Still waiting on axis dominance past the deadzone.
-            guard absX >= Self.axisDeadzonePoints, absX > absY * Self.horizontalDominanceRatio else {
+            let totalX = prevX + dx
+            let totalAbsY = prevAbsY + abs(dy)
+            let absX = abs(totalX)
+
+            // Once cumulative travel leaves the deadzone in either axis, require strict
+            // horizontal dominance immediately so diagonal or down-then-up vertical
+            // scrolling locks to content scrolling and never hijacks Back/Forward mid-scroll.
+            if max(absX, totalAbsY) >= Self.axisDeadzonePoints {
+                guard absX >= Self.axisDeadzonePoints,
+                      absX > totalAbsY * Self.horizontalDominanceRatio
+                else {
+                    mode = .contentScroll
+                    return .passThrough
+                }
+            } else {
                 mode = .candidate(
                     generation: generation, boundary: boundary,
-                    accumulatedX: totalX, accumulatedY: totalY)
+                    accumulatedX: totalX, accumulatedAbsY: totalAbsY, fromMayBegin: false)
                 return .passThrough
             }
 
             // Horizontal axis is established. Wait briefly if the DOM probe is still in
             // flight, but never block past the fail-safe travel bound.
             guard let boundary else {
-                if absX + absY >= Self.pendingProbeFallbackPoints {
+                if absX + totalAbsY >= Self.pendingProbeFallbackPoints {
                     mode = .contentScroll
                 } else {
                     mode = .candidate(
                         generation: generation, boundary: nil,
-                        accumulatedX: totalX, accumulatedY: totalY)
+                        accumulatedX: totalX, accumulatedAbsY: totalAbsY, fromMayBegin: false)
                 }
                 return .passThrough
             }
 
-            // Positive scrollingDeltaX scrolls toward the left edge (Back);
-            // negative scrollingDeltaX scrolls toward the right edge (Forward).
-            let direction: NavigationHistoryRequests.Direction = totalX > 0 ? .back : .forward
-            let canScrollContent = direction == .back ? boundary.canScrollLeft : boundary.canScrollRight
+            // Physical edge check always tracks physical delta sign: positive deltaX moves
+            // toward the left edge (`canScrollLeft`), negative toward the right edge.
+            let direction = availability.direction(forPhysicalDelta: totalX)
+            let canScrollContent = totalX > 0 ? boundary.canScrollLeft : boundary.canScrollRight
             if boundary.blocksOverscroll || canScrollContent || !availability.canNavigate(direction) {
                 mode = .contentScroll
                 return .passThrough
             }
 
-            // Valid only when AppKit gives a `.began` or `.changed` scroll event.
-            guard phase == .began || phase == .changed else {
+            // Valid only when AppKit gives a `.began` or `.changed` scroll event whose own
+            // horizontal delta moves in the claimed direction so `trackSwipeEvent(.lockDirection)`
+            // locks onto the validated sign.
+            let triggeringDeltaMatches = (dx > 0 && totalX > 0) || (dx < 0 && totalX < 0)
+            guard (phase == .began || phase == .changed), triggeringDeltaMatches else {
+                if (dx > 0 && totalX < 0) || (dx < 0 && totalX > 0) {
+                    let reversedCanScroll = dx > 0 ? boundary.canScrollLeft : boundary.canScrollRight
+                    if reversedCanScroll {
+                        mode = .contentScroll
+                        return .passThrough
+                    }
+                }
                 mode = .candidate(
                     generation: generation, boundary: boundary,
-                    accumulatedX: totalX, accumulatedY: totalY)
+                    accumulatedX: totalX, accumulatedAbsY: totalAbsY, fromMayBegin: false)
                 return .passThrough
             }
 
-            let plan = TrackingPlan(
-                initialDirection: direction,
-                canGoBack: availability.canGoBack,
-                canGoForward: availability.canGoForward)
-            mode = .tracking(initialDirection: direction, endedAmount: nil, hasCommitted: false)
+            let plan = TrackingPlan(initialDirection: direction, isRTL: availability.isRTL)
+            mode = .tracking(
+                initialDirection: direction, expectedSign: plan.expectedSign,
+                endedAmount: nil, hasCommitted: false)
             return .beginTracking(plan)
         }
     }
@@ -328,7 +373,7 @@ public struct SwipeNavigation: Sendable {
         phase: ScrollPhase,
         isComplete: Bool
     ) -> TrackingUpdate {
-        guard case .tracking(let initialDirection, var endedAmount, var hasCommitted) = mode else {
+        guard case .tracking(let initialDirection, let expectedSign, var endedAmount, var hasCommitted) = mode else {
             return TrackingUpdate(indicator: nil, commit: nil, shouldStop: true)
         }
 
@@ -337,23 +382,25 @@ public struct SwipeNavigation: Sendable {
             return TrackingUpdate(indicator: nil, commit: nil, shouldStop: true)
         }
 
-        if phase == .ended {
-            endedAmount = gestureAmount
+        let signedAmount = gestureAmount * expectedSign
+        if phase == .began || phase == .changed || phase == .stationary {
+            endedAmount = nil
+        } else if phase == .ended {
+            endedAmount = max(0.0, signedAmount)
         }
 
         var commit: NavigationHistoryRequests.Direction?
         var shouldStop = isComplete
 
         if !hasCommitted {
-            if isComplete, abs(gestureAmount) >= Self.completeCommitThreshold {
-                commit = gestureAmount > 0 ? .back : .forward
+            if isComplete, signedAmount >= Self.completeCommitThreshold {
+                commit = initialDirection
                 hasCommitted = true
             } else if phase == .none, let liftedAt = endedAmount {
-                let absAmount = abs(gestureAmount)
-                let absLifted = abs(liftedAt)
-                let movingTowardCommit = absAmount >= absLifted && (absAmount > absLifted || absAmount >= 0.999)
-                if movingTowardCommit, absAmount >= Self.earlyCommitThreshold {
-                    commit = gestureAmount > 0 ? .back : .forward
+                let movingTowardCommit = signedAmount >= liftedAt
+                    && (signedAmount > liftedAt || signedAmount >= 0.999)
+                if movingTowardCommit, signedAmount >= Self.earlyCommitThreshold {
+                    commit = initialDirection
                     hasCommitted = true
                     shouldStop = true
                 }
@@ -366,19 +413,13 @@ public struct SwipeNavigation: Sendable {
         }
 
         mode = .tracking(
-            initialDirection: initialDirection, endedAmount: endedAmount, hasCommitted: hasCommitted)
+            initialDirection: initialDirection, expectedSign: expectedSign,
+            endedAmount: endedAmount, hasCommitted: hasCommitted)
 
-        let activeDirection: NavigationHistoryRequests.Direction = if gestureAmount > 0 {
-            .back
-        } else if gestureAmount < 0 {
-            .forward
-        } else {
-            initialDirection
-        }
-        let progress = min(1.0, abs(gestureAmount))
+        let progress = max(0.0, min(1.0, signedAmount))
         let indicator: SwipeIndicatorState? = progress > 0.001
             ? SwipeIndicatorState(
-                direction: activeDirection,
+                direction: initialDirection,
                 progress: progress,
                 armed: progress >= Self.armThreshold,
                 isVisible: true)

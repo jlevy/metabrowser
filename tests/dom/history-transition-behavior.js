@@ -126,6 +126,15 @@ function createHarness({ reducedMotion = false, direction = "ltr" } = {}) {
       sandbox.location = new URL(nextPath, sandbox.location);
       listeners.get("popstate")();
     },
+    fireHashChange(nextPath) {
+      const oldURL = sandbox.location.href;
+      sandbox.location = new URL(nextPath, sandbox.location);
+      listeners.get("hashchange")({ oldURL, newURL: sandbox.location.href });
+    },
+    navigateWithoutPopstate(nextPath) {
+      sandbox.location = new URL(nextPath, sandbox.location);
+      sandbox.MetabrowserPageLabels.addressChanged();
+    },
     commitChild(node) {
       preview.children = [node, stage];
       observerCallback([{ target: preview, type: "childList", addedNodes: [node] }]);
@@ -186,6 +195,50 @@ function createHarness({ reducedMotion = false, direction = "ltr" } = {}) {
   assert.equal(h.animations.length, 0);
   h.advanceTime(1000);
   h.firePopstate("/view/b.md");
+  h.commitChild(new h.sandbox.Element(["view-header"]));
+  assert.equal(h.animations.length, 0);
+}
+
+// 5. Delayed `.loading` placeholder does not consume pendingHistoryTransition before real content arrives (B9).
+{
+  const h = createHarness();
+  h.sandbox.MetabrowserPageLabels.prepareHistoryTransition("back");
+  h.firePopstate("/view/b.md");
+  h.commitChild(new h.sandbox.Element(["loading", "mb-delayed-loading"]));
+  assert.equal(h.animations.length, 0);
+  const realContent = new h.sandbox.Element(["view-header"]);
+  h.commitChild(realContent);
+  assert.equal(h.animations.length, 1);
+  assert.equal(h.animations[0].target, realContent);
+}
+
+// 6. Hash-only or non-replacing popstate does not leak onto an unrelated link click within TTL (A9).
+{
+  const h = createHarness();
+  h.sandbox.location = new URL("http://127.0.0.1:8457/view/a.md#L20");
+  h.sandbox.MetabrowserPageLabels.addressChanged();
+  h.sandbox.MetabrowserPageLabels.prepareHistoryTransition("back");
+  h.firePopstate("/view/a.md#L10");
+  h.fireHashChange("/view/a.md#L10");
+  // User clicks a regular link within 600ms: must NOT animate with stale Back direction.
+  h.navigateWithoutPopstate("/view/other.md");
+  h.commitChild(new h.sandbox.Element(["view-header"]));
+  assert.equal(h.animations.length, 0);
+
+  // Returning from a line hash to no hash also clears the hint.
+  h.sandbox.location = new URL("http://127.0.0.1:8457/view/a.md#L20");
+  h.sandbox.MetabrowserPageLabels.addressChanged();
+  h.sandbox.MetabrowserPageLabels.prepareHistoryTransition("back");
+  h.firePopstate("/view/a.md");
+  h.fireHashChange("/view/a.md");
+  h.navigateWithoutPopstate("/view/other2.md");
+  h.commitChild(new h.sandbox.Element(["view-header"]));
+  assert.equal(h.animations.length, 0);
+
+  // Even without hashchange (non-replacing popstate), a subsequent location change clears the hint.
+  h.sandbox.MetabrowserPageLabels.prepareHistoryTransition("forward");
+  h.firePopstate("/view/tab-a.md");
+  h.navigateWithoutPopstate("/view/tab-b.md");
   h.commitChild(new h.sandbox.Element(["view-header"]));
   assert.equal(h.animations.length, 0);
 }

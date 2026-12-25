@@ -27,6 +27,10 @@ public final class WebContainerView: NSView, NSTextFinderBarContainer {
         didSet {
             webView.isHidden = showsStatus
             statusView.isHidden = !showsStatus
+            if showsStatus {
+                (webView as? DropAwareWebView)?.cancelSwipeNavigation()
+                swipeIndicator.update(nil, in: webView.frame)
+            }
             needsLayout = true
         }
     }
@@ -175,13 +179,14 @@ public final class SwipeIndicatorView: NSView {
 /// without coupling `ShellViews` to `FolderPage`.
 public struct SwipeNavigationHooks {
     public let availability: () -> SwipeNavigation.Availability
-    public let probeBoundary: (NSPoint) async -> HorizontalScrollBoundary
+    /// Dispatches the horizontal scroll probe synchronously and delivers its result on `@MainActor`.
+    public let probeBoundary: (NSPoint, @escaping @MainActor (HorizontalScrollBoundary) -> Void) -> Void
     public let onIndicatorChange: (SwipeIndicatorState?) -> Void
     public let onCommit: (NavigationHistoryRequests.Direction) -> Void
 
     public init(
         availability: @escaping () -> SwipeNavigation.Availability,
-        probeBoundary: @escaping (NSPoint) async -> HorizontalScrollBoundary,
+        probeBoundary: @escaping (NSPoint, @escaping @MainActor (HorizontalScrollBoundary) -> Void) -> Void,
         onIndicatorChange: @escaping (SwipeIndicatorState?) -> Void,
         onCommit: @escaping (NavigationHistoryRequests.Direction) -> Void
     ) {
@@ -201,12 +206,9 @@ public final class DropAwareWebView: WKWebView {
     public var swipeHooks: SwipeNavigationHooks?
     private var swipe = SwipeNavigation()
     private var swipeGeneration: UInt64 = 0
-    private var swipeProbeTask: Task<Void, Never>?
 
     public func cancelSwipeNavigation() {
         swipeGeneration &+= 1
-        swipeProbeTask?.cancel()
-        swipeProbeTask = nil
         swipe.reset()
         swipeHooks?.onIndicatorChange(nil)
     }
@@ -222,13 +224,17 @@ public final class DropAwareWebView: WKWebView {
         let availability = hooks.availability()
 
         if phase == .mayBegin {
-            startProbe(for: event, availability: availability, hasMomentum: hasMomentum, hooks: hooks)
+            startProbe(
+                for: event, availability: availability, hasMomentum: hasMomentum,
+                fromMayBegin: true, hooks: hooks)
             super.scrollWheel(with: event)
             return
         }
 
-        if phase == .began && !swipe.isCandidatePendingProbe {
-            startProbe(for: event, availability: availability, hasMomentum: hasMomentum, hooks: hooks)
+        if phase == .began && !swipe.hasPreparedMayBeginCandidate {
+            startProbe(
+                for: event, availability: availability, hasMomentum: hasMomentum,
+                fromMayBegin: false, hooks: hooks)
         }
 
         let action = swipe.handleScroll(
@@ -241,10 +247,6 @@ public final class DropAwareWebView: WKWebView {
 
         switch action {
         case .passThrough:
-            if phase == .ended || phase == .cancelled {
-                swipeProbeTask?.cancel()
-                swipeProbeTask = nil
-            }
             super.scrollWheel(with: event)
         case .consume:
             return
@@ -280,22 +282,24 @@ public final class DropAwareWebView: WKWebView {
         for event: NSEvent,
         availability: SwipeNavigation.Availability,
         hasMomentum: Bool,
+        fromMayBegin: Bool,
         hooks: SwipeNavigationHooks
     ) {
+        // Superseding an active or retracting swipe generation must clear its indicator
+        // immediately, because the old `trackSwipeEvent` callback will stop early.
+        hooks.onIndicatorChange(nil)
         swipeGeneration &+= 1
         let generation = swipeGeneration
-        swipeProbeTask?.cancel()
-        swipeProbeTask = nil
         guard swipe.beginCandidate(
             generation: generation,
             availability: availability,
             hasPreciseDeltas: event.hasPreciseScrollingDeltas,
-            hasMomentum: hasMomentum)
+            hasMomentum: hasMomentum,
+            fromMayBegin: fromMayBegin)
         else { return }
         let location = convert(event.locationInWindow, from: nil)
-        swipeProbeTask = Task { [weak self] in
-            let boundary = await hooks.probeBoundary(location)
-            guard !Task.isCancelled, let self, self.swipeGeneration == generation else { return }
+        hooks.probeBoundary(location) { [weak self] boundary in
+            guard let self, self.swipeGeneration == generation else { return }
             self.swipe.resolveProbe(boundary, generation: generation)
         }
     }
@@ -304,6 +308,7 @@ public final class DropAwareWebView: WKWebView {
         if phase.contains(.mayBegin) { return .mayBegin }
         if phase.contains(.began) { return .began }
         if phase.contains(.changed) { return .changed }
+        if phase.contains(.stationary) { return .stationary }
         if phase.contains(.ended) { return .ended }
         if phase.contains(.cancelled) { return .cancelled }
         return .none

@@ -162,11 +162,15 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
                     isSwipeTrackingEnabled: NSEvent.isSwipeTrackingFromScrollEventsEnabled,
                     historyAvailable: self.historyAvailable && self.host?.page === self,
                     canGoBack: state.back,
-                    canGoForward: state.forward)
+                    canGoForward: state.forward,
+                    isRTL: self.webView.userInterfaceLayoutDirection == .rightToLeft)
             },
-            probeBoundary: { [weak webView] point in
-                guard let webView else { return .blocked }
-                return await HorizontalScrollProbe.probe(at: point, in: webView)
+            probeBoundary: { [weak webView] point, completion in
+                guard let webView else {
+                    completion(.blocked)
+                    return
+                }
+                HorizontalScrollProbe.probe(at: point, in: webView, completion: completion)
             },
             onIndicatorChange: { [weak self] state in
                 self?.container.setSwipeIndicator(state)
@@ -1140,7 +1144,7 @@ extension FolderPage {
 
     private func handleNavigationRequest(_ request: NavigationHistoryRequests.Request, from frame: WKFrameInfo) {
         if case .commandArrow(let direction) = request {
-            guard frame.isMainFrame, webContentHasFocus else { return }
+            guard NavigationHistoryRequests.allows(frame, under: policy), webContentHasFocus else { return }
             moveInHistory(direction)
             return
         }

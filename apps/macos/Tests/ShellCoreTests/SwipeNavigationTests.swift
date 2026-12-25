@@ -25,7 +25,11 @@ struct SwipeNavigationTests {
         // Crossing axis deadzone horizontally begins fluid tracking for Back.
         let action = nav.handleScroll(
             dx: 3.0, dy: 0.5, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
-        #expect(action == .beginTracking(.init(initialDirection: .back, canGoBack: true, canGoForward: true)))
+        #expect(action == .beginTracking(.init(initialDirection: .back)))
+        if case .beginTracking(let plan) = action {
+            #expect(plan.dampenMin == 0.0)
+            #expect(plan.dampenMax == 1.0)
+        }
     }
 
     @Test func claimsForwardSwipeAndRespectsUnavailableDirectionBounds() {
@@ -271,5 +275,138 @@ struct SwipeNavigationTests {
             from: CGPoint(x: 150, y: 100), boundsHeight: 400, isFlipped: true, pageZoom: 2.0)
         #expect(flipped.x == 75)
         #expect(flipped.y == 50)
+    }
+
+    @Test func mayBeginResolvedProbeIsPreservedAcrossBeganForBothClearAndBlockedBoundaries() {
+        var nav = SwipeNavigation()
+        let started = nav.beginCandidate(
+            generation: 1, availability: both, hasPreciseDeltas: true, hasMomentum: false, fromMayBegin: true)
+        #expect(started)
+        #expect(nav.hasPreparedMayBeginCandidate)
+        nav.resolveProbe(.none, generation: 1)
+        // Still prepared for `.began` even though the probe already resolved before motion started.
+        #expect(nav.hasPreparedMayBeginCandidate)
+        let action = nav.handleScroll(
+            dx: 5.0, dy: 0.0, phase: .began, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(action == .beginTracking(.init(initialDirection: .back)))
+
+        // A `.mayBegin` pre-probe that resolves to `.blocked` also stays prepared until `.began`
+        // consumes it and locks to `.contentScroll` without firing a duplicate probe.
+        var blockedNav = SwipeNavigation()
+        let blockedStarted = blockedNav.beginCandidate(
+            generation: 2, availability: both, hasPreciseDeltas: true, hasMomentum: false, fromMayBegin: true)
+        #expect(blockedStarted)
+        blockedNav.resolveProbe(.blocked, generation: 2)
+        #expect(blockedNav.hasPreparedMayBeginCandidate)
+        let blockedBegan = blockedNav.handleScroll(
+            dx: 0.0, dy: 0.0, phase: .began, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(blockedBegan == .passThrough)
+        #expect(!blockedNav.hasPreparedMayBeginCandidate)
+        let blockedAfter = blockedNav.handleScroll(
+            dx: 12.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(blockedAfter == .passThrough)
+    }
+
+    @Test func diagonalAndDownThenUpVerticalScrollingLockToContentScroll() {
+        // Repeated diagonal events inside the former 38.7°–45° deadband lock immediately.
+        var diagonal = SwipeNavigation()
+        diagonal.beginCandidate(generation: 1, availability: both, hasPreciseDeltas: true, hasMomentum: false)
+        diagonal.resolveProbe(.none, generation: 1)
+        for _ in 0..<10 {
+            let step = diagonal.handleScroll(
+                dx: 10, dy: 9, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+            #expect(step == .passThrough)
+        }
+        let bendHorizontal = diagonal.handleScroll(
+            dx: 20, dy: 0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(bendHorizontal == .passThrough)
+
+        // Down-then-up vertical scrubbing accumulates unsigned magnitude and cannot cancel to 0.
+        var scrub = SwipeNavigation()
+        scrub.beginCandidate(generation: 2, availability: both, hasPreciseDeltas: true, hasMomentum: false)
+        scrub.resolveProbe(.none, generation: 2)
+        let down = scrub.handleScroll(
+            dx: 1.0, dy: 1.8, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(down == .passThrough)
+        let up = scrub.handleScroll(
+            dx: 1.0, dy: -1.8, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(up == .passThrough)
+        let afterScrub = scrub.handleScroll(
+            dx: 20.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(afterScrub == .passThrough)
+    }
+
+    @Test func trackingPlanLocksOppositeDirectionAndIgnoresReversedDeltaAndOppositeSign() {
+        // Pending +6 while probe in flight, probe resolves at left edge of wide scroller,
+        // next event reverses to dx = -1: must lock to content scroll instead of tracking Forward.
+        var reversed = SwipeNavigation()
+        reversed.beginCandidate(generation: 1, availability: both, hasPreciseDeltas: true, hasMomentum: false)
+        let pending = reversed.handleScroll(
+            dx: 6.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(pending == .passThrough)
+        reversed.resolveProbe(
+            HorizontalScrollBoundary(canScrollLeft: false, canScrollRight: true, blocksOverscroll: false),
+            generation: 1)
+        let flip = reversed.handleScroll(
+            dx: -1.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(flip == .passThrough)
+        let follow = reversed.handleScroll(
+            dx: -10.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        #expect(follow == .passThrough)
+
+        // Once tracking Back, opposite-sign callbacks never show Forward or commit Forward.
+        var nav = SwipeNavigation()
+        nav.beginCandidate(generation: 2, availability: both, hasPreciseDeltas: true, hasMomentum: false)
+        nav.resolveProbe(.none, generation: 2)
+        let action = nav.handleScroll(
+            dx: 6.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+        guard case .beginTracking(let plan) = action else {
+            Issue.record("expected beginTracking, got \(action)")
+            return
+        }
+        #expect(plan.dampenMin == 0.0 && plan.dampenMax == 1.0)
+        let wrongWay = nav.handleTracking(gestureAmount: -0.4, phase: .changed, isComplete: false)
+        #expect(wrongWay.indicator == nil && wrongWay.commit == nil && !wrongWay.shouldStop)
+        let wrongComplete = nav.handleTracking(gestureAmount: -1.0, phase: .none, isComplete: true)
+        #expect(wrongComplete.indicator == nil && wrongComplete.commit == nil && wrongComplete.shouldStop)
+    }
+
+    @Test func rtlSwipeMappingMirrorsDirectionAndKeepsPhysicalBoundaryChecks() {
+        let rtlBoth = SwipeNavigation.Availability(
+            isSwipeTrackingEnabled: true, historyAvailable: true, canGoBack: true, canGoForward: true, isRTL: true)
+        var nav = SwipeNavigation()
+        nav.beginCandidate(generation: 1, availability: rtlBoth, hasPreciseDeltas: true, hasMomentum: false)
+        // Right edge clear, left edge scrollable: pulling left (dx < 0) in RTL means Back.
+        nav.resolveProbe(
+            HorizontalScrollBoundary(canScrollLeft: true, canScrollRight: false, blocksOverscroll: false),
+            generation: 1)
+        let action = nav.handleScroll(
+            dx: -6.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: rtlBoth)
+        guard case .beginTracking(let plan) = action else {
+            Issue.record("expected RTL Back beginTracking, got \(action)")
+            return
+        }
+        #expect(plan.initialDirection == .back)
+        #expect(plan.dampenMin == -1.0 && plan.dampenMax == 0.0)
+        let mid = nav.handleTracking(gestureAmount: -0.5, phase: .changed, isComplete: false)
+        #expect(mid.indicator == SwipeIndicatorState(direction: .back, progress: 0.5, armed: true, isVisible: true))
+        let done = nav.handleTracking(gestureAmount: -1.0, phase: .none, isComplete: true)
+        #expect(done.commit == .back && done.shouldStop)
+    }
+
+    @Test func stationaryAndReengagedTrackingClearsEndedAmountWithoutFalseCommit() {
+        var nav = SwipeNavigation()
+        nav.beginCandidate(generation: 1, availability: both, hasPreciseDeltas: true, hasMomentum: false)
+        nav.resolveProbe(.none, generation: 1)
+        _ = nav.handleScroll(
+            dx: 6.0, dy: 0.0, phase: .changed, hasPreciseDeltas: true, hasMomentum: false, availability: both)
+
+        _ = nav.handleTracking(gestureAmount: 0.4, phase: .ended, isComplete: false)
+        let reengaged = nav.handleTracking(gestureAmount: 0.8, phase: .changed, isComplete: false)
+        #expect(reengaged.commit == nil && !reengaged.shouldStop)
+        let stationary = nav.handleTracking(gestureAmount: 0.8, phase: .stationary, isComplete: false)
+        #expect(stationary.commit == nil && !stationary.shouldStop)
+        let noneAfterReengage = nav.handleTracking(gestureAmount: 0.85, phase: .none, isComplete: false)
+        #expect(noneAfterReengage.commit == nil && !noneAfterReengage.shouldStop)
     }
 }

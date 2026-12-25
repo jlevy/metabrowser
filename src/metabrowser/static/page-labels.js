@@ -255,6 +255,9 @@
   let queued = false;
   function addressChanged() {
     if (observedHref !== window.location.href) {
+      if (pendingHistoryTransition?.popstateSeen) {
+        pendingHistoryTransition = null;
+      }
       observedHref = window.location.href;
       published = "";
     }
@@ -270,7 +273,7 @@
   const HISTORY_TRANSITION_DURATION_MS = 90;
   const HISTORY_TRANSITION_OFFSET_PX = 8;
   const HISTORY_TRANSITION_TTL_MS = 600;
-  /** @type {{direction: "back" | "forward", expiresAt: number, popstateSeen: boolean} | null} */
+  /** @type {{direction: "back" | "forward", expiresAt: number, popstateSeen: boolean, popstateHref: string | null} | null} */
   let pendingHistoryTransition = null;
   /** @type {Animation[]} */
   let activeHistoryAnimations = [];
@@ -291,6 +294,7 @@
       direction,
       expiresAt: Date.now() + HISTORY_TRANSITION_TTL_MS,
       popstateSeen: false,
+      popstateHref: null,
     };
   }
 
@@ -307,6 +311,7 @@
       (child) =>
         child instanceof Element &&
         !child.classList.contains("preview-file-stage") &&
+        !child.classList.contains("loading") &&
         !(/** @type {HTMLElement} */ (child).inert),
     );
     for (const target of targets) {
@@ -339,11 +344,44 @@
     if (pendingHistoryTransition) {
       if (Date.now() <= pendingHistoryTransition.expiresAt) {
         pendingHistoryTransition.popstateSeen = true;
+        pendingHistoryTransition.popstateHref = window.location.href;
       } else {
         pendingHistoryTransition = null;
       }
     }
+    observedHref = window.location.href;
     published = "";
+    addressChanged();
+  }
+
+  /** @param {string} href */
+  function rootViewForHref(href) {
+    try {
+      const parsed = new URL(href);
+      const target = routes.parse(parsed.pathname, parsed.search, parsed.hash);
+      if (target?.path !== "") {
+        return null;
+      }
+      const view = /** @type {string | null | undefined} */ (
+        window.MetabrowserSourceLineAnchors?.preferredView(target)
+      );
+      return view === "pulse" || view === "activity" || view === "contributors" ? view : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {HashChangeEvent} [event] */
+  function handleHashChange(event) {
+    if (pendingHistoryTransition) {
+      const oldView = event?.oldURL ? rootViewForHref(event.oldURL) : null;
+      const newView = rootViewForHref(window.location.href);
+      // Clear pending transitions on in-page hash jumps (which do not replace `#preview-pane`
+      // children) so they cannot animate an unrelated link click within the TTL window.
+      if (oldView === newView) {
+        pendingHistoryTransition = null;
+      }
+    }
     addressChanged();
   }
 
@@ -360,13 +398,14 @@
             (node) =>
               node instanceof Element &&
               !node.classList.contains("preview-file-stage") &&
+              !node.classList.contains("loading") &&
               !(/** @type {HTMLElement} */ (node).inert),
           ),
       )
     ) {
       const transition = pendingHistoryTransition;
       pendingHistoryTransition = null;
-      if (Date.now() <= transition.expiresAt) {
+      if (Date.now() <= transition.expiresAt && transition.popstateHref === window.location.href) {
         animateHistoryArrival(transition.direction);
       }
     }
@@ -394,7 +433,7 @@
 
   window.addEventListener("popstate", restore);
   window.addEventListener("pageshow", restore);
-  window.addEventListener("hashchange", addressChanged);
+  window.addEventListener("hashchange", handleHashChange);
   window.addEventListener("metabrowser:navigation-fragment", addressChanged);
   window.MetabrowserPageLabels = Object.freeze({ addressChanged, prepareHistoryTransition });
   publish();

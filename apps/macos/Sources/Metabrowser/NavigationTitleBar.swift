@@ -136,25 +136,27 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
         let trailingFloor = forwardX + arrowWidth + controlGap
         let availableForURL = max(0, bounds.width - trailingFloor - copyWidth - pairGap)
-        let desiredURLWidth = openInBrowser.preferredWidth(for: currentURL?.absoluteString ?? "")
-        let urlButtonWidth = min(availableForURL, min(Self.maxURLButtonWidth, desiredURLWidth))
+        let presentation = resolveAddressPresentation(availableForURL: availableForURL)
+        let urlButtonWidth = min(availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
         let openX = bounds.width - urlButtonWidth
         let copyX = max(trailingFloor, openX - pairGap - copyWidth)
         position(copy, at: copyX, y: controlY, width: copyWidth, height: controlHeight)
         position(openInBrowser, at: openX, y: controlY, width: urlButtonWidth, height: controlHeight)
-        openInBrowser.layoutSubtreeIfNeeded()
 
         let hintSize: CGFloat = 14
         let hintY = controlY - 3
         position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
-        updateAddressText()
+        applyAddressPresentation(presentation)
+        openInBrowser.layoutSubtreeIfNeeded()
         refreshDisabledToolTips()
     }
 
     func update(_ state: FolderNavigationState, interactive: Bool = true) {
         if currentURL?.absoluteString != state.url?.absoluteString {
-            resetTransientUI(clearHints: false)
+            // Keep any in-flight navigation arrow pulse alive across the URL change it
+            // triggered; only page switches (`resetTransientUI()`) cancel active pulses.
+            resetTransientUI(clearHints: false, cancelPulses: false)
             currentURL = state.url
             needsLayout = true
         }
@@ -167,13 +169,15 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         refreshDisabledToolTips()
     }
 
-    func resetTransientUI(clearHints: Bool = true) {
+    func resetTransientUI(clearHints: Bool = true, cancelPulses: Bool = true) {
         copyFeedback?.cancel()
         copyFeedback = nil
         copy.image = linkIcon
         copy.toolTip = Self.copyToolTip
-        back.cancelPulse()
-        forward.cancelPulse()
+        if cancelPulses {
+            back.cancelPulse()
+            forward.cancelPulse()
+        }
         if clearHints { showHints(false) }
     }
 
@@ -257,23 +261,67 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         return nil
     }
 
-    private func updateAddressText() {
+    private struct AddressPresentation {
+        let displayText: String
+        let preferredWidth: CGFloat
+        let fullURL: String?
+        let fitsFull: Bool
+    }
+
+    private func availableURLWidthForCurrentBounds() -> CGFloat {
+        let arrowWidth: CGFloat = 27
+        let controlGap: CGFloat = 5
+        let copyWidth: CGFloat = 24
+        let pairGap: CGFloat = 2
+        let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
+        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
+        let chooserWidth = max(0, min(
+            174, 126 + (bounds.width - 310) * 0.21,
+            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
+        let trailingFloor = chooserWidth + 2 * arrowWidth + 3 * controlGap
+        return max(0, bounds.width - trailingFloor - copyWidth - pairGap)
+    }
+
+    private func resolveAddressPresentation(availableForURL: CGFloat) -> AddressPresentation {
         guard let url = currentURL else {
+            return AddressPresentation(
+                displayText: "",
+                preferredWidth: openInBrowser.preferredWidth(for: ""),
+                fullURL: nil,
+                fitsFull: true)
+        }
+        let full = url.absoluteString
+        let fullTextWidth = openInBrowser.measuredTextWidth(for: full)
+        let maxButtonWidth = min(availableForURL, Self.maxURLButtonWidth)
+        let maxTextWidth = max(0, maxButtonWidth - NavigationURLButton.chromeWidth)
+        let fitsFull = fullTextWidth <= maxTextWidth
+        let showFull = fitsFull || maxTextWidth >= Self.originVisibleMinimumTextWidth
+        let displayText = showFull ? full : compactPath(of: url)
+        return AddressPresentation(
+            displayText: displayText,
+            preferredWidth: openInBrowser.preferredWidth(for: displayText),
+            fullURL: full,
+            fitsFull: fitsFull)
+    }
+
+    private func applyAddressPresentation(_ presentation: AddressPresentation) {
+        guard let full = presentation.fullURL else {
             openInBrowser.displayText = ""
             openInBrowser.toolTip = Self.openInBrowserToolTip
             openInBrowser.setAccessibilityLabel(Self.openInBrowserToolTip)
             openInBrowser.setAccessibilityHelp("Opens the current page in your default browser")
             return
         }
-        let full = url.absoluteString
-        let fullWidth = (full as NSString).size(withAttributes: [.font: addressFont]).width
-        let available = openInBrowser.availableTextWidth
-        let fitsFull = fullWidth <= available
-        let showFull = fitsFull || available >= Self.originVisibleMinimumTextWidth
-        openInBrowser.displayText = showFull ? full : compactPath(of: url)
-        openInBrowser.toolTip = fitsFull ? Self.openInBrowserToolTip : "\(Self.openInBrowserToolTip)\n\(full)"
+        openInBrowser.displayText = presentation.displayText
+        openInBrowser.toolTip = presentation.fitsFull
+            ? Self.openInBrowserToolTip
+            : "\(Self.openInBrowserToolTip)\n\(full)"
         openInBrowser.setAccessibilityLabel("\(Self.openInBrowserToolTip): \(full)")
-        openInBrowser.setAccessibilityHelp(fitsFull ? nil : full)
+        openInBrowser.setAccessibilityHelp(presentation.fitsFull ? nil : full)
+    }
+
+    private func updateAddressText() {
+        applyAddressPresentation(resolveAddressPresentation(availableForURL: availableURLWidthForCurrentBounds()))
     }
 
     private func compactPath(of url: URL) -> String {
@@ -296,6 +344,7 @@ final class NavigationArrow: NSButton {
     let direction: HistoryDirection
     var openHistory: (() -> Void)?
     var isHostWindowKey: (() -> Bool)?
+    var nextTrackingEvent: ((Date) -> NSEvent?)?
     private var pulseTask: Task<Void, Never>?
     private(set) var isPulsing = false
 
@@ -395,14 +444,23 @@ final class NavigationArrow: NSButton {
             openHistory?()
             return
         }
+        cancelPulse()
         window?.makeFirstResponder(self)
         highlight(true)
-        defer { highlight(false) }
+        defer {
+            if !isPulsing {
+                highlight(false)
+            }
+        }
         let deadline = Date(timeIntervalSinceNow: 0.42)
         while isEnabled, isHostWindowKey?() ?? (window?.isKeyWindow == true) {
-            guard let next = window?.nextEvent(
-                matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
-            else {
+            let next = if let nextTrackingEvent {
+                nextTrackingEvent(deadline)
+            } else {
+                window?.nextEvent(
+                    matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
+            }
+            guard let next else {
                 openHistory?()
                 return
             }
@@ -460,6 +518,7 @@ private final class NavigationKeycap: NSTextField {
 final class NavigationIconButton: NSButton {
     private static let hoverCornerRadius: CGFloat = 6
     private var trackingArea: NSTrackingArea?
+    private var deactivationObservers: [NSObjectProtocol] = []
     private(set) var isHovered = false {
         didSet {
             guard isHovered != oldValue else { return }
@@ -521,6 +580,14 @@ final class NavigationIconButton: NSButton {
 
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
+        if !flag {
+            if let window {
+                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                isHovered = isEnabled && bounds.contains(local)
+            } else {
+                isHovered = false
+            }
+        }
         updateTint()
         needsDisplay = true
     }
@@ -535,7 +602,11 @@ final class NavigationIconButton: NSButton {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        NotificationCenter.default.removeObserver(self)
+        let center = NotificationCenter.default
+        for token in deactivationObservers {
+            center.removeObserver(token)
+        }
+        deactivationObservers.removeAll(keepingCapacity: true)
         isHovered = false
     }
 
@@ -543,16 +614,15 @@ final class NavigationIconButton: NSButton {
         super.viewDidMoveToWindow()
         guard let window else { return }
         let center = NotificationCenter.default
-        center.addObserver(
-            self, selector: #selector(deactivated(_:)),
-            name: NSWindow.didResignKeyNotification, object: window)
-        center.addObserver(
-            self, selector: #selector(deactivated(_:)),
-            name: NSApplication.didResignActiveNotification, object: NSApp)
-    }
-
-    @objc private func deactivated(_ notification: Notification) {
-        isHovered = false
+        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.isHovered = false }
+        }
+        deactivationObservers = [
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
+            center.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
+        ]
     }
 
     private func updateTint() {
@@ -581,7 +651,15 @@ final class NavigationURLButton: NSButton {
 
     let addressLabel = NSTextField(labelWithString: "")
     let arrowView = NSImageView()
+    private let measureLabel: NSTextField = {
+        let field = NSTextField(labelWithString: "")
+        field.lineBreakMode = .byTruncatingMiddle
+        field.usesSingleLineMode = true
+        field.maximumNumberOfLines = 1
+        return field
+    }()
     private var trackingArea: NSTrackingArea?
+    private var deactivationObservers: [NSObjectProtocol] = []
 
     var addressFont: NSFont = NativeInterfaceFont.font(ofSize: 13) {
         didSet {
@@ -645,10 +723,16 @@ final class NavigationURLButton: NSButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("unused") }
 
+    func measuredTextWidth(for text: String) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        measureLabel.font = addressFont
+        measureLabel.stringValue = text
+        return ceil(measureLabel.cell?.cellSize.width ?? 0)
+    }
+
     func preferredWidth(for text: String) -> CGFloat {
         guard !text.isEmpty else { return Self.emptyWidth }
-        let measured = ceil((text as NSString).size(withAttributes: [.font: addressFont]).width)
-        return measured + Self.chromeWidth
+        return measuredTextWidth(for: text) + Self.chromeWidth
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -714,6 +798,14 @@ final class NavigationURLButton: NSButton {
 
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
+        if !flag {
+            if let window {
+                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                isHovered = isEnabled && bounds.contains(local)
+            } else {
+                isHovered = false
+            }
+        }
         updateAppearance()
         needsDisplay = true
     }
@@ -732,7 +824,11 @@ final class NavigationURLButton: NSButton {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        NotificationCenter.default.removeObserver(self)
+        let center = NotificationCenter.default
+        for token in deactivationObservers {
+            center.removeObserver(token)
+        }
+        deactivationObservers.removeAll(keepingCapacity: true)
         isHovered = false
     }
 
@@ -740,16 +836,15 @@ final class NavigationURLButton: NSButton {
         super.viewDidMoveToWindow()
         guard let window else { return }
         let center = NotificationCenter.default
-        center.addObserver(
-            self, selector: #selector(deactivated(_:)),
-            name: NSWindow.didResignKeyNotification, object: window)
-        center.addObserver(
-            self, selector: #selector(deactivated(_:)),
-            name: NSApplication.didResignActiveNotification, object: NSApp)
-    }
-
-    @objc private func deactivated(_ notification: Notification) {
-        isHovered = false
+        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.isHovered = false }
+        }
+        deactivationObservers = [
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
+            center.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
+        ]
     }
 
     private func updateAppearance() {
