@@ -1239,7 +1239,7 @@ def _open_at_once(home: Path, builds: list[str]) -> list[dict[str, Any]]:
         process.stdin.write("\n")
         process.stdin.flush()
     for build, process in zip(builds, running, strict=True):
-        out, err = process.communicate(timeout=60)
+        out, err = process.communicate(timeout=45)
         assert process.returncode == 0, f"{build} failed:\nstdout={out}\nstderr={err}"
         reports.append(json.loads(out.splitlines()[-1]))
     return reports
@@ -1349,7 +1349,7 @@ def _crash_at(home: Path, step: str) -> None:
         [sys.executable, "-c", _CRASH, str(home), SLUG, step],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=45,
         env=dict(os.environ),
         check=False,
     )

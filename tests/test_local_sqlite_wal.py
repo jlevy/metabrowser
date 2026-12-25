@@ -903,7 +903,7 @@ def test_initialize_from_by_several_processes_publishes_one_whole_database(
         )
         for index in range(1, 5)
     ]
-    results = [(worker.communicate(timeout=120), worker.returncode) for worker in workers]
+    results = [(worker.communicate(timeout=45), worker.returncode) for worker in workers]
     assert [code for _, code in results] == [0] * 4, [err for (_, err), _ in results]
     published = [
         index for index, ((out, _), _) in enumerate(results, start=1) if out.strip() == "1"
