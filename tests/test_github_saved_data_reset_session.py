@@ -19,7 +19,7 @@ from tests.required_tools import require_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = ROOT / "tests" / "dom" / "github-saved-data-reset-session.js"
-SESSION_TIMEOUT_S = 60
+SESSION_TIMEOUT_S = 30
 CLEAR = "POST /api/plugin/github/cache-clear"
 NEWER = "Saved GitHub data was written by a newer version of Metabrowser."
 FAILED = "Could not reset saved GitHub data."
