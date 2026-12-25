@@ -333,6 +333,13 @@ $ node tests/dom/contributors-session.js
           "message": "GitHub rate limit reached.",
           "actionLabel": "Retry",
           "actionKind": "retry"
+        },
+        "newerCache": {
+          "show": true,
+          "severity": "error",
+          "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+          "actionLabel": "Reset saved data",
+          "actionKind": "reset_data"
         }
       },
       "clientFilterPagination": {

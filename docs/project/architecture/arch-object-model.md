@@ -71,6 +71,13 @@ to the eager startup path).
   in-flight ensures, collections, and projections when the served revision pin or
   repository changes; `static/plugin-sdk-views.js` listens for `metabrowser:pin-changed`
   events to invalidate revision-scoped state automatically.
+- **Restarting projections:** `restartProjections(names)` asks every live projection of
+  those names afresh after the server discarded what their sources read: one a surface
+  holds runs its explicit `refresh()` past the run on its way, whose answer is dropped,
+  and keeps its value until the refresh answers; one no surface holds is disposed, so
+  the next acquire reads with a new source.
+  The reset of saved GitHub data
+  ([Clearing the Cache](arch-plugin-github.md#clearing-the-cache)) is its caller.
 - **View registry and refresh integration:** `registerType`,
   `registerView(type, shape, renderer)`, `getView`, `registerRefreshPart`,
   `prefetchList`, and `mountList` connect registered renderers to the shared list host

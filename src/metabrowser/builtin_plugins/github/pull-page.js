@@ -51,6 +51,7 @@ import {
   refreshFailureText,
   refreshOutcomePolicy,
   refreshRefusedText,
+  savedDataCopy,
   setupHelp,
   unavailableText,
 } from "./copy.js";
@@ -317,7 +318,6 @@ export function textRouteOpening(route) {
 
 const PULL_ROUTE = "/api/plugin/github/pull";
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
-const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
 // A 26 KiB local record took 7.8 ms; decoding a synthetic 16 MiB response took
 // 13–21 ms in Node. Both routes can answer with the capped record. Allow transfer
 // time and the server's intentional CORE_WAIT_TIMEOUT_S and FULL_WAIT_TIMEOUT_S.
@@ -528,8 +528,6 @@ const REFRESH_FAILURES = Object.freeze({
   lender_missing: "The checkout cannot supply these changes.",
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
-const RESET_FAILED = "Could not reset saved GitHub data.";
-const RESET_ACTION_LABEL = "Reset saved data";
 const REFRESH_PROGRESS = "Refreshing…";
 
 /**
@@ -2570,6 +2568,7 @@ export function renderedTextsHeld() {
  * @typedef {{status: number, etag: string | null, body: unknown, verified?: string | null}} PullResponse
  * @typedef {{
  *   errors: Pick<MetabrowserPublicSdk["errors"], "withRequestDeadline" | "waitForSignal">,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe">,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<PullResponse>,
  *   schedule(callback: () => void, delayMs: number, kind?: "ask"): unknown,
  *   cancel(handle: unknown): void,
@@ -3734,13 +3733,17 @@ export function createPullController(deps, options) {
   }
 
   /**
-   * Reset saved repository GitHub data via `cache-clear`, then trigger a fresh fetch.
-   * Ignores server error body text on failure and renders fixed reader copy.
+   * Press the page's one reset of saved GitHub data (`deps.savedData`), when the
+   * record's failure offers it. A press on any surface clears for all of them, and this
+   * page reads again from its own announcement (`savedDataCleared`), so a press here has
+   * nothing more to do on success. A reset that did not clear says the reset's fixed
+   * sentence, never the server's words, and nothing reads again.
    */
   async function resetSavedData() {
     const current = model();
     if (
       disposed ||
+      deps.savedData === undefined ||
       resetting ||
       !current.canRefresh ||
       current.retryRead ||
@@ -3753,57 +3756,55 @@ export function createPullController(deps, options) {
     errorFromComparison = false;
     errorFromRefresh = false;
     render();
+    const savedData = deps.savedData;
     let cleared = false;
     try {
-      const response = await deps.errors.waitForSignal(
-        requests.acknowledge((signal) =>
-          deps.request("POST", CACHE_CLEAR_ROUTE, {
-            body: {},
-            signal,
-          }),
-        ),
+      // The page stops waiting when it goes or at the acknowledgement deadline, which says
+      // the reset failed; a clear that answers later still reaches it through its
+      // announcement.
+      cleared = await deps.errors.waitForSignal(
+        requests.acknowledge(() => savedData.reset()),
         owner.signal,
       );
-      if (disposed) {
-        return;
-      }
-      if (response.status === 200) {
-        cleared = true;
-        cancelAsk();
-        shownRequest = ++sent;
-        envelope = null;
-        etag = null;
-        failedRead = 0;
-        comparisonAttempted = false;
-        comparisonRefusal = null;
-        catalogBacked = false;
-        error = null;
-        errorFromComparison = false;
-        errorFromRefresh = false;
-      } else {
-        error = RESET_FAILED;
-        errorFromComparison = false;
-        errorFromRefresh = true;
-      }
     } catch {
-      if (!disposed && !owner.signal.aborted) {
-        error = RESET_FAILED;
-        errorFromComparison = false;
-        errorFromRefresh = true;
-      }
+      cleared = false;
     } finally {
       resetting = false;
     }
-    if (cleared) {
-      if (!disposed) {
-        await askForRefresh({ number: options.number, retry: true, wait_core: true });
-      }
+    if (disposed) {
       return;
     }
-    if (!disposed) {
-      render();
+    if (!cleared) {
+      error = savedDataCopy().failed;
+      errorFromComparison = false;
+      errorFromRefresh = true;
     }
+    render();
   }
+
+  /**
+   * The repository's saved GitHub data was cleared, from whichever surface: the envelope
+   * and its tag are from before, and so is any answer on its way, which the request
+   * number now outranks, so the page drops them and asks for the record again.
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    cancelAsk();
+    shownRequest = ++sent;
+    envelope = null;
+    etag = null;
+    failedRead = 0;
+    comparisonAttempted = false;
+    comparisonRefusal = null;
+    catalogBacked = false;
+    error = null;
+    errorFromComparison = false;
+    errorFromRefresh = false;
+    void askForRefresh({ number: options.number, retry: true, wait_core: true });
+  }
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
   function fetchComparison() {
     comparisonAttempted = true;
@@ -4220,6 +4221,7 @@ export function createPullController(deps, options) {
 
   function dispose() {
     disposed = true;
+    unsubscribeSavedData();
     owner.abort();
     // The Pulls tab's read this page joined is its own now: a page that goes ends it.
     if (joining) {
@@ -7836,7 +7838,7 @@ export function mountPullPage(container, ctx, mb) {
         : model.refreshFailed);
     const resetData = !model.retryRead && model.failureAction === "reset_data";
     const remedyLabel = resetData
-      ? RESET_ACTION_LABEL
+      ? savedDataCopy().label
       : model.status === "absent" && !model.retryRead
         ? "Fetch"
         : "Retry";
@@ -10791,6 +10793,7 @@ export function mountPullPage(container, ctx, mb) {
   const controller = createPullController(
     {
       errors: mb.errors,
+      savedData: mb.savedGitHubData,
       async request(method, route, options) {
         /** @type {Record<string, string>} */
         const headers = {};

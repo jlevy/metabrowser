@@ -268,6 +268,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {Set<string>} */
   const attemptedUnlinkedOids = new Set();
 
+  /** Forget which rows GitHub was asked about, so the next paint asks for every one again. */
+  function forgetEnrichment() {
+    lastAutoEnrichSig = null;
+    batchedEnrichOids.clear();
+    attemptedUnlinkedOids.clear();
+  }
+
   // ── Root DOM structure ────────────────────────────────────────────────
   const instanceId = `folder-contributors-${++contributorsInstanceSequence}`;
   const sortMenuId = `${instanceId}-sort-menu`;
@@ -599,6 +606,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {MetabrowserProjectionHandle | null} */
   const ghHandle = isGithub ? mb.objects.projection({ name: "github-contributors" }) : null;
   const unsubGh = ghHandle ? ghHandle.subscribe(() => repaint()) : () => {};
+  // A reset of saved GitHub data drops every profile it was told, so the rows are asked
+  // about again once the restarted projection answers.
+  const unsubSavedData = isGithub ? mb.savedGitHubData.subscribe(forgetEnrichment) : () => {};
 
   /** @type {MetabrowserProjectionHandle | null} */
   let detailHandle = null;
@@ -638,7 +648,11 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {{avatarUrl: string | null, identityEl: HTMLElement | null}} */
   const profileAvatarCache = { avatarUrl: null, identityEl: null };
 
-  const paintNotice = createGitHubNoticePainter(noticeSlot, "notice folder-contributors-notice");
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-contributors-notice",
+    mb.savedGitHubData,
+  );
   /** @type {readonly unknown[]} */
   let noticeRows = [];
   let lastStatusSig = "";
@@ -862,9 +876,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   /** Fetch again for the rows shown now, forgetting which of them were already asked for. */
   function refreshFromNotice() {
-    lastAutoEnrichSig = null;
-    batchedEnrichOids.clear();
-    attemptedUnlinkedOids.clear();
+    forgetEnrichment();
     const targets = collectEnrichmentTargets(noticeRows, null);
     return ghHandle?.refresh({
       sample_oids: [...targets.sampleOids],
@@ -2011,6 +2023,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     unsubTargetedGh();
     targetedGhHandle?.release();
     targetedGhHandle = null;
+    unsubSavedData();
     unsubGh();
     ghHandle?.release();
     rowDomCache.clear();
@@ -2025,9 +2038,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (disposed) {
         return false;
       }
-      lastAutoEnrichSig = null;
-      batchedEnrichOids.clear();
-      attemptedUnlinkedOids.clear();
+      forgetEnrichment();
       /** @type {Promise<unknown>[]} */
       const jobs = [];
       if (baseDirHandle) {

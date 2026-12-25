@@ -1337,6 +1337,87 @@ async function main() {
     });
   }
 
+  // 13. restartProjections(): a held projection refreshes past its in-flight answer, which is
+  // dropped, and keeps its value until the refresh answers; an idle one is disposed, so the
+  // next acquire starts a new source; a projection not named is left alone.
+  {
+    const log = [];
+    let sources = 0;
+    /** @type {Map<string, (value: unknown) => void>} */
+    const answers = new Map();
+    const store = runtime.createObjectStore();
+    const register = (name) =>
+      store.registerProjection(name, () => {
+        sources += 1;
+        const source = sources;
+        return {
+          scope: "repository",
+          read() {
+            log.push(`${name}#${source} read`);
+            return new Promise((resolve) => answers.set(`${name}#${log.length} read`, resolve));
+          },
+          refresh() {
+            log.push(`${name}#${source} refresh`);
+            return new Promise((resolve) => answers.set(`${name}#${log.length} refresh`, resolve));
+          },
+          dispose() {
+            log.push(`${name}#${source} dispose`);
+          },
+        };
+      });
+    register("held");
+    register("idle");
+    register("other");
+    /** Answer the latest *kind* request of projection *name*. */
+    const answer = (name, kind, value) => {
+      const key = [...answers.keys()].findLast((k) => k.startsWith(`${name}#`) && k.endsWith(kind));
+      answers.get(key)(value);
+      answers.delete(key);
+    };
+    const held = store.projection({ name: "held" });
+    const other = store.projection({ name: "other" });
+    await turn();
+    answer("held", "read", { answer: "before" });
+    answer("other", "read", { answer: "other" });
+    await turn();
+    const idle = store.projection({ name: "idle" });
+    await turn();
+    answer("idle", "read", { answer: "idle" });
+    await turn();
+    idle.release();
+    // A poll the held projection started before the clear is still on its way.
+    void held.refresh({ poll: true });
+    await turn();
+    let settled = false;
+    const restarted = store.restartProjections(["held", "idle"]).then(() => {
+      settled = true;
+    });
+    await turn();
+    const during = { value: held.get(), freshness: held.freshness(), settled };
+    // The poll from before answers first; then the restart's refresh answers.
+    const [stalePoll] = [...answers.keys()].filter((k) => k.startsWith("held#"));
+    answers.get(stalePoll)({ answer: "stale poll" });
+    answers.delete(stalePoll);
+    await turn();
+    const afterStalePoll = held.get();
+    answer("held", "refresh", { answer: "after" });
+    await restarted;
+    const reacquired = store.projection({ name: "idle" });
+    await turn();
+    steps.push({
+      step: "restartProjections refreshes held projections past stale answers and drops idle ones",
+      log,
+      during,
+      afterStalePoll,
+      after: { value: held.get(), freshness: held.freshness(), settled },
+      other: other.get(),
+      reacquiredFreshness: reacquired.freshness(),
+    });
+    held.release();
+    other.release();
+    reacquired.release();
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

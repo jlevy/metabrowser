@@ -2020,7 +2020,11 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   const contributorCache = new Map();
 
   let disposed = false;
-  const paintMetadataNotice = createGitHubNoticePainter(noticeSlot, "notice repo-pulse-notice");
+  const paintMetadataNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice repo-pulse-notice",
+    mb.savedGitHubData,
+  );
   let lastAboutSig = "";
   let lastRailSig = "";
   let lastHistorySig = "";

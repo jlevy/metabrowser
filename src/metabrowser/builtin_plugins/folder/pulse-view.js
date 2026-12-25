@@ -17,7 +17,7 @@
 // `.view-header-end[data-counterpart]` to `view: "pulse"` while active, preserves avatar `<img>`
 // nodes across repaints, and wires into the shell's single navigation Refresh (`refresh()`).
 
-import { createGitHubNoticePainter } from "./github-notice.js";
+import { createGitHubNoticePainter, retryWith } from "./github-notice.js";
 import {
   createPreservedActorState,
   exactTimestampTip,
@@ -712,7 +712,11 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
    */
   const releaseDomCache = new Map();
 
-  const paintNotice = createGitHubNoticePainter(noticeSlot, "notice folder-pulse-notice");
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-pulse-notice",
+    mb.savedGitHubData,
+  );
   let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastSummarySig = "";
@@ -997,14 +1001,6 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   }
 
   // ── Painters ──────────────────────────────────────────────────────────
-  /** @param {import("./github-notice.js").GitHubNotice} notice */
-  function paintGitHubNotice(notice) {
-    paintNotice(
-      notice,
-      ghActivityHandle === null ? null : () => ghActivityHandle?.refresh({ retry: true }),
-    );
-  }
-
   /** @param {import("./pulse-model.js").PulseViewDescription["freshness"]} freshness */
   function paintFreshness(freshness) {
     const sig = JSON.stringify(freshness);
@@ -2352,7 +2348,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
     paintChoiceGroups(desc.defaultBranch);
     paintFreshness(desc.freshness);
-    paintGitHubNotice(desc.githubNotice);
+    paintNotice(desc.githubNotice, retryWith(ghActivityHandle));
 
     if (desc.status === "loading") {
       contentEl.hidden = true;

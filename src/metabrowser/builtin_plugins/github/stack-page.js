@@ -1161,6 +1161,7 @@ export function bodyMounted(body, key) {
  * @typedef {{envelope: StackEnvelope | null, error: string | null, failed: number[], since?: string | null}} StackModel
  * @typedef {{
  *   requests?: import("./operational-requests.js").OperationalRequests,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "subscribe">,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
@@ -1416,6 +1417,26 @@ export function createStackController(deps, options) {
     return tracked;
   }
 
+  /**
+   * The repository's saved GitHub data was cleared, from whichever surface: the stack's
+   * tag, its members' asks, and the read on its way are from before, so they go and the
+   * stack is read again. What the page shows stays until that read answers.
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+    etag = null;
+    etagRoute = null;
+    asks.clear();
+    probedAt = null;
+    void trackRead(poll());
+  }
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
+
   /** Read the stack now, as the first read and a page coming back into sight do. */
   function start() {
     cancelTimer();
@@ -1523,6 +1544,7 @@ export function createStackController(deps, options) {
     envelope: () => envelope,
     dispose() {
       disposed = true;
+      unsubscribeSavedData();
       owner.abort();
       cancelTimer();
     },
@@ -3820,6 +3842,7 @@ export function mountStackPage(container, ctx, mb) {
   const controller = createStackController(
     {
       requests,
+      savedData: mb.savedGitHubData,
       request: fetchStack,
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),

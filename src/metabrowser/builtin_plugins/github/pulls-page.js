@@ -480,6 +480,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
   const controller = createPullsController(
     {
       objects,
+      savedData: mb.savedGitHubData,
       requests,
       request: (method, route, options) =>
         pullsRequest(mb.perf, method, route, {

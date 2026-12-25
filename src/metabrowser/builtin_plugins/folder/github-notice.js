@@ -1,13 +1,12 @@
 // The notice Overview, Pulse, Activity, and Contributors show when GitHub data could not be
 // refreshed: what it offers, from the shared refresh-outcome policy, and the one box and
-// button that offer it.
-
-const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
-const RESET_FAILED = "Could not reset saved GitHub data.";
+// button that offer it. "Reset saved data" is the page's one reset
+// (`metabrowser.savedGitHubData`, static/plugin-sdk-views.js), which every surface that
+// shows saved GitHub data answers, so a press here asks nothing of this view's own.
 
 /**
  * @typedef {Readonly<{
- *   actionLabel: "Retry" | "Reset saved data" | null,
+ *   actionLabel: string | null,
  *   actionKind?: "retry" | "reset_data",
  * }>} GitHubNoticeOffer
  * @typedef {Readonly<{
@@ -16,6 +15,18 @@ const RESET_FAILED = "Could not reset saved GitHub data.";
  *   message: string | null,
  * }> & GitHubNoticeOffer} GitHubNotice
  */
+
+/** @type {GitHubNotice} */
+const NO_NOTICE = Object.freeze({ show: false, severity: null, message: null, actionLabel: null });
+
+/** @returns {Pick<MetabrowserSavedGitHubData, "label" | "failed">} */
+function savedDataCopy() {
+  const reset = globalThis.window?.metabrowser?.savedGitHubData;
+  if (!reset) {
+    throw new Error("window.metabrowser.savedGitHubData is not loaded");
+  }
+  return reset;
+}
 
 /**
  * What a notice offers for its outcome's policy action.
@@ -28,89 +39,129 @@ export function noticeOffer(action) {
     case "retry":
       return { actionLabel: "Retry", actionKind: "retry" };
     case "reset_data":
-      return { actionLabel: "Reset saved data", actionKind: "reset_data" };
+      return { actionLabel: savedDataCopy().label, actionKind: "reset_data" };
     default:
       return { actionLabel: null };
   }
 }
 
-/** Discard the repository's saved GitHub data. The server's own words stay out of the page. */
-async function resetSavedData() {
-  const response = await fetch(CACHE_CLEAR_ROUTE, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  });
-  if (!response.ok) {
-    throw new Error(RESET_FAILED);
-  }
+/**
+ * A notice's Retry for a projection handle: an explicit refresh, or null where the view has
+ * no handle to refresh with.
+ *
+ * @param {MetabrowserProjectionHandle | null} handle
+ * @returns {(() => Promise<unknown>) | null}
+ */
+export function retryWith(handle) {
+  return handle === null ? null : () => handle.refresh({ retry: true });
 }
 
 /**
- * The painter of one view's notice slot. An unchanged notice keeps its box, so the button's
- * click must hand the button back itself, whatever the answer: a reset that leaves the same
- * failure standing paints nothing.
+ * The painter of one view's notice slot. The box, its sentence, and its button are kept
+ * from paint to paint, so a keyboard press keeps the focus on the button while the answer
+ * comes, and the button is held with `aria-disabled` rather than `disabled`, which would
+ * drop the focus. What the slot shows is the painter's state: the notice, whether a press
+ * is answering, and the failure a reset said, which stands until the next press or another
+ * notice. The button comes back after every answer. When the button goes with the focus on
+ * it, the focus moves to the nearest `tabindex="-1"` ancestor, the main pane
+ * (`#preview-pane`, the shell's focus fallback).
  *
  * @param {HTMLElement} slot
  * @param {string} className `notice` and the view's own class, which places the box
+ * @param {Pick<MetabrowserSavedGitHubData, "reset" | "failed">} savedData the page's reset
  */
-export function createGitHubNoticePainter(slot, className) {
+export function createGitHubNoticePainter(slot, className, savedData) {
   const doc = slot.ownerDocument;
+  const box = doc.createElement("div");
+  box.className = className;
+  const message = doc.createElement("span");
+  const button = doc.createElement("button");
+  button.type = "button";
+  button.className = "btn";
+  box.append(message, button);
+
+  let notice = NO_NOTICE;
+  /** @type {(() => Promise<unknown> | undefined) | null} */
+  let refresh = null;
+  let answering = false;
+  /** @type {string | null} */
+  let failure = null;
   let painted = "";
 
-  /**
-   * @param {GitHubNotice} notice
-   * @param {(() => Promise<unknown> | undefined) | null} refresh fetches again, or null where
-   *   the view has nothing to fetch with
-   */
-  return function paint(notice, refresh) {
-    const signature = JSON.stringify([notice, refresh !== null]);
+  button.addEventListener("click", () => {
+    void press();
+  });
+
+  async function press() {
+    const kind = notice.actionKind;
+    const retry = refresh;
+    if (answering || button.hidden || kind === undefined || retry === null) {
+      return;
+    }
+    answering = true;
+    failure = null;
+    draw();
+    /** @type {string | null} */
+    let failed = null;
+    try {
+      if (kind === "reset_data") {
+        if (!(await savedData.reset())) {
+          failed = savedData.failed;
+        }
+      } else {
+        await retry();
+      }
+    } catch {
+      // The view's own subscription paints a refresh's failure.
+    } finally {
+      answering = false;
+      failure = failed;
+      draw();
+    }
+  }
+
+  function draw() {
+    const signature = JSON.stringify([notice, refresh !== null, answering, failure]);
     if (signature === painted) {
       return;
     }
     painted = signature;
+    const focused = doc.activeElement === button;
+    const offered = Boolean(notice.actionLabel) && refresh !== null;
     if (!notice.show || !notice.message) {
       slot.hidden = true;
       slot.replaceChildren();
-      return;
+    } else {
+      const failedNotice = notice.severity === "error";
+      box.setAttribute("data-severity", failedNotice ? "error" : "warning");
+      box.setAttribute("role", failedNotice ? "alert" : "status");
+      message.textContent = failure ?? notice.message;
+      button.hidden = !offered;
+      button.textContent = notice.actionLabel ?? "";
+      button.setAttribute("aria-disabled", String(answering));
+      if (box.parentNode !== slot) {
+        slot.replaceChildren(box);
+      }
+      slot.hidden = false;
     }
-    const box = doc.createElement("div");
-    box.className = className;
-    const failed = notice.severity === "error";
-    box.setAttribute("data-severity", failed ? "error" : "warning");
-    box.setAttribute("role", failed ? "alert" : "status");
-    const message = doc.createElement("span");
-    message.textContent = notice.message;
-    box.append(message);
-    if (notice.actionLabel && refresh !== null) {
-      const button = doc.createElement("button");
-      button.type = "button";
-      button.className = "btn";
-      button.textContent = notice.actionLabel;
-      button.addEventListener("click", async () => {
-        if (button.disabled) {
-          return;
-        }
-        button.disabled = true;
-        try {
-          if (notice.actionKind === "reset_data") {
-            try {
-              await resetSavedData();
-            } catch {
-              message.textContent = RESET_FAILED;
-              return;
-            }
-          }
-          await refresh();
-        } catch {
-          // The view's own subscription paints a refresh's failure.
-        } finally {
-          button.disabled = false;
-        }
+    if (focused && (slot.hidden || !offered)) {
+      /** @type {HTMLElement | null} */ (slot.closest('[tabindex="-1"]'))?.focus({
+        preventScroll: true,
       });
-      box.append(button);
     }
-    slot.replaceChildren(box);
-    slot.hidden = false;
+  }
+
+  /**
+   * @param {GitHubNotice} next
+   * @param {(() => Promise<unknown> | undefined) | null} nextRefresh fetches again, or null
+   *   where the view has nothing to fetch with
+   */
+  return function paint(next, nextRefresh) {
+    if (JSON.stringify(next) !== JSON.stringify(notice)) {
+      failure = null;
+    }
+    notice = next;
+    refresh = nextRefresh;
+    draw();
   };
 }

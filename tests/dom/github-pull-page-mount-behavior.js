@@ -3439,6 +3439,7 @@ async function statusRemedies(page) {
   const otherVersion = await mount(other, false);
   say(otherVersion, "a direct link to a copy saved by another version");
   otherVersion.handle.dispose();
+  const savedDataStore = require("./sdk-sandbox.js").createSdkSandbox().MetabrowserObjectStore;
   // `newer_cache` / `unknown_cache`: status line shows Reset saved data paired with Details,
   // posts `{}` to cache-clear, ignores 409 body text, and triggers pull-refresh on 200.
   for (const outcome of ["newer_cache", "unknown_cache"]) {
@@ -3474,6 +3475,7 @@ async function statusRemedies(page) {
         });
         if (route === "/api/plugin/github/cache-clear") {
           return {
+            ok: clearStatus === 200,
             status: clearStatus,
             headers: { get: () => null },
             json: async () =>
@@ -3512,6 +3514,10 @@ async function statusRemedies(page) {
         navigation: { href: () => "/view/", async open() {} },
         sourceKind: () => "filesystem",
         icons: { toggle: "" },
+        // The page's one reset, asking through this story's fetch.
+        savedGitHubData: savedDataStore.createSavedDataReset(savedDataStore.createObjectStore(), {
+          fetch: (route, init) => globalThis.fetch(route, init),
+        }),
       },
     );
     await settle();

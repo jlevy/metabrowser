@@ -1113,6 +1113,23 @@ async function main() {
       { isGithub: true },
     );
 
+    // Saved data a newer Metabrowser wrote: the notice offers the page's one reset.
+    const newerCacheDesc = activityModel.describeActivityView(
+      sampleUpdatesPage1(),
+      {
+        state: "stale",
+        reason: "newer_cache",
+        refreshing: false,
+        last_refresh: {
+          outcome: "newer_cache",
+          at: "2026-12-20T15:55:00Z",
+          message: "catalog schema 9 is newer than this build",
+        },
+      },
+      { window: "30d", scope: "default", kindGroup: "all", actorFilter: null },
+      { isGithub: true },
+    );
+
     steps.push({
       step: "pure activity-model: fragments, day sections, feed rows, kind counts, actor labels & notices",
       parsedFragments,
@@ -1155,6 +1172,7 @@ async function main() {
         showNotice: localNonGithubDesc.githubNotice.show,
       },
       rateLimitedNotice: rateLimitedDesc.githubNotice,
+      newerCacheNotice: newerCacheDesc.githubNotice,
     });
   }
 

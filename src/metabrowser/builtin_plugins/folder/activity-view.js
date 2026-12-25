@@ -26,7 +26,7 @@ import {
   safeHttpUrl,
   safeRelativeHref,
 } from "./activity-model.js";
-import { createGitHubNoticePainter } from "./github-notice.js";
+import { createGitHubNoticePainter, retryWith } from "./github-notice.js";
 import {
   buildActivityMemberList,
   createPreservedActorState,
@@ -765,7 +765,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     resolveInitial = () => resolve(undefined);
   });
 
-  const paintNotice = createGitHubNoticePainter(noticeSlot, "notice folder-activity-notice");
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-activity-notice",
+    mb.savedGitHubData,
+  );
   let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastActiveFiltersSig = "";
@@ -1229,14 +1233,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
 
   // ── Painters ──────────────────────────────────────────────────────────
-  /** @param {import("./github-notice.js").GitHubNotice} notice */
-  function paintGitHubNotice(notice) {
-    paintNotice(
-      notice,
-      ghActivityHandle === null ? null : () => ghActivityHandle?.refresh({ retry: true }),
-    );
-  }
-
   /** @param {import("./activity-model.js").ActivityViewDescription["freshness"]} freshness */
   function paintFreshness(freshness) {
     const sig = JSON.stringify(freshness);
@@ -1407,7 +1403,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     paintChoiceGroups(desc.defaultBranch);
     paintActiveFilterChips(desc);
     paintFreshness(desc.freshness);
-    paintGitHubNotice(desc.githubNotice);
+    paintNotice(desc.githubNotice, retryWith(ghActivityHandle));
 
     if (desc.status === "loading") {
       contentEl.hidden = true;

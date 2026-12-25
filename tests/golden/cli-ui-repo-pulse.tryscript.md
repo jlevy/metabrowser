@@ -229,7 +229,15 @@ $ node tests/dom/repo-pulse-session.js
         "actionLabel": "Retry",
         "noticeText": "Could not reach GitHub."
       },
-      "signedOutNotice": false
+      "signedOutNotice": false,
+      "newerCacheNotice": {
+        "showNotice": true,
+        "severity": "error",
+        "actionKind": "reset_data",
+        "actionLabel": "Reset saved data",
+        "noticeText": "Saved GitHub data was written by a newer version of Metabrowser.",
+        "description": "Fast offline-first repository browser."
+      }
     },
     {
       "step": "live shared projections, polling, idempotent repaint, image preservation, pin switch, plain folder",

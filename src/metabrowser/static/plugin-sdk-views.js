@@ -5059,6 +5059,39 @@
       }
     }
 
+    /**
+     * Ask every live projection named in *names* afresh, as after the server discarded the
+     * data their sources read. One that a surface holds runs its explicit `refresh()` now,
+     * past whatever it had on its way, whose answer is then dropped: the run's epoch moves,
+     * and a source's `refresh()` cancels the polls and requests it started before. One that
+     * no surface holds is disposed, so the next acquire reads afresh with a new source,
+     * allowed the automatic refresh a first read may start. The value a held projection
+     * shows stays until its refresh answers. Settles once every held one's refresh has.
+     *
+     * @param {readonly string[]} names
+     * @returns {Promise<void>}
+     */
+    function restartProjections(names) {
+      const named = new Set(names);
+      /** @type {Promise<unknown>[]} */
+      const runs = [];
+      for (const proj of [...activeProjections.values()]) {
+        if (proj.disposed || !named.has(proj.ref.name)) {
+          continue;
+        }
+        if (proj.refs <= 0) {
+          disposeProjection(proj);
+          continue;
+        }
+        proj.epoch += 1;
+        proj.inFlight = null;
+        proj.inFlightIsRefresh = false;
+        proj.inFlightOptionsKey = null;
+        runs.push(runProjection(proj, true).catch(() => undefined));
+      }
+      return Promise.all(runs).then(() => undefined);
+    }
+
     /** @param {{revision?: string | null, repository?: string | null}} next */
     function setScope(next) {
       if (next.revision !== undefined && next.revision !== revisionScope) {
@@ -5889,6 +5922,7 @@
       getView,
       setScope,
       invalidateScope,
+      restartProjections,
       scope: () => Object.freeze({ revision: revisionScope, repository: repositoryScope }),
       registerRefreshPart,
       mountList,
@@ -6148,6 +6182,101 @@
    */
   function shouldPauseRefreshWatch(outcome) {
     return refreshOutcomePolicy(outcome)?.autoPause === true;
+  }
+
+  // ── Reset saved data ────────────────────────────────────────────────────────
+
+  // The remedy the policies above name `reset_data`, for saved data this version cannot read
+  // (`newer_cache`, `unknown_cache`). The clear discards everything the GitHub plugin keeps
+  // for the repository (`cache_clear_handler` in builtin_plugins/github/sidekick.py), so it
+  // is one action of the page, whichever surface offered it: Overview, Pulse, Activity, and
+  // Contributors (builtin_plugins/folder/github-notice.js), the Pulls tab and `/pulls`
+  // (pulls-panel.js), and a pull request's page (pull-page.js) all press this one.
+  const SAVED_DATA_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
+  const SAVED_DATA_RESET_LABEL = "Reset saved data";
+  const SAVED_DATA_RESET_FAILED = "Could not reset saved GitHub data.";
+  // The shared projections read from the repository's saved GitHub data. `updates` carries
+  // GitHub events too, and the Activity view reads it again once `github-activity` settles.
+  const SAVED_GITHUB_PROJECTIONS = Object.freeze([
+    "repo-metadata",
+    "github-contributors",
+    "github-activity",
+    "github-releases",
+  ]);
+
+  /**
+   * The one reset of saved GitHub data for the page whose projections *store* holds.
+   *
+   * `reset()` posts the clear once, however many surfaces press it while it runs, and
+   * answers whether the data was cleared. The server's words stay out of the page: a
+   * refusal or a request that never answered is `false`, which the pressed surface says
+   * as `failed`, and nothing reads again. A clear that succeeded restarts every live
+   * projection in `SAVED_GITHUB_PROJECTIONS` (`restartProjections`), so no answer asked
+   * for before it lands, then tells each `subscribe` listener, the surfaces that hold
+   * saved data of their own and read it again, and answers once the restarted
+   * projections have. A surface unsubscribes when it goes.
+   *
+   * @param {MetabrowserObjectsApi} store
+   * @param {{fetch?: typeof fetch}} [deps]
+   * @returns {MetabrowserSavedGitHubData}
+   */
+  function createSavedDataReset(store, deps = {}) {
+    /** @type {Promise<boolean> | null} */
+    let running = null;
+    /** @type {Set<() => void>} */
+    const listeners = new Set();
+
+    /** @returns {Promise<boolean>} */
+    async function clear() {
+      try {
+        const response = await (deps.fetch ?? global.fetch).call(global, SAVED_DATA_CLEAR_ROUTE, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: "{}",
+        });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    }
+
+    /** @returns {Promise<boolean>} */
+    async function run() {
+      try {
+        if (!(await clear())) {
+          return false;
+        }
+        const restarted = store.restartProjections(SAVED_GITHUB_PROJECTIONS);
+        for (const listener of [...listeners]) {
+          try {
+            listener();
+          } catch (error) {
+            console.error("metabrowser saved GitHub data listener error", error);
+          }
+        }
+        await restarted;
+        return true;
+      } finally {
+        running = null;
+      }
+    }
+
+    return Object.freeze({
+      label: SAVED_DATA_RESET_LABEL,
+      failed: SAVED_DATA_RESET_FAILED,
+      reset() {
+        running ??= run();
+        return running;
+      },
+      /** @param {() => void} listener */
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    });
   }
 
   // Bounded background poll cadence for asynchronous `/api/git/pulse` indexing and
@@ -9892,6 +10021,7 @@
   global.MetabrowserObjectStore = Object.freeze({
     createObjectStore,
     registerPulseProjections,
+    createSavedDataReset,
     mountRepoStanding,
     refreshRepoStandings,
     canonicalObjectKey,
@@ -9920,6 +10050,7 @@
     getScope: readShellScope,
   });
   registerPulseProjections(objects);
+  const savedGitHubData = createSavedDataReset(objects);
 
   let pinChangedInvalidated = false;
   if (typeof global.addEventListener === "function") {
@@ -10462,6 +10593,7 @@
     refreshFailureText,
     setupHelp,
     shouldPauseRefreshWatch,
+    savedGitHubData,
     failureDetailsQuery,
     anchoredScrollTop,
     createLoadingProgress,

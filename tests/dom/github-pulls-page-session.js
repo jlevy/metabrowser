@@ -1911,6 +1911,11 @@ async function main() {
     let seenRenderEmpty = null;
     const statusMb = {
       ...sandbox.metabrowser,
+      // The page's one reset, asking through this story's fetch.
+      savedGitHubData: sandbox.MetabrowserObjectStore.createSavedDataReset(
+        sandbox.metabrowser.objects,
+        { fetch: (route, init) => globalThis.fetch(route, init) },
+      ),
       perf: { measureAsync: (_name, fn) => fn() },
       mountViewHeaderFrame: async () => ({
         slots: { line: doc.createElement("div"), tabs: null, end: doc.createElement("div") },

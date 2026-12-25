@@ -155,6 +155,13 @@ $ node tests/dom/activity-session.js
         "message": "GitHub rate limit reached.",
         "actionLabel": "Retry",
         "actionKind": "retry"
+      },
+      "newerCacheNotice": {
+        "show": true,
+        "severity": "error",
+        "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+        "actionLabel": "Reset saved data",
+        "actionKind": "reset_data"
       }
     },
     {
