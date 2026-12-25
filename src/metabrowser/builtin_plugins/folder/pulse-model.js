@@ -512,7 +512,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
     if (!showNotice && !ghHasData && hold !== null) {
       showNotice = true;
       noticeSeverity = "warning";
-      noticeMessage = sdk.refreshHoldText(hold, hold.retry_at);
+      noticeMessage = sdk.refreshHoldText(hold);
       offer = noticeOffer("retry");
     }
   }

@@ -5187,14 +5187,19 @@ async function run() {
   );
   // A rate limit's hold says when it lifts in the reader's short form: a time of day when it
   // lifts today, a short date and time when not (B3 of review B on #506). In en-US and UTC
-  // here, so the golden is the same on every machine.
+  // here (`tests/dom/sdk-sandbox.js`), so the golden is the same on every machine.
   const nine = Date.UTC(2026, 8, 17, 9, 0);
   const holdLifts = Object.fromEntries(
     [
       ["today", Date.UTC(2026, 8, 17, 14, 5)],
       ["tomorrow", Date.UTC(2026, 8, 18, 0, 30)],
       ["next year", Date.UTC(2027, 0, 2, 8, 0)],
-    ].map(([when, lift]) => [when, page.holdLiftText(lift, nine, "en-US", "UTC")]),
+    ].map(([when, lift]) => [
+      when,
+      globalThis.window.metabrowser
+        .rateLimitText(new Date(lift).toISOString(), nine)
+        .match(/Next attempt after (.+)\.$/u)?.[1],
+    ]),
   );
   const headerSummarySteps = await headerSummary(page);
   const summaryBriefSteps = await summaryBrief(page);

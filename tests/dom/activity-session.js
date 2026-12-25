@@ -1204,7 +1204,7 @@ async function main() {
       heldGithubActivity: {
         coverageSummary: heldDesc.feed.coverageSummary,
         notice: heldDesc.githubNotice,
-        expected: mb.refreshHoldText(heldGhActivity.hold, heldGhActivity.hold.retry_at),
+        expected: mb.refreshHoldText(heldGhActivity.hold),
       },
       inFlightGithubActivity: {
         coverageSummary: inFlightDesc.feed.coverageSummary,

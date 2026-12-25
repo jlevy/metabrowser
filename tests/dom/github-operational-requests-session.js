@@ -117,7 +117,6 @@ async function main() {
         cancel: (callback) => timers.delete(callback),
         now: () => Date.parse(files.filled.fetched_at),
         isVisible: () => true,
-        formatTime: String,
         formatCount: String,
         render: (next) => {
           model = next;

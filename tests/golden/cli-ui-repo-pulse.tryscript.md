@@ -446,7 +446,7 @@ $ node tests/dom/repo-pulse-session.js
         "afterPostAnswered": {
           "work": "held",
           "standingMode": "quiet",
-          "noticeText": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 2026-12-20T16:00:00Z.Retry",
+          "noticeText": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM.Retry",
           "noticeButton": "Retry",
           "aboutReserved": false
         }
@@ -493,7 +493,7 @@ $ node tests/dom/repo-pulse-session.js
           "aboutReserved": false
         }
       },
-      "heldNoticeExpected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 2026-12-20T16:00:00Z."
+      "heldNoticeExpected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM."
     },
     {
       "step": "shared pulse-timeline-chart: describeBucketUnit, responsive pickAxisTicks, and Overview timeline DOM",

@@ -86,12 +86,11 @@ function show(rows) {
 
 async function main() {
   const tree = await import(pathToFileURL(treePath).href).then(withOperationalRequests);
-  const formatTime = (iso) => iso;
+  // The reader's clock, which says whether a rate limit lifts today.
+  const nowMs = Date.parse("2026-09-17T12:00:30Z");
   const describe = (envelope) => {
     const model = tree.describeFileList(envelope, (count) => count.toLocaleString("en-US"));
-    const failure = tree.fileListFailure(envelope, formatTime, (count) =>
-      count.toLocaleString("en-US"),
-    );
+    const failure = tree.fileListFailure(envelope, (count) => count.toLocaleString("en-US"), nowMs);
     return { ...model, failure: model.failure?.outcome ?? null, says: failure?.text ?? null };
   };
   const stories = {};
@@ -265,7 +264,7 @@ async function main() {
       rowsVersion: 1,
       asking,
       error: null,
-      formatTime,
+      nowMs,
       formatCount: (count) => count.toLocaleString("en-US"),
     });
     return {
@@ -397,7 +396,6 @@ async function controllerStory(tree) {
       cancel: (key) => timers.delete(key),
       now: () => Date.parse("2026-09-17T12:00:30Z"),
       isVisible: () => visible,
-      formatTime: (iso) => iso,
       formatCount: (count) => count.toLocaleString("en-US"),
       render: (next) => {
         model = next;
@@ -693,7 +691,6 @@ async function d4ReadRevisionRegressions(tree) {
         markCurrent: () => {},
         markMuted: () => {},
         leave: () => {},
-        formatTime: () => "12:00",
         formatCount: (n) => String(n),
       },
       { number: 7, autoExpandFiles: 10 },
@@ -818,7 +815,6 @@ async function d4ReadRevisionRegressions(tree) {
         markCurrent: () => {},
         markMuted: () => {},
         leave: () => {},
-        formatTime: () => "12:00",
         formatCount: (n) => String(n),
       },
       { number: 7, autoExpandFiles: 10 },
@@ -919,7 +915,6 @@ async function d4ReadRevisionRegressions(tree) {
         markCurrent: () => {},
         markMuted: () => {},
         leave: () => {},
-        formatTime: () => "12:00",
         formatCount: (n) => String(n),
       },
       { number: 7, autoExpandFiles: 10 },
@@ -1027,7 +1022,6 @@ async function d4ReadRevisionRegressions(tree) {
         markCurrent: () => {},
         markMuted: () => {},
         leave: () => {},
-        formatTime: () => "12:00",
         formatCount: (n) => String(n),
       },
       { number: 7, autoExpandFiles: 10 },

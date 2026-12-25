@@ -2685,10 +2685,10 @@ async function main() {
       step: "Interleaving: GET absent then automatic POST keeps loading; a hold paints quiet and says why",
       held,
       job,
-      heldNoticeExpected: mb.refreshHoldText(
-        { reason: "budget_floor", retry_at: "2026-12-20T16:00:00Z" },
-        "2026-12-20T16:00:00Z",
-      ),
+      heldNoticeExpected: mb.refreshHoldText({
+        reason: "budget_floor",
+        retry_at: "2026-12-20T16:00:00Z",
+      }),
     });
   }
 

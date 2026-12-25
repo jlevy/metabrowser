@@ -296,7 +296,6 @@ function rig({
           cancel: (id) => timers.delete(id),
           now: () => now,
           isVisible: () => true,
-          formatTime: (at) => at,
           formatCount: (count) => count.toLocaleString("en-US"),
           render(model) {
             tree.model = model;

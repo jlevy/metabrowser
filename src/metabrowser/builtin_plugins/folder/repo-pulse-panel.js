@@ -906,7 +906,7 @@ export function describeRepoPulse(
       showNotice = true;
       noticeText =
         outcome === "rate_limited"
-          ? sdk.rateLimitText(resetAt)
+          ? sdk.rateLimitText(resetAt, options.nowMs)
           : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
       offer = noticeOffer(policy.action);
       severity = policy.severity;
@@ -921,7 +921,7 @@ export function describeRepoPulse(
   // An ask the server would refuse says why, and a reader's own Retry asks past the floor.
   if (isGithub && !standing && !showNotice && metadataWork?.hold && !pinStale) {
     showNotice = true;
-    noticeText = refreshOutcomeSdk().refreshHoldText(metadataWork.hold, metadataWork.hold.retry_at);
+    noticeText = refreshOutcomeSdk().refreshHoldText(metadataWork.hold, options.nowMs);
     offer = noticeOffer("retry");
     severity = "warning";
   }

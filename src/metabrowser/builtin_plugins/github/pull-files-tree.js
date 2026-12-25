@@ -303,18 +303,18 @@ export const LISTING_FILES = "Listing changed files…";
  * request GitHub refuses moves its time on. Pure.
  *
  * @param {FilesEnvelope} envelope
- * @param {(iso: string) => string} formatTime
  * @param {(count: number) => string} formatCount
+ * @param {number} nowMs The tree's clock, which says whether a rate limit lifts today.
  * @returns {{text: string, retry: boolean, help: "install" | "update" | null} | null}
  */
-export function fileListFailure(envelope, formatTime, formatCount) {
+export function fileListFailure(envelope, formatCount, nowMs) {
   const last = describeFileList(envelope, formatCount).failure;
   if (last === null) {
     return null;
   }
   if (last.outcome === "rate_limited") {
     return {
-      text: rateLimitText(last.reset_at === null ? null : formatTime(last.reset_at)),
+      text: rateLimitText(last.reset_at, nowMs),
       retry: false,
       help: null,
     };
@@ -376,7 +376,7 @@ export function fileListFailure(envelope, formatTime, formatCount) {
  *   asking: boolean,
  *   recentMissing?: boolean,
  *   error: string | null,
- *   formatTime: (iso: string) => string,
+ *   nowMs: number,
  *   formatCount: (count: number) => string,
  *   opening?: boolean,
  * }} held
@@ -407,7 +407,7 @@ export function describeFileTree(envelope, held) {
     return model;
   }
   const said = describeFileList(envelope, held.formatCount);
-  const failure = fileListFailure(envelope, held.formatTime, held.formatCount);
+  const failure = fileListFailure(envelope, held.formatCount, held.nowMs);
   if (said.count !== null) {
     model.label = `${model.label}: ${said.count}`;
   }
@@ -584,7 +584,6 @@ export function isFilesEnvelope(value) {
  *   cancel(handle: unknown): void,
  *   now(): number,
  *   isVisible(): boolean,
- *   formatTime(iso: string): string,
  *   formatCount(count: number): string,
  *   render(model: FileTreeModel): void,
  *   markAnchor(previous: string | null, next: string | null, focus: boolean): void,
@@ -702,7 +701,7 @@ export function createFileTreeController(deps, options) {
       asking: refreshRequest !== null,
       recentMissing: recentMissing(),
       error: error?.message ?? null,
-      formatTime: deps.formatTime,
+      nowMs: deps.now(),
       formatCount: deps.formatCount,
       opening,
     });

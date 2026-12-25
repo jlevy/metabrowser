@@ -422,11 +422,11 @@ function pullsCount(count, formatCount) {
  * What a list's last refresh failure says to a reader. Paging checks the settled
  * state, while the operational status can keep showing it during a recovery attempt.
  * @param {PullsEnvelope} envelope
- * @param {(iso: string) => string} formatTime
+ * @param {(iso: string) => string} _formatTime Unread: `rateLimitText` formats the stamp.
  * @param {{includeWhileRefreshing?: boolean}} [options]
  * @returns {{text: string, help: "install" | "update" | null, action: RefreshOutcomePolicy["action"], outcome: string, at: string | null} | null}
  */
-export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = false } = {}) {
+export function refreshFailure(envelope, _formatTime, { includeWhileRefreshing = false } = {}) {
   const last = envelope.last_refresh;
   if (
     last === null ||
@@ -437,7 +437,7 @@ export function refreshFailure(envelope, formatTime, { includeWhileRefreshing = 
   }
   if (last.outcome === "rate_limited") {
     return {
-      text: rateLimitText(last.reset_at == null ? null : formatTime(last.reset_at)),
+      text: rateLimitText(last.reset_at ?? null),
       help: null,
       action: refreshOutcomePolicy(last.outcome)?.action ?? "retry",
       outcome: last.outcome,
@@ -5430,7 +5430,6 @@ export function mountPullsPanel(container, ctx, mb) {
                 `Changed files of ${stackLabel(stack)}`,
               ),
             }),
-        formatTime: (iso) => mb.formatTimestamp(Date.parse(iso) / 1000),
         // A stack's page is no pull request's: a walk of its files opens each at its address.
         page: () =>
           stack === null

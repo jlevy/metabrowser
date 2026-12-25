@@ -1344,6 +1344,8 @@ null when nothing names it.
   Under a hold the header standing paints nothing, and the Pulse panel, Activity, and
   Contributors say why with `refreshHoldText`, which words a rate limit as
   `rateLimitText` does.
+  Both take the envelope’s stamp and say its time as the reader’s clock does
+  (`nextAttemptTime`), so no surface formats it or prints the ISO string.
   `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold; a
   reader’s own ask is held only by a rate limit.
 

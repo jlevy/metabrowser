@@ -1332,7 +1332,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       githubNotice = Object.freeze({
         show: true,
         severity: "warning",
-        message: sdk.refreshHoldText(hold, hold.retry_at),
+        message: sdk.refreshHoldText(hold),
         ...noticeOffer("retry"),
       });
     }

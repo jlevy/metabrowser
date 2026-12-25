@@ -2455,9 +2455,9 @@ type MetabrowserSdk = {
   REFRESH_OUTCOME_POLICIES: Readonly<Record<RefreshFailureOutcome, RefreshOutcomePolicy>>;
   isKnownRefreshFailure(outcome: string): outcome is RefreshFailureOutcome;
   refreshOutcomePolicy(outcome: string): RefreshOutcomePolicy | null;
-  rateLimitText(when: string | null): string;
+  rateLimitText(stamp: string | null, nowMs?: number): string;
   REFRESH_HOLD_TEXT: Readonly<Record<Exclude<RefreshHoldReason, "rate_limit">, string>>;
-  refreshHoldText(hold: RefreshHold, when: string | null): string;
+  refreshHoldText(hold: RefreshHold, nowMs?: number): string;
   refreshWork(
     handle: Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null,
     snapshot?: unknown,

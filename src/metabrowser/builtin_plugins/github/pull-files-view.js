@@ -71,7 +71,6 @@ export const FILE_ROWS_OVERSCAN = 40;
  *   href: (path: string) => string | null,
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request: import("./pull-files-tree.js").FileTreeDependencies["request"],
- *   formatTime: (iso: string) => string,
  *   decorateExternalLink: MetabrowserPublicSdk["decorateExternalLink"],
  *   page: () => FilePage | null,
  *   open: (route: {file: string, replace: boolean, jumped: boolean}) => void,
@@ -587,7 +586,6 @@ export function mountFileTree(host) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      formatTime: host.formatTime,
       formatCount: host.formatCount,
       render: paint,
       markAnchor(previous, next, focus) {

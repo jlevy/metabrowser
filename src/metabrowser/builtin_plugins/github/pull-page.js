@@ -2016,7 +2016,8 @@ export function describePull(envelope, page) {
     // lifts by itself and asks nothing of the reader, so it keeps the row to one line.
     model.failureHold = true;
     model.failure = rateLimitText(
-      Number.isFinite(heldUntil) ? (page.formatHold ?? holdLiftText)(heldUntil, page.nowMs) : null,
+      Number.isFinite(heldUntil) ? new Date(heldUntil).toISOString() : null,
+      page.nowMs,
     );
   } else if (last !== null && last.outcome !== "succeeded" && !envelope.refreshing) {
     // The pull request shown stays, so the sentence says only what went wrong.

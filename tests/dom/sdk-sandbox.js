@@ -11,6 +11,11 @@
 // document is the smallest one the SDK's startup touches; nothing renders here.
 // `createSdkSandbox(overrides)` replaces or adds globals before the SDK loads, such as
 // a working event target for a session that dispatches the shell's events.
+//
+// The SDK formats a time in the reader's locale and time zone (`nextAttemptTime` in
+// plugin-sdk-views.js says when a held attempt is next made). Here the reader reads en-US
+// in UTC, so what a session prints is the same on every machine, whatever its `TZ` and
+// `LANG`; the goldens' own `TZ: "UTC"` covers what the session formats itself.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -18,11 +23,22 @@ const vm = require("node:vm");
 
 const staticDir = path.resolve(__dirname, "../../src/metabrowser/static");
 
+/** A reader's date and time formatter, en-US in UTC unless the caller names its own. */
+class ReaderDateTimeFormat extends Intl.DateTimeFormat {
+  constructor(locale, options = {}) {
+    super(locale ?? "en-US", { ...options, timeZone: options.timeZone ?? "UTC" });
+  }
+}
+const readerIntl = Object.freeze(
+  Object.assign(Object.create(Intl), { DateTimeFormat: ReaderDateTimeFormat }),
+);
+
 function createSdkSandbox(overrides = {}) {
   const sandbox = {
     AbortController,
     AbortSignal,
     DOMException,
+    Intl: readerIntl,
     Map,
     Promise,
     Set,

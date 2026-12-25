@@ -6165,16 +6165,59 @@
   }
 
   /**
-   * What a rate limit says to a reader. It opens with "GitHub rate limit", whole, which
-   * the pull request page's held note keeps visible when it must cut the rest.
+   * When the next attempt is made, as the reader's clock says it: a time of day in the
+   * locale's short form when *stamp* falls on *nowMs*'s day, "2:05 PM", and otherwise a short
+   * date and time, "11/19/26, 2:05 PM", or null when *stamp* names no instant. It is the one
+   * formatter of `rateLimitText` and `refreshHoldText`, which take the envelope's stamp, so
+   * no surface prints the ISO string. The whole timestamp the shell prints elsewhere,
+   * "11/18/2026, 2:05:00 PM", left the pull request page's held note 120 px wider than the
+   * age it replaces, so it left the author's row from 640 px down (B3 of review B on #506).
    *
-   * @param {string | null} when
+   * @param {string} stamp An ISO 8601 instant: a hold's `retry_at` or a limit's `reset_at`.
+   * @param {number} nowMs
+   * @returns {string | null}
+   */
+  function nextAttemptTime(stamp, nowMs) {
+    const at = Date.parse(stamp);
+    if (!Number.isFinite(at)) {
+      return null;
+    }
+    const day = new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    });
+    const today = day.format(at) === day.format(nowMs);
+    return new Intl.DateTimeFormat(
+      undefined,
+      today ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" },
+    ).format(at);
+  }
+
+  /**
+   * *text*, then when the next attempt is made, if *stamp* names one.
+   *
+   * @param {string} text
+   * @param {string | null} stamp
+   * @param {number} nowMs
    * @returns {string}
    */
-  function rateLimitText(when) {
-    return when === null
-      ? "GitHub rate limit reached."
-      : `GitHub rate limit reached. Next attempt after ${when}.`;
+  function withNextAttempt(text, stamp, nowMs) {
+    const when = stamp === null ? null : nextAttemptTime(stamp, nowMs);
+    return when === null ? text : `${text} Next attempt after ${when}.`;
+  }
+
+  /**
+   * What a rate limit says to a reader, with the time *stamp* names, or none when the limit
+   * names no end. It opens with "GitHub rate limit", whole, which the pull request page's
+   * held note keeps visible when it must cut the rest.
+   *
+   * @param {string | null} stamp The ISO 8601 instant the next attempt is made at.
+   * @param {number} [nowMs] The caller's clock; the reader's when it has none.
+   * @returns {string}
+   */
+  function rateLimitText(stamp, nowMs = Date.now()) {
+    return withNextAttempt("GitHub rate limit reached.", stamp, nowMs);
   }
 
   // What a reader is told when the server would refuse an automatic ask (an envelope's
@@ -6189,19 +6232,17 @@
   });
 
   /**
-   * What *hold* says to a reader, with *when*, the time its `retry_at` names as the surface
-   * shows a time, or null when it names none.
+   * What *hold* says to a reader, with the time its `retry_at` names, if any.
    *
    * @param {RefreshHold} hold
-   * @param {string | null} when
+   * @param {number} [nowMs] The caller's clock; the reader's when it has none.
    * @returns {string}
    */
-  function refreshHoldText(hold, when) {
+  function refreshHoldText(hold, nowMs = Date.now()) {
     if (hold.reason === "rate_limit") {
-      return rateLimitText(when);
+      return rateLimitText(hold.retry_at, nowMs);
     }
-    const text = REFRESH_HOLD_TEXT[hold.reason];
-    return when === null ? text : `${text} Next attempt after ${when}.`;
+    return withNextAttempt(REFRESH_HOLD_TEXT[hold.reason], hold.retry_at, nowMs);
   }
 
   /** @param {unknown} value @returns {RefreshHold | null} */

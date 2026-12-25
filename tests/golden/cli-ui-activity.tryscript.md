@@ -168,11 +168,11 @@ $ node tests/dom/activity-session.js
         "notice": {
           "show": true,
           "severity": "warning",
-          "message": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 2026-12-20T16:00:00Z.",
+          "message": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM.",
           "actionLabel": "Retry",
           "actionKind": "retry"
         },
-        "expected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 2026-12-20T16:00:00Z."
+        "expected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM."
       },
       "inFlightGithubActivity": {
         "coverageSummary": "Showing local Git activity while GitHub activity refreshes.",

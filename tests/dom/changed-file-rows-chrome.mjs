@@ -97,7 +97,6 @@ const MOUNT = `(async () => {
     chevron, href: (file) => "#" + file,
     changeLineNodes,
     request: async () => ({ status: 200, etag: null, body: listing }),
-    formatTime: (value) => value,
     decorateExternalLink: (anchor) => anchor,
     page: () => null, open() {}, leave() {}, focusedIn() {},
     tree, formatCount,

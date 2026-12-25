@@ -61,7 +61,11 @@ globalThis.window = {
     for (const last of [envelope.last_refresh, { ...envelope.last_refresh, message: null }]) {
       const supplied = { ...envelope, last_refresh: last };
       const catalogFailure = catalog.refreshFailure(supplied, (at) => at);
-      const fileFailure = tree.fileListFailure(supplied, (at) => at, String);
+      const fileFailure = tree.fileListFailure(
+        supplied,
+        String,
+        Date.parse("2026-09-17T12:00:30Z"),
+      );
       const detail = page.describePull(
         { ...pages.current.body, last_refresh: last },
         {
@@ -118,6 +122,12 @@ globalThis.window = {
   assert(MATRIX_OUTCOMES.length >= 20, `expected full policy map, got ${MATRIX_OUTCOMES.length}`);
   const stampAt = "2026-09-17T12:01:01Z";
   const resetAt = "2026-09-17T13:00:00Z";
+  // Each surface says when the limit lifts as the reader's clock does, en-US in UTC here
+  // (`tests/dom/sdk-sandbox.js`), and never prints the stamp itself.
+  const saysLift = (text) =>
+    String(text).includes("Next attempt after ") &&
+    String(text).includes("1:00 PM") &&
+    !String(text).includes(resetAt);
   for (const outcome of MATRIX_OUTCOMES) {
     const policy = mb.REFRESH_OUTCOME_POLICIES[outcome];
     assert(policy !== undefined, `missing policy for ${outcome}`);
@@ -180,8 +190,8 @@ globalThis.window = {
     );
     if (outcome === "rate_limited") {
       assert(
-        panelModel.operation.text.includes(resetAt),
-        `pulls-panel must surface reset_at for rate_limited, got: ${panelModel.operation.text}`,
+        saysLift(panelModel.operation.text),
+        `pulls-panel must say when a rate limit lifts, got: ${panelModel.operation.text}`,
       );
     }
     if (policy.action === "reset_data") {
@@ -199,16 +209,16 @@ globalThis.window = {
 
     const fileFailure = tree.fileListFailure(
       { ...files["failed network_error"], last_refresh: last },
-      (at) => at,
       String,
+      Date.parse("2026-09-17T12:00:30Z"),
     );
     assert(fileFailure !== null, `pull-files-tree missing failure for ${outcome}`);
     assert.equal(fileFailure.help, expectedHelp ?? null, `pull-files-tree help for ${outcome}`);
     assert(!fileFailure.text.includes(RAW_SECRET), `pull-files-tree leaked raw msg: ${outcome}`);
     if (outcome === "rate_limited") {
       assert(
-        fileFailure.text.includes(resetAt),
-        `pull-files-tree must surface reset_at for rate_limited, got: ${fileFailure.text}`,
+        saysLift(fileFailure.text),
+        `pull-files-tree must say when a rate limit lifts, got: ${fileFailure.text}`,
       );
     }
 
@@ -221,8 +231,8 @@ globalThis.window = {
     assert(!String(detail.failure).includes(RAW_SECRET), `pull-page leaked raw msg: ${outcome}`);
     if (outcome === "rate_limited") {
       assert(
-        String(detail.failure).includes("Next attempt after "),
-        `pull-page must surface reset_at for rate_limited, got: ${detail.failure}`,
+        saysLift(detail.failure),
+        `pull-page must say when a rate limit lifts, got: ${detail.failure}`,
       );
     }
     assert.equal(
@@ -265,8 +275,8 @@ globalThis.window = {
       );
       if (outcome === "rate_limited") {
         assert(
-          String(pulseDesc.metadataStatus.noticeText).includes(resetAt),
-          `repo-pulse must surface reset_at for rate_limited, got: ${pulseDesc.metadataStatus.noticeText}`,
+          saysLift(pulseDesc.metadataStatus.noticeText),
+          `repo-pulse must say when a rate limit lifts, got: ${pulseDesc.metadataStatus.noticeText}`,
         );
       }
     }
@@ -313,8 +323,8 @@ globalThis.window = {
       );
       if (outcome === "rate_limited") {
         assert(
-          String(contribDesc.githubNotice.message).includes(resetAt),
-          `contributors must surface reset_at for rate_limited, got: ${contribDesc.githubNotice.message}`,
+          saysLift(contribDesc.githubNotice.message),
+          `contributors must say when a rate limit lifts, got: ${contribDesc.githubNotice.message}`,
         );
       }
     }
