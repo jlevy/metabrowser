@@ -101,6 +101,12 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
+  draft for review (`mb-3wyd`; implementation `mb-9oao`, epic `mb-x0ay`) giving each
+  GitHub provider format its own directory in a source, named by a format id the build
+  derives from its persisted shapes, so builds sharing one cache stop answering
+  `newer_cache`, seed from an older catalog on disk, and collect idle formats only under
+  a kernel lock; tentative decisions T1 to T10 await review
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
