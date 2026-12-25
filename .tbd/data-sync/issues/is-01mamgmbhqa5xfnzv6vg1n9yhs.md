@@ -3,9 +3,9 @@ type: is
 id: is-01mamgmbhqa5xfnzv6vg1n9yhs
 title: "Badge, chip, and icon system: optical alignment, size/corner semantics, and SoftSchema icon catalog"
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 36
+version: 37
 spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
@@ -40,9 +40,14 @@ child_order_hints:
   - is-01manbjjpb775w8afra514whmg
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-25T01:03:19.754Z
+updated_at: 2026-12-25T12:47:34.824Z
 started_at: 2026-12-24T17:43:10.431Z
+closed_at: 2026-12-25T12:47:34.824Z
+close_reason: "All 10 PRs in formal Stack #1197 merged into main (bf5e123, a7c9323); plan spec moved to done/"
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes
