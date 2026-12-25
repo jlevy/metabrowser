@@ -524,7 +524,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const mountedPagePath = currentPathname();
 
   /** @returns {Element | null} */
-  const findCounterpartCorner = () => {
+  const findCounterpartSlot = () => {
     const sibling =
       container.parentElement && typeof container.parentElement.querySelector === "function"
         ? container.parentElement.querySelector(".view-header-end[data-counterpart]")
@@ -1475,16 +1475,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (disposed) {
       return;
     }
-    const corner = findCounterpartCorner();
-    if (!corner || typeof mb.mountCounterpart !== "function") {
+    const slot = findCounterpartSlot();
+    if (!slot || typeof mb.mountCounterpart !== "function") {
       return;
     }
     if (active) {
       claimedCounterpart = true;
-      void mb.mountCounterpart(corner, currentPathname(), { view: "activity" });
+      void mb.mountCounterpart(slot, currentPathname(), { view: "activity" });
     } else if (claimedCounterpart) {
       claimedCounterpart = false;
-      void mb.mountCounterpart(corner, currentPathname(), { releaseView: "activity" });
+      void mb.mountCounterpart(slot, currentPathname(), { releaseView: "activity" });
     }
   };
   const unsubActive =
@@ -1559,14 +1559,14 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     unsubActive();
     if (claimedCounterpart) {
       claimedCounterpart = false;
-      const corner = findCounterpartCorner();
+      const slot = findCounterpartSlot();
       if (
-        corner &&
-        corner.isConnected !== false &&
+        slot &&
+        slot.isConnected !== false &&
         currentPathname() === mountedPagePath &&
         typeof mb.mountCounterpart === "function"
       ) {
-        void mb.mountCounterpart(corner, mountedPagePath, { releaseView: "activity" });
+        void mb.mountCounterpart(slot, mountedPagePath, { releaseView: "activity" });
       }
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
