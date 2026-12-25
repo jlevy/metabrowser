@@ -164,7 +164,8 @@ def _check_pull_catalog(home: Path, source_slug: str | None) -> StoreCompatibili
         catalog_refusal,
     )
 
-    refusal = catalog_refusal(home, source_slug)
+    # A check writes nothing: a store this build has not opened is not born here.
+    refusal = catalog_refusal(home, source_slug, carry=False)
     if refusal is None:
         return None
     status, message = refusal

@@ -1,0 +1,257 @@
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 40 cached PRs
+--- stderr ---
+cloning https://github.com/octo/demo into <HOME>
+cloned https://github.com/octo/demo in 0.0 s
+--- body ---
+{}
+--- gh ---
+gh auth status
+gh api repos/octo/demo --jq .size
+gh api user
+gh api graphql catalog state=open cursor=start
+gh api graphql catalog state=all cursor=start
+## The list above now stands where a release before provider stores kept it, and this build has never opened the repository. GitHub cannot be reached.
+## The clock moves on 3600 s, to 2026-09-17T13:00:00Z.
+## This build's store holds: (no store)
+## The first read answers the earlier version's rows, as old as they are.
+# metab api '/api/plugin/github/pulls?limit=2' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=2
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "succeeded",
+    "message": null,
+    "reset_at": null,
+    "at": "2026-09-17T12:00:00Z"
+  },
+  "total": 40,
+  "repository_total": 40,
+  "filter_totals": {
+    "all": 40,
+    "open": 40,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 40,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 40,
+  "complete": true,
+  "truncated": false,
+  "limit": 2,
+  "next_after": 39,
+  "rows": [
+    {
+      "type": "pull-request",
+      "id": "40",
+      "href": "/pull/40",
+      "title": "Work item 40",
+      "updated_at": "2026-09-17T08:40:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 40,
+      "state": "open",
+      "created_at": "2026-09-17T08:40:00Z",
+      "closed_at": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-40",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
+    },
+    {
+      "type": "pull-request",
+      "id": "39",
+      "href": "/pull/39",
+      "title": "Work item 39",
+      "updated_at": "2026-09-17T08:39:00Z",
+      "actor": {
+        "name": "contributor",
+        "login": "contributor",
+        "avatar_url": null,
+        "is_bot": false,
+        "contributor_id": "gh:contributor"
+      },
+      "number": 39,
+      "state": "open",
+      "created_at": "2026-09-17T08:39:00Z",
+      "closed_at": null,
+      "merged_at": null,
+      "base": {
+        "ref": "topic",
+        "sha": null,
+        "repository": null
+      },
+      "head": {
+        "ref": "work-39",
+        "sha": "0000000000000000000000000000000000000000",
+        "repository": "octo/demo"
+      },
+      "labels": []
+    }
+  ],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 3,
+    "response_body_bytes": 36044
+  }
+}
+--- stderr ---
+--- gh ---
+## This build's store holds: catalog.sqlite3
+## A refresh cannot reach GitHub. It says so, and the rows stay.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 1
+--- stdout ---
+status: 202 started
+status: 200 network_error, 40 cached PRs
+--- stderr ---
+Error: the refresh ended with network_error
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh auth status
+gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "stale",
+  "reason": null,
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": "2026-09-17T12:00:00Z",
+  "checked_at": null,
+  "reader": "gh:octo-reader",
+  "fresh_for_s": 60.0,
+  "probe_every_s": 10.0,
+  "refreshing": false,
+  "last_refresh": {
+    "outcome": "network_error",
+    "message": "GitHub could not be reached because api.github.com did not resolve (DNS)",
+    "reset_at": null,
+    "at": "2026-09-17T13:00:00Z"
+  },
+  "total": 40,
+  "repository_total": 40,
+  "filter_totals": {
+    "all": 40,
+    "open": 40,
+    "closed": 0
+  },
+  "count_at": "2026-09-17T12:00:00Z",
+  "catalog_fetched": 40,
+  "generation": "<CATALOG_EPOCH_1>:0",
+  "fetched": 40,
+  "complete": true,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "rows": [],
+  "refresh_timing": {
+    "finished_at": "2026-09-17T12:00:00Z",
+    "duration_ms": 300,
+    "provider": "github_cli",
+    "request_count": 3,
+    "response_body_bytes": 36044
+  }
+}
+--- stderr ---
+--- gh ---
+## GitHub answers again, with two more pull requests. The carried list is brought up to date from where the earlier version left it.
+## The clock moves on 61 s, to 2026-09-17T13:01:01Z.
+# metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
+exit: 0
+--- stdout ---
+status: 202 started
+status: 200 succeeded, 42 cached PRs
+--- stderr ---
+--- body ---
+{"retry": true}
+--- gh ---
+gh api user
+gh api graphql catalog state=updated cursor=start
+gh api graphql statuses cursor=start
+gh api graphql statuses cursor=statuses-25
+## Resetting clears this build's store. The earlier version's rows stay out.
+# metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
+exit: 0
+--- stdout ---
+api: /api/plugin/github/cache-clear
+status: 200
+{
+  "cleared": 1,
+  "source": "https://github.com/octo/demo"
+}
+--- stderr ---
+--- body ---
+{}
+--- gh ---
+## This build's store holds: format.json
+# metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
+exit: 0
+--- stdout ---
+api: /api/plugin/github/pulls?limit=0
+status: 200
+{
+  "state": "absent",
+  "reason": "not_cached",
+  "source": "https://github.com/octo/demo",
+  "list": "open",
+  "fetched_at": null,
+  "checked_at": null,
+  "reader": null,
+  "fresh_for_s": 60.0,
+  "probe_every_s": null,
+  "refreshing": false,
+  "last_refresh": null,
+  "total": null,
+  "repository_total": null,
+  "filter_totals": null,
+  "count_at": null,
+  "catalog_fetched": 0,
+  "generation": null,
+  "fetched": 0,
+  "complete": false,
+  "truncated": false,
+  "limit": 0,
+  "next_after": null,
+  "rows": []
+}
+--- stderr ---
+--- gh ---
+## The entries of the earlier version's store that all of the above wrote, replaced, created, or removed:
+(none)

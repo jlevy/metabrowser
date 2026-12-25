@@ -15,7 +15,7 @@ gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-## The list above now stands where a release before provider stores keeps it, with a catalog newer than this build reads. This build has a store of its own, so the repository reads as one first visited.
+## The list above now stands where a release before provider stores keeps it, with a catalog newer than this build reads. This build has a store of its own and cannot carry that catalog into it, so the repository reads as one first visited.
 # metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---
@@ -91,7 +91,7 @@ gh api user
 gh api graphql catalog state=open cursor=start
 gh api graphql catalog state=all cursor=start
 gh api graphql catalog state=all cursor=all-100
-## The list above now stands where a build with another provider format keeps it, with a catalog newer than this build reads. This build has a store of its own, so the repository reads as one first visited.
+## The list above now stands where a build with another provider format keeps it, with a catalog newer than this build reads. This build has a store of its own and cannot carry that catalog into it, so the repository reads as one first visited.
 # metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---

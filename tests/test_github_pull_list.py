@@ -79,6 +79,7 @@ from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import (
     MAX_PULL_REQUEST_NUMBER,
     PullListName,
+    source_pulls_birth,
     source_pulls_catalog,
     source_pulls_directory,
 )
@@ -1800,7 +1801,11 @@ def test_clearing_removes_only_the_plugins_cache_and_never_follows_a_link(
     source = repository.home / f"sources/{repository.slug}"
     kept = {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()}
     assert clear_pulls(repository.home, repository.slug) == 2
-    assert list(pulls.iterdir()) == []
+    # What stays is the record that the store was cleared, which keeps an earlier
+    # version's rows from being carried back into it.
+    assert [entry.name for entry in pulls.iterdir()] == [
+        Path(source_pulls_birth(repository.slug)).name
+    ]
     assert outside.read_text() == "kept"
     assert {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()} == kept
     assert read_list_refresh(repository.home, repository.slug, "all") is None

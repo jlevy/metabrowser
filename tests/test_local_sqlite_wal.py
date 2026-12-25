@@ -14,6 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -28,6 +29,7 @@ from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import (
     LOCAL_SQLITE_POOL,
     DirLock,
+    DirLockTimeoutError,
     OversizedUnrecoveredWalError,
 )
 from metabrowser.home import PrivateStorageError, ensure_private_directory
@@ -687,3 +689,219 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(PrivateStorageError):
         indexer.CollectionIndex._save(db_path, "{}", "gen-link")  # pyright: ignore[reportPrivateUsage]
+
+
+# ── A database published whole, or not at all ────────────────────────────────────────────
+
+
+def _staged(directory: Path) -> list[str]:
+    """Everything in *directory* that is not the published database or a lock."""
+
+    return sorted(
+        entry.name
+        for entry in directory.iterdir()
+        if entry.name != "made.sqlite3" and not entry.name.startswith(".maintenance")
+    )
+
+
+def _writes(home: Path, rows: int = 3) -> Any:
+    """A build that leaves a whole database of *rows* rows at the path it is given."""
+
+    def build(relative: str) -> bool:
+        with contextlib.closing(sqlite3.connect(home / relative)) as db, db:
+            db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
+            db.executemany("INSERT INTO made VALUES (?)", [(n,) for n in range(rows)])
+        return True
+
+    return build
+
+
+def _rows(database: Path) -> int:
+    with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as db:
+        return db.execute("SELECT count(*) FROM made").fetchone()[0]
+
+
+@pytest.fixture
+def made(tmp_path: Path) -> tuple[Path, str, Path]:
+    """A home, a database's path below it, and the private directory that holds it."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    ensure_private_directory(home, "made")
+    return home, "made/made.sqlite3", home / "made"
+
+
+def test_initialize_from_publishes_the_database_its_build_wrote(
+    made: tuple[Path, str, Path],
+) -> None:
+    """What stands at the path is the whole database, owner-only, and nothing beside it."""
+
+    home, relative, directory = made
+    given: list[tuple[str, int, int]] = []
+
+    def build(staged: str) -> bool:
+        status = (home / staged).stat()
+        given.append((staged, status.st_size, stat.S_IMODE(status.st_mode)))
+        assert not (home / relative).exists(), "nothing is published while it is written"
+        return _writes(home)(staged)
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is True
+
+    [(staged, size, mode)] = given
+    assert Path(staged).parent.as_posix() == "made" and staged != relative
+    assert (size, mode) == (0, 0o600), "the build is given an empty file only its owner reads"
+    assert _rows(home / relative) == 3
+    assert stat.S_IMODE((home / relative).stat().st_mode) == 0o600
+    assert _staged(directory) == []
+
+
+def test_initialize_from_never_replaces_a_database_that_is_there(
+    made: tuple[Path, str, Path],
+) -> None:
+    """A database published first stays, byte for byte, and the build is not run."""
+
+    home, relative, directory = made
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, _writes(home, rows=1)) is True
+    before = _fingerprint(directory)
+    ran: list[str] = []
+
+    def build(staged: str) -> bool:
+        ran.append(staged)
+        return _writes(home, rows=9)(staged)
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is False
+    assert ran == []
+    assert _fingerprint(directory) == before
+
+    # One that appears while the build runs is kept too: the rename does not replace.
+    (home / relative).unlink()
+
+    def raced(staged: str) -> bool:
+        _writes(home, rows=9)(staged)
+        _writes(home, rows=1)(relative)
+        return True
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, raced) is False
+    assert _rows(home / relative) == 1
+    assert _staged(directory) == []
+
+
+@pytest.mark.parametrize("how", ["declines", "raises", "leaves a journal", "leaves a log"])
+def test_initialize_from_publishes_nothing_a_build_did_not_finish(
+    made: tuple[Path, str, Path], how: str
+) -> None:
+    """A build that declines, fails, or leaves part of the database outside its file."""
+
+    home, relative, directory = made
+
+    def build(staged: str) -> bool:
+        _writes(home)(staged)
+        if how == "raises":
+            raise OSError("the disk went away")
+        if how == "leaves a journal":
+            Path(f"{home / staged}-journal").write_bytes(b"half a transaction")
+        if how == "leaves a log":
+            Path(f"{home / staged}-wal").write_bytes(b"pages not yet in the file")
+        return how != "declines"
+
+    if how == "raises":
+        with pytest.raises(OSError, match="the disk went away"):
+            LOCAL_SQLITE_POOL.initialize_from(home, relative, build)
+    else:
+        assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is False
+    assert not (home / relative).exists()
+    assert _staged(directory) == []
+
+
+def test_initialize_from_clears_what_a_crashed_call_left_and_nothing_else(
+    made: tuple[Path, str, Path], tmp_path: Path
+) -> None:
+    """Staged files of this database go, a link among them unfollowed; other names stay."""
+
+    home, relative, directory = made
+    outside = tmp_path / "outside.sqlite3"
+    outside.write_bytes(b"not this cache's")
+    left = f".made.sqlite3.{'0' * 16}.staged"
+    (directory / left).write_bytes(b"half a database")
+    (directory / f"{left}-journal").write_bytes(b"half a transaction")
+    (directory / f".made.sqlite3.{'1' * 16}.staged").symlink_to(outside)
+    kept = [
+        "other.sqlite3",
+        f".other.sqlite3.{'0' * 16}.staged",  # another database's
+        f".made.sqlite3.{'0' * 15}.staged",  # not a name this stages
+        f".made.sqlite3.{'0' * 16}.staged.bak",
+    ]
+    for name in kept:
+        (directory / name).write_bytes(b"kept")
+    seen: list[list[str]] = []
+
+    def build(staged: str) -> bool:
+        seen.append(_staged(directory))
+        return _writes(home)(staged)
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is True
+
+    [during] = seen
+    assert len(set(during) - set(kept)) == 1, "only the file this call stages is beside the target"
+    assert _staged(directory) == sorted(kept)
+    assert outside.read_bytes() == b"not this cache's"
+    assert _rows(home / relative) == 3
+
+
+def test_initialize_from_waits_its_turn_and_then_gives_up(made: tuple[Path, str, Path]) -> None:
+    """Held by another, the lock is waited for as long as asked, and nothing is staged."""
+
+    home, relative, directory = made
+    with DirLock(directory):
+        with pytest.raises(DirLockTimeoutError):
+            LOCAL_SQLITE_POOL.initialize_from(home, relative, _writes(home), timeout_s=0.05)
+        assert _staged(directory) == []
+        assert not (home / relative).exists()
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, _writes(home), timeout_s=0.05) is True
+
+
+_PUBLISH_ONCE_WORKER = """
+import contextlib, sqlite3, sys
+from pathlib import Path
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+home, relative, mine = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+
+
+def build(staged: str) -> bool:
+    with contextlib.closing(sqlite3.connect(home / staged)) as db, db:
+        db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO made VALUES (?)", [(mine * 1000 + n,) for n in range(200)])
+    return True
+
+
+print(int(LOCAL_SQLITE_POOL.initialize_from(home, relative, build)))
+"""
+
+
+def test_initialize_from_by_several_processes_publishes_one_whole_database(
+    made: tuple[Path, str, Path],
+) -> None:
+    """One process's database stands, whole and alone; the others report that it is not theirs."""
+
+    home, relative, directory = made
+    workers = [
+        subprocess.Popen(
+            [sys.executable, "-c", _PUBLISH_ONCE_WORKER, str(home), relative, str(index)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for index in range(1, 5)
+    ]
+    results = [(worker.communicate(timeout=120), worker.returncode) for worker in workers]
+    assert [code for _, code in results] == [0] * 4, [err for (_, err), _ in results]
+    published = [
+        index for index, ((out, _), _) in enumerate(results, start=1) if out.strip() == "1"
+    ]
+    assert len(published) == 1
+
+    with contextlib.closing(sqlite3.connect(f"file:{home / relative}?mode=ro", uri=True)) as db:
+        numbers = [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
+    assert numbers == [published[0] * 1000 + n for n in range(200)]
+    assert _staged(directory) == []

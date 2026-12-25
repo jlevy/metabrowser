@@ -43,6 +43,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets
 import shutil
 import socket
@@ -60,11 +61,14 @@ from typing import Any, Final, Literal
 
 from metabrowser import sqlite_access
 from metabrowser.cache import locks as cache_locks
+from metabrowser.cache.atomic import sync_directory
 from metabrowser.home import (
     PRIVATE_DIRECTORY_MODE,
     PRIVATE_FILE_MODE,
     PrivateStorageError,
+    open_private_file,
     private_directory,
+    rename_without_replacing,
     write_private_file_atomic,
 )
 from metabrowser.storage_lease import (
@@ -108,9 +112,16 @@ _READ_RETRY_BUDGET_S: Final = 1.5
 # is ~1.3 us/query (10,000 point lookups: 24.2 ms vs 11.5 ms).
 _CACHED_STATEMENTS: Final = 0
 _SIDECARS: Final = sqlite_access.SIDECAR_SUFFIXES
+# What ends the name of a database :meth:`LocalSqlitePool.initialize_from` is building.
+_STAGED_SUFFIX: Final = ".staged"
 
 # Coarse maintenance DirLock defaults (VACUUM, clear_pulls, < 3.51.3 passive checkpoint).
 MAINTENANCE_LOCK_NAME: Final = ".maintenance.lock"
+# How long an acquirer waits for the lock unless it says otherwise. The page's deadline
+# for a clear, ``SAVED_DATA_CLEAR_TIMEOUT_MS`` in ``static/plugin-sdk-views.js``, is kept
+# above it (``tests/test_github_saved_data_deadline.py``), so a clear that waited the
+# whole of it for a slow holder still answers the page.
+DIR_LOCK_TIMEOUT_S: Final = 30.0
 DIR_LOCK_STALE_S: Final = 30.0
 DIR_LOCK_HEARTBEAT_S: Final = 5.0
 DIR_LOCK_ORPHAN_GRACE_S: Final = 2.0
@@ -141,6 +152,13 @@ class DirLockTimeoutError(TimeoutError):
     """Acquiring a maintenance DirLock exceeded its timeout."""
 
 
+class ReadRaceError(sqlite3.OperationalError):
+    """A lock-free read met a writer's changes on every try until its retry budget ended.
+
+    It says the database's owner is writing, and nothing about what the database holds.
+    """
+
+
 class _RetryableReadError(Exception):
     """A lock-free read observed concurrent file changes and should retry from the top."""
 
@@ -160,7 +178,7 @@ def run_retried_read[T](
                 return fn(conn)
         except _RetryableReadError:
             if time.monotonic() >= retry_deadline:
-                raise sqlite3.OperationalError("database changed during read") from None
+                raise ReadRaceError("database changed during read") from None
             _sleep_cancelable(min(wait, max(0.0, retry_deadline - time.monotonic())))
             wait = min(wait * 2, sqlite_access.RETRY_MAX_SECONDS)
 
@@ -278,7 +296,7 @@ class DirLock:
         parent: Path,
         name: str = MAINTENANCE_LOCK_NAME,
         *,
-        timeout_s: float = 30.0,
+        timeout_s: float = DIR_LOCK_TIMEOUT_S,
         stale_s: float = DIR_LOCK_STALE_S,
         heartbeat_s: float = DIR_LOCK_HEARTBEAT_S,
         orphan_grace_s: float = DIR_LOCK_ORPHAN_GRACE_S,
@@ -1079,6 +1097,99 @@ class LocalSqlitePool:
                 pass
             self.close_database(home, relative_path)
             write_private_file_atomic(home, relative_path, build_bytes())
+
+    def initialize_from(
+        self,
+        home: Path,
+        relative_path: str,
+        build: Callable[[str], bool],
+        *,
+        lock_name: str = MAINTENANCE_LOCK_NAME,
+        timeout_s: float = DIR_LOCK_TIMEOUT_S,
+    ) -> bool:
+        """Publish the database *build* makes, unless one is there. Whether it did.
+
+        :meth:`ensure_initialized` for a database too large to hold as bytes: under the
+        same lock, and only while *relative_path* names nothing, *build* is given the
+        path, relative to *home*, of an empty owner-only file beside the target that
+        nothing else uses. It writes a whole database there, closes every connection to
+        it, and returns whether it did. That file is then flushed and renamed to
+        *relative_path* without replacing, and the directory is flushed. So a reader
+        finds no database or a whole one, and a database another process published
+        first is never replaced. A file left with a journal or a log beside it is not the
+        whole database, and is not published.
+
+        The directory must exist. A file a crashed call left under such a name, with any
+        journal or log of it, is removed before *build* runs, and this call's own when it
+        does not publish: the lock is held, so no live call owns one. Raises
+        :class:`DirLockTimeoutError` after *timeout_s* without the lock.
+        """
+        directory, _, name = relative_path.rpartition("/")
+        parent = home / directory if directory else home
+        target = home / relative_path
+        with DirLock(parent, lock_name, timeout_s=timeout_s):
+            self._remove_staged(parent, name)
+            try:
+                os.lstat(target)
+            except FileNotFoundError:
+                pass
+            else:
+                return False
+            staged_name = f".{name}.{secrets.token_hex(8)}{_STAGED_SUFFIX}"
+            staged_relative = f"{directory}/{staged_name}" if directory else staged_name
+            staged = home / staged_relative
+            published = False
+            try:
+                os.close(
+                    open_private_file(
+                        home, staged_relative, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                    )
+                )
+                if not build(staged_relative):
+                    return False
+                self.close_database(home, staged_relative)
+                if any(os.path.lexists(f"{staged}{suffix}") for suffix in _SIDECARS):
+                    return False
+                fd = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                self.close_database(home, relative_path)
+                try:
+                    rename_without_replacing(staged, target)
+                except FileExistsError:
+                    return False
+                published = True
+            finally:
+                if not published:
+                    self.close_database(home, staged_relative)
+                    self._remove_staged(parent, name)
+            sync_directory(parent)
+            return True
+
+    @staticmethod
+    def _remove_staged(parent: Path, name: str) -> None:
+        """Remove every file :meth:`initialize_from` stages for *name* in *parent*.
+
+        Through the directory's descriptor and by name, so a link is removed and never
+        followed, and nothing but those names is touched. The caller holds the lock.
+        """
+        staged = re.compile(
+            rf"\.{re.escape(name)}\.[0-9a-f]{{16}}{re.escape(_STAGED_SUFFIX)}(?:-journal|-wal|-shm)?"
+        )
+        try:
+            fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        try:
+            with os.scandir(fd) as listed:
+                names = [entry.name for entry in listed if staged.fullmatch(entry.name)]
+            for found in names:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(found, dir_fd=fd)
+        finally:
+            os.close(fd)
 
     def replace_database(
         self,
@@ -2107,6 +2218,7 @@ __all__ = [
     "DIR_LOCK_HEARTBEAT_S",
     "DIR_LOCK_ORPHAN_GRACE_S",
     "DIR_LOCK_STALE_S",
+    "DIR_LOCK_TIMEOUT_S",
     "LOCAL_SQLITE_POOL",
     "MAINTENANCE_LOCK_NAME",
     "WAL_AUTOCHECKPOINT_PAGES",
@@ -2120,5 +2232,6 @@ __all__ = [
     "LocalSqlitePool",
     "NotSqliteDatabaseError",
     "OversizedUnrecoveredWalError",
+    "ReadRaceError",
     "run_retried_read",
 ]

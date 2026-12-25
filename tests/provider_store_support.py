@@ -12,12 +12,18 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import uuid
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from metabrowser.cache import paths
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+if TYPE_CHECKING:
+    from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 
 # A format id no build computes: its digits are not a fingerprint's.
 ANOTHER_FORMAT = "github-c9-0123456789ab"
@@ -57,6 +63,47 @@ def hand_store_to(home: Path, slug: str, directory: str) -> Path:
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.rename(home / own, target)
     return target
+
+
+def built_apart(
+    repository: ListedRepository, directory: str, fill: Callable[[ListedRepository], None]
+) -> Path:
+    """Leave at *directory* below the home the store *fill* writes where nothing else stands.
+
+    A build's first read or write of a repository carries what an earlier version kept
+    for it, so a store filled beside another would begin with that one's rows. *fill* is
+    given the repository in a home of its own, as the version that wrote such a store
+    had it, and the store it leaves is moved here with every file as it was written.
+    """
+
+    from metabrowser.builtin_plugins.github import pull_list, pull_record
+    from tests.cache_home_fixture import (
+        FixtureSource,
+        _stage_and_publish_source,  # pyright: ignore[reportPrivateUsage]
+        build_empty_home,
+    )
+
+    apart = repository.home.parent / f"apart-{uuid.uuid4().hex[:8]}"
+    build_empty_home(apart)
+    source = FixtureSource("https", repository.source)
+    assert source.slug == repository.slug, "the fixture source is not this repository's"
+    _stage_and_publish_source(apart, source, opened=False)
+    fill(pull_list.ListedRepository(apart, repository.slug, repository.owner, repository.repo))
+    own = paths.source_pulls_directory(repository.slug)
+    LOCAL_SQLITE_POOL.close_prefix(apart, own)
+    pull_record._clear_process_caches(apart, repository.slug)  # pyright: ignore[reportPrivateUsage]
+    target = repository.home / directory
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.rename(apart / own, target)
+    return target
+
+
+def changed(before: Snapshot, after: Snapshot) -> list[str]:
+    """The entries that differ between two snapshots of a store, by name."""
+
+    return sorted(
+        name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
+    )
 
 
 def snapshot(directory: Path) -> Snapshot:

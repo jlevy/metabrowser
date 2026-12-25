@@ -2,7 +2,8 @@
 
 The SQLite database belongs to the GitHub plugin, not a served repository, and opens
 through :mod:`metabrowser.cache.local_sqlite` in local WAL mode. GET opens it read-only
-with zero filesystem side effects across all four WAL on-disk states. A page's rows,
+with zero filesystem side effects across all four WAL on-disk states; the one write a
+read makes is the birth of a store that has never held anything, below. A page's rows,
 counts and resume cursor commit together under SQLite WAL ``BEGIN IMMEDIATE`` with
 bounded retries and no source-alias lock contention; no network operation runs while
 a transaction is open. Beside the rows, ``pull_status`` keeps each pull request's newest
@@ -11,14 +12,18 @@ tiny operational sidecar metadata, and ``blob_meta`` indexes Tier 2
 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` files — none of which moves
 any catalog row, checkpoint, or generation.
 
-A catalog an earlier release wrote, at a version :data:`_UPGRADES` names and with exactly
-its schema, is brought to this one (WAL ``CATALOG_SCHEMA = 8``) in place by the first
-writer, in its own transaction, or by the first ranked read (:func:`upgrade_catalog`), so
-its rows, statuses, operational tables, blob metadata, repository metadata, contributor
-tables, and checkpoint stay
-(:func:`_upgrade`), scalar columns and ``pulls_fts`` are backfilled from ``pulls.body``,
-and superseded legacy JSON files beside it are swept post-commit. A catalog this release
-cannot use is left as it is, unless SQLite cannot read it as a database.
+This build's store is born from the one an earlier version kept
+(:mod:`~metabrowser.builtin_plugins.github.provider_seed`). A private copy of that
+version's catalog, at a version :data:`_UPGRADES` names and with exactly its schema, is
+brought to this one inside the copy (:func:`_carry_candidate`, :func:`_upgrade`), so its
+rows, statuses, operational tables, repository metadata, contributor tables, and
+checkpoint come with it, scalar columns and ``pulls_fts`` are backfilled from
+``pulls.body``, and the payloads of each kind that it observed most recently are copied
+beside it (:func:`_carry_payloads`). The earlier version's store is only read. A catalog of an
+earlier schema standing in this build's own store is brought to this one in place by the
+first writer or the first ranked read (:func:`upgrade_catalog`); the schema is part of the
+store's name, so no released build leaves one there. A catalog this release cannot use
+is left as it is, unless SQLite cannot read it as a database.
 
 The catalog is in this build's provider store, which the provider format names
 (:func:`~metabrowser.cache.paths.source_pulls_directory`,
@@ -64,11 +69,14 @@ from collections import OrderedDict
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import islice, zip_longest
 from pathlib import Path
 from typing import Any, Final, Literal, Self, TypedDict
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from metabrowser import sqlite_access
+from metabrowser.builtin_plugins.github import provider_seed
 from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
     PullListRow,
@@ -86,11 +94,13 @@ from metabrowser.builtin_plugins.github.pull_status import (
 from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, RefreshTiming
 from metabrowser.cache.local_sqlite import (
     DEFAULT_CACHE_KIB,
+    DIR_LOCK_TIMEOUT_S,
     LOCAL_SQLITE_POOL,
     DirLockTimeoutError,
     EmptyDatabaseError,
     NotSqliteDatabaseError,
     OversizedUnrecoveredWalError,
+    ReadRaceError,
     run_retried_read,
 )
 from metabrowser.cache.paths import (
@@ -101,7 +111,7 @@ from metabrowser.cache.paths import (
     source_pulls_catalog,
     source_pulls_directory,
 )
-from metabrowser.cache.provider_blobs import BLOB_META_SCHEMA, ProviderBlobStore
+from metabrowser.cache.provider_blobs import BLOB_META_SCHEMA, ProviderBlobStore, carry_blobs
 from metabrowser.home import PrivateStorageError, private_directory_is_writable
 from metabrowser.objects.common import derive_pull_request_state
 from metabrowser.storage_lease import (
@@ -621,7 +631,19 @@ def _database(
     home: Path, slug: str, *, write: bool = False, read_opcodes: int = 100_000
 ) -> Generator[sqlite3.Connection]:
     """A pooled WAL connection (or four-case RO connection) via :data:`LOCAL_SQLITE_POOL`."""
-    relative = _relative(slug)
+    with _database_at(home, _relative(slug), write=write, read_opcodes=read_opcodes) as db:
+        yield db
+
+
+@contextlib.contextmanager
+def _database_at(
+    home: Path, relative: str, *, write: bool = False, read_opcodes: int = 100_000
+) -> Generator[sqlite3.Connection]:
+    """:func:`_database` for the catalog at *relative* below *home*.
+
+    This build's own, or the one another version keeps, which only a read ever opens
+    (:func:`_look_at_candidate`, :func:`_carry_candidate`).
+    """
     try:
         if write:
             with LOCAL_SQLITE_POOL.write_connection(
@@ -650,11 +672,52 @@ def _database(
 
 
 def _read[T](
-    home: Path, slug: str, fn: Callable[[sqlite3.Connection], T], *, read_opcodes: int = 100_000
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    read_opcodes: int = 100_000,
+    carry: bool = True,
 ) -> T:
-    """Run *fn* through :func:`_database`, retrying lock-free validation races cleanly."""
+    """Run *fn* through :func:`_database`, retrying lock-free validation races cleanly.
+
+    Every read of this build's catalog passes here. One that finds no catalog first lets
+    the store be born (:func:`_born`): where an earlier version kept one this build can
+    use, it is carried into this build's store and read. Nothing else a read does writes
+    anything, and a read with nothing to carry creates nothing.
+
+    *carry* false reads the store as it stands and lets nothing be born: for a check of
+    the cache, which looks at every source and must write to none.
+    """
+
+    def attempt() -> T:
+        return run_retried_read(
+            lambda: _database(home, slug, write=False, read_opcodes=read_opcodes), fn
+        )
+
+    try:
+        return attempt()
+    except FileNotFoundError:
+        if not carry or not _born(
+            home, slug, wait_s=provider_seed.SEED_READ_WAIT_S, creating=False
+        ):
+            raise
+    return attempt()
+
+
+def _read_at[T](
+    home: Path,
+    relative: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    read_opcodes: int = 100_000,
+) -> T:
+    """Run *fn* on a read connection to a catalog another version keeps, at *relative*.
+
+    The connection and the retries of :func:`_read`, and nothing of its birth.
+    """
     return run_retried_read(
-        lambda: _database(home, slug, write=False, read_opcodes=read_opcodes), fn
+        lambda: _database_at(home, relative, write=False, read_opcodes=read_opcodes), fn
     )
 
 
@@ -966,18 +1029,23 @@ def _refuse_newer_checkpoint(value: object) -> None:
 type CatalogRefusal = tuple[Literal["newer", "unknown"], str]
 
 
-def catalog_refusal(home: Path, slug: str) -> CatalogRefusal | None:
+def catalog_refusal(home: Path, slug: str, *, carry: bool = True) -> CatalogRefusal | None:
     """Why no write may touch the catalog here, or ``None``. Blocking and bounded.
 
     ``newer`` with what a newer Metabrowser's catalog declares, or ``unknown`` with why its
     versions cannot be read or why this release cannot use what it read. Only a catalog
     SQLite cannot read as a database is no refusal: a writer replaces that one
-    (:func:`_replacing_damage`). It reads as :func:`read_catalog` does, creating and
-    changing nothing, so a refresh can stop before it asks GitHub for a page it could not
+    (:func:`_replacing_damage`). It reads as :func:`read_catalog` does, changing nothing
+    in the catalog, so a refresh can stop before it asks GitHub for a page it could not
     publish.
+
+    A refresh asks before it writes, and what it asks about is the store it is about to
+    write, born if it was not. A check of the cache (``metab doctor``, cache maintenance)
+    passes *carry* false: it asks about every source, a store this build has not opened
+    refuses nothing, and the check creates none.
     """
     try:
-        _read(home, slug, lambda db: _state(db, allow_previous=True))
+        _read(home, slug, lambda db: _state(db, allow_previous=True), carry=carry)
     except NewerCatalogError as exc:
         return "newer", str(exc)
     except UnknownCatalogError as exc:
@@ -1001,7 +1069,11 @@ def catalog_refusal(home: Path, slug: str) -> CatalogRefusal | None:
 
 
 def read_catalog(home: Path, slug: str) -> CatalogState | None:
-    """Read a checkpoint without creating files or changing permissions."""
+    """Read a checkpoint, changing no permissions and creating nothing but a store's birth.
+
+    The one thing any read may create is this build's store, carried from what an
+    earlier version kept (:func:`_read`).
+    """
     try:
         return _read(home, slug, lambda db: _state(db, allow_previous=True))
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
@@ -1910,12 +1982,250 @@ def catalog_row(home: Path, slug: str, number: int) -> PullListRow | None:
 
 
 def _initialize_path(home: Path, slug: str) -> None:
+    # A store that has never held anything is born from what an earlier version kept,
+    # before anything of it is created here: the empty catalog below would make it born
+    # with nothing. A carry that cannot be made now raises, so this write fails, creates
+    # nothing, and leaves the store unborn.
+    _born(home, slug, wait_s=DIR_LOCK_TIMEOUT_S, creating=True)
     ensure_pulls_directory(home, slug)
     if not private_directory_is_writable(home, source_pulls_directory(slug)):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
     # Publish a complete initialized database atomically under DirLock if absent or empty,
     # never opening or closing raw FDs when the catalog already exists.
     LOCAL_SQLITE_POOL.ensure_initialized(home, _relative(slug), _empty_catalog)
+
+
+def _born(home: Path, slug: str, *, wait_s: float, creating: bool) -> bool:
+    """Let this build's store be born, and say whether it has a catalog to read now.
+
+    :func:`~.provider_seed.ensure_born` with what a catalog is: which one this build can
+    carry, and how it is brought to this build's schema.
+    """
+
+    return provider_seed.ensure_born(
+        home,
+        slug,
+        look=_look_at_candidate,
+        copy=_carry_candidate,
+        wait_s=wait_s,
+        creating=creating,
+    )
+
+
+# What reading or upgrading a catalog another version keeps raises that is a judgment of
+# it: this build does not carry that catalog. Damage SQLite reports is one more
+# (:func:`_damaged`). Anything else says nothing about the catalog, so it is no reason
+# to go on without it: the store stays unborn (:func:`~.provider_seed.ensure_born`).
+_NOT_CARRIED: Final = (
+    FileNotFoundError,
+    NewerCatalogError,
+    UnknownCatalogError,
+    CatalogUnusableError,
+    OversizedUnrecoveredWalError,
+    PrivateStorageError,
+    ValidationError,
+)
+_NO_ROOM: Final = frozenset({errno.ENOSPC, errno.EDQUOT})
+
+
+def _carry_deferred(exc: sqlite3.Error | OSError) -> provider_seed.CarryDeferredError | None:
+    """*exc* as a reason that passes, or ``None`` for one nobody expects to.
+
+    The candidate's owner is writing it or holds it locked, or this disk has no room.
+    """
+
+    if isinstance(exc, sqlite3.Error):
+        code: object = getattr(exc, "sqlite_errorcode", None)
+        passing = isinstance(exc, ReadRaceError) or (
+            type(code) is int and code & 0xFF in _TRANSIENT_CODES
+        )
+    else:
+        passing = exc.errno in _NO_ROOM
+    if not passing:
+        return None
+    return provider_seed.CarryDeferredError(
+        errno.EAGAIN, f"an earlier version's catalog cannot be carried now: {exc}"
+    )
+
+
+def _look_at_candidate(home: Path, relative: str) -> provider_seed.Carriable | None:
+    """Whether this build can carry the catalog at *relative*, and when its list was fetched.
+
+    It is read as this build reads its own: the header refuses a newer version before
+    anything is opened, and :func:`_state` admits only a schema this build has or
+    upgrades, with a checkpoint it reads. ``None`` for any other, which is left as it is.
+    Raises what says nothing about the catalog: :class:`~.provider_seed.CarryDeferredError`
+    for a reason that passes, and any other failure as it is.
+    """
+
+    try:
+        state = _read_at(home, relative, lambda db: _state(db, allow_previous=True))
+    except _NOT_CARRIED:
+        return None
+    except sqlite3.Error as exc:
+        if _damaged(exc):
+            return None
+        raise _carry_deferred(exc) or exc from exc
+    return provider_seed.Carriable(parse_stamp(state.fetched_at) if state is not None else None)
+
+
+def _carry_candidate(
+    home: Path, slug: str, candidate: provider_seed.Candidate, staged: str
+) -> bool:
+    """Write the catalog *candidate* names to the empty file *staged*, as this build keeps one.
+
+    Its pages are copied inside one read of the candidate, after that read admits it:
+    SQLite's backup, from the connection every read of a catalog uses, which runs none
+    of the candidate's SQL and writes nothing beside it. A read the candidate's owner
+    wrote across is made again, into the emptied file. The copy is then upgraded and
+    checked (:func:`_prepare_carried`), and the payloads it points at are brought into
+    this build's blob directory (:func:`_carry_payloads`), in one transaction on a
+    connection of its own, under the settings every catalog connection has and with a
+    rollback journal, so the file alone is the whole database once it commits, and no
+    pointer in it names a payload that is not here.
+
+    False for a candidate that turns out not to be one this build keeps; the copy is
+    the caller's to remove. Raises what says nothing about the candidate:
+    :class:`~.provider_seed.CarryDeferredError` for a reason that passes, and any other
+    failure as it is, a failure to write this build's own store among them.
+    """
+
+    target = home / staged
+
+    def copy_pages(db: sqlite3.Connection) -> None:
+        db.execute("BEGIN")
+        _state(db, allow_previous=True)
+        os.truncate(target, 0)
+        with contextlib.closing(sqlite3.connect(target, isolation_level=None)) as copied:
+            db.backup(copied)
+
+    try:
+        try:
+            _read_at(home, candidate.catalog, copy_pages)
+        except _NOT_CARRIED:
+            return False
+        with contextlib.closing(
+            sqlite3.connect(target, isolation_level=None, cached_statements=0)
+        ) as copied:
+            sqlite_access.apply_settings(
+                copied, value_max_bytes=_CATALOG_VALUE_MAX_BYTES, cache_kib=_CATALOG_CACHE_KIB
+            )
+            if copied.execute("PRAGMA journal_mode = DELETE").fetchone()[0] != "delete":
+                return False
+            copied.execute("PRAGMA synchronous = FULL")
+            copied.execute("PRAGMA temp_store = MEMORY")
+            copied.execute("BEGIN IMMEDIATE")
+            try:
+                try:
+                    _prepare_carried(copied)
+                except _NOT_CARRIED:
+                    copied.execute("ROLLBACK")
+                    return False
+                _carry_payloads(copied, home, slug, candidate)
+            except BaseException:
+                if copied.in_transaction:
+                    copied.execute("ROLLBACK")
+                raise
+            copied.execute("COMMIT")
+    except sqlite3.Error as exc:
+        if _damaged(exc):
+            return False
+        raise _carry_deferred(exc) or exc from exc
+    except OSError as exc:
+        raise _carry_deferred(exc) or exc from exc
+    return True
+
+
+def _prepare_carried(db: sqlite3.Connection) -> None:
+    """Make a copied catalog this build's own, inside its write transaction, or refuse it.
+
+    The same steps a catalog found in place takes: admit it, bring an earlier schema to
+    this one, and keep its checkpoint as this release writes one (:func:`upgrade_catalog`).
+    Then what only a carried catalog needs. It must now be exactly this build's schema,
+    because nothing else ever stands in this build's store. And every list row and
+    status must be one this build's models read, because a build with another format id
+    may differ in a model without having declared it.
+    """
+
+    state = _state(db, allow_previous=True)
+    if _upgrade(db) and state is not None:
+        db.execute("UPDATE checkpoint SET value=? WHERE id=1", (state.model_dump_json(),))
+    _state(db)
+    if db.execute("PRAGMA main.user_version").fetchone()[0] != CATALOG_SCHEMA:
+        raise CatalogUnusableError("the carried catalog is not this build's schema")
+    for (body,) in db.execute("SELECT body FROM pulls"):
+        PullListRow.model_validate_json(body)
+    for (body,) in db.execute("SELECT body FROM pull_status"):
+        PullStatus.model_validate_json(body)
+
+
+def _pointers_in_turn(db: sqlite3.Connection) -> list[tuple[object, object]]:
+    """The digest and size of each pointer whose payload is carried, in the order carried.
+
+    Kinds of payload take turns, each giving the one it observed most recently, so no
+    kind takes the place of another. What a repository has one of (its labels, its
+    stacks, its list of releases) is carried however many payloads of pull requests were
+    observed after it, and a pull request's record, changed files, and timeline are
+    carried to the same depth, where the most recent of all kinds together would be
+    whichever kind a refresh last wrote in bulk.
+
+    One bounded query for each kind: between them they read the table once.
+    """
+
+    limit = provider_seed.SEED_BLOBS_MAX
+    kinds = db.execute(
+        "SELECT DISTINCT kind FROM blob_meta ORDER BY kind LIMIT ?", (limit,)
+    ).fetchall()
+    newest: list[list[tuple[object, object]]] = [
+        db.execute(
+            "SELECT blob_sha256, byte_size FROM blob_meta WHERE kind = ? "
+            "ORDER BY observed_at DESC, entity_key LIMIT ?",
+            (kind, limit),
+        ).fetchall()
+        for (kind,) in kinds
+    ]
+    in_turn = (pointer for turn in zip_longest(*newest) for pointer in turn if pointer is not None)
+    return list(islice(in_turn, limit))
+
+
+def _carry_payloads(
+    db: sqlite3.Connection, home: Path, slug: str, candidate: provider_seed.Candidate
+) -> None:
+    """Bring the payloads a copied catalog points at into this build's blob directory.
+
+    In the order of :func:`_pointers_in_turn`, up to
+    :data:`~.provider_seed.SEED_BLOBS_MAX` pointers and
+    :data:`~.provider_seed.SEED_BLOB_BYTES_MAX` bytes, each verified against the digest
+    its pointer names (:func:`~metabrowser.cache.provider_blobs.carry_blobs`). Every
+    other pointer is removed in this transaction, so the payload it named reads as one
+    never fetched, which every reader of a payload already answers, and is fetched
+    again when it is next wanted.
+    """
+
+    wanted: dict[str, int] = {}
+    total = 0
+    for digest, byte_size in _pointers_in_turn(db):
+        if type(digest) is not str or type(byte_size) is not int or byte_size < 0:
+            continue  # nothing this build wrote: a size below nothing would lower the sum
+        if digest in wanted:
+            continue
+        if total + byte_size > provider_seed.SEED_BLOB_BYTES_MAX:
+            break
+        wanted[digest] = byte_size
+        total += byte_size
+    arrived = (
+        carry_blobs(home, candidate.blobs, source_pulls_blobs(slug), wanted.items())
+        if wanted
+        else set[str]()
+    )
+    db.execute("CREATE TEMP TABLE carried_blobs(blob_sha256 TEXT PRIMARY KEY) WITHOUT ROWID")
+    db.executemany(
+        "INSERT INTO carried_blobs VALUES (?)", ((digest,) for digest in sorted(arrived))
+    )
+    db.execute(
+        "DELETE FROM blob_meta WHERE blob_sha256 NOT IN (SELECT blob_sha256 FROM carried_blobs)"
+    )
+    db.execute("DROP TABLE carried_blobs")
 
 
 def _initialize(repository: ListedRepository) -> None:

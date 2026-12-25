@@ -45,9 +45,11 @@ from pydantic import (
 )
 
 from metabrowser import event_log
+from metabrowser.builtin_plugins.github import provider_seed
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl
 from metabrowser.builtin_plugins.github.refresh_metrics import GitHubAnswers, RefreshTiming
 from metabrowser.cache.paths import (
+    source_pulls_birth,
     source_pulls_blobs,
     source_pulls_directory,
     source_record,
@@ -560,6 +562,14 @@ def clear_pulls(home: Path, slug: str) -> int:
     which are the cache's. A slug no source holds has nothing to clear, and nothing is
     created for it.
 
+    What stays in the store is the record that it was cleared
+    (:func:`~.provider_seed.record_reset`), written before anything is removed. A store
+    with that record is born, so what an earlier version kept is never carried into it:
+    the repository stays empty until this build fetches. For that reason a store that
+    does not exist yet is created to hold the record wherever an earlier version keeps a
+    catalog for the source; with none, there is nothing to clear or to keep out, and
+    nothing is created. The record is not counted.
+
     It runs under the source's maintenance :class:`DirLock`, closing pooled SQLite
     connections first so no handle pins files or replays an old WAL over a fresh catalog.
     Entries are removed through the directory's descriptor, so a link is removed, never
@@ -581,18 +591,21 @@ def clear_pulls(home: Path, slug: str) -> int:
     try:
         os.lstat(home / relative)
     except FileNotFoundError:
-        _clear_process_caches(home, slug)
-        return 0
+        if not provider_seed.candidates(home, slug):
+            _clear_process_caches(home, slug)
+            return 0
     directory = ensure_private_directory(home, relative)
+    kept = {MAINTENANCE_LOCK_NAME, Path(source_pulls_birth(slug)).name}
     with DirLock(directory, MAINTENANCE_LOCK_NAME):
         LOCAL_SQLITE_POOL.close_prefix(home, relative)
+        provider_seed.record_reset(home, slug)
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             with os.scandir(fd) as listed:
                 entries = [
                     (entry.name, entry.is_dir(follow_symlinks=False))
                     for entry in listed
-                    if entry.name != MAINTENANCE_LOCK_NAME
+                    if entry.name not in kept
                 ]
             for name, is_directory in entries:
                 if is_directory:

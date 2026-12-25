@@ -7,10 +7,11 @@ than it read refused every write, and two builds with one schema number and diff
 tables replaced each other's rows. Now a build opens only the store its format names.
 
 So whatever else a source holds, whether older, the same, newer, or unreadable, reading,
-refreshing, and clearing through this build leaves it byte for byte, and this build's
-own answers are those of a repository first visited. The snapshots compare inode and
-modification time as well as bytes, which is what "never written, replaced, or deleted"
-means: equal bytes would not show a rewrite.
+refreshing, and clearing through this build leaves it byte for byte. This build's own
+store begins with what it could carry of the other (``tests/test_github_provider_seed.py``)
+and with nothing where it could carry nothing, and neither is an error. The snapshots
+compare inode and modification time as well as bytes, which is what "never written,
+replaced, or deleted" means: equal bytes would not show a rewrite.
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from metabrowser.cache.paths import (
     legacy_pulls_directory,
     source_directory,
     source_provider_stores,
+    source_pulls_birth,
     source_pulls_blobs,
     source_pulls_catalog,
     source_pulls_directory,
@@ -68,8 +70,8 @@ from tests.github_pull_fixture import (
 )
 from tests.provider_store_support import (
     ANOTHER_FORMAT,
+    built_apart,
     catalog_of_format,
-    hand_store_to,
     snapshot,
     store_of_format,
 )
@@ -77,8 +79,8 @@ from tests.test_github_pull_list import _provider  # pyright: ignore[reportPriva
 
 SOURCE = FixtureSource("https", CANONICAL)
 
-# What the other store holds when this build meets it.
-_KINDS = ["older", "current", "newer", "unreadable"]
+# What the other store holds when this build meets it, and whether this build can carry it.
+_KINDS = {"older": True, "current": True, "newer": False, "unreadable": False}
 # Whose it is: the releases before provider stores, or a build with another format.
 _OWNERS = ["an earlier release", "another format"]
 
@@ -107,10 +109,12 @@ def _status(number: int) -> PullStatus:
     )
 
 
-def _fill(repository: ListedRepository, numbers: list[int]) -> None:
+def _fill(
+    repository: ListedRepository, numbers: list[int], *, fetched_at: str = "2026-10-01T12:00:00Z"
+) -> None:
     """A list, a status, and a blob, as a build that had fetched *numbers* keeps them."""
 
-    seed_catalog(repository, [generated_item(number) for number in numbers])
+    seed_catalog(repository, [generated_item(number) for number in numbers], fetched_at=fetched_at)
     assert pull_catalog.write_pull_status(repository, _status(numbers[0]))
     put_raw_blob(
         repository.home, repository.slug, PULL_RECORD_BLOB_KIND, str(numbers[0]), b'{"kept": 1}'
@@ -120,23 +124,26 @@ def _fill(repository: ListedRepository, numbers: list[int]) -> None:
 def _another_versions_store(repository: ListedRepository, owner: str, kind: str) -> Path:
     """Leave beside this build what *owner* would keep for the repository, of *kind*."""
 
-    _fill(repository, [1, 2])
-    catalog = repository.home / source_pulls_catalog(repository.slug)
-    if kind == "older":
-        make_released_catalog(repository)
-    elif kind != "current":
-        LOCAL_SQLITE_POOL.close_all()
-        if kind == "newer":
-            with contextlib.closing(sqlite3.connect(catalog)) as db, db:
-                db.execute(f"PRAGMA user_version={pull_catalog.CATALOG_SCHEMA + 90}")
-        else:
-            catalog.write_bytes(b"not a database" * 10)
+    def fill(apart: ListedRepository) -> None:
+        # Fetched long enough ago that a refresh asks GitHub what changed since.
+        _fill(apart, [1, 2], fetched_at="2026-09-01T12:00:00Z")
+        catalog = apart.home / source_pulls_catalog(apart.slug)
+        if kind == "older":
+            make_released_catalog(apart)
+        elif kind != "current":
+            LOCAL_SQLITE_POOL.close_all()
+            if kind == "newer":
+                with contextlib.closing(sqlite3.connect(catalog)) as db, db:
+                    db.execute(f"PRAGMA user_version={pull_catalog.CATALOG_SCHEMA + 90}")
+            else:
+                catalog.write_bytes(b"not a database" * 10)
+
     directory = (
         legacy_pulls_directory(repository.slug)
         if owner == "an earlier release"
         else store_of_format(repository.slug, ANOTHER_FORMAT)
     )
-    return hand_store_to(repository.home, repository.slug, directory)
+    return built_apart(repository, directory, fill)
 
 
 @pytest.mark.parametrize("kind", _KINDS)
@@ -146,45 +153,56 @@ def test_a_store_this_build_does_not_own_is_never_written_replaced_or_removed(
 ) -> None:
     """Every way this build reaches a repository's data leaves another version's alone.
 
-    And none of it is an error: whatever the other store holds, this build reads a
-    repository first visited, fetches its own list, and clears its own store.
+    And none of it is an error. A store this build can use is read at once, in a copy of
+    this build's own; one it cannot use is passed over, and this build then reads a
+    repository first visited. Either way it fetches its own list and clears its own store,
+    and what it cleared does not come back from the store beside it.
     """
 
     home, slug = repository.home, repository.slug
     other = _another_versions_store(repository, owner, kind)
     theirs = snapshot(other)
     own = home / source_pulls_directory(slug)
+    carried = _KINDS[kind]
     assert not own.exists()
 
-    # Reading: no list, no refusal, nothing to upgrade, and nothing created.
+    # Reading: the other store's rows where this build can use them, and no refusal. Where
+    # it cannot, no list, nothing to upgrade, and nothing created.
     envelope = pull_list_envelope(ListView(repository, None, False), ListWindow("all"))
-    assert (envelope["state"], envelope["reason"]) == ("absent", "not_cached")
-    assert envelope["last_refresh"] is None
-    assert read_catalog(home, slug) is None
+    if carried:
+        assert envelope["state"] != "absent"
+        assert [row["number"] for row in envelope["rows"]] == [2, 1]
+    else:
+        assert (envelope["state"], envelope["reason"]) == ("absent", "not_cached")
+        assert envelope["last_refresh"] is None
+        assert blob_path(home, slug, PULL_RECORD_BLOB_KIND, "1") is None
+        assert not own.exists()
+    assert (read_catalog(home, slug) is not None) is carried
     assert catalog_refusal(home, slug) is None
-    assert upgrade_catalog(repository) is False
-    assert blob_path(home, slug, PULL_RECORD_BLOB_KIND, "1") is None
-    assert not own.exists()
+    assert upgrade_catalog(repository) is carried
     assert snapshot(other) == theirs
 
     # Refreshing and writing: this build's list comes from GitHub, into its own store.
-    items = [generated_item(number) for number in (7, 8, 9)]
+    items = [generated_item(number) for number in (1, 2, 7, 8, 9)]
     calls = _provider(monkeypatch, items)
-    assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 3
+    assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 5
     assert calls
     assert pull_catalog.write_pull_status(repository, _status(7))
     put_raw_blob(home, slug, PULL_RECORD_BLOB_KIND, "7", b'{"mine": 7}')
     window = catalog_window(home, slug, "all", limit=10)
-    assert [row["number"] for row in window[1]] == [9, 8, 7]
+    assert [row["number"] for row in window[1]] == [9, 8, 7, 2, 1]
     assert snapshot(other) == theirs
 
-    # Clearing: this build's store, emptied, and nothing beside it.
+    # Clearing: this build's store, emptied but for the record that it was, and nothing
+    # beside it. What was cleared stays cleared, with the other store still there.
     assert clear_pulls(home, slug) > 0
-    assert list(own.iterdir()) == []
+    assert [path.name for path in own.iterdir()] == [Path(source_pulls_birth(slug)).name]
     assert read_catalog(home, slug) is None
+    envelope = pull_list_envelope(ListView(repository, None, False), ListWindow("all"))
+    assert (envelope["state"], envelope["reason"]) == ("absent", "not_cached")
     assert snapshot(other) == theirs
 
-    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 3
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 5
     LOCAL_SQLITE_POOL.close_all()
     assert snapshot(other) == theirs
 
@@ -293,9 +311,9 @@ def test_two_builds_of_different_formats_work_on_one_repository_at_once(
 
     On one catalog, a build beside a later schema failed most of its writes as a newer
     release's, and a build beside other tables under the same schema number had its rows
-    replaced. Here every write of both succeeds, each store ends with exactly its own
-    build's rows, statuses, and blobs, and an earlier release's store beside them is as
-    it was.
+    replaced. Here every write of both succeeds, each store ends with all of its own
+    build's rows, statuses, and blobs and none of the other's, beside the rows it carried
+    from an earlier release's store, and that store is as it was.
     """
 
     home, slug = repository.home, repository.slug
@@ -327,14 +345,17 @@ def test_two_builds_of_different_formats_work_on_one_repository_at_once(
     assert mine["store"] == source_pulls_directory(slug)
     assert theirs["store"] == store_of_format(slug, theirs["format"])
 
-    # Each store holds its own build's work and none of the other's.
-    for report, catalog in (
-        (mine, source_pulls_catalog(slug)),
-        (theirs, catalog_of_format(slug, theirs["format"])),
+    # Each store holds its own build's work and none of the other's. What else is in
+    # one is the earlier release's two rows, which kept no status and no blob.
+    for report, others, catalog in (
+        (mine, theirs, source_pulls_catalog(slug)),
+        (theirs, mine, catalog_of_format(slug, theirs["format"])),
     ):
         with contextlib.closing(sqlite3.connect(home / catalog)) as db:
-            rows = sorted(number for (number,) in db.execute("SELECT number FROM pulls"))
+            rows = {number for (number,) in db.execute("SELECT number FROM pulls")}
             statuses = sorted(number for (number,) in db.execute("SELECT number FROM pull_status"))
             blobs = sorted(int(key) for (key,) in db.execute("SELECT entity_key FROM blob_meta"))
-        assert rows == statuses == blobs == report["written"]
+        assert statuses == blobs == report["written"]
+        assert rows >= set(report["written"]) and not rows & set(others["written"])
+        assert rows - set(report["written"]) <= {1, 2}
     assert snapshot(legacy) == kept

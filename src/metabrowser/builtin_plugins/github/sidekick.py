@@ -1790,11 +1790,13 @@ async def releases_refresh_handler(request: Request) -> Response:
 async def cache_clear_handler(request: Request) -> JSONResponse:
     """``POST /api/plugin/github/cache-clear`` — discard the served repository's GitHub cache.
 
-    The body is an empty JSON object. Everything this plugin keeps for the repository
-    goes, under the lock its writers take (:func:`.pull_record.clear_pulls`), and is
-    fetched again when it is next wanted: ``cleared`` counts the files removed. The
-    repository's source and Git store stay. A cache that refuses answers ``409`` with
-    ``cache_unwritable`` and why. The failures that name this route say what to paste.
+    The body is an empty JSON object. Everything this build of the plugin keeps for the
+    repository goes, under the lock its writers take (:func:`.pull_record.clear_pulls`),
+    and is fetched again when it is next wanted: ``cleared`` counts the files removed.
+    What another version keeps is in a store of its own, which stays and is not brought
+    back into this one. The repository's source and Git store stay. A cache that refuses
+    answers ``409`` with ``cache_unwritable`` and why. The failures that name this route
+    say what to paste.
     """
 
     from metabrowser.builtin_plugins.github.gh_lists import cache_failure_reason
