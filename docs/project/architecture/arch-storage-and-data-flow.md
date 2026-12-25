@@ -120,12 +120,13 @@ can read or redirect private repository content (see
 │   │   ├── catalog.sqlite3                      SQLite WAL database (CATALOG_SCHEMA)
 │   │   ├── catalog.sqlite3-wal                  WAL write-ahead journal (when active)
 │   │   ├── catalog.sqlite3-shm                  WAL shared-memory index (when active)
-│   │   ├── .maintenance.lock/owner.json         Atomic mkdir DirLock (VACUUM, clear, replace)
+│   │   ├── .maintenance.lock/owner.json         Atomic mkdir DirLock (VACUUM, clear, replace, birth)
+│   │   ├── format.json                          The record that Reset emptied the store (StoreBirth)
 │   │   └── blobs/                               Model 3 content-addressed Tier 2 store
 │   │       ├── .tmp/<uuid>.tmp                  Step 1 lock-free staging
 │   │       ├── .trash/                          Grace-period orphan sweep staging
 │   │       └── <h[0:2]>/<sha256>.json           Sharded immutable private JSON blobs
-│   └── pulls/                                   The same data as versions before provider stores keep it (never written)
+│   └── pulls/                                   The same data as versions before provider stores keep it (only read)
 ├── repos/<store-key>/                           One per Git object database
 │   ├── repository.git/                          Worktree-free bare Git store (gc.auto=0)
 │   │   ├── refs/remotes/origin/*                Origin branches
@@ -193,11 +194,10 @@ erDiagram
 A source holds one provider store for each **provider format**, at
 `sources/<slug>/provider/<format-id>/` (`source_pulls_directory` in `cache/paths.py`).
 The format id names every shape a build persists for a repository: the catalog’s tables,
-the versions it declares, the models it validates what it reads against, and the version
-of every payload kept beside it (`format_inputs` in
-`src/metabrowser/builtin_plugins/github/provider_format.py`). It is computed from the
-running code and never committed, so two builds share a store exactly when they agree on
-all of it, and a working tree with an edited schema gets a store of its own.
+the versions it declares, the version of every payload kept beside it, and a digest of
+the shape of every model the store keeps (`format_inputs` in
+`src/metabrowser/builtin_plugins/github/provider_format.py`). Two builds share a store
+exactly when they agree on all of it.
 
 - **A build opens its own store only.** What another version keeps for the repository is
   in another directory, so it is never refused as a newer release’s, upgraded, or
@@ -205,14 +205,34 @@ all of it, and a working tree with an edited schema gets a store of its own.
   `tests/test_github_provider_store.py` runs two builds of different formats on one
   repository at once and compares every other store by inode, modification time, and
   bytes; `cli-github-pulls-other-stores.txt` shows the same through `metab api`.
-- **A new format starts empty.** A build’s first use of a source reads as a repository
-  first visited, and its data is fetched once.
-  `POST cache-clear` empties the build’s own store and nothing beside it.
+- **Every input of the id is a literal this repository spells.** Nothing a dependency
+  renders is hashed, so an upgrade of Pydantic cannot move a build to another store.
+  The tables and versions are read from the running code, so a working tree with an
+  edited schema gets a store of its own.
+  The shape of the models is one committed line, `PROVIDER_SHAPES`, which
+  `tests/test_github_provider_shapes.py` holds to the models as they are: a changed
+  field, type, constraint, default, or validator of any model the store keeps fails it
+  with the line to paste, and `tests/golden/github-provider-shapes.txt` shows a review
+  what changed.
+- **A new store is born from the one before it.** The first read or write of a store
+  that has never held anything copies the best catalog another version keeps for the
+  repository, brings the private copy to this build’s schema, and copies the payloads
+  observed most recently beside it (`ensure_born` in
+  `src/metabrowser/builtin_plugins/github/provider_seed.py`). The rows are there with or
+  without a network, at the age they were fetched, and the other version’s files are
+  only read. A carry never runs on the event loop or from a check of the cache.
+  `tests/test_github_provider_seed.py` holds it to that, and
+  `cli-github-pulls-carried.txt` shows a first read offline through `metab api`.
+- **A store is born once.** `POST cache-clear` empties the build’s own store and nothing
+  beside it, and records in the store’s `format.json` that it did, so nothing is carried
+  into the store afterward.
+  A list fetched before the latest Reset any store of the source records is carried into
+  no store, so what a reader cleared stays cleared in a later version too.
 - **`sources/<slug>/pulls/` belongs to the versions before provider stores**, which keep
   the same data there for every version at once.
   This version never creates, writes, or removes anything in it
-  (`legacy_pulls_directory`); it goes when the whole source is removed, as another
-  format’s store does.
+  (`legacy_pulls_directory`), and reads it only to carry what it holds; it goes when the
+  whole source is removed, as another format’s store does.
 - **One spelling.** `PROVIDER_STORES` in `cache/paths.py` is the only place the
   directory is named, and `tests/test_provider_store_paths.py` fails a module or a test
   that spells a provider path itself.
@@ -220,9 +240,13 @@ all of it, and a working tree with an edited schema gets a store of its own.
   module of the plugin and fails, naming it, for a version constant or a model’s version
   field that the id does not cover.
 
-Seeding a new store from an older one, a lease for each format, and collecting the
-stores no installed version uses are planned in
-[cache format isolation and seamless refetch](../specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md).
+A lease for each format, an inventory of the formats a source holds, collecting the
+stores no installed version uses, and carrying the payloads a birth leaves behind are
+planned in
+[cache format isolation and seamless refetch](../specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md),
+which also lists
+[what an upgrade still loses](../specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md#what-an-upgrade-still-loses).
+Until stores are collected, each format that opened a source keeps its own there.
 
 ### GitHub Provider Database (`catalog.sqlite3`)
 
@@ -279,7 +303,9 @@ Every GitHub-backed route enforces a hard split
 (`tests/test_github_drawn_from_disk.py`): `GET` reads only memory and disk caches with
 zero filesystem side effects and never invokes `gh`, while same-origin `POST` starts or
 joins a single-flight background job behind `RefreshCoordinator`, `gh_budget.py`, and
-`gh_lanes.py`.
+`gh_lanes.py`. The one write a `GET` makes is the birth of its build’s provider store:
+the first read of a store that has never held anything carries what another version kept
+into it, once, on a worker thread ([Provider Stores](#provider-stores)).
 
 ```mermaid
 sequenceDiagram
@@ -411,7 +437,7 @@ Key concurrency invariants from first principles:
 | --- | --- | --- | --- | --- |
 | Tier A | Inherently immutable | Git objects and commits, `commit_attributions(oid)`, content-addressed `blobs/<sha256>.json`, content-keyed inert Markdown renders, PDF previews, `change-sizes` entries | Content hash or commit OID | Never refetched once stored; a format change uses a new key or misses cleanly without migration. |
 | Tier B | Ref-derived or file-derived | `PulseIndexService`, `FileAgesService`, `pull_manifest`, `softschema` collection snapshot | `(location.identity, ref_state)` or file `(path, size, mtime_ns)` | Recomputed incrementally (fast-forward `old_tip..new_tip`) or on a filename-hashed `_FORMAT` bump (`builtin_plugins/softschema/indexer.py`). |
-| Tier C | Mutable remote snapshots | `pulls`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | Each provider format has a store of its own ([Provider Stores](#provider-stores)), so builds with different shapes never open one catalog and a new format fetches its data once; Tier 2 blobs carry their own schema version and refetch on mismatch. |
+| Tier C | Mutable remote snapshots | `pulls`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | Each provider format has a store of its own ([Provider Stores](#provider-stores)), so builds with different shapes never open one catalog, and a new format’s store is carried from the one before it; Tier 2 blobs carry their own schema version and refetch on mismatch. |
 | Tier D | Ephemeral operational state | `pull_ops`, `repo_ops`, `gh_budget` rate holds, `RefreshCoordinator` tasks | Monotonic `observed_at` and `reader` | Decoupled from `checkpoint.revision` so probes and failures never churn list ETags or scroll state. |
 
 ### Schema-Change Policy for the Provider Store
@@ -423,19 +449,24 @@ irreplaceable user data.
 Accordingly:
 
 - **A changed shape is a new format:** Any change to an input of the format id (a table,
-  an index, a version constant, a validated model, or a payload’s version) gives the
-  build another store ([Provider Stores](#provider-stores)). The stores other versions
-  keep stay as they are, so an upgrade cannot strand the version before it and a
-  downgrade finds its data where it left it.
-- **A new format costs one fetch of each repository:** The new store starts empty, so
-  the first refresh after a change of format fetches the repository’s data again, and
-  until it succeeds the build has nothing saved to show.
-- **Upgrades and refusals inside a store:** `_UPGRADES` in `pull_catalog.py` still
-  brings a catalog of a released `CATALOG_SCHEMA` to the current one in a single
-  transaction, and a newer version still fails closed (`NewerCatalogError`). Both now
-  answer only a version number found in the build’s own store, which no build of its
-  format writes there, and the plan that [Provider Stores](#provider-stores) names
-  reuses the upgrade to seed a new store from an older one.
+  an index, a version constant, a payload’s version, or the shape of a model the store
+  keeps) gives the build another store ([Provider Stores](#provider-stores)). The stores
+  other versions keep stay as they are, so an upgrade cannot strand the version before
+  it and a downgrade finds its data where it left it.
+- **A new format costs one copy of each repository’s catalog:** The first read carries
+  the earlier store’s catalog and its most recent payloads, so nothing the catalog holds
+  is fetched again. The bounds of a carry, and the measurements that set them, are beside
+  the constants in `provider_seed.py`.
+- **A new `CATALOG_SCHEMA` needs its `_UPGRADES` step:** A carry brings an earlier
+  catalog forward with the same `_UPGRADES` chain that upgrades one in place, on its
+  private copy. A schema with no step from the one before it carries nothing, and its
+  store begins empty. A changed model needs none: a carry validates every list row and
+  status against this build’s models and passes over a catalog that holds one they
+  refuse.
+- **Upgrades and refusals inside a store:** `_UPGRADES` still brings a catalog of a
+  released `CATALOG_SCHEMA` to the current one in a single transaction, and a newer
+  version still fails closed (`NewerCatalogError`). Both now answer only a version
+  number found in the build’s own store, which no build of its format writes there.
 - **Avoid superfluous bumps:** Per-repository JSON snapshots that do not require SQL
   indexes or relational joins belong in `repo_ops` (paired with `ProviderBlobStore` when
   oversized) rather than minting a new SQLite table and `CATALOG_SCHEMA` version.
@@ -472,7 +503,7 @@ though they were rules.
 
 | Area | Current State | Why It Exists | Guidance for Future Work |
 | --- | --- | --- | --- |
-| `sources/<slug>/pulls/` directory | Holds the GitHub provider data of every version before provider stores (`catalog.sqlite3` and `blobs/`), all versions in one directory. This version keeps its data in `provider/<format-id>/` and never writes `pulls/`. | Historical: the GitHub plugin once cached only pull requests there, and one directory for every version let a newer build’s catalog stop an older build (`newer_cache`). | Never write there, and never spell its path outside `legacy_pulls_directory`; it stays another version’s until the source is removed. |
+| `sources/<slug>/pulls/` directory | Holds the GitHub provider data of every version before provider stores (`catalog.sqlite3` and `blobs/`), all versions in one directory. This version keeps its data in `provider/<format-id>/` and never writes `pulls/`. | Historical: the GitHub plugin once cached only pull requests there, and one directory for every version let a newer build’s catalog stop an older build (`newer_cache`). | Never write there, and never spell its path outside `legacy_pulls_directory`; it is read only to carry what it holds into a new store, and stays another version’s until the source is removed. |
 | `repo_metadata` table vs. `repo_ops` KV | `repo_metadata` (`CATALOG_SCHEMA = 7`) has its own SQLite table (`reader PK`) even though `repo_ops` (`CATALOG_SCHEMA = 5`) already stores generic per-repo JSON rows. | Evolutionary: added as a dedicated table before adopting `repo_ops` as the default for single-row per-repo snapshots; intermediate unreleased bumps (`v6`–`v8`) accumulated across feature stacks after `v0.18.0` (`CATALOG_SCHEMA = 5`). | Put new non-relational per-repo snapshots in `repo_ops` and `ProviderBlobStore` instead of adding tables; consolidate unreleased intermediate bumps before cutting a release where practical. |
 | Store-side JSON banks (`github-pull-manifests/`, `change-sizes/`) | Stored as direct atomic JSON files (plus `.epoch` files) under `repos/<store-key>/` rather than in `ProviderBlobStore`. | Partly principled, partly historical: keeping them under `repos/<store-key>/` is principled because diff manifests and commit sizes belong to the Git object database (and intentionally survive `POST /api/plugin/github/cache-clear`); using bespoke JSON files rather than `ProviderBlobStore` predates `ProviderBlobStore`. | Keep as-is unless profiling or cleanup justifies unifying them; document clearly that `cache-clear` empties the build’s provider store while leaving Git-derived store banks intact. |
 | Single-row SoftSchema SQLite database | `plugins/softschema/<sha256>.sqlite` uses a WAL SQLite database for one row (`WHERE id = 1`). | Pragmatic reuse: running SoftSchema through `LOCAL_SQLITE_POOL` reuses the hardened privacy, WAL, and teardown machinery without maintaining a second large-file atomic store. | Keep as-is; format changes remain zero-migration via filename hashing. |

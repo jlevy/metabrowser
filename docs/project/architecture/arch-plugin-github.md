@@ -235,6 +235,9 @@ Every entry of the build’s provider store, `sources/<slug>/provider/<format-id
 carries its own schema version.
 The format id names every shape the build persists there (`provider_format.py`), so a
 build with other shapes keeps another store and the two never open one file.
+A store that has never held anything is born from the best store another version keeps
+for the repository (`provider_seed.py`): its first read carries that store’s catalog and
+most recent payloads, so a new version opens with what the one before it saved.
 None holds the source-alias lock: ordinary reads and writes serialize through SQLite WAL
 (`cache/local_sqlite.py`) and content-addressed blobs (`cache/provider_blobs.py`),
 leaving `source_alias_lock` to core Git store acquisition and layout migration alone.
@@ -717,14 +720,27 @@ FD-free `PrivateDirectory.verify_entry` checks; a cold read opens a quiescent WA
 `?mode=ro&immutable=1` and pre/post validation, a live WAL whose `-shm` has an active
 writer with `?mode=ro`, and an unrecovered or unwritable dirty WAL from a bounded
 private temporary copy (`COPY_MAX_BYTES`), leaving the cache directory untouched on
-every `GET`. Readers and writers admit only declared table and index layouts.
+every `GET` but one: the first read of a store that has never held anything, which
+carries what another version kept into it, as below.
+Readers and writers admit only declared table and index layouts.
 The catalog a build opens is the one in its own provider store, which only builds of its
 provider format write.
 What another version saved for the repository is in another directory, so it is never
-read, refused, upgraded, or replaced: the build answers as for a repository first
-visited and fetches its own list (`tests/test_github_provider_store.py`,
-`cli-github-pulls-other-stores.txt`). Inside its own store the checks below answer a
-file that damage or another program changed.
+refused, upgraded, or replaced where it stands, and is only ever read.
+A build whose own store has never held anything carries the best of them on its first
+read or write (`ensure_born` in `provider_seed.py`): a private copy, taken inside one
+validated read, that the catalog’s own `_upgrade` brings to `CATALOG_SCHEMA` and whose
+every list row and status this build’s models accept, published without replacing under
+the store’s maintenance `DirLock` (`tests/test_github_provider_seed.py`,
+`cli-github-pulls-carried.txt`). The checkpoint comes with it, so the list shows when
+the earlier version fetched it and is refreshed from where that version left it.
+A store this build cannot use, because a newer version wrote it, it is damaged, or it
+holds a row these models refuse, is passed over and never touched, and the build answers
+as for a repository first visited and fetches its own list
+(`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). A check of
+the cache (`metab doctor` and the cache commands) reads each store as it stands and
+carries nothing. Inside its own store the checks below answer a file that damage or
+another program changed.
 A catalog that declares a newer version, in `user_version` (checked in the SQLite file
 header before opening), the checkpoint’s schema, or a row’s projection, is left as it is
 with the refresh ending `newer_cache`. One whose versions cannot all be read safely, or
@@ -1550,6 +1566,11 @@ store (`clear_pulls` in `pull_record.py`), including `catalog.sqlite3` (with its
 sidecars, statuses, operational tables, and `blob_meta`) and `blobs/`, closing pooled
 SQLite connections and clearing process-local fallback caches under the store’s
 maintenance `DirLock`; each is fetched again when next wanted.
+The one entry it leaves is the record that it ran, `format.json` (`StoreBirth` in
+`provider_seed.py`), written under the same lock before anything is removed.
+A store with that record is born and empty, so nothing is carried into it again, and a
+list fetched before the latest Reset any store of the source records is carried into no
+store: what a reader cleared is fetched from GitHub, in this version and in a later one.
 What another version of Metabrowser saved for the repository stays, in `pulls/` or in
 another format’s store, as do the source’s own records, its Git store, and that store’s
 manifest bank. The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name

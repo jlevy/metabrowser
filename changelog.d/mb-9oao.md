@@ -7,11 +7,21 @@
   `newer_cache` because a newer build used the same cache, two builds no longer replace
   each other’s catalogs, and **Reset saved data** and `cache-clear` clear only what the
   running version saved.
-  What earlier versions saved in `pulls/` is left exactly as it is.
-  The cost is one fetch: the first time a version opens a repository it has nothing
-  saved for it, so its GitHub data is fetched again, and until that refresh succeeds,
-  for example offline, the pull requests an earlier version had saved are not shown
-  (`mb-9oao`).
+  What earlier versions saved in `pulls/` is left exactly as it is (`mb-9oao`).
+
+- A version that opens a repository for the first time begins with what the version
+  before it saved: the first read copies that version’s pull-request list, statuses,
+  repository metadata, contributors, activity, and releases into its own store, with no
+  request to GitHub, so they are shown at once and offline, at the age they were
+  fetched, and the next refresh asks GitHub only for what changed since.
+  The pull requests opened most recently come with their records, changed files, and
+  timelines; in a repository where some hundreds were opened, the older ones are fetched
+  again when they are next opened, and are not available offline until then.
+  The earlier version’s files are only read.
+  A list saved before the last **Reset saved data** is not brought back, by this version
+  or a later one, and a cache directory that cannot be written shows nothing saved by an
+  earlier version. Until old stores are collected, each version that opened a repository
+  keeps its own copy of that repository’s GitHub data.
 
 - A pull-request catalog that is well formed but is not the shape its version names is
   no longer replaced with an empty one: it is kept, the refresh ends `unknown_cache`,
@@ -19,7 +29,7 @@
   Only a file SQLite cannot read as a database is replaced and fetched again.
 
 - `metab doctor` and `metab cache list` check the pull-request catalog of the running
-  version’s own store and no longer report one another version keeps.
+  version’s own store, as it stands, and no longer report one another version keeps.
   The remedy `metab doctor` gives for a catalog it cannot read is **Reset saved data**
   or the `cache-clear` command, which clear that store alone, in place of
   `metab cache clean --source`, which removes the whole source.

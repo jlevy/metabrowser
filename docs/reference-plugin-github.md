@@ -608,8 +608,12 @@ repository. The cache-related failures below name this command.
 
 The command clears what the running version of Metabrowser saved.
 Versions that save this data in different shapes keep it apart, each in a store of its
-own inside the cache, so installing another version neither reads nor clears what this
-one saved, and a version new to a repository fetches its pull requests once.
+own inside the cache, so installing another version neither changes nor clears what this
+one saved.
+A version new to a repository begins with a copy of what the version before it
+saved, so the pull requests are shown at once, offline too, at the age they were
+fetched. What was cleared is not copied again: after this command a repository’s pull
+requests come from GitHub, in this version and in one installed later.
 
 ## When Something Does Not Open
 

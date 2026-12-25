@@ -114,7 +114,8 @@ It refuses acquisitions that need to write.
     provider/<format id>/       this version's provider store: SQLite WAL catalog and blobs/
       catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta, repo_metadata, commit_attributions, contributor_profiles
       blobs/<h[0:2]>/<h>.json   Model 3 content-addressed Tier 2 JSON blobs
-    pulls/                      the same, as versions before provider stores keep it; never written
+      format.json               the record that a Reset emptied the store
+    pulls/                      the same, as versions before provider stores keep it; only read
   repos/<store key>/            one per Git database
     repository.git/
     store.yml
@@ -403,8 +404,8 @@ processes.
 
 ### Provider Records
 
-A source’s provider stores, `sources/<slug>/provider/<format-id>/` (`catalog.sqlite3`
-and `blobs/`, one store for each provider format,
+A source’s provider stores, `sources/<slug>/provider/<format-id>/` (`catalog.sqlite3`,
+`blobs/`, and the Reset record `format.json`, one store for each provider format,
 [Provider Stores](arch-storage-and-data-flow.md#provider-stores)), a store’s
 `github-pull-manifests/`, and its `github-pull-manifest-<slot>.epoch` files belong to
 the GitHub plugin and are not SoftSchema contracts.
