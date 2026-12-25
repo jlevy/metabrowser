@@ -135,13 +135,11 @@
 
     /**
      * One view header (docs/design-system.md, "View Headers"): the eyebrow, which an empty
-     * one leaves out; the heading row: the icon, then the title with the metadata line right
-     * after it; and the header's corner. The name is whole, never cut, so it has no tooltip:
-     * a name too long for the row wraps, and the line with it. The corner is placed at the
-     * end of the title's first line, on its baseline, and follows the heading row in the
-     * reading order. On a page whose repository is on github.com it is marked
-     * `data-counterpart`, so the title's first line leaves it room for the View on GitHub
-     * button the shell then asks for (`mountCounterpart`, plugin-sdk-views.js).
+     * one leaves out; and the heading row: the icon, the title, its button's slot, and the
+     * metadata line. The name is whole, never cut, so it has no tooltip: a name too long for
+     * the row wraps, and what follows it with it. On a page whose repository is on
+     * github.com the slot is marked `data-counterpart`, so it holds its width for the View
+     * on GitHub button the shell then asks for (`mountCounterpart`, plugin-sdk-views.js).
      * @param {MetabrowserViewHeaderParts} parts
      */
     function viewHeaderHtml(parts) {
@@ -155,7 +153,7 @@
         `<div class="view-header-eyebrow">${parts.eyebrow}</div>` +
         '<div class="view-header-heading">' +
         `<span class="view-header-icon file-identity-icon${parts.iconClass ? ` ${parts.iconClass}` : ""}"${parts.iconStyle ? ` style="${esc(parts.iconStyle)}"` : ""}${iconId} aria-hidden="true">${parts.iconHtml}</span>` +
-        `<div class="view-header-title-group">` +
+        '<div class="view-header-title-group">' +
         `<h1 class="view-header-title page-heading">${esc(parts.title)}</h1>` +
         `<span class="view-header-end"${counterpart}></span>` +
         `<div class="view-header-line page-header-line">${parts.line}</div>` +

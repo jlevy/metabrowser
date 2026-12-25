@@ -233,15 +233,16 @@ Where the Pulls tab learned of a merge, a close, or a draft before the page’s 
 did, the page shows the new state, and no verdict until it reads one for that state.
 The author’s GitHub avatar is beside the name, and a neutral person icon holds its place
 where GitHub gave none, as on a commit’s page; a Pulls row shows none.
-**View on GitHub**, in the page’s upper right as on a file’s, a folder’s, and a commit’s
-page, opens the tab’s own page on github.com, and its menu copies that link or opens it
-in the browser. Its last row is the **Diff summary**, on every tab, collapsed: the files
-and lines changed, such as “35 files changed · 2 A, 3 D, 30 M · +1,234 −3,423”, which
-opens into the tree of changed files with rolled-up line counts, and a file there opens
-**Changes** at that file.
-While the comparison it counts is on its way, as when Conversation prepares it in the
-background, the row holds a gray pulsing block after a moment; that block is the only
-sign of the background work.
+**View on GitHub**, beside the number as it is beside a file’s, a folder’s, and a
+commit’s title, opens the tab’s own page on github.com, and its menu copies that link or
+opens it in the browser.
+Its last row is the **Diff summary**, on every tab, collapsed: the files and lines
+changed, such as “35 files changed · 2 A, 3 D, 30 M · +1,234 −3,423”, which opens into
+the tree of changed files with rolled-up line counts, and a file there opens **Changes**
+at that file.
+While the comparison it counts is on its way, as when Conversation prepares
+it in the background, the row holds a gray pulsing block after a moment; that block is
+the only sign of the background work.
 A cached page shows at once and refreshes in the background; the
 [design system](design-system.md#the-pull-request-page) describes how it draws.
 

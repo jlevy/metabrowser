@@ -461,7 +461,7 @@ a pull request, and a commit.
 +------------------------------------------------------------------------------+
 | [Up] ~/wrk/project / docs / specs /  [copy]                                  |  1 eyebrow, optional; its rule
 +------------------------------------------------------------------------------+    the top bar's
-| [icon] Title, at the page title's size  33.9 KB · 2h ago  [View on GitHub v] |  2 heading row, 3 metadata; the corner
+| [icon] Title, at the page title's size  [GitHub | v]  33.9 KB · 2h ago       |  2 heading row, its button, 3 metadata
 | DOCUMENT   SOURCE                                                            |  4 tab bar
 +------------------------------------------------------------------------------+  the tab bar's rule
 | content                                                                      |
@@ -473,7 +473,7 @@ a pull request, and a commit.
 | 2. Heading row | The navigation row’s icon for its type, and its name and the metadata after it | The folder icon, or at the root its [kind mark](#source-kind-marks), and its name and the metadata after it | Its state icon, its title, and its number | The commit icon, its subject (planned) |
 | 3. Metadata | Its badges, size, and age, after its name | Its size, file count, and age, after its name | Its author line, branches, and ages, lines under the title ([Page Headers](#page-headers)) | Its author, revision, and age, lines under the title ([Page Headers](#page-headers)) |
 | 4. Tab bar | Its views: Document, Source, and so on | Overview and Treemap | Guided Review when present, then Conversation, Docs, Changes, and Checks | None |
-| The corner | [View on GitHub](#view-on-github) | The same | The same | The same |
+| The title’s button | [View on GitHub](#view-on-github) | The same | The same, after its number | The same |
 
 Files and folders draw these parts today (`viewHeaderHtml` in `static/view-header.js`,
 an on-demand bundle the shell fetches beside the view compositor), and route-backed
@@ -484,8 +484,8 @@ onto the same rows, icon, and ground next (planned).
 What another kind shares is the class structure, not that builder, which is the shell’s
 own: a `.view-header` block holding `.view-header-eyebrow`, `.view-header-heading`,
 which holds `.view-header-icon` and `.view-header-title-group` (the title,
-`.view-header-title`, and its metadata line, `.view-header-line`), and
-`.view-header-end`, the corner, whose rules are the rhythm and the ground below.
+`.view-header-title`, the slot for its button, `.view-header-end`, and its metadata
+line, `.view-header-line`), whose rules are the rhythm and the ground below.
 A plugin that draws a header, as the GitHub plugin draws a pull request’s, writes those
 classes.
 
@@ -533,49 +533,21 @@ first line. A pull request’s title is cut short at two lines.
 The served root’s header leads with the root’s kind mark, the one the navigation’s
 heading draws, because the root is a root wherever its name stands; a folder inside it
 leads with the ordinary folder’s ([Source Kind Marks](#source-kind-marks)). The row
-holds no controls: the header’s are in its corner.
+holds one control, the title’s button.
 The header has no print button ([Print](#print)).
 
-**The corner**, at the end of the title’s first line, holds the page’s
-[View on GitHub](#view-on-github) button, its label on the title’s baseline.
-Its first item is a strut, a line of the title’s type with nothing to see in it, so the
-corner’s line is the title’s first line from first paint, and the button opts in to that
-line’s baseline as a row’s text does
-([Row Text Shares a Baseline](#row-text-shares-a-baseline)), whatever the title’s size
-and the button’s measure.
-It is placed from the top of the title’s first line, the header’s top pad under the
-eyebrow’s row, and from the header’s right edge, at a fixed height
-(`--view-header-corner-inset-top`, `--view-header-corner-inset-end`, and
-`--view-header-corner-height` in `static/styles.css`), whatever the rows hold, so a
-title that wraps or an address that fills the eyebrow never moves it.
-Where on that line the button sits is the title’s, its label on the title’s first
-baseline, so a native bar that draws the same button matches it from those three tokens
-and the title’s type, `--page-title-font-size` and `--page-title-line-height`. The
-corner follows the heading row in the reading order.
-On a page whose repository is on github.com the corner is marked `data-counterpart`
-before the server has answered, and the title’s first line leaves it
-`--view-header-corner-room` from first paint, a float of the room’s width at that line’s
-end, so the button arriving moves nothing; the title’s lines under the first keep the
-row’s whole width. A main view too narrow to leave the title’s first line
-`--view-header-title-room` beside the corner’s room, below the width the main view’s
-container condition names in `static/styles.css`, puts the corner on the eyebrow’s row
-instead, centered on its line as Up is, and the eyebrow’s end leaves it the room, so the
-title has the row’s whole width.
-A page title breaks anywhere, so beside the room a name the row’s whole width holds
-broke mid-word: “docs” in a 260 px main view, “CONTRIBUTING.md” at 380 px, and
-“arch-views-models-routes.md” at 560 px.
-The title room is sized to hold most file and folder names at the title’s type, by the
-measurement beside the token; a longer name can still break beside the room in a main
-view a little wider than the condition’s. `tests/test_view_header_chrome.py` holds that
-width to the tokens it is made of, and draws those two names one line long at 480 and
-560 px, and the second beside the room at 720 px.
-A page with no counterpart keeps that room empty: a file that is not committed has none,
-and its corner says nothing.
+**The title’s button** is the page’s [View on GitHub](#view-on-github), directly after
+the name it opens: after the last letter of a file’s, a folder’s, or a commit’s title,
+wherever its last line ends, and after the number on a pull request’s and a stack’s. Its
+slot, `.view-header-end`, has one height, `--view-header-corner-height`, whatever it
+holds. On a page whose repository is on github.com the slot is marked `data-counterpart`
+before the server has answered, and holds the button’s width,
+`--view-header-counterpart-width` in `static/styles.css`, from first paint, so the
+button arriving moves nothing after it.
+A page with no counterpart, such as a file that is not committed, gives that width back
+once the server says so.
 A plain folder, a checkout whose `origin` is on another host or that has none, and a
-mirror of a repository elsewhere mark no corner and hold no room.
-A pull request’s page and a commit’s place the same corner in the page, on their title’s
-first line and at the same end inset, the label on the title’s baseline, and their title
-leaves it room only where the reading column reaches it.
+mirror of a repository elsewhere mark no slot and hold no room.
 
 **The metadata line** of a file or a folder follows its name in the heading row,
 `--page-title-gap` after the name’s last letter and on its baseline, at the body size,
@@ -629,19 +601,19 @@ surface, `--bg` among them, `tests/test_file_age_palette.py` holds.
 
 The rhythm is tokens in `static/styles.css`: the top bar’s row height,
 `--pane-header-row-height`, the eyebrow’s; `--view-header-*`, the pad above the heading
-row and the pad under the last row, the metadata line’s height, and the corner’s insets,
-height, and room; and `--page-title-gap`, between the title and the line after it.
+row and the pad under the last row, the metadata line’s height, and the title’s button’s
+height and width; and `--page-title-gap`, between the title and the line after it.
 `tests/test_view_header_chrome.py` draws a file’s, a folder’s, and the served root’s
 header, and the header of a file whose name no pane holds on one line, in headless
 Chrome at four pane widths in both themes, and a commit’s page at two.
 It holds the rows to those tokens; the eyebrow’s rule to the navigation path row’s
 height and its address to the navigation name’s baseline; the chevron and Up to the
 Metabrowser menu’s gear’s line, and Up to no surface at rest and one while hovered; the
-View on GitHub label to the title’s first baseline, or in a narrow main view the button
-to the eyebrow’s line; the title and the line to their sizes and ink, the line to the
-title’s baseline and gap or to the next line’s start; the long name whole over several
-lines; the header and its tabs to one ground; every value whole and in sight; and every
-box but the line’s own still while the line’s values change and it stays after the name.
+View on GitHub button to the title’s last line; the title and the line to their sizes
+and ink, the line to the title’s baseline and gap or to the next line’s start; the long
+name whole over several lines; the header and its tabs to one ground; every value whole
+and in sight; and every box but the line’s own still while the line’s values change and
+it stays after the name.
 
 ### Page Headers
 
@@ -913,11 +885,8 @@ set them.
 The window decides rather than the main view, which is the one place the shell sizes
 against the viewport: hiding the navigation pane changes the main view’s width, and a
 gutter keyed to it would jump at every toggle.
-Everything made from the two tokens follows, the view header’s top pad and corner inset,
-the chevron centered in the gutter, and every plugin that pads by them.
-A view header’s narrow container condition is computed from the narrow gutter; see the
-comment beside the steps for the one case, a navigation pane dragged very wide in a wide
-window, where that is not exact.
+Everything made from the two tokens follows, the view header’s top pad, the chevron
+centered in the gutter, and every plugin that pads by them.
 `tests/test_reading_column_chrome.py` measures the steps in headless Chrome.
 
 Every view host mounted with `.content-body` inherits this outer gutter and
@@ -1344,12 +1313,12 @@ The provider supplies the label, the mark, and the address, so the same componen
 another host’s counterpart; GitHub is the one provider today.
 The button is `counterpartButton` in `static/plugin-sdk-views.js`, the on-demand view
 helpers, and `mountCounterpart` asks the server for a page’s counterpart and puts the
-button in a corner, once per address; both are on `window.metabrowser` for a plugin, as
+button in a slot, once per address; both are on `window.metabrowser` for a plugin, as
 the pull request page uses them.
 The button comes with its header when it can: the shell asks for a file’s or a folder’s
 counterpart as the page starts loading (`prefetchCounterpart`), and a page drawn again
 shows its last answer at once and replaces it only when the server’s new one differs.
-Another place that shows a page can hold the same button by giving it a corner.
+Another place that shows a page can hold the same button by giving it a slot.
 
 **The macOS app** shows a counterpart in a native popover of its own rather than leaving
 the app. The web page does nothing for it.
@@ -2090,15 +2059,13 @@ Its heading row sets the title and the metadata line after it at two sizes, and 
 line on the title’s baseline by setting both as one run of inline text rather than by
 these rules: aligned as a flex item, an item holding only a pending skeleton would sit
 the skeleton’s bottom edge on the baseline.
-The header’s corner, `.view-header-end`, is no row of either: a strut of the title’s
-type, then the View on GitHub button, which opts in to the strut’s baseline, so its
-label is on the title’s first baseline; `tests/dom/view-header-chrome.mjs` and
-`tests/dom/github-pull-header-chrome.mjs` measure the two baselines equal in Chrome.
+The title’s View on GitHub button holds a mark and no text, so it is centered on the
+title’s line rather than set on its baseline.
 The Git commit summary’s metadata line sets a monospace revision beside sans text, and
 aligning the two faces on one baseline would grow the line, so it stays centered; that
 was measured before a revision took its line’s size, and has not been measured again.
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#row-baselines)
-has the offsets behind these three decisions.
+has the offsets behind these decisions.
 A [Pulls](project/architecture/arch-plugin-github-interface.md#the-pulls-tab) row left
 the table when its title took two lines: its run, title to author, is one flow of inline
 text, and its last line sets the lines, the chevron, and the age at one size on one line
@@ -3814,10 +3781,9 @@ The document’s table of contents is part of that group.
 A page with a top-level table in the Document view places the rail at the trailing edge
 to make room for tables beside the reading column.
 The header’s Up, icon, and title and the first tab move with the column, so the page
-keeps one reading edge, and what is flush right, the header’s corner and the eyebrow’s
-copy button, stays there.
-A view whose body is not a column, source, a table, a diff, or a log, keeps the gutter
-and the frame’s whole width.
+keeps one reading edge, and the eyebrow’s copy button, which is flush right, stays
+there. A view whose body is not a column, source, a table, a diff, or a log, keeps the
+gutter and the frame’s whole width.
 Only in the wide band, a main view wide enough for KPress to dock a document’s table of
 contents (`@container kpress-doc` in `markdown.css`): narrower, the card is nearly all
 the pane holds, and with the pane shown every column starts at the gutter, as before.

@@ -36,7 +36,7 @@
   const MOVE_TOLERANCE_PX = 0.5;
   // What the column's centering moves: the boxes that start at the header's rows', the tab
   // bar's, and the body's inset. The rows themselves span the frame, and the eyebrow's copy
-  // button and the header's corner keep to its end. A staged view, drawn over the main one
+  // button keeps to its end. A staged view, drawn over the main one
   // until it replaces it, is not a child of these and is left alone.
   const GLIDING_CONTENT = [
     "#preview-pane > .view-header > .view-header-eyebrow > :not(.file-header-copy)",

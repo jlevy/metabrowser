@@ -7585,7 +7585,7 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  // The header's corner, which holds the View on GitHub button every page with a github.com
+  // The slot beside the title that holds the View on GitHub button every page with a github.com
   // counterpart has (docs/design-system.md, "View on GitHub"), right after the title and its
   // number (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
   // counterpart, so the button follows the page's address: the SDK asks once per address.
