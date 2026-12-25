@@ -1,0 +1,1 @@
+- Stop a page’s header moving 1px as its View on GitHub button arrives.

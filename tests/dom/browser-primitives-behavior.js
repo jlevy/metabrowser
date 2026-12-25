@@ -224,6 +224,9 @@ for (const name of [
       relNow.firstElementChild?.textContent === "1m",
     relNow.textContent,
   );
+  const kept = relNow.firstElementChild;
+  retellAge(relNow, now / 1000 - 61, { style: "relative" });
+  check("an age retold unchanged keeps its nodes", relNow.firstElementChild === kept);
   retellAge(relNow, now / 1000 - 30 * 86400, { style: "relative" });
   check(
     "retellAge transitions 1m ago -> 1mo ago with [data-age-value]",

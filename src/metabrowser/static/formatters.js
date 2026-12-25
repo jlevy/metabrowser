@@ -106,6 +106,16 @@
       }
       return;
     }
+    // An age retold unchanged keeps its nodes, so a poll neither drops a reader's text
+    // selection nor wakes an observer.
+    const shown = element.firstElementChild;
+    if (
+      shown?.getAttribute("data-age-value") === "" &&
+      shown.textContent === parts.amount &&
+      element.textContent === parts.label
+    ) {
+      return;
+    }
     const owner = doc || element.ownerDocument;
     const valueEl = owner.createElement("span");
     valueEl.setAttribute("data-age-value", "");

@@ -5322,6 +5322,9 @@ a.tab-btn {
   display: flex;
   align-items: center;
   gap: 4px;
+  /* The title line's height whatever it holds: the button's baseline sits half a pixel
+     off the strut's, so an automatic height grew from 30 to 31 px as the button landed. */
+  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
 }
 .view-header-end::before {
   content: "\200b" / "";
