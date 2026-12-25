@@ -30,6 +30,12 @@ or order the code spells out doubles every change and still passes when both cop
 wrong. [Correct by Construction](docs/dev-workflow.md#correct-by-construction) has the
 rules.
 
+After fixing any concurrency, ordering, or timing race, review the mechanism or contract
+that allowed the interleaving rather than stopping at a point guard, audit sibling
+callers, and close the class or file a bead naming the structural fix.
+[After Fixing a Race Bug](docs/dev-workflow.md#after-fixing-a-race-bug) holds the
+procedure and recurring constructions.
+
 ## CLI and Functional UI Parity
 
 Every route, kind, and model the browser consumes, and every state the system persists,
