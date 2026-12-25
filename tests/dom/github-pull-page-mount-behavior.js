@@ -4600,7 +4600,7 @@ async function run() {
     const [stateBadgeSlot, readinessSlot, ages, stackSlot] = opened.children;
     assert.ok(stateBadgeSlot.classes.has("github-pull-state-slot"));
     assert.ok(readinessSlot.classes.has("github-pull-readiness-slot"));
-    const [readinessLink, ...readinessSizers] = readinessSlot.children;
+    const [readinessLink, ...readinessRest] = readinessSlot.children;
     const shownReadiness = recorded.current.body.readiness;
     assert.equal(readinessLink.tag, "a");
     assert.equal(readinessLink.getAttribute("href"), "/pull/7/checks");
@@ -4630,15 +4630,7 @@ async function run() {
     );
     assert.equal(verdictGlyph.getAttribute("aria-hidden"), "true");
     assert.equal(verdictGlyph.getAttribute("aria-label"), null);
-    assert.ok(readinessSizers.length > 0);
-    assert.ok(
-      readinessSizers.every(
-        (sizer) =>
-          sizer.classes.has("github-pull-badge-sizer") &&
-          sizer.getAttribute("aria-hidden") === "true",
-      ),
-    );
-    assert.ok(readinessSizers.some((sizer) => sizer.textContent === shownReadiness.label));
+    assert.equal(readinessRest.length, 0);
     assert.ok(ages.classes.has("github-pull-quiet") && ages.textContent.startsWith("Opened "));
     assert.ok(stackSlot.classes.has("github-pull-stacks"));
     assert.ok(stackSlot.children[0].classes.has("github-pull-stack-strut"));

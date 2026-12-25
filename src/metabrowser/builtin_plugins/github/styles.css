@@ -433,50 +433,18 @@
   block-size: var(--badge-height);
   line-height: calc(var(--badge-height) - 2 * 1px);
 }
-/* A state's badge is as wide as the widest state's, so a stale record that turns out
-   merged does not widen it under the reader. Its slot is a one-column grid: the badge,
-   then a sizer of every state's label in a badge's box of no height, so the column is the
-   widest label's and the badge stretches to it. The sizers are outside the badge, which
-   centers its capitals by trimming its one line (`.file-header-badge`). Inside it, as
-   pseudo-elements of an inline-block, they were laid beside the label, and the badge was
-   all three labels wide: 117.6 px for "Open", which pushed the merge out of a 320 px row. */
+/* State and readiness badges size naturally to their label plus padding, with no
+   invisible sizer elements stretching short labels like Open or Checks failing. */
 .github-pull-state-slot {
-  display: inline-grid;
+  display: inline-flex;
   flex: none;
 }
-.github-pull-state-slot > .github-pull-badge {
-  justify-self: stretch;
-  text-align: center;
-}
-/* An open pull request's readiness follows the state's badge (mb-io36): a link to the Checks
-   tab's Merge status section, as wide as the widest chip, its glyph and the widest label the
-   server gives a verdict, by the state slot's sizers (`SLOT_LABELS` in pull-readiness.js), so
-   a verdict that changes as checks finish moves nothing in the row. A closed or merged pull
-   request has no slot. Measured in headless Chrome for Testing 158, 2026-11-26: the slot is
-   136.48 px, the chip of the widest label, "Changes requested", 118.48 px before the chip
-   gained its glyph and the glyph's gap, at every verdict and width, and the row keeps
-   Browse code whole at its limits, 420 px beside one stack's chip and 560 px beside two
-   stacks' named chips. So no label is shortened. But the ages give way first, and beside
-   one chip at 420 px the full chip left them 5.8 px of their 195, where they had 150.28
-   before the chip came; so a narrow row draws the verdict's glyph alone
-   (`@container github-pull-opened`, after the glyph's rules below). */
 .github-pull-readiness-slot {
-  display: inline-grid;
+  display: inline-flex;
   flex: none;
 }
 .github-pull-readiness-slot > .github-pull-readiness-link {
-  display: grid;
-}
-.github-pull-readiness-slot > .github-pull-readiness-link > .github-pull-badge {
-  text-align: center;
-}
-.github-pull-readiness-slot > .github-pull-badge-sizer,
-.github-pull-state-slot > .github-pull-badge-sizer {
-  block-size: 0;
-  padding-block: 0;
-  border-block-width: 0;
-  overflow: hidden;
-  visibility: hidden;
+  display: inline-flex;
 }
 /* A review's badge, in the Conversation, is in its status ink: approved green, changes
    requested red, and an outdated comment or a dismissed review muted. A check's badge takes
@@ -520,7 +488,7 @@
   block-size: var(--compact-chip-height);
   padding: 0 var(--compact-chip-padding-inline);
   border: var(--chip-border) solid var(--border);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-chrome);
   color: var(--muted);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
@@ -1107,7 +1075,7 @@
   block-size: var(--compact-chip-height);
   padding: 0 var(--compact-chip-padding-inline);
   border: var(--chip-border) solid var(--border);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-chrome);
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
@@ -1339,8 +1307,7 @@
   .github-pull-opened > .github-pull-readiness-slot {
     align-self: center;
   }
-  .github-pull-readiness-link > .github-pull-badge,
-  .github-pull-readiness-slot > .github-pull-badge-sizer {
+  .github-pull-readiness-link > .github-pull-badge {
     display: none;
   }
   .github-pull-readiness-link > .github-pull-readiness-icon {
@@ -1778,6 +1745,7 @@
   gap: 4px;
   block-size: var(--badge-height);
   padding: 0 var(--tag-padding-inline);
+  border-radius: var(--radius-tag);
   line-height: calc(var(--badge-height) - 2 * var(--btn-border-width));
   list-style: none;
   font-variant-numeric: var(--tabular-numerals);

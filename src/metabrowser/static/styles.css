@@ -3437,7 +3437,7 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   flex: 0 0 auto;
   padding: 0 var(--compact-chip-padding-inline);
   border: var(--chip-border) solid var(--border);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-chrome);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
   color: var(--muted);
 }
@@ -8827,11 +8827,11 @@ pre.metabrowser-source-lines.source-excerpt > code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--git-ref-bg);
-  /* The chip's own colour, named so the trunk form below can swap ink
-     and ground without the circularity currentcolor would create. */
+  background: var(--git-ref-ink);
+  /* Every ref chip uses the solid inverse form: its kind's color is the
+     ground and --git-ref-bg is the ink, so trunk no longer swaps inversion. */
   --git-ref-ink: var(--git-ref-local);
-  color: var(--git-ref-ink);
+  color: var(--git-ref-bg);
   font-size: var(--git-ref-font-size);
   font-weight: var(--weight-bold);
 }
@@ -8848,7 +8848,6 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 .git-ref-remote {
   --git-ref-ink: var(--git-ref-remote);
-  color: var(--git-ref-ink);
 }
 
 /* A tag is a different kind of thing from a branch, not a differently
@@ -8858,27 +8857,14 @@ pre.metabrowser-source-lines.source-excerpt > code {
    The extra left padding keeps the text clear of the notch. */
 .git-ref-tag {
   --git-ref-ink: var(--git-ref-tag);
-  color: var(--git-ref-ink);
   padding-left: 9px;
   clip-path: polygon(4px 0, 100% 0, 100% 100%, 4px 100%, 0 50%);
 }
 
-/* Trunk — the branch everything merges into — is the one branch worth
-   finding at a glance, so it takes the solid form: its colour becomes
-   the ground and the ground becomes its ink. Routed through
-   --git-ref-ink rather than currentcolor, which would be circular when
-   both roles are set on one element. */
-.git-ref-trunk {
-  background: var(--git-ref-ink);
-  color: var(--git-ref-bg);
-}
-
-/* HEAD is orthogonal to kind — it can sit on trunk, an ordinary
-   branch, or nothing — so it is marked with a ring rather than by
-   changing the chip's form. Every chip is bold, so weight cannot carry
-   this. The ring is the kind's color, --git-ref-ink, not currentcolor:
-   on trunk the text is the ground color, and a ring in it all but
-   vanished against the page, so HEAD on main showed no ring. */
+/* HEAD is orthogonal to kind — it can sit on any branch or tag — so it is
+   marked with an additive ring outside the solid inverse chip rather than
+   changing the chip's fill. The ring is the kind's color, --git-ref-ink,
+   so it stands clear against both the chip fill and the page ground. */
 .git-ref-head {
   outline: 1px solid var(--git-ref-ink);
   outline-offset: 1px;
@@ -9431,8 +9417,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
   overflow: auto;
 }
 .git-ref-menu > .menu-link-url {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   max-block-size: 5em;
   overflow: auto;
+}
+.git-ref-menu-kind {
+  color: var(--muted);
+}
+.git-ref-menu-name {
+  color: var(--text);
 }
 .git-ref-menu-status:not(:empty) {
   padding: 6px var(--menu-row-inset);
@@ -9463,10 +9458,12 @@ pre.metabrowser-source-lines.source-excerpt > code {
   /* biome-ignore lint/complexity/noImportantStyles: no context's link underline may reach a chip, at any specificity. */
   text-decoration-line: none !important;
 }
-/* A clickable chip holds the layer its hover lays over it. */
+/* A clickable chip holds the layer its hover lays over it and takes the rounded
+   interactive corner (--radius-tag); static badges remain square (--radius-chrome). */
 :where(a:any-link, button:enabled) > :is(.file-header-badge, .git-ref, .mb-image-fallback),
 :is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled) {
   position: relative;
+  border-radius: var(--radius-tag);
   cursor: pointer;
 }
 /* The hover ground: `--chip-hover-overlay` over the whole chip, its fill and its ink, which

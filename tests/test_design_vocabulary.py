@@ -756,7 +756,9 @@ def test_copyable_identifiers_share_the_copy_contract() -> None:
 
 def test_branch_chips_have_their_own_ground() -> None:
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
-    assert "background: var(--git-ref-bg)" in _rule(styles, ".git-ref")
+    rule = _rule(styles, ".git-ref")
+    assert "background: var(--git-ref-ink)" in rule
+    assert "color: var(--git-ref-bg)" in rule
     assert "--git-ref-bg: var(--viz-surface-sunken)" not in styles, (
         "ref chips must not reuse the shared chip ground"
     )
@@ -923,28 +925,24 @@ def test_branch_chips_are_blue_and_never_a_merged_pull_requests_purple() -> None
 
 
 def test_ref_chip_kinds_differ_in_form_not_only_hue() -> None:
-    """A tag is a different kind of thing from a branch, and trunk is
-    the branch worth finding: each carries a form, so the vocabulary
-    survives a reader who does not separate the hues."""
+    """Every ref chip uses the solid inverse form, tags add a notch, and HEAD adds a ring."""
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
+    base = _rule(styles, ".git-ref")
+    assert "background: var(--git-ref-ink);" in base, "ref chips take the solid inverse fill"
+    assert "color: var(--git-ref-bg);" in base, "ref chips take the inverse ink"
+    assert ".git-ref-trunk" not in styles, "trunk-only inverse rule is removed"
     tag = _rule(styles, ".git-ref-tag")
     assert "clip-path:" in tag, "a tag must differ in shape, not only in color"
-    trunk = _rule(styles, ".git-ref-trunk")
-    assert "background: var(--git-ref-ink)" in trunk, "trunk takes the solid form"
     head = _rule(styles, ".git-ref-head")
     assert "outline:" in head, "HEAD is a ring, orthogonal to the chip's kind"
-    # The ring is the kind's color: in currentcolor it took a trunk chip's ground-colored
-    # text and all but vanished. A history row clips its chips, so it keeps the ring's
-    # 2px inside the clip and gives the room back.
+    # The ring is the kind's color so it stands clear against both the solid fill and ground.
     assert "outline: 1px solid var(--git-ref-ink);" in head
     refs = _rule(styles, ".git-graph-refs")
     assert "overflow: hidden;" in refs
     assert "padding: 2px;" in refs and "margin: -2px;" in refs, "the row clips the HEAD ring"
-    # The kind classes must reach the markup from the wire, not be guessed
-    # in the browser.
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     views = (STATIC / "plugin-sdk-views.js").read_text(encoding="utf-8")
-    assert "ref.is_trunk" in panel and "git-ref-trunk" in views
+    assert "git-ref-trunk" not in views and "trunk:" not in panel
 
 
 # The classes the SDK writes on a chip and its label (`refChip`, `refChipHtml`, and
@@ -956,7 +954,6 @@ _CHIP_CLASSES = frozenset(
         "git-ref-local",
         "git-ref-remote",
         "git-ref-tag",
-        "git-ref-trunk",
         "git-ref-head",
         "git-ref-label",
         "merge-refs-source",
@@ -998,6 +995,12 @@ _CHIP_FORM_ROOM = {
     ".git-ref-standard.git-ref-tag": {"padding-left"},
     ".git-ref-label": {"padding-block"},
     ".git-ref-standard > .git-ref-label": {"padding-block"},
+    ":where(a:any-link, button:enabled) > :is(.file-header-badge, .git-ref, .mb-image-fallback)": {
+        "border-radius"
+    },
+    ":is(.file-header-badge, .git-ref, .mb-image-fallback):is(a:any-link, button:enabled)": {
+        "border-radius"
+    },
 }
 
 
@@ -1052,18 +1055,24 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     assert standard["font-size"] == "var(--ui-small-font-size)"
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     table = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "table/styles.css"))
-    for bordered_chip in (
+    pulse = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder/pulse.css"))
+    for static_tag in (
         shell[".source-ref-selector-badge"],
         github[".github-pull-label"],
-        table[".table-ref"],
+        github[".github-pull-required"],
     ):
         assert (
-            bordered_chip["line-height"]
-            == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+            static_tag["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
         )
-        assert bordered_chip["border"] == "var(--chip-border) solid var(--border)"
-        assert bordered_chip["padding"] == chip["padding"]
-        assert bordered_chip["border-radius"] == chip["border-radius"]
+        assert static_tag["border"] == "var(--chip-border) solid var(--border)"
+        assert static_tag["padding"] == chip["padding"]
+        assert static_tag["border-radius"] == "var(--radius-chrome)"
+    assert pulse[".repo-pulse-topic"]["border-radius"] == "var(--radius-chrome)"
+    table_ref = table[".table-ref"]
+    assert table_ref["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+    assert table_ref["border"] == "var(--chip-border) solid var(--border)"
+    assert table_ref["padding"] == chip["padding"]
+    assert table_ref["border-radius"] == "var(--radius-tag)"
     assert table[".table-chip"]["min-block-size"] == "var(--chip-height)"
     restyled = []
     for sheet in _stylesheets():
@@ -1115,7 +1124,7 @@ def test_each_context_assigns_its_chip_kind() -> None:
         re.S,
     )
     assert badges is not None
-    for option in ("kind: ref.kind,", "trunk: ref.is_trunk,", "head: ref.is_head,"):
+    for option in ("kind: ref.kind,", "head: ref.is_head,"):
         assert option in badges[1], f"history chips lost {option!r}"
     assert panel.count("refChipHtml(") == 1, "git history draws chips only in renderRefBadges"
     assert "renderRefBadges(commit.refs || [])" in panel
@@ -4858,7 +4867,6 @@ def test_a_clickable_chips_hover_keeps_its_inks_contrast() -> None:
             plugin["dark"].update(declarations)
     shell = _theme_tokens()
     over_both = [
-        *((f"--git-ref-{kind}", "--git-ref-bg") for kind in ("remote", "local", "tag")),
         *(("--git-ref-bg", f"--git-ref-{kind}") for kind in ("remote", "local", "tag")),
         *((ink, "--bg") for ink in ("--status-success-text", "--github-pull-attention")),
         ("--status-error-text", "--bg"),
@@ -4915,6 +4923,14 @@ def test_the_clickable_chip_rules_name_one_list_of_atoms() -> None:
                 lists.update(frozenset(each.split(", ")) for each in found)
     assert len(lists) == 1, f"the clickable chip rules name different atoms: {lists}"
     assert {".file-header-badge", ".git-ref", ".mb-image-fallback"} <= next(iter(lists))
+    shell_rules = dict(_rules_of(STATIC / "styles.css"))
+    assert shell_rules[".file-header-badge"]["border-radius"] == "var(--radius-chrome)"
+    clickable_radius_rules = [
+        declarations.get("border-radius")
+        for selector, declarations in _rules_of(STATIC / "styles.css")
+        if "button:enabled" in selector and declarations.get("position") == "relative"
+    ]
+    assert clickable_radius_rules == ["var(--radius-tag)", "var(--radius-tag)"]
     elsewhere = [rule for rule in layered if not rule.startswith("styles.css ")]
     assert elsewhere == ["table/styles.css .table-ref:hover"], elsewhere
 

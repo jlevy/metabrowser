@@ -827,7 +827,7 @@
 
   /**
    * @typedef {{
-   *   label?: string, kind?: string, trunk?: boolean, head?: boolean,
+   *   label?: string, kind?: string, head?: boolean,
    *   menu?: "inline" | "sibling" | false, copy?: "inline" | "sibling" | false,
    *   ref?: string, repository?: string | null, snapshot?: string, current?: boolean,
    *   size?: "compact" | "standard",
@@ -842,9 +842,6 @@
     const classes = ["git-ref", `git-ref-${kind}`];
     if (options.size === "standard") {
       classes.push("git-ref-standard");
-    }
-    if (options.trunk) {
-      classes.push("git-ref-trunk");
     }
     if (options.head) {
       classes.push("git-ref-head");
@@ -1259,11 +1256,17 @@
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", `${kind} ${data.label}`);
     const context = doc.createElement("div");
-    context.className = "menu-link-url";
+    context.className = "menu-link-url git-ref-menu-header";
     const contextId = `git-ref-menu-${++refMenuContextId}`;
     context.setAttribute("id", contextId);
     context.setAttribute("aria-hidden", "true");
-    context.textContent = `${kind} · ${data.label}`;
+    const kindLine = doc.createElement("div");
+    kindLine.className = "git-ref-menu-kind";
+    kindLine.textContent = kind;
+    const nameLine = doc.createElement("div");
+    nameLine.className = "git-ref-menu-name";
+    nameLine.textContent = data.label;
+    context.append(kindLine, nameLine);
     const status = doc.createElement("div");
     status.className = "git-ref-menu-status";
     status.setAttribute("role", "status");

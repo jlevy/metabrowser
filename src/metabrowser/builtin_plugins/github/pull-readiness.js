@@ -477,21 +477,3 @@ export function checkBadge(check) {
   badge.dataset.bucket = check.bucket;
   return badge;
 }
-
-/**
- * The header's readiness slot's sizers: each label in `SLOT_LABELS` in a chip's box of no
- * height, its glyph's box before it, after the chip, so the slot is as wide as the widest chip
- * (github/styles.css, `.github-pull-readiness-slot`), as the state's badge's slot is the
- * widest state's. Hidden from assistive technology. Browser only.
- */
-export function readinessSizers() {
-  return SLOT_LABELS.map((label) => {
-    const sizer = document.createElement("span");
-    sizer.className = "file-header-badge github-pull-badge github-pull-badge-sizer";
-    sizer.setAttribute("aria-hidden", "true");
-    const box = document.createElement("span");
-    box.className = "github-pull-badge-glyph";
-    sizer.append(box, label);
-    return sizer;
-  });
-}

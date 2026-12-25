@@ -287,19 +287,6 @@ function chipParts(badge, context) {
   // Each glyph is parsed once, however many marks draw it.
   assert.equal(parses, byDrawing.size, "each glyph is parsed once");
 
-  // The slot's sizers: one hidden chip's box for each label, its glyph's box before it.
-  const sizers = R.readinessSizers();
-  assert.deepEqual(
-    sizers.map((sizer) => sizer.textContent),
-    [...R.SLOT_LABELS],
-  );
-  for (const sizer of sizers) {
-    assert.equal(sizer.getAttribute("aria-hidden"), "true");
-    assert.equal(sizer.className, "file-header-badge github-pull-badge github-pull-badge-sizer");
-    assert.equal(sizer.children[0].className, "github-pull-badge-glyph", "a glyph's room first");
-    assert.equal(sizer.children[0].children.length, 0, "and empty");
-  }
-
   console.log(
     JSON.stringify({
       vocabulary: Object.keys(R.VERDICT_GLYPHS),

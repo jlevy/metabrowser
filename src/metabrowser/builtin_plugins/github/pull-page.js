@@ -68,7 +68,6 @@ import {
   readinessBadge,
   readinessForState,
   readinessIcon,
-  readinessSizers,
   requirementBadge,
   STATUS_ORDER,
   statusWord,
@@ -92,7 +91,6 @@ import {
   listedAnywhere,
   listedState,
   noteRecord,
-  PULL_STATES,
   pullStateIcon,
   withListedState,
 } from "./pull-state.js";
@@ -6061,12 +6059,10 @@ export function mountPullPage(container, ctx, mb) {
   const stackStrut = rowStrut();
   const stackColumn = h("div", { class: "github-pull-stacks inline-text-box" }, [stackStrut]);
   const stateSlot = h("span", { class: "github-pull-state-slot" });
-  // An open pull request's readiness follows its state's badge (`paintReadiness`): a slot of
-  // its own, as wide as its widest label, so a verdict that changes as checks finish moves
-  // nothing in the row. A closed or merged pull request, and a page with no readiness yet,
-  // has no slot.
+  // An open pull request's readiness follows its state's badge (`paintReadiness`), sized
+  // naturally to its own label and glyph. A closed or merged pull request, and a page with
+  // no readiness yet, has no slot.
   const readinessSlot = h("span", { class: "github-pull-readiness-slot" });
-  const readinessSlotSizers = readinessSizers();
   // Keep the author's line in place while the first record is coming. The existing
   // freshness line remains available for the age and connectivity notices.
   const authorPending = mb.createLoadingProgress("missing", "Loading the pull request");
@@ -7358,20 +7354,6 @@ export function mountPullPage(container, ctx, mb) {
     return titleHeading(pullStateIcon(state, { named: false }), mb.titleNodes(title), number);
   }
 
-  // A sizer of every state's label, each a badge's box of no height, after the badge: the
-  // slot is as wide as the widest, so a stale record that turns out merged does not widen
-  // the badge under the reader (github/styles.css, `.github-pull-state-slot`).
-  const badgeSizers = Object.values(PULL_STATES).map(({ label }) =>
-    h(
-      "span",
-      {
-        class: "file-header-badge github-pull-badge github-pull-badge-sizer",
-        "aria-hidden": "true",
-      },
-      [label],
-    ),
-  );
-
   /**
    * The readiness slot's badge (`readinessBadge`): a link to the Checks tab, which the Merge
    * status section opens, named by the server's label and auto-merge's sentence while it is
@@ -7403,7 +7385,6 @@ export function mountPullPage(container, ctx, mb) {
         }
         return link;
       }),
-      ...readinessSlotSizers,
     ]);
     return true;
   }
@@ -7417,7 +7398,6 @@ export function mountPullPage(container, ctx, mb) {
       headerPart("badge", [pull.state, pull.stateLabel], () =>
         stateBadge(pull.state, pull.stateLabel),
       ),
-      ...badgeSizers,
     ]);
     // A narrow row gives way in its sentence first: the action is cut short before the
     // author is (styles.css, "One line"). The branches have the line below to themselves.

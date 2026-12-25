@@ -519,6 +519,13 @@ async function main() {
               JSON.stringify(hover.shape),
             );
           }
+          if (chip.what === "badge") {
+            check(
+              `${where}: a clickable badge has rounded corners (3px)`,
+              hover.shape.corners === "3px",
+              JSON.stringify(hover.shape),
+            );
+          }
           // A selected chip keeps its selected look under the pointer, which this rule does
           // not set (docs/design-system.md, "Choosing Among Values").
           if (!hover.selected) {
@@ -552,6 +559,20 @@ async function main() {
             hover.cursor !== "pointer",
             String(hover.cursor),
           );
+          if (chip.what === "badge" || chip.what === "label") {
+            check(
+              `${where}: a static ${chip.what} stays square (0px)`,
+              hover.shape.corners === "0px",
+              JSON.stringify(hover.shape),
+            );
+          }
+          if (chip.what === "ref") {
+            check(
+              `${where}: a ref chip keeps rounded corners (3px)`,
+              hover.shape.corners === "3px",
+              JSON.stringify(hover.shape),
+            );
+          }
         }
       }
       phase(`${name} ${theme}: ${JSON.stringify(kinds)}`);

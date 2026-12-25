@@ -97,6 +97,10 @@ const HTML = `<!doctype html>
     <details class="github-pull-stack-disclosure"><summary class="btn github-pull-stack-trigger disclosure-toggle" id="stack-trigger"><span class="github-pull-stack-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></span><span class="github-pull-stack-position">12/12</span></summary></details>
     <span class="chip-group counterpart-group" id="cp-group"><a class="chip counterpart-open"><span class="counterpart-label">View on GitHub</span></a></span>
     <button type="button" class="btn table-live-pill" id="live-pill">Live</button>
+    <a href="#checks" id="clickable-checks-link"><span class="file-header-badge github-pull-badge github-pull-tone" id="clickable-checks-badge" data-tone="danger">Checks failing</span></a>
+  </div>
+  <div class="menu git-ref-menu" id="ref-menu-sample" style="position: static;">
+    <div class="menu-link-url git-ref-menu-header"><div class="git-ref-menu-kind">Local branch</div><div class="git-ref-menu-name">codex/treemap-first-paint-geometry</div></div>
   </div>
   <ul class="github-pull-checks" id="checks-grid">
     <li><span class="file-header-badge github-pull-badge github-pull-tone" data-tone="success">Success</span><span class="github-pull-check-said" id="check-said-1"><span>lint</span></span></li>
@@ -309,6 +313,46 @@ const PROBE = `(() => {
         const widths = badges.map((el) => el.getBoundingClientRect().width);
         return +(Math.max(...widths) - Math.min(...widths)).toFixed(2);
       })(),
+      radii: {
+        stackTrigger: getComputedStyle(document.getElementById("stack-trigger")).borderRadius,
+        clickableBadge: getComputedStyle(document.getElementById("clickable-checks-badge")).borderRadius,
+        staticOpen: getComputedStyle(document.getElementById("pr-open")).borderRadius,
+        staticLabel: getComputedStyle(document.getElementById("lbl-lower")).borderRadius,
+        staticReq: getComputedStyle(document.getElementById("req")).borderRadius,
+        staticTopic: getComputedStyle(document.getElementById("topic")).borderRadius,
+        refCompact: getComputedStyle(document.getElementById("ref-compact")).borderRadius,
+      },
+      refInverse: (() => {
+        const probeBg = document.createElement("span");
+        probeBg.style.cssText = "background: var(--git-ref-bg); color: var(--git-ref-local);";
+        document.body.append(probeBg);
+        const expected = {
+          bg: getComputedStyle(probeBg).color,
+          fg: getComputedStyle(probeBg).backgroundColor,
+        };
+        probeBg.remove();
+        const el = getComputedStyle(document.getElementById("ref-compact"));
+        return { bg: el.backgroundColor, fg: el.color, expectedBg: expected.bg, expectedFg: expected.fg };
+      })(),
+      refMenuHeader: (() => {
+        const kindEl = document.querySelector("#ref-menu-sample .git-ref-menu-kind");
+        const nameEl = document.querySelector("#ref-menu-sample .git-ref-menu-name");
+        const kr = kindEl.getBoundingClientRect();
+        const nr = nameEl.getBoundingClientRect();
+        const pMuted = document.createElement("span");
+        pMuted.style.cssText = "color: var(--muted); background: var(--text);";
+        document.body.append(pMuted);
+        const muted = getComputedStyle(pMuted).color;
+        const primary = getComputedStyle(pMuted).backgroundColor;
+        pMuted.remove();
+        return {
+          stacked: nr.top >= kr.bottom - 0.5,
+          kindColor: getComputedStyle(kindEl).color,
+          nameColor: getComputedStyle(nameEl).color,
+          muted,
+          primary,
+        };
+      })(),
     },
     cleanFontLoaded: [...document.fonts].some(
       (f) => f.family.includes("Source Sans 3") && f.status === "loaded",
@@ -494,6 +538,34 @@ try {
       assert(
         m.tiers.checkBadgeWidthDelta <= 0.5,
         `${label} .github-pull-checks badge widths differ by ${m.tiers.checkBadgeWidthDelta}px`,
+      );
+      assert.equal(m.tiers.radii.stackTrigger, "3px", `${label} stack trigger radius`);
+      assert.equal(m.tiers.radii.clickableBadge, "3px", `${label} clickable checks badge radius`);
+      assert.equal(m.tiers.radii.staticOpen, "0px", `${label} static Open badge radius`);
+      assert.equal(m.tiers.radii.staticLabel, "0px", `${label} static PR label radius`);
+      assert.equal(m.tiers.radii.staticReq, "0px", `${label} static Required tag radius`);
+      assert.equal(m.tiers.radii.staticTopic, "0px", `${label} static topic tag radius`);
+      assert.equal(m.tiers.radii.refCompact, "3px", `${label} ref chip radius exception`);
+      assert.equal(
+        m.tiers.refInverse.bg,
+        m.tiers.refInverse.expectedBg,
+        `${label} ref chip solid inverse background`,
+      );
+      assert.equal(
+        m.tiers.refInverse.fg,
+        m.tiers.refInverse.expectedFg,
+        `${label} ref chip inverse text color`,
+      );
+      assert(m.tiers.refMenuHeader.stacked, `${label} branch menu header should be two lines`);
+      assert.equal(
+        m.tiers.refMenuHeader.kindColor,
+        m.tiers.refMenuHeader.muted,
+        `${label} branch menu kind line should be muted`,
+      );
+      assert.equal(
+        m.tiers.refMenuHeader.nameColor,
+        m.tiers.refMenuHeader.primary,
+        `${label} branch menu name line should be primary ink`,
       );
       assert.equal(m.monoBadge.fontFamily, m.bodyFont, `${label} .file-header-badge inherits mono`);
       assert.equal(
