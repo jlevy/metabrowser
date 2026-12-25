@@ -106,7 +106,8 @@ Implementation, review, and measurement work currently tracked.
   GitHub provider format its own directory in a source, named by a format id the build
   derives from its persisted shapes, so builds sharing one cache stop answering
   `newer_cache`, seed from an older catalog on disk, and collect idle formats only under
-  a kernel lock; tentative decisions T1 to T10 await review
+  a kernel lock; Phase 1, the format-keyed paths, is implemented, and tentative
+  decisions T1 to T10 await review
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning

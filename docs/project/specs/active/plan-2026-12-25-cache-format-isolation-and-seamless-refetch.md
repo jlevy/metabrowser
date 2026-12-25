@@ -7,7 +7,7 @@
 **Status:** Draft for review.
 Spec bead `mb-3wyd`, implementation bead `mb-9oao`, epic `mb-x0ay`; the loading audit
 `mb-bpx2` takes its contract from the [State Table](#state-table).
-Nothing here is implemented.
+[Phase 1](#phase-1-format-keyed-paths) is implemented, and the later phases are not.
 The choices under [Tentative Decisions](#tentative-decisions) each carry a
 recommendation, which the plan follows until the owner reviews them.
 Supersedes the settled decision “Catalog filename layout” and the matching non-goal of
@@ -283,6 +283,9 @@ Its inputs are:
   `PULL_RECORD_SCHEMA`, `PULL_RECORD_PROJECTION`, `PULL_FILES_SCHEMA`,
   `REPO_METADATA_SCHEMA_VERSION`, `REPO_RELEASES_SCHEMA_VERSION`, and
   `REPO_ACTIVITY_SCHEMA_VERSION`;
+- the version each payload model declares on itself in a `Literal` field, such as
+  `CachedCore.schema_version`, which `PAYLOAD_VERSIONS` in `provider_format.py` holds as
+  copies that the gate compares with the models’ source;
 - `PROVIDER_STORE_PROTOCOL`, a number for the coordination rules of this plan.
 
 Rules that keep it sound:
@@ -298,7 +301,9 @@ Rules that keep it sound:
   Reading them where they are would make the two commands import the payload modules,
   which is the cost measured above.
 - **Declared versions cannot be left out:** A gate fails when a version constant of the
-  provider store is not an input, and names it.
+  plugin, or a model’s own version field, is not an input, and names it.
+  The one exemption is the manifest bank’s record, which is kept beside a repository
+  store and not in the provider store.
 - **The protocol number moves with the rules:** A change to the lease, birth, or
   collection rules bumps `PROVIDER_STORE_PROTOCOL` in the same commit, so builds that
   coordinate differently never share a store.
@@ -505,6 +510,19 @@ The lease is what makes that event not happen; this is what bounds it if it does
   It keeps `format.json` and rewrites it with an empty birth and the damage count
   cleared, and writes it when the store was not born, so nothing is seeded afterward.
   The response keeps its shape.
+- In the browser the reset is one control for the page: `createSavedDataReset` in
+  `static/plugin-sdk-views.js`, which a surface reaches as
+  `window.metabrowser.savedGitHubData`. Every surface that offers Reset presses it,
+  presses made together send one `POST`, and every surface that shows saved GitHub data
+  reads again when the clear answers.
+  One press therefore clears this build’s store for all of them, and no phase gives a
+  view a reset of its own.
+- The page stops waiting for a clear at `SAVED_DATA_CLEAR_TIMEOUT_MS` in that file,
+  which is set past the wait `clear_pulls` can spend on the maintenance `DirLock` (the
+  default `timeout_s` in `cache/local_sqlite.py`). The lease that
+  [Phase 2](#phase-2-format-lease) takes first in `clear_pulls` adds a wait in front of
+  that one. The two together have to end before the page’s deadline, or the page says a
+  reset failed that the server then performs.
 - **`metab cache clean --source <slug> --apply`** still removes the whole source: every
   provider store, the legacy store, and the records.
   It runs under the exclusive cache-use lease, as today, so nothing is running.
@@ -672,8 +690,9 @@ lines it leaves alone.
 - **Hooks sit in untouched code:** Birth is called from `_initialize_path` and from the
   `FileNotFoundError` branch of `upgrade_catalog`, whose callers the stack rewrites
   around but does not rename.
-  The damage rule lives in `catalog_write_tx`, `catalog_refusal`, and the two pool
-  wrappers, with a new error subclass, and leaves `_state` alone.
+  The damage rule lives in `_replacing_damage`, which the three write paths share
+  (`catalog_write_tx`, `publish_page`, and `write_pull_statuses`), in `catalog_refusal`,
+  and in the two pool wrappers, with a new error subclass, and leaves `_state` alone.
 - **The constants the stack changes stay where they are:** `CATALOG_SCHEMA`,
   `CATALOG_PROJECTION`, and `PULL_RECORD_PROJECTION` are read from the modules that
   define them, so the stack’s new values need no edit here.
@@ -711,29 +730,35 @@ source.
 
 ### Phase 1: Format-Keyed Paths
 
-- [ ] Add `builtin_plugins/github/provider_format.py` with `PROVIDER_STORE_PROTOCOL`,
+- [x] Add `builtin_plugins/github/provider_format.py` with `PROVIDER_STORE_PROTOCOL`,
   `format_inputs()`, `format_fingerprint()`, and a cached `format_id()`. Move
   `REPO_METADATA_SCHEMA_VERSION`, `REPO_RELEASES_SCHEMA_VERSION`, and
-  `REPO_ACTIVITY_SCHEMA_VERSION` into it, and add the gate that names a version constant
-  of the plugin that is not an input.
-- [ ] Add `provider_store_format()` to `cache/providers.py`, validating the id with
+  `REPO_ACTIVITY_SCHEMA_VERSION` into it, hold the versions that payload models declare
+  on themselves in `PAYLOAD_VERSIONS`, and add the gate that names a version constant or
+  a model’s version field of the plugin that is not an input.
+- [x] Add `provider_store_format()` to `cache/providers.py`, validating the id with
   `is_entry_name`.
-- [ ] In `cache/paths.py`, add `PROVIDER_STORES`, `source_provider_stores(slug)`,
+- [x] In `cache/paths.py`, add `PROVIDER_STORES`, `source_provider_stores(slug)`,
   `legacy_pulls_directory(slug)`, and `legacy_pulls_catalog(slug)`, and make
   `source_pulls_directory(slug)` return the build’s own store.
-- [ ] In `pull_catalog.py`, add `CatalogDamagedError`, raise it where SQLite reports
-  damage, an empty file, or no database, replace only on it in `catalog_write_tx`, and
-  report any other unusable catalog as `unknown` in `catalog_refusal`.
-- [ ] In `cache/compatibility.py`, derive the `pull_catalog` entry’s path from the
+- [x] In `pull_catalog.py`, add `CatalogDamagedError`, raise it where SQLite reports
+  damage, an empty file, or no database, replace only on it in the three write paths
+  (`catalog_write_tx`, `publish_page`, and `write_pull_statuses`, through
+  `_replacing_damage`), and report any other unusable catalog as `unknown` in
+  `catalog_refusal`.
+- [x] In `cache/compatibility.py`, derive the `pull_catalog` entry’s path from the
   helper and replace its remedy; update the label and remedy in
   `cli/doctor.py::_incompatible_cache_sources`.
-- [ ] Spell every provider path in `tests/` through the helpers, and add the
+- [x] Spell every provider path in `tests/` through the helpers, and add the
   path-spelling check.
-- [ ] Add the two-process isolation test and the format id tests.
-- [ ] Update the transcripts that pin a newer legacy catalog as `newer_cache`
+- [x] Add the two-process isolation test and the format id tests.
+- [x] Update the transcripts that pin a newer legacy catalog as `newer_cache`
   (`tests/golden/cli-doctor.tryscript.md`, `tests/golden/cli-github-pulls-failures.txt`,
   and the tests beside them) to pin an untouched legacy file and a refetch.
-- [ ] Write the changelog fragment, and update the layout tree and the catalog admission
+  The refetch beside another version’s store is pinned in a transcript of its own,
+  `tests/golden/cli-github-pulls-other-stores.txt`, because the failures transcript is
+  near the line budget of `devtools/check_goldens.py`.
+- [x] Write the changelog fragment, and update the layout tree and the catalog admission
   text in the storage, GitHub plugin, and repository cache documents under References.
 
 ### Phase 2: Format Lease
@@ -748,6 +773,9 @@ source.
   `provider_format.py`, and call it first in `_database`, `_write_tx`,
   `_finish_upgrade`, `_initialize_path`, `_replace_path`,
   `vacuum_catalog_after_backfill`, `catalog_blob_store`, and `clear_pulls`.
+- [ ] Bound the lease wait in `clear_pulls` so that it and the maintenance lock’s wait
+  end before the page’s deadline for a clear (`SAVED_DATA_CLEAR_TIMEOUT_MS` in
+  `static/plugin-sdk-views.js`), with a check that fails when they do not.
 - [ ] Add the lease-before-access audit hook to the GitHub test modules.
 - [ ] Bump `PROVIDER_STORE_PROTOCOL`.
 
