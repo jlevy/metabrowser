@@ -1,12 +1,19 @@
 # Feature: Navigation History Stack Stabilization and macOS Native Polish
 
-**Date:** 2026-12-24 (last updated 2026-12-24)
+**Date:** 2026-12-24 (last updated 2026-12-25)
 
 **Author:** Joshua Levy (github.com/jlevy), with Antigravity
 
-**Status:** Approved (`mb-b4sq`) — Executing as a 4-layer formal GitHub stack on
-existing stack #942 (pull requests #930, #940, #941, and a strictly additive Layer 4 for
-native macOS swipe navigation, `⌘←`/`⌘→` aliases, and subtle preview transitions).
+**Status:** Done (`mb-b4sq` closed) — All 4 layers of formal GitHub stack #942 merged
+onto `main` on 2026-12-25 (#930 at `113db55ee`, #940 at `5dae89531`, #941 at
+`101e65b6c`, #1209 at `aa5589531`), and superseded draft design pull request #927 was
+closed. Layer 4 additionally refined the swipe edge chevron into a continuous
+rounded-square badge matching the title-bar Back/Forward buttons, unified the local URL
+and trailing outward arrow into a single right-aligned clickable button leaving an open
+center title-bar drag area, and added pure AppKit tooltips across enabled and disabled
+navigation controls.
+Separate P3 follow-up `mb-sysg` tracks optional SoftSchema `pinned_index` closed-scope
+and cross-thread cleanup polish.
 
 ## Overview
 
@@ -225,7 +232,7 @@ final 32 pt title bar and source-qualified history stack:
 | Layer 1 | `codex/native-navigation-history` (#930) | `mb-ueoy` | Rebased native title-bar history controls, fullscreen `trailingView` fix, zero-eager-byte `view-header.js` icon ID, `page-labels.js` view coverage, `page-labels-session.js` fix, split macOS changelog, plan spec |
 | Layer 2 | `codex/source-qualified-routing` (#940) | `mb-rldo` | Rebased `/tree/worktree/`, `/tree/branch/`, `/tree/rev/`, `/tree/pull/` server routes, isolated checkout readers, subcommand CLI golden/parity alignment |
 | Layer 3 | `codex/source-qualified-browser` (#941) | `mb-c5ab` | Rebased browser/CLI source-qualified integration, final 32 pt centered title bar + Source Sans 3 fonts + inline Copy/Open buttons, `trailingView` fullscreen fix, `navigation.js` `\\`/`\0` guard fix, `LiveMetabTests` fix, startup-budget headroom via deferred extraction |
-| Layer 4 | `fix_webview_swipe_navigation` (new PR) | `mb-9hs0`, `mb-f94s` | Strictly additive native macOS polish + bug fixes: disable `WKWebView` swipe on `FolderPage` (`WebPane` unchanged), AppKit fluid swipe tracking + `HorizontalScrollProbe` + `SwipeIndicatorView` edge chevron pill + `NavigationArrow.pulse()`, `⌘←`/`⌘→` equivalence outside text editing, subtle `#preview-pane` transition |
+| Layer 4 | `fix_webview_swipe_navigation` (#1209) | `mb-9hs0`, `mb-f94s` | Strictly additive native macOS polish + bug fixes: disable `WKWebView` swipe on `FolderPage` (`WebPane` unchanged), AppKit fluid swipe tracking + `HorizontalScrollProbe` + `SwipeIndicatorView` rounded-square edge chevron + `NavigationArrow.pulse()`, unified right-aligned clickable URL + trailing arrow button with pure AppKit tooltips, `⌘←`/`⌘→` equivalence outside text editing, subtle `#preview-pane` transition |
 
 ### Layer 4 Component Design: Native Swipe Navigation, `⌘←`/`⌘→`, and Content Transition
 
@@ -360,7 +367,7 @@ must be entered synchronously on a `.began` or early `.changed` scroll event:
 
 ### Layer 1: Rebase and Stabilize Pull Request #930 (`mb-ueoy`)
 
-- [ ] (`mb-ueoy`) Rebase `codex/native-navigation-history` onto current `origin/main`,
+- [x] (`mb-ueoy`) Rebase `codex/native-navigation-history` onto current `origin/main`,
   fix `NavigationTitleBar.refit()` with `trailingView: NSView` (fullscreen safety), move
   the file icon ID lookup out of eager `app.js` into on-demand `view-header.js` so eager
   startup scripts add 0 bytes and pass `devtools.check_startup_scripts`, fix
@@ -368,19 +375,21 @@ must be entered synchronously on a `.began` or early `.changed` scroll event:
   labels for current `main` views, reconcile `view-header.js` and
   `checkout-ref-selector-chrome.mjs`, split macOS changelog bullets into
   `apps/macos/changelog.d/`, update renamed doc paths, and verify with `make lint-check`
-  and `make -C apps/macos test`.
+  and `make -C apps/macos test`. Merged in #930 (`113db55ee`).
 
 ### Layer 2: Rebase and Stabilize Pull Request #940 (`mb-rldo`)
 
-- [ ] (`mb-rldo`) Rebase `codex/source-qualified-routing` onto Layer 1 (#930), resolving
+- [x] (`mb-rldo`) Rebase `codex/source-qualified-routing` onto Layer 1 (#930), resolving
   conflicts in `checkout_store.py`, `git/content_routes.py`, `server.py`,
   `arch-parity-registry.md`, `Makefile`, and `tests/golden/cli-api-shell.tryscript.md`
-  against `main`’s subcommand CLI and checkout store, and verify with `make lint-check`
-  and the checkout/route test suites.
+  against `main`’s subcommand CLI and checkout store, isolate SoftSchema `pinned_index`
+  per `source_identity` with detached readers and scope cleanup, enforce `max_files` on
+  `GitRootIndexMemo`, and verify with `make lint-check` and the checkout/route test
+  suites. Merged in #940 (`5dae89531`).
 
 ### Layer 3: Rebase and Stabilize Pull Request #941 (`mb-c5ab`)
 
-- [ ] (`mb-c5ab`) Rebase `codex/source-qualified-browser` onto Layer 2 (#940),
+- [x] (`mb-c5ab`) Rebase `codex/source-qualified-browser` onto Layer 2 (#940),
   preserving its 32 pt centered `NavigationTitleBar`, `NativeInterfaceFont`, bundled
   Source Sans 3 faces, inline Copy/Open buttons, and source-qualified browser/CLI
   integration while fixing: `NavigationTitleBar.refit()` fullscreen `trailingView`,
@@ -388,24 +397,26 @@ must be entered synchronously on a `.began` or early `.changed` scroll event:
   `FolderPage.init(..., revealInFinder:)` in `LiveMetabTests.swift`, `cli/show_cli.py`,
   `counterpart.py`, `pull-page.js`, `main-tabs.js`, `source-freshness.js`,
   `source-ref-selector.js`, `check_parity.py`, `check_startup_scripts.py` (restoring
-  eager headroom via deferred extraction of non-first-paint helpers rather than deleting
-  comments), and `apps/macos/scripts/test-scripts.sh`.
+  eager headroom via moving view-phase helpers into `plugin-sdk-views.js` rather than
+  deleting comments), and `apps/macos/scripts/test-scripts.sh`. Merged in #941
+  (`101e65b6c`).
 
 ### Layer 4: Strictly Additive macOS Swipe, `⌘←`/`⌘→`, and Content Transition (`mb-9hs0`, `mb-f94s`)
 
-- [ ] (`mb-9hs0`) Disable `webView.allowsBackForwardNavigationGestures` on `FolderPage`
+- [x] (`mb-9hs0`) Disable `webView.allowsBackForwardNavigationGestures` on `FolderPage`
   (leaving `WebPane` unchanged); implement `SwipeNavigation` pure state machine and
-  `HorizontalScrollProbe` in `ShellCore`, `SwipeIndicatorView` edge chevron pill in
-  `ShellViews` / `WebContainerView`, `DropAwareWebView.scrollWheel(with:)` wired to
-  `NSEvent.trackSwipeEvent`, and `NavigationArrow.pulse()` on commit in
-  `NavigationTitleBar` / `BrowserWindowController`, with unit and real `WKWebView`
-  tests.
-- [ ] (`mb-f94s`) Add `⌘←` / `⌘→` equivalence to `⌘[` / `⌘]` on `FolderPage` (preserving
+  `HorizontalScrollProbe` in `ShellCore`, `SwipeIndicatorView` rounded-square edge
+  chevron in `ShellViews` / `WebContainerView`, `DropAwareWebView.scrollWheel(with:)`
+  wired to `NSEvent.trackSwipeEvent`, `NavigationArrow.pulse()` on commit, and the
+  right-aligned unified clickable URL + trailing outward-arrow button with pure AppKit
+  tooltips in `NavigationTitleBar` / `BrowserWindowController`, with unit and real
+  `WKWebView` tests. Merged in #1209 (`aa5589531`).
+- [x] (`mb-f94s`) Add `⌘←` / `⌘→` equivalence to `⌘[` / `⌘]` on `FolderPage` (preserving
   line-start/line-end cursor motion inside native `NSTextView` and web editable inputs,
   leaving `WebPane` unchanged); implement the subtle `#preview-pane`-only directional
   history transition in deferred shell code (honoring `prefers-reduced-motion: reduce`);
   add AppKit, WebKit, and browserless regression tests; update user/architecture docs,
-  hand checks, and `apps/macos/changelog.d/`.
+  hand checks, and `apps/macos/changelog.d/`. Merged in #1209 (`aa5589531`).
 
 ## Testing Strategy
 

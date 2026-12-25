@@ -101,14 +101,6 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
-- [Navigation history stack stabilization and macOS native polish](specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md):
-  four-layer approved plan (`mb-b4sq`; D1–D6 settled) stabilizing formal stack #942
-  (pull requests #930, #940, and #941) against `main` (fullscreen `trailingView` fix,
-  first-principles eager startup-script tiering, `navigation.js` path-validation fix,
-  and subcommand CLI alignment) and adding Layer 4 as a strictly additive native macOS
-  layer replacing WebKit’s full-frame white-backdrop swipe on folder windows with AppKit
-  fluid swipe tracking, an edge chevron pill, title-bar button pulse, `⌘←`/`⌘→`
-  equivalence, and a subtle `#preview-pane`-only transition
 - [Badge, chip, and icon system rigor](specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
   four-phase approved plan (`mb-sxf3`; D1–D4 settled) stabilizing optical alignment of
   badge text and icons (lowercase `e`-crossbar target, removing double offsets),
@@ -224,6 +216,18 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Navigation history stack stabilization and macOS native polish](specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md):
+  All four layers of formal stack #942 merged onto `main` (#930 at `113db55ee`, #940 at
+  `5dae89531`, #941 at `101e65b6c`, #1209 at `aa5589531`; `mb-b4sq` closed; superseded
+  draft #927 closed), shipping source-qualified `/tree/...` Git routes and isolated
+  request readers, the 32 pt centered Source Sans 3 macOS title bar with inline Copy and
+  unified right-aligned clickable URL + outward-arrow controls and pure AppKit tooltips,
+  native AppKit trackpad swipe navigation with a rounded-square edge chevron and arrow
+  pulse (`WebPane` unchanged), `⌘←`/`⌘→` equivalence outside text editing, and a subtle
+  `#preview-pane`-only directional transition.
+  Optional SoftSchema `pinned_index` closed-scope/cross-thread cleanup remains tracked
+  under `mb-sysg`.
 
 - [Status messages, error surfacing, and compatibility rigor](specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md):
   Phases 1–3 merged to `main` in formal stacks #1159 (`8b29a1270`), #1176 (`07ba16f6a`),
