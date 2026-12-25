@@ -1,13 +1,13 @@
 # Source Sessions and Pins
 
-**Status:** Implemented: one active subject per server process, either a folder’s
-working tree or a pinned revision, of a mirror or of a repository folder’s own checkout;
-the content-source contract and capabilities; `GitPath` projection on every content
-route; switching the pin within one store; a folder’s server showing a
+**Status:** Implemented: one default active subject per server process, either a
+folder’s working tree or a pinned revision, of a mirror or of a repository folder’s own
+checkout; explicit per-request source-qualified reads (`_mb_source`, `_mb_revision`,
+`tree_view`, and `/raw-worktree`) that isolate their own readers without moving the
+process default; the content-source contract and capabilities; `GitPath` projection on
+every content route; switching the pin within one store; a folder’s server showing a
 [revision of its own checkout](#revisions-of-a-checkout) in its working tree’s place
 ([Open Modes](arch-open-modes.md), `mb-8ob8`); and the pin guard.
-A server that serves several subjects at once is not designed: it would need
-subject-qualified addresses on every route.
 
 A server’s root, and whether it is a folder or a mirror, are fixed for its life
 ([Open Modes](arch-open-modes.md)). Its **subject** is the view it shows now: a folder’s

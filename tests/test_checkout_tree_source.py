@@ -7,12 +7,14 @@ import os
 from pathlib import Path
 
 import pytest
+from starlette.testclient import TestClient
 
+from metabrowser import server
 from metabrowser.builtin_plugins.sqlite.database import subject_key
 from metabrowser.checkout_revisions import CheckoutRevisions
 from metabrowser.git import file_ages_service as ages_service
 from metabrowser.git.content_routes import _git_ages_status
-from metabrowser.git.tree_source import GitPath, GitRevisionSubject
+from metabrowser.git.tree_source import GitPath, GitRevisionSubject, GitRootIndexMemo, GitTreeSource
 from metabrowser.mirror_refresh import InvalidSelectionError, SelectionNotFoundError
 from metabrowser.source import (
     AttachedFilesystemSubject,
@@ -137,3 +139,145 @@ def test_invalid_tree_source_is_refused_before_repository_discovery(tmp_path: Pa
                 pytest.fail("opened revision syntax as an object ID")
 
     asyncio.run(read())
+
+
+def test_root_index_memo_respects_lower_max_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_installed_git(monkeypatch)
+    root = build_checkout(tmp_path.resolve())
+    checkout = CheckoutRevisions(root)
+
+    async def read() -> None:
+        memo = GitRootIndexMemo()
+        async with checkout.open_tree_source(TreeSource("branch", "feature")) as subject:
+            assert isinstance(subject, GitRevisionSubject)
+            target = subject.command_target
+            tree_oid = subject.tree_oid
+        wide = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=100)
+        wide.share_root_index(memo)
+        narrow = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=1)
+        try:
+            wide_index = await wide.blob_index()
+            assert wide_index is not None and len(wide_index.blobs) > 1
+            narrow.share_root_index(memo)
+            assert await narrow.blob_index() is None
+            # Also exercise lookup when memo is populated after share_root_index.
+            late = GitTreeSource(target=target, root_tree_oid=tree_oid, max_files=1)
+            late.share_root_index(memo)
+            try:
+                assert await late.blob_index() is None
+            finally:
+                await late.aclose()
+        finally:
+            await narrow.aclose()
+            await wide.aclose()
+
+    asyncio.run(read())
+
+
+def test_qualified_softschema_reads_do_not_leak_leases_or_cross_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admit_installed_git(monkeypatch)
+    root = tmp_path.resolve() / "softschema-checkout"
+    root.mkdir()
+    git(root, "init", "-q", "--initial-branch=main")
+    (root / "README.md").write_text("# Root\n", encoding="utf-8")
+    git(root, "add", "README.md")
+    git(root, "commit", "-q", "-m", "initial")
+    base = git(root, "rev-parse", "HEAD")
+
+    # branch-a: SoftSchema collection with example:Item/v1
+    git(root, "checkout", "-q", "-b", "branch-a", base)
+    docs = root / "docs"
+    docs.mkdir(exist_ok=True)
+    (docs / "item.schema.json").write_text(
+        '{"type":"object","x-softschema":{"contract":"example:Item/v1"}}\n',
+        encoding="utf-8",
+    )
+    (docs / "items.yaml").write_text(
+        "softschema: example:Item/v1\nname: alpha\n",
+        encoding="utf-8",
+    )
+    git(root, "add", "docs")
+    git(root, "commit", "-q", "-m", "add branch-a softschema")
+
+    # branch-b: plain docs folder without SoftSchema
+    git(root, "checkout", "-q", "-b", "branch-b", base)
+    docs.mkdir(exist_ok=True)
+    (docs / "plain.md").write_text("# Plain docs\n", encoding="utf-8")
+    git(root, "add", "docs")
+    git(root, "commit", "-q", "-m", "add branch-b plain docs")
+
+    # branch-c: SoftSchema collection with example:Note/v1
+    git(root, "checkout", "-q", "-b", "branch-c", base)
+    docs.mkdir(exist_ok=True)
+    (docs / "note.schema.json").write_text(
+        '{"type":"object","x-softschema":{"contract":"example:Note/v1"}}\n',
+        encoding="utf-8",
+    )
+    (docs / "notes.yaml").write_text(
+        "softschema: example:Note/v1\nname: gamma\n",
+        encoding="utf-8",
+    )
+    git(root, "add", "docs")
+    git(root, "commit", "-q", "-m", "add branch-c softschema")
+    git(root, "checkout", "-q", "main")
+
+    wire = GitPath((b"docs",)).to_wire()
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+    try:
+        with TestClient(server.app) as client:
+            # Request 1 caches folder scope for branch-a; Request 2 must not hit 409 source_changed.
+            file_a = client.get(
+                "/api/file", params={"path": wire, "_mb_source": "/tree/branch/branch-a/"}
+            )
+            assert file_a.status_code == 200
+            views_a = [
+                v["id"] if isinstance(v, dict) else v for v in file_a.json().get("views", [])
+            ]
+            assert "table" in views_a, views_a
+
+            # Branch-b has no SoftSchema collection and must not inherit branch-a's table offer.
+            file_b = client.get(
+                "/api/file", params={"path": wire, "_mb_source": "/tree/branch/branch-b/"}
+            )
+            assert file_b.status_code == 200
+            views_b = [
+                v["id"] if isinstance(v, dict) else v for v in file_b.json().get("views", [])
+            ]
+            assert "table" not in views_b, views_b
+
+            # wait=0 starts a detached background scan that must survive response teardown.
+            col_a0 = client.get(
+                "/api/plugin/softschema/collection",
+                params={"path": wire, "_mb_source": "/tree/branch/branch-a/"},
+            )
+            assert col_a0.status_code == 200
+            col_a1 = client.get(
+                "/api/plugin/softschema/collection",
+                params={"path": wire, "wait": "1", "_mb_source": "/tree/branch/branch-a/"},
+            )
+            assert col_a1.status_code == 200
+            assert col_a1.json()["state"] == "ready"
+
+            tables_a = client.get(
+                "/api/plugin/table/tables",
+                params={"path": wire, "wait": "1", "_mb_source": "/tree/branch/branch-a/"},
+            )
+            assert tables_a.status_code == 200
+            ids_a = [t["id"] for t in tables_a.json()["tables"]]
+            assert any("Item" in tid for tid in ids_a), ids_a
+
+            # Branch-c must return its own Note table, never branch-a's Item table.
+            tables_c = client.get(
+                "/api/plugin/table/tables",
+                params={"path": wire, "wait": "1", "_mb_source": "/tree/branch/branch-c/"},
+            )
+            assert tables_c.status_code == 200
+            ids_c = [t["id"] for t in tables_c.json()["tables"]]
+            assert any("Note" in tid for tid in ids_c), ids_c
+            assert not any("Item" in tid for tid in ids_c), ids_c
+    finally:
+        server._set_root_dir(Path.cwd())  # pyright: ignore[reportPrivateUsage]

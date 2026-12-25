@@ -22,13 +22,18 @@ if TYPE_CHECKING:
     from .source import CollectionSource
 
 
+_CacheKey = tuple[str, str]
+
+
 @dataclass
 class _State:
     generation: int
     loop: asyncio.AbstractEventLoop
-    scopes: OrderedDict[str, DirectoryRef | None] = field(default_factory=OrderedDict)
-    scans: OrderedDict[str, asyncio.Task[CollectionVersion]] = field(default_factory=OrderedDict)
-    refresh: dict[str, float] = field(default_factory=dict)
+    scopes: OrderedDict[_CacheKey, int | None] = field(default_factory=OrderedDict)
+    scans: OrderedDict[_CacheKey, asyncio.Task[CollectionVersion]] = field(
+        default_factory=OrderedDict
+    )
+    refresh: dict[_CacheKey, float] = field(default_factory=dict)
 
 
 _state: _State | None = None
@@ -49,10 +54,13 @@ def _current(folder: DirectoryRef) -> _State:
 
 async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
     state = _current(folder)
-    wire = folder.identity
-    if wire in state.scopes:
-        state.scopes.move_to_end(wire)
-        return state.scopes[wire]
+    key = (folder.source_identity, folder.identity)
+    if key in state.scopes:
+        state.scopes.move_to_end(key)
+        depth = state.scopes[key]
+        if depth is None:
+            return None
+        return folder if depth == len(folder.parts) else await folder.ancestor(depth)
     remaining = offer.OFFER_ENTRY_LIMIT
     todo = [folder]
     samples = 0
@@ -115,16 +123,17 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
         b"/".join(folder.parts[len(prefix) :]).decode("utf-8")
     except UnicodeDecodeError:
         offered = False
+    depth = len(prefix) if offered else None
     root = (
-        await folder.ancestor(len(prefix))
-        if offered and prefix != folder.parts
+        await folder.ancestor(depth)
+        if depth is not None and depth != len(folder.parts)
         else folder
         if offered
         else None
     )
     folder.require_active()
     if readable:
-        state.scopes[wire] = root
+        state.scopes[key] = depth
         if len(state.scopes) > 128:
             state.scopes.popitem(last=False)
     return root
@@ -134,20 +143,21 @@ async def offers_pinned(folder: DirectoryRef) -> bool:
     return await _scope(folder) is not None
 
 
-async def _scan(folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
-    try:
-        snapshot = await scan_pinned_collection(root)
-    except SourceChangedError:
-        raise
-    except Exception:
-        folder.require_active()
-        logging.getLogger(__name__).exception("Pinned collection scan failed")
-        return CollectionVersion(indexing=False, failed=True)
-    generation = await asyncio.to_thread(
-        lambda: hashlib.sha256(snapshot.snapshot_json().encode()).hexdigest()[:24]
-    )
-    folder.require_active()
-    return CollectionVersion(snapshot, generation, indexing=False, cache_available=False)
+async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
+    async with root.detached() as scan_root:
+        try:
+            snapshot = await scan_pinned_collection(scan_root)
+        except SourceChangedError:
+            raise
+        except Exception:
+            scan_root.require_active()
+            logging.getLogger(__name__).exception("Pinned collection scan failed")
+            return CollectionVersion(indexing=False, failed=True)
+        generation = await asyncio.to_thread(
+            lambda: hashlib.sha256(snapshot.snapshot_json().encode()).hexdigest()[:24]
+        )
+        scan_root.require_active()
+        return CollectionVersion(snapshot, generation, indexing=False, cache_available=False)
 
 
 def _consume_scan_failure(task: asyncio.Task[CollectionVersion]) -> None:
@@ -161,9 +171,14 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
     if root is None:
         raise NoTableSourceError("This folder has no collection table.")
     state = _current(folder)
-    key = root.identity
+    key = (folder.source_identity, root.identity)
     task = state.scans.get(key)
-    if task is None or (task.done() and time.monotonic() >= state.refresh.get(key, float("inf"))):
+    failed = task is not None and task.done() and (task.cancelled() or task.exception() is not None)
+    if (
+        task is None
+        or failed
+        or (task.done() and time.monotonic() >= state.refresh.get(key, float("inf")))
+    ):
         if key not in state.scans and len(state.scans) >= INDEX_LIMIT:
             old = next((name for name, scan in state.scans.items() if scan.done()), None)
             if old is None:

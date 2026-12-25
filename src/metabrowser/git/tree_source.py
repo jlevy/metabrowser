@@ -1257,13 +1257,19 @@ class GitTreeSource:
 
         return self._indexes.get(self._root_tree_oid)
 
+    @property
+    def shared_root_index(self) -> GitRootIndexMemo | None:
+        return self._root_indexes
+
     def share_root_index(self, memo: GitRootIndexMemo) -> None:
         """Reuse immutable root facts without extending this reader's lifetime."""
 
         self._root_indexes = memo
         cached = memo.get(self._target, self._root_tree_oid)
         if cached is not None:
-            self._indexes[self._root_tree_oid] = cached
+            self._indexes[self._root_tree_oid] = (
+                cached if len(cached.blobs) <= self._max_files else None
+            )
 
     def resolve(self, identity: str) -> ContentHandle | None:
         """Sync cache lookup. Walks use :meth:`resolve_path`."""
@@ -1564,8 +1570,9 @@ class GitTreeSource:
             return self._indexes[tree_oid]
         shared = self._root_indexes if tree_oid == self._root_tree_oid else None
         if shared is not None and (cached := shared.get(self._target, tree_oid)) is not None:
-            self._indexes[tree_oid] = cached
-            return cached
+            result = cached if len(cached.blobs) <= self._max_files else None
+            self._indexes[tree_oid] = result
+            return result
         try:
             payload = await run_git(
                 [*_MAILMAP_ARGS, "ls-tree", "-r", "-z", "--full-tree", tree_oid],
@@ -1852,6 +1859,7 @@ class GitRevisionSubject:
         ref: str | None = None,
     ) -> None:
         self._identity = f"{store_identity}:{commit_oid}"
+        self._store_identity = store_identity
         self._commit_oid = commit_oid
         self._ref = ref
         self._tree_oid = tree_oid
@@ -1861,6 +1869,10 @@ class GitRevisionSubject:
     @property
     def identity(self) -> str:
         return self._identity
+
+    @property
+    def store_identity(self) -> str:
+        return self._store_identity
 
     @property
     def commit_oid(self) -> str:

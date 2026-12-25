@@ -557,6 +557,7 @@ class SourceSession:
     subject: RepositorySubject
     generation: int
     lease: SourceLease
+    request_scoped: bool = False
 
     @property
     def content(self) -> ContentSource:
@@ -678,7 +679,12 @@ async def close_owned_subject() -> None:
 def source_for_read(subject: RepositorySubject) -> Generator[None, None, None]:
     """Select an open subject for reads in this task without changing the server's pin."""
 
-    session = SourceSession(subject, _generation, SourceLease(generation=_generation))
+    session = SourceSession(
+        subject,
+        _generation,
+        SourceLease(generation=_generation),
+        request_scoped=True,
+    )
     token = _read_session.set(session)
     try:
         yield
