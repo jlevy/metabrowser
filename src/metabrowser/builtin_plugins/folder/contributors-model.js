@@ -59,7 +59,7 @@ const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
 function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -577,34 +577,6 @@ function parseGitHubSnapshot(ghSnapshot) {
   }
 
   return { env, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
-}
-
-/**
- * Whether an automatic background GitHub enrichment POST is held back by a cached non-retryable
- * outcome (signed out, missing `gh`, rate limit, error, cache refusal).
- *
- * @param {unknown} ghSnapshot
- * @returns {boolean}
- */
-export function isGitHubEnrichmentHeld(ghSnapshot) {
-  if (!ghSnapshot || typeof ghSnapshot !== "object") {
-    return false;
-  }
-  const rec = /** @type {Record<string, unknown>} */ (ghSnapshot);
-  if (rec.state === "not_github") {
-    return true;
-  }
-  const sdk = refreshOutcomeSdk();
-  const reason = typeof rec.reason === "string" ? rec.reason : "";
-  if (sdk.refreshOutcomePolicy(reason)?.autoPause === true) {
-    return true;
-  }
-  const last =
-    rec.last_refresh && typeof rec.last_refresh === "object"
-      ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-      : null;
-  const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  return sdk.refreshOutcomePolicy(outcome)?.autoPause === true;
 }
 
 /**
@@ -1352,6 +1324,15 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         message: isRateLimited
           ? sdk.rateLimitText(null)
           : "Could not load GitHub contributor profiles; showing local Git data.",
+        ...noticeOffer("retry"),
+      });
+    }
+    const hold = sdk.refreshWork(null, gh).hold;
+    if (!githubNotice.show && !ghHasData && hold !== null) {
+      githubNotice = Object.freeze({
+        show: true,
+        severity: "warning",
+        message: sdk.refreshHoldText(hold, hold.retry_at),
         ...noticeOffer("retry"),
       });
     }

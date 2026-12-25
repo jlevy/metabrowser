@@ -612,9 +612,11 @@ function sourceDisplayLabel(id) {
  *   updatesError?: unknown,
  *   ghError?: unknown,
  *   updatesLoading?: boolean,
+ *   githubInFlight?: boolean,
  *   pinStale?: boolean,
  *   actorNameHint?: string | null,
- * }} [options]
+ * }} [options] `githubInFlight` is the GitHub activity handle's `mb.refreshWork` verdict
+ *   (`in_flight`), the only reason to say GitHub activity is on its way
  * @returns {ActivityViewDescription}
  */
 export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiState, options = {}) {
@@ -904,7 +906,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       .map((s) => `${s.label} since ${s.coversSinceLabel}`);
     if (bounds.length > 0) {
       coverageSummary = bounds.join(" · ");
-    } else if (coverage.some((s) => s.state === "pending" && s.id === "github-activity")) {
+    } else if (options.githubInFlight === true) {
       coverageSummary = "Showing local Git activity while GitHub activity refreshes.";
     }
   }

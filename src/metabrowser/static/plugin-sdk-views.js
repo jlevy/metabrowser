@@ -4833,6 +4833,7 @@
      *   inFlight: Promise<unknown> | null,
      *   inFlightIsRefresh: boolean,
      *   inFlightOptionsKey: string | null,
+     *   tracked: number,
      *   epoch: number,
      *   invalidatedWhileHeld: boolean,
      *   disposed: boolean,
@@ -5558,6 +5559,19 @@
       }
     }
 
+    /**
+     * The freshness a handle reports: a settled snapshot whose source still has work in
+     * flight (`controls.track`) reads `refreshing`, so no view sees a gap between a read
+     * and the request it starts.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {MetabrowserFreshness}
+     */
+    function reportedFreshness(proj) {
+      const freshness = OBJECT_VALID_FRESHNESS.has(proj.freshness) ? proj.freshness : "absent";
+      return freshness === "current" && proj.tracked > 0 ? "refreshing" : freshness;
+    }
+
     /** @param {ActiveProjection} proj @param {unknown} snapshot */
     function applyProjectionSnapshot(proj, snapshot) {
       proj.value = snapshot;
@@ -5724,6 +5738,30 @@
                   : "error";
             notifyProjection(target);
           },
+          /** @param {Promise<unknown>} work */
+          track(work) {
+            if (!target || target.disposed || activeProjections.get(key) !== target) {
+              return;
+            }
+            const owner = target;
+            const before = reportedFreshness(owner);
+            owner.tracked += 1;
+            if (reportedFreshness(owner) !== before) {
+              notifyProjection(owner);
+            }
+            const settle = () => {
+              const was = reportedFreshness(owner);
+              owner.tracked = Math.max(0, owner.tracked - 1);
+              if (
+                !owner.disposed &&
+                activeProjections.get(key) === owner &&
+                reportedFreshness(owner) !== was
+              ) {
+                notifyProjection(owner);
+              }
+            };
+            work.then(settle, settle);
+          },
         });
         const source = factory(ref, api, controls);
         const scope = source.scope ?? "revision";
@@ -5740,6 +5778,7 @@
           inFlight: null,
           inFlightIsRefresh: false,
           inFlightOptionsKey: null,
+          tracked: 0,
           epoch: 0,
           invalidatedWhileHeld: false,
           disposed: false,
@@ -5767,8 +5806,7 @@
       return Object.freeze({
         ref,
         get: () => retained.value,
-        freshness: () =>
-          OBJECT_VALID_FRESHNESS.has(retained.freshness) ? retained.freshness : "absent",
+        freshness: () => reportedFreshness(retained),
         error: () => retained.error,
         /** @param {unknown} [options] */
         refresh: (options) =>
@@ -6139,6 +6177,81 @@
       : `GitHub rate limit reached. Next attempt after ${when}.`;
   }
 
+  // What a reader is told when the server would refuse an automatic ask (an envelope's
+  // `hold`, `RefreshHold` in `builtin_plugins/github/repository_snapshot.py`, whose reasons
+  // `tests/test_refresh_outcome_parity.py` checks against these keys). A rate limit says
+  // `rateLimitText`, as every other GitHub surface does.
+  /** @type {Readonly<Record<Exclude<RefreshHoldReason, "rate_limit">, string>>} */
+  const REFRESH_HOLD_TEXT = Object.freeze({
+    budget_floor: "Background GitHub updates are paused to keep rate limit for your own requests.",
+    self_ceiling: "Background GitHub updates are paused for this hour.",
+    backoff: "Waiting before asking GitHub again.",
+  });
+
+  /**
+   * What *hold* says to a reader, with *when*, the time its `retry_at` names as the surface
+   * shows a time, or null when it names none.
+   *
+   * @param {RefreshHold} hold
+   * @param {string | null} when
+   * @returns {string}
+   */
+  function refreshHoldText(hold, when) {
+    if (hold.reason === "rate_limit") {
+      return rateLimitText(when);
+    }
+    const text = REFRESH_HOLD_TEXT[hold.reason];
+    return when === null ? text : `${text} Next attempt after ${when}.`;
+  }
+
+  /** @param {unknown} value @returns {RefreshHold | null} */
+  function readRefreshHold(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (value);
+    const reason = rec.reason;
+    if (reason !== "rate_limit" && !Object.hasOwn(REFRESH_HOLD_TEXT, String(reason))) {
+      return null;
+    }
+    return Object.freeze({
+      reason: /** @type {RefreshHoldReason} */ (reason),
+      retry_at: typeof rec.retry_at === "string" && rec.retry_at ? rec.retry_at : null,
+    });
+  }
+
+  /**
+   * What a GitHub snapshot's handle is doing, the one answer every view paints from:
+   * `in_flight` only while the handle's own request is (`pending` or `refreshing`) or the
+   * server's job runs (`refreshing` on the envelope); `failed` when the handle's request
+   * failed, which outranks an envelope's `refreshing` because a handle whose poll failed
+   * no longer follows that job; `held` when the envelope says an automatic ask would be
+   * refused now (`hold`); and otherwise `idle`. No absence of data is read as work on its
+   * way.
+   *
+   * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null} handle
+   * @param {unknown} [snapshot] the envelope, when the caller holds a newer one than the handle
+   * @returns {RefreshWork}
+   */
+  function refreshWork(handle, snapshot = handle?.get()) {
+    const env =
+      snapshot && typeof snapshot === "object"
+        ? /** @type {Record<string, unknown>} */ (snapshot)
+        : null;
+    const freshness = handle ? handle.freshness() : "absent";
+    if (freshness === "pending" || freshness === "refreshing") {
+      return Object.freeze({ state: "in_flight", hold: null });
+    }
+    if (freshness === "error" || handle?.error()) {
+      return Object.freeze({ state: "failed", hold: null });
+    }
+    if (env?.refreshing === true) {
+      return Object.freeze({ state: "in_flight", hold: null });
+    }
+    const hold = readRefreshHold(env?.hold);
+    return Object.freeze({ state: hold === null ? "idle" : "held", hold });
+  }
+
   /**
    * What a refresh that ended with *outcome* says: the surface's own words for it, the
    * shared policy's fixed copy, or *fallback* for any outcome neither names.
@@ -6172,6 +6285,55 @@
       : policy.action === "update_gh"
         ? "update"
         : undefined;
+  }
+
+  /**
+   * Whether an automatic ask for *snapshot* would be refused, so none is sent: a
+   * repository not on GitHub, an outcome whose policy pauses watching, or the envelope's
+   * `hold`. A reader's own ask (*readersOwn*) passes every hold but a rate limit, as the
+   * server's verdict does (`snapshot_verdict`).
+   *
+   * @param {unknown} snapshot
+   * @param {{readersOwn?: boolean}} [options]
+   * @returns {boolean}
+   */
+  function autoRefreshHeld(snapshot, options = {}) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (snapshot);
+    if (rec.state === "not_github") {
+      return true;
+    }
+    const hold = readRefreshHold(rec.hold);
+    if (hold !== null && (options.readersOwn !== true || hold.reason === "rate_limit")) {
+      return true;
+    }
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    if (refreshOutcomePolicy(reason)?.autoPause === true) {
+      return true;
+    }
+    const last =
+      rec.last_refresh && typeof rec.last_refresh === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+        : null;
+    const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+    return refreshOutcomePolicy(outcome)?.autoPause === true;
+  }
+
+  /**
+   * Report *work*, the request a projection's read or resume started, in flight until it
+   * settles (`controls.track`), so a view never sees the gap between the two.
+   *
+   * @param {MetabrowserProjectionControls | undefined} controls
+   * @param {Promise<unknown>} work
+   */
+  function trackWork(controls, work) {
+    if (typeof controls?.track === "function") {
+      controls.track(work);
+    } else {
+      void work;
+    }
   }
 
   /**
@@ -6787,22 +6949,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true) {
-          return false;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return false;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        if (refreshOutcomePolicy(outcome)?.autoPause === true) {
-          return false;
-        }
-        return true;
+        return rec.refreshing !== true && !autoRefreshHeld(rec);
       }
 
       /** @param {number} token */
@@ -6887,7 +7034,7 @@
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
             autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+            trackWork(controls, startBackgroundRefresh(token));
           }
           return snapshot;
         },
@@ -7012,7 +7159,7 @@
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
             autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+            trackWork(controls, startBackgroundRefresh(token));
           }
         },
         onInvalidate() {
@@ -7567,27 +7714,6 @@
         return env.state === "current" || env.state === "stale";
       }
 
-      /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
       /**
        * @param {unknown} snapshot
        * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean} | null}
@@ -7597,7 +7723,7 @@
           return null;
         }
         const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { readersOwn: Boolean(targetLogin) })) {
           return null;
         }
         const profiles =
@@ -7942,7 +8068,7 @@
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, targets);
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
           return snapshot;
@@ -8097,7 +8223,7 @@
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, targets);
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
         },
@@ -8482,27 +8608,6 @@
       }
 
       /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
-      /** @param {unknown} snapshot @returns {boolean} */
       function shouldAutoRefresh(snapshot) {
         if (!snapshot || typeof snapshot !== "object") {
           return false;
@@ -8512,7 +8617,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec)) {
           return false;
         }
         return true;
@@ -8758,7 +8863,10 @@
             const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, speculative ? { speculative: true } : {});
+            trackWork(
+              controls,
+              startBackgroundRefresh(token, speculative ? { speculative: true } : {}),
+            );
           }
           return snapshot;
         },
@@ -8910,7 +9018,10 @@
             cancelWork();
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(runToken, speculative ? { speculative: true } : {});
+            trackWork(
+              controls,
+              startBackgroundRefresh(runToken, speculative ? { speculative: true } : {}),
+            );
           }
         },
         /**
@@ -8927,7 +9038,7 @@
             autoRefreshWasSpeculative = false;
             if (shouldAutoRefresh(currentSnap)) {
               cancelWork();
-              void startBackgroundRefresh(runToken, {});
+              trackWork(controls, startBackgroundRefresh(runToken, {}));
             }
           }
         },
@@ -9010,27 +9121,6 @@
         return env.state === "current" || env.state === "stale";
       }
 
-      /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
       /**
        * Whether an initial read should kick off a background `POST /api/plugin/github/releases-refresh`.
        * When `repo_metadata` already holds the complete release list (`complete === true`), skip
@@ -9049,7 +9139,7 @@
         if (state !== "absent" && state !== "stale") {
           return null;
         }
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec)) {
           return null;
         }
         if (rec.backing === "repo_metadata") {
@@ -9376,7 +9466,7 @@
           if (body !== null) {
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, body);
+            trackWork(controls, startBackgroundRefresh(token, body));
           }
         }
         return snapshot;
@@ -9667,14 +9757,14 @@
             if (body !== null) {
               autoRefreshAttempted = true;
               autoRefreshWasSpeculative = speculative;
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           } else if (!speculative && autoRefreshWasSpeculative) {
             const body = autoRefreshBody(snapshot, false);
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
               cancelWork();
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
@@ -9693,7 +9783,7 @@
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
               cancelWork();
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
@@ -9955,12 +10045,11 @@
         return;
       }
       const snapshot = handle.get() ?? store.get({ type: "repository", id: "root" }) ?? null;
-      const metadataError = handle.error() ?? (handle.freshness() === "error" ? true : null);
       const licensePath = findRootLicensePath(catalog);
       const desc = headerRuntime.describeRepoStanding(snapshot, repoContext, {
         formatInteger: mb.formatInteger,
         licensePath,
-        metadataError,
+        inFlight: refreshWork(handle).state === "in_flight",
       });
       const rev =
         snapshot &&
@@ -10593,9 +10682,13 @@
     formatKpressError: formatKpressError,
     loadStructuredTree,
     REFRESH_OUTCOME_POLICIES,
+    REFRESH_HOLD_TEXT,
     isKnownRefreshFailure,
     refreshOutcomePolicy,
     rateLimitText,
+    refreshHoldText,
+    refreshWork,
+    autoRefreshHeld,
     refreshFailureText,
     setupHelp,
     shouldPauseRefreshWatch,

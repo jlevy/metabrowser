@@ -105,6 +105,8 @@ $ node tests/dom/repo-pulse-session.js
       "provisionalModes": {
         "pendingCold": "pending",
         "pendingCounters": 0,
+        "absentIdle": "quiet",
+        "absentHeld": "quiet",
         "quietSignedOut": "quiet",
         "quietCounters": 0,
         "hiddenLocal": "hidden"
@@ -404,6 +406,94 @@ $ node tests/dom/repo-pulse-session.js
         "hasMetaNotice": true,
         "metaRetryText": "Retry"
       }
+    },
+    {
+      "step": "Interleaving: GET absent then automatic POST keeps loading; a hold paints quiet and says why",
+      "held": {
+        "calls": {
+          "metaGet": 1,
+          "metaPost": 1
+        },
+        "beforePostAnswered": [
+          {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": false
+          },
+          {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": false
+          }
+        ],
+        "seenAfter": [
+          {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": false
+          },
+          {
+            "work": "held",
+            "standingMode": "quiet",
+            "hasData": false
+          },
+          {
+            "work": "held",
+            "standingMode": "quiet",
+            "hasData": false
+          }
+        ],
+        "afterPostAnswered": {
+          "work": "held",
+          "standingMode": "quiet",
+          "noticeText": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 2026-12-20T16:00:00Z.Retry",
+          "noticeButton": "Retry",
+          "aboutReserved": false
+        }
+      },
+      "job": {
+        "calls": {
+          "metaGet": 2,
+          "metaPost": 1
+        },
+        "beforePostAnswered": [
+          {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": false
+          },
+          {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": false
+          }
+        ],
+        "seenAfter": [
+          {
+            "work": "in_flight",
+            "standingMode": "pending",
+            "hasData": false
+          },
+          {
+            "work": "idle",
+            "standingMode": "ready",
+            "hasData": true
+          },
+          {
+            "work": "idle",
+            "standingMode": "ready",
+            "hasData": true
+          }
+        ],
+        "afterPostAnswered": {
+          "work": "idle",
+          "standingMode": "ready",
+          "noticeText": null,
+          "noticeButton": null,
+          "aboutReserved": false
+        }
+      },
+      "heldNoticeExpected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 2026-12-20T16:00:00Z."
     },
     {
       "step": "shared pulse-timeline-chart: describeBucketUnit, responsive pickAxisTicks, and Overview timeline DOM",

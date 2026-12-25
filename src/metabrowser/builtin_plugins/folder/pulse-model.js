@@ -58,7 +58,7 @@ export const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
 export function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -505,6 +505,15 @@ export function describeGitHubActivityNotice(ghAct, options) {
         noticeMessage = fallback;
         offer = noticeOffer("retry");
       }
+    }
+    // With nothing to show and nothing failed, an ask the server would refuse says why;
+    // a reader's own Retry asks past every hold but a rate limit.
+    const hold = sdk.refreshWork(null, ghAct).hold;
+    if (!showNotice && !ghHasData && hold !== null) {
+      showNotice = true;
+      noticeSeverity = "warning";
+      noticeMessage = sdk.refreshHoldText(hold, hold.retry_at);
+      offer = noticeOffer("retry");
     }
   }
   return Object.freeze({

@@ -2456,6 +2456,13 @@ type MetabrowserSdk = {
   isKnownRefreshFailure(outcome: string): outcome is RefreshFailureOutcome;
   refreshOutcomePolicy(outcome: string): RefreshOutcomePolicy | null;
   rateLimitText(when: string | null): string;
+  REFRESH_HOLD_TEXT: Readonly<Record<Exclude<RefreshHoldReason, "rate_limit">, string>>;
+  refreshHoldText(hold: RefreshHold, when: string | null): string;
+  refreshWork(
+    handle: Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null,
+    snapshot?: unknown,
+  ): RefreshWork;
+  autoRefreshHeld(snapshot: unknown, options?: { readersOwn?: boolean }): boolean;
   refreshFailureText(
     outcome: string,
     own: Readonly<Record<string, string>>,
@@ -4315,10 +4322,7 @@ declare global {
     revision: string | null;
     generation: string | null;
     refreshing: boolean;
-    hold: Readonly<{
-      reason: "rate_limit" | "budget_floor" | "self_ceiling" | "backoff";
-      retry_at: string | null;
-    }> | null;
+    hold: RefreshHold | null;
     last_refresh: Record<string, unknown> | null;
     latest_release_id: string | null;
     rows: ReadonlyArray<Record<string, unknown>>;
@@ -4408,6 +4412,11 @@ declare global {
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
     fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;
+    /**
+     * Report *work*, a request the source started after its read, as in flight: a settled
+     * handle reads `refreshing` until *work* settles, whatever its outcome.
+     */
+    track?(work: Promise<unknown>): void;
   }
   interface MetabrowserProjectionSource {
     scope?: MetabrowserObjectScope;
@@ -6162,6 +6171,14 @@ declare global {
     noticeVisible: boolean;
     severity: "warning" | "error";
   }>;
+  /** Why the server would refuse an automatic ask now (`RefreshHold` in `repository_snapshot.py`). */
+  type RefreshHoldReason = "rate_limit" | "budget_floor" | "self_ceiling" | "backoff";
+  type RefreshHold = Readonly<{ reason: RefreshHoldReason; retry_at: string | null }>;
+  /** What a GitHub snapshot's handle is doing, as `refreshWork` decides it. */
+  type RefreshWork = Readonly<{
+    state: "in_flight" | "failed" | "held" | "idle";
+    hold: RefreshHold | null;
+  }>;
   type MetabrowserOperationalStatus = OperationalStatus;
   type KpressStructuredFence = Readonly<{
     id: string;
@@ -6492,7 +6509,7 @@ declare global {
           formatInteger?: (n: number) => string;
           licensePath?: string | null;
           nowMs?: number;
-          metadataError?: unknown;
+          inFlight?: boolean;
         },
       ): MetabrowserRepoStandingDescription;
       renderRepoStandingHtml(

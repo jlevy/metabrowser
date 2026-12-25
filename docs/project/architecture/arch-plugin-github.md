@@ -1335,6 +1335,17 @@ null when nothing names it.
   Each ETag covers `hold`. Activity and releases also add the core budget’s admission to
   the token that keys their read memo, so a hold that begins or lifts rebuilds the
   envelope, and `/api/updates` with it.
+- **Readers paint from one answer.** `mb.refreshWork` (`static/plugin-sdk-views.js`)
+  reads a handle as `in_flight` only while its own request is pending or refreshing or
+  the envelope’s job runs, `failed` when its request failed, and `held` when the
+  envelope names a hold; nothing else is work on its way.
+  `controls.track` keeps a projection reading `refreshing` from its GET until the
+  automatic POST that GET started answers, so no paint falls between them.
+  Under a hold the header standing paints nothing, and the Pulse panel, Activity, and
+  Contributors say why with `refreshHoldText`, which words a rate limit as
+  `rateLimitText` does.
+  `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold; a
+  reader’s own ask is held only by a rate limit.
 
 ## Background Prefetch
 

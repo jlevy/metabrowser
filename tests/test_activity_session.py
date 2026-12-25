@@ -127,6 +127,19 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
     }
     assert step["rateLimitedNotice"]["show"] is True
     assert step["rateLimitedNotice"]["actionLabel"] == "Retry"
+    # Held GitHub activity is never described as on its way; the notice says why instead.
+    held = step["heldGithubActivity"]
+    assert "refreshes" not in (held["coverageSummary"] or "")
+    assert held["notice"]["show"] is True
+    assert held["notice"]["severity"] == "warning"
+    assert held["notice"]["message"] == held["expected"]
+    assert "cache" not in held["notice"]["message"].lower()
+    assert held["notice"]["actionLabel"] == "Retry"
+    in_flight = step["inFlightGithubActivity"]
+    assert in_flight == {
+        "coverageSummary": "Showing local Git activity while GitHub activity refreshes.",
+        "showNotice": False,
+    }
 
 
 def test_shared_updates_projection_preferred_view_and_counterpart_activity(
@@ -217,6 +230,13 @@ def test_mounted_streamlined_activity_view_lifecycle_disclosures_pagination_and_
         "coverageSummary": "Local Git only",
         "noticeCount": 0,
     }
+    # The automatic POST that stale GitHub activity sends is in flight between its read
+    # and its answer; an answer that leaves the shown revision alone is no new activity,
+    # so the feed is not read again for it.
+    stale = step["staleNotDue"]
+    assert stale["posts"] == 1
+    assert stale["whilePosting"]["feedReads"] == 1
+    assert stale["feedReadsAfter"] == stale["whilePosting"]["feedReads"]
 
 
 def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(

@@ -1104,6 +1104,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     }
     const rec = /** @type {Record<string, unknown>} */ (snap);
     if (rec.refreshing === true || ghFreshness === "refreshing") {
+      // While only the handle's own request is in flight (the automatic POST its read
+      // sent), the revision shown is the one the feed was built beside: note it, so an
+      // answer that leaves it unchanged is not taken for new GitHub activity.
+      const shown = typeof rec.revision === "string" && rec.revision ? rec.revision : null;
+      if (rec.refreshing !== true && lastSeenGhRevision === null && shown !== null) {
+        lastSeenGhRevision = shown;
+      }
       sawGhRefreshing = true;
       return;
     }
@@ -1396,6 +1403,9 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
         updatesError,
         ghError,
         updatesLoading,
+        githubInFlight: ghActivityHandle
+          ? mb.refreshWork(ghActivityHandle).state === "in_flight"
+          : false,
         pinStale,
       },
     );

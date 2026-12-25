@@ -15,7 +15,6 @@ import {
   describeContributorsView,
   formatContributorFragment,
   hasGitHubQueryMatch,
-  isGitHubEnrichmentHeld,
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
@@ -799,7 +798,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           ghFreshness !== "refreshing" &&
           ghFreshness !== "pending" &&
           ghSnap &&
-          !isGitHubEnrichmentHeld(ghSnap)
+          !mb.autoRefreshHeld(ghSnap)
         ) {
           const rec = /** @type {Record<string, unknown>} */ (ghSnap);
           const byOid =
@@ -1747,7 +1746,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       ghFreshness !== "pending" &&
       rawRows.length > 0 &&
       ghSnap &&
-      !isGitHubEnrichmentHeld(ghSnap)
+      !mb.autoRefreshHeld(ghSnap)
     ) {
       const ghObj = /** @type {Record<string, unknown>} */ (ghSnap);
       if (ghObj.refreshing !== true) {
