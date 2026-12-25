@@ -3427,3 +3427,281 @@
   border-color: var(--github-issue-not-planned);
   color: var(--github-issue-not-planned);
 }
+
+/* Pull Request Commits (`M`) tab and `/pull/<n>/commits/<sha>` single-commit view. */
+.github-pull-commits-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.github-commits-status {
+  padding: 12px 0;
+}
+
+.github-commits-cap {
+  margin: 0;
+}
+
+.github-commits-day-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-inline-start: 24px;
+}
+
+.github-commits-day-group::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  bottom: 0;
+  left: 8px;
+  width: 2px;
+  background: var(--border);
+}
+
+.github-commits-day-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.github-commits-day-icon {
+  position: absolute;
+  left: -24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.github-commits-day-icon svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.github-commits-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.github-commits-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.github-commit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.github-commit-row:first-child {
+  border-top: 0;
+}
+
+.github-commit-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.github-commit-row-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.github-commit-row-title {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+
+.github-commit-row-title:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.github-commit-body-toggle {
+  padding: 0 6px;
+  line-height: 1.2;
+}
+
+.github-commit-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.github-commit-row-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.github-commit-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-commit-stat-files {
+  color: var(--muted);
+}
+
+.github-commit-checks-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  font-size: var(--git-ref-font-size);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-commit-checks-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.github-commit-checks-icon svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.github-commit-checks-pass {
+  border-color: color-mix(in oklch, var(--status-success-text) 40%, var(--border));
+  color: var(--status-success-text);
+}
+
+.github-commit-checks-fail {
+  border-color: color-mix(in oklch, var(--status-error-text) 40%, var(--border));
+  color: var(--status-error-text);
+}
+
+.github-commit-checks-pending {
+  border-color: color-mix(in oklch, var(--status-warning-text) 40%, var(--border));
+  color: var(--status-warning-text);
+}
+
+.github-commit-checks-neutral {
+  color: var(--muted);
+}
+
+.github-commit-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.github-commit-body-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.github-commit-trailers {
+  margin: 0;
+  color: var(--muted);
+}
+
+.github-commit-detail-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.github-commit-detail-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.github-commit-detail-counter {
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-commit-detail-nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.github-commit-detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.github-commit-detail-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+}
+
+.github-commit-detail-meta,
+.github-commit-detail-rev {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.github-commit-verified-pill {
+  display: inline-flex;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid
+    color-mix(in oklch, var(--status-success-text) 40%, var(--border));
+  border-radius: var(--radius-chrome);
+  color: var(--status-success-text);
+  font-size: var(--git-ref-font-size);
+  font-weight: var(--weight-medium);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+}
+
+.github-commit-detail-parents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.github-commit-detail-diff {
+  min-width: 0;
+}

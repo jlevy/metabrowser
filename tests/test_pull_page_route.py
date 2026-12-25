@@ -160,7 +160,12 @@ def test_the_page_parses_no_html_but_through_the_inert_allowlist() -> None:
     assert 'parseFromString(mb.pulseGlyph?.(name) || "", "text/html")' in source
     assert "document.importNode(stackSvg, true)" in source
     assert "insertAdjacentHTML" not in source and "outerHTML" not in source
-    for shared_name in ("github-ui.js", "conversation-view.js", "metadata-rail.js"):
+    for shared_name in (
+        "github-ui.js",
+        "conversation-view.js",
+        "metadata-rail.js",
+        "pull-commits-view.js",
+    ):
         shared_src = (PAGE_JS.parent / shared_name).read_text(encoding="utf-8")
         assert "innerHTML" not in shared_src, shared_name
         assert "insertAdjacentHTML" not in shared_src and "outerHTML" not in shared_src, shared_name

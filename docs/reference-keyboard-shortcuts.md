@@ -43,6 +43,7 @@ work.
 | `C` | Contributors | A Git repository’s root is shown |
 | `M` | Treemap, from its map | A folder is shown |
 | `C` | Conversation | A pull request page is shown |
+| `M` | Commits, from co-*m*-mits | A pull request page is shown |
 | `D` | Docs: the changed documents, rendered | A pull request or stack page that changes a document is shown |
 | `G` | Changes, from chan-*g*es | A pull request or stack page is shown |
 | `R` | Guided Review, from guided P-*R*, a review | A pull request or stack page’s Guided Review tab is shown |

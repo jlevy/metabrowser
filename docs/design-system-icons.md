@@ -491,7 +491,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `REMOVE_GLYPH`, Lucide `x` | Plugin | Removes a table’s filter, at the end of its chip | `builtin_plugins/table/table-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `LIST_CLEAR_GLYPH`, Lucide `x` | Plugin | Clears a GitHub issues or pull requests list’s search query, at the end of its input | `builtin_plugins/github/github-list-chrome.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
-| `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+| `←` | Text | Return to the parent table, table catalog, or pull request commit list | `builtin_plugins/github/pull-commits-view.js`, `builtin_plugins/table/table-view.js` | The link’s | The link’s |
 | `👍` | Text | GitHub `+1` thumbs-up reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
 | `👎` | Text | GitHub `-1` thumbs-down reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
 | `😄` | Text | GitHub `laugh` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
