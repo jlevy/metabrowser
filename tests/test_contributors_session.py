@@ -312,3 +312,15 @@ def test_contributors_flicker_kill_preserves_loading_node(
     ]
     assert step["recreatedLoading"] == 0
     assert step["stylesheetRetrySucceeded"] is True
+
+
+def test_a_speculative_enrichment_target_is_asked_once_whoever_asks(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    """The GitHub contributors source owns the speculative ask that Contributors, a second
+    mount of it, and Overview's enrichment each make, under a server that leaves the
+    targets stale."""
+    step = steps["A speculative enrichment target is asked once, whoever asks"]
+    asked = step["targetsAsked"]
+    assert asked, step
+    assert len(asked) == len(set(asked)), step
