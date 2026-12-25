@@ -1717,15 +1717,17 @@ def refresh_wanted_from_snapshot(
     return verdict == "due"
 
 
-def envelope_hold(
-    view: ActivityView, snapshot: ActivitySnapshot, verdict: RefreshVerdict | None = None
-) -> RefreshHold | None:
-    """The hold *verdict*, or else an automatic ask for *view*, meets now; none while its job runs."""
+def envelope_hold(view: ActivityView, snapshot: ActivitySnapshot) -> RefreshHold | None:
+    """The hold the page's own automatic ask for *view* meets now; none while its job runs.
+
+    Every envelope names this one, whichever ask it answers, a read or a POST: a
+    speculative warm-up refused by its own share, or a reader's retry, learns its verdict
+    from the POST's ``refresh`` and never leaves the page a hold its automatic ask would
+    not meet.
+    """
     if view.repository is None or view.refreshing:
         return None
-    if verdict is None:
-        verdict = refresh_verdict_from_snapshot(view.repository, snapshot)
-    return verdict_hold(verdict)
+    return verdict_hold(refresh_verdict_from_snapshot(view.repository, snapshot))
 
 
 def refresh_wanted(
@@ -2319,11 +2321,10 @@ def build_activity_envelope(
     window: UpdatesWindow = UpdatesWindow.d30,
     now_s: int | None = None,
     branches: Sequence[str] = (),
-    verdict: RefreshVerdict | None = None,
 ) -> ActivityEnvelope:
     """Project a pre-read :class:`ActivitySnapshot` into ``GET /api/plugin/github/activity``.
 
-    Its ``hold`` is *verdict*'s, the one the caller's ask met, or else an automatic ask's.
+    Its ``hold`` is the page's own automatic ask's (:func:`envelope_hold`).
     """
     repository = view.repository
     empty_pull_velocity: dict[str, Any] = {
@@ -2494,7 +2495,7 @@ def build_activity_envelope(
             fresh_for_s=fresh_s,
             revision=None,
             refreshing=view.refreshing,
-            hold=envelope_hold(view, snapshot, verdict),
+            hold=envelope_hold(view, snapshot),
             last_refresh=last_refresh_wire,
             covers_since=covers_since,
             activity_items=[],
@@ -2532,7 +2533,7 @@ def build_activity_envelope(
         fresh_for_s=fresh_s,
         revision=revision,
         refreshing=view.refreshing,
-        hold=envelope_hold(view, snapshot, verdict),
+        hold=envelope_hold(view, snapshot),
         last_refresh=last_refresh_wire,
         covers_since=covers_since,
         activity_items=filtered_activity,

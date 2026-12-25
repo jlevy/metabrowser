@@ -1417,8 +1417,10 @@ async def repo_metadata_refresh_handler(request: Request) -> Response:
     after = repo_metadata_view(request.app)
     if not after.refreshing:
         found = await asyncio.to_thread(read_view_record, after)
-    # The hold this ask met is the one its answer names.
-    envelope = repo_metadata_envelope(after, record=found, read_cache=False, verdict=verdict)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(
+        partial(repo_metadata_envelope, after, record=found, read_cache=False)
+    )
     return JSONResponse(
         {
             "refresh": started,
@@ -1487,7 +1489,6 @@ async def contributors_refresh_handler(request: Request) -> Response:
         refresh_verdict,
         start_refresh,
     )
-    from metabrowser.builtin_plugins.github.repository_snapshot import verdict_hold
 
     body = await _json_body(request, max_bytes=MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES)
     if isinstance(body, tuple):
@@ -1516,8 +1517,8 @@ async def contributors_refresh_handler(request: Request) -> Response:
     after = contributors_view(request.app)
     if started not in {"not_due", "too_many"} and not after.refreshing:
         found = await asyncio.to_thread(read_contributors_snapshot, after.repository)
-    # The hold this ask met is the one its answer names.
-    envelope = build_contributors_envelope(after, found, hold=verdict_hold(verdict))
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(build_contributors_envelope, after, found)
     answer: dict[str, Any] = {
         "refresh": started,
         "contributors": dict(envelope),
@@ -1632,7 +1633,10 @@ async def activity_refresh_handler(request: Request) -> Response:
             include_contributors=False,
             include_stacks=True,
         )
-    envelope = build_activity_envelope(after, found, window=window, now_s=now_s, verdict=verdict)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(
+        partial(build_activity_envelope, after, found, window=window, now_s=now_s)
+    )
     return JSONResponse(
         {
             "refresh": started,
@@ -1770,7 +1774,8 @@ async def releases_refresh_handler(request: Request) -> Response:
     after = releases_view(request.app)
     if started != "not_due" and not after.refreshing:
         found = await asyncio.to_thread(read_releases_snapshot, after.repository)
-    envelope = build_releases_envelope(after, found, verdict=verdict)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(build_releases_envelope, after, found)
     return JSONResponse(
         {
             "refresh": started,

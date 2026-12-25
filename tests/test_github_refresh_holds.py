@@ -5,17 +5,25 @@ GitHub (``refresh_wanted``) and say in their envelope when an automatic one woul
 refused (``hold``, :class:`.repository_snapshot.RefreshHold`). Both come from one verdict,
 so under every hold the envelope names it exactly when the ask is refused, and with none
 the ask goes ahead; ``/api/updates`` reports held GitHub activity as ``held``.
+
+Every envelope's ``hold`` answers the page's own automatic ask, whichever ask it answers:
+a ``POST`` held as that ask would be names the hold it met, and a speculative warm-up
+refused by its own share names none, since the page's automatic ask would go ahead; its
+``refresh: "not_due"`` tells the warm-up its own verdict.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, get_args
 
 import pytest
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from metabrowser.builtin_plugins.github import (
     activity,
@@ -24,6 +32,7 @@ from metabrowser.builtin_plugins.github import (
     pull_list,
     releases,
     repo_metadata,
+    sidekick,
 )
 from metabrowser.builtin_plugins.github.activity import (
     ActivityView,
@@ -44,6 +53,7 @@ from metabrowser.builtin_plugins.github.repository_snapshot import (
     HoldReason,
     Unwritten,
 )
+from metabrowser.mirror_refresh import RefreshCoordinator, StartedOrJoined
 from metabrowser.updates.models import UpdatesScope, UpdatesWindow
 from metabrowser.updates.registry import UpdateSourceRequest
 from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
@@ -237,3 +247,109 @@ def test_updates_report_held_github_activity_as_held_not_pending(
     assert _github_activity_coverage(repository) == ("pending", "not_cached")
     _core_floor(repository, SNAPSHOTS["activity"])
     assert _github_activity_coverage(repository) == ("held", "budget_floor")
+
+
+# Each snapshot's refresh route: its handler, the view it serves, the key its answer names,
+# and the body of the page's automatic ask.
+ROUTES: dict[str, tuple[Any, Callable[[ListedRepository], Any], str, dict[str, Any]]] = {
+    "repo_metadata": (
+        sidekick.repo_metadata_refresh_handler,
+        lambda r: RepoMetadataView(r, _IdleCoordinator(), False),
+        "repo_metadata",
+        {},
+    ),
+    "activity": (
+        sidekick.activity_refresh_handler,
+        lambda r: ActivityView(r, _IdleCoordinator(), False, False),
+        "activity",
+        {},
+    ),
+    "releases": (
+        sidekick.releases_refresh_handler,
+        lambda r: ReleasesView(r, _IdleCoordinator(), False),
+        "releases",
+        {},
+    ),
+    "contributors": (
+        sidekick.contributors_refresh_handler,
+        lambda r: ContributorsView(r, _IdleCoordinator(), False),
+        "contributors",
+        {"sample_oids": [OID]},
+    ),
+}
+VIEWS = {
+    "repo_metadata": (repo_metadata, "repo_metadata_view"),
+    "activity": (activity, "activity_view"),
+    "releases": (releases, "releases_view"),
+    "contributors": (contributors, "contributors_view"),
+}
+
+
+class _IdleCoordinator(RefreshCoordinator):
+    """A coordinator running no job, which a held ask never asks to start one."""
+
+    def start(
+        self, key: str, work: Callable[[], Awaitable[None]], *, network: bool = True
+    ) -> StartedOrJoined:
+        raise AssertionError(f"a held ask started a refresh of {key}")
+
+
+def _post(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """What the snapshot's refresh route answers *body*, served over *repository*."""
+
+    handler, view, _key, _ask = ROUTES[name]
+    module, attribute = VIEWS[name]
+    monkeypatch.setattr(module, attribute, lambda _app, **_kw: view(repository))
+
+    async def resolved(_request: object) -> None:
+        return None
+
+    monkeypatch.setattr(sidekick, "_resolve", resolved)
+    app = Starlette(routes=[Route("/refresh", handler, methods=["POST"])])
+    with TestClient(app) as client:
+        response = client.post("/refresh", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize(
+    ("name", "condition"),
+    [
+        (name, condition)
+        for name, snapshot in SNAPSHOTS.items()
+        for condition, (_arrange, _reason, resources, _retry) in CONDITIONS.items()
+        if snapshot.resource in resources
+    ],
+)
+def test_a_post_held_as_the_pages_automatic_ask_names_the_hold_it_met(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, name: str, condition: str
+) -> None:
+    snapshot = SNAPSHOTS[name]
+    arrange, reason, _resources, _holds_retry = CONDITIONS[condition]
+    arrange(repository, snapshot)
+    _handler, _view, key, ask = ROUTES[name]
+    answer = _post(repository, monkeypatch, name, ask)
+    assert answer["refresh"] == "not_due"
+    hold = answer[key]["hold"]
+    assert hold is not None and hold["reason"] == reason
+    assert hold == snapshot.envelope(repository)["hold"]
+
+
+@pytest.mark.parametrize("name", ["activity", "releases", "contributors"])
+def test_a_warm_up_refused_by_its_own_share_leaves_the_pages_ask_unheld(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    with gh_budget.speculative():
+        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=FETCHED_AT)
+    _handler, _view, key, ask = ROUTES[name]
+    answer = _post(repository, monkeypatch, name, {**ask, "speculative": True})
+    # The warm-up hears its own refusal; the envelope says what the page's ask meets.
+    assert answer["refresh"] == "not_due"
+    assert answer[key]["hold"] is None
+    assert SNAPSHOTS[name].envelope(repository)["hold"] is None
+    assert SNAPSHOTS[name].wanted(repository, False)

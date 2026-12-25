@@ -1293,15 +1293,17 @@ def refresh_wanted_from_snapshot(
     return verdict == "due"
 
 
-def envelope_hold(
-    view: ReleasesView, snapshot: ReleasesSnapshot, verdict: RefreshVerdict | None = None
-) -> RefreshHold | None:
-    """The hold *verdict*, or else an automatic ask for *view*, meets now; none while its job runs."""
+def envelope_hold(view: ReleasesView, snapshot: ReleasesSnapshot) -> RefreshHold | None:
+    """The hold the page's own automatic ask for *view* meets now; none while its job runs.
+
+    Every envelope names this one, whichever ask it answers, a read or a POST: a
+    speculative warm-up refused by its own share, or a reader's retry, learns its verdict
+    from the POST's ``refresh`` and never leaves the page a hold its automatic ask would
+    not meet.
+    """
     if view.repository is None or view.refreshing:
         return None
-    if verdict is None:
-        verdict = refresh_verdict_from_snapshot(view.repository, snapshot)
-    return verdict_hold(verdict)
+    return verdict_hold(refresh_verdict_from_snapshot(view.repository, snapshot))
 
 
 def refresh_wanted(
@@ -1974,11 +1976,10 @@ def build_releases_envelope(
     snapshot: ReleasesSnapshot,
     *,
     query: ReleasesQuery | None = None,
-    verdict: RefreshVerdict | None = None,
 ) -> ReleasesEnvelope:
     """Project a pre-read :class:`ReleasesSnapshot` into ``GET /api/plugin/github/releases``.
 
-    Its ``hold`` is *verdict*'s, the one the caller's ask met, or else an automatic ask's.
+    Its ``hold`` is the page's own automatic ask's (:func:`envelope_hold`).
     """
     effective_query = query if query is not None else ReleasesQuery()
     repository = view.repository
@@ -2010,7 +2011,7 @@ def build_releases_envelope(
     stamp = last_refresh(repository.home, repository.source, snapshot)
     last_refresh_wire = stamp.model_dump(exclude={"reader"}) if stamp is not None else None
     fresh_s = remaining_freshness(stamp)
-    hold = envelope_hold(view, snapshot, verdict)
+    hold = envelope_hold(view, snapshot)
 
     backing: Literal["releases", "repo_metadata", "none"] = "none"
     all_releases: tuple[ReleaseSummary, ...] = ()

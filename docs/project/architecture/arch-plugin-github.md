@@ -1331,10 +1331,16 @@ null when nothing names it.
 - **Reads stay offline.** The GET computes the automatic ask’s hold from what it already
   reads and the in-process governor, with no `gh` call; an envelope whose job runs
   (`refreshing`) names no hold.
-  A POST answers with the hold of the verdict it met.
   Each ETag covers `hold`. Activity and releases also add the core budget’s admission to
   the token that keys their read memo, so a hold that begins or lifts rebuilds the
   envelope, and `/api/updates` with it.
+- **The hold answers the page’s own automatic ask.** Every envelope, a POST’s as well as
+  a read’s, names the hold the page’s non-speculative automatic ask would meet, whoever
+  asked: each builder computes it (`envelope_hold`, `refresh_hold`, `_verdict_at`) and
+  takes no verdict, so no handler can pass it another ask’s. A speculative warm-up
+  refused by its own share (`SPECULATIVE_CORE_PER_HOUR`) or a reader’s retry learns its
+  own verdict from `refresh`; the envelope it is answered with leaves the page that asks
+  next unheld. `tests/test_github_refresh_holds.py` holds both.
 - **Readers paint from one answer.** `mb.refreshWork` (`static/plugin-sdk-views.js`)
   reads a handle as `in_flight` only while its own request is pending or refreshing or
   the envelope’s job runs, `failed` when its request failed, and `held` when the

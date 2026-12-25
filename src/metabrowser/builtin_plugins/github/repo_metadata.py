@@ -1262,12 +1262,13 @@ def repo_metadata_envelope(
     *,
     record: RepoMetadataRecord | None = None,
     read_cache: bool = True,
-    verdict: RefreshVerdict | None = None,
 ) -> RepoMetadataEnvelope:
     """Build the canonical ``GET /api/plugin/github/repo-metadata`` envelope.
 
-    Its ``hold`` is *verdict*'s, the one the caller's ask already met, or else what an
-    automatic ask meets now, from the stamp this envelope reads.
+    Its ``hold`` is what the page's own automatic ask meets now, from the stamp this
+    envelope reads, whichever ask it answers: a reader's retry learns its own verdict from
+    the POST's ``refresh``, and never leaves the page a hold its automatic ask would not
+    meet.
     """
     repository = view.repository
     if repository is None:
@@ -1301,11 +1302,7 @@ def repo_metadata_envelope(
         and stamp.reader is not None
         and stamp.reader != loaded.reader
     )
-    hold = None
-    if not view.refreshing:
-        hold = verdict_hold(
-            verdict if verdict is not None else _verdict_at(repository, stamp, False)
-        )
+    hold = None if view.refreshing else verdict_hold(_verdict_at(repository, stamp, False))
     if loaded is None or loaded.payload is None or reader_mismatch:
         return RepoMetadataEnvelope(
             state="absent",

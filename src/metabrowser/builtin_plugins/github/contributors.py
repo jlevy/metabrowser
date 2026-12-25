@@ -1871,15 +1871,17 @@ def contributors_view(app: Any, *, login: str | None = None) -> ContributorsView
 
 
 def build_contributors_envelope(
-    view: ContributorsView, snapshot: ContributorsSnapshot, *, hold: RefreshHold | None = None
+    view: ContributorsView, snapshot: ContributorsSnapshot
 ) -> ContributorsEnvelope:
     """Project a pre-read :class:`ContributorsSnapshot` into the canonical wire envelope.
 
-    *hold* is the one the caller's ask met (:func:`refresh_hold`); none while a job runs.
+    Its ``hold`` is the one the page's own automatic ask meets now (:func:`refresh_hold`),
+    whichever ask it answers: a speculative or targeted ask, or a reader's retry, learns
+    its verdict from the POST's ``refresh``. None while a job runs. Blocking, never calls
+    ``gh``.
     """
-    if view.refreshing:
-        hold = None
     repository = view.repository
+    hold = None if repository is None or view.refreshing else refresh_hold(repository)
     if repository is None:
         return ContributorsEnvelope(
             state="not_github",
@@ -1982,10 +1984,7 @@ def contributors_envelope(
 ) -> ContributorsEnvelope:
     """Build the canonical ``GET /api/plugin/github/contributors`` envelope from disk."""
     snapshot = read_contributors_snapshot(view.repository, login=login, recent_limit=recent_limit)
-    hold = None
-    if view.repository is not None and not view.refreshing:
-        hold = refresh_hold(view.repository)
-    return build_contributors_envelope(view, snapshot, hold=hold)
+    return build_contributors_envelope(view, snapshot)
 
 
 def envelope_etag(envelope: ContributorsEnvelope) -> str:
