@@ -1353,8 +1353,16 @@ null when nothing names it.
   `rateLimitText` does.
   Both take the envelope’s stamp and say its time as the reader’s clock does
   (`nextAttemptTime`), so no surface formats it or prints the ISO string.
-  `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold; a
-  reader’s own ask is held only by a rate limit.
+  `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold, and
+  only an automatic one: the server alone judges a reader’s own ask, a contributor’s
+  targeted lookup among them.
+- **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
+  `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source
+  names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
+  again then, behind what it shows, while a surface holds it and the page is shown, and
+  whenever a surface takes it; a hold that names no time (`self_ceiling`) is read again
+  only then. An automatic ask the server held is not spent, so the read after a lift asks
+  again ([Revalidation](arch-object-model.md#revalidation)).
 
 ## Background Prefetch
 

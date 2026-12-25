@@ -2467,6 +2467,157 @@ async function main() {
     });
   }
 
+  // ── Step 8: A held enrichment asks once the hold lifts, mounted or on the next mount ──
+  {
+    /**
+     * Mount Contributors while the server holds its automatic asks with a budget floor
+     * whose time the scenario then reaches, with the view mounted or between two mounts;
+     * or, as the baseline, with no hold. The GitHub snapshot lacks a profile the rows
+     * name, which the view's enrichment asks for.
+     *
+     * @param {"unheld" | "mounted" | "between"} lift
+     */
+    async function liftScenario(lift) {
+      const doc = createMiniDocument();
+      const liftSandbox = createSdkSandbox({ document: doc });
+      const prevWindow = globalThis.window;
+      const prevDocument = globalThis.document;
+      globalThis.window = liftSandbox;
+      globalThis.document = doc;
+      let clockNow = Date.now();
+      const holdUntil = lift === "unheld" ? clockNow : clockNow + 600_000;
+      const timers = new Map();
+      let nextTimer = 1;
+      const posts = [];
+      const liftFetch = async (url, init = {}) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/contributors")) {
+          return makeResponse(200, SAMPLE_GIT_ENV);
+        }
+        if (u.startsWith("/api/git/contributor?")) {
+          return makeResponse(200, SAMPLE_GIT_DETAIL);
+        }
+        if (u.startsWith("/api/plugin/github/contributors-refresh")) {
+          posts.push(JSON.parse(String(init.body ?? "null")));
+          return makeResponse(200, {
+            refresh: "not_due",
+            contributors: { ...SAMPLE_GH_SNAPSHOT, hold: null },
+          });
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            ...SAMPLE_GH_SNAPSHOT,
+            hold:
+              clockNow < holdUntil
+                ? { reason: "budget_floor", retry_at: new Date(holdUntil).toISOString() }
+                : null,
+          });
+        }
+        throw new Error(`Unexpected Step 8 fetch ${u}`);
+      };
+      const waitForCondition = async (predicate, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() >= deadline) {
+            throw new Error(`Timed out waiting for ${label}`);
+          }
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        await turn();
+      };
+      try {
+        const liftStoreApi = liftSandbox.MetabrowserObjectStore;
+        const liftStore = liftStoreApi.createObjectStore({
+          getScope: () => ({ revision: "rev-contrib-lift", repository: "github.com/octo/demo" }),
+          now: () => clockNow,
+          setTimeout(fn, delayMs) {
+            const id = nextTimer;
+            nextTimer += 1;
+            timers.set(id, { at: clockNow + delayMs, fn });
+            return id;
+          },
+          clearTimeout: (id) => timers.delete(id),
+        });
+        liftStoreApi.registerPulseProjections(liftStore, {
+          fetch: liftFetch,
+          now: () => clockNow,
+          gitPollIntervalMs: 5,
+          metadataPollIntervalMs: 5,
+          maxPolls: 10,
+        });
+        const mbLift = Object.assign(Object.create(liftSandbox.metabrowser), {
+          objects: liftStore,
+          navigation: {
+            current: () => ({ path: "", fragment: "" }),
+            open: async () => {},
+            openRoute: () => true,
+          },
+        });
+        const mount = async () => {
+          const container = doc.createElement("div");
+          doc.body.append(container);
+          const handle = await viewMod.renderContributorsView(container, { path: "" }, mbLift, {
+            isGithub: true,
+            pagePath: "/view/",
+            debounceMs: 0,
+          });
+          await waitForCondition(
+            () =>
+              liftStore.peekProjection({ name: "github-contributors" }) !== undefined &&
+              !container.querySelector(".folder-contributors-loading"),
+            "Contributors painted under the hold",
+          );
+          return handle;
+        };
+        const moveToLift = () => {
+          clockNow = holdUntil;
+          for (const [id, timer] of [...timers]) {
+            if (timer.at <= clockNow) {
+              timers.delete(id);
+              timer.fn();
+            }
+          }
+        };
+        let handle = await mount();
+        const postsWhileHeld = lift === "unheld" ? 0 : posts.length;
+        if (lift === "mounted") {
+          moveToLift();
+        } else if (lift === "between") {
+          handle.dispose();
+          moveToLift();
+          handle = await mount();
+        }
+        await waitForCondition(() => posts.length > postsWhileHeld, "enrichment after the lift");
+        // Whatever else the enrichment asks arrives within its own turns.
+        await new Promise((r) => setTimeout(r, 50));
+        handle.dispose();
+        return { postsWhileHeld, enrichment: posts.slice(postsWhileHeld) };
+      } finally {
+        globalThis.window = prevWindow;
+        globalThis.document = prevDocument;
+      }
+    }
+
+    const unheld = await liftScenario("unheld");
+    const mounted = await liftScenario("mounted");
+    const remounted = await liftScenario("between");
+    assert.ok(unheld.enrichment.length > 0, "an unheld mount enriches");
+    for (const scenario of [mounted, remounted]) {
+      assert.equal(scenario.postsWhileHeld, 0, "a held enrichment asks nothing");
+      assert.deepEqual(
+        scenario.enrichment,
+        unheld.enrichment,
+        "once the hold lifts the enrichment asks what an unheld mount asks",
+      );
+    }
+    steps.push({
+      step: "A held enrichment asks once its hold lifts, mounted or on the next mount",
+      unheld,
+      liftWhileMounted: mounted,
+      liftBetweenMounts: remounted,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

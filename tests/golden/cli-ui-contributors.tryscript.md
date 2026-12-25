@@ -440,6 +440,60 @@ $ node tests/dom/contributors-session.js
       "step": "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
       "recreatedLoading": 0,
       "stylesheetRetrySucceeded": true
+    },
+    {
+      "step": "A held enrichment asks once its hold lifts, mounted or on the next mount",
+      "unheld": {
+        "postsWhileHeld": 0,
+        "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          }
+        ]
+      },
+      "liftWhileMounted": {
+        "postsWhileHeld": 0,
+        "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          }
+        ]
+      },
+      "liftBetweenMounts": {
+        "postsWhileHeld": 0,
+        "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          }
+        ]
+      }
     }
   ]
 }

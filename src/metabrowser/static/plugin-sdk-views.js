@@ -4529,6 +4529,9 @@
   ]);
   const DEFAULT_MAX_TYPE_ENTRIES = 2000;
   const DEFAULT_MAX_IDLE_PROJECTIONS = 64;
+  // The longest delay `setTimeout` keeps: past it, browsers and Node fire at once. A later
+  // revalidation fires at this bound, reads again, and is armed again from the answer.
+  const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
   const GENERATION_PAIR_RE = /^(\d+):(\d+)$/;
 
   /** @param {string} value */
@@ -4747,8 +4750,32 @@
   }
 
   /**
+   * Call *callback* once the page is next shown; the returned function stops waiting.
+   *
+   * @param {() => void} callback
+   * @returns {() => void}
+   */
+  function whenPageVisible(callback) {
+    const doc = global.document;
+    if (!doc || typeof doc.addEventListener !== "function") {
+      callback();
+      return () => {};
+    }
+    const shown = () => {
+      if (doc.visibilityState !== "hidden") {
+        doc.removeEventListener("visibilitychange", shown);
+        callback();
+      }
+    };
+    doc.addEventListener("visibilitychange", shown);
+    return () => doc.removeEventListener("visibilitychange", shown);
+  }
+
+  /**
    * Create an isolated `mb.objects` store instance (objects, atomic facets, collections,
    * ref-counted projections, view registry, pin/repository scoping, and refresh-plan bridge).
+   * *now*, the timers, *isVisible*, and *whenVisible* are what a projection's revalidation
+   * (`revalidateAt`) runs on: the clock, `setTimeout`, and the page's visibility by default.
    *
    * @param {{
    *   loadListModule?: () => Promise<MetabrowserObjectListModule>,
@@ -4756,6 +4783,11 @@
    *   getScope?: () => {revision?: string | null, repository?: string | null},
    *   provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void,
    *   maxIdleProjections?: number,
+   *   now?: () => number,
+   *   setTimeout?: typeof setTimeout,
+   *   clearTimeout?: typeof clearTimeout,
+   *   isVisible?: () => boolean,
+   *   whenVisible?: (callback: () => void) => () => void,
    * }} [deps]
    * @returns {MetabrowserObjectsApi}
    */
@@ -4776,6 +4808,16 @@
       deps.maxIdleProjections >= 0
         ? Math.floor(deps.maxIdleProjections)
         : DEFAULT_MAX_IDLE_PROJECTIONS;
+    // The clock, timers, and page visibility a projection's revalidation runs on.
+    const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+    const setTimer =
+      deps.setTimeout ??
+      (typeof global.setTimeout === "function" ? global.setTimeout.bind(global) : setTimeout);
+    const clearTimer =
+      deps.clearTimeout ??
+      (typeof global.clearTimeout === "function" ? global.clearTimeout.bind(global) : clearTimeout);
+    const pageVisible = deps.isVisible ?? (() => global.document?.visibilityState !== "hidden");
+    const whenVisible = deps.whenVisible ?? whenPageVisible;
 
     /** @type {Map<string, {normalize?: (raw: unknown) => unknown, load?: MetabrowserObjectLoader, scope: "revision" | "repository" | "root", maxEntries: number}>} */
     const types = new Map();
@@ -4839,6 +4881,8 @@
      *   invalidatedWhileHeld: boolean,
      *   disposed: boolean,
      *   source: MetabrowserProjectionSource,
+     *   eagerRefs: number,
+     *   revalidation: {cancel: () => void} | null,
      * }} ActiveProjection
      */
     /** @type {Map<string, ActiveProjection>} */
@@ -4972,6 +5016,7 @@
       proj.inFlight = null;
       proj.inFlightIsRefresh = false;
       proj.inFlightOptionsKey = null;
+      clearRevalidation(proj);
       idleProjectionKeys.delete(proj.key);
       if (activeProjections.get(proj.key) === proj) {
         activeProjections.delete(proj.key);
@@ -5043,6 +5088,7 @@
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
           proj.inFlightOptionsKey = null;
+          clearRevalidation(proj);
           proj.source.onInvalidate?.();
           if (proj.refs > 0) {
             proj.invalidatedWhileHeld = true;
@@ -5089,6 +5135,7 @@
         proj.inFlight = null;
         proj.inFlightIsRefresh = false;
         proj.inFlightOptionsKey = null;
+        clearRevalidation(proj);
         runs.push(runProjection(proj, true).catch(() => undefined));
       }
       return Promise.all(runs).then(() => undefined);
@@ -5586,6 +5633,111 @@
       return freshness === "current" && trackedWork(proj) > 0 ? "refreshing" : freshness;
     }
 
+    /**
+     * When *proj*'s source wants what it holds read again (`revalidateAt`): a time in
+     * milliseconds, `Infinity` for only when a surface next takes it, or null for never.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {number | null}
+     */
+    function revalidationTime(proj) {
+      if (typeof proj.source.revalidateAt !== "function" || proj.value === undefined) {
+        return null;
+      }
+      const at = proj.source.revalidateAt(proj.value);
+      return typeof at === "number" && !Number.isNaN(at) ? at : null;
+    }
+
+    /**
+     * The acquire options of what holds *proj* now: speculative only when every holder took
+     * it speculatively, so a read the store starts asks as eagerly as its holders do.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {MetabrowserProjectionAcquireOptions | undefined}
+     */
+    function heldOptions(proj) {
+      return proj.eagerRefs > 0 ? undefined : { speculative: true };
+    }
+
+    /**
+     * Read *proj* again behind what it shows, as its source asked: its freshness stays until
+     * the answer lands, so a surface keeps saying what it holds meanwhile. Joins a read on
+     * its way.
+     *
+     * @param {ActiveProjection} proj
+     */
+    function revalidate(proj) {
+      if (proj.inFlight || proj.disposed || proj.refs <= 0) {
+        return;
+      }
+      void runProjection(proj, false, heldOptions(proj), true).catch(() => {});
+    }
+
+    /** @param {ActiveProjection} proj */
+    function clearRevalidation(proj) {
+      const pending = proj.revalidation;
+      proj.revalidation = null;
+      pending?.cancel();
+    }
+
+    /**
+     * Arm *proj*'s one revalidation at the time its source names for its value, while a
+     * surface holds it. It belongs to the epoch it was armed in, so a restart, invalidation,
+     * or superseding refresh leaves it nothing to do; it waits for the page to be shown
+     * rather than reading in a hidden one; and a time already past arms nothing, so an
+     * answer that still names one is not read again at once.
+     *
+     * @param {ActiveProjection} proj
+     */
+    function armRevalidation(proj) {
+      clearRevalidation(proj);
+      const at = revalidationTime(proj);
+      if (at === null || !Number.isFinite(at) || proj.disposed || proj.refs <= 0) {
+        return;
+      }
+      const delay = at - now();
+      if (!(delay > 0)) {
+        return;
+      }
+      const epoch = proj.epoch;
+      /** @type {(() => void) | null} */
+      let stopWaiting = null;
+      const live = () =>
+        proj.revalidation === entry &&
+        !proj.disposed &&
+        proj.epoch === epoch &&
+        proj.refs > 0 &&
+        activeProjections.get(proj.key) === proj;
+      const run = () => {
+        if (!live()) {
+          return;
+        }
+        proj.revalidation = null;
+        revalidate(proj);
+      };
+      const timer = setTimer(
+        () => {
+          if (!live()) {
+            return;
+          }
+          if (pageVisible()) {
+            run();
+          } else {
+            stopWaiting = whenVisible(run);
+          }
+        },
+        Math.min(delay, MAX_TIMER_DELAY_MS),
+      );
+      const entry = {
+        cancel() {
+          clearTimer(timer);
+          stopWaiting?.();
+          stopWaiting = null;
+        },
+      };
+      proj.revalidation = entry;
+    }
+
     /** @param {ActiveProjection} proj @param {unknown} snapshot */
     function applyProjectionSnapshot(proj, snapshot) {
       proj.value = snapshot;
@@ -5595,6 +5747,7 @@
       if (typeof proj.source.seedObjects === "function") {
         proj.source.seedObjects(snapshot, api);
       }
+      armRevalidation(proj);
       notifyProjection(proj);
     }
 
@@ -5608,8 +5761,13 @@
       );
     }
 
-    /** @param {ActiveProjection} proj @param {boolean} forceRefresh @param {unknown} [refreshOptions] */
-    function runProjection(proj, forceRefresh, refreshOptions) {
+    /**
+     * @param {ActiveProjection} proj
+     * @param {boolean} forceRefresh
+     * @param {unknown} [refreshOptions]
+     * @param {boolean} [quiet] A revalidation, which keeps the freshness shown until it lands.
+     */
+    function runProjection(proj, forceRefresh, refreshOptions, quiet = false) {
       const hasDistinctRefresh = typeof proj.source.refresh === "function";
       let optionsKey = null;
       if (refreshOptions !== undefined) {
@@ -5638,8 +5796,10 @@
       const runEpoch = proj.epoch;
       const isRefresh = forceRefresh && hasDistinctRefresh;
       const hadValue = proj.value !== undefined;
-      proj.freshness = hadValue ? "refreshing" : "pending";
-      proj.error = null;
+      if (!quiet) {
+        proj.freshness = hadValue ? "refreshing" : "pending";
+        proj.error = null;
+      }
 
       /** @type {Promise<unknown>} */
       let task;
@@ -5677,6 +5837,8 @@
               throw error;
             }
             clearFlight();
+            // The value it keeps is still due when it was: a superseded run's timer is gone.
+            armRevalidation(proj);
             if (isAbortError(error)) {
               proj.error = null;
               proj.freshness = proj.value !== undefined ? "stale" : "absent";
@@ -5695,7 +5857,9 @@
       proj.inFlight = task;
       proj.inFlightIsRefresh = isRefresh;
       proj.inFlightOptionsKey = isRefresh ? optionsKey : null;
-      notifyProjection(proj);
+      if (!quiet) {
+        notifyProjection(proj);
+      }
       return task;
     }
 
@@ -5736,6 +5900,7 @@
             if (typeof target.source.seedObjects === "function") {
               target.source.seedObjects(snapshot, api);
             }
+            armRevalidation(target);
             notifyProjection(target);
           },
           /** @param {unknown} error @param {{freshness?: MetabrowserFreshness}} [options] */
@@ -5803,6 +5968,8 @@
           invalidatedWhileHeld: false,
           disposed: false,
           source,
+          eagerRefs: 0,
+          revalidation: null,
         };
         target = proj;
         activeProjections.set(key, proj);
@@ -5810,9 +5977,18 @@
       const wasIdle = isReused && proj.refs === 0;
       idleProjectionKeys.delete(key);
       proj.refs += 1;
+      const eager = acquireOptions?.speculative !== true;
+      if (eager) {
+        proj.eagerRefs += 1;
+      }
       const retained = proj;
       if (retained.freshness === "absent") {
         void runProjection(retained, false, acquireOptions).catch(() => {});
+      } else if (isReused && !retained.inFlight && revalidationTime(retained) !== null) {
+        // What it holds is due to be read again, however long ago: a surface that takes it
+        // reads it first, and its source decides what to ask once the answer lands. A read
+        // on its way already will, told of this surface by `onAcquire` as ever.
+        revalidate(retained);
       } else if (wasIdle && !retained.inFlight) {
         retained.source.onResume?.(retained.value, acquireOptions);
       } else if (isReused && !wasIdle) {
@@ -5853,7 +6029,11 @@
           }
           ownedListeners.clear();
           retained.refs = Math.max(0, retained.refs - 1);
+          if (eager) {
+            retained.eagerRefs = Math.max(0, retained.eagerRefs - 1);
+          }
           if (retained.refs === 0) {
+            clearRevalidation(retained);
             if (retained.inFlight && typeof retained.source.onIdle === "function") {
               // Cancel-capable projections abort active work on idle; bump epoch and clear
               // `inFlight` first so the aborted promise never poisons freshness to `"error"`
@@ -6350,24 +6530,57 @@
 
   /**
    * Whether an automatic ask for *snapshot* would be refused, so none is sent: a
-   * repository not on GitHub, an outcome whose policy pauses watching, or the envelope's
-   * `hold`. A reader's own ask (*readersOwn*) passes every hold but a rate limit, as the
-   * server's verdict does (`snapshot_verdict`).
+   * repository not on GitHub, an outcome whose policy pauses watching (`refreshPaused`), or
+   * the envelope's `hold` until its `retry_at` has passed on *nowMs*'s clock. A hold that
+   * names no time (`self_ceiling`) stands until the snapshot is read again. Only automatic
+   * asks wait: the server alone judges a reader's own.
    *
    * @param {unknown} snapshot
-   * @param {{readersOwn?: boolean}} [options]
+   * @param {{nowMs?: number}} [options]
    * @returns {boolean}
    */
-  function autoRefreshHeld(snapshot, options = {}) {
+  function autoRefreshHeld(snapshot, { nowMs = Date.now() } = {}) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const hold = readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold);
+    const lifted = hold?.retry_at != null && Date.parse(hold.retry_at) <= nowMs;
+    return (hold !== null && !lifted) || refreshPaused(snapshot);
+  }
+
+  /**
+   * When an envelope's hold is due to be read again (a projection's `revalidateAt`): at its
+   * `retry_at`, or only when a surface next takes it when it names no time; null with no
+   * hold.
+   *
+   * @param {unknown} snapshot
+   * @returns {number | null}
+   */
+  function holdLiftsAt(snapshot) {
+    const hold =
+      snapshot && typeof snapshot === "object"
+        ? readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold)
+        : null;
+    if (hold === null) {
+      return null;
+    }
+    const at = hold.retry_at === null ? Number.NaN : Date.parse(hold.retry_at);
+    return Number.isFinite(at) ? at : Number.POSITIVE_INFINITY;
+  }
+
+  /**
+   * Whether no ask for *snapshot* is worth sending, hold or none: a repository not on
+   * GitHub, or an outcome whose policy pauses watching.
+   *
+   * @param {unknown} snapshot
+   * @returns {boolean}
+   */
+  function refreshPaused(snapshot) {
     if (!snapshot || typeof snapshot !== "object") {
       return false;
     }
     const rec = /** @type {Record<string, unknown>} */ (snapshot);
     if (rec.state === "not_github") {
-      return true;
-    }
-    const hold = readRefreshHold(rec.hold);
-    if (hold !== null && (options.readersOwn !== true || hold.reason === "rate_limit")) {
       return true;
     }
     const reason = typeof rec.reason === "string" ? rec.reason : "";
@@ -6534,6 +6747,7 @@
    *   gitPollIntervalMs?: number,
    *   metadataPollIntervalMs?: number,
    *   maxPolls?: number,
+   *   now?: () => number,
    * }} [deps]
    */
   function registerPulseProjections(store, deps = {}) {
@@ -6554,6 +6768,8 @@
     const gitPollMs = deps.gitPollIntervalMs ?? GIT_PULSE_POLL_INTERVAL_MS;
     const metadataPollMs = deps.metadataPollIntervalMs ?? REPO_METADATA_POLL_INTERVAL_MS;
     const maxPolls = deps.maxPolls ?? PROJECTION_MAX_POLLS;
+    // The clock a hold lifts by (`autoRefreshHeld`).
+    const now = typeof deps.now === "function" ? deps.now : () => Date.now();
 
     store.registerType("repository", { scope: "repository" });
     store.registerType("contributor", { scope: "revision" });
@@ -7010,7 +7226,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        return rec.refreshing !== true && !autoRefreshHeld(rec);
+        return rec.refreshing !== true && !autoRefreshHeld(rec, { nowMs: now() });
       }
 
       /** @param {number} token */
@@ -7062,6 +7278,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.repo_metadata);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           lastSnapshot = env;
           const refreshing = env.refreshing === true;
           controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
@@ -7079,6 +7299,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         async read() {
           cancelWork();
           const token = runToken;
@@ -7784,7 +8006,12 @@
           return null;
         }
         const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.refreshing === true || autoRefreshHeld(rec, { readersOwn: Boolean(targetLogin) })) {
+        // A contributor's own page asks for that contributor as a reader would, which the
+        // server alone judges: only an automatic ask waits for a hold.
+        if (
+          rec.refreshing === true ||
+          (targetLogin ? refreshPaused(rec) : autoRefreshHeld(rec, { nowMs: now() }))
+        ) {
           return null;
         }
         const profiles =
@@ -8081,6 +8308,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.contributors);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           const refreshing = env.refreshing === true;
           if (targetLogin) {
             if (refreshing) {
@@ -8111,6 +8342,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         async read() {
           cancelWork();
           const token = runToken;
@@ -8678,7 +8911,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true || autoRefreshHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { nowMs: now() })) {
           return false;
         }
         return true;
@@ -8862,6 +9095,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.activity);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           const refreshing = env.refreshing === true;
           if (refreshing) {
             // POST flipped `refreshing` to true without returning the GET response ETag; clear
@@ -8905,6 +9142,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
         async read(acquireOptions) {
           cancelWork();
@@ -9200,7 +9439,7 @@
         if (state !== "absent" && state !== "stale") {
           return null;
         }
-        if (rec.refreshing === true || autoRefreshHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { nowMs: now() })) {
           return null;
         }
         if (rec.backing === "repo_metadata") {
@@ -9462,6 +9701,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.releases);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           const refreshing = env.refreshing === true;
           if (refreshing) {
             lastEtag = null;
@@ -9535,6 +9778,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         read: readOnce,
         async refresh(options) {
           const opts =

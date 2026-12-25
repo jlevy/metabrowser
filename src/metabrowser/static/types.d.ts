@@ -2462,7 +2462,7 @@ type MetabrowserSdk = {
     handle: Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null,
     snapshot?: unknown,
   ): RefreshWork;
-  autoRefreshHeld(snapshot: unknown, options?: { readersOwn?: boolean }): boolean;
+  autoRefreshHeld(snapshot: unknown, options?: { nowMs?: number }): boolean;
   refreshFailureText(
     outcome: string,
     own: Readonly<Record<string, string>>,
@@ -4430,6 +4430,13 @@ declare global {
     onAcquire?(snapshot: unknown, options?: MetabrowserProjectionAcquireOptions): void;
     onInvalidate?(): void;
     dispose?(): void;
+    /**
+     * When *snapshot* is due to be read again: a time in milliseconds, `Infinity` for only
+     * when a surface next takes it, or null for never. The store reads it again then, while
+     * a surface holds it and the page is shown, behind what it shows; and a surface that
+     * takes it reads it first.
+     */
+    revalidateAt?(snapshot: unknown): number | null;
   }
   /**
    * The reset every surface of a page that offers "Reset saved data" presses
@@ -6533,6 +6540,11 @@ declare global {
         getScope?: () => { revision?: string | null; repository?: string | null };
         provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
         maxIdleProjections?: number;
+        now?: () => number;
+        setTimeout?: typeof setTimeout;
+        clearTimeout?: typeof clearTimeout;
+        isVisible?: () => boolean;
+        whenVisible?: (callback: () => void) => () => void;
       }): MetabrowserObjectsApi;
       registerPulseProjections(
         store: MetabrowserObjectsApi,
@@ -6543,6 +6555,7 @@ declare global {
           gitPollIntervalMs?: number;
           metadataPollIntervalMs?: number;
           maxPolls?: number;
+          now?: () => number;
         },
       ): void;
       createSavedDataReset(

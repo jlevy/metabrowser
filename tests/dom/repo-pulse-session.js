@@ -4559,7 +4559,14 @@ async function main() {
         isGithub,
         releasesTotal,
         metaRateLimitResetAt = null,
+        budgetHoldMs = 0,
       }) {
+        // The store's clock and timers: a budget hold on the metadata lifts when the
+        // scenario moves the clock past it.
+        let clockNow = Date.now();
+        const budgetHoldUntil = budgetHoldMs > 0 ? clockNow + budgetHoldMs : null;
+        const storeTimers = new Map();
+        let nextTimer = 1;
         const scenarioDoc = createMiniDocument(rootKind);
         scenarioDoc.head = scenarioDoc.createElement("head");
         globalThis.document = scenarioDoc;
@@ -4622,6 +4629,7 @@ async function main() {
             }
             if (u.startsWith("/api/plugin/github/repo-metadata")) {
               const rateLimited = metaRateLimitResetAt !== null;
+              const budgetHeld = budgetHoldUntil !== null && clockNow < budgetHoldUntil;
               return makeResponse(200, {
                 state: "current",
                 reason: rateLimited ? "rate_limited" : null,
@@ -4629,7 +4637,11 @@ async function main() {
                 revision: "meta-1",
                 refreshing: false,
                 // The server names a rate limit that still holds as the envelope's hold.
-                hold: rateLimited ? { reason: "rate_limit", retry_at: metaRateLimitResetAt } : null,
+                hold: rateLimited
+                  ? { reason: "rate_limit", retry_at: metaRateLimitResetAt }
+                  : budgetHeld
+                    ? { reason: "budget_floor", retry_at: new Date(budgetHoldUntil).toISOString() }
+                    : null,
                 last_refresh: rateLimited
                   ? {
                       outcome: "rate_limited",
@@ -4720,9 +4732,18 @@ async function main() {
             revision: `rev-${rootKind}-${path}-${releasesTotal}-${metaRateLimitResetAt ?? "ok"}`,
             repository: isGithub ? "github.com/octo/demo" : "",
           }),
+          now: () => clockNow,
+          setTimeout(fn, delayMs) {
+            const id = nextTimer;
+            nextTimer += 1;
+            storeTimers.set(id, { at: clockNow + delayMs, fn });
+            return id;
+          },
+          clearTimeout: (id) => storeTimers.delete(id),
         });
         storeApi.registerPulseProjections(scenarioStore, {
           fetch: scenarioFetch,
+          now: () => clockNow,
           gitPollIntervalMs: 5,
           metadataPollIntervalMs: 5,
         });
@@ -4763,11 +4784,37 @@ async function main() {
           `initial preload mount (${rootKind}/${path})`,
         );
         // Flush scheduled idle tasks (may schedule releases preload in a second wave).
-        for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
-          for (const fn of idleQueue.splice(0)) {
-            fn();
+        const flushIdle = async () => {
+          for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
+            for (const fn of idleQueue.splice(0)) {
+              fn();
+            }
+            await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
           }
-          await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
+        };
+        await flushIdle();
+        const githubPostsWhileHeld = reqs.filter(
+          (r) => r.method === "POST" && r.url.includes("/api/plugin/github/"),
+        ).length;
+        if (budgetHoldUntil !== null) {
+          // The hold's time comes: the store reads the metadata again, and the paint that
+          // follows warms what the hold deferred.
+          clockNow = budgetHoldUntil;
+          for (const [id, timer] of [...storeTimers]) {
+            if (timer.at <= clockNow) {
+              storeTimers.delete(id);
+              timer.fn();
+            }
+          }
+          await waitForCondition(
+            () =>
+              inFlightFetches === 0 &&
+              reqs.some(
+                (r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh",
+              ),
+            "warm-up after the metadata hold lifts",
+          );
+          await flushIdle();
         }
         const preloadedSheets = scenarioDoc.head.children
           .filter((el) => el.rel === "preload")
@@ -4789,6 +4836,7 @@ async function main() {
             reqs.find((r) => r.method === "POST" && r.url === "/api/plugin/github/releases-refresh")
               ?.body ?? null,
           githubRequestCount: reqs.filter((r) => r.url.includes("/api/plugin/github/")).length,
+          ...(budgetHoldUntil === null ? {} : { githubPostsWhileHeld }),
         };
       }
 
@@ -4811,6 +4859,13 @@ async function main() {
         isGithub: true,
         releasesTotal: 15,
         metaRateLimitResetAt: futureResetIso,
+      });
+      const ghBudgetHeld = await runPreloadScenario({
+        rootKind: "git",
+        path: "",
+        isGithub: true,
+        releasesTotal: 15,
+        budgetHoldMs: 600_000,
       });
       const localGitRoot = await runPreloadScenario({
         rootKind: "git",
@@ -4849,6 +4904,12 @@ async function main() {
       assert.equal(ghRateLimited.releasesPostBody, null);
       assert.equal(ghRateLimited.githubRequestCount, 2); // repo-metadata + contributors only
 
+      // A hold at the idle moment defers the warm-up: once it lifts, the paint after the
+      // metadata is read again warms Activity and the releases as an unheld root does.
+      assert.equal(ghBudgetHeld.githubPostsWhileHeld, 0);
+      assert.deepEqual(ghBudgetHeld.activityPostBody, { speculative: true });
+      assert.deepEqual(ghBudgetHeld.releasesPostBody, { speculative: true });
+
       assert.equal(localGitRoot.warmedPulse30dChurn, true);
       assert.equal(localGitRoot.warmedContributors, true);
       assert.equal(localGitRoot.githubRequestCount, 0);
@@ -4872,6 +4933,7 @@ async function main() {
         ghManyReleases,
         ghFewReleases,
         ghRateLimited,
+        ghBudgetHeld,
         localGitRoot,
         subfolderCheck,
         plainFolderCheck,

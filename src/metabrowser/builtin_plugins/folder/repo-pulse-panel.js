@@ -2648,6 +2648,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   let idlePreloadScheduled = false;
   let idlePreloadExecuted = false;
   let releasesPreloadScheduled = false;
+  let activityWarmed = false;
 
   function clearIdlePreload() {
     if (cancelIdlePreload) {
@@ -2786,23 +2787,38 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       }
       // 3. Speculative GitHub warming (<= 3 core pts total, 0 GraphQL pts, honoring autoPause).
       if (isGithub) {
-        const currentMeta =
-          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null;
-        if (!mb.autoRefreshHeld(currentMeta)) {
-          try {
-            preloadHandles.push(
-              mb.objects.projection(
-                { name: "github-activity", params: { window: "30d" } },
-                { speculative: true },
-              ),
-            );
-          } catch {
-            // Ignore when projection is unavailable.
-          }
-          maybeScheduleReleasesPreload(currentMeta);
-        }
+        maybeWarmGitHub(
+          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null,
+        );
       }
     });
+  }
+
+  /**
+   * Warm Activity and the releases speculatively once the idle preload has run and the
+   * repository metadata holds no automatic ask. A paint after its hold lifts warms them
+   * then, so a hold at the idle moment defers the warm-up rather than skipping it.
+   *
+   * @param {unknown} metaSnap
+   */
+  function maybeWarmGitHub(metaSnap) {
+    if (!isGithub || disposed || !idlePreloadExecuted || mb.autoRefreshHeld(metaSnap)) {
+      return;
+    }
+    if (!activityWarmed) {
+      activityWarmed = true;
+      try {
+        preloadHandles.push(
+          mb.objects.projection(
+            { name: "github-activity", params: { window: "30d" } },
+            { speculative: true },
+          ),
+        );
+      } catch {
+        // Ignore when projection is unavailable.
+      }
+    }
+    maybeScheduleReleasesPreload(metaSnap);
   }
 
   function repaint() {
@@ -2959,7 +2975,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     }
     if (!pinStale && desc.state === "ready" && pulseObj && pulseObj.is_repo !== false) {
       scheduleRootIdlePreload();
-      maybeScheduleReleasesPreload(metaSnap);
+      maybeWarmGitHub(metaSnap);
     }
   }
 
