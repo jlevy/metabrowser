@@ -335,6 +335,7 @@ function createPage(options = {}) {
         shell.MetabrowserTooltip.hide(within);
       },
     },
+    pulseGlyph: (name) => (name === "layers" ? '<svg data-glyph="layers"></svg>' : ""),
   };
 
   const sandbox = {
@@ -352,7 +353,6 @@ function createPage(options = {}) {
     // The page's document, which the module listens on for the reader's presses and focus.
     document,
     metabrowser: mb,
-    MetabrowserIcons: { layers: '<svg data-glyph="layers"></svg>' },
     // The seam app.js gives core modules (`MetabrowserShell`): the root's name.
     MetabrowserShell: { servedRootName: shell.servedRootName },
   };
@@ -361,7 +361,10 @@ function createPage(options = {}) {
   // The SDK's view helpers, which read where a link to another site goes for the card as
   // for the SDK (`outsideAddress`), with what they read of the SDK as they load; they put
   // their own link decorator in place of the stand-in above, which is put back.
-  const standIns = { decorateExternalLink: mb.decorateExternalLink };
+  const standIns = {
+    decorateExternalLink: mb.decorateExternalLink,
+    pulseGlyph: mb.pulseGlyph,
+  };
   Object.assign(mb, {
     registerView() {},
     delegateOwnerAttribute: () => "",

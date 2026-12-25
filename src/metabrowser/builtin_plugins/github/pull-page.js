@@ -7176,9 +7176,10 @@ export function mountPullPage(container, ctx, mb) {
   /** Only shell-owned icon constants enter this parser, never pull-request content.
    * @param {"layers"} name
    */
-  const registryIcon = (name) =>
-    new DOMParser().parseFromString(mb.icons[name] || "", "text/html").body.firstElementChild;
-  const stackSvg = registryIcon("layers");
+  const onDemandGlyph = (name) =>
+    new DOMParser().parseFromString(mb.pulseGlyph?.(name) || "", "text/html").body
+      .firstElementChild;
+  const stackSvg = onDemandGlyph("layers");
 
   /** One link per tab, kept across paints so a poll does not take focus from one. */
   const tabLinks = PULL_TABS.map(({ id, label }) => {

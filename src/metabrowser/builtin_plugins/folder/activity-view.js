@@ -38,6 +38,10 @@ const FIRST_PAINT_WAIT_MS = 100;
 // Bounds stylesheet wait in environments where `<link>` implements `sheet` without firing `load`.
 const STYLESHEET_WAIT_CAP_MS = 250;
 
+/** The Activity contributor filter-chip remove control glyph (matches table chips' `x` icon). */
+const ACTIVITY_REMOVE_GLYPH = // Lucide `x`
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+
 /**
  * Build a static `.git-ref` chip via `mb.refChip` for clickable feed rows (falling back cleanly
  * if a stripped browserless test mock omits `mb.refChip`).
@@ -1292,7 +1296,13 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       btn.className = "chip folder-activity-filter-chip folder-activity-actor-chip";
       btn.setAttribute("data-active", "true");
       btn.setAttribute("aria-label", `Clear contributor filter ${desc.actorLabel}`);
-      btn.textContent = `Contributor: ${desc.actorLabel} ×`;
+      const labelEl = doc.createElement("span");
+      labelEl.textContent = `Contributor: ${desc.actorLabel}`;
+      const removeEl = doc.createElement("span");
+      removeEl.className = "folder-activity-chip-remove";
+      removeEl.setAttribute("aria-hidden", "true");
+      removeEl.innerHTML = ACTIVITY_REMOVE_GLYPH;
+      btn.append(labelEl, removeEl);
       btn.addEventListener("click", () => {
         setActorFilter(null);
       });

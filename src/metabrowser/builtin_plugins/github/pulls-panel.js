@@ -5182,8 +5182,8 @@ export function mountPullsPanel(container, ctx, mb) {
   const chevronSvg = new DOMParser().parseFromString(mb.icons?.toggle || "", "text/html").body
     .firstElementChild;
   const chevron = () => (chevronSvg === null ? null : document.importNode(chevronSvg, true));
-  const stackSvg = new DOMParser().parseFromString(mb.icons?.layers || "", "text/html").body
-    .firstElementChild;
+  const stackSvg = new DOMParser().parseFromString(mb.pulseGlyph?.("layers") || "", "text/html")
+    .body.firstElementChild;
   const layersGlyph = () => (stackSvg === null ? null : document.importNode(stackSvg, true));
   // Narrowed once, for the functions below that run later.
   const tab = nav;

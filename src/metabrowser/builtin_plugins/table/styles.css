@@ -114,6 +114,10 @@
   background: var(--hover-bg);
   color: var(--text);
 }
+.table-chip-remove > svg {
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+}
 .table-chip-remove:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);

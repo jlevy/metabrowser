@@ -1931,22 +1931,23 @@ export function mountTable(container, ctx, host = {}) {
     return pill;
   }
 
+  /** The table filter-chip remove control glyph (matches KPress's `x` icon). */
+  const REMOVE_GLYPH = // Lucide `x`
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+
   /**
    * @param {string} name
    * @param {string} label
    * @param {TableState} without
    */
   function chip(name, label, without) {
-    const remove = el(
-      "a",
-      {
-        class: "table-chip-remove",
-        href: href(without),
-        "aria-label": `Remove the filter ${label}`,
-        "data-chip": name,
-      },
-      "×",
-    );
+    const remove = el("a", {
+      class: "table-chip-remove",
+      href: href(without),
+      "aria-label": `Remove the filter ${label}`,
+      "data-chip": name,
+    });
+    remove.innerHTML = REMOVE_GLYPH;
     return el(
       "span",
       { class: "table-chip" },

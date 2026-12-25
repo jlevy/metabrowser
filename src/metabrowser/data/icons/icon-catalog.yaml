@@ -623,7 +623,7 @@ icon_catalog:
       y: 2.0
       width: 20.0
       height: 20.0
-  - id: fileQuestionMark
+  - id: circleQuestionMark
     table: git-and-github-objects
     source: Plugin
     loading_tier: on-demand
@@ -636,14 +636,14 @@ icon_catalog:
     - git-and-github-objects
     upstream:
       family: lucide
-      id: file-question-mark
+      id: circle-question-mark
     view_box: 0 0 24 24
     render_mode: stroke
     stroke_width: 2.0
     ink_bounds:
-      x: 4.0
+      x: 2.0
       y: 2.0
-      width: 16.0
+      width: 20.0
       height: 20.0
   - id: fileDiff
     table: git-and-github-objects
@@ -963,12 +963,12 @@ icon_catalog:
       height: 10.0
   - id: layers
     table: git-and-github-objects
-    source: Registry
-    loading_tier: eager
+    source: View bundle
+    loading_tier: on-demand
     meaning: 'A stack of pull requests: a stack’s row, the page’s stack button, another
       stack a member is in, and a link card’s stack'
     defined_in:
-    - static/icons.js
+    - static/plugin-sdk-views.js
     ink: '`--muted` on a row, the button’s text ink on the stack button, the tooltip’s
       muted ink in a link card'
     size: '`--icon-glyph`; the text’s `1em` in a member’s place'
@@ -1892,13 +1892,13 @@ icon_catalog:
       y: 2.0
       width: 20.0
       height: 20.0
-  - id: print
+  - id: PRINT_GLYPH
     table: ui-chrome-and-actions
-    source: Registry
-    loading_tier: eager
+    source: Plugin
+    loading_tier: on-demand
     meaning: Print the document
     defined_in:
-    - static/icons.js
+    - builtin_plugins/markdown/print-indicator.js
     ink: '`--muted` at rest, `--text` on hover'
     size: '`--icon-glyph`'
     usages:
@@ -2033,7 +2033,7 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Registry
     loading_tier: eager
-    meaning: 'The serif reading font: an “A” in the generic serif family'
+    meaning: 'The serif reading font: a vector “A” matching KPress’s `serif` icon'
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
@@ -2042,14 +2042,21 @@ icon_catalog:
     - ui-chrome-and-actions
     upstream:
       family: bespoke
+      id: serif
+      label: KPress `serif`
     view_box: 0 0 24 24
-    render_mode: text
-    stroke_width: null
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 5.0
+      y: 5.0
+      width: 14.0
+      height: 15.0
   - id: sans
     table: ui-chrome-and-actions
     source: Registry
     loading_tier: eager
-    meaning: 'The sans reading font: an “A” in the generic sans-serif family'
+    meaning: 'The sans reading font: a vector “A” matching KPress’s `sans` icon'
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
@@ -2058,9 +2065,16 @@ icon_catalog:
     - ui-chrome-and-actions
     upstream:
       family: bespoke
+      id: sans
+      label: KPress `sans`
     view_box: 0 0 24 24
-    render_mode: text
-    stroke_width: null
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 6.0
+      y: 4.0
+      width: 12.0
+      height: 16.0
   - id: ↑
     table: ui-chrome-and-actions
     source: Text
@@ -2211,18 +2225,6 @@ icon_catalog:
     usages:
     - ui-chrome-and-actions
     render_mode: text
-  - id: ☰
-    table: ui-chrome-and-actions
-    source: Text
-    loading_tier: on-demand
-    meaning: The table of contents toggle in an untrusted document’s render
-    defined_in:
-    - builtin_plugins/markdown/inert-toc.js
-    ink: KPress’s muted document ink
-    size: The text’s
-    usages:
-    - ui-chrome-and-actions
-    render_mode: text
   - id: ↑
     table: ui-chrome-and-actions
     source: Text
@@ -2260,19 +2262,50 @@ icon_catalog:
     usages:
     - ui-chrome-and-actions
     render_mode: text
-  - id: ×
+  - id: REMOVE_GLYPH
     table: ui-chrome-and-actions
-    source: Text
+    source: Plugin
     loading_tier: on-demand
-    meaning: Removes a table’s or Activity tab’s active filter, at the end of its chip
+    meaning: Removes a table’s filter, at the end of its chip
     defined_in:
-    - builtin_plugins/folder/activity-view.js
     - builtin_plugins/table/table-view.js
     ink: '`--muted`, `--text` on hover'
-    size: The chip’s
+    size: '`--toggle-chevron-size`'
     usages:
     - ui-chrome-and-actions
-    render_mode: text
+    render_mode: stroke
+    upstream:
+      family: lucide
+      id: x
+    view_box: 0 0 24 24
+    stroke_width: 2.0
+    ink_bounds:
+      x: 6.0
+      y: 6.0
+      width: 12.0
+      height: 12.0
+  - id: ACTIVITY_REMOVE_GLYPH
+    table: ui-chrome-and-actions
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Removes an Activity tab’s active contributor filter, at the end of its chip
+    defined_in:
+    - builtin_plugins/folder/activity-view.js
+    ink: '`--muted`, `--text` on hover'
+    size: '`--toggle-chevron-size`'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: stroke
+    upstream:
+      family: lucide
+      id: x
+    view_box: 0 0 24 24
+    stroke_width: 2.0
+    ink_bounds:
+      x: 6.0
+      y: 6.0
+      width: 12.0
+      height: 12.0
   - id: ←
     table: ui-chrome-and-actions
     source: Text

@@ -109,7 +109,10 @@ export function buildInertToc(doc, entries) {
   toggle.setAttribute("aria-label", "Table of contents");
   // The native tooltip, since the app's ignores whatever is inside a rendered document's host.
   toggle.setAttribute("title", "Table of contents");
-  toggle.append(doc.createTextNode("☰"));
+  toggle.innerHTML =
+    window.MetabrowserIcons?.withClass?.("list", "kpress-toc-toggle-icon") ??
+    window.MetabrowserIcons?.list ??
+    "";
   const backdrop = doc.createElement("div");
   backdrop.className = "kpress-toc-backdrop";
   backdrop.setAttribute("aria-hidden", "true");

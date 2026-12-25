@@ -840,7 +840,7 @@ readiness chip’s glyph measured in Chrome ([Layout](#layout)).
 | Leaving the queue | `queue_failing`; queue unmet | Leaving queue; Unmet | Lucide `list-x` | danger | Header and verdict chips, its row | Yes | Removed from the queue | Glyph: its own, as leaving the queue is not waiting in it |
 | Not up to date | `behind`; up to date waiting | Not up to date; Waiting | Lucide `arrow-up-to-line` | attention | Header and verdict chips, its row | Yes | `alert` in neutral; `gh`’s yellow | Glyph: GitHub’s triangle is its conflicts’ too |
 | GitHub has yet to report mergeability | `checking`; any requirement unknown | Mergeability pending; Unknown | Lucide `circle-dashed` | attention | Header and verdict chips, its row | Yes | “Checking for ability to merge”; `gh`’s yellow | Glyph: an empty circle, not yet decided |
-| No observation for the current commit and base | `status_unavailable` | Status unavailable | Lucide `file-question-mark` | attention | Header and verdict chips, with an explanation | Header only |  |  |
+| No observation for the current commit and base | `status_unavailable` | Status unavailable | Lucide `circle-question-mark` | attention | Header and verdict chips, with an explanation | Header only |  |  |
 
 Each tone is one ink, the same for a glyph and a chip:
 

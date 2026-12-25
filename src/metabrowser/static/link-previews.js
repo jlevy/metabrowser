@@ -560,7 +560,7 @@
     if (target.kind === "pull") {
       markup = pullMark(target.number, answer?.state ?? null);
     } else if (target.kind === "stack") {
-      markup = window.MetabrowserIcons?.layers ?? "";
+      markup = sdk?.pulseGlyph?.("layers") ?? "";
     } else if (target.kind === "external") {
       markup = window.MetabrowserOutsideLinks?.glyph(target.url, anchor) ?? "";
     } else if (target.kind === "file" && typeof sdk?.fileTypeIcon === "function") {

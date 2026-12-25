@@ -248,7 +248,7 @@ $ node tests/dom/activity-session.js
         "updatesCallsDeltaDuringRefresh": 1
       },
       "actorHandoff": {
-        "actorChipText": "Contributor: Alice Octocat (@OctoAlice) ×",
+        "actorChipText": "Contributor: Alice Octocat (@OctoAlice)",
         "actorFilteredRequest": true
       },
       "counterpartCalls": [
