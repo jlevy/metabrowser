@@ -5,7 +5,7 @@ title: "Phase 1: Unified Issues/PR WAL catalog, faceted filtering/sorting, Issue
 kind: feature
 status: in_progress
 priority: 1
-version: 15
+version: 20
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -23,10 +23,15 @@ child_order_hints:
   - is-01mappr9yhq9nexa68ahcc7aw8
   - is-01mapprahs2ehpbgy2f3bpzjq0
   - is-01mapprb4ajmbwggxha69gsrv9
+  - is-01mapq03pvr0xyecf6z79rvs73
+  - is-01mapq048295k9mtg9gxpgtact
+  - is-01mapq0532adz9qcpd6fb2yjbd
+  - is-01mapq05n8760f3yqwbdh43pr9
+  - is-01mapq0679xq2tdn1xc4xjvmja
 hold: null
 hold_until: null
 created_at: 2026-12-19T16:06:05.823Z
-updated_at: 2026-12-25T13:37:57.378Z
+updated_at: 2026-12-25T13:42:14.504Z
 started_at: 2026-12-24T18:05:54.704Z
 ---
 Implement Phase 4 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): issue_checkpoint, issues, issues_fts, and issue_refresh_stamps tables in catalog.sqlite3, Issues (I) main tab beside Pulls (applying OD-8: sqlite/fsqlite Info -> D, folder Files -> L), /issues list on mb.objects.mountList, offline Quick Search (#N + FTS5), and updates issues source.

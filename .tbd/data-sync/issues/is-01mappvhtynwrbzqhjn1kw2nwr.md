@@ -1,0 +1,19 @@
+---
+type: is
+id: is-01mappvhtynwrbzqhjn1kw2nwr
+title: Specify cache format mismatch, version-scoped cache isolation, and seamless automatic refetch workflows
+kind: task
+status: open
+priority: 1
+version: 2
+labels: []
+dependencies: []
+parent_id: is-01mappv7gc272shfyqtxyqdfy0
+created_at: 2026-12-25T13:39:42.556Z
+updated_at: 2026-12-25T13:44:11.814Z
+---
+Write a systematic spec covering pull_catalog.sqlite, repo_metadata, pull_record, layout.yml, and checkout_store: evaluate schema-versioned cache namespaces (so concurrent dev/app builds never collide or ping-pong rebuild) and seamless automatic refetch for disposable invalid caches instead of manual Reset saved data dead-end notices.
+
+## Notes
+
+Scope: pull_catalog.sqlite (src/metabrowser/builtin_plugins/github/pull_catalog.py), repo_metadata.py, pull_record.py, repository_snapshot.py, checkout_store.py, and cache/layout.py. User preference: invalid/mismatched disposable cache data should seamlessly refetch automatically rather than showing dead-end notices or fake breathing loading boxes. Must avoid ping-pong rebuilds when concurrent dev/app builds share a cache dir (evaluate schema-versioned cache namespaces or per-version SQLite files).
