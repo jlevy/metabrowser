@@ -69,6 +69,7 @@ $ node tests/dom/counterpart-session.js
             "href": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
             "target": "_blank",
             "rel": "noopener",
+            "aria-label": "View on GitHub",
             "dataset.tipText": "github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
             "children": [
               {
@@ -76,13 +77,6 @@ $ node tests/dom/counterpart-session.js
                 "class": "counterpart-mark",
                 "aria-hidden": "true",
                 "html": "<svg viewBox=\"-1.5 -1.5 19 19\" fill=\"currentColo…"
-              },
-              {
-                "tag": "span",
-                "class": "counterpart-label",
-                "children": [
-                  "View on GitHub"
-                ]
               }
             ]
           },

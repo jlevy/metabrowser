@@ -135,7 +135,8 @@ const BUTTON_SOURCE = `(corner) => {
     buttonFont: label ? getComputedStyle(label).fontSize : null,
     hooks: {
       root: button.hasAttribute('data-view-on-github'),
-      label: open ? open.textContent : null,
+      label: open ? open.getAttribute('aria-label') : null,
+      text: open ? open.textContent : null,
       open: open ? open.getAttribute('href') : null,
       openTarget: open ? open.getAttribute('target') : null,
       openRel: open ? open.getAttribute('rel') : null,
@@ -158,7 +159,7 @@ const BUTTON_SOURCE = `(corner) => {
       border: resolved('borderTopColor', 'var(--viz-border)'),
       surface: resolved('backgroundColor', 'var(--viz-surface)'),
       radius: resolved('borderTopLeftRadius', 'var(--radius-pill)'),
-      glyph: resolved('width', 'var(--icon-glyph)'),
+      glyph: resolved('width', 'var(--counterpart-icon-size)'),
       chipFont: resolved('fontSize', 'var(--ui-small-font-size)'),
     },
   };
@@ -292,7 +293,7 @@ const READ = `(() => {
   return {
     // The tokens the layout is held to, as the page resolves them.
     tokens: Object.fromEntries(
-      ["--pane-header-row-height", "--view-header-line-height", "--view-header-padding-top", "--view-header-padding-bottom", "--page-title-gap", "--page-title-font-size", "--body-font-size", "--nav-font-size", "--view-header-up-size", "--view-header-corner-inset-top", "--view-header-corner-inset-end", "--view-header-corner-height", "--view-header-corner-room", "--content-padding-x"].map((name) => [name, token(name)]),
+      ["--pane-header-row-height", "--view-header-line-height", "--view-header-padding-top", "--view-header-padding-bottom", "--page-title-gap", "--page-title-font-size", "--body-font-size", "--nav-font-size", "--view-header-up-size", "--view-header-corner-height", "--view-header-counterpart-width", "--content-padding-x"].map((name) => [name, token(name)]),
     ),
     paneWidth: Math.round(pane.getBoundingClientRect().width),
     // The width the main view's container queries test, kpress-doc's: its content box.
@@ -411,6 +412,8 @@ const ABSENT_READ = `(() => {
   return {
     answered: performance.getEntriesByType('resource').some((entry) => entry.name.includes('/api/counterpart?')),
     marked: corner ? corner.hasAttribute('data-counterpart') : null,
+    state: corner ? corner.getAttribute('data-counterpart-state') : null,
+    display: corner ? getComputedStyle(corner).display : null,
     children: corner ? corner.children.length : null,
     eyebrowRoom: eyebrow ? parseFloat(getComputedStyle(eyebrow).paddingInlineEnd) : null,
     // The gutter at this window, which steps up in wider ones (styles.css).
@@ -428,7 +431,7 @@ const COMMIT_READ = `(() => {
   const RHYTHM = ${RHYTHM_SOURCE};
   const corners = document.querySelectorAll('#preview-pane .view-header-end');
   const corner = corners.length === 1 ? corners[0] : null;
-  const view = corner && corner.offsetParent;
+  const view = corner && corner.closest('.git-commit-view');
   const subject = corner && corner.parentElement.querySelector(':scope > .page-heading');
   const round = (n) => Math.round(n * 100) / 100;
   const box = (el) => {
@@ -440,8 +443,6 @@ const COMMIT_READ = `(() => {
   if (subject) range.selectNodeContents(subject);
   const pane = document.getElementById('preview-pane');
   return {
-    // The corner's end inset at this window: the gutter, which steps up in wider ones.
-    cornerInsetEnd: getComputedStyle(document.documentElement).getPropertyValue('--view-header-corner-inset-end').trim(),
     corners: corners.length,
     viewClass: view ? view.className : null,
     view: box(view),
@@ -452,8 +453,12 @@ const COMMIT_READ = `(() => {
     paneScrolls: pane.scrollWidth > pane.clientWidth,
     ...BUTTON(corner),
     rhythm: RHYTHM(corner && corner.parentElement),
-    subject: box(subject),
-    firstLine: box(subject && subject.parentElement.querySelector(':scope > .page-header-line')),
+    subject: box(
+      subject && subject.parentElement?.classList.contains('git-commit-title-row')
+        ? subject.parentElement
+        : subject,
+    ),
+    firstLine: box(subject && subject.closest('.git-commit-header').querySelector(':scope > .page-header-line')),
   };
 })()`;
 

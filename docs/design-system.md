@@ -1294,28 +1294,28 @@ the [View on GitHub menu](#view-on-github), which operate on their own destinati
 
 ## View on GitHub
 
-Every page that github.com has a page for has one **View on GitHub** button, in the same
-place: its header’s [corner](#view-headers), at the end of the title’s first line, its
-label on the title’s baseline, on a file’s, a folder’s, a pull request’s, a native
-stack’s, and a commit’s page alike.
+Every page that github.com has a page for has one **View on GitHub** split button,
+placed directly to the right of the item it names: the repository, folder, file, commit,
+or stack title, or the `#number` on a pull request page.
 It is the one way to a page’s github.com counterpart, so no page also links to it from
 its metadata.
 
 ```text
- ( [GitHub] View on GitHub | v )
-                          +-----------------+
-                          | Page URL        |
-                          | Copy Link       |
-                          | Open in Browser |
-                          +-----------------+
+ ( [GitHub] | v )
+            +-----------------+
+            | Page URL        |
+            | Copy Link       |
+            | Open in Browser |
+            +-----------------+
 ```
 
 It is a split button, a [joined chip group](#control-families) of two parts:
 
-- **The link**, the provider’s mark and its label, in the text ink.
-  It is a real link to the counterpart, so a new tab, a copied address, and a screen
-  reader all get the address; in a browser it opens the page in a new tab, and its
-  tooltip is the address.
+- **The link**, an icon-only muted gray provider mark (`--counterpart-icon-size`,
+  `--muted` at rest, `--text` on hover or focus) with the provider label in
+  `aria-label`. It is a real link to the counterpart, so a new tab, a copied address,
+  and a screen reader all get the address; in a browser it opens the page in a new tab,
+  and its tooltip is the address.
 - **The chevron**, a chip menu’s trigger with the shell’s caret, muted until the pointer
   is on it or its menu is open.
   The menu shows the full destination URL above **Copy Link** and **Open in Browser**.
@@ -1325,10 +1325,12 @@ It is a split button, a [joined chip group](#control-families) of two parts:
   address in a new tab.
 
 Both parts take a chip’s hover fill and focus ring, from tokens in both themes.
-The menu is the shell’s `.menu` of `.menu-item` rows, opened under the button with its
-right edge on the button’s. It is a menu button’s menu: a click or Enter on the chevron
-opens it with focus on its first item, ArrowDown or ArrowUp on the chevron opens it at
-its first or last item, and the arrow keys, Home, and End move among the items.
+The menu is the shell’s `.menu` of `.menu-item` rows, opened under the button, aligned
+to its start edge by default and flipping to `data-align="end"` when it would overflow
+the viewport’s end edge.
+It is a menu button’s menu: a click or Enter on the chevron opens it with focus on its
+first item, ArrowDown or ArrowUp on the chevron opens it at its first or last item, and
+the arrow keys, Home, and End move among the items.
 Escape, a second click on the chevron, or choosing an item closes it and gives focus
 back to the chevron; Tab or a press outside the button closes it and leaves focus where
 the key or the press puts it, and so does focus that moves to another element, such as a

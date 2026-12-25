@@ -881,12 +881,15 @@
     html += `<div class="git-commit-header${compact ? "" : " page-header"}">`;
     // A conventional-commit prefix is regular and the rest bold (docs/design-system.md,
     // "Titles").
-    html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
     if (!compact && window.METABROWSER_REPOSITORY_CONTEXT) {
-      // The header's corner, as a view header's (view-header.js): on a page whose repository
-      // is on github.com it holds the View on GitHub button, which renderCommitDetail asks
-      // for, and the subject leaves it room from first paint.
-      html += '<span class="view-header-end" data-counterpart></span>';
+      // Inline right after the subject so View on GitHub sits directly beside the commit title.
+      html +=
+        `<div class="git-commit-title-row">` +
+        `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>` +
+        '<span class="view-header-end" data-counterpart></span>' +
+        "</div>";
+    } else {
+      html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
     }
     // The revision and its refs, `.git-commit-identity`: the commit's own identity, not its
     // author's, which is the shell's `.actor-identity` below.
@@ -3855,7 +3858,7 @@
    * @param {string} revision
    */
   function mountCommitCounterpart(root, revision) {
-    const corner = root.querySelector(".git-commit-header > .view-header-end[data-counterpart]");
+    const corner = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
     const routes = window.MetabrowserNavigationRoute;
     if (!corner || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
       return;

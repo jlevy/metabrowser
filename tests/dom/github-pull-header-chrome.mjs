@@ -507,7 +507,6 @@ const MEASURE = `async (name, change, tab, width) => {
     numberRange.selectNodeContents(header.querySelector(".github-pull-title-with-state .github-pull-number"));
     const numberEnd = numberRange.getBoundingClientRect().right;
     const contentEnd = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
-    const titleRoom = parseFloat(getComputedStyle(header.querySelector(".github-pull-title")).paddingInlineEnd);
     const chipEnd = () => Math.max(...menus.map((menu) => box(menu.element).right));
     const ends = { number: r(chipEnd() - numberEnd), content: r(chipEnd() - contentEnd) };
     chipMoves = {
@@ -527,7 +526,6 @@ const MEASURE = `async (name, change, tab, width) => {
         }),
       overlap: r(box(quiet).right - box(column).left),
       rowGap: parseFloat(getComputedStyle(row).columnGap),
-      titleRoom: r(titleRoom),
       contentEnd: r(contentEnd),
       ends,
       chipWidth: r(box(column).width),
@@ -584,7 +582,10 @@ const MEASURE = `async (name, change, tab, width) => {
   // placed in the page's upper right out of their flow (mb-4wqh).
   const headerRows = [...header.children].filter((row) => !row.matches(".view-header-end"));
   const rows = headerRows.map((row) => ({
-    row: row.tagName === "H1" ? "title" : [...row.classList].find((c) => c.startsWith("github-pull-")).slice(12),
+    row:
+      row.tagName === "H1" || row.classList.contains("github-pull-title-row")
+        ? "title"
+        : [...row.classList].find((c) => c.startsWith("github-pull-")).slice(12),
     height: Math.round(box(row).height * 100) / 100,
   }));
   const meta = header.querySelector(".github-pull-meta");
@@ -1183,7 +1184,9 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
   // The header's rows, but not the corner, which is out of their flow (mb-4wqh).
   const places = () => ({
     rows: [...header.children].filter((child) => !child.matches(".view-header-end")).map((child) => [
-      child.tagName === "H1" ? "title" : [...child.classList].find((c) => c.startsWith("github-pull-")).slice(12),
+      child.tagName === "H1" || child.classList.contains("github-pull-title-row")
+        ? "title"
+        : [...child.classList].find((c) => c.startsWith("github-pull-")).slice(12),
       round(box(child).top - box(header).top),
       round(box(child).height),
     ]),
@@ -1349,7 +1352,7 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
   await document.fonts.ready;
   await frames();
   const landsAt = tabBarOf(inHand);
-  const inHandTitle = round(inHand.querySelector(".github-pull-header > h1").getBoundingClientRect().height);
+  const inHandTitle = round(inHand.querySelector(".github-pull-header h1").getBoundingClientRect().height);
   opened.dispose();
   document.documentElement.style.setProperty("--loading-state-delay", "60s");
   let answer = null;
@@ -1554,7 +1557,7 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
   window.__corner = handle;
   await document.fonts.ready;
   const header = container.querySelector(".github-pull-header");
-  const corner = header.querySelector(":scope > .view-header-end");
+  const corner = header.querySelector(".view-header-end");
   for (let frame = 0; frame < 20 && !corner?.querySelector(".counterpart"); frame += 1) {
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
@@ -1607,7 +1610,9 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
       externalTarget: external?.getAttribute("target") ?? null,
       externalRel: external?.getAttribute("rel") ?? null,
     },
-    label: open.textContent,
+    label: open.getAttribute("aria-label"),
+    text: open.textContent,
+    markWidth: round(box(open.querySelector("svg")).width),
     textEnd: round(box(title.querySelector(".github-pull-title-text")).right),
     numberEnd: round(box(title.querySelector(".github-pull-number")).right),
     titleRoom: round(Number.parseFloat(getComputedStyle(title).paddingInlineEnd)),
@@ -1615,10 +1620,9 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
     page: round(at.width),
     paneScrolls: pane.scrollWidth > pane.clientWidth,
     tokens: {
-      insetTop: resolved("width", "var(--view-header-corner-inset-top)"),
-      insetEnd: resolved("width", "var(--view-header-corner-inset-end)"),
       height: resolved("width", "var(--view-header-corner-height)"),
-      room: resolved("width", "var(--view-header-corner-room)"),
+      markSize: resolved("width", "var(--counterpart-icon-size)"),
+      reservedWidth: resolved("width", "var(--view-header-counterpart-width)"),
     },
     states: {
       open: paint(open),
@@ -2335,14 +2339,13 @@ async function main() {
                 chip.moved === null,
                 JSON.stringify(chip.moved),
               );
-              // The chip ends on the content column's edge, which is the end of the title's
-              // number less the room the title leaves the corner's button: under the number
-              // where the title leaves it none (mb-dwha, mb-ablv).
+              // The chip ends on the content column's edge; `#number` now sits directly
+              // after the title text (beside the inline View on GitHub icon) rather than
+              // pinned to the far right edge of the header.
               check(
-                `${where}: the stack chip ends on the content column's edge, the title's room past the title's number`,
-                Math.abs(chip.ends.content) <= 0.5 &&
-                  Math.abs(chip.ends.number - chip.titleRoom) <= 0.5,
-                JSON.stringify({ ends: chip.ends, titleRoom: chip.titleRoom }),
+                `${where}: the stack chip ends on the content column's edge and not before the title's number`,
+                Math.abs(chip.ends.content) <= 0.5 && chip.ends.number >= -0.5,
+                JSON.stringify({ ends: chip.ends }),
               );
               check(
                 `${where}: a late stack chip shows whole`,
@@ -2493,10 +2496,8 @@ async function main() {
                 JSON.stringify(shape.edges),
               );
               check(
-                `${where}: the title's number ends on the header's right edge, over the end of the row of ages, less the room it leaves the corner's button`,
-                Math.abs(numberRight) <= 0.5 &&
-                  numberOverRow !== null &&
-                  Math.abs(numberOverRow) <= 0.5,
+                `${where}: the title's number stays right of the text and inside the header`,
+                numberRight <= 0.5 && numberOverRow !== null && numberOverRow <= 0.5,
                 JSON.stringify(shape.edges),
               );
             }
@@ -3042,58 +3043,33 @@ async function main() {
                   hooks.externalRel === "noopener",
                 JSON.stringify({ label: read.label, hooks, url: read.url }),
               );
-              // On the title's first line, at the corner's end inset, its label on the
-              // title's baseline (mb-tatf), as a file's and a folder's is on theirs.
               check(
-                `${where}: the button is at the corner's end inset, its label on the title's first baseline`,
-                near(button.end, tokens.insetEnd) &&
-                  read.baselines.label !== null &&
-                  read.baselines.label === read.baselines.title,
-                JSON.stringify({ button, tokens, baselines: read.baselines }),
+                `${where}: the icon-only button sits directly beside the PR number`,
+                read.text === "" &&
+                  near(read.markWidth, tokens.markSize) &&
+                  button.start >= read.numberEnd - 0.5,
+                JSON.stringify({
+                  text: read.text,
+                  markWidth: read.markWidth,
+                  button,
+                  numberEnd: read.numberEnd,
+                  tokens,
+                }),
               );
               check(
-                `${where}: the button is the corner's height`,
-                near(button.height, tokens.height),
+                `${where}: the button is the corner's height and fits reserved width`,
+                near(button.height, tokens.height) && button.width <= tokens.reservedWidth + 0.5,
                 JSON.stringify({ button, tokens }),
               );
               widths.add(button.width);
-              check(
-                `${where}: the corner's room holds the button and the 8 px gap before it`,
-                button.width + 8 <= tokens.room + 0.5,
-                JSON.stringify({ button, tokens }),
-              );
               const key = `${width} ${theme}`;
-              if (tops.has(key)) {
-                check(
-                  `${where}: the button is where it is with a title of one line`,
-                  near(button.top, tops.get(key)),
-                  JSON.stringify({ top: button.top, short: tops.get(key) }),
-                );
-              } else {
+              if (!tops.has(key)) {
                 tops.set(key, button.top);
               }
-              const clear = button.start - 8;
-              check(
-                `${where}: the title's text and number end the gap clear of the button`,
-                read.textEnd <= clear + 0.5 && read.numberEnd <= clear + 0.5,
-                JSON.stringify({ textEnd: read.textEnd, numberEnd: read.numberEnd, clear }),
-              );
-              check(
-                width === 980
-                  ? `${where}: the reading column ends short of the button, so the title keeps its width`
-                  : `${where}: the reading column reaches the button, so the title leaves it its room`,
-                width === 980 ? read.titleRoom === 0 : near(read.titleRoom, tokens.room),
-                JSON.stringify({
-                  titleRoom: read.titleRoom,
-                  room: tokens.room,
-                  column: read.column,
-                  page: read.page,
-                }),
-              );
               check(`${where}: the pane does not scroll sideways`, !read.paneScrolls);
               check(
-                `${where}: the link is in the text ink and the chevron muted, neither filled at rest`,
-                states.open.ink === want.text &&
+                `${where}: both link and chevron are muted at rest with no fill`,
+                states.open.ink === want.muted &&
                   states.more.ink === want.muted &&
                   states.open.fill === "rgba(0, 0, 0, 0)" &&
                   states.more.fill === "rgba(0, 0, 0, 0)",

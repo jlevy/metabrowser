@@ -2009,6 +2009,7 @@ export function mountStackPage(container, ctx, mb) {
   // The header's corner, which holds View on GitHub: the SDK's control, which asks the
   // server where this page's address goes (`/api/counterpart`), the stack's own page.
   const corner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleRow = h("div", { class: "github-pull-title-row" }, [title, corner]);
   // The members, top first, each the stack menu's member row, so the stack reads here as
   // it does under a pull request's stack button. They sit on the page's ground with no card,
   // as the Diff summary's files under its toggle do; the border is the popover menu's alone
@@ -2788,7 +2789,7 @@ export function mountStackPage(container, ctx, mb) {
     paintSize();
     /** @type {Record<string, HTMLElement>} */
     const rows = {
-      title,
+      title: titleRow,
       corner,
       opened: openedRow,
       meta: meta.row,
@@ -2802,9 +2803,11 @@ export function mountStackPage(container, ctx, mb) {
     // The status line stays in the header while hidden, as a pull request's does, where it
     // would be: after the labels, or the merge for a stack with none.
     const after = model.rows.indexOf(model.rows.includes("labels") ? "labels" : "merge") + 1;
-    const names = model.rows.includes("status")
-      ? model.rows
-      : [...model.rows.slice(0, after), "status", ...model.rows.slice(after)];
+    const names = (
+      model.rows.includes("status")
+        ? model.rows
+        : [...model.rows.slice(0, after), "status", ...model.rows.slice(after)]
+    ).filter((name) => name !== "corner");
     place(
       header,
       names.map((name) => rows[name]),

@@ -2775,15 +2775,13 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
+    open.setAttribute("aria-label", counterpart.label);
     open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
     mark.innerHTML = counterpartMarks[counterpart.provider] ?? "";
-    const label = doc.createElement("span");
-    label.className = "counterpart-label";
-    label.textContent = counterpart.label;
-    open.append(mark, label);
+    open.append(mark);
     const more = doc.createElement("button");
     more.type = "button";
     more.className = "chip chip-menu-trigger counterpart-more disclosure-toggle";
@@ -2864,7 +2862,17 @@
     /** @param {number} at the item to focus, from the end when negative */
     function show(at) {
       if (menu.hidden) {
+        delete menu.dataset.align;
         menu.hidden = false;
+        if (
+          typeof menu.getBoundingClientRect === "function" &&
+          typeof global.innerWidth === "number"
+        ) {
+          const rect = menu.getBoundingClientRect();
+          if (rect.right > global.innerWidth - 8) {
+            menu.dataset.align = "end";
+          }
+        }
         more.setAttribute("aria-expanded", "true");
         dismissal?.opened();
       }
@@ -3011,15 +3019,17 @@
   function drawCounterpart(corner, counterpart) {
     const shown = /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
     if (counterpart === null) {
+      corner.setAttribute("data-counterpart-state", "none");
       corner.replaceChildren();
       return null;
     }
+    corner.removeAttribute("data-counterpart-state");
     const link = shown?.querySelector(".counterpart-open") ?? null;
     if (
       shown !== null &&
       link?.getAttribute("href") === counterpart.url &&
       shown.hasAttribute(`data-view-on-${counterpart.provider}`) &&
-      link.textContent === counterpart.label
+      link.getAttribute("aria-label") === counterpart.label
     ) {
       return shown;
     }
@@ -3050,7 +3060,10 @@
    */
   async function mountCounterpart(corner, page, options) {
     pruneDisconnectedRepoStandings();
-    const header = corner.parentElement;
+    const header =
+      typeof corner.closest === "function"
+        ? (corner.closest(".view-header") ?? corner.parentElement)
+        : corner.parentElement;
     if (header && typeof header.querySelector === "function") {
       const standingEl = /** @type {HTMLElement | null} */ (
         header.querySelector(".view-header-standing[data-repo-standing]")

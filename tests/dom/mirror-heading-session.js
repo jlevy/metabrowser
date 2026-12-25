@@ -353,9 +353,9 @@ async function observe(subject) {
       const html = sandbox.viewHeader
         .renderFileHeader(envelope)
         .replaceAll(owner, " data-mb-owner");
-      // The metadata line follows the title in the heading row, before the row's end.
+      // The metadata line follows the title and inline counterpart slot in the heading row.
       const line =
-        /<\/h1><div class="view-header-line page-header-line">(.*?)<\/div><\/div><span class="view-header-end">/.exec(
+        /<\/h1><span class="view-header-end"><\/span><div class="view-header-line page-header-line">(.*?)<\/div><\/div>/.exec(
           html,
         );
       assert(line, `${name}: the header has no metadata line right after its title`);

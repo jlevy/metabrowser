@@ -111,6 +111,9 @@ class Element extends Node {
   getAttribute(name) {
     return this.attributes.get(name) ?? null;
   }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
   hasAttribute(name) {
     return this.attributes.has(name);
   }
@@ -520,7 +523,7 @@ async function mountSteps() {
         shown === null
           ? null
           : [...shown.attributes.keys()].find((name) => name.startsWith("data-view-on-")),
-      label: link?.textContent ?? null,
+      label: link?.getAttribute("aria-label") ?? null,
     });
   };
   answers.set("/view/README.md", counterpart(URL_OF_PAGE));

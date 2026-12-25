@@ -2770,14 +2770,13 @@ async function headerAges(page) {
 // of its own: a status line that says what to retry or fetch ends in its remedy (mb-ablv).
 // tests/dom/github-pull-header-chrome.mjs measures that a late chip moves nothing.
 async function headerShape(page) {
-  // The header's corner, the View on GitHub button's, is no row: it is placed in the page's
-  // upper right, out of the rows' flow (mb-4wqh).
+  // The header's title row holds the heading and the inline View on GitHub corner (mb-1wly).
   const rows = (container) =>
     container
       .querySelector(".github-pull-header")
       .children.filter((node) => node.hidden !== true && !node.classes.has("view-header-end"))
       .map((node) =>
-        node.tag === "h1"
+        node.tag === "h1" || node.classes.has("github-pull-title-row")
           ? "title"
           : [...node.classes].find((name) => name.startsWith("github-pull-")).slice(12),
       );
@@ -4401,7 +4400,7 @@ async function counterpartSteps(page) {
   };
   const tell = (step, container) => {
     const header = container.querySelector(".github-pull-header");
-    const corners = header === null ? [] : header.querySelectorAll(":scope > .view-header-end");
+    const corners = header === null ? [] : header.querySelectorAll(".view-header-end");
     const asks = `asked ${asked.length === 0 ? "for none" : asked.join(", ")}`;
     asked.length = 0;
     if (corners.length === 0) {
@@ -4410,8 +4409,12 @@ async function counterpartSteps(page) {
     }
     assert.equal(corners.length, 1, "the header has one corner");
     const [shown] = corners;
+    assert.ok(
+      shown.parentNode.classes.has("github-pull-title-row"),
+      "the corner sits in the title row",
+    );
     assert.equal(shown.getAttribute("data-counterpart"), "", "the corner leaves the button room");
-    const before = header.children[header.children.indexOf(shown) - 1];
+    const before = shown.parentNode.children[shown.parentNode.children.indexOf(shown) - 1];
     const after = before.classes.has("github-pull-title")
       ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
       : before.className;
@@ -4561,7 +4564,9 @@ async function run() {
     const title = container.querySelector(".github-pull-title-with-state");
     assert.equal(title.tag, "h1");
     assert.ok(title.classes.has("page-heading"));
-    assert.ok(title.parentNode.classes.has("page-reading-column"));
+    const titleRow = title.parentNode;
+    assert.ok(titleRow.classes.has("github-pull-title-row"));
+    assert.ok(titleRow.parentNode.classes.has("page-reading-column"));
     assert.ok(container.querySelector(".tab-bar").parentNode.classes.has("page-reading-column"));
     assert.ok(!container.querySelector(".github-pull-body").classes.has("page-reading-column"));
     const [icon, titleText, , number] = title.children;
@@ -4575,13 +4580,15 @@ async function run() {
     assert.ok(number.classes.has("github-pull-number"));
     assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
     const meta = container.querySelector(".github-pull-meta");
-    // The corner stays out of the rows' flow. State and ages lead the metadata.
+    // The corner sits right after the title inside `.github-pull-title-row`. State and ages
+    // lead the metadata below.
     const opened = container.querySelector(".github-pull-opened");
-    const titleIndex = title.parentNode.children.indexOf(title);
-    const corner = title.parentNode.children[titleIndex + 1];
+    const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
+    assert.equal(titleRow.children[0], title);
+    const corner = titleRow.children[1];
     assert.ok(corner.classes.has("view-header-end"));
-    assert.equal(title.parentNode.children[titleIndex + 2], opened);
-    assert.equal(title.parentNode.children[titleIndex + 3], meta);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 1], opened);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 2], meta);
     // The author's row is its lead alone, the details then the freshness note (mb-ne91).
     const [lead] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));
@@ -4646,8 +4653,8 @@ async function run() {
     // on a line of their own under the sentence.
     const branches = container.querySelector(".github-pull-branches");
     assert.equal(
-      title.parentNode.children.indexOf(branches),
-      title.parentNode.children.indexOf(meta) + 1,
+      titleRow.parentNode.children.indexOf(branches),
+      titleRow.parentNode.children.indexOf(meta) + 1,
     );
     assert.equal(branches.textContent, "forker:count-to-two → octo:topic");
     const merge = branches.children.find((node) => node.className === "merge-refs");

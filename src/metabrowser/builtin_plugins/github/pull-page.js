@@ -7708,7 +7708,12 @@ export function mountPullPage(container, ctx, mb) {
         opened.row,
         stackColumn,
       ]);
-      children.push(title, counterpartCorner, openedRow, paintStateRow(pull), branchesRow);
+      children.push(
+        h("div", { class: "github-pull-title-row" }, [title, counterpartCorner]),
+        openedRow,
+        paintStateRow(pull),
+        branchesRow,
+      );
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
         ["branches", branchesRow],
@@ -7739,14 +7744,16 @@ export function mountPullPage(container, ctx, mb) {
       }
       const seed = coldSeed;
       children.push(
-        headerPart("loading title", [model.number, seed], () =>
-          seed === null
-            ? h("h1", { class: "page-heading github-pull-title" }, [
-                `Pull request #${model.number}`,
-              ])
-            : pullTitle(seed.state, seed.title, model.number).heading,
-        ),
-        counterpartCorner,
+        h("div", { class: "github-pull-title-row" }, [
+          headerPart("loading title", [model.number, seed], () =>
+            seed === null
+              ? h("h1", { class: "page-heading github-pull-title" }, [
+                  `Pull request #${model.number}`,
+                ])
+              : pullTitle(seed.state, seed.title, model.number).heading,
+          ),
+          counterpartCorner,
+        ]),
       );
       // While the record is on its way the header keeps the rows it will have, empty, at
       // their heights, and its title the Pulls tab's row's or two lines held (`coldSeed`,

@@ -903,8 +903,8 @@ icon_catalog:
       page'
     defined_in:
     - static/plugin-sdk-views.js
-    ink: The link’s
-    size: '`--icon-glyph`; smaller in a rendered document (`.kpress .external-link-icon`)'
+    ink: '`--muted` at rest (`--text` on hover/focus) on View on GitHub; the link’s elsewhere'
+    size: '`--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`)'
     usages:
     - git-and-github-objects
     upstream:

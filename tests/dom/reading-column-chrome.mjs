@@ -103,8 +103,9 @@ const READ = `(() => {
     up: box(live(".view-header-eyebrow > .folder-up")),
     icon: box(live(".view-header-heading > .view-header-icon")),
     tab: box(live(".tab-bar > .tab-btn")),
-    // Placed at the frame's end whether or not it holds a button yet.
-    corner: box(pane.querySelector(":scope > .view-header > .view-header-end")),
+    // Inline right after the title inside the reading column; collapsed when no counterpart.
+    title: box(live(".view-header-title")),
+    corner: box(live(".view-header-end")),
     collapsed: document.querySelector(".container").hasAttribute("data-nav-collapsed"),
     animations: ${FRAME_ANIMATIONS},
   };
@@ -278,10 +279,25 @@ function checkCentered(label, page, shownCorner) {
     );
   }
   check(
-    `${label}: the header's corner stays at the frame's end`,
-    near(page.corner?.right ?? null, shownCorner),
-    `${page.corner?.right} against ${shownCorner}`,
+    `${label}: the header's title stays inside the reading column`,
+    page.title !== null &&
+      page.title.left >= page.column.left - TOLERANCE_PX &&
+      page.title.right <= page.end + TOLERANCE_PX,
+    JSON.stringify({ title: page.title, columnLeft: page.column.left, end: page.end }),
   );
+  if (page.corner !== null) {
+    check(
+      `${label}: the header's counterpart stays inside the reading column beside the title`,
+      page.corner.left >= page.column.left - TOLERANCE_PX &&
+        page.corner.right <= page.end + TOLERANCE_PX,
+      JSON.stringify({
+        corner: page.corner,
+        columnLeft: page.column.left,
+        end: page.end,
+        shownCorner,
+      }),
+    );
+  }
 }
 
 // A real documentation table has three columns. KPress's default wide marker
@@ -384,7 +400,7 @@ try {
         `${shown.padding} then ${hiding.page.padding}`,
       );
       checkChevron(`${label} hidden`, hiding.page);
-      checkCentered(`${label} hidden`, hiding.page, shown.corner.right);
+      checkCentered(`${label} hidden`, hiding.page, shown.corner?.right ?? null);
       checkGlide(`${label} hide`, hiding.frames, shown.column.left, hiding.page.column.left);
       const showing = await toggle(true);
       phase(`show ${label}`);
@@ -412,14 +428,14 @@ try {
   await chrome.waitFor(SETTLED, STEP_MS);
   const withRail = await chrome.evaluate(READ);
   check("expanded README: the pane is hidden", withRail.collapsed);
-  checkCentered("expanded README with its rail", withRail, withRail.corner.right);
+  checkCentered("expanded README with its rail", withRail, withRail.corner?.right ?? null);
   await chrome.evaluate(`${readme}.querySelector(".folder-overview-panel-toggle").click()`);
   await chrome.waitFor(
     `${readmeToc} && getComputedStyle(${readmeToc}).visibility === "hidden"`,
     STEP_MS,
   );
   const withoutRail = await chrome.evaluate(READ);
-  checkCentered("collapsed README without its rail", withoutRail, withRail.corner.right);
+  checkCentered("collapsed README without its rail", withoutRail, withRail.corner?.right ?? null);
   await press(true);
   await chrome.waitFor(SETTLED, STEP_MS);
   phase("collapsed README");
@@ -475,7 +491,7 @@ try {
   const moved = await chrome.evaluate(READ);
   check("reduced motion: hidden at once", moved.collapsed);
   check("reduced motion: no glide", moved.animations === 0, `${moved.animations} animations`);
-  checkCentered("reduced motion", moved, still.corner.right);
+  checkCentered("reduced motion", moved, still.corner?.right ?? null);
   phase("reduced motion");
 } finally {
   await chrome.close();

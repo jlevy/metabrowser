@@ -52,24 +52,31 @@
    their own lines. Measured in Chrome 152 at 560 px before the hold, 2026-11-18: a one-line
    title's slow landing moved the tab bar up 30 px, from 240 to 210, and with no labels row
    to keep, 56 px, to 184. */
-.github-pull-title-held > .github-pull-title {
+.github-pull-title-held .github-pull-title {
   min-height: 2lh;
 }
-/* The header's corner, its View on GitHub button (pull-page.js; docs/design-system.md, "View
-   on GitHub"), is a view header's, `.view-header-end` in static/styles.css, placed in the
-   page rather than in the header: the page is as wide as the main view, so the button is at
-   the same insets from the title's first line and the page's right edge as a file's and a
-   folder's from theirs, on the title's baseline, and where it will be once the header is a
-   view header as wide as the view (mb-7t5s). The header is the
-   reading column, which in a wide pane ends left of the button; where it does not, the
-   title leaves the button its room, less the space beside the column: the page's width,
-   `100cqi` of the main view, which is the query container, less the header's, the title's
-   `100%` and the header's pads. */
-.github-pull-header:has(> .view-header-end[data-counterpart]) > .github-pull-title {
-  padding-inline-end: max(
-    0px,
-    var(--view-header-corner-room) -
-    (100cqi - 100% - 2 * var(--content-padding-x))
+/* Title row: the PR/stack heading and the icon-only View on GitHub control directly
+   beside the `#number` (docs/design-system.md, "View on GitHub"). */
+.github-pull-title-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+.github-pull-title-row > .github-pull-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.github-pull-title-row > .view-header-end {
+  flex: none;
+  align-self: flex-end;
+  margin-block-end: calc(
+    (
+      var(--page-title-font-size) *
+      var(--page-title-line-height) -
+      var(--view-header-corner-height)
+    ) /
+    2
   );
 }
 /* A page mounted with no record in hand holds its cold header and tab column out of sight

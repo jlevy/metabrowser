@@ -155,13 +155,13 @@
         `<div class="view-header-eyebrow">${parts.eyebrow}</div>` +
         '<div class="view-header-heading">' +
         `<span class="view-header-icon file-identity-icon${parts.iconClass ? ` ${parts.iconClass}` : ""}"${parts.iconStyle ? ` style="${esc(parts.iconStyle)}"` : ""}${iconId} aria-hidden="true">${parts.iconHtml}</span>` +
-        '<div class="view-header-title-group">' +
+        `<div class="view-header-title-group">` +
         `<h1 class="view-header-title page-heading">${esc(parts.title)}</h1>` +
+        `<span class="view-header-end"${counterpart}></span>` +
         `<div class="view-header-line page-header-line">${parts.line}</div>` +
         "</div>" +
         "</div>" +
         standing +
-        `<span class="view-header-end"${counterpart}></span>` +
         "</div>"
       );
     }
@@ -869,11 +869,6 @@
     line.className = "view-header-line page-header-line";
     line.innerHTML = current.lineHtml ?? "";
 
-    titleGroup.appendChild(title);
-    titleGroup.appendChild(line);
-    heading.appendChild(icon);
-    heading.appendChild(titleGroup);
-
     const end = doc.createElement("span");
     end.className = "view-header-end";
     if (hasCounterpart) {
@@ -881,9 +876,14 @@
     }
     end.innerHTML = current.endHtml ?? "";
 
+    titleGroup.appendChild(title);
+    titleGroup.appendChild(end);
+    titleGroup.appendChild(line);
+    heading.appendChild(icon);
+    heading.appendChild(titleGroup);
+
     element.appendChild(eyebrow);
     element.appendChild(heading);
-    element.appendChild(end);
 
     /** @type {HTMLElement | null} */
     let tabs = null;

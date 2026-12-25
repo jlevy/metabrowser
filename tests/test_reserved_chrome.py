@@ -304,7 +304,7 @@ def test_a_title_holds_two_lines_and_never_more() -> None:
     cold = _rule(css, ".github-pull-title:not(.github-pull-title-with-state)")
     assert "min-height: 2lh;" in cold
     assert "-webkit-line-clamp: 2;" in cold and "line-clamp: 2;" in cold
-    assert "min-height: 2lh;" in _rule(css, ".github-pull-title-held > .github-pull-title")
+    assert "min-height: 2lh;" in _rule(css, ".github-pull-title-held .github-pull-title")
     assert not re.search(r"(?m)^\.git-commit-subject\.page-heading\s*\{", _css())
 
 
@@ -440,12 +440,11 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
     assert ".github-pull-stacks[hidden]" not in css, "the slot is never hidden"
     # One auto margin on the row, the slot's, so the chip ends the row.
     assert "margin-inline-start" not in _rule(css, ".github-pull-opened > .github-pull-quiet")
-    # The row ends at the content edge: the room the title leaves the corner's button is the
-    # title's alone, since taking it from the row too cut the ages and Browse code short in a
-    # narrow pane.
-    room = ".github-pull-header:has(> .view-header-end[data-counterpart])"
-    assert "padding-inline-end: max(" in _rule(css, f"{room} > .github-pull-title")
-    assert f"{room} > .github-pull-opened" not in css
+    # The title row places View on GitHub inline right beside `#number`, so the header
+    # no longer reserves a floating right-corner padding room on `.github-pull-title`.
+    title_row = _rule(css, ".github-pull-title-row")
+    assert "display: flex;" in title_row and "gap: 8px;" in title_row
+    assert "padding-inline-end" not in _rule(css, ".github-pull-opened")
     # The ages' basis is nothing, and they grow to their own width at most.
     ages = _rule(css, ".github-pull-opened > .github-pull-quiet")
     assert "flex: 1 1 0;" in ages and "max-width: max-content;" in ages
