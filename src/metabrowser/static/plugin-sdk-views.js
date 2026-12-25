@@ -4834,6 +4834,7 @@
      *   inFlightIsRefresh: boolean,
      *   inFlightOptionsKey: string | null,
      *   tracked: number,
+     *   trackedEpoch: number,
      *   epoch: number,
      *   invalidatedWhileHeld: boolean,
      *   disposed: boolean,
@@ -5560,6 +5561,19 @@
     }
 
     /**
+     * The work `controls.track` counts for *proj*'s current epoch. Work belongs to the epoch
+     * that started it, as an answer does (`runProjection`): a restart, an invalidation, a
+     * superseding refresh, or disposal drops the count with the answers, whether or not the
+     * source's cancel reaches the request.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {number}
+     */
+    function trackedWork(proj) {
+      return proj.trackedEpoch === proj.epoch ? proj.tracked : 0;
+    }
+
+    /**
      * The freshness a handle reports: a settled snapshot whose source still has work in
      * flight (`controls.track`) reads `refreshing`, so no view sees a gap between a read
      * and the request it starts.
@@ -5569,7 +5583,7 @@
      */
     function reportedFreshness(proj) {
       const freshness = OBJECT_VALID_FRESHNESS.has(proj.freshness) ? proj.freshness : "absent";
-      return freshness === "current" && proj.tracked > 0 ? "refreshing" : freshness;
+      return freshness === "current" && trackedWork(proj) > 0 ? "refreshing" : freshness;
     }
 
     /** @param {ActiveProjection} proj @param {unknown} snapshot */
@@ -5745,13 +5759,18 @@
             }
             const owner = target;
             const before = reportedFreshness(owner);
-            owner.tracked += 1;
+            const epoch = owner.epoch;
+            owner.tracked = trackedWork(owner) + 1;
+            owner.trackedEpoch = epoch;
             if (reportedFreshness(owner) !== before) {
               notifyProjection(owner);
             }
             const settle = () => {
+              if (owner.trackedEpoch !== epoch) {
+                return;
+              }
               const was = reportedFreshness(owner);
-              owner.tracked = Math.max(0, owner.tracked - 1);
+              owner.tracked -= 1;
               if (
                 !owner.disposed &&
                 activeProjections.get(key) === owner &&
@@ -5779,6 +5798,7 @@
           inFlightIsRefresh: false,
           inFlightOptionsKey: null,
           tracked: 0,
+          trackedEpoch: 0,
           epoch: 0,
           invalidatedWhileHeld: false,
           disposed: false,

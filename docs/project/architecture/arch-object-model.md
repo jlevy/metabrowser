@@ -76,6 +76,10 @@ to the eager startup path).
   holds runs its explicit `refresh()` past the run on its way, whose answer is dropped,
   and keeps its value until the refresh answers; one no surface holds is disposed, so
   the next acquire reads with a new source.
+  Work a source reports with `controls.track` belongs to the run that started it, as
+  that run’s answer does (`trackedWork`): the restart drops its count, so a request the
+  source’s cancel does not reach never holds the restarted projection at `refreshing`,
+  and its late answer releases nothing the new run counts.
   The reset of saved GitHub data
   ([Clearing the Cache](arch-plugin-github.md#clearing-the-cache)) is its caller.
 - **View registry and refresh integration:** `registerType`,

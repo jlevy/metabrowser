@@ -214,3 +214,26 @@ def test_projection_dispose_is_at_most_once_on_sync_release_during_invalidation(
     ]
     assert step["zeroIdleDisposes"] == 1
     assert step["defaultIdleDisposes"] == 1
+
+
+def test_tracked_work_belongs_to_its_epoch_so_a_restart_drops_its_count(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    stories = steps["tracked work belongs to its epoch, so a restart drops what it counted"][
+        "stories"
+    ]
+    for story in stories.values():
+        # In flight from the read through the restarted refresh, never settled between.
+        assert story["afterRead"] == "refreshing"
+        assert story["duringRestart"] == "refreshing"
+        assert story["value"] == {"answer": "restarted"}
+        assert story["notified"][-1] == "current"
+        assert "current" not in story["notified"][:-1]
+    # Work from before the restart, which the source never cancels, counts for nothing once
+    # the restarted refresh answers, and its late answer changes nothing.
+    alone = stories["restart tracks nothing"]
+    assert alone["afterRestart"] == alone["afterLateSettle"] == "current"
+    # The late answer releases only its own count, not the work the restart started.
+    own = stories["restart tracks its own"]
+    assert own["afterRestart"] == own["afterLateSettle"] == "refreshing"
+    assert own["afterOwnSettle"] == "current"

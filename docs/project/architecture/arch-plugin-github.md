@@ -1340,7 +1340,8 @@ null when nothing names it.
   the envelope’s job runs, `failed` when its request failed, and `held` when the
   envelope names a hold; nothing else is work on its way.
   `controls.track` keeps a projection reading `refreshing` from its GET until the
-  automatic POST that GET started answers, so no paint falls between them.
+  automatic POST that GET started answers, so no paint falls between them, and no
+  longer: a reset that aborts the POST takes its count with it.
   Under a hold the header standing paints nothing, and the Pulse panel, Activity, and
   Contributors say why with `refreshHoldText`, which words a rate limit as
   `rateLimitText` does.
@@ -1542,6 +1543,11 @@ its tag and member asks and reads again.
 A surface that went unsubscribes.
 A clear the server refuses, or one that never reaches it, asks nothing more, and each
 surface pressed says the fixed sentence, never the server’s words, with its button back.
+A clear under a hold asks under it as any other ask does: a rate limit holds even the
+restart’s retry, so every folder surface says it; any other hold lets the retry past and
+holds only Contributors, whose restart only reads.
+No surface shows a skeleton then, since nothing is on its way, and each hold’s Retry is
+its notice painter’s button.
 `tests/dom/github-saved-data-reset-session.js`
 (`cli-ui-github-saved-data-reset.tryscript.md`) runs it across every surface.
 

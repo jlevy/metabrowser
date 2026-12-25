@@ -240,6 +240,205 @@ $ node tests/dom/github-saved-data-reset-session.js
       "requests": [
         "POST /api/plugin/github/cache-clear {}"
       ]
+    },
+    {
+      "step": "an automatic refresh on its way when the clear lands is aborted with its in-flight count",
+      "asked": [
+        "GET /api/plugin/github/repo-metadata",
+        "GET /api/plugin/github/activity?window=30d",
+        "POST /api/plugin/github/repo-metadata-refresh {}",
+        "POST /api/plugin/github/activity-refresh {}"
+      ],
+      "tracked": {
+        "overview": {
+          "freshness": "refreshing",
+          "work": "in_flight"
+        },
+        "activity": {
+          "freshness": "refreshing",
+          "work": "in_flight"
+        }
+      },
+      "during": {
+        "overview": {
+          "freshness": "refreshing",
+          "work": "in_flight"
+        },
+        "activity": {
+          "freshness": "refreshing",
+          "work": "in_flight"
+        }
+      },
+      "cleared": true,
+      "seen": {
+        "overview": [
+          {
+            "freshness": "refreshing",
+            "work": "in_flight"
+          },
+          {
+            "freshness": "current",
+            "work": "idle"
+          }
+        ],
+        "activity": [
+          {
+            "freshness": "refreshing",
+            "work": "in_flight"
+          },
+          {
+            "freshness": "current",
+            "work": "idle"
+          }
+        ]
+      },
+      "requests": [
+        "POST /api/plugin/github/cache-clear {}",
+        "aborted POST /api/plugin/github/repo-metadata-refresh {}",
+        "POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}",
+        "aborted POST /api/plugin/github/activity-refresh {}",
+        "POST /api/plugin/github/activity-refresh {\"retry\":true}"
+      ],
+      "after": {
+        "overview": {
+          "freshness": "current",
+          "work": "idle"
+        },
+        "activity": {
+          "freshness": "current",
+          "work": "idle"
+        }
+      }
+    },
+    {
+      "step": "a clear under a rate_limit hold leaves every surface with data or the hold",
+      "cleared": true,
+      "requests": [
+        "POST /api/plugin/github/cache-clear {}",
+        "POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}",
+        "POST /api/plugin/github/activity-refresh {\"retry\":true}",
+        "GET /api/plugin/github/contributors"
+      ],
+      "after": {
+        "overview": {
+          "notice": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          },
+          "work": "held",
+          "state": "absent"
+        },
+        "pulse": {
+          "notice": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          },
+          "work": "held",
+          "state": "absent"
+        },
+        "activity": {
+          "notice": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          },
+          "work": "held",
+          "state": "absent"
+        },
+        "contributors": {
+          "notice": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          },
+          "work": "held",
+          "state": "absent"
+        }
+      },
+      "holdText": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+      "retried": {
+        "overview": {
+          "requests": [
+            "POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}"
+          ],
+          "after": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          }
+        },
+        "pulse": {
+          "requests": [
+            "POST /api/plugin/github/activity-refresh {\"retry\":true}"
+          ],
+          "after": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          }
+        },
+        "activity": {
+          "requests": [
+            "POST /api/plugin/github/activity-refresh {\"retry\":true}"
+          ],
+          "after": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          }
+        },
+        "contributors": {
+          "requests": [
+            "GET /api/plugin/github/contributors"
+          ],
+          "after": {
+            "message": "GitHub rate limit reached. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          }
+        }
+      }
+    },
+    {
+      "step": "a clear under a budget_floor hold leaves every surface with data or the hold",
+      "cleared": true,
+      "requests": [
+        "POST /api/plugin/github/cache-clear {}",
+        "POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}",
+        "POST /api/plugin/github/activity-refresh {\"retry\":true}",
+        "GET /api/plugin/github/contributors"
+      ],
+      "after": {
+        "overview": {
+          "notice": null,
+          "work": "idle",
+          "state": "current"
+        },
+        "pulse": {
+          "notice": null,
+          "work": "idle",
+          "state": "current"
+        },
+        "activity": {
+          "notice": null,
+          "work": "idle",
+          "state": "current"
+        },
+        "contributors": {
+          "notice": {
+            "message": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          },
+          "work": "held",
+          "state": "absent"
+        }
+      },
+      "holdText": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 9/17/26, 1:00 PM.",
+      "retried": {
+        "contributors": {
+          "requests": [
+            "GET /api/plugin/github/contributors"
+          ],
+          "after": {
+            "message": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 9/17/26, 1:00 PM.",
+            "button": "Retry"
+          }
+        }
+      }
     }
   ]
 }

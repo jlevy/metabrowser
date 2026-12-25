@@ -12,7 +12,12 @@
 // new read), and an answer on its way from before the clear is dropped; a surface that
 // starts while the clear is on its way is asked again too; a clear the server refuses, or
 // one that never reaches it, asks nothing more, and the surface pressed says the reset's
-// fixed sentence, never the server's words, with its button back.
+// fixed sentence, never the server's words, with its button back. An automatic refresh on its
+// way when the clear lands is aborted, and the in-flight work it counted (`controls.track`)
+// goes with it: each restarted projection reads in flight until its own refresh answers, then
+// settled. A clear while the server holds GitHub refreshes leaves every folder surface with
+// data or saying the hold, with Retry through its notice painter, never a skeleton or
+// nothing.
 // tests/test_github_saved_data_reset_session.py checks this against
 // tests/golden/cli-ui-github-saved-data-reset.tryscript.md.
 const assert = require("node:assert/strict");
@@ -83,10 +88,10 @@ const ENVELOPES = {
  * The server: routes answer from the saved data's state, `cache-clear` as the story says, and
  * a request a story holds waits until it is answered.
  */
-function createServer() {
+function createServer({ start = "newer", held = null } = {}) {
   const log = [];
   /** @type {"newer" | "cleared"} */
-  let saved = "newer";
+  let saved = start;
   const refreshed = new Set();
   /** @type {"ok" | "refused" | "offline"} */
   let clearMode = "ok";
@@ -113,12 +118,19 @@ function createServer() {
         ...shape,
       };
     }
-    const empty = kind === "contributors" ? { ...shape, profiles: {} } : shape;
+    // Nothing saved: no repository and no profiles, as the server's absent envelopes say.
+    const empty =
+      kind === "contributors"
+        ? { ...shape, profiles: {} }
+        : kind === "repo-metadata"
+          ? { ...shape, repository: null }
+          : shape;
     return {
       state: "absent",
       reason: "not_cached",
       refreshing: false,
       last_refresh: null,
+      ...(held === null ? {} : { hold: held }),
       ...empty,
     };
   }
@@ -130,7 +142,7 @@ function createServer() {
     return body;
   }
 
-  function answer(line, method, route) {
+  function answer(line, method, route, body) {
     if (route === "/api/plugin/github/cache-clear") {
       if (clearMode === "offline") {
         throw new TypeError("Failed to fetch");
@@ -147,6 +159,12 @@ function createServer() {
       .split("?")[0]
       .replace(/-refresh$/, "");
     if (kind in ENVELOPES) {
+      // A held refresh is not due: a rate limit holds a reader's retry too, and any other
+      // hold only an automatic ask (`snapshot_verdict` in repository_snapshot.py).
+      const retry = typeof body === "string" && body.includes('"retry":true');
+      if (method === "POST" && held !== null && (held.reason === "rate_limit" || !retry)) {
+        return [200, { refresh: "not_due", [ENVELOPES[kind].key]: envelope(kind) }];
+      }
       if (method === "POST" && saved === "cleared") {
         refreshed.add(kind);
       }
@@ -186,7 +204,7 @@ function createServer() {
     if (hold) {
       holds.splice(holds.indexOf(hold), 1);
       if (hold.stale) {
-        hold.answer = answer(line, method, route);
+        hold.answer = answer(line, method, route, body);
       }
       await new Promise((resolve, reject) => {
         hold.waiting.push(resolve);
@@ -197,9 +215,9 @@ function createServer() {
       });
       // A stale hold answers with what the route held when the request left; any other,
       // with what it holds when the story lets it answer.
-      return hold.stale ? hold.answer : answer(line, method, route);
+      return hold.stale ? hold.answer : answer(line, method, route, body);
     }
-    return answer(line, method, route);
+    return answer(line, method, route, body);
   }
 
   return {
@@ -264,10 +282,11 @@ async function main() {
 
   /** The folder views' notices, each from its own model, as the views paint them. */
   const DESCRIBE = {
-    overview(meta) {
+    overview(meta, metadataWork) {
       const status = describeRepoPulse(null, meta, null, {
         isGithub: true,
         formatInteger,
+        metadataWork,
       }).metadataStatus;
       return {
         show: status.showNotice,
@@ -291,8 +310,8 @@ async function main() {
   };
 
   /** A page: one store, its projections, its reset, and the surfaces a story opens. */
-  function createWorld() {
-    const server = createServer();
+  function createWorld(serverOptions) {
+    const server = createServer(serverOptions);
     const doc = createNoticeDocument();
     const store = storeApi.createObjectStore({
       getScope: () => ({ revision: "rev-a", repository: "github.com/octo/demo" }),
@@ -320,11 +339,18 @@ async function main() {
       const { slot } = noticeSlot(doc);
       const paint = notice.createGitHubNoticePainter(slot, `notice ${name}-notice`, savedData);
       const handle = store.projection(REFS[name]);
-      const repaint = () => paint(DESCRIBE[name](handle.get()), notice.retryWith(handle));
+      const repaint = () =>
+        paint(
+          DESCRIBE[name](handle.get(), sandbox.metabrowser.refreshWork(handle)),
+          notice.retryWith(handle),
+        );
       const unsubscribe = handle.subscribe(repaint);
       repaint();
       return {
+        handle,
         look: () => shown(slot),
+        /** What its request is doing, the only reason a surface may show a skeleton. */
+        work: () => sandbox.metabrowser.refreshWork(handle).state,
         press: () => slot.children[0]?.children[1]?.click(),
         dispose() {
           unsubscribe();
@@ -633,6 +659,119 @@ async function main() {
       cleared,
       requests: world.server.requests(),
     });
+  }
+
+  // 7. An automatic refresh on its way when the clear lands is aborted with the in-flight
+  // work it counted (`controls.track`): until the restarted refresh answers each surface reads
+  // in flight, and once it answers, settled, never one before the other.
+  {
+    const world = createWorld({ start: "cleared" });
+    const routes = { overview: "repo-metadata-refresh", activity: "activity-refresh" };
+    for (const route of Object.values(routes)) {
+      world.server.hold(`POST /api/plugin/github/${route}`);
+    }
+    const surfaces = Object.fromEntries(
+      Object.keys(routes).map((name) => [name, world.folder(name)]),
+    );
+    await settle();
+    /** @param {{handle: {freshness: () => string}, work: () => string}} surface */
+    const read = (surface) => ({ freshness: surface.handle.freshness(), work: surface.work() });
+    const readAll = () =>
+      Object.fromEntries(Object.entries(surfaces).map(([name, surface]) => [name, read(surface)]));
+    const tracked = readAll();
+    const asked = world.server.requests();
+    /** @type {Record<string, Array<{freshness: string, work: string}>>} */
+    const seen = {};
+    const unsubscribers = Object.entries(surfaces).map(([name, surface]) => {
+      seen[name] = [];
+      return surface.handle.subscribe(() => seen[name].push(read(surface)));
+    });
+    const clear = world.server.hold("POST /api/plugin/github/cache-clear");
+    const restarted = Object.values(routes).map((route) =>
+      world.server.hold(`${route} {"retry":true}`),
+    );
+    const resetting = world.savedData.reset();
+    await settle(2);
+    clear.release();
+    await settle();
+    const during = readAll();
+    for (const hold of restarted) {
+      hold.release();
+    }
+    const cleared = await resetting;
+    await settle();
+    for (const unsubscribe of unsubscribers) {
+      unsubscribe();
+    }
+    steps.push({
+      step: "an automatic refresh on its way when the clear lands is aborted with its in-flight count",
+      asked,
+      tracked,
+      during,
+      cleared,
+      seen,
+      requests: world.server.requests(),
+      after: readAll(),
+    });
+    for (const surface of Object.values(surfaces)) {
+      surface.dispose();
+    }
+  }
+
+  // 8. A clear while the server holds GitHub refreshes: every folder surface shows data or says
+  // the hold, with its Retry through the notice painter, and none shows a skeleton, since
+  // nothing is on its way. A rate limit holds the restarted refreshes too; a budget floor
+  // holds only an automatic ask, so a surface whose restart asks with a retry goes past it,
+  // and Contributors, whose restart only reads, says the floor.
+  for (const held of [
+    { reason: "rate_limit", retry_at: "2026-09-17T13:00:00Z" },
+    { reason: "budget_floor", retry_at: "2026-09-17T13:00:00Z" },
+  ]) {
+    const world = createWorld({ start: "cleared", held });
+    const surfaces = {
+      overview: world.folder("overview"),
+      pulse: world.folder("pulse"),
+      activity: world.folder("activity"),
+      contributors: world.folder("contributors"),
+    };
+    await settle();
+    world.server.requests();
+    const cleared = await world.savedData.reset();
+    await settle();
+    const after = Object.fromEntries(
+      Object.entries(surfaces).map(([name, surface]) => [
+        name,
+        {
+          notice: surface.look(),
+          work: surface.work(),
+          state: surface.handle.get()?.state ?? null,
+        },
+      ]),
+    );
+    const requests = world.server.requests();
+    // Each hold's Retry is its painter's button: it asks again, and the hold it meets is said
+    // again with the button back.
+    /** @type {Record<string, {requests: string[], after: unknown}>} */
+    const retried = {};
+    for (const [name, surface] of Object.entries(surfaces)) {
+      if (surface.look()?.button !== "Retry") {
+        continue;
+      }
+      surface.press();
+      await settle();
+      retried[name] = { requests: world.server.requests(), after: surface.look() };
+    }
+    steps.push({
+      step: `a clear under a ${held.reason} hold leaves every surface with data or the hold`,
+      cleared,
+      requests,
+      after,
+      holdText: sandbox.metabrowser.refreshHoldText(held),
+      retried,
+    });
+    for (const surface of Object.values(surfaces)) {
+      surface.dispose();
+    }
   }
 
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);

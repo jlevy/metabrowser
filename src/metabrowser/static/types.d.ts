@@ -4414,7 +4414,8 @@ declare global {
     fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;
     /**
      * Report *work*, a request the source started after its read, as in flight: a settled
-     * handle reads `refreshing` until *work* settles, whatever its outcome.
+     * handle reads `refreshing` until *work* settles, whatever its outcome, or until the
+     * projection's next epoch (a restart, an invalidation, a superseding refresh) drops it.
      */
     track?(work: Promise<unknown>): void;
   }
