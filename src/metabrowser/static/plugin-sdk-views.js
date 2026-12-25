@@ -1627,20 +1627,15 @@
    * @returns {string}
    */
   function retellAge(element, secondsSinceEpoch, options) {
-    const { label, className } = global.MetabrowserFormatters.age(
-      Number(secondsSinceEpoch) || 0,
-      options,
-    );
-    if (element.textContent !== label) {
-      element.textContent = label;
-    }
+    const parts = global.MetabrowserFormatters.ageParts(Number(secondsSinceEpoch) || 0, options);
+    global.MetabrowserFormatters.setAgeContent(element, parts, global.document);
     const had = element.getAttribute("class") ?? "";
     const kept = had.split(/\s+/).filter((name) => name !== "" && !FRESHNESS_CLASS.test(name));
-    const wanted = [...kept, className].filter(Boolean).join(" ");
+    const wanted = [...kept, parts.className].filter(Boolean).join(" ");
     if (had !== wanted) {
       element.setAttribute("class", wanted);
     }
-    return label;
+    return parts.label;
   }
 
   /**

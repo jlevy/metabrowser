@@ -4163,15 +4163,27 @@ html[data-prose-font="sans"] .kpress-prose h2,
    the same tier hue, shared weight, and tabular numerals, and no size of
    its own: an age is secondary metadata, which reads at the size of the
    text it sits in, so a 13px row's age is 13px and a page header's 14px
-   (docs/design-system.md, "Type Scale"). Call sites own its position,
-   never its colour, weight, or size, exactly as they do for `.size`. */
-:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old) {
+   (docs/design-system.md, "Type Scale"). In relative ages with an affix
+   ("45m ago", "in 2h"), only the duration inside `[data-age-value]` carries
+   freshness prominence; the repeated affix is muted and regular wherever the
+   age sits, so in a row of body text it never outweighs an old duration's
+   quiet ink. Call sites own its position, never its colour, weight, or size,
+   exactly as they do for `.size`. */
+:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old):not(
+  :has(> [data-age-value])
+),
+:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old) > [data-age-value] {
   color: var(--file-age-current);
   font-weight: var(--file-age-weight);
   font-variant-numeric: var(--tabular-numerals);
 }
-:is(.age-live, .age-sec, .age-min, .age-hr) {
+:is(.age-live, .age-sec, .age-min, .age-hr):not(:has(> [data-age-value])),
+:is(.age-live, .age-sec, .age-min, .age-hr) > [data-age-value] {
   font-weight: var(--file-age-weight-recent);
+}
+:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old):has(> [data-age-value]) {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
 }
 /* No margin: indentation is the rows' own left padding (see .tree-item),
    so a nested row's box still starts at the panel edge. The group only
@@ -5315,6 +5327,9 @@ a.tab-btn {
   display: flex;
   align-items: center;
   gap: 4px;
+  /* The title line's height whatever it holds: the button's baseline sits half a pixel
+     off the strut's, so an automatic height grew from 30 to 31 px as the button landed. */
+  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
 }
 .view-header-end::before {
   content: "\200b" / "";

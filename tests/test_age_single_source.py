@@ -32,6 +32,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src" / "metabrowser"
 SHARED_RULE_SHEET = SOURCE / "static" / "styles.css"
@@ -88,12 +90,57 @@ def _split_top_level(text: str, separator: str) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
+def _subject(selector: str) -> str:
+    """A complex selector's last compound, without what it must not match.
+
+    A combinator inside parentheses, as in `:has(> [data-age-value])`, splits nothing."""
+
+    depth = 0
+    start = 0
+    for index, character in enumerate(selector.strip()):
+        if character in "([":
+            depth += 1
+        elif character in ")]":
+            depth -= 1
+        elif depth == 0 and (character in ">+~" or character.isspace()):
+            start = index + 1
+    subject = selector.strip()[start:]
+    while (cut := subject.find(":not(")) >= 0:
+        subject = subject[:cut] + _after_group(subject, cut + len(":not("))
+    return subject
+
+
+def _after_group(text: str, start: int) -> str:
+    """The text after the parenthesis that closes the one opened just before `start`."""
+
+    return text[start + len(_call_arguments(text, start)) + 1 :]
+
+
 def _subject_classes(selector: str) -> set[str]:
     """The classes a complex selector's subject must have, or may have through `:is()`."""
 
-    compounds = re.split(r"\s*[>+~]\s*|\s+(?![^(]*\))", selector.strip())
-    subject = re.sub(r":not\((?:[^()]|\([^()]*\))*\)", "", compounds[-1])
-    return set(re.findall(r"\.([\w-]+)", subject))
+    return set(re.findall(r"\.([\w-]+)", _subject(selector)))
+
+
+def _subject_targets_age_value(selector: str) -> bool:
+    """True when a selector's subject is, or holds, the duration of a relative age."""
+
+    return bool(re.search(r"\[\s*data-age-value\b", _subject(selector)))
+
+
+# The one shape the shared rule selects an age by: its freshness classes and nothing else,
+# optionally told apart by whether it holds a duration, or the duration it holds.
+_FRESHNESS_LIST = r":is\(\.age-\w+(?:, \.age-\w+)*\)"
+_HOLDS_DURATION = r":has\(> \[data-age-value\]\)"
+_SHARED_AGE_RULE = re.compile(
+    rf"{_FRESHNESS_LIST}(?:{_HOLDS_DURATION}|:not\({_HOLDS_DURATION}\)| > \[data-age-value\])?"
+)
+
+
+def _is_shared_age_rule(selector: str) -> bool:
+    selector = re.sub(r"\s+", " ", selector)
+    selector = re.sub(r"\( ", "(", re.sub(r" \)", ")", selector))
+    return bool(_SHARED_AGE_RULE.fullmatch(selector))
 
 
 def _sets_owned_property(declarations: str) -> list[str]:
@@ -113,21 +160,42 @@ def test_no_stylesheet_inks_an_age_but_the_freshness_rule() -> None:
             for selector in _split_top_level(selectors, ","):
                 classes = _subject_classes(selector)
                 freshness = {name for name in classes if FRESHNESS_CLASS.match(name)}
-                if sheet == SHARED_RULE_SHEET and freshness and freshness == classes:
-                    # The shared rule itself, `:is(.age-live, …, .age-old)`. It sets no size
-                    # either: an age reads at the size of the text it sits in ("Type Scale").
+                age_value = _subject_targets_age_value(selector)
+                if sheet == SHARED_RULE_SHEET and _is_shared_age_rule(selector):
+                    # It sets no size either: an age reads at the size of the text it
+                    # sits in ("Type Scale").
                     sized = [name for name in owned if name in ("font-size", "font")]
                     if sized:
                         findings.append(f"{sheet.relative_to(ROOT)}:{line}: {selector} sizes ages")
                     continue
                 ages = freshness | {name for name in classes if CALL_SITE_CLASS.search(name)}
-                if ages:
+                if ages or age_value:
                     where = sheet.relative_to(ROOT)
                     findings.append(f"{where}:{line}: {selector} sets {', '.join(owned)}")
     assert findings == [], (
         "only the freshness class's rule may set an age's ink, weight, size, or numerals; "
         "place an age with its call site's class and nothing more:\n" + "\n".join(findings)
     )
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        ".github-pulls-tail > .github-pulls-age",
+        ".github-pulls-age > [data-age-value]",
+        ".github-pulls-age [data-age-value]",
+        "[data-age-value]",
+        ".github-pulls-tail > .github-pulls-age:has(> [data-age-value])",
+        ".github-pulls-tail > .age-old",
+    ],
+)
+def test_a_call_sites_own_age_rule_is_never_the_shared_one(selector: str) -> None:
+    # Each inks an age from outside the freshness rule, the first as mb-daxw did.
+    assert not _is_shared_age_rule(selector)
+    classes = _subject_classes(selector)
+    assert any(
+        CALL_SITE_CLASS.search(name) or FRESHNESS_CLASS.match(name) for name in classes
+    ) or _subject_targets_age_value(selector)
 
 
 # The primitive's class read off its answer: destructured, read at once, or read off a name

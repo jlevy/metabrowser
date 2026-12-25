@@ -791,6 +791,11 @@ type MetabrowserFormatterRuntime = Readonly<{
   /** Abbreviated age and its freshness class — the one age primitive. Its label is for words;
    *  a drawn age is `ageLabel`'s or `ageLabelHtml`'s. */
   age(epochSeconds: number, options?: MetabrowserAgeOptions): { label: string; className: string };
+  /** Structured age parts used to style only the duration inside `[data-age-value]` when a
+   *  relative affix (` ago`, `in `) is present. */
+  ageParts(epochSeconds: number, options?: MetabrowserAgeOptions): MetabrowserAgeParts;
+  /** Populate a drawn age element from `ageParts` so affixes inherit surrounding text style. */
+  setAgeContent(element: Element, parts: MetabrowserAgeParts, doc?: Document): void;
   /** An age as every surface draws one: a span of its label in its freshness class, after
    *  the call site's own class; empty where the time is not known. */
   ageLabel(
@@ -3805,6 +3810,13 @@ declare global {
   /** How an age is told: `now`, epoch seconds, is the time it is told as of, by default the
    *  clock's. */
   type MetabrowserAgeOptions = { style?: "compact" | "relative"; now?: number };
+  type MetabrowserAgeParts = {
+    label: string;
+    className: string;
+    amount: string;
+    prefix: string;
+    suffix: string;
+  };
   /** How an age is drawn: `className` is the call site's own class, which places it and sets
    *  nothing of its ink; `tip` is its `data-tip-text`, the exact time. */
   type MetabrowserAgeLabelOptions = MetabrowserAgeOptions & { className?: string; tip?: string };
