@@ -5,7 +5,7 @@ title: "Badge, chip, and icon system: optical alignment, size/corner semantics, 
 kind: epic
 status: in_progress
 priority: 2
-version: 34
+version: 36
 spec_path: docs/project/specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md
 delegate: antigravity-d2790870@spud10.local
 labels: []
@@ -36,10 +36,12 @@ child_order_hints:
   - is-01mana5mbvs96pngrkx57pcjrc
   - is-01manaf4ydtv4sza1nzzedk4n8
   - is-01manaps4414tt2pznsrykmn3v
+  - is-01manbfb9apambwjr4rjvhkbwd
+  - is-01manbjjpb775w8afra514whmg
 hold: null
 hold_until: null
 created_at: 2026-12-24T17:12:26.419Z
-updated_at: 2026-12-25T00:48:08.835Z
+updated_at: 2026-12-25T01:03:19.754Z
 started_at: 2026-12-24T17:43:10.431Z
 ---
 
