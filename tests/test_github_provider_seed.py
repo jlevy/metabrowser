@@ -5,11 +5,14 @@ its store missing beside the one an earlier version filled. The first read of th
 repository carries that store's catalog and its most recent payloads into this build's
 store, so the rows are there with or without a network, at the age they were fetched.
 
-What these hold a build to: the list fetched last is the one carried; a store this build
-cannot use is passed over and never touched; nothing in any other store is written,
-whatever happens; a carry that cannot be made now leaves the store unborn and is made
-later, so a store begins empty only when nothing could be carried or a reader cleared
-it; a Reset is kept, here and in every later version; no carry runs on the event loop;
+What these hold a build to: the list fetched last is the one carried, however its owner
+left the store, closed or with a log nobody owns; a store this build cannot use is passed
+over and never touched; nothing in any other store is written, whatever happens; a carry
+that cannot be made now leaves the store unborn and is made later, and until then a read
+answers from the earlier store where it stands, so a store begins empty only when
+nothing could be carried or a reader cleared it; a store that cannot be read and does
+not change is given up on, and one this build's own disk kept it from carrying never
+is; a Reset is kept, here and in every later version; no carry runs on the event loop;
 and any number of processes and builds opening at once each end with a whole store.
 """
 
@@ -22,9 +25,12 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -33,7 +39,7 @@ from typing import Any
 
 import pytest
 
-from metabrowser import storage_lease
+from metabrowser import sqlite_access, storage_lease
 from metabrowser.builtin_plugins.github import (
     provider_format,
     provider_seed,
@@ -58,7 +64,10 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     write_pull_status,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
-from metabrowser.builtin_plugins.github.pull_list_refresh import refresh_pull_list
+from metabrowser.builtin_plugins.github.pull_list_refresh import (
+    _row,  # pyright: ignore[reportPrivateUsage]
+    refresh_pull_list,
+)
 from metabrowser.builtin_plugins.github.pull_list_route import (
     ListView,
     ListWindow,
@@ -74,22 +83,27 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     parse_repo_pulse_meta,
     publish_repo_metadata,
 )
+from metabrowser.cache import local_sqlite
 from metabrowser.cache.compatibility import stores_at
 from metabrowser.cache.local_sqlite import (
     LOCAL_SQLITE_POOL,
     MAINTENANCE_LOCK_NAME,
+    CopyTargetError,
     DirLock,
     DirLockTimeoutError,
     ReadRaceError,
 )
 from metabrowser.cache.paths import (
+    legacy_pulls_catalog,
     legacy_pulls_directory,
+    source_provider_stores,
     source_pulls_birth,
     source_pulls_blobs,
     source_pulls_catalog,
     source_pulls_directory,
 )
 from metabrowser.cache.provider_blobs import blob_relative_path
+from metabrowser.home import PrivateStorageError, open_private_file
 from tests.cache_home_fixture import (
     FixtureSource,
     _stage_and_publish_source,  # pyright: ignore[reportPrivateUsage]
@@ -107,11 +121,13 @@ from tests.github_pull_fixture import (
     repo_metadata_data,
     seed_catalog,
 )
+from tests.mode_denials import modes_deny
 from tests.provider_store_support import (
     ANOTHER_FORMAT,
     built_apart,
     changed,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    owned_by_another_process,
     snapshot,
     store_of_format,
 )
@@ -222,11 +238,28 @@ def _entries(directory: Path) -> list[str]:
     return sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*"))
 
 
+def _a_row(number: int) -> tuple[str, list[object]]:
+    """The statement that puts pull request *number* in a catalog's list, as a build's row."""
+
+    row, _ = _row(generated_item(number))
+    return (
+        "INSERT INTO pulls(number, state, updated_at, body) "
+        "VALUES (?, 'open', '2026-10-02T00:00:00Z', ?)",
+        [number, row.model_dump_json()],
+    )
+
+
+# What an owner commits to its store's log after the store was filled.
+_ONE_MORE_ROW = _a_row(99)
+
+
 def _as_a_new_process() -> None:
     """Forget what this process remembers of candidates, as one started now would."""
 
     provider_seed._refused.clear()  # pyright: ignore[reportPrivateUsage]
     provider_seed._deferred.clear()  # pyright: ignore[reportPrivateUsage]
+    provider_seed._struck.clear()  # pyright: ignore[reportPrivateUsage]
+    provider_seed._standing.clear()  # pyright: ignore[reportPrivateUsage]
 
 
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -336,6 +369,82 @@ def test_a_carried_store_answers_as_the_store_it_came_from_did(
         assert carried["payload"] == ("ok", _payload(3))
     LOCAL_SQLITE_POOL.close_all()
     assert changed(theirs, snapshot(earlier)) == []
+
+
+@pytest.mark.parametrize("owner", OWNERS)
+@pytest.mark.parametrize("left", ["by an owner that was killed", "open in a live owner"])
+def test_a_store_left_with_its_log_is_carried_with_what_the_log_holds(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, owner: str, left: str
+) -> None:
+    """A server that was stopped leaves its log beside the catalog: that is every store.
+
+    What it committed last is in the log and not yet in the catalog's file, so a carry
+    that read the file alone would lose it. A log nobody owns is copied with the file
+    and recovered in this build's store, at any size the carry allows: the bound on a
+    private copy for one request, set here below the catalog, is not this copy's.
+    Nothing of the earlier store is written, its log and index included. A live owner's
+    log is read in place, which leaves SQLite's reader mark in the index and no more.
+    """
+
+    earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
+    monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
+    with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
+        if left == "open in a live owner":
+            theirs = snapshot(earlier)
+            assert _numbers(repository) == [1, 2, 99]
+            LOCAL_SQLITE_POOL.close_all()
+            assert set(changed(theirs, snapshot(earlier))) <= {"catalog.sqlite3-shm"}
+    theirs = snapshot(earlier)
+    assert {"catalog.sqlite3-wal", "catalog.sqlite3-shm"} <= theirs.keys()
+
+    assert _numbers(repository) == [1, 2, 99]
+    assert _read_payload(repository, 1) == ("ok", _payload(1))
+    LOCAL_SQLITE_POOL.close_all()
+    own = _own(repository)
+    with contextlib.closing(sqlite3.connect(own / "catalog.sqlite3")) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert not [name for name in _entries(own) if "staged" in name]
+    assert changed(theirs, snapshot(earlier)) == []
+
+
+def test_of_a_store_left_with_its_log_and_one_closed_the_list_fetched_last_is_carried(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store that reads only from its copy is ranked with the rest, by what the copy holds.
+
+    The legacy store here is the one left with a log, and whichever of the two was
+    fetched last is carried. One copy is made to carry the store left open, and none of
+    it when the closed store's list was fetched after it was last written: no list is
+    older than the catalog that holds it.
+    """
+
+    staged: list[str] = []
+    stage = pull_catalog._stage_candidate  # pyright: ignore[reportPrivateUsage]
+
+    def counted(
+        home: Path, candidate: provider_seed.Candidate, target: str
+    ) -> provider_seed.Carriable | None:
+        staged.append("legacy" if candidate.legacy else "a")
+        return stage(home, candidate, target)
+
+    monkeypatch.setattr(pull_catalog, "_stage_candidate", counted)
+    for newest, carried in (("legacy", [1, 2, 99]), ("a", [8, 9])):
+        home = repository.home.parent / f"home-{newest}"
+        here = _repository(home)
+        fetched = {name: LATER if name == newest else EARLIER for name in ("legacy", "a")}
+        left = built_apart(here, LEGACY, _filled([1, 2], fetched_at=fetched["legacy"]))
+        with owned_by_another_process(left / "catalog.sqlite3", [_ONE_MORE_ROW]):
+            pass
+        written = (left / "catalog.sqlite3-wal").stat()
+        built_apart(here, _STORES["a"], _filled([8, 9], fetched_at=fetched["a"]))
+        if newest == "a":
+            # The store left open was last written before the other's list was fetched.
+            before = int(pull_list.parse_stamp(LATER).timestamp() * 1e9) - 3_600_000_000_000
+            for name in ("catalog.sqlite3", "catalog.sqlite3-wal"):
+                os.utime(left / name, ns=(written.st_atime_ns, before))
+        staged.clear()
+        assert _numbers(here) == carried
+        assert staged == ([newest])
 
 
 def test_carried_rows_are_refreshed_as_stale_rows_are(
@@ -596,13 +705,15 @@ def test_a_store_this_build_cannot_use_is_copied_once_until_it_changes(
 
     unusable = built_apart(repository, LEGACY, _filled([7, 8], then=_a_row_outside_the_model))
     copied: list[str] = []
-    carry = pull_catalog._carry_candidate  # pyright: ignore[reportPrivateUsage]
+    stage = pull_catalog._stage_candidate  # pyright: ignore[reportPrivateUsage]
 
-    def counted(home: Path, slug: str, candidate: provider_seed.Candidate, staged: str) -> bool:
+    def counted(
+        home: Path, candidate: provider_seed.Candidate, staged: str
+    ) -> provider_seed.Carriable | None:
         copied.append(candidate.catalog)
-        return carry(home, slug, candidate, staged)
+        return stage(home, candidate, staged)
 
-    monkeypatch.setattr(pull_catalog, "_carry_candidate", counted)
+    monkeypatch.setattr(pull_catalog, "_stage_candidate", counted)
     for _ in range(3):
         assert _numbers(repository) is None
     assert len(copied) == 1
@@ -694,15 +805,17 @@ def test_a_reset_with_nothing_to_keep_out_creates_nothing(repository: ListedRepo
     assert snapshot(source) == before
 
 
+@pytest.mark.parametrize("writable", [True, False], ids=["carried", "read where it stands"])
 @pytest.mark.parametrize(("fetched_at", "carried"), [(EARLIER, None), (LATER, [1, 2])])
 def test_what_a_reader_cleared_is_not_carried_into_a_later_versions_store(
-    repository: ListedRepository, fetched_at: str, carried: list[int] | None
+    repository: ListedRepository, fetched_at: str, carried: list[int] | None, writable: bool
 ) -> None:
     """A Reset made in one version's store holds in the next version's.
 
     The other format's store here is the one a reader cleared, at the time the clock
     shows. A list fetched before that is what they cleared, wherever a copy of it
-    stands; one fetched since is not.
+    stands; one fetched since is not. That is so whether this build carries the list or,
+    where it cannot write its own store, shows it from the earlier one.
     """
 
     earlier = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=fetched_at))
@@ -714,7 +827,13 @@ def test_what_a_reader_cleared_is_not_carried_into_a_later_versions_store(
 
     reset = built_apart(repository, _STORES["a"], cleared)
     assert _entries(reset) == ["format.json"]
-    assert _numbers(repository) == carried
+    stores = repository.home / source_provider_stores(SLUG)
+    stores.chmod(0o700 if writable else 0o500)
+    try:
+        assert _numbers(repository) == carried
+        assert _own(repository).exists() is (writable and carried is not None)
+    finally:
+        stores.chmod(0o700)
     assert changed(theirs, snapshot(earlier)) == []
 
 
@@ -755,38 +874,82 @@ def _sqlite_error(code: int, message: str) -> sqlite3.OperationalError:
     return error
 
 
-# What stops a carry for now and says nothing about the store it would carry: what to
-# make fail, with what, and what a write then hears.
-_NOT_NOW: dict[str, tuple[str, BaseException, type[BaseException]]] = {
+def _written_meanwhile(error: BaseException) -> Callable[..., Any]:
+    """A read of a catalog that fails with *error*, the catalog written again each time.
+
+    Its owner is at work: every look finds other files than the look before.
+    """
+
+    def read_at(home: Path, relative: str, *_args: object, **_kwargs: object) -> Any:
+        catalog = home / relative
+        written = catalog.stat()
+        os.utime(catalog, ns=(written.st_atime_ns, written.st_mtime_ns + 1_000_000))
+        raise error
+
+    return read_at
+
+
+# What stops a carry for now and says nothing against the store it would carry: where to
+# make it fail and how, what a write then hears, and whether the earlier store can still
+# be read where it stands.
+_NOT_NOW: dict[str, tuple[object, str, Callable[..., Any], type[BaseException], bool]] = {
     "the earlier store's owner is writing it": (
+        pull_catalog,
         "_read_at",
-        ReadRaceError("database changed during read"),
-        provider_seed.CarryDeferredError,
+        _written_meanwhile(ReadRaceError("database changed during read")),
+        provider_seed.CandidateBusyError,
+        False,
     ),
-    "the earlier store is locked": (
+    "the earlier store's owner holds it locked between writes": (
+        pull_catalog,
         "_read_at",
-        _sqlite_error(sqlite3.SQLITE_BUSY, "database is locked"),
+        _written_meanwhile(_sqlite_error(sqlite3.SQLITE_BUSY, "database is locked")),
+        provider_seed.CandidateBusyError,
+        False,
+    ),
+    "no room for the copy": (
+        local_sqlite.LocalSqlitePool,
+        "copy_database",
+        _raising(CopyTargetError(errno.ENOSPC, "No space left on device")),
         provider_seed.CarryDeferredError,
+        True,
     ),
     "no room for the catalog": (
+        pull_catalog,
         "_prepare_carried",
-        _sqlite_error(sqlite3.SQLITE_FULL, "database or disk is full"),
+        _raising(_sqlite_error(sqlite3.SQLITE_FULL, "database or disk is full")),
         provider_seed.CarryDeferredError,
+        True,
     ),
     "no room for the payloads": (
+        pull_catalog,
         "carry_blobs",
-        OSError(errno.ENOSPC, "No space left on device", "/a/cache/sources/a-private-slug/blob"),
+        _raising(
+            OSError(errno.ENOSPC, "No space left on device", "/a/cache/sources/a-private-slug/blob")
+        ),
         provider_seed.CarryDeferredError,
+        True,
+    ),
+    "the copy cannot be written, for no reason this build names": (
+        local_sqlite.LocalSqlitePool,
+        "copy_database",
+        _raising(CopyTargetError(errno.EIO, "the copy could not be written")),
+        CopyTargetError,
+        True,
     ),
     "a failure nobody expects, from SQLite": (
+        pull_catalog,
         "_prepare_carried",
-        sqlite3.OperationalError("near FROM: syntax error"),
+        _raising(sqlite3.OperationalError("near FROM: syntax error")),
         sqlite3.OperationalError,
+        True,
     ),
     "a failure nobody expects, from the disk": (
+        pull_catalog,
         "carry_blobs",
-        OSError(errno.EIO, "Input/output error"),
+        _raising(OSError(errno.EIO, "Input/output error")),
         OSError,
+        True,
     ),
 }
 
@@ -797,10 +960,12 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
 ) -> None:
     """Neither an empty store nor a lesser one takes the place of the one to carry.
 
-    A read answers as for a repository never visited, a write fails with the reason, a
-    refresh that GitHub answers ends as one whose cache cannot be written, and no
-    catalog stands in this build's store when the reason has passed: the carry is then
-    made, of the store that was the best all along.
+    A read answers from the earlier store where that can be read, and as for a
+    repository never visited where it cannot. A write fails with the reason, however
+    often it is made: none of these is a fault of the store to carry, so it is never
+    given up on. A refresh that GitHub answers ends as one whose cache cannot be
+    written, and no catalog stands in this build's store when the reason has passed:
+    the carry is then made, of the store that was the best all along.
 
     What the refresh tells its reader is a sentence about the carry and holds none of
     the failure's own text, which can name a file below the home.
@@ -809,26 +974,34 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
     best = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=LATER))
     lesser = built_apart(repository, _STORES["a"], _filled([8, 9], fetched_at=EARLIER))
     kept = {store: snapshot(store) for store in (best, lesser)}
-    function, error, heard = _NOT_NOW[reason]
+    where, function, failing, heard, readable = _NOT_NOW[reason]
     catalog = repository.home / source_pulls_catalog(SLUG)
     _provider(monkeypatch, [generated_item(number) for number in (1, 2, 3)])
 
     with monkeypatch.context() as stopped:
-        stopped.setattr(pull_catalog, function, _raising(error))
-        assert _numbers(repository) is None
-        assert _envelope(repository)["state"] == "absent"
-        with pytest.raises(heard) as failed:
-            write_pull_status(repository, _status(1))
-        assert reason.startswith("a failure nobody expects") or failed.value.__cause__ is error
+        stopped.setattr(where, function, failing)
+        assert _numbers(repository) == ([1, 2] if readable else None)
+        assert (_envelope(repository)["state"] == "absent") is not readable
+        heard_each_time: list[BaseException] = []
+        for _ in range(provider_seed.SEED_ATTEMPTS + 1):
+            with pytest.raises(heard) as failed:
+                write_pull_status(repository, _status(1))
+            heard_each_time.append(failed.value)
+            assert not catalog.exists()
         with pytest.raises(PullDataError) as refused:
             asyncio.run(refresh_pull_list(repository, "all", retry=True))
         assert refused.value.state == "cache_unwritable"
-        if isinstance(failed.value, provider_seed.CarryDeferredError):
+        why = heard_each_time[-1]
+        if isinstance(why, provider_seed.CarryDeferredError):
             told = str(refused.value)
-            assert failed.value.strerror and failed.value.strerror in told
-            assert str(error) not in told and "a-private-slug" not in told
+            assert why.strerror and why.strerror in told
+            assert str(why.__cause__) not in told and "a-private-slug" not in told
         assert not catalog.exists()
         assert not [name for name in _entries(_own(repository)) if "staged" in name]
+    if readable:  # nothing wrote the earlier stores but the owner the test plays
+        for store, before in kept.items():
+            assert changed(before, snapshot(store)) == []
+    kept = {store: snapshot(store) for store in (best, lesser)}
 
     assert write_pull_status(repository, _status(1))
     assert _numbers(repository) == [1, 2]
@@ -840,21 +1013,40 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
 def test_reads_leave_a_store_alone_for_a_while_after_a_carry_was_put_off(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A carry that waited out a lock is not tried again by every read that follows."""
+    """A carry that waited out a lock is not tried again by every read that follows.
+
+    Those reads answer from the earlier store meanwhile, and look at it once for that.
+    """
 
     built_apart(repository, LEGACY, _filled([1, 2]))
     now = [1000.0]
     monkeypatch.setattr(provider_seed, "time", SimpleNamespace(monotonic=lambda: now[0]))
-    busy = _raising(_sqlite_error(sqlite3.SQLITE_BUSY, "database is locked"), times=1)
-    with monkeypatch.context() as stopped:
-        stopped.setattr(pull_catalog, "_read_at", busy)
-        assert _numbers(repository) is None
-        # Within the time, the store is not looked at: a second look would fail the test.
-        now[0] += provider_seed.SEED_RETRY_AFTER_S - 0.5
-        assert _numbers(repository) is None
-    assert _numbers(repository) is None
+    tried: list[str] = []
+    look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
+
+    def busy_once(home: Path, relative: str) -> Any:
+        tried.append(relative)
+        if len(tried) == 1:
+            raise provider_seed.CandidateBusyError(errno.EAGAIN, "in use")
+        return look(home, relative)
+
+    stood: list[str] = []
+    stands = pull_catalog._look_where_it_stands  # pyright: ignore[reportPrivateUsage]
+
+    def counted(home: Path, relative: str) -> provider_seed.Carriable | None:
+        stood.append(relative)
+        return stands(home, relative)
+
+    monkeypatch.setattr(pull_catalog, "_look_at_candidate", busy_once)
+    monkeypatch.setattr(pull_catalog, "_look_where_it_stands", counted)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    assert _numbers(repository) == [1, 2]
+    now[0] += provider_seed.SEED_RETRY_AFTER_S - 0.5
+    assert _numbers(repository) == [1, 2]
+    assert (len(tried), len(stood)) == (1, 1) and not catalog.exists()
     now[0] += 1.0
     assert _numbers(repository) == [1, 2]
+    assert (len(tried), len(stood)) == (2, 1) and catalog.exists()
 
 
 def test_while_another_process_holds_the_store_a_read_answers_and_a_write_waits_its_turn(
@@ -868,41 +1060,315 @@ def test_while_another_process_holds_the_store_a_read_answers_and_a_write_waits_
     monkeypatch.setattr(pull_catalog, "DIR_LOCK_TIMEOUT_S", 0.2)
     catalog = repository.home / source_pulls_catalog(SLUG)
     with DirLock(_own(repository), MAINTENANCE_LOCK_NAME):
-        assert _numbers(repository) is None
+        assert _numbers(repository) == [1, 2]  # from the earlier store, where it stands
         with pytest.raises(DirLockTimeoutError):
             write_pull_status(repository, _status(1))
         assert not catalog.exists()
     _as_a_new_process()
     assert _numbers(repository) == [1, 2]
+    assert catalog.exists()
 
 
-def test_a_store_that_cannot_be_written_reads_as_one_never_visited_and_says_nothing(
-    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("asked", ["by a write", "by reads"])
+def test_a_store_that_cannot_be_read_and_never_changes_is_given_up_on(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    asked: str,
 ) -> None:
-    """A cache this process may not write is said where writes fail, not on every read.
+    """A wait for a store's owner ends when it has none: its files stay as they are.
 
-    Nor does every read look at the earlier store again: nothing can be carried while
-    this one cannot be written.
+    An owner at work changes the files it works on. A store that cannot be read, and is
+    the same files after as many tries as the bound allows, is not being worked on, and
+    waiting longer would keep every write out of this build's store for as long as
+    those files lie there: each refresh would ask GitHub and then fail to save. So it
+    is given up on as it stands, and the next best is carried, or the store begins
+    empty. A write settles that in its one call; reads try once each, a while apart,
+    and answer from the best store they can read meanwhile.
     """
 
-    built_apart(repository, LEGACY, _filled([1, 2]))
-    denied = PermissionError(errno.EACCES, "Permission denied")
-    monkeypatch.setattr(
-        "metabrowser.builtin_plugins.github.pull_record.ensure_pulls_directory", _raising(denied)
-    )
-    looked: list[str] = []
+    best = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=LATER))
+    lesser = built_apart(repository, _STORES["a"], _filled([8, 9], fetched_at=EARLIER))
+    kept = {store: snapshot(store) for store in (best, lesser)}
+    read_at = pull_catalog._read_at  # pyright: ignore[reportPrivateUsage]
     look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
+    looked: list[str] = []
 
-    def counted(home: Path, relative: str) -> provider_seed.Carriable | None:
+    def unreadable(home: Path, relative: str, *args: Any, **kwargs: Any) -> Any:
+        if relative == legacy_pulls_catalog(SLUG):
+            raise _sqlite_error(sqlite3.SQLITE_IOERR, "disk I/O error")
+        return read_at(home, relative, *args, **kwargs)
+
+    def counted(home: Path, relative: str) -> Any:
         looked.append(relative)
         return look(home, relative)
 
+    monkeypatch.setattr(pull_catalog, "_read_at", unreadable)
     monkeypatch.setattr(pull_catalog, "_look_at_candidate", counted)
-    with caplog.at_level(logging.DEBUG, logger=provider_seed.__name__):
-        for _ in range(3):
-            assert _numbers(repository) is None
-    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
-    assert len(looked) == 1
+    now = [1000.0]
+    monkeypatch.setattr(provider_seed, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    catalog = repository.home / source_pulls_catalog(SLUG)
+
+    with caplog.at_level(logging.WARNING, logger=provider_seed.__name__):
+        if asked == "by a write":
+            assert write_pull_status(repository, _status(8))
+        else:
+            for _ in range(provider_seed.SEED_ATTEMPTS - 1):
+                assert _numbers(repository) == [8, 9]  # from the lesser store, where it stands
+                assert not catalog.exists()
+                now[0] += provider_seed.SEED_RETRY_AFTER_S + 1
+        assert _numbers(repository) == [8, 9] and catalog.exists()
+    assert looked.count(legacy_pulls_catalog(SLUG)) == provider_seed.SEED_ATTEMPTS
+    said = [record.getMessage() for record in caplog.records]
+    assert len(said) == 1 and "its files do not change" in said[0]
+    assert "disk I/O error" not in said[0] or "catalog.sqlite3" not in said[0]
+    LOCAL_SQLITE_POOL.close_all()
+    for store, before in kept.items():
+        assert changed(before, snapshot(store)) == []
+
+
+def test_a_store_the_carry_gave_up_on_no_longer_answers_reads(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What this build will not carry is not what it shows.
+
+    The store answers reads while the carry waits its turn, and is then found to be one
+    this build does not keep, which changes none of its files. A read after that does
+    not go on answering from it: the store this build is about to begin empty would
+    take those rows away again at its first write.
+    """
+
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    ensure_pulls_directory(repository.home, SLUG)
+    monkeypatch.setattr(provider_seed, "SEED_READ_WAIT_S", 0.2)
+    now = [1000.0]
+    monkeypatch.setattr(provider_seed, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    with DirLock(_own(repository), MAINTENANCE_LOCK_NAME):
+        assert _numbers(repository) == [1, 2]
+
+    refusal = pull_catalog.CatalogUnusableError("a table this build does not know")
+    monkeypatch.setattr(pull_catalog, "_prepare_carried", _raising(refusal, times=1))
+    now[0] += provider_seed.SEED_RETRY_AFTER_S + 1
+    assert _numbers(repository) is None
+    assert _envelope(repository)["state"] == "absent"
+    assert not (repository.home / source_pulls_catalog(SLUG)).exists()
+
+
+def test_an_earlier_store_that_turned_newer_is_never_this_builds_to_refuse(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that answers from another version's store never reports that store.
+
+    ``newer_cache`` tells a reader to upgrade or to clear this build's data, and here
+    this build has none: the catalog a newer version wrote is that version's, in its own
+    store, and the reader lost nothing. The look that chooses a store to answer from
+    passes over such a catalog; this is the store that became one after it was chosen.
+    """
+
+    built_apart(repository, LEGACY, _filled([1, 2], then=_newer_schema))
+    (candidate,) = provider_seed.candidates(repository.home, SLUG)
+    monkeypatch.setattr(provider_seed, "stand_in", lambda *_args, **_kwargs: candidate)
+    assert _numbers(repository) is None
+    assert _envelope(repository)["state"] == "absent"
+    assert pull_catalog.catalog_refusal(repository.home, SLUG) is None
+    for store in stores_at("cache_source"):
+        assert store.check(repository.home, SLUG) is None
+    # Whatever a read asks of the catalog, it hears that this build has none.
+    with pytest.raises(FileNotFoundError):
+        pull_catalog._read(  # pyright: ignore[reportPrivateUsage]
+            repository.home,
+            SLUG,
+            pull_catalog._state,  # pyright: ignore[reportPrivateUsage]
+        )
+
+
+def _a_file_for_a_copy(repository: ListedRepository) -> str:
+    """An empty owner-only file in this build's store, as a carry is given for its copy."""
+
+    ensure_pulls_directory(repository.home, SLUG)
+    relative = f"{source_pulls_directory(SLUG)}/.catalog.sqlite3.0123456789abcdef.staged"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    os.close(open_private_file(repository.home, relative, flags))
+    return relative
+
+
+# Every way this build reads a catalog another version keeps.
+_READS_OF_AN_EARLIER_STORE: dict[
+    str, Callable[[ListedRepository, provider_seed.Candidate], Any]
+] = {
+    "the look before a carry": lambda repository, candidate: pull_catalog._look_at_candidate(  # pyright: ignore[reportPrivateUsage]
+        repository.home, candidate.catalog
+    ),
+    "the copy of a carry": lambda repository, candidate: pull_catalog._stage_candidate(  # pyright: ignore[reportPrivateUsage]
+        repository.home, candidate, _a_file_for_a_copy(repository)
+    ),
+    "the look before a read answers from it": lambda repository, candidate: (
+        pull_catalog._look_where_it_stands(  # pyright: ignore[reportPrivateUsage]
+            repository.home, candidate.catalog
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("second", _READS_OF_AN_EARLIER_STORE)
+def test_no_thread_looks_at_an_earlier_store_while_another_reads_it(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """One thread of a process at a time is at a catalog another version keeps.
+
+    Looking at a catalog's files opens and closes descriptors on them, and that drops
+    the locks SQLite holds for a read another thread of the process has open on the
+    same catalog, which is what keeps a live owner's checkpoint from moving pages
+    under that read. So a second read of any kind waits until the first is done before
+    it touches a file.
+    """
+
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    (candidate,) = provider_seed.candidates(repository.home, SLUG)
+    order: list[str] = []
+    observe = local_sqlite._observe_cold_under_private_directory  # pyright: ignore[reportPrivateUsage]
+
+    def observed(home: Path, relative_path: str, *, write: bool) -> Any:
+        if relative_path == candidate.catalog:
+            order.append(f"{threading.current_thread().name} looks at its files")
+        return observe(home, relative_path, write=write)
+
+    monkeypatch.setattr(local_sqlite, "_observe_cold_under_private_directory", observed)
+    reading, done = threading.Event(), threading.Event()
+    failed: list[BaseException] = []
+
+    def held(_db: sqlite3.Connection) -> None:
+        reading.set()
+        done.wait(20)
+        order.append("the first is done")
+
+    def run(act: Callable[[], object]) -> None:
+        try:
+            act()
+        except BaseException as exc:
+            failed.append(exc)
+
+    read_at = pull_catalog._read_at  # pyright: ignore[reportPrivateUsage]
+    first = threading.Thread(
+        target=run, args=(lambda: read_at(repository.home, candidate.catalog, held),), name="first"
+    )
+    act = _READS_OF_AN_EARLIER_STORE[second]
+    other = threading.Thread(target=run, args=(lambda: act(repository, candidate),), name="second")
+    first.start()
+    try:
+        assert reading.wait(20)
+        other.start()
+        other.join(0.3)  # long enough to have looked, were it not waiting its turn
+        waited = other.is_alive()
+    finally:
+        done.set()
+        first.join(20)
+        other.join(20)
+    assert failed == [] and not first.is_alive() and not other.is_alive()
+    assert waited
+    assert order[:2] == ["first looks at its files", "the first is done"]
+    assert set(order[2:]) == {"second looks at its files"}
+
+
+def test_a_directory_others_can_read_above_the_stores_is_not_held_against_them(
+    repository: ListedRepository,
+) -> None:
+    """What is wrong on this build's side of a carry is no judgment of the other side.
+
+    The source's directory is the one every store of the source is below, this build's
+    too. While others can read it, nothing below it reads as private, and a read
+    answers as on any build. A write puts it right, as a write always did, and the
+    earlier store is then carried: it was never looked at while the fault was this
+    build's to mend, so nothing was held against it.
+    """
+
+    earlier = built_apart(repository, LEGACY, _filled([1, 2]))
+    theirs = snapshot(earlier)
+    source = _source(repository)
+    source.chmod(0o750)
+    try:
+        assert _numbers(repository) is None
+        assert not _own(repository).exists()
+        assert write_pull_status(repository, _status(1))
+        assert stat.S_IMODE(source.stat().st_mode) == 0o700
+    finally:
+        source.chmod(0o700)
+    assert _numbers(repository) == [1, 2]
+    LOCAL_SQLITE_POOL.close_all()
+    assert changed(theirs, snapshot(earlier)) == []
+
+
+def _store_made_first(repository: ListedRepository) -> Path:
+    ensure_pulls_directory(repository.home, SLUG)
+    return _own(repository)
+
+
+def _source(repository: ListedRepository) -> Path:
+    return repository.home / "sources" / SLUG
+
+
+# Which directory refuses writes: this build's store, which a write made and something
+# closed since, or the source's, as in a cache that is read-only throughout.
+_UNWRITABLE: dict[str, Callable[[ListedRepository], Path]] = {
+    "this build's store": _store_made_first,
+    "the whole source": _source,
+}
+
+
+@pytest.mark.parametrize("which", _UNWRITABLE)
+def test_a_store_that_cannot_be_written_shows_what_the_earlier_version_kept(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    which: str,
+) -> None:
+    """A cache this process may not write shows what was saved in it, and says nothing.
+
+    The version before read its list from the store it wrote, so this one reads that
+    store where it stands until it can carry it. Nothing is written or created for
+    that, a payload reads as one never fetched, a write fails as on any cache that
+    cannot be written, and the earlier store is not judged for a carry at all: nothing
+    can be carried while this one cannot be written, and nothing held against it.
+    """
+
+    earlier = built_apart(repository, LEGACY, _filled([1, 2]))
+    refusing = _UNWRITABLE[which](repository)
+    judged: list[str] = []
+    look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
+
+    def counted(home: Path, relative: str) -> Any:
+        judged.append(relative)
+        return look(home, relative)
+
+    monkeypatch.setattr(pull_catalog, "_look_at_candidate", counted)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    refusing.chmod(0o500)
+    try:
+        before = snapshot(_source(repository))
+        with caplog.at_level(logging.DEBUG, logger=provider_seed.__name__):
+            for _ in range(3):
+                assert _numbers(repository) == [1, 2]
+                _as_a_new_process()
+        assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+        store = catalog_blob_store(repository.home, SLUG)
+        assert store.read_bytes(PULL_RECORD_BLOB_KIND, "1", max_bytes=PAYLOAD_MAX).status == (
+            "missing"
+        )
+        assert store.read_stamp(PULL_RECORD_BLOB_KIND, "1") is None
+        if which == "this build's store" or modes_deny():
+            # The directory's own refusal, or the home's that it cannot make one there.
+            with pytest.raises((PermissionError, PrivateStorageError)):
+                write_pull_status(repository, _status(1))
+        assert judged == [] and not catalog.exists()
+        assert changed(before, snapshot(_source(repository))) == []
+    finally:
+        refusing.chmod(0o700)
+    theirs = snapshot(earlier)
+    _as_a_new_process()
+    assert _numbers(repository) == [1, 2]
+    assert catalog.exists() and _read_payload(repository, 1) == ("ok", _payload(1))
+    LOCAL_SQLITE_POOL.close_all()
+    assert changed(theirs, snapshot(earlier)) == []
 
 
 def test_a_failure_nobody_expects_is_said_once_for_a_read(
@@ -912,8 +1378,9 @@ def test_a_failure_nobody_expects_is_said_once_for_a_read(
     failure = OSError(errno.EIO, "Input/output error")
     monkeypatch.setattr(pull_catalog, "carry_blobs", _raising(failure, times=1))
     with caplog.at_level(logging.WARNING, logger=provider_seed.__name__):
-        assert _numbers(repository) is None
-        assert _numbers(repository) is None
+        assert _numbers(repository) == [1, 2]
+        assert _numbers(repository) == [1, 2]
+    assert not (repository.home / source_pulls_catalog(SLUG)).exists()
     said = [record.getMessage() for record in caplog.records]
     assert len(said) == 1 and "a later read tries again" in said[0]
 
@@ -973,26 +1440,73 @@ def test_a_catalog_over_the_bound_is_left_where_it_is(
     assert changed(theirs, snapshot(earlier)) == []
 
 
-def test_only_so_many_stores_are_looked_at(
-    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """However many formats left a store in the source, a bounded number is read."""
+# More stores than are opened, and how many of them are.
+_MANY_STORES = 6
+_STORES_OPENED = 3
 
-    for index in range(6):
-        fill = _filled([index + 1], fetched_at=f"2026-08-0{index + 1}T12:00:00Z")
-        built_apart(repository, store_of_format(SLUG, f"github-c7-{index:012x}"), fill)
+
+def _many_stores(repository: ListedRepository, *, last: int | None) -> list[Path]:
+    """Stores of that many other formats, each with a list of one pull request.
+
+    Store *last* is the one whose list was fetched last, and which was written last.
+    """
+
+    stores: list[Path] = []
+    for index in range(_MANY_STORES):
+        fetched_at = LATER if index == last else f"2026-08-0{index + 1}T12:00:00Z"
+        store = built_apart(
+            repository,
+            store_of_format(SLUG, f"github-c7-{index:012x}"),
+            _filled([index + 1], fetched_at=fetched_at),
+        )
+        written = 1_700_000_000 + (1000 if index == last else index)
+        os.utime(store / "catalog.sqlite3", (written, written))
+        stores.append(store)
+    return stores
+
+
+@pytest.mark.parametrize("last", range(_MANY_STORES))
+def test_of_more_stores_than_are_opened_the_one_written_last_is_carried(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, last: int
+) -> None:
+    """However many formats left a store, a bounded number is opened, and never by chance.
+
+    A directory lists its entries in no order, so which stores are opened is decided by
+    when each was written: a list is no older than the last write of the catalog that
+    holds it, so the list fetched last is in a store written last, whichever that is.
+    """
+
+    _many_stores(repository, last=last)
     looked: list[str] = []
     look = pull_catalog._look_at_candidate  # pyright: ignore[reportPrivateUsage]
 
-    def counted(home: Path, relative: str) -> provider_seed.Carriable | None:
+    def counted(home: Path, relative: str) -> Any:
         looked.append(relative)
         return look(home, relative)
 
     monkeypatch.setattr(pull_catalog, "_look_at_candidate", counted)
-    monkeypatch.setattr(provider_seed, "SEED_STORES_MAX", 3)
-    carried = _numbers(repository)
-    assert carried is not None and len(carried) == 1
-    assert len(looked) == 3
+    monkeypatch.setattr(provider_seed, "SEED_STORES_MAX", _STORES_OPENED)
+    assert _numbers(repository) == [last + 1]
+    assert len(looked) == _STORES_OPENED
+
+
+@pytest.mark.parametrize("cleared_in", range(_MANY_STORES))
+def test_of_more_stores_than_are_opened_a_reset_in_any_is_kept(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, cleared_in: int
+) -> None:
+    """A Reset is a record in one store, and every store's is read, opened or not."""
+
+    stores = _many_stores(repository, last=None)
+    shutil.rmtree(stores[cleared_in])
+
+    def cleared(apart: ListedRepository) -> None:
+        seed_catalog(apart, [generated_item(9)], fetched_at=EARLIER)
+        assert clear_pulls(apart.home, apart.slug) > 0
+
+    built_apart(repository, store_of_format(SLUG, f"github-c7-{cleared_in:012x}"), cleared)
+    monkeypatch.setattr(provider_seed, "SEED_STORES_MAX", _STORES_OPENED)
+    assert _numbers(repository) is None
+    assert not (repository.home / source_pulls_catalog(SLUG)).exists()
 
 
 def test_the_payloads_observed_last_are_carried_and_the_rest_read_as_never_fetched(
@@ -1108,6 +1622,40 @@ def test_payloads_are_carried_up_to_a_number_of_bytes(
         3: "ok",
         2: "missing",
         1: "missing",
+    }
+
+
+def test_a_payload_too_large_for_what_is_left_does_not_end_the_carry_of_smaller_ones(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The byte bound passes over the payload that does not fit, and goes on to those that do."""
+
+    large = b'{"kept": "' + b"x" * 4096 + b'"}'
+
+    def with_payloads(apart: ListedRepository) -> None:
+        _put(apart, 1, observed_at="2026-08-01T12:00:00Z")
+        put_raw_blob(
+            apart.home,
+            apart.slug,
+            PULL_RECORD_BLOB_KIND,
+            "2",
+            large,
+            observed_at="2026-08-02T12:00:00Z",
+        )
+        _put(apart, 3, observed_at="2026-08-03T12:00:00Z")
+
+    built_apart(
+        repository, LEGACY, _filled([9], fetched_at="2026-08-09T12:00:00Z", then=with_payloads)
+    )
+    room = sum(len(_payload(number)) for number in (9, 3, 1))
+    assert room < len(large)
+    monkeypatch.setattr(provider_seed, "SEED_BLOB_BYTES_MAX", room)
+    assert _numbers(repository) == [9]
+    assert {number: _read_payload(repository, number)[0] for number in (9, 3, 2, 1)} == {
+        9: "ok",
+        3: "ok",
+        2: "missing",
+        1: "ok",
     }
 
 
@@ -1323,7 +1871,11 @@ def die_after(function):
 
 
 if step == "the copy is an empty file":
-    pull_catalog._carry_candidate = die
+    pull_catalog._stage_candidate = die
+elif step == "the catalog's files are copied":
+    local_sqlite.LocalSqlitePool.copy_database = die_after(
+        local_sqlite.LocalSqlitePool.copy_database
+    )
 elif step == "the pages are copied":
     pull_catalog._prepare_carried = die
 elif step == "the copy is upgraded and checked":
@@ -1343,6 +1895,7 @@ pull_catalog.read_catalog(home, slug)
 
 _CARRY_STEPS = [
     "the copy is an empty file",
+    "the catalog's files are copied",
     "the pages are copied",
     "the copy is upgraded and checked",
     "the payloads are placed",
@@ -1363,14 +1916,23 @@ def _crash_at(home: Path, step: str) -> None:
     assert done.returncode == 70, f"did not stop at {step!r}:\n{done.stdout}\n{done.stderr}"
 
 
+@pytest.mark.parametrize("left", ["closed by its owner", "with a log nobody owns"])
 @pytest.mark.parametrize("step", _CARRY_STEPS)
 def test_a_process_that_dies_while_carrying_leaves_no_catalog_or_a_whole_one(
-    repository: ListedRepository, step: str
+    repository: ListedRepository, step: str, left: str
 ) -> None:
-    """Whatever step it dies at, the next read has every row, and nothing is left over."""
+    """Whatever step it dies at, the next read has every row, and nothing is left over.
+
+    A store with a log nobody owns is copied as its files, the log beside the copy
+    until the copy is opened: a death then leaves both, and neither stays.
+    """
 
     numbers = list(range(1, 41))
     earlier = built_apart(repository, LEGACY, _filled(numbers))
+    if left == "with a log nobody owns":
+        with owned_by_another_process(earlier / "catalog.sqlite3", [_ONE_MORE_ROW]):
+            pass
+        numbers = [*numbers, 99]
     theirs = snapshot(earlier)
 
     _crash_at(repository.home, step)
@@ -1381,8 +1943,8 @@ def test_a_process_that_dies_while_carrying_leaves_no_catalog_or_a_whole_one(
     assert _numbers(repository) == numbers
     assert _read_payload(repository, 1) == ("ok", _payload(1))
     LOCAL_SQLITE_POOL.close_all()
-    left = set(_entries(_own(repository)))
-    assert not [name for name in left if "staged" in name or name.endswith("-journal")]
+    over = set(_entries(_own(repository)))
+    assert not [name for name in over if "staged" in name or name.endswith("-journal")]
     assert not list((_own(repository) / "blobs" / ".tmp").iterdir())
     assert changed(theirs, snapshot(earlier)) == []
 

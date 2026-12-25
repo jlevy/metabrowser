@@ -28,41 +28,76 @@ maintenance, which look at every source the cache holds) reads each store as it 
 and carries nothing.
 
 **The candidates** are the store of the versions before provider stores
-(:func:`~metabrowser.cache.paths.legacy_pulls_catalog`) and the store of every other
-format in the source. The catalog module says which it can use and when each one's list
-was fetched. The one fetched most recently is carried, and a catalog with no list comes
-after any with one. Two with one fetch time are a store and a copy of it, so the legacy
-store goes first, and then the catalog file written last. A candidate this build cannot
-use, one a newer version wrote or one SQLite cannot read among them, is skipped and
-never opened for writing. One that was skipped or failed is not looked at again in this
-process until its files change.
+(:func:`~metabrowser.cache.paths.legacy_pulls_catalog`) and the stores of the other
+formats in the source. Every store's name is read, and of the other formats' stores the
+:data:`SEED_STORES_MAX` written most recently are looked at (:func:`candidates`): a list
+is no older than the last write of the catalog that holds it, so which stores are left
+out is never the directory's order. The catalog module says which it can use and when
+each one's list was fetched. The one fetched most recently is carried, and a catalog
+with no list comes after any with one. Two with one fetch time are a store and a copy of
+it, so the legacy store goes first, and then the catalog file written last. A candidate
+this build cannot use, one a newer version wrote or one SQLite cannot read among them,
+is skipped and never opened for writing. One that was skipped is not looked at again in
+this process until its files change.
 
-**A candidate is only read.** Nothing is created, written, renamed, or removed in its
-directory, and no lock is taken there: it is read through the pool's read connection,
-which validates a lock-free read against the file's identity, size, and times before
-and after, so a copy that an owner's write crossed is discarded and made again. The
-exception is the one SQLite itself makes for any reader of a database that a live
-process has open with a write-ahead log: a reader mark in that log's ``-shm`` index,
-which holds no data.
+**A candidate is only read.** Nothing is written, renamed, or removed in its directory,
+and no lock is taken there. One whose owner closed it, or has it open, is read where it
+stands through the pool's read connection
+(:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`), which
+validates a lock-free read against the file's identity, size, and times before and
+after, so a copy that an owner's write crossed is discarded and made again. One whose
+write-ahead log nobody owns cannot be read that way, and that is how a stopped server
+leaves every store it wrote: its catalog and its log are copied as files into this
+build's store, and SQLite recovers the copy there
+(:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.copy_database`). One thread of
+this process at a time is at a candidate (``pull_catalog._alone_at``).
+
+SQLite itself makes two exceptions for any reader of a database that a live process has
+open with a write-ahead log, as this build's reads of its own catalog always met them.
+The reader leaves a mark in that log's ``-shm`` index, which holds no data. And if the
+owner closes, removing its log and index, between this build's look at the files and
+its opening them, the read-only open creates an empty ``-wal`` and a ``-shm`` beside
+the catalog, as the catalog's next opener would: no saved data changes, and the
+catalog file is untouched (measured 2026-12-25 on SQLite 3.55.0: a read-only open of a
+catalog in WAL mode with no log leaves a 0-byte ``-wal`` and a 32,768-byte ``-shm``).
 
 **What a failure leaves.** The copy is built under a name of its own beside the catalog
 and renamed into place without replacing
 (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.initialize_from`), under the
 store's maintenance lock. Before the rename the store has no catalog and is still
-unborn: the next call removes the abandoned copy and carries again. After it the
-catalog is whole. Reset records the birth before it removes anything, under the same
-lock, so a crash in the middle of a Reset leaves a born store.
+unborn: the next call removes the abandoned copy, a log copied beside it included, and
+carries again. After it the catalog is whole. Reset records the birth before it removes
+anything, under the same lock, so a crash in the middle of a Reset leaves a born store.
 
-A store is created empty only by a Reset or when nothing beside it can be carried,
-which is a judgment about the candidates and never about this moment. When the carry
-cannot be made now (:class:`CarryDeferredError`: no room on this disk, or a candidate's
-owner holds it locked; another process holds this store's lock), a read answers from
-the store as it stands and the write that asked fails with that reason, so the store is
-still unborn when the reason has passed.
+**When the carry cannot be made now.** A store is created empty only by a Reset or when
+nothing beside it can be carried, which is a judgment about the candidates and never
+about this moment. Whatever else stops a carry leaves the store unborn, to be carried
+into when the reason has passed, and the write that asked fails with that reason:
+
+- This build's own side: its store cannot be written, its disk has no room for the copy
+  (:class:`CarryDeferredError`), or another process holds the store's lock. This is
+  looked into first, before any candidate is judged, so a cache that cannot be written
+  and a directory this build has to put right are never held against what an earlier
+  version saved. No candidate is ever given up on for it.
+- A candidate that cannot be read as its files stand (:class:`CandidateBusyError`): its
+  owner is writing it or holds it locked, or reading it fails. An owner at work changes
+  its files. A candidate that is the same files after :data:`SEED_ATTEMPTS` such
+  failures has none, so it is given up on as it stands and the next best is carried:
+  waiting longer would fail every write to this build's store, after the refresh that
+  made it had already asked GitHub, for as long as those files lay there.
+
+Until the store is born, **a read answers from the best earlier store where it stands**
+(:func:`stand_in`): the version before showed what it had saved from that same catalog,
+and this one would otherwise show a repository never fetched. Only the catalog stands
+in, read-only and as this build reads its own. A payload is read from this build's
+store alone, so one that was not carried reads as one never fetched. Nothing is written
+for it, and it settles nothing: a list is committed against the state its writer read,
+so a write planned from an earlier store's catalog lands only in a store born from
+that same catalog (``pull_catalog._commit``).
 
 **Bounds.** One catalog is carried, of at most :data:`SEED_CATALOG_MAX_BYTES`, with at
 most :data:`SEED_BLOBS_MAX` payloads of :data:`SEED_BLOB_BYTES_MAX` together; at most
-:data:`SEED_STORES_MAX` stores are looked at; a read copies at most
+:data:`SEED_STORES_MAX` stores of other formats are looked at; a read copies at most
 :data:`SEED_ATTEMPTS` candidates and waits at most :data:`SEED_READ_WAIT_S` for another
 process that is carrying. The measurements that set them are beside each, and
 ``devtools/bench_provider_seed.py`` makes them again.
@@ -96,6 +131,7 @@ from metabrowser.cache.paths import (
     provider_store_birth,
     provider_store_blobs,
     provider_store_catalog,
+    source_directory,
     source_provider_stores,
     source_pulls_birth,
     source_pulls_catalog,
@@ -153,8 +189,11 @@ SEED_READ_WAIT_S: Final = 10.0
 # 2,000,000, which is a catalog at its bound that holds pointers and nothing else.
 SEED_BLOBS_MAX: Final = 2048
 SEED_BLOB_BYTES_MAX: Final = 128 * 1024 * 1024
-# How many candidates one call copies before giving up: the best, and the next if the
-# best turned out not to be usable once it was copied.
+# How many candidates a read copies before it defers, and how many times running a
+# candidate may fail to be read with its files unchanged before it is given up on. A
+# read copies the best, and the next if the best turned out not to be usable once it was
+# copied, or two it has to copy to rank and then the better of them once more. A write
+# settles the birth and has no such bound.
 SEED_ATTEMPTS: Final = 2
 # How long reads leave a store alone after a carry into it was deferred. A deferred
 # carry has already waited out SQLite's busy timeout, filled the disk, or found that
@@ -163,6 +202,9 @@ SEED_ATTEMPTS: Final = 2
 SEED_RETRY_AFTER_S: Final = 10.0
 # Refused candidates and deferred stores remembered in a process, oldest first out.
 _REMEMBERED_MAX: Final = 256
+# How far a file's time may fall behind the clock that stamps a fetch: the coarsest
+# clock a filesystem keeps times by, FAT's two seconds.
+_FILE_TIME_SLACK_NS: Final = 2_000_000_000
 # The most a birth record is read as; one is a line.
 _BIRTH_MAX_BYTES: Final = 4096
 _STAMP: Final = "%Y-%m-%dT%H:%M:%SZ"
@@ -176,9 +218,21 @@ _NOT_WRITABLE: Final = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
 class CarryDeferredError(OSError):
     """What an earlier version kept cannot be carried just now, for a reason that passes.
 
-    Raised by the catalog module's ``look`` and ``copy`` when the failure says nothing
-    about the candidate: this disk has no room for the copy, or the candidate's owner
-    holds it locked. The store stays unborn, to be carried into when the reason is gone.
+    Raised by the catalog module's ``look``, ``stage``, and ``prepare`` when the failure
+    says nothing about what the candidate holds. As this class it is a condition of
+    this build's own store, as no room on its disk: the candidate is as good as it was,
+    and the store stays unborn, to be carried into when the reason is gone.
+    """
+
+
+class CandidateBusyError(CarryDeferredError):
+    """A candidate cannot be read as its files stand, in a failure that touched no other file.
+
+    Its owner is writing it or holds it locked, or reading it fails. An owner at work
+    changes its files, so a candidate whose files are the same after
+    :data:`SEED_ATTEMPTS` such failures has none, and is given up on as it stands
+    (:func:`_of_candidate`): waiting longer would keep every write from this build's
+    store for as long as those files stay.
     """
 
 
@@ -225,12 +279,31 @@ class Carriable:
     fetched_at: datetime | None
 
 
+class Unread:
+    """What a look answers for a candidate that reads only from a copy of it.
+
+    Its log holds what no connection can read where the candidate stands, which is how
+    a stopped server leaves every store it wrote. The copy is made once, into this
+    build's store, and is then both the look and the carry (:func:`ensure_born`).
+    """
+
+
+UNREAD: Final = Unread()
+
 type _Stat = tuple[int, int, int, int]
-type _Signature = tuple[_Stat | None, _Stat | None]
+# A candidate's catalog, its log, and its journal, as they were seen.
+type _Signature = tuple[_Stat | None, _Stat | None, _Stat | None]
+# Whether it has a list, when that was fetched, whether it is the legacy store, and
+# when its catalog was written: the greater is carried.
+type _Rank = tuple[bool, float, bool, int]
 
 _remembered_lock = threading.Lock()
 _refused: OrderedDict[tuple[str, str], _Signature] = OrderedDict()
 _deferred: OrderedDict[tuple[str, str], float] = OrderedDict()
+# How many times running a candidate could not be read, and as which files.
+_struck: OrderedDict[tuple[str, str], tuple[_Signature, int]] = OrderedDict()
+# Which candidate stands in for an unborn store, and what the source looked like then.
+_standing: OrderedDict[tuple[str, str], tuple[object, Candidate | None]] = OrderedDict()
 
 
 def _on_event_loop() -> bool:
@@ -264,18 +337,17 @@ def record_reset(home: Path, slug: str) -> None:
 
 
 def _store_names(home: Path, slug: str) -> list[str]:
-    """The stores the source holds, one for a provider format, by name.
+    """Every store the source holds, one for a provider format, by name.
 
-    Only names are read, and at most :data:`SEED_STORES_MAX` directory entries.
+    Only names are read, and all of them: a directory lists its entries in no order, so
+    a bound on the names would leave out a store, and with it the record of a Reset or
+    the list fetched last, by chance. A source holds one store for each provider format
+    that ever opened it. What is bounded is how many are opened (:func:`candidates`).
     """
 
     names: list[str] = []
     with contextlib.suppress(OSError), os.scandir(home / source_provider_stores(slug)) as entries:
-        for index, entry in enumerate(entries):
-            if index >= SEED_STORES_MAX:
-                break
-            if is_entry_name(entry.name):
-                names.append(entry.name)
+        names = [entry.name for entry in entries if is_entry_name(entry.name)]
     return sorted(names)
 
 
@@ -318,7 +390,23 @@ def _stat_signature(path: Path) -> _Stat | None:
 
 def _signature(home: Path, candidate: Candidate) -> _Signature:
     catalog = home / candidate.catalog
-    return _stat_signature(catalog), _stat_signature(catalog.with_name(catalog.name + "-wal"))
+    return (
+        _stat_signature(catalog),
+        _stat_signature(catalog.with_name(catalog.name + "-wal")),
+        _stat_signature(catalog.with_name(catalog.name + "-journal")),
+    )
+
+
+def _written_ns(signature: _Signature) -> int:
+    """When the catalog *signature* saw was last written: its main file or its log."""
+
+    main, log_, _journal = signature
+    return max(main[3] if main is not None else 0, log_[3] if log_ is not None else 0)
+
+
+def _size(signature: _Signature) -> int:
+    main, log_, _journal = signature
+    return (main[2] if main is not None else 0) + (log_[2] if log_ is not None else 0)
 
 
 def _refuse(home: Path, candidate: Candidate, signature: _Signature) -> None:
@@ -333,6 +421,56 @@ def _refuse(home: Path, candidate: Candidate, signature: _Signature) -> None:
 def _is_refused(home: Path, candidate: Candidate, signature: _Signature) -> bool:
     with _remembered_lock:
         return _refused.get((str(home), candidate.catalog)) == signature
+
+
+def _strike(home: Path, candidate: Candidate, signature: _Signature) -> int:
+    """Count one more failure to read *candidate* as *signature*, and return the count.
+
+    A failure that finds other files begins the count again: someone is writing them.
+    """
+
+    key = (str(home), candidate.catalog)
+    with _remembered_lock:
+        held = _struck.get(key)
+        count = held[1] + 1 if held is not None and held[0] == signature else 1
+        _struck[key] = (signature, count)
+        _struck.move_to_end(key)
+        while len(_struck) > _REMEMBERED_MAX:
+            _struck.popitem(last=False)
+        return count
+
+
+def _of_candidate[T](
+    home: Path, candidate: Candidate, act: Callable[[], T], *, settle: bool
+) -> T | None:
+    """What *act* finds of *candidate*, or ``None`` once the candidate is given up on.
+
+    A candidate that cannot be read as its files stand (:class:`CandidateBusyError`) is
+    tried again: at once by a write, which settles the birth (*settle*), and by the next
+    call for a read. Each try has already waited out SQLite's busy timeout or the read's
+    retries. When its files are the same after :data:`SEED_ATTEMPTS` failures, nobody
+    is writing them and the condition is not one that passes, so the candidate is
+    refused as it stands, to be looked at again only when its files change. Until then
+    the failure is raised, for the caller to defer on.
+    """
+
+    busy: CandidateBusyError | None = None
+    for _ in range(SEED_ATTEMPTS if settle else 1):
+        try:
+            return act()
+        except CandidateBusyError as exc:
+            busy = exc
+            signature = _signature(home, candidate)
+            if _strike(home, candidate, signature) >= SEED_ATTEMPTS:
+                _refuse(home, candidate, signature)
+                log.warning(
+                    "a catalog an earlier version kept cannot be read and its files do "
+                    "not change, so it is left where it is (%s)",
+                    exc,
+                )
+                return None
+    assert busy is not None
+    raise busy
 
 
 def _defer(home: Path, slug: str) -> None:
@@ -351,98 +489,240 @@ def _is_deferred(home: Path, slug: str) -> bool:
 
 
 def candidates(home: Path, slug: str) -> list[Candidate]:
-    """Every catalog another version keeps for *slug*, the legacy store's first.
+    """The catalogs other versions keep for *slug* that this build looks at.
 
-    Only names are read: a store is a directory with a format id's name, and its catalog
-    a regular file. At most :data:`SEED_STORES_MAX` directory entries are looked at.
+    The legacy store's first, then those of the :data:`SEED_STORES_MAX` other stores
+    written most recently. A list is no older than the last write of the catalog that
+    holds it, so the stores left out are the ones least likely to hold the list fetched
+    last. Only names and file times are read: a store is a directory with a format id's
+    name, and its catalog a regular file.
     """
 
-    found: list[Candidate] = []
-    own = provider_store_format()
-    stores = [Candidate(legacy_pulls_catalog(slug), legacy_pulls_blobs(slug), True)]
-    stores += [
-        Candidate(provider_store_catalog(slug, name), provider_store_blobs(slug, name), False)
-        for name in _store_names(home, slug)
-        if name != own
-    ]
-    for candidate in stores:
+    def written(candidate: Candidate) -> int | None:
         try:
             status = os.lstat(home / candidate.catalog)
         except OSError:
+            return None
+        if not stat.S_ISREG(status.st_mode):
+            return None
+        return _written_ns(_signature(home, candidate))
+
+    own = provider_store_format()
+    stores: list[tuple[int, str, Candidate]] = []
+    for name in _store_names(home, slug):
+        if name == own:
             continue
-        if stat.S_ISREG(status.st_mode):
-            found.append(candidate)
-    return found
+        candidate = Candidate(
+            provider_store_catalog(slug, name), provider_store_blobs(slug, name), False
+        )
+        at = written(candidate)
+        if at is not None:
+            stores.append((at, name, candidate))
+    stores.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    legacy = Candidate(legacy_pulls_catalog(slug), legacy_pulls_blobs(slug), True)
+    found = [legacy] if written(legacy) is not None else []
+    return found + [candidate for _at, _name, candidate in stores[:SEED_STORES_MAX]]
 
 
-def _ranked(
-    home: Path, slug: str, look: Callable[[Path, str], Carriable | None]
-) -> list[tuple[Candidate, _Signature]]:
-    """The candidates this build can carry, best first, each with the files it was seen as.
+def _rank(candidate: Candidate, fetched: datetime | None, signature: _Signature) -> _Rank:
+    main = signature[0]
+    return (
+        fetched is not None,
+        fetched.timestamp() if fetched is not None else 0.0,
+        candidate.legacy,
+        main[3] if main is not None else 0,
+    )
 
-    Raises what *look* raises when one cannot be looked at: carrying a lesser one in
-    its place would leave the better behind for good.
+
+def _is_cleared(fetched: datetime | None, cleared: datetime | None) -> bool:
+    """Whether a list fetched at *fetched* is one a reader cleared.
+
+    Fetched before a reader cleared the repository, it stays cleared, and a later Reset
+    only moves that time on.
     """
 
-    ranked: list[tuple[tuple[bool, float, bool, int], Candidate, _Signature]] = []
-    cleared = cleared_at(home, slug)
-    for candidate in candidates(home, slug):
+    return cleared is not None and (fetched is None or fetched <= cleared)
+
+
+def _could_be_written(home: Path, slug: str) -> bool:
+    """Whether this build's store could be created or written now. Nothing is created.
+
+    Asked of the store's directory, or of the nearest one above it that exists, each
+    verified on the way as for a private read. Raises what that verification raises for
+    a directory that is not private, and :class:`FileNotFoundError` when the source has
+    no directory.
+    """
+
+    for relative in (
+        source_pulls_directory(slug),
+        source_provider_stores(slug),
+        source_directory(slug),
+    ):
+        try:
+            return private_directory_is_writable(home, relative)
+        except FileNotFoundError:
+            continue
+    raise FileNotFoundError(errno.ENOENT, "no source is published under this slug")
+
+
+def _looked(
+    home: Path,
+    found: list[Candidate],
+    look: Callable[[Path, str], Carriable | Unread | None],
+    *,
+    cleared: datetime | None,
+    settle: bool,
+) -> tuple[list[tuple[_Rank, Candidate, _Signature]], list[tuple[Candidate, _Signature]]]:
+    """Of the candidates *found*, those *look* read, ranked, and those it could not.
+
+    The second are the ones that read only from a copy (:class:`Unread`), most recently
+    written first. Raises what *look* raises when a candidate cannot be looked at now:
+    carrying a lesser one in its place would leave the better behind for good.
+    """
+
+    ranked: list[tuple[_Rank, Candidate, _Signature]] = []
+    unread: list[tuple[Candidate, _Signature]] = []
+    for candidate in found:
         signature = _signature(home, candidate)
-        main, log_ = signature
-        if main is None or _is_refused(home, candidate, signature):
+        if signature[0] is None or _is_refused(home, candidate, signature):
             continue
-        if main[2] + (log_[2] if log_ is not None else 0) > SEED_CATALOG_MAX_BYTES:
+        if _size(signature) > SEED_CATALOG_MAX_BYTES:
             _refuse(home, candidate, signature)
             continue
-        seen = look(home, candidate.catalog)
-        if seen is None:
-            _refuse(home, candidate, signature)
-            continue
-        fetched = seen.fetched_at
-        if cleared is not None and (fetched is None or fetched <= cleared):
-            # Fetched before a reader cleared the repository: it stays cleared, and a
-            # later Reset only moves that time on.
-            _refuse(home, candidate, signature)
-            continue
-        key = (
-            fetched is not None,
-            fetched.timestamp() if fetched is not None else 0.0,
-            candidate.legacy,
-            main[3],
+        seen = _of_candidate(
+            home,
+            candidate,
+            lambda candidate=candidate: look(home, candidate.catalog),
+            settle=settle,
         )
-        ranked.append((key, candidate, signature))
+        if isinstance(seen, Unread):
+            unread.append((candidate, signature))
+        elif seen is None or _is_cleared(seen.fetched_at, cleared):
+            _refuse(home, candidate, signature)
+        else:
+            ranked.append((_rank(candidate, seen.fetched_at, signature), candidate, signature))
     ranked.sort(key=lambda entry: entry[0], reverse=True)
-    return [(candidate, signature) for _key, candidate, signature in ranked]
+    unread.sort(key=lambda entry: _written_ns(entry[1]), reverse=True)
+    return ranked, unread
+
+
+def stand_in(
+    home: Path, slug: str, *, look: Callable[[Path, str], Carriable | None]
+) -> Candidate | None:
+    """The earlier store a read answers from while this build's store is unborn. Blocking.
+
+    A store that cannot be born now, because its directory cannot be written, its disk
+    has no room, or another process holds it, would otherwise show a repository as never
+    fetched where the version before showed what it had saved. So a read that found no
+    catalog and could let none be born answers from the best candidate where that one
+    stands: only its catalog, read as the catalog module reads any (*look* admits what a
+    read admits, which is narrower than what a carry upgrades), and nothing of its
+    payloads. Nothing is written anywhere, and nothing is settled: the store is still
+    unborn, and is carried into when it can be.
+
+    ``None`` when this build's store is born, a Reset included, on a thread whose event
+    loop is running, and when no candidate can be read now. A candidate this build
+    would not carry does not stand in: one it refused, one past the carry's bound, and
+    one whose list a reader cleared. The choice is remembered until a file of any
+    candidate changes, a Reset is recorded, or a carry refuses one, so a read looks
+    once, not every time.
+    """
+
+    if _exists(home / source_pulls_catalog(slug)) or _exists(home / source_pulls_birth(slug)):
+        return None
+    if _on_event_loop():
+        return None
+    found = [(candidate, _signature(home, candidate)) for candidate in candidates(home, slug)]
+    if not found:
+        return None
+    cleared = cleared_at(home, slug)
+    # Everything the choice depends on: a carry that refuses a candidate changes no file.
+    seen = (
+        cleared,
+        tuple(
+            (candidate.catalog, signature, _is_refused(home, candidate, signature))
+            for candidate, signature in found
+        ),
+    )
+    key = (str(home), slug)
+    with _remembered_lock:
+        held = _standing.get(key)
+        if held is not None and held[0] == seen:
+            return held[1]
+    best: tuple[_Rank, Candidate] | None = None
+    settled = True
+    for candidate, signature in found:
+        if signature[0] is None or _is_refused(home, candidate, signature):
+            continue
+        if _size(signature) > SEED_CATALOG_MAX_BYTES:
+            continue
+        try:
+            carriable = look(home, candidate.catalog)
+        except _CARRY_FAILURES:
+            settled = False  # it cannot be read now, which says nothing of the next read
+            continue
+        if carriable is None or _is_cleared(carriable.fetched_at, cleared):
+            continue
+        rank = _rank(candidate, carriable.fetched_at, signature)
+        if best is None or rank > best[0]:
+            best = (rank, candidate)
+    chosen = best[1] if best is not None else None
+    if settled:
+        with _remembered_lock:
+            _standing[key] = (seen, chosen)
+            _standing.move_to_end(key)
+            while len(_standing) > _REMEMBERED_MAX:
+                _standing.popitem(last=False)
+    return chosen
 
 
 def ensure_born(
     home: Path,
     slug: str,
     *,
-    look: Callable[[Path, str], Carriable | None],
-    copy: Callable[[Path, str, Candidate, str], bool],
+    look: Callable[[Path, str], Carriable | Unread | None],
+    stage: Callable[[Path, Candidate, str], Carriable | None],
+    prepare: Callable[[Path, str, Candidate, str], bool],
     wait_s: float,
     creating: bool,
 ) -> bool:
     """Carry an earlier version's catalog into this build's unborn store. Blocking.
 
     Returns whether the store has a catalog now, whoever published it, so a caller that
-    found none looks again. *look* reads the candidate at a path below *home* and says
-    whether this build can use it (``None`` when it cannot). *copy* writes a candidate,
-    upgraded and with nothing left open, to the empty staged file it is given and
-    returns whether it did. Either raises :class:`CarryDeferredError` for a failure that
-    says nothing about the candidate.
+    found none looks again. The catalog module says what a catalog is:
+
+    - *look* reads the candidate at a path below *home* where it stands and says whether
+      this build can use it (``None`` when it cannot), or that it reads only from a copy
+      (:data:`UNREAD`).
+    - *stage* writes a whole copy of a candidate, as it stands and with nothing left
+      open, to the staged file it is given, and says of the copy what *look* would.
+    - *prepare* makes that copy this build's own, upgraded and with its payloads beside
+      it, and returns whether it did.
+
+    Each raises :class:`CarryDeferredError` for a failure that says nothing about what
+    the candidate holds, as :class:`CandidateBusyError` when the candidate itself could
+    not be read.
+
+    The candidates *look* read are ranked by what it found. One it could not read is
+    staged to be known, the most recently written first, until the best so far was
+    fetched after every one left was last written: a list is no older than the catalog
+    that holds it, so none of those can hold a later one. The best is then prepared from
+    the copy if the staged file still holds it, and staged again if not.
 
     *creating* is whether the caller creates the store empty when this returns false,
     which decides what a carry that cannot be made now does. For a read it is not: the
-    store stays as it is, the reason is logged, and the read answers as for a repository
-    never visited, to carry on a later call. For a write it is, and the reason is
-    raised, so the write fails and the store is still unborn: :class:`CarryDeferredError`,
+    store stays as it is, the reason is logged, and the read answers from an earlier
+    store where it stands (:func:`stand_in`) or as for a repository never visited, to
+    carry on a later call. A read also stages at most :data:`SEED_ATTEMPTS` candidates,
+    and defers when settling the birth would take more. For a write it is, and the
+    reason is raised, so the write fails and the store is still unborn:
+    :class:`CarryDeferredError`,
     :class:`~metabrowser.cache.local_sqlite.DirLockTimeoutError` after *wait_s* without
     the store's lock, :class:`BirthOnEventLoopError`, or what writing the copy raised.
 
-    Nothing is created when the store is born, when no candidate can be carried, when
-    no source is published under *slug*, or on a thread whose event loop is running.
+    Nothing is created when the store is born, when there is no candidate to carry or to
+    stage, when no source is published under *slug*, or on a thread whose event loop is
+    running.
     """
 
     catalog = source_pulls_catalog(slug)
@@ -459,36 +739,99 @@ def ensure_born(
         return False
     if not creating and _is_deferred(home, slug):
         return False
+    found = candidates(home, slug)
+    if not found:
+        return False
     carried: list[Candidate] = []
     try:
-        ranked = _ranked(home, slug, look)
-        if not ranked:
-            return False
         from metabrowser.builtin_plugins.github.pull_record import ensure_pulls_directory
+
+        # This build's side first. A candidate is looked at only while the store it would
+        # be carried into can be written, with every directory the two share verified, so
+        # a cache that cannot be written and a directory that is not private are never
+        # held against a candidate. A write creates the store's directory here, as it
+        # is about to in any case; a read creates nothing before there is a copy to make.
+        try:
+            if creating:
+                ensure_pulls_directory(home, slug)
+                if not private_directory_is_writable(home, source_pulls_directory(slug)):
+                    raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+            elif not _could_be_written(home, slug):
+                _defer(home, slug)
+                return False
+        except FileNotFoundError:
+            return False
+        cleared = cleared_at(home, slug)
+        ranked, unread = _looked(home, found, look, cleared=cleared, settle=creating)
+        if not ranked and not unread:
+            return False
 
         def build(staged: str) -> bool:
             if _exists(home / source_pulls_birth(slug)):
                 return False
+            copied: set[str] = set()
+            # The candidate the staged file holds a whole copy of, when it holds one.
+            holds: list[Candidate] = []
+
+            def staged_as(candidate: Candidate, signature: _Signature) -> Carriable | None:
+                """Stage *candidate* and say what it is, or ``None`` once it is refused."""
+                first = candidate.catalog not in copied
+                if first and not creating and len(copied) >= SEED_ATTEMPTS:
+                    raise CarryDeferredError(
+                        errno.EAGAIN, "more of what earlier versions saved than a read copies"
+                    )
+                copied.add(candidate.catalog)
+                holds.clear()
+                seen = _of_candidate(
+                    home, candidate, lambda: stage(home, candidate, staged), settle=creating
+                )
+                if seen is None or _is_cleared(seen.fetched_at, cleared):
+                    _refuse(home, candidate, signature)
+                    return None
+                holds.append(candidate)
+                return seen
+
+            known = list(ranked)
+            for candidate, signature in unread:
+                best = max(known, key=lambda entry: entry[0], default=None)
+                if (
+                    best is not None
+                    and best[0][0]
+                    and best[0][1] * 1e9 > _written_ns(signature) + _FILE_TIME_SLACK_NS
+                ):
+                    # The best was fetched after this one was last written, and so after
+                    # every one that follows it: none of them holds a later list.
+                    break
+                seen = staged_as(candidate, signature)
+                if seen is not None:
+                    known.append(
+                        (_rank(candidate, seen.fetched_at, signature), candidate, signature)
+                    )
+            known.sort(key=lambda entry: entry[0], reverse=True)
             # A write settles the birth now, so it goes on to the last candidate.
-            for candidate, signature in ranked if creating else ranked[:SEED_ATTEMPTS]:
-                if copy(home, slug, candidate, staged):
+            for _ranked_as, candidate, signature in known:
+                if holds != [candidate] and staged_as(candidate, signature) is None:
+                    continue
+                holds.clear()
+                if prepare(home, slug, candidate, staged):
                     carried.append(candidate)
                     return True
                 _refuse(home, candidate, signature)
             return False
 
-        try:
-            ensure_pulls_directory(home, slug)
-        except FileNotFoundError:
-            return False
-        except OSError as exc:
-            if creating or exc.errno not in _NOT_WRITABLE:
-                raise
-            _defer(home, slug)
-            return False
-        if not private_directory_is_writable(home, source_pulls_directory(slug)):
-            _defer(home, slug)
-            return False
+        if not creating:
+            try:
+                ensure_pulls_directory(home, slug)
+            except FileNotFoundError:
+                return False
+            except OSError as exc:
+                if exc.errno not in _NOT_WRITABLE:
+                    raise
+                _defer(home, slug)
+                return False
+            if not private_directory_is_writable(home, source_pulls_directory(slug)):
+                _defer(home, slug)
+                return False
         LOCAL_SQLITE_POOL.initialize_from(home, catalog, build, timeout_s=wait_s)
     except (DirLockTimeoutError, CarryDeferredError) as exc:
         if creating:
@@ -525,13 +868,17 @@ __all__ = [
     "SEED_READ_WAIT_S",
     "SEED_RETRY_AFTER_S",
     "SEED_STORES_MAX",
+    "UNREAD",
     "BirthOnEventLoopError",
     "Candidate",
+    "CandidateBusyError",
     "Carriable",
     "CarryDeferredError",
     "StoreBirth",
+    "Unread",
     "candidates",
     "cleared_at",
     "ensure_born",
     "record_reset",
+    "stand_in",
 ]
