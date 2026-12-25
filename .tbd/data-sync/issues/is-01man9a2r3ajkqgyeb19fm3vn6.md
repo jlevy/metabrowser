@@ -3,10 +3,10 @@ type: is
 id: is-01man9a2r3ajkqgyeb19fm3vn6
 title: "Address PR #1209 reviews A and B: swipe state machine, probe, pulse, URL sizing, and transition fixes"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 13
-spec_path: docs/project/specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
+version: 16
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: antigravity-9c04149d@spud10.local
 labels: []
 dependencies: []
@@ -25,7 +25,12 @@ child_order_hints:
   - is-01mana3863dpfdrc6k3nbt01nj
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-25T00:23:44.130Z
-updated_at: 2026-12-25T00:37:28.898Z
+updated_at: 2026-12-25T01:48:28.760Z
 started_at: 2026-12-25T00:37:19.644Z
+closed_at: 2026-12-25T01:43:51.325Z
+close_reason: "Merged in Stack #942 (#930/#940/#941/#1209) onto main at aa5589531f43a0eb8e762c3601f6c69f8a75b9fe"
+resolution: null
+duplicate_of: null
 ---

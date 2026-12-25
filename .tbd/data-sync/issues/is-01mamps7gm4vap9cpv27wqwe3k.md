@@ -3,10 +3,10 @@ type: is
 id: is-01mamps7gm4vap9cpv27wqwe3k
 title: "Layer 3 (#941): Rebase and stabilize source-qualified browser/CLI, 32pt title bar, Source Sans 3 fonts, and navigation.js path guard"
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 5
-spec_path: docs/project/specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: antigravity-9c04149d@spud10.local
 labels: []
 dependencies:
@@ -15,11 +15,15 @@ dependencies:
 parent_id: is-01mamnstq296tsjgn38wjfypg8
 hold: null
 hold_until: null
-review: pending
-review_changed_at: 2026-12-24T21:38:12.510Z
+review: null
+review_changed_at: 2026-12-25T01:43:53.777Z
 created_at: 2026-12-24T18:59:57.586Z
-updated_at: 2026-12-24T23:18:43.990Z
+updated_at: 2026-12-25T01:50:10.145Z
 started_at: 2026-12-24T19:16:56.142Z
+closed_at: 2026-12-25T01:43:53.777Z
+close_reason: "Merged in Stack #942 (#930/#940/#941/#1209) onto main at aa5589531f43a0eb8e762c3601f6c69f8a75b9fe"
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes

@@ -5,13 +5,13 @@ title: Use Source Sans 3 for the native project title and URL in Clean mode
 kind: task
 status: closed
 priority: 2
-version: 6
-spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
+version: 8
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 labels: []
 dependencies: []
 parent_id: is-01m8hj8h41e2h8xzznm95n3bpq
 created_at: 2026-11-29T05:47:43.259Z
-updated_at: 2026-11-29T06:33:22.027Z
+updated_at: 2026-12-25T01:50:05.413Z
 closed_at: 2026-11-29T06:33:22.026Z
 close_reason: "Approved and verified in #941 on 62ac3e1a. Linux and macOS CI passed, guided reviews are pinned, and the isolated app demo is rebuilt."
 resolution: null

@@ -5,14 +5,14 @@ title: "PR #1209 A10+A12: Update qa-macos-app-hand-checks.md wording and arch-pa
 kind: task
 status: closed
 priority: 3
-version: 2
-spec_path: docs/project/specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
+version: 3
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 labels: []
 dependencies: []
 parent_id: is-01man9a2r3ajkqgyeb19fm3vn6
 review: null
 created_at: 2026-12-25T00:37:28.898Z
-updated_at: 2026-12-25T00:56:22.760Z
+updated_at: 2026-12-25T01:51:28.011Z
 closed_at: 2026-12-25T00:56:22.760Z
 close_reason: Fixed in 7abeeadb072c3474f2716f6625a26d9f2a34df33 on fix_webview_swipe_navigation
 resolution: null

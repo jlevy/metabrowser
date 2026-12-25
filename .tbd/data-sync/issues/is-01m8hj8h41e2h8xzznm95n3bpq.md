@@ -5,8 +5,8 @@ title: Unify page history and add native Back, Forward, and URL controls
 kind: feature
 status: closed
 priority: 2
-version: 19
-spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
+version: 20
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -26,7 +26,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T17:11:49.109Z
-updated_at: 2026-11-29T05:47:43.259Z
+updated_at: 2026-12-25T01:48:44.002Z
 started_at: 2026-11-28T18:18:06.017Z
 closed_at: 2026-11-29T05:44:03.854Z
 close_reason: "The navigation stack #942 passed exact-head Linux and macOS workflows across #930, #940 and #941. Browser and native history, branch freshness, pinned revisions, clipboard, and title-bar layout were verified end to end. Independent reviews, guides, and disposition replies are published."

@@ -5,8 +5,8 @@ title: Read a Git source without switching the served source
 kind: task
 status: closed
 priority: 2
-version: 16
-spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
+version: 18
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -27,7 +27,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:52.446Z
-updated_at: 2026-11-29T05:04:12.689Z
+updated_at: 2026-12-25T01:48:50.204Z
 started_at: 2026-11-28T19:19:54.454Z
 closed_at: 2026-11-29T05:04:12.689Z
 close_reason: "Verified on #940 at 0bf6150b. Independent follow-up I, posted tbd dispositions, exact Linux CI and macOS CI passed."

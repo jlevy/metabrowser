@@ -5,13 +5,13 @@ title: Audit Metabrowser typography across browser and macOS
 kind: task
 status: closed
 priority: 2
-version: 3
-spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
+version: 5
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 labels: []
 dependencies: []
 parent_id: is-01m8hj8hnhgn8342g68ddfp1ra
 created_at: 2026-11-29T05:33:59.077Z
-updated_at: 2026-11-29T05:35:35.809Z
+updated_at: 2026-12-25T01:50:04.845Z
 closed_at: 2026-11-29T05:35:35.808Z
 close_reason: Completed the web/native inventory, verified the existing font contract in Chrome, and recorded packaging and AppKit tradeoffs.
 resolution: null

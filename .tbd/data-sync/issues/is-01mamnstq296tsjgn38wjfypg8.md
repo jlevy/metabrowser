@@ -3,10 +3,10 @@ type: is
 id: is-01mamnstq296tsjgn38wjfypg8
 title: Stabilize navigation history stack and add macOS native swipe/title-bar polish
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 10
-spec_path: docs/project/specs/active/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
+version: 12
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: antigravity-9c04149d@spud10.local
 labels: []
 dependencies: []
@@ -19,9 +19,14 @@ child_order_hints:
   - is-01man78cp28p09ppjrkk5tzamb
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-24T18:42:48.673Z
-updated_at: 2026-12-24T23:47:51.617Z
+updated_at: 2026-12-25T01:51:47.435Z
 started_at: 2026-12-24T19:01:54.605Z
+closed_at: 2026-12-25T01:51:47.435Z
+close_reason: "All 4 layers of Stack #942 (#930/#940/#941/#1209) merged onto main (aa5589531); plan spec moved to docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md"
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes

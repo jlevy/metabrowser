@@ -5,8 +5,8 @@ title: Define canonical URLs for explicit Git sources
 kind: task
 status: closed
 priority: 2
-version: 4
-spec_path: docs/project/specs/active/plan-2026-11-28-shared-navigation-history.md
+version: 6
+spec_path: docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md
 delegate: codex@spud10.local
 labels: []
 dependencies:
@@ -16,7 +16,7 @@ parent_id: is-01m8hj8hnhgn8342g68ddfp1ra
 hold: null
 hold_until: null
 created_at: 2026-11-28T19:19:51.041Z
-updated_at: 2026-11-28T19:28:44.968Z
+updated_at: 2026-12-25T01:48:49.810Z
 started_at: 2026-11-28T19:19:54.427Z
 closed_at: 2026-11-28T19:28:44.966Z
 close_reason: Typed tree URL parser and formatter implemented with round-trip and validation tests in d1db06f95 on codex/source-qualified-routing.
