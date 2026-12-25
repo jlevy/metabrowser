@@ -1525,7 +1525,9 @@ icon_catalog:
     meaning: Trackpad swipe Back edge badge
     defined_in:
     - apps/macos/Sources/ShellViews/WebContainerView.swift
-    ink: Secondary label color while tracking, control accent color once armed
+    ink: Appearance- and accent-aware contrast ink from `SwipeIndicatorPalette` (dark
+      ink on smoke-tinted glass in light mode and light ink in dark mode while tracking;
+      filled system accent or high-contrast charcoal/frosted fallback once armed)
     size: Semibold symbol centered inside `SwipeIndicatorLayout.diameter`’s translucent
       rounded-square badge
     usages:
@@ -1538,7 +1540,9 @@ icon_catalog:
     meaning: Trackpad swipe Forward edge badge
     defined_in:
     - apps/macos/Sources/ShellViews/WebContainerView.swift
-    ink: Secondary label color while tracking, control accent color once armed
+    ink: Appearance- and accent-aware contrast ink from `SwipeIndicatorPalette` (dark
+      ink on smoke-tinted glass in light mode and light ink in dark mode while tracking;
+      filled system accent or high-contrast charcoal/frosted fallback once armed)
     size: Semibold symbol centered inside `SwipeIndicatorLayout.diameter`’s translucent
       rounded-square badge
     usages:
