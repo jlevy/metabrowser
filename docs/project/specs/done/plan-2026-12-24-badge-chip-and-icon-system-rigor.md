@@ -4,8 +4,8 @@
 
 **Author:** Joshua Levy, with Antigravity
 
-**Status:** Approved — Owner decisions D1–D4 settled 2026-12-24; 4-phase plan mapped
-under `mb-sxf3` (11 child beads across 4 PR stacks).
+**Status:** Done (2026-12-25) — Implemented across formal PR stack `#1197` (Layers 1–10)
+under `mb-sxf3`.
 
 ## Overview
 
@@ -139,7 +139,7 @@ no SoftSchema contract, and no check guards:
 
 | Role | Compact (`16px`) | Standard | Padding | Gap | Font / Weight | Icon | Primary Consumers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Branch chip / Tag** (`.git-ref`, `.mb-tag`) | `16px` (`--compact-chip-height`) | **`20px`** (`--badge-height`, `.git-ref-standard`) | `0 4px` compact / `0 6px` standard | `4px` | `11.05px` compact ref / `13px` standard ref (`--nav-font-size`), `700` refs, `500`–`400` tags | `12px` | `.git-ref` (compact in commit history, ref-chooser menus, & dense tables; `20px` in Files-tab chooser trigger and PR/Stack/`/pulls`/commit headers), `.github-pull-label`, `.github-pull-required`, `.repo-pulse-topic`, `.source-ref-selector-badge`, `.table-ref`, `.table-stored-mark` |
+| **Branch chip / Tag** (`.git-ref`, `.mb-tag`) | `16px` (`--compact-chip-height`) | **`20px`** (`--badge-height`, `.git-ref-standard`) | `0 4px` compact / `0 6px` standard | `4px` | `11.05px` compact ref / `13px` standard ref (`--nav-font-size`), `700` refs, `500`–`400` tags | `12px` | `.git-ref` (compact in Files-tab chooser trigger, commit history, ref-chooser menus, & dense tables; `20px` in PR/Stack/`/pulls`/commit headers), `.github-pull-label`, `.github-pull-required`, `.repo-pulse-topic`, `.source-ref-selector-badge`, `.table-ref`, `.table-stored-mark` |
 | **Status / PR badge** (`.file-header-badge`, `.github-pull-badge`) | `16px` (optional compact modifier) | **`20px`** (`--badge-height`) | `0 5px` compact / `0 8px` standard | `4px` | `12px` / `700` sans | `12px` compact / `13px`–`14px` standard | PR state, stack tally, readiness, CI checks, requirements, review state, `Guided Review`, PR stack trigger (`20px`), run/session status, event kinds, `Bot`/`Unlinked`, `Shallow` |
 | **Filter / Action pill** (`.chip`, `.chip-group`) | — | **`24px`** (`--chip-height`) | `0 10px` | `5px` | `12px` / `400` (`500` active) | `14px` | `.chip`, `.chip-group`, `.counterpart-group`, `.table-chip`, `.table-live-pill`, `.repo-pulse-count-chip` |
 

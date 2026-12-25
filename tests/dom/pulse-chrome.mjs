@@ -309,7 +309,7 @@ try {
     }
   });
 
-  // ── 1. GitHub checkout root Overview -> header release chip -> Pulse tab ──
+  // ── 1. GitHub checkout root Overview -> Overview rail release link -> Pulse tab ──
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],
   });
@@ -320,10 +320,9 @@ try {
       const shown = ${COMMITTED_VIEW};
       if (!shown || shown.tab.dataset.tab !== "overview") return false;
       const spark = shown.view.querySelector(".repo-pulse-sparkline");
-      const headerReleaseLink = shown.pane.querySelector(':scope > .view-header a[href="/view/#pulse-releases"]');
       const overviewReleasesCount = shown.view.querySelector(".repo-pulse-count-releases");
       const overviewRailRelease = shown.view.querySelector(".repo-pulse-rail-release-link");
-      return Boolean(spark && headerReleaseLink && overviewReleasesCount && overviewRailRelease);
+      return Boolean(spark && overviewReleasesCount && overviewRailRelease);
     })()`,
   );
 
@@ -333,7 +332,7 @@ try {
     return {
       tabs,
       fullPulseHref: shown.view.querySelector(".repo-pulse-full-pulse")?.getAttribute("href"),
-      headerReleaseHref: shown.pane.querySelector(':scope > .view-header a[href="/view/#pulse-releases"]')?.getAttribute("href"),
+      headerReleaseHref: shown.pane.querySelector(':scope > .view-header a[href="/view/#pulse-releases"]')?.getAttribute("href") ?? null,
       overviewReleasesCountHref: shown.view.querySelector(".repo-pulse-count-releases")?.getAttribute("href"),
       overviewRailReleaseHref: shown.view.querySelector(".repo-pulse-rail-release-link")?.getAttribute("href"),
     };
@@ -344,15 +343,13 @@ try {
     `expected tab order Overview · Pulse · Activity · Contributors · Treemap, got ${JSON.stringify(overviewCheck.tabs)}`,
   );
   assert.equal(overviewCheck.fullPulseHref, "/view/#pulse");
-  assert.equal(overviewCheck.headerReleaseHref, "/view/#pulse-releases");
+  assert.equal(overviewCheck.headerReleaseHref, null);
   assert.equal(overviewCheck.overviewReleasesCountHref, "/view/#pulse-releases");
   assert.equal(overviewCheck.overviewRailReleaseHref, "/view/#pulse-releases");
   report.overview = overviewCheck;
 
-  // Click root `.view-header` latest release chip -> opens Pulse at `#pulse-releases`.
-  await d.evaluate(
-    `document.querySelector('.preview-pane > .view-header a[href="/view/#pulse-releases"]').click()`,
-  );
+  // Click Overview rail release link -> opens Pulse at `#pulse-releases`.
+  await d.evaluate(`document.querySelector(".repo-pulse-rail-release-link").click()`);
   await reach(
     "github_pulse_ready",
     `(() => {

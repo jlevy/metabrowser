@@ -298,6 +298,46 @@ def test_kpress_render_route_forwards_the_toc_choice(tmp_path: Path, monkeypatch
     assert seen["include_toc"] == "auto"
 
 
+def test_kpress_auto_toc_thresholds_include_readme_and_skip_short_docs() -> None:
+    """Repository README.md and 5-heading >=400-word docs show TOC; shorter docs stay uncluttered."""
+
+    readme = Path(__file__).resolve().parent.parent / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    rendered = kpress_adapter.render_kpress_view(
+        source_text=text,
+        source_path="README.md",
+        kind="document",
+        view="markdown",
+        ext=".md",
+        mtime_hash="toc-threshold-test",
+        size=len(text.encode("utf-8")),
+        include_toc="auto",
+    )
+    assert "kpress-toc" in rendered["html"], "repository README.md should render a TOC"
+
+    para = ("word " * 90).strip()
+    five_sections = "\n\n".join(f"## Section {i}\n\n{para}" for i in range(1, 6)) + "\n"
+    four_sections = "\n\n".join(f"## Section {i}\n\n{para}" for i in range(1, 5)) + "\n"
+    short_five = "\n\n".join(f"## Section {i}\n\nBrief line." for i in range(1, 6)) + "\n"
+
+    for name, source, expect_toc in (
+        ("five-long.md", five_sections, True),
+        ("four-long.md", four_sections, False),
+        ("five-short.md", short_five, False),
+    ):
+        result = kpress_adapter.render_kpress_view(
+            source_text=source,
+            source_path=name,
+            kind="document",
+            view="markdown",
+            ext=".md",
+            mtime_hash=f"toc-{name}",
+            size=len(source.encode("utf-8")),
+            include_toc="auto",
+        )
+        assert ("kpress-toc" in result["html"]) is expect_toc, name
+
+
 def test_kpress_render_route_rejects_an_unknown_toc_value(tmp_path: Path, monkeypatch) -> None:
     """A typo must fail loudly rather than render the other layout."""
 

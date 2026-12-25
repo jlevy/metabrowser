@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+import tomllib
 from pathlib import Path
 from typing import get_args
 
@@ -1151,8 +1152,8 @@ def test_each_context_assigns_its_chip_kind() -> None:
     # says "default", and "checked out" for a checkout's HEAD, in words.
     selector = (STATIC / "source-ref-selector.js").read_text(encoding="utf-8")
     chips = re.findall(r"metabrowser\.refChip\((.*?)\}\)", selector, re.S)
-    assert len(chips) == 4, (
-        "the selector draws chips for the source button and its menu summary, for the working tree's branch,"
+    assert len(chips) == 3, (
+        "the selector draws chips for the source button, for the working tree's branch,"
         " and for each list row"
     )
     for chip in chips:
@@ -5618,3 +5619,176 @@ def test_folder_views_use_ref_chips_and_inline_ref_menus() -> None:
     assert "mountRefMenus" not in activity_view, (
         "activity-view.js uses static ref chips inside clickable feed rows without mountRefMenus"
     )
+
+
+_FULL_BLEED_CONTENT_HOSTS = frozenset(
+    {
+        ".metabrowser-binary-host",
+        ".metabrowser-html-host",
+        ".metabrowser-pdf-host",
+    }
+)
+_HORIZONTAL_PADDING_PROPS = frozenset(
+    {
+        "padding",
+        "padding-inline",
+        "padding-inline-start",
+        "padding-inline-end",
+        "padding-left",
+        "padding-right",
+    }
+)
+
+
+def _strip_media_print(css: str) -> str:
+    """Drop ``@media print { ... }`` blocks so screen gutter checks ignore print resets."""
+    out: list[str] = []
+    idx = 0
+    pattern = re.compile(r"@media\s+print\b[^{]*\{")
+    while True:
+        match = pattern.search(css, idx)
+        if match is None:
+            out.append(css[idx:])
+            break
+        out.append(css[idx : match.start()])
+        depth = 1
+        pos = match.end()
+        while pos < len(css) and depth > 0:
+            if css[pos] == "{":
+                depth += 1
+            elif css[pos] == "}":
+                depth -= 1
+            pos += 1
+        idx = pos
+    return "".join(out)
+
+
+def test_content_body_hosts_preserve_shared_outer_gutter() -> None:
+    """Every ``content-body`` view host inherits ``.content-body``'s outer gutter and wide cap.
+
+    Only explicit full-bleed viewers (binary hex dump, sandboxed HTML iframe, PDF canvas)
+    may override outer horizontal padding. Wide dashboard views share ``--content-wide-max-width``.
+    """
+    hosts: set[str] = set()
+    plugins_root = REPO_ROOT / BUILTIN_PLUGINS
+    for manifest in sorted(plugins_root.glob("*/manifest.toml")):
+        data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        for section in data.values():
+            entries = section if isinstance(section, list) else [section]
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                container = entry.get("container_class")
+                if not isinstance(container, str):
+                    continue
+                classes = container.split()
+                if "content-body" in classes:
+                    hosts.update(f".{name}" for name in classes if name != "content-body")
+    assert hosts, "expected plugin manifests to declare content-body view hosts"
+
+    offenders: list[str] = []
+    for sheet in _stylesheets():
+        screen_css = _strip_media_print(sheet.read_text(encoding="utf-8"))
+        for selectors, body in _style_rules(screen_css):
+            declarations = dict(_declarations(body))
+            touched = sorted(_HORIZONTAL_PADDING_PROPS & set(declarations))
+            if not touched:
+                continue
+            for selector in _split_top(selectors, ","):
+                stripped = selector.strip()
+                if stripped == ".md-body:not(.metabrowser-kpress-host)":
+                    continue
+                compound = re.sub(r":not\([^)]*\)", "", _compounds(stripped)[-1])
+                last_classes = {f".{name}" for name in re.findall(r"\.([\w-]+)", compound)}
+                matched_hosts = (last_classes & hosts) - _FULL_BLEED_CONTENT_HOSTS
+                if matched_hosts:
+                    offenders.append(
+                        f"{_sheet_name(sheet)} {stripped} sets {touched} on {sorted(matched_hosts)}"
+                    )
+    assert not offenders, (
+        "content-body view hosts must inherit .content-body's outer gutter instead of "
+        "overriding horizontal padding:\n  " + "\n  ".join(offenders)
+    )
+
+    screen_shell = _strip_media_print((STATIC / "styles.css").read_text(encoding="utf-8"))
+    shell_rules = {
+        selector.strip(): dict(_declarations(body))
+        for selectors, body in _style_rules(screen_shell)
+        for selector in _split_top(selectors, ",")
+    }
+    content_body = shell_rules[".content-body"]
+    assert content_body["padding"] == "var(--content-padding-y) var(--content-padding-x)"
+    assert (
+        content_body["padding-inline-start"]
+        == "calc(var(--content-padding-x) + var(--reading-inset, 0px))"
+    )
+
+    defined = [
+        (_sheet_name(sheet), selector)
+        for sheet in _stylesheets()
+        for selector, declarations in _rules_of(sheet)
+        if "--content-wide-max-width" in declarations
+    ]
+    assert defined == [("styles.css", ":root")], f"--content-wide-max-width defined at {defined}"
+
+    folder_dir = plugins_root / "folder"
+    for filename, selector in (
+        ("pulse-tab.css", ".folder-pulse"),
+        ("activity.css", ".folder-activity"),
+        ("contributors.css", ".folder-contributors"),
+    ):
+        rules = dict(_rules_of(folder_dir / filename))
+        assert rules[selector]["max-width"] == "var(--content-wide-max-width)", filename
+    treemap_rules = dict(_rules_of(folder_dir / "styles.css"))
+    assert treemap_rules[".folder-treemap-host"]["--tm-max-width"] == (
+        "var(--content-wide-max-width)"
+    )
+
+
+def test_overview_preview_limits_are_uniform() -> None:
+    """Every Overview preview list shares one limit across Python and browser code."""
+
+    from metabrowser import settings
+
+    panel_js = (REPO_ROOT / BUILTIN_PLUGINS / "folder" / "repo-pulse-panel.js").read_text(
+        encoding="utf-8"
+    )
+    m = re.search(r"export const OVERVIEW_PREVIEW_LIMIT = (\d+);", panel_js)
+    assert m is not None, "repo-pulse-panel.js must define OVERVIEW_PREVIEW_LIMIT"
+    js_limit = int(m.group(1))
+    assert js_limit == settings.OVERVIEW_PREVIEW_LIMIT
+    assert settings.OVERVIEW_TOP_CONTRIBUTORS == settings.OVERVIEW_PREVIEW_LIMIT
+    assert settings.OVERVIEW_RECENT_ITEMS == settings.OVERVIEW_PREVIEW_LIMIT
+    for name in (
+        "OVERVIEW_TOP_CONTRIBUTORS",
+        "OVERVIEW_RECENT_ITEMS",
+        "OVERVIEW_ACTIVE_BRANCHES",
+        "OVERVIEW_RECENT_RELEASES",
+    ):
+        assert f"export const {name} = OVERVIEW_PREVIEW_LIMIT;" in panel_js, (
+            f"{name} must alias OVERVIEW_PREVIEW_LIMIT"
+        )
+
+
+def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
+    """Structural gates for section-only rules, row-1 icons, and padding-based link gaps."""
+
+    pulse_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder" / "pulse.css"))
+    assert "border-top" not in pulse_rules[".repo-pulse-digest"]
+    assert "border-bottom" not in pulse_rules[".repo-pulse-col-head"]
+    assert "border-top" not in pulse_rules[".repo-pulse-rail"]
+
+    styles_text = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert 'content: "\\2009"' not in styles_text
+    styles_rules = dict(_rules_of(STATIC / "styles.css"))
+    assert "--link-icon-gap" in styles_rules[".link-destination-icon"]
+    assert styles_rules[".link-icon-leading"].get("padding-inline-end") == "var(--link-icon-gap)"
+
+    for row_selector in (".mb-object-row--wide-row", ".mb-object-row--nav-row"):
+        areas = re.findall(r'"([^"]+)"', styles_rules[row_selector]["grid-template-areas"])
+        assert len(areas) == 2, row_selector
+        assert areas[0].split()[0] == "lead", row_selector
+        assert areas[1].split()[0] == ".", row_selector
+    lead = styles_rules[".mb-object-slot-lead"]
+    assert lead.get("align-self") == "start"
+    assert lead.get("min-height") == "1lh"

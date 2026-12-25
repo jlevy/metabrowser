@@ -131,11 +131,10 @@ def test_shared_projections_preferred_view_header_release_and_counterpart(
         "legacyActivityRefs": None,
     }
     rel = step["viewHeaderRelease"]
-    assert rel["descExternalHref"] == "https://github.com/octo/demo/releases/tag/v2.0.0"
-    assert rel["htmlPointsToInAppFragment"] is True
-    assert rel["clickOpenedTarget"] == {
-        "target": {"path": "", "fragment": "pulse-releases"},
-        "opts": {"viewId": "pulse"},
+    assert rel == {
+        "omitsReleaseLink": True,
+        "omitsReleaseItem": True,
+        "omitsCiItem": True,
     }
 
     gh = step["ghActivityProjection"]

@@ -140,10 +140,11 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
         assert result[context]["balanced"], result[context]
 
     assert result["narrowOpenPanel"] == {
+        "summary": "Local mode",
+        "summaryContained": True,
+        "noDuplicateChip": True,
         "contained": True,
         "truncated": True,
-        "actionHit": True,
-        "fullName": True,
     }
 
     # The working tree's page: the folder's own profile, the live files, and the selector.
@@ -165,10 +166,7 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
         "labelInside": True,
         "caretInside": True,
         "interactions": {
-            "presses": [
-                {"hit": True, "opened": True, "closed": True, "summary": "Working tree · topic"}
-            ]
-            * 3,
+            "presses": [{"hit": True, "opened": True, "closed": True, "summary": "Local mode"}] * 3,
             "keys": [{"focused": True, "opened": True, "returned": True}] * 2,
             "narrow": {"truncated": True, "contained": True, "caretHit": True, "refreshHit": True},
         },
@@ -177,7 +175,7 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     # The list opens on the Working tree tab, which is the page's: its one entry, with
     # focus, and no filter or list.
     panel = result["workingTreePanel"]
-    assert panel["summary"] == "Working tree · topic"
+    assert panel["summary"] == "Local mode"
     assert panel["open"] and not panel["focused"]
     assert (panel["filterShown"], panel["listShown"], panel["rows"]) == (False, False, [])
     # Keyboard focus on the current row draws the one ring, which its highlight would
@@ -367,7 +365,8 @@ def test_a_checkout_switches_between_its_working_tree_and_its_revisions_in_chrom
     )
     assert tag["row"] == tree["row"]
     assert result["tagMenu"] == {
-        "summary": "Pinned revision · v1",
+        "summary": "Local mode · read-only revision",
+        "noDuplicateChip": True,
         "context": "Tag v1",
         "items": ["Copy Tag Name"],
         "copied": "v1",

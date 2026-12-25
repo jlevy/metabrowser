@@ -94,7 +94,7 @@ global.window = { METABROWSER_SETTINGS: {} };
   // to get past each other.
   check(
     "totals and breakdown are one open File Overview section",
-    fileOverviewPanel.label === "File Overview" && fileOverviewPanel.defaultExpanded === true,
+    fileOverviewPanel.label === "Files Summary" && fileOverviewPanel.defaultExpanded === true,
     JSON.stringify(fileOverviewPanel),
   );
   check(
@@ -538,7 +538,7 @@ global.window = { METABROWSER_SETTINGS: {} };
   const descriptors = [
     {
       id: "folder.file-overview",
-      label: "File Overview",
+      label: "Files Summary",
       placement: "summary",
       presentation: "surface",
       collapsible: true,
@@ -632,7 +632,7 @@ global.window = { METABROWSER_SETTINGS: {} };
   check(
     "panels receive visible headings",
     stack.children.map((slot) => slot.children[0].children[0].textContent).join(",") ===
-      "File Overview,Details,README,License",
+      "Files Summary,Details,README,License",
   );
   check(
     "panel headings use a shared semantic level",
@@ -765,7 +765,7 @@ global.window = { METABROWSER_SETTINGS: {} };
   const siblingDescriptors = [
     {
       id: "repo.pulse",
-      label: "Pulse Overview",
+      label: "Repo Summary",
       sectionName: "pulse-overview",
       placement: "summary",
       presentation: "surface",

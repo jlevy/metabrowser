@@ -118,6 +118,12 @@ def _install_fence_renderer() -> None:
 # Keep the top-level section spine visible while scroll-follow opens the active branch.
 _TOC_COLLAPSE_DEPTH = 1
 
+# Lower than KPress's defaults (7 headings, 800 words) so repository READMEs (such
+# as Metabrowser's own 9-heading, ~797-word README.md) and 5-section guides show a
+# table of contents while short notes (<= 4 headings or < 400 words) stay uncluttered.
+TOC_MIN_HEADINGS: Final[int] = 5
+TOC_MIN_WORDS: Final[int] = 400
+
 # These two package assets are unconditional browser-shell dependencies. Serve
 # resolves them before Uvicorn starts so their first requests do not pay the
 # deferred KPress import while inventory startup is competing for the CPU.
@@ -163,6 +169,8 @@ __all__ = [
     "KPressAssetNotFoundError",
     "KPressInvalidRequestError",
     "KPressRenderError",
+    "TOC_MIN_HEADINGS",
+    "TOC_MIN_WORDS",
     "build_export_request",
     "clear_render_cache",
     "document_stylesheets",
@@ -342,6 +350,8 @@ def render_kpress_view(
         # KPress's rendered <h1> doc header rather than hiding it with host CSS.
         show_doc_header=False,
         include_toc=include_toc,
+        toc_min_headings=TOC_MIN_HEADINGS,
+        toc_min_words=TOC_MIN_WORDS,
         toc_collapse_depth=_TOC_COLLAPSE_DEPTH,
         # Mermaid fences draw as diagrams and ```svg fences stay highlighted code, as
         # GitHub shows both, so a page reads here as it does there.

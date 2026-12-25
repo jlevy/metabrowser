@@ -1149,8 +1149,9 @@ async function main() {
       countPartsHtml: sandbox.MetabrowserFormatters.countPartsHtml,
     });
     assert.ok(
-      standingHtml.includes('data-standing-action="releases"'),
-      "expected synchronous view-header standing HTML to mark latest-release click delegation",
+      !standingHtml.includes('data-standing-action="releases"') &&
+        !standingHtml.includes("data-standing-ci"),
+      "standing HTML should omit duplicate latest-release and CI status items",
     );
     const navOpens = [];
     sandbox.MetabrowserNavigationRoute.attachController({
@@ -1169,19 +1170,11 @@ async function main() {
     doc.body.appendChild(standingEl);
 
     standingEl.innerHTML = standingHtml;
-    const frame0ReleaseLink = standingEl.querySelector('a[data-standing-action="releases"]');
     const frame0LicenseLink = standingEl.querySelector("a[data-standing-license-path]");
-    assert.ok(frame0ReleaseLink, "expected frame-0 latest release link");
     assert.ok(frame0LicenseLink, "expected frame-0 license link");
     const cloneOpen = (entry) => ({
       target: entry?.target ? { ...entry.target } : null,
       opts: entry?.opts ? { ...entry.opts } : undefined,
-    });
-    frame0ReleaseLink.click();
-    assert.equal(navOpens.length, 1, "frame-0 delegated release click must open once");
-    assert.deepEqual(cloneOpen(navOpens[0]), {
-      target: { path: "", fragment: "pulse-releases" },
-      opts: { viewId: "pulse" },
     });
     frame0LicenseLink.dispatchEvent({
       type: "click",
@@ -1193,12 +1186,12 @@ async function main() {
       altKey: false,
       target: frame0LicenseLink.firstChild,
     });
-    assert.equal(navOpens.length, 2, "frame-0 delegated license click must open once");
-    assert.deepEqual(cloneOpen(navOpens[1]), {
+    assert.equal(navOpens.length, 1, "frame-0 delegated license click must open once");
+    assert.deepEqual(cloneOpen(navOpens[0]), {
       target: { path: "LICENSE" },
       opts: undefined,
     });
-    frame0ReleaseLink.dispatchEvent({
+    frame0LicenseLink.dispatchEvent({
       type: "click",
       bubbles: true,
       button: 0,
@@ -1207,7 +1200,7 @@ async function main() {
       shiftKey: false,
       altKey: false,
     });
-    assert.equal(navOpens.length, 2, "modified frame-0 click must not call nav.open");
+    assert.equal(navOpens.length, 1, "modified frame-0 click must not call nav.open");
 
     navOpens.length = 0;
     const standingStore = storeApi.createObjectStore({
@@ -1233,21 +1226,12 @@ async function main() {
     await turn();
     const headerReleaseLink = standingEl.querySelector('a[href="/view/#pulse-releases"]');
     const headerLicenseLink = standingEl.querySelector('a[href="/view/LICENSE"]');
-    assert.ok(
-      headerReleaseLink,
-      "expected header latest release link to point to /view/#pulse-releases",
-    );
+    assert.equal(headerReleaseLink, null, "live standing line omits duplicate latest release link");
     assert.ok(headerLicenseLink, "expected live header license link to point to /view/LICENSE");
-    headerReleaseLink.click();
-    assert.equal(
-      navOpens.length,
-      1,
-      "live mountRepoStanding release click must not double-fire with document delegate",
-    );
     headerLicenseLink.click();
     assert.equal(
       navOpens.length,
-      2,
+      1,
       "live mountRepoStanding license click must open once without double-fire",
     );
     standingHandle.dispose();
@@ -1526,9 +1510,9 @@ async function main() {
       step: "shared projections, preferredView, view-header release link, and counterpart routing",
       preferredView,
       viewHeaderRelease: {
-        descExternalHref: standingDesc.latestRelease?.href ?? null,
-        htmlPointsToInAppFragment: standingHtml.includes('href="/view/#pulse-releases"'),
-        clickOpenedTarget: navOpens[0] ?? null,
+        omitsReleaseLink: !standingHtml.includes('href="/view/#pulse-releases"'),
+        omitsReleaseItem: !standingHtml.includes("view-header-standing-release"),
+        omitsCiItem: !standingHtml.includes("data-standing-ci"),
       },
       ghActivityProjection: ghActResult,
       ghReleasesProjection: {

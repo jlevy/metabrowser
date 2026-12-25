@@ -14,7 +14,7 @@ both light and dark themes:
   ``Recent Activity`` (``data-section="recent-activity"``, ``All activity`` -> ``#activity``)
   expanded as sibling collapsible sections above ``File Overview`` and ``README`` (amended
   ``RP-1``), independently collapsible with persisted collapsed state across reloads, and
-  aligned to ``--file-tab-padding-x`` and ``--folder-overview-card-width``;
+  aligned to the shared outer edge (``--content-padding-x``) and ``--folder-overview-card-width``;
 - wide-band (``>= 70rem``) 15 rem right rail aligned with File Overview's legend rail and
   clear of ``Recent Activity`` and KPress's README TOC, stacking cleanly inline at narrow
   widths without overflow;
@@ -459,7 +459,6 @@ def test_root_standing_and_repository_pulse_in_chrome(tmp_path: Path, chrome_pro
         "v1.1.0",
         "v1.0.0",
         "v0.9.0-rc.1",
-        "v0.8.0-preview-release-long-tag",
     ]
     assert payload["railReleases"]["clickNavigatedToPulseReleases"] is True
     assert payload["persistedCollapse"]["ok"] is True

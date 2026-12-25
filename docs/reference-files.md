@@ -75,10 +75,10 @@ A [SoftSchema collection](#softschema-collections) on disk also offers **Table**
 your installed CLI shows different tabs, check
 [Release Status](guide-installation.md#release-status).
 
-**Overview** has a **File Overview** section and, when the folder has one, its
+**Overview** has a **Files Summary** section and, when the folder has one, its
 **README** rendered as a document, with the table of contents it has opened as a file;
 an entry scrolls the Overview to its heading.
-File Overview counts what the folder holds:
+Files Summary counts what the folder holds:
 
 - **Files, Ignored, and Total:** the folder’s files, the files Git ignores, and both
   together, each drawn as a bar split by file-type family.

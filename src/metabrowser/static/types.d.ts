@@ -4183,20 +4183,6 @@ declare global {
       href: string | null;
       tooltip: string | null;
     }> | null;
-    latestRelease: Readonly<{
-      tagName: string;
-      title: string;
-      publishedAt: string | null;
-      publishedEpoch: number | null;
-      href: string | null;
-      isPrerelease: boolean;
-    }> | null;
-    ci: Readonly<{
-      state: string;
-      label: string;
-      tone: "success" | "error" | "warning";
-      icon: "circleCheck" | "circleX" | "clock";
-    }> | null;
   }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
   type MetabrowserViewHeaderFrameParts = {

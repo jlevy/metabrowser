@@ -477,9 +477,11 @@ both. See [Reading Width](../../design-system.md#reading-width).
 
 Text the Overview draws itself starts on one left edge at every width: each panel
 heading’s label, and a surface body’s controls, rows, and toggles such as **Details**,
-start `--file-tab-padding-x` in from the card edge, under the active tab’s label.
-The README’s prose keeps KPress’s responsive inset inside its card, as a standalone file
-does, so it is not that edge.
+start directly on the card’s outer edge (`--content-padding-x`, with
+`--folder-overview-text-inset: 0px`), aligned with each section’s underline rule and
+sibling root tabs.
+The README’s prose keeps KPress’s responsive inset inside its card, as
+a standalone file does, so it is not that edge.
 The inset is declared once, outside any container query, because an inset that followed
 the README’s would move the labels as the window widened.
 `tests/test_folder_overview_alignment.py` measures the edge in Chrome at widths in all

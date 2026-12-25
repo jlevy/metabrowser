@@ -101,14 +101,6 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
-- [Badge, chip, and icon system rigor](specs/active/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
-  four-phase approved plan (`mb-sxf3`; D1–D4 settled) stabilizing optical alignment of
-  badge text and icons (lowercase `e`-crossbar target, removing double offsets),
-  establishing compact (`16px`) and standard (`18px` branch/tag, `20px` status/PR badge
-  and stack trigger, `24px` filter pill) tiers, enforcing square-static vs
-  rounded-clickable corner semantics (with `.git-ref` branch chips as an explicit
-  exception), and generating `design-system-icons.md` tables from a SoftSchema icon
-  catalog with visual-weight normalization
 - [Fast two-minute CI and release engineering overhaul](specs/active/plan-2026-12-23-fast-ci-and-release-engineering.md):
   approved plan (`mb-3mqe`; D1–D5 settled) establishing a four-tier verification and
   release cadence: ~1 to 2.5 minute path-aware PR CI with unified Python planning
@@ -214,6 +206,15 @@ Implementation, review, and measurement work currently tracked.
   and pull-request completions are shipped; full-text search remains
 
 ## Done Plans
+
+- [Badge, chip, and icon system rigor](specs/done/plan-2026-12-24-badge-chip-and-icon-system-rigor.md):
+  merged across formal stack `#1197` (`mb-sxf3`), establishing optical alignment,
+  compact and standard badge/chip size tiers, clickable pill corner semantics with
+  solid-inverse `.git-ref` chips, the SoftSchema icon catalog and geometry gates,
+  unified outer gutters, compact chooser chips with a single-line mode heading,
+  padding-based inline link icon gaps, uniform 4-row Overview summaries with `Total`
+  qualifiers and cleaner standing line, first-line multiline row icons, and lower
+  Markdown TOC auto thresholds.
 
 Delivered work. A plan can name separate follow-up beads.
 

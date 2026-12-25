@@ -9718,62 +9718,6 @@
       appendSeparated(licWrap);
     }
 
-    if (desc.latestRelease) {
-      const relWrap = doc.createElement("span");
-      relWrap.className = "view-header-standing-item view-header-standing-release";
-      const iconWrap = doc.createElement("span");
-      iconWrap.className = "view-header-standing-icon";
-      iconWrap.setAttribute("aria-hidden", "true");
-      iconWrap.innerHTML = pulseGlyph("tag");
-      relWrap.append(iconWrap);
-      const link = doc.createElement("a");
-      link.className = "view-header-standing-link";
-      link.setAttribute("href", "/view/#pulse-releases");
-      link.setAttribute("data-standing-action", "releases");
-      link.textContent = desc.latestRelease.tagName;
-      link.addEventListener("click", (event) => {
-        const mouse = /** @type {MouseEvent} */ (event);
-        if (
-          mouse.defaultPrevented ||
-          mouse.button !== 0 ||
-          mouse.metaKey ||
-          mouse.ctrlKey ||
-          mouse.shiftKey ||
-          mouse.altKey
-        ) {
-          return;
-        }
-        if (typeof mb.navigation?.open === "function") {
-          mouse.preventDefault();
-          void mb.navigation.open({ path: "", fragment: "pulse-releases" }, { viewId: "pulse" });
-        }
-      });
-      relWrap.append(link);
-      if (desc.latestRelease.publishedEpoch !== null) {
-        const tip =
-          typeof mb.formatTimestamp === "function"
-            ? mb.formatTimestamp(desc.latestRelease.publishedEpoch) || undefined
-            : undefined;
-        const ageSpan = ageLabel(desc.latestRelease.publishedEpoch, { style: "relative", tip });
-        if (ageSpan.textContent) {
-          relWrap.append(doc.createTextNode(" "), ageSpan);
-        }
-      }
-      appendSeparated(relWrap);
-    }
-
-    if (desc.ci) {
-      const ciWrap = doc.createElement("span");
-      ciWrap.className = `view-header-standing-item view-header-standing-ci view-header-standing-ci-${desc.ci.tone}`;
-      ciWrap.setAttribute("data-standing-ci", desc.ci.state);
-      const iconWrap = doc.createElement("span");
-      iconWrap.className = "view-header-standing-icon";
-      iconWrap.setAttribute("aria-hidden", "true");
-      iconWrap.innerHTML = pulseGlyph(desc.ci.icon);
-      ciWrap.append(iconWrap, doc.createTextNode(desc.ci.label));
-      appendSeparated(ciWrap);
-    }
-
     element.replaceChildren(...nodes);
   }
 

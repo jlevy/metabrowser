@@ -334,6 +334,38 @@ try {
   assert.ok(light.visibleDisclosures >= 1);
   assert.equal(light.loadMoreVisible, true, "expected Load more pagination button on >50 rows");
 
+  const leadAlign = await d.evaluate(`(() => {
+    const rows = [...document.querySelectorAll(".mb-object-row--wide-row")].filter(
+      (r) => r.checkVisibility(),
+    );
+    const bad = [];
+    let checked = 0;
+    for (const row of rows) {
+      const lead = row.querySelector(".mb-object-slot-lead");
+      const title = row.querySelector(".mb-object-slot-title");
+      const meta = row.querySelector(".mb-object-slot-meta");
+      if (!lead || !title || !meta) continue;
+      const lr = lead.getBoundingClientRect();
+      const tr = title.getBoundingClientRect();
+      const mr = meta.getBoundingClientRect();
+      if (mr.height <= 0 || tr.height <= 0 || mr.top < tr.bottom - 1) continue;
+      checked += 1;
+      const leadMid = (lr.top + lr.bottom) / 2;
+      const titleMid = (tr.top + tr.bottom) / 2;
+      const delta = Math.abs(leadMid - titleMid);
+      if (delta > 2.5) {
+        bad.push({ delta, leadMid, titleMid, metaMid: (mr.top + mr.bottom) / 2 });
+      }
+    }
+    return { checked, bad };
+  })()`);
+  assert.ok(leadAlign.checked >= 1, "expected at least one multiline Activity row");
+  assert.deepEqual(
+    leadAlign.bad,
+    [],
+    `Activity leading icons must align to the first line: ${JSON.stringify(leadAlign.bad)}`,
+  );
+
   report.githubLight = {
     counterpartHref: light.counterpartHref,
     telemetryBandsAboveFeed: light.telemetryBandsAboveFeed,

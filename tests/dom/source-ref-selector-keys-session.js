@@ -129,6 +129,7 @@ async function combinedTrigger() {
     context.METABROWSER_SOURCE_PIN = adopted
       ? null
       : { pin: recorded.branches.body.pin, ref: recorded.branches.body.ref };
+    host.dataset.sourceMode = adopted ? "working-tree" : "checkout-revision";
     host.dataset.workingBranch = "topic";
     host.dataset.workingCommit = recorded.branches.body.pin;
     host.innerHTML = adopted
@@ -384,10 +385,14 @@ async function checkSourceTips() {
     "the tip uses the latest successful sync when it is next hovered",
     tip?.html.includes("Last synced 3m ago."),
   );
-  const currentRef = host.querySelector(".source-ref-selector-current button");
-  context.MetabrowserTooltip.show("Current ref", currentRef);
+  check(
+    "the cloud mirror chooser shows its single-line mode heading",
+    host.querySelector(".source-ref-selector-current").textContent === "Cloud mirror mode",
+  );
+  const toggle = host.querySelector(".source-ref-selector-toggle");
+  context.MetabrowserTooltip.show("Current ref", toggle);
   selector.dispose();
-  check("disposal hides the current-source action tooltip", tip === null && hidden.at(-1) === host);
+  check("disposal hides the current-source tooltip", tip === null && hidden.at(-1) === host);
   freshness.remove();
 
   context.METABROWSER_SOURCE_PIN = null;

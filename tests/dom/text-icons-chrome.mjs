@@ -110,9 +110,11 @@ try {
         assert(pair.inlineInkBottomFromBaseline > 0, "tall document ink crosses the baseline");
         assert(pair.navInkDeltaToCapCenter < 1, "row glyph sits close to the capital band");
       }
+      assert(pair.iconGap > 0, "inline has a thin-space padding gap");
+      assert.equal(pair.afterContent, "none", "inline uses padding, not a generated glyph");
       assert(
-        Math.abs(pair.inlineSlot.width - pair.inline.width - pair.thinSpace) < 0.1,
-        "inline has only its natural glyph and thin space",
+        Math.abs(pair.inlineSlot.width - pair.inline.width - pair.iconGap) < 0.1,
+        "inline has only its natural glyph and thin-space padding gap",
       );
     }
     close(measured.wide.width, 2 * measured.wide.height);

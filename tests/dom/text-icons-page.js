@@ -157,11 +157,9 @@ window.__textIconProbe = () => {
   const pairs = pairedSamples.map(({ name, size, row, prose }) => {
     const nav = row.querySelector("svg");
     const inline = prose.querySelector("svg");
-    const space = document.createElement("span");
-    space.textContent = "\u2009";
-    prose.append(space);
-    const thinSpace = rect(space).width;
-    space.remove();
+    const slotStyle = getComputedStyle(inline.parentElement);
+    const iconGap = parseFloat(slotStyle.paddingInlineEnd);
+    const afterContent = getComputedStyle(inline.parentElement, "::after").content;
     const navText = row.querySelector(".tree-item-name");
     const tail = document.createElement("span");
     navText.append(tail);
@@ -178,7 +176,8 @@ window.__textIconProbe = () => {
       inline: inlineBox,
       slot: rect(nav.parentElement),
       inlineSlot: rect(inline.parentElement),
-      thinSpace,
+      iconGap,
+      afterContent,
       navFont: getComputedStyle(row).fontSize,
       proseFont: getComputedStyle(prose).fontSize,
       navInk: getComputedStyle(nav).color,

@@ -443,26 +443,6 @@ async function main() {
       githubCtx,
       { formatInteger: mb.formatInteger },
     );
-    const pendingCi = vh.describeRepoStanding(
-      {
-        state: "current",
-        repository: {
-          standing: {
-            stars: 5,
-            forks: 1,
-            watchers: 1,
-            visibility: "public",
-            is_private: false,
-            is_archived: false,
-            is_template: false,
-            is_fork: false,
-            default_branch_ci_state: "PENDING",
-          },
-        },
-      },
-      githubCtx,
-      { formatInteger: mb.formatInteger },
-    );
 
     const pendingCold = vh.describeRepoStanding(
       {
@@ -516,18 +496,13 @@ async function main() {
           tooltip: c.tooltip,
         })),
         license: readyDesc.license,
-        latestReleaseTag: readyDesc.latestRelease?.tagName,
-        ci: readyDesc.ci,
       },
       unsafeAndFailure: {
         forkUrl: unsafeAndFailure.forkParent?.url,
-        releaseHref: unsafeAndFailure.latestRelease?.href,
         licenseLabel: unsafeAndFailure.license?.label,
         licenseSpdx: unsafeAndFailure.license?.spdxId,
-        ci: unsafeAndFailure.ci,
         singularStar: unsafeAndFailure.counters[0]?.label,
       },
-      pendingCiTone: pendingCi.ci?.tone,
       provisionalModes: {
         pendingCold: pendingCold.mode,
         pendingCounters: pendingCold.counters.length,
@@ -539,7 +514,9 @@ async function main() {
         renderedHtml.includes("<svg") &&
         renderedHtml.includes("summary-number") &&
         renderedHtml.includes("12.4k") &&
-        renderedHtml.includes("v1.2.0"),
+        renderedHtml.includes("MIT") &&
+        !renderedHtml.includes("v1.2.0") &&
+        !renderedHtml.includes("Passing"),
     });
   }
 
@@ -4023,7 +4000,7 @@ async function main() {
         { id: "repo.recent-activity", ...pulseMod.createRepoRecentActivityPanel(splitMb) },
         {
           id: "folder.file-overview",
-          label: "File Overview",
+          label: "Files Summary",
           placement: "summary",
           presentation: "surface",
           collapsible: true,

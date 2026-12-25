@@ -718,7 +718,7 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
         '<span class="source-ref-selector-label" id="source-ref-selector-label">'
         '<span class="source-ref-selector-view">'
         'Working tree</span><span class="source-ref-selector-sep" aria-hidden="true"> · </span>'
-        '<span class="git-ref git-ref-local git-ref-standard"><span class="git-ref-label">topic</span></span>'
+        '<span class="git-ref git-ref-local"><span class="git-ref-label">topic</span></span>'
         "</span>"
     ) in tree
     _pin(served, ref="refs/heads/topic")
@@ -729,7 +729,7 @@ def test_the_row_tells_the_working_tree_from_the_checked_out_branchs_revision(
     assert "data-source-synced-at" not in revision
     assert (
         '<span class="source-ref-selector-label" id="source-ref-selector-label">'
-        '<span class="git-ref git-ref-local git-ref-standard"><span class="git-ref-label">topic</span></span>'
+        '<span class="git-ref git-ref-local"><span class="git-ref-label">topic</span></span>'
         "</span>"
     ) in revision
     assert revision != tree and shape(revision) == shape(tree)

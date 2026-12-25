@@ -190,11 +190,11 @@ try {
       assert.equal(m.tab?.name, "Overview", `${width}px: the active preview tab`);
       const at = `${width}px (${m.band} band)`;
 
-      // Every label starts on the Overview tab's label.
+      // Every label starts on the shared outer edge (matching the section rules and README card).
       for (const label of m.labels) {
         assert.ok(
-          label.x !== null && Math.abs(label.x - m.tab.x) < TOLERANCE_PX,
-          `${at}: ${label.name} starts at ${label.x}, the Overview tab's label at ${m.tab.x}`,
+          label.x !== null && Math.abs(label.x - m.cardX) < TOLERANCE_PX,
+          `${at}: ${label.name} starts at ${label.x}, the README card edge at ${m.cardX}`,
         );
         checks += 1;
       }
@@ -209,14 +209,14 @@ try {
       offsets.push({ at, offset: m.labels[0].x - m.paneX - m.gutter });
     });
   }
-  // The indent past the window's gutter is one value at every width, not one per band.
+  // Zero extra indent past the window's gutter at every width band.
   for (const band of BANDS) {
     assert.ok(bands.has(band), `no width put the pane in the ${band} band: ${[...bands]}`);
   }
   for (const { at, offset } of offsets) {
     assert.ok(
-      Math.abs(offset - offsets[0].offset) < TOLERANCE_PX,
-      `the labels sit ${offset}px past the gutter at ${at}, ${offsets[0].offset}px at ${offsets[0].at}`,
+      Math.abs(offset) < TOLERANCE_PX,
+      `the labels sit ${offset}px past the gutter at ${at} (expected 0px)`,
     );
     checks += 1;
   }
