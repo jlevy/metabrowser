@@ -216,7 +216,7 @@ vm.runInContext(fs.readFileSync(sdkViewsPath, "utf-8"), sandbox, {
 });
 
 if (!sandbox.metabrowser || typeof sandbox.metabrowser.fetchKpressRender !== "function") {
-  fail("plugin-sdk.js did not expose metabrowser.fetchKpressRender");
+  fail("plugin-sdk-views.js did not expose metabrowser.fetchKpressRender");
 }
 
 sandbox.metabrowser

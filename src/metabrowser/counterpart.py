@@ -314,7 +314,7 @@ async def page_counterpart(
     parsed = _parse(page, pin, tree=tree)
     if parsed is None:
         return _none(page, "not_a_page")
-    repository = await _served_repository(subject, pin, mirror, qualified=parsed.source is not None)
+    repository = await _served_repository(subject, pin, mirror)
     if repository is None:
         return _none(page, "no_repository")
     # Imported once a repository is found, so a plain folder's server loads no provider
@@ -424,8 +424,6 @@ async def _served_repository(
     subject: RepositorySubject,
     pin: GitRevisionSubject | None,
     mirror: MirrorSession | None,
-    *,
-    qualified: bool,
 ) -> _Repository | None:
     """The served subject's repository on github.com, or ``None`` when it has none."""
 
@@ -439,7 +437,7 @@ async def _served_repository(
         return _Repository(context, GitLocation.filesystem(root), _CHECKOUT_ORIGIN_REFS, None, None)
     location = GitLocation.revision(pin.command_target, pin.commit_oid)
     checkout = checkout_revisions()
-    origin = checkout.origin if checkout is not None and qualified else None
+    origin = checkout.origin if checkout is not None else None
     if origin is not None and origin.owns(pin):
         mirror = origin
     elif checkout is not None and checkout.serves(pin):

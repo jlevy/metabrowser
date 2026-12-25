@@ -212,7 +212,17 @@ def test_tree_counterpart_uses_the_checkout_origin_store_when_serving_from_it(
     fake_gh = install_fake_gh(tmp_path, {"auth": {"stdout": '{"hosts": {}}'}, "api": {}})
     for name, value in fake_gh.items():
         monkeypatch.setenv(name, value)
-    bare = (checkout.parent / "origin.git").as_uri()
+    bare_path = checkout.parent / "origin.git"
+    # Create a tag-only commit in origin.git that is not on any refs/remotes/origin/* branch.
+    orphan = git(
+        bare_path,
+        "commit-tree",
+        git(bare_path, "rev-parse", "refs/heads/feature^{tree}"),
+        "-m",
+        "origin tag-only commit",
+    )
+    git(bare_path, "update-ref", "refs/tags/origin-only", orphan)
+    bare = bare_path.as_uri()
     monkeypatch.setattr("metabrowser.cache.acquire.remote_url_for", lambda _source: bare)
     asyncio.run(acquire_source(source, home=home))
 
@@ -224,6 +234,16 @@ def test_tree_counterpart_uses_the_checkout_origin_store_when_serving_from_it(
         answer = client.get("/api/counterpart", params={"page": page})
         assert answer.status_code == 200, answer.text
         assert answer.json()["counterpart"]["url"] == f"{CANONICAL}/blob/feature/FEATURE.md"
+        commit_answer = client.get(
+            "/api/counterpart",
+            params={
+                "page": f"/commit/{orphan}",
+                "_mb_source": f"/tree/rev/{orphan}/",
+                "_mb_revision": orphan,
+            },
+        )
+        assert commit_answer.status_code == 200, commit_answer.text
+        assert commit_answer.json()["counterpart"]["url"] == f"{CANONICAL}/commit/{orphan}"
 
 
 # ── The URLs, which the GitHub plugin builds ────────────────────────

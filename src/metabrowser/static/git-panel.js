@@ -1960,11 +1960,11 @@
         // github.com links they are. A page with no repository identity asks for no
         // resolver, which it would answer with none.
         pluginSdk.repository ? pluginSdk.loadRepositoryLinks() : null,
+        body.html !== "" && typeof pluginSdk.loadKpressAssets !== "function"
+          ? pluginSdk.ensureAsset("sdk-views")
+          : null,
       ]);
       if (body.html !== "") {
-        if (typeof pluginSdk.loadKpressAssets !== "function") {
-          await pluginSdk.ensureAsset("sdk-views");
-        }
         bodyStyles ??= pluginSdk.loadKpressAssets(body.assets);
         await bodyStyles.catch((/** @type {unknown} */ error) => {
           bodyStyles = null;

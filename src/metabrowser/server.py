@@ -3026,7 +3026,14 @@ async def tree_shell(request: Request) -> Response:
         async with open_tree_source(request.app, route.source) as subject:
             view_path = None
             if subject.filesystem_root is not None:
-                view_path = os.fsdecode(b"/".join(route.path))
+                try:
+                    view_path = os.fsdecode(b"/".join(route.path))
+                except UnicodeDecodeError:
+                    return PlainTextResponse(
+                        "Invalid code address.",
+                        status_code=400,
+                        headers={"Cache-Control": "no-cache"},
+                    )
             with source_for_read(subject):
                 response = await index(request, view_path=view_path, tree_route=route)
     except SelectionError as exc:
