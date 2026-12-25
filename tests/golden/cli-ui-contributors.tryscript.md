@@ -324,13 +324,22 @@ $ node tests/dom/contributors-session.js
           "show": true,
           "severity": "error",
           "message": "Could not load GitHub contributor profiles; showing local Git data.",
-          "actionLabel": "Retry"
+          "actionLabel": "Retry",
+          "actionKind": "retry"
         },
         "http429": {
           "show": true,
           "severity": "warning",
           "message": "GitHub rate limit reached.",
-          "actionLabel": "Retry"
+          "actionLabel": "Retry",
+          "actionKind": "retry"
+        },
+        "newerCache": {
+          "show": true,
+          "severity": "error",
+          "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+          "actionLabel": "Reset saved data",
+          "actionKind": "reset_data"
         }
       },
       "clientFilterPagination": {

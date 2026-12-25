@@ -1540,6 +1540,24 @@ async function main() {
       {},
       { isGithub: true, ghError: err429 },
     ).githubNotice;
+    // Saved data a newer Metabrowser wrote: the notice offers the page's one reset over the
+    // profiles the record still holds.
+    const newerCacheNotice = model.describeContributorsView(
+      layer1Page,
+      {
+        ...coldGh,
+        state: "stale",
+        reason: "newer_cache",
+        profiles: { ZaraDev: { login: "ZaraDev", name: "Zara" } },
+        last_refresh: {
+          outcome: "newer_cache",
+          at: "2026-12-20T15:55:00Z",
+          message: "catalog schema 9 is newer than this build",
+        },
+      },
+      {},
+      { isGithub: true },
+    ).githubNotice;
 
     // A5: Client-side `@login` filter with `hasMore: true` keeps loaded/total counts honest.
     const a5Desc = model.describeContributorsView(
@@ -1923,6 +1941,7 @@ async function main() {
         coldPostErrors: {
           http500: a4Notice500,
           http429: a4Notice429,
+          newerCache: newerCacheNotice,
         },
         clientFilterPagination: {
           modelPagination: a5Desc.pagination,

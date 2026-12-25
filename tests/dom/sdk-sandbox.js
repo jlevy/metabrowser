@@ -21,6 +21,7 @@ const staticDir = path.resolve(__dirname, "../../src/metabrowser/static");
 function createSdkSandbox(overrides = {}) {
   const sandbox = {
     AbortController,
+    AbortSignal,
     DOMException,
     Map,
     Promise,

@@ -224,6 +224,39 @@ $ node tests/dom/object-store-session.js
       "step": "projection source.dispose() runs at most once on synchronous release during invalidation",
       "zeroIdleDisposes": 1,
       "defaultIdleDisposes": 1
+    },
+    {
+      "step": "restartProjections refreshes held projections past stale answers and drops idle ones",
+      "log": [
+        "held#1 read",
+        "other#2 read",
+        "idle#3 read",
+        "held#1 refresh",
+        "idle#3 dispose",
+        "held#1 refresh",
+        "idle#4 read"
+      ],
+      "during": {
+        "value": {
+          "answer": "before"
+        },
+        "freshness": "refreshing",
+        "settled": false
+      },
+      "afterStalePoll": {
+        "answer": "before"
+      },
+      "after": {
+        "value": {
+          "answer": "after"
+        },
+        "freshness": "current",
+        "settled": true
+      },
+      "other": {
+        "answer": "other"
+      },
+      "reacquiredFreshness": "pending"
     }
   ]
 }

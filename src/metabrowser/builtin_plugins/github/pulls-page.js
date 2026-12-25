@@ -480,6 +480,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
   const controller = createPullsController(
     {
       objects,
+      savedData: mb.savedGitHubData,
       requests,
       request: (method, route, options) =>
         pullsRequest(mb.perf, method, route, {
@@ -1392,7 +1393,20 @@ export function mountPullsPage(container, _ctx, mb) {
             windowed: true,
             scrollRoot,
             ariaLabel: "Pull requests",
-            emptyText: "No pull requests match this filter.",
+            // The list's own sentence for an empty list, the one the Pulls tab says
+            // (`describePulls`), and nothing while the list says none: loading, or a
+            // failure the operational status explains.
+            renderEmpty(host) {
+              const empty = currentController()?.model().empty ?? null;
+              if (empty === null) {
+                host.replaceChildren();
+                return;
+              }
+              const emptyEl = doc.createElement("div");
+              emptyEl.className = "mb-object-empty";
+              emptyEl.textContent = empty;
+              host.replaceChildren(emptyEl);
+            },
             state: viewState,
             onActivate(object) {
               if (activeSession?.controller.snapshot().shown && typeof object.number === "number") {

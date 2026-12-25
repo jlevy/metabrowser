@@ -26,6 +26,7 @@ import {
   safeHttpUrl,
   safeRelativeHref,
 } from "./activity-model.js";
+import { createGitHubNoticePainter, retryWith } from "./github-notice.js";
 import {
   buildActivityMemberList,
   createPreservedActorState,
@@ -523,7 +524,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   const mountedPagePath = currentPathname();
 
   /** @returns {Element | null} */
-  const findCounterpartCorner = () => {
+  const findCounterpartSlot = () => {
     const sibling =
       container.parentElement && typeof container.parentElement.querySelector === "function"
         ? container.parentElement.querySelector(".view-header-end[data-counterpart]")
@@ -764,7 +765,11 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     resolveInitial = () => resolve(undefined);
   });
 
-  let lastNoticeSig = "";
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-activity-notice",
+    mb.savedGitHubData,
+  );
   let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastActiveFiltersSig = "";
@@ -1228,44 +1233,6 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
 
   // ── Painters ──────────────────────────────────────────────────────────
-  /** @param {import("./pulse-model.js").GitHubActivityNotice} notice */
-  function paintGitHubNotice(notice) {
-    const sig = JSON.stringify(notice);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!notice.show || !notice.message) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const box = doc.createElement("div");
-    box.className = "notice folder-activity-notice";
-    if (notice.severity === "error") {
-      box.setAttribute("data-severity", "error");
-      box.setAttribute("role", "alert");
-    } else {
-      box.setAttribute("data-severity", "warning");
-      box.setAttribute("role", "status");
-    }
-    const msg = doc.createElement("span");
-    msg.textContent = notice.message;
-    box.append(msg);
-    if (notice.actionLabel && ghActivityHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = notice.actionLabel;
-      btn.addEventListener("click", () => {
-        void ghActivityHandle?.refresh({ retry: true }).catch(() => {});
-      });
-      box.append(btn);
-    }
-    noticeSlot.replaceChildren(box);
-    noticeSlot.hidden = false;
-  }
-
   /** @param {import("./activity-model.js").ActivityViewDescription["freshness"]} freshness */
   function paintFreshness(freshness) {
     const sig = JSON.stringify(freshness);
@@ -1436,7 +1403,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     paintChoiceGroups(desc.defaultBranch);
     paintActiveFilterChips(desc);
     paintFreshness(desc.freshness);
-    paintGitHubNotice(desc.githubNotice);
+    paintNotice(desc.githubNotice, retryWith(ghActivityHandle));
 
     if (desc.status === "loading") {
       contentEl.hidden = true;
@@ -1508,16 +1475,16 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (disposed) {
       return;
     }
-    const corner = findCounterpartCorner();
-    if (!corner || typeof mb.mountCounterpart !== "function") {
+    const slot = findCounterpartSlot();
+    if (!slot || typeof mb.mountCounterpart !== "function") {
       return;
     }
     if (active) {
       claimedCounterpart = true;
-      void mb.mountCounterpart(corner, currentPathname(), { view: "activity" });
+      void mb.mountCounterpart(slot, currentPathname(), { view: "activity" });
     } else if (claimedCounterpart) {
       claimedCounterpart = false;
-      void mb.mountCounterpart(corner, currentPathname(), { releaseView: "activity" });
+      void mb.mountCounterpart(slot, currentPathname(), { releaseView: "activity" });
     }
   };
   const unsubActive =
@@ -1592,14 +1559,14 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     unsubActive();
     if (claimedCounterpart) {
       claimedCounterpart = false;
-      const corner = findCounterpartCorner();
+      const slot = findCounterpartSlot();
       if (
-        corner &&
-        corner.isConnected !== false &&
+        slot &&
+        slot.isConnected !== false &&
         currentPathname() === mountedPagePath &&
         typeof mb.mountCounterpart === "function"
       ) {
-        void mb.mountCounterpart(corner, mountedPagePath, { releaseView: "activity" });
+        void mb.mountCounterpart(slot, mountedPagePath, { releaseView: "activity" });
       }
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {

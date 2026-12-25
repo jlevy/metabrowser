@@ -725,6 +725,26 @@ async function main() {
       { isGithub: true, formatInteger: mb.formatInteger },
     );
 
+    // Saved data a newer Metabrowser wrote: the notice offers the page's one reset, whose
+    // press every surface hears, over the metadata the record still holds.
+    const newerCacheMetaDesc = pulseMod.describeRepoPulse(
+      pulseData,
+      {
+        ...githubMeta,
+        state: "stale",
+        reason: "newer_cache",
+        refreshing: false,
+        last_refresh: {
+          outcome: "newer_cache",
+          message: "catalog schema 9 is newer than this build",
+          reset_at: null,
+          at: "2024-12-28T09:00:00Z",
+        },
+      },
+      null,
+      { isGithub: true, formatInteger: mb.formatInteger },
+    );
+
     const githubMultiReleaseDesc = pulseMod.describeRepoPulse(
       pulseData,
       {
@@ -864,6 +884,14 @@ async function main() {
         noticeText: failedMetaDesc.metadataStatus.noticeText,
       },
       signedOutNotice: signedOutMetaDesc.metadataStatus.showNotice,
+      newerCacheNotice: {
+        showNotice: newerCacheMetaDesc.metadataStatus.showNotice,
+        severity: newerCacheMetaDesc.metadataStatus.severity,
+        actionKind: newerCacheMetaDesc.metadataStatus.actionKind,
+        actionLabel: newerCacheMetaDesc.metadataStatus.actionLabel,
+        noticeText: newerCacheMetaDesc.metadataStatus.noticeText,
+        description: newerCacheMetaDesc.about.description,
+      },
     });
   }
 

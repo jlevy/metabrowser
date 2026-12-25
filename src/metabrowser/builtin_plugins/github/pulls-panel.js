@@ -48,6 +48,7 @@ import {
   refreshFailureText,
   refreshOutcomePolicy,
   refreshRefusedText,
+  savedDataCopy,
   setupHelp,
   shouldPauseRefreshWatch,
   unavailableText,
@@ -110,7 +111,6 @@ import { PULLS_RUN, stackMemberRow } from "./stack-member-row.js";
 
 const PULLS_ROUTE = "/api/plugin/github/pulls";
 const REFRESH_ROUTE = "/api/plugin/github/pulls-refresh";
-const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
 const PULL_ROUTE = "/api/plugin/github/pull";
 // The pull route's catalog verdict, which the page reads from its own first read.
 const VERIFIED_HEADER = "x-metabrowser-verified";
@@ -263,8 +263,6 @@ const FAILURES = Object.freeze({
   not_found_or_private: "GitHub could not find this repository or grant access to it.",
 });
 const REFRESH_FAILED = "Could not refresh the list.";
-const RESET_FAILED = "Could not reset saved GitHub data.";
-const RESET_ACTION_LABEL = "Reset saved data";
 const WATCH_SETUP_RETRY_MS = 120_000;
 
 const NO_GITHUB = "This server serves no GitHub repository.";
@@ -509,7 +507,7 @@ export function describeOperationalStatus(connection, holding) {
         : reset
           ? {
               kind: "activate",
-              label: RESET_ACTION_LABEL,
+              label: savedDataCopy().label,
               disabled: !connection.canRefresh,
             }
           : connection.canRefresh || busy
@@ -825,6 +823,7 @@ function pinChanged(response) {
  * @typedef {{etag: string | null, body: unknown, verified: string | null, at: number}} RecordAnswer
  * @typedef {{
  *   objects?: MetabrowserObjectsApi | null,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe">,
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   request(
  *     method: "GET" | "POST",
@@ -2952,13 +2951,17 @@ export function createPullsController(deps, options = {}) {
   }
 
   /**
-   * Reset saved repository GitHub data via `cache-clear`, then trigger a fresh fetch.
-   * Ignores server error body text on failure and renders fixed reader copy.
+   * Press the page's one reset of saved GitHub data (`deps.savedData`), when the list's
+   * failure offers it. A press on any surface clears for all of them, and this list reads
+   * again from its own announcement (`savedDataCleared`), so a press here has nothing more
+   * to do on success. A reset that did not clear says the reset's fixed sentence, never the
+   * server's words, and nothing reads again.
    */
   async function resetSavedData() {
     const current = model();
     if (
       disposed ||
+      deps.savedData === undefined ||
       !visible() ||
       !online() ||
       current.connection?.canRefresh !== true ||
@@ -2974,40 +2977,48 @@ export function createPullsController(deps, options = {}) {
     refreshReads.add(controller);
     list.error = null;
     render();
+    const savedData = deps.savedData;
     let cleared = false;
     try {
-      const response = await requests.acknowledge((signal) =>
-        deps.request("POST", CACHE_CLEAR_ROUTE, {
-          body: {},
-          signal,
-        }),
-      );
-      if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
-        return;
-      }
-      if (response.status === 200) {
-        cleared = true;
-        cancelReads();
-        shownRequest = sent;
-        resetHeldLists();
-      } else {
-        list.error = RESET_FAILED;
-      }
+      // The list stops waiting at the acknowledgement deadline and says the reset failed; a
+      // clear that answers later still reaches this list through its announcement.
+      cleared = await requests.acknowledge(() => savedData.reset());
     } catch {
-      if (!disposed && epoch === requestEpoch && !controller.signal.aborted) {
-        list.error = RESET_FAILED;
-      }
+      cleared = false;
     } finally {
       refreshReads.delete(controller);
     }
-    if (cleared) {
-      await ask({ state: name, target: held().displayLimit, retry: true });
+    if (disposed || epoch !== requestEpoch || controller.signal.aborted) {
       return;
     }
-    if (!disposed && name === filter && epoch === requestEpoch) {
+    if (!cleared) {
+      list.error = savedDataCopy().failed;
+    }
+    if (name === filter) {
       render();
     }
   }
+
+  /**
+   * The repository's saved GitHub data was cleared, from whichever surface: what this list
+   * holds and every read on its way are from before, so they go, and a list a reader is
+   * looking at asks for its refresh as a reader's Retry does. A list out of sight reads
+   * when it is next shown.
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    cancelReads();
+    shownRequest = sent;
+    resetHeldLists();
+    if (live() && online()) {
+      void ask({ state: filter, target: held().displayLimit, retry: true });
+    } else {
+      render();
+    }
+  }
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
   /**
    * Send a refresh and take the envelope it answers with. The answer has no rows.
@@ -4576,7 +4587,7 @@ export function createPullsController(deps, options = {}) {
       held().error = null;
       return ask({ state: filter, target: held().displayLimit, retry: true });
     },
-    /** Reset saved repository GitHub data via `cache-clear` and start a fresh fetch. */
+    /** Press the page's one reset of saved GitHub data, which every surface answers. */
     resetSavedData,
     refreshDetail() {
       const envelope = held().envelope;
@@ -4656,6 +4667,7 @@ export function createPullsController(deps, options = {}) {
     },
     dispose() {
       disposed = true;
+      unsubscribeSavedData();
       clearTimer();
       clearProbeTimer();
       clearWalk();
@@ -4750,16 +4762,20 @@ export function createPullsController(deps, options = {}) {
       }
       const unhydratedRows = list.rows.length === 0 && envelope.fetched > 0;
       const requesting = isActive && refreshReads.size > 0;
+      const hasFailure =
+        refreshFailure(envelope, deps.formatTime, { includeWhileRefreshing: true }) !== null;
+      const paused = hasFailure || watchPaused(envelope) || rateHoldMs(envelope, deps.now()) > 0;
       const refreshing =
         online() &&
         (envelope.refreshing ||
           requesting ||
           (isActive &&
+            !paused &&
             envelope.reason !== "not_github" &&
             (envelope.state === "pending" || envelope.state === "absent")));
       /** @type {"absent" | "loading" | "pending" | "current" | "stale" | "unavailable"} */
       const status =
-        list.error !== null
+        list.error !== null || (hasFailure && envelope.state === "absent")
           ? "unavailable"
           : unhydratedRows
             ? isActive
@@ -6772,6 +6788,7 @@ export function mountPullsPanel(container, ctx, mb) {
   const controller = createPullsController(
     {
       objects: mb.objects ?? null,
+      savedData: mb.savedGitHubData,
       requests,
       request: (method, route, options) =>
         request(mb.perf, method, route, {

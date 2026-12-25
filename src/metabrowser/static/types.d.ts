@@ -2463,6 +2463,8 @@ type MetabrowserSdk = {
   ): string;
   setupHelp(outcome: string): "install" | "update" | undefined;
   shouldPauseRefreshWatch(outcome: string): boolean;
+  /** The page's one reset of a repository's saved GitHub data (`createSavedDataReset`). */
+  savedGitHubData: MetabrowserSavedGitHubData;
   failureDetailsQuery(at: string | null): MetabrowserEventDetailsQuery;
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
@@ -4416,6 +4418,20 @@ declare global {
     onInvalidate?(): void;
     dispose?(): void;
   }
+  /**
+   * The reset every surface of a page that offers "Reset saved data" presses
+   * (`createSavedDataReset` in static/plugin-sdk-views.js).
+   */
+  interface MetabrowserSavedGitHubData {
+    /** What the remedy's button says. */
+    readonly label: string;
+    /** What the pressed surface says when the data was not cleared. */
+    readonly failed: string;
+    /** Clear once for every press while one runs; whether the data was cleared. */
+    reset(): Promise<boolean>;
+    /** Told after a clear succeeded, as every surface must read its saved data again. */
+    subscribe(listener: () => void): () => void;
+  }
   interface MetabrowserProjectionHandle {
     readonly ref: MetabrowserProjectionRef;
     get(): unknown;
@@ -4537,6 +4553,7 @@ declare global {
     getView(type: string, shape: MetabrowserObjectShape): MetabrowserObjectViewSpec | null;
     setScope(next: { revision?: string | null; repository?: string | null }): void;
     invalidateScope(scope: MetabrowserObjectScope): void;
+    restartProjections(names: readonly string[]): Promise<void>;
     scope(): Readonly<{ revision: string | null; repository: string | null }>;
     registerRefreshPart(partId: MetabrowserRefreshPart, refreshFn: () => unknown): () => void;
     mountList(
@@ -6507,6 +6524,10 @@ declare global {
           maxPolls?: number;
         },
       ): void;
+      createSavedDataReset(
+        store: MetabrowserObjectsApi,
+        deps?: { fetch?: typeof fetch; deadline?: (timeoutMs: number) => AbortSignal },
+      ): MetabrowserSavedGitHubData;
       mountRepoStanding(
         element: HTMLElement,
         options?: {

@@ -19,6 +19,7 @@ import {
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
+import { createGitHubNoticePainter } from "./github-notice.js";
 import { exactTimestampTip, headingTallyHtml, renderDigestLinkRow } from "./pulse-digest-rows.js";
 import {
   buildGuideDensityMap,
@@ -214,7 +215,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const mountedPagePath = currentPathname();
 
   /** @returns {Element | null} */
-  const findCounterpartCorner = () => {
+  const findCounterpartSlot = () => {
     const sibling =
       container.parentElement && typeof container.parentElement.querySelector === "function"
         ? container.parentElement.querySelector(".view-header-end[data-counterpart]")
@@ -266,6 +267,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const batchedEnrichOids = new Set();
   /** @type {Set<string>} */
   const attemptedUnlinkedOids = new Set();
+
+  /** Forget which rows GitHub was asked about, so the next paint asks for every one again. */
+  function forgetEnrichment() {
+    lastAutoEnrichSig = null;
+    batchedEnrichOids.clear();
+    attemptedUnlinkedOids.clear();
+  }
 
   // ── Root DOM structure ────────────────────────────────────────────────
   const instanceId = `folder-contributors-${++contributorsInstanceSequence}`;
@@ -598,6 +606,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {MetabrowserProjectionHandle | null} */
   const ghHandle = isGithub ? mb.objects.projection({ name: "github-contributors" }) : null;
   const unsubGh = ghHandle ? ghHandle.subscribe(() => repaint()) : () => {};
+  // A reset of saved GitHub data drops every profile it was told, so the rows are asked
+  // about again once the restarted projection answers.
+  const unsubSavedData = isGithub ? mb.savedGitHubData.subscribe(forgetEnrichment) : () => {};
 
   /** @type {MetabrowserProjectionHandle | null} */
   let detailHandle = null;
@@ -637,7 +648,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {{avatarUrl: string | null, identityEl: HTMLElement | null}} */
   const profileAvatarCache = { avatarUrl: null, identityEl: null };
 
-  let lastNoticeSig = "";
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-contributors-notice",
+    mb.savedGitHubData,
+  );
+  /** @type {readonly unknown[]} */
+  let noticeRows = [];
   let lastStatusSig = "";
   let lastTimelineSig = "";
   let lastFreshnessSig = "";
@@ -849,54 +866,23 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /**
    * Paint a notice box when GitHub enrichment failed visibly without cached data.
    *
-   * @param {import("./contributors-model.js").ContributorsViewDescription["githubNotice"]} notice
+   * @param {import("./github-notice.js").GitHubNotice} notice
    * @param {readonly unknown[]} rawRows
    */
   function paintGitHubNotice(notice, rawRows) {
-    const sig = JSON.stringify(notice);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!notice.show || !notice.message) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const box = doc.createElement("div");
-    box.className = "notice folder-contributors-notice";
-    if (notice.severity === "error") {
-      box.setAttribute("data-severity", "error");
-      box.setAttribute("role", "alert");
-    } else {
-      box.setAttribute("data-severity", "warning");
-      box.setAttribute("role", "status");
-    }
-    const msg = doc.createElement("span");
-    msg.textContent = notice.message;
-    box.append(msg);
-    if (notice.actionLabel && ghHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = notice.actionLabel;
-      btn.addEventListener("click", () => {
-        lastAutoEnrichSig = null;
-        batchedEnrichOids.clear();
-        attemptedUnlinkedOids.clear();
-        const targets = collectEnrichmentTargets(rawRows, null);
-        void ghHandle
-          .refresh({
-            sample_oids: [...targets.sampleOids],
-            logins: [...targets.logins],
-            retry: true,
-          })
-          .catch(() => {});
-      });
-      box.append(btn);
-    }
-    noticeSlot.replaceChildren(box);
-    noticeSlot.hidden = false;
+    noticeRows = rawRows;
+    paintNotice(notice, ghHandle === null ? null : refreshFromNotice);
+  }
+
+  /** Fetch again for the rows shown now, forgetting which of them were already asked for. */
+  function refreshFromNotice() {
+    forgetEnrichment();
+    const targets = collectEnrichmentTargets(noticeRows, null);
+    return ghHandle?.refresh({
+      sample_oids: [...targets.sampleOids],
+      logins: [...targets.logins],
+      retry: true,
+    });
   }
 
   /** @param {import("./contributors-model.js").ContributorsViewDescription["freshness"]} freshness */
@@ -1931,16 +1917,16 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     if (disposed) {
       return;
     }
-    const corner = findCounterpartCorner();
-    if (!corner || typeof mb.mountCounterpart !== "function") {
+    const slot = findCounterpartSlot();
+    if (!slot || typeof mb.mountCounterpart !== "function") {
       return;
     }
     if (active) {
       claimedCounterpart = true;
-      void mb.mountCounterpart(corner, currentPathname(), { view: "contributors" });
+      void mb.mountCounterpart(slot, currentPathname(), { view: "contributors" });
     } else if (claimedCounterpart) {
       claimedCounterpart = false;
-      void mb.mountCounterpart(corner, currentPathname(), { releaseView: "contributors" });
+      void mb.mountCounterpart(slot, currentPathname(), { releaseView: "contributors" });
     }
   };
   const unsubActive =
@@ -2013,14 +1999,14 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     unsubActive();
     if (claimedCounterpart) {
       claimedCounterpart = false;
-      const corner = findCounterpartCorner();
+      const slot = findCounterpartSlot();
       if (
-        corner &&
-        corner.isConnected !== false &&
+        slot &&
+        slot.isConnected !== false &&
         currentPathname() === mountedPagePath &&
         typeof mb.mountCounterpart === "function"
       ) {
-        void mb.mountCounterpart(corner, mountedPagePath, { releaseView: "contributors" });
+        void mb.mountCounterpart(slot, mountedPagePath, { releaseView: "contributors" });
       }
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -2037,6 +2023,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     unsubTargetedGh();
     targetedGhHandle?.release();
     targetedGhHandle = null;
+    unsubSavedData();
     unsubGh();
     ghHandle?.release();
     rowDomCache.clear();
@@ -2051,9 +2038,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (disposed) {
         return false;
       }
-      lastAutoEnrichSig = null;
-      batchedEnrichOids.clear();
-      attemptedUnlinkedOids.clear();
+      forgetEnrichment();
       /** @type {Promise<unknown>[]} */
       const jobs = [];
       if (baseDirHandle) {

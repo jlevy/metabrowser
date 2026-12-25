@@ -2327,6 +2327,8 @@ Use the shared delayed progress indicator when work takes time.
 Pair a failure with one available action in the same status area (such as **Retry**, or
 **Reset saved data** on `newer_cache` and `unknown_cache` outcomes) and the mandatory
 built-in **Details** disclosure so structured failure context stays one click away.
+**Reset saved data** recovers every view at once, whichever view it was pressed in, and
+a reset that fails says one fixed sentence, never the server’s words.
 The renderer owns the live announcement and keeps focus reachable when the action goes
 away. Content advisories keep the bordered notice beside the affected text or object.
 

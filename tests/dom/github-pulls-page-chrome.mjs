@@ -357,6 +357,60 @@ const RUN_THEME = `async (theme) => {
   };
 }`;
 
+// The status bar and the advisory under a failed, truncated list, at a reading inset the
+// test sets (/pulls sets no reading unit, so its own inset is 0px and could not tell a rule
+// that drops the inset from one that keeps it): each starts where the view header's row
+// does, at its icon, the pane's content gutter plus the inset.
+const READING_INSET_PX = 48;
+const RUN_ALIGN = `async (inset) => {
+  window.__page?.dispose();
+  const answers = window.__answers;
+  const failed = {
+    ...answers.open,
+    truncated: true,
+    last_refresh: { outcome: "network_error", message: null, reset_at: null, at: answers.open.fetched_at },
+  };
+  const respond = (body) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  window.fetch = async (route) => {
+    const url = new URL(route, location.href);
+    if (url.pathname === "/api/counterpart") {
+      return respond({ url: "https://github.com/octo/demo/pulls", label: "View on GitHub" });
+    }
+    if (url.pathname === "/api/plugin/github/pulls") {
+      return respond(failed);
+    }
+    return respond({ rows: [] });
+  };
+  const pane = document.getElementById("preview-pane");
+  pane.replaceChildren();
+  window.__page = window.__pageMod.mountPullsPage(pane, {}, window.metabrowser);
+  pane.querySelector(".github-pulls-page").style.setProperty("--reading-inset", inset + "px");
+  const start = performance.now();
+  const shownEl = (selector) => {
+    const el = pane.querySelector(selector);
+    return el !== null && !el.hidden && el.getBoundingClientRect().width > 0 ? el : null;
+  };
+  while (!(shownEl(".github-pulls-page-status") && shownEl(".github-pulls-advisory") && shownEl(".view-header-icon"))) {
+    if (performance.now() - start > 5000) {
+      throw new Error("timed out waiting for the status bar and advisory");
+    }
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const status = shownEl(".github-pulls-page-status");
+  const range = document.createRange();
+  range.selectNodeContents(status);
+  const statusText = [...range.getClientRects()].filter((r) => r.width > 0);
+  const gutter = Number.parseFloat(getComputedStyle(pane).getPropertyValue("--content-padding-x"));
+  return {
+    gutter: pane.getBoundingClientRect().left + gutter + inset,
+    header: shownEl(".view-header-icon").getBoundingClientRect().left,
+    status: Math.min(...statusText.map((r) => r.left)),
+    advisory: shownEl(".github-pulls-advisory").getBoundingClientRect().left,
+  };
+}`;
+
 const bin = process.env.CHROME_BIN;
 const profiles = process.env.CHROME_PROFILES;
 if (!bin || !profiles) {
@@ -471,6 +525,14 @@ try {
     );
   }
 
+  const aligned = await browser.evaluate(`(${RUN_ALIGN})(${READING_INSET_PX})`);
+  check(
+    "status bar and advisory start with the view header, at the content gutter plus the reading inset",
+    near(aligned.header, aligned.gutter) &&
+      near(aligned.status, aligned.gutter) &&
+      near(aligned.advisory, aligned.gutter),
+    JSON.stringify(aligned),
+  );
   check(
     "light and dark themes resolve distinct token backgrounds and inks",
     themes.light.before.bg !== themes.dark.before.bg &&

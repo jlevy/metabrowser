@@ -64,7 +64,7 @@ function shellPainters() {
 
 /**
  * The SDK's live-update primitives, verbatim from plugin-sdk-views.js.
- * @returns {Pick<MetabrowserPublicSdk, "createMountClaim" | "resolveLiveComparison" | "transitionLiveComparison" | "preserveScrollAnchor" | "anchoredScrollTop">}
+ * @returns {Pick<MetabrowserPublicSdk, "createMountClaim" | "resolveLiveComparison" | "transitionLiveComparison" | "preserveScrollAnchor" | "anchoredScrollTop" | "savedGitHubData">}
  */
 function liveUpdateSdk() {
   const sandbox = require("./sdk-sandbox.js").createSdkSandbox();
@@ -81,6 +81,7 @@ function liveUpdateSdk() {
     refreshFailureText: sandbox.metabrowser.refreshFailureText,
     setupHelp: sandbox.metabrowser.setupHelp,
     shouldPauseRefreshWatch: sandbox.metabrowser.shouldPauseRefreshWatch,
+    savedGitHubData: sandbox.metabrowser.savedGitHubData,
     failureDetailsQuery: sandbox.metabrowser.failureDetailsQuery,
   };
 }

@@ -124,7 +124,15 @@ $ node tests/dom/pulse-session.js
         "show": true,
         "severity": "warning",
         "message": "GitHub rate limit reached.",
-        "actionLabel": "Retry"
+        "actionLabel": "Retry",
+        "actionKind": "retry"
+      },
+      "newerCacheNotice": {
+        "show": true,
+        "severity": "error",
+        "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+        "actionLabel": "Reset saved data",
+        "actionKind": "reset_data"
       }
     },
     {

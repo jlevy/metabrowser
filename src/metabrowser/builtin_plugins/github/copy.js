@@ -4,7 +4,7 @@
 // `REFRESH_OUTCOME_POLICIES`); this module delegates to them with zero duplicated tables.
 // Pure, with no DOM, so the sessions pin it.
 
-/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "setupHelp" | "shouldPauseRefreshWatch">} */
+/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "setupHelp" | "shouldPauseRefreshWatch" | "savedGitHubData">} */
 function outcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -69,6 +69,17 @@ export function refreshFailureText(outcome, own, fallback) {
  */
 export function setupHelp(outcome) {
   return outcomeSdk().setupHelp(outcome);
+}
+
+/**
+ * What the remedy for saved data this version cannot read says on its button, and what a
+ * reset that did not clear says instead of the failure: the words of the page's one reset
+ * (`metabrowser.savedGitHubData`), which the folder views' notices say too.
+ *
+ * @returns {Pick<MetabrowserSavedGitHubData, "label" | "failed">}
+ */
+export function savedDataCopy() {
+  return outcomeSdk().savedGitHubData;
 }
 
 /**

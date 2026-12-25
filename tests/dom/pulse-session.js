@@ -1000,6 +1000,23 @@ async function main() {
       { isGithub: true },
     );
 
+    // Saved data a newer Metabrowser wrote: the notice offers the page's one reset over the
+    // activity the record still holds.
+    const newerCacheNotice = pulseModel.describeGitHubActivityNotice(
+      {
+        ...sampleGhActivity(),
+        state: "stale",
+        reason: "newer_cache",
+        refreshing: false,
+        last_refresh: {
+          outcome: "newer_cache",
+          at: "2026-12-20T15:55:00Z",
+          message: "catalog schema 9 is newer than this build",
+        },
+      },
+      { isGithub: true },
+    );
+
     // Deduplicated contributor KPI totals when two local Git IDs alias to one GitHub login.
     const aliasGhSnap = {
       state: "current",
@@ -1086,6 +1103,7 @@ async function main() {
         showNotice: localNonGithubDesc.githubNotice.show,
       },
       rateLimitedNotice,
+      newerCacheNotice,
     });
   }
 

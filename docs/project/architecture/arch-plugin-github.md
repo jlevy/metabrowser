@@ -1484,6 +1484,26 @@ The source’s own records, its store, and the store’s manifest bank stay.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
 command to paste (`cache_clear_command` in `gh_lists.py`).
 
+In the browser, **Reset saved data** is the page’s one reset,
+`window.metabrowser.savedGitHubData` (`createSavedDataReset` in
+`static/plugin-sdk-views.js`), which owns the route, the button’s label, and the
+sentence a failed reset says.
+Every surface that offers it (the Overview, Pulse, Activity, and Contributors notices,
+the Pulls tab, `/pulls`, and the pull request page) presses that reset, and presses on
+several surfaces at once send one `POST`. When the clear answers, the reset tells every
+surface that shows saved GitHub data, whichever was pressed, and each asks again: the
+store restarts the `repo-metadata`, `github-contributors`, `github-activity`, and
+`github-releases` projections (`restartProjections`), a held one with an explicit retry
+past whatever answer was on its way and an idle one dropped so its next read is fresh;
+the Pulls lists drop what they hold and every read on its way and ask for a refresh; the
+pull request page drops its envelope and asks for its record; and the stack page drops
+its tag and member asks and reads again.
+A surface that went unsubscribes.
+A clear the server refuses, or one that never reaches it, asks nothing more, and each
+surface pressed says the fixed sentence, never the server’s words, with its button back.
+`tests/dom/github-saved-data-reset-session.js`
+(`cli-ui-github-saved-data-reset.tryscript.md`) runs it across every surface.
+
 ## Routes
 
 Every route is under `/api/plugin/github/`, a `[[data_hook]]` of the plugin’s
