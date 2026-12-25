@@ -5,15 +5,17 @@ title: Specify cache format mismatch, version-scoped cache isolation, and seamle
 kind: task
 status: in_progress
 priority: 1
-version: 3
+version: 4
 delegate: claude-code@vm
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
+child_order_hints:
+  - is-01mapwy86vey1h01vmqcnrehgn
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:42.556Z
-updated_at: 2026-12-25T14:19:17.714Z
+updated_at: 2026-12-25T15:26:02.459Z
 started_at: 2026-12-25T14:19:17.713Z
 ---
 Write a systematic spec covering pull_catalog.sqlite, repo_metadata, pull_record, layout.yml, and checkout_store: evaluate schema-versioned cache namespaces (so concurrent dev/app builds never collide or ping-pong rebuild) and seamless automatic refetch for disposable invalid caches instead of manual Reset saved data dead-end notices.

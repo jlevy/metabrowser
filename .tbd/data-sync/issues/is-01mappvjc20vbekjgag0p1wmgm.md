@@ -3,14 +3,25 @@ type: is
 id: is-01mappvjc20vbekjgag0p1wmgm
 title: Implement seamless invalid-cache auto-refetch and multi-version cache isolation
 kind: task
-status: open
+status: in_progress
 priority: 1
-version: 4
+version: 11
+delegate: claude-code@vm
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
+child_order_hints:
+  - is-01mapwy92qpgp6vrqs39d63vzp
+  - is-01mapwya1kdjx50kfyw1atkv13
+  - is-01mapwyawphm420ptwr4y39xcb
+  - is-01mapwybsbg74gb3vw3rzxn0xf
+  - is-01mapwycpbfb92ym90zazrhm9y
+  - is-01mapwydmwp6p48p9tbxks6ykv
+hold: null
+hold_until: null
 created_at: 2026-12-25T13:39:43.105Z
-updated_at: 2026-12-25T14:57:24.158Z
+updated_at: 2026-12-25T15:26:09.374Z
+started_at: 2026-12-25T15:26:09.374Z
 ---
 Replace manual Reset saved data friction with seamless automatic refetch for disposable incompatible caches while preventing ping-pong rebuilds when concurrent Metabrowser versions share a cache directory.
 
