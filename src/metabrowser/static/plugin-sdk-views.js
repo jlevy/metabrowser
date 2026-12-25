@@ -8234,6 +8234,25 @@
       }
 
       /**
+       * The body as this handle sends it. A contributor's own page asks for that
+       * contributor because a reader opened it, and says so with `selected`: the server
+       * never reads that off the shape of a body, since a view's automatic batch can
+       * name one login and no commit too.
+       *
+       * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
+       * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean, selected?: boolean}}
+       */
+      function asSent(body) {
+        const own =
+          targetLogin !== "" &&
+          body.speculative !== true &&
+          !body.sample_oids?.length &&
+          body.logins?.length === 1 &&
+          body.logins[0].toLowerCase() === targetLogin.toLowerCase();
+        return own ? { ...body, selected: true } : body;
+      }
+
+      /**
        * @param {number} token
        * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
        */
@@ -8249,7 +8268,7 @@
               "content-type": "application/json",
             },
             cache: "no-store",
-            body: JSON.stringify(body),
+            body: JSON.stringify(asSent(body)),
             signal: controller.signal,
           });
           if (response.status === 409) {

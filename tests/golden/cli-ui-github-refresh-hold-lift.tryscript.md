@@ -394,7 +394,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "taken": {
         "asked": [
           "15:00:00 GET /api/plugin/github/contributors",
-          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"]} -> started",
+          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
           "15:00:00 GET /api/plugin/github/contributors"
         ],
         "work": "held",
@@ -411,7 +411,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "taken": {
         "asked": [
           "15:00:00 GET /api/plugin/github/contributors",
-          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"]} -> not_due",
+          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> not_due",
           "15:00:00 GET /api/plugin/github/contributors"
         ],
         "work": "held",

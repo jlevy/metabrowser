@@ -1216,16 +1216,19 @@ read-only caches.
   or profiles. It computes a content-derived SHA-256 `revision` excluding `fetched_at`
   and `stale`, and serves a scoped ETag (`envelope_etag`).
 - **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
-  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
-  `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips
-  `unlinked` OIDs, `absent` OIDs younger than `ABSENT_COMMIT_FRESH_FOR_S`, and fresh
-  profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S` unless `retry` is true, and
-  answers `200` `not_due` without spending GraphQL points when every target is already
-  satisfied. Batch refreshes run under `contributors_job_key`, while targeted
-  single-profile requests (`logins` of length 1 with no `sample_oids`) use a dedicated
-  per-login coordinator key (`contributors_login_job_key`), capped at
+  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`,
+  `selected`) up to `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable
+  `resolved` OIDs, skips `unlinked` OIDs, `absent` OIDs younger than
+  `ABSENT_COMMIT_FRESH_FOR_S`, and fresh profiles or tombstones within
+  `CONTRIBUTOR_PROFILES_TTL_S` unless `retry` is true, and answers `200` `not_due`
+  without spending GraphQL points when every target is already satisfied.
+  Batch refreshes run under `contributors_job_key`, while a reader’s choice of one
+  contributor, which the body states as `selected` beside exactly one login, uses a
+  dedicated per-login coordinator key (`contributors_login_job_key`), capped at
   `MAX_CONTRIBUTOR_LOGIN_JOBS` (`429` `too_many`), and `readers_own` budget so clicking
   a contributor never waits behind background batches.
+  The server never reads that choice off a body’s shape: a view’s automatic batch can
+  hold one login and no commit, and it waits for every hold an automatic ask waits for.
 
 ## Repository Activity and Release Notes
 

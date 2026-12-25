@@ -24,8 +24,8 @@ to the same ``(source, reader)``.
 ``POST /api/plugin/github/contributors-refresh`` starts or joins single-flight refresh
 jobs behind :class:`~metabrowser.mirror_refresh.RefreshCoordinator`, :mod:`.gh_budget`,
 and :mod:`.gh_lanes`, using dedicated per-login coordinator keys (capped at
-:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks so user clicks
-never starve behind background batches.
+:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks, which the request
+states as ``selected``, so user clicks never starve behind background batches.
 """
 
 from __future__ import annotations
@@ -168,8 +168,12 @@ _CONTRIBUTORS_OP_PREFIX: Final = "contributors_refresh"
 _STRICT_LOGIN_RE: Final = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}\Z")
 _INT_PARAM_RE: Final = re.compile(r"\A-?[0-9]{1,9}\Z")
 _SHA256_HEX_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
-_REFRESH_BODY_KEYS: Final = frozenset({"sample_oids", "logins", "retry", "speculative"})
+_REFRESH_BODY_KEYS: Final = frozenset({"sample_oids", "logins", "retry", "speculative", "selected"})
 _QUERY_KEYS: Final = frozenset({"login", "recent_limit"})
+_SELECTED_SHAPE: Final = (
+    '"selected" asks for one contributor: exactly one login, no "sample_oids", '
+    'and not "speculative"'
+)
 
 _CONTRIBUTOR_USER_FRAGMENT: Final = """\
 fragment ContributorUserFields on User {
@@ -256,17 +260,28 @@ class ContributorsQuery:
 
 @dataclass(frozen=True, slots=True)
 class ContributorsRefreshRequest:
-    """Validated JSON body for ``POST /api/plugin/github/contributors-refresh``."""
+    """Validated JSON body for ``POST /api/plugin/github/contributors-refresh``.
+
+    ``selected`` says a reader chose this one contributor, as by opening their profile.
+    It is stated, never read off the shape of a request: a view's automatic batch can
+    hold one login and no commit, and that ask has to wait for the holds a reader's
+    choice passes. Only a request for exactly one login and nothing else can carry it.
+    """
 
     sample_oids: tuple[str, ...] = ()
     logins: tuple[str, ...] = ()
     retry: bool = False
     speculative: bool = False
+    selected: bool = False
+
+    def __post_init__(self) -> None:
+        if self.selected and (self.speculative or self.sample_oids or len(self.logins) != 1):
+            raise ValueError(_SELECTED_SHAPE)
 
     @property
     def is_targeted_login(self) -> bool:
-        """Whether this request is an explicit single-contributor profile click."""
-        return not self.speculative and not self.sample_oids and len(self.logins) == 1
+        """Whether this request is a reader's choice of a single contributor."""
+        return self.selected
 
     @property
     def bypasses_floor(self) -> bool:
@@ -491,7 +506,8 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
     unknown = sorted(set(body) - _REFRESH_BODY_KEYS)
     if unknown:
         raise ContributorsRequestError(
-            'a contributors refresh accepts only "sample_oids", "logins", "retry", and "speculative"'
+            'a contributors refresh accepts only "sample_oids", "logins", "retry", '
+            '"speculative", and "selected"'
         )
     retry = body.get("retry", False)
     if type(retry) is not bool:
@@ -499,6 +515,9 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
     speculative = body.get("speculative", False)
     if type(speculative) is not bool:
         raise ContributorsRequestError('"speculative" must be a boolean')
+    selected = body.get("selected", False)
+    if type(selected) is not bool:
+        raise ContributorsRequestError('"selected" must be a boolean')
 
     raw_oids = body.get("sample_oids", [])
     if not isinstance(raw_oids, list):
@@ -527,11 +546,14 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
             logins.append(item)
     capped_logins = tuple(logins[:CONTRIBUTOR_PROFILE_BATCH_SIZE])
 
+    if selected and (speculative or capped_oids or len(capped_logins) != 1):
+        raise ContributorsRequestError(_SELECTED_SHAPE)
     return ContributorsRefreshRequest(
         sample_oids=capped_oids,
         logins=capped_logins,
         retry=retry,
         speculative=speculative,
+        selected=selected,
     )
 
 
@@ -1670,6 +1692,7 @@ async def refresh_contributors(
     logins: Sequence[str] = (),
     retry: bool = False,
     speculative: bool = False,
+    selected: bool = False,
     slot: contextlib.AbstractAsyncContextManager[None] | None = None,
 ) -> None:
     """Resolve due commit OIDs and user profiles via 1-point batched GraphQL queries."""
@@ -1678,6 +1701,7 @@ async def refresh_contributors(
         logins=tuple(logins)[:CONTRIBUTOR_PROFILE_BATCH_SIZE],
         retry=retry,
         speculative=speculative,
+        selected=selected,
     )
     effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
     if not ask.sample_oids and not effective_logins:
@@ -2083,6 +2107,7 @@ def start_refresh(
             logins=ask.logins,
             retry=ask.retry,
             speculative=ask.speculative,
+            selected=ask.selected,
             slot=slot,
         ),
         network=False,

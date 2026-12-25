@@ -1469,12 +1469,14 @@ async def contributors_refresh_handler(request: Request) -> Response:
     """``POST /api/plugin/github/contributors-refresh`` — start or join batched contributor enrichment.
 
     Accepts a closed JSON object with optional ``sample_oids`` (up to 20 full commit OIDs),
-    ``logins`` (up to 20 GitHub logins), ``retry`` (bool), and ``speculative`` (bool),
-    bounded at :data:`MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES` (4096 bytes) so 20 SHA-256
-    OIDs and 20 logins fit comfortably. ``202`` started or joined the job and names
-    ``status_route``; ``200`` says nothing was due; ``429`` with ``too_many`` refuses
-    another targeted single-profile click once :data:`MAX_CONTRIBUTOR_LOGIN_JOBS` are
-    already running; ``409`` with ``not_github`` on a non-GitHub root.
+    ``logins`` (up to 20 GitHub logins), ``retry`` (bool), ``speculative`` (bool), and
+    ``selected`` (bool: a reader chose this one contributor, so the body names exactly
+    one login and nothing else), bounded at
+    :data:`MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES` (4096 bytes) so 20 SHA-256 OIDs and 20
+    logins fit comfortably. ``202`` started or joined the job and names ``status_route``;
+    ``200`` says nothing was due; ``429`` with ``too_many`` refuses another ``selected``
+    ask once :data:`MAX_CONTRIBUTOR_LOGIN_JOBS` are already running; ``409`` with
+    ``not_github`` on a non-GitHub root.
     """
 
     from metabrowser.builtin_plugins.github import gh_lanes

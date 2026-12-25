@@ -1333,7 +1333,9 @@ def test_rate_hold_and_gh_budget_lanes_and_speculative_share(
     assert not refresh_wanted(
         repository, ContributorsRefreshRequest(sample_oids=(OID_ALICE,), retry=True)
     )
-    assert not refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
+    assert not refresh_wanted(
+        repository, ContributorsRefreshRequest(logins=("octocat",), selected=True)
+    )
 
     # Once hold expires, below GraphQL BACKGROUND_FLOOR blocks automatic & speculative,
     # while explicit retry AND targeted single-profile click bypass the floor!
@@ -1354,7 +1356,12 @@ def test_rate_hold_and_gh_budget_lanes_and_speculative_share(
     assert refresh_wanted(
         repository, ContributorsRefreshRequest(sample_oids=(OID_ALICE,), retry=True)
     )
-    assert refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
+    assert refresh_wanted(
+        repository, ContributorsRefreshRequest(logins=("octocat",), selected=True)
+    )
+    # A view's batch that holds one login and no commit is still an automatic ask: only
+    # the request saying a reader selected the contributor passes the floor.
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(logins=("octocat",)))
 
     # Above floor, exhausting SPECULATIVE_CORE_PER_HOUR blocks speculative=True while admitting
     # visible automatic batch (speculative=False)!
@@ -1790,6 +1797,12 @@ def test_routes_post_sha256_batch_over_1024_bytes_etag_304_and_unchanged_revisio
             {"unknown": True},
             {"retry": "yes"},
             {"speculative": 1},
+            {"selected": "yes"},
+            # A reader selects one contributor: one login, no commit, never speculative.
+            {"selected": True},
+            {"selected": True, "logins": ["octocat", "maintainer"]},
+            {"selected": True, "logins": ["octocat"], "sample_oids": [sha256_oids[0]]},
+            {"selected": True, "logins": ["octocat"], "speculative": True},
             {"sample_oids": "not-a-list"},
             {"sample_oids": ["short"]},
             {"logins": ["bad/name"]},
@@ -1955,11 +1968,19 @@ def test_targeted_single_profile_click_uses_dedicated_key_and_readers_own_budget
         )
         assert batch_2.status_code == 202 and batch_2.json()["refresh"] == "joined"
 
+        # So does a batch of one login and no commit: its shape does not make it a click.
+        batch_3 = client.post(
+            "/api/plugin/github/contributors-refresh",
+            json={"logins": ["maintainer"]},
+            headers={"origin": "http://testserver"},
+        )
+        assert batch_3.status_code == 202 and batch_3.json()["refresh"] == "joined"
+
         # Meanwhile, an explicit targeted single-profile click uses its OWN coordinator key
         # (does NOT join or starve behind the background batch) and runs as readers_own/visible!
         click = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": ["maintainer"]},
+            json={"logins": ["maintainer"], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert click.status_code == 202 and click.json()["refresh"] == "started"
@@ -1999,7 +2020,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         for handle in handles[:MAX_CONTRIBUTOR_LOGIN_JOBS]:
             res = client.post(
                 "/api/plugin/github/contributors-refresh",
-                json={"logins": [handle]},
+                json={"logins": [handle], "selected": True},
                 headers={"origin": "http://testserver"},
             )
             assert res.status_code == 202 and res.json()["refresh"] == "started"
@@ -2007,7 +2028,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         # Re-requesting an already-running login still joins (202).
         joined = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": [handles[0]]},
+            json={"logins": [handles[0]], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert joined.status_code == 202 and joined.json()["refresh"] == "joined"
@@ -2015,7 +2036,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         # Another distinct targeted login past MAX_CONTRIBUTOR_LOGIN_JOBS is refused with 429 too_many.
         refused = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]]},
+            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert refused.status_code == 429
@@ -2033,7 +2054,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
         # Once previous targeted jobs have finished, a new targeted login starts cleanly (202).
         after_free = client.post(
             "/api/plugin/github/contributors-refresh",
-            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]]},
+            json={"logins": [handles[MAX_CONTRIBUTOR_LOGIN_JOBS]], "selected": True},
             headers={"origin": "http://testserver"},
         )
         assert after_free.status_code == 202 and after_free.json()["refresh"] == "started"
@@ -2077,7 +2098,7 @@ def test_superseded_targeted_login_done_callback_preserves_newer_task(
         monkeypatch.setattr(contributors, "refresh_contributors", _gated_refresh)
         coordinator = RefreshCoordinator()
         view = ContributorsView(repository=repository, coordinator=coordinator, refreshing=False)
-        ask = ContributorsRefreshRequest(logins=("maintainer",))
+        ask = ContributorsRefreshRequest(logins=("maintainer",), selected=True)
         key = contributors_login_job_key(repository.source, "maintainer")
 
         assert contributors.start_refresh(view, ask, wanted=True) == "started"
@@ -2434,9 +2455,27 @@ def test_effective_batch_logins_scopes_global_aliases_to_repo_commit_attribution
     assert "shadowed-global-login" not in scoped_logins
 
     # Targeted single-profile clicks never get expanded with alias logins.
-    targeted_ask = ContributorsRefreshRequest(sample_oids=(), logins=("clicked-login",))
+    targeted_ask = ContributorsRefreshRequest(
+        sample_oids=(), logins=("clicked-login",), selected=True
+    )
     assert targeted_ask.is_targeted_login is True
     assert (
         contributors._effective_batch_logins(repo, targeted_ask)  # pyright: ignore[reportPrivateUsage]
         == ("clicked-login",)
     )
+    # The same login asked for as a batch is one: the request's shape decides nothing.
+    batch_of_one = ContributorsRefreshRequest(logins=("clicked-login",))
+    assert batch_of_one.is_targeted_login is False
+    assert contributors._effective_batch_logins(repo, batch_of_one)[0] == "clicked-login"  # pyright: ignore[reportPrivateUsage]
+    assert len(contributors._effective_batch_logins(repo, batch_of_one)) > 1  # pyright: ignore[reportPrivateUsage]
+    # Only a request for exactly one contributor can say a reader selected them.
+    for sample_oids, logins, speculative in (
+        ((), (), False),
+        ((), ("one", "two"), False),
+        ((OID_ALICE,), ("one",), False),
+        ((), ("one",), True),
+    ):
+        with pytest.raises(ValueError, match="selected"):
+            ContributorsRefreshRequest(
+                sample_oids=sample_oids, logins=logins, speculative=speculative, selected=True
+            )
