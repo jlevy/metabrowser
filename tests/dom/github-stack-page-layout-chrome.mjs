@@ -54,7 +54,7 @@ const near = (a, b) => Math.abs(a - b) <= NEAR;
 // own, Guided Review on the stack's page and on 7's, Conversation on 10's.
 const PARTS = {
   header: ".github-pull-header",
-  title: ".github-pull-header > .page-heading",
+  title: ".github-pull-header .github-pull-title-row",
   "tab column": ":scope > .page-reading-column:has(> .tab-bar)",
   "tab bar": ".tab-bar",
   "first tab": ".tab-bar .tab-btn",

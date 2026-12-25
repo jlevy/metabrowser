@@ -302,9 +302,7 @@ def test_a_title_holds_two_lines_and_never_more() -> None:
     assert "-webkit-line-clamp: 2;" in clamp and "line-clamp: 2;" in clamp
     assert "overflow: hidden;" in clamp
     cold = _rule(css, ".github-pull-title:not(.github-pull-title-with-state)")
-    assert "min-height: 2lh;" in cold
     assert "-webkit-line-clamp: 2;" in cold and "line-clamp: 2;" in cold
-    assert "min-height: 2lh;" in _rule(css, ".github-pull-title-held > .github-pull-title")
     assert not re.search(r"(?m)^\.git-commit-subject\.page-heading\s*\{", _css())
 
 
@@ -425,12 +423,11 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
     """A late chip lands in the row's empty end, under the number (mb-646g, mb-dwha, mb-ablv).
 
     The slot takes the row's spare width, so the chip ends the row at the content edge,
-    under the end of the title's number where the title leaves the corner's button no room;
-    nothing follows it, since the page has no Refresh of its own, whose held slot there kept
-    the chip a Refresh's width short of the number. The ages take only the width the chips
-    leave, so they give
-    way before a chip does, and a chip's position is cut short only once they have none
-    left. tests/dom/github-pull-header-chrome.mjs measures it.
+    never before the end of the title's number; nothing follows it, since the page has no
+    Refresh of its own, whose held slot there kept the chip a Refresh's width short of the
+    number. The ages take only the width the chips leave, so they give way before a chip
+    does, and a chip's position is cut short only once they have none left.
+    tests/dom/github-pull-header-chrome.mjs measures it.
     """
 
     css = _github_css()
@@ -440,12 +437,7 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
     assert ".github-pull-stacks[hidden]" not in css, "the slot is never hidden"
     # One auto margin on the row, the slot's, so the chip ends the row.
     assert "margin-inline-start" not in _rule(css, ".github-pull-opened > .github-pull-quiet")
-    # The row ends at the content edge: the room the title leaves the corner's button is the
-    # title's alone, since taking it from the row too cut the ages and Browse code short in a
-    # narrow pane.
-    room = ".github-pull-header:has(> .view-header-end[data-counterpart])"
-    assert "padding-inline-end: max(" in _rule(css, f"{room} > .github-pull-title")
-    assert f"{room} > .github-pull-opened" not in css
+    assert "padding-inline-end" not in _rule(css, ".github-pull-opened")
     # The ages' basis is nothing, and they grow to their own width at most.
     ages = _rule(css, ".github-pull-opened > .github-pull-quiet")
     assert "flex: 1 1 0;" in ages and "max-width: max-content;" in ages

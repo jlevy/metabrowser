@@ -10,7 +10,7 @@ keeps per-object facet lanes independent, coalesces concurrent `ensure()` reads 
 independent per-caller cancellation, shares ref-counted collection and projection
 handles across views, isolates revision-scoped entries across pin switches while
 retaining repository-scoped entries, and bridges into `static/refresh-plan.js`. Beside
-it, `static/view-header.js` exposes `renderFrameHtml` and `mountFrame` (reached through
+it, `static/view-header.js` exposes `mountFrame` (reached through
 `mb.mountViewHeaderFrame`) for shell-independent view headers.
 
 ```console
@@ -142,10 +142,9 @@ $ node tests/dom/object-store-session.js
     },
     {
       "step": "SDK view-header frame renders, updates in place, and disposes cleanly",
-      "htmlEscapedTitle": true,
-      "htmlHasRuled": true,
       "initialHadRuled": true,
       "initialCounterpart": true,
+      "endFollowsTitle": true,
       "slotsFrozenInitially": true,
       "sameElementAfterUpdate": true,
       "tabbedAfterUpdate": true,

@@ -117,10 +117,9 @@ def test_sdk_view_header_frame_updates_in_place_and_disposes(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps["SDK view-header frame renders, updates in place, and disposes cleanly"]
-    assert step["htmlEscapedTitle"] is True
-    assert step["htmlHasRuled"] is True
     assert step["initialHadRuled"] is True
     assert step["initialCounterpart"] is True
+    assert step["endFollowsTitle"] is True
     assert step["slotsFrozenInitially"] is True
     assert step["sameElementAfterUpdate"] is True
     assert step["tabbedAfterUpdate"] is True

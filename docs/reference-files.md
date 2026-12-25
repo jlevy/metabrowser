@@ -30,12 +30,12 @@ and a folder’s file count, “4.7 MB · 138 files · 8m ago”.
 In a narrow pane a long name is cut short, with the whole name in its tooltip, and the
 values that do not fit leave the line from its end, each whole.
 When the folder is a checkout of a repository on github.com, or a mirror of one, the
-header’s upper right holds two marks: Metabrowser’s, the view you are in, and GitHub’s,
-which opens the same file or folder on github.com.
-In a browser, **View on GitHub** opens a new tab.
+name is followed by **View on GitHub**, the GitHub mark and a chevron: the mark opens
+the same file or folder on github.com, and the chevron’s menu shows the address with
+Copy Link and Open in Browser.
+In a browser, the mark opens a new tab.
 In the app, it opens a [GitHub popover](guide-macos-app.md#view-on-github).
-Command-click the button to open it in your default browser instead.
-In a narrow pane only the GitHub mark is shown.
+Command-click the mark to open it in your default browser instead.
 It opens the page at the branch you are on when your last fetch saw that branch on
 `origin`; otherwise it opens your commit, and its tooltip says that origin had no such
 branch at your last fetch, so that commit may not be on github.com either.

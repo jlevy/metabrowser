@@ -677,7 +677,7 @@ defined and where each is drawn.
   so the plain folder’s mark is not the folder outline, and the app’s title menu draws
   the outline for the folders above the root.
 
-**View on GitHub** is a separate control, the button in a page header’s upper right
+**View on GitHub** is a separate control, the button directly after a page’s title
 ([View on GitHub](../../design-system.md#view-on-github)), and appears only for a
 repository on github.com, in a repository folder and in a mirror.
 It stays on a revision view, and its link names the commit being viewed.
@@ -708,7 +708,8 @@ the design that carries it out.
 | The indicator sits with the root’s name; the cloud alone is the fallback; folder mode uses a folder icon | 2026-11-18 | [The Indicator and View on GitHub](#the-indicator-and-view-on-github) |
 | Each kind of root has an icon of its own, a cloud mirror, a local Git checkout, and a local folder, drawn the same in the page and the macOS app, and none reads as an ordinary folder’s icon | 2026-11-20 | [The Indicator and View on GitHub](#the-indicator-and-view-on-github), [Source Kinds](../../design-system-icons.md#source-kinds) |
 | The GitHub control is separate from the indicator, for github.com repositories only | 2026-11-18 | [The Indicator and View on GitHub](#the-indicator-and-view-on-github) |
-| One View on GitHub button in the upper right of every page github.com has a page for, which the app opens in a native popover and whose menu copies the link or opens it in the browser, in place of the Metabrowser and GitHub toggle and the pull request’s View on GitHub link | 2026-11-18 | [View on GitHub](../../design-system.md#view-on-github) |
+| One View on GitHub button on every page github.com has a page for, which the app opens in a native popover and whose menu copies the link or opens it in the browser, in place of the Metabrowser and GitHub toggle and the pull request’s View on GitHub link | 2026-11-18 | [View on GitHub](../../design-system.md#view-on-github) |
+| The View on GitHub button is the provider’s mark and a chevron, directly after the page’s title or a pull request’s number, replacing 2026-11-18’s labeled button in the header’s upper right | 2026-12-25 | [View on GitHub](../../design-system.md#view-on-github) |
 | A file joins the most specific open folder that contains it, never one above its repository’s root | 2026-11-18 | [What Keys on the Root](#what-keys-on-the-root) |
 | Recent targets: keyed as `SessionRoot` is, kept in the configuration directory, reached through `metab` only; a restore is not an open | 2026-11-18 | [What Keys on the Root](#what-keys-on-the-root) |
 

@@ -135,13 +135,11 @@
 
     /**
      * One view header (docs/design-system.md, "View Headers"): the eyebrow, which an empty
-     * one leaves out; the heading row: the icon, then the title with the metadata line right
-     * after it; and the header's corner. The name is whole, never cut, so it has no tooltip:
-     * a name too long for the row wraps, and the line with it. The corner is placed at the
-     * end of the title's first line, on its baseline, and follows the heading row in the
-     * reading order. On a page whose repository is on github.com it is marked
-     * `data-counterpart`, so the title's first line leaves it room for the View on GitHub
-     * button the shell then asks for (`mountCounterpart`, plugin-sdk-views.js).
+     * one leaves out; and the heading row: the icon, the title, its button's slot, and the
+     * metadata line. The name is whole, never cut, so it has no tooltip: a name too long for
+     * the row wraps, and what follows it with it. On a page whose repository is on
+     * github.com the slot is marked `data-counterpart`, so it holds its width for the View
+     * on GitHub button the shell then asks for (`mountCounterpart`, plugin-sdk-views.js).
      * @param {MetabrowserViewHeaderParts} parts
      */
     function viewHeaderHtml(parts) {
@@ -157,11 +155,11 @@
         `<span class="view-header-icon file-identity-icon${parts.iconClass ? ` ${parts.iconClass}` : ""}"${parts.iconStyle ? ` style="${esc(parts.iconStyle)}"` : ""}${iconId} aria-hidden="true">${parts.iconHtml}</span>` +
         '<div class="view-header-title-group">' +
         `<h1 class="view-header-title page-heading">${esc(parts.title)}</h1>` +
+        `<span class="view-header-end"${counterpart}></span>` +
         `<div class="view-header-line page-header-line">${parts.line}</div>` +
         "</div>" +
         "</div>" +
         standing +
-        `<span class="view-header-end"${counterpart}></span>` +
         "</div>"
       );
     }
@@ -784,46 +782,11 @@
   }
 
   /**
-   * Build the shared SDK view-header frame (mb-7t5s; docs/design-system.md, "View Headers")
-   * without requiring app.js's internal shell closures. Surfaces like `/pulls`, `/status`,
-   * commits, and pull requests mount this frame and fill or update its slots in place.
-   *
-   * @param {MetabrowserViewHeaderFrameParts} parts
-   * @returns {string}
-   */
-  function renderFrameHtml(parts) {
-    const hasCounterpart =
-      parts.counterpart === true ||
-      (parts.counterpart !== false && Boolean(window.METABROWSER_REPOSITORY_CONTEXT));
-    const counterpart = hasCounterpart ? " data-counterpart" : "";
-    const extraClass = parts.className ? ` ${escapeHtml(parts.className)}` : "";
-    const iconClass = parts.iconClass ? ` ${escapeHtml(parts.iconClass)}` : "";
-    const iconStyle = parts.iconStyle ? ` style="${escapeHtml(parts.iconStyle)}"` : "";
-    const pathAttr = parts.path !== undefined ? ` data-path="${escapeHtml(parts.path)}"` : "";
-    const hasTabs = Boolean(parts.tabsHtml);
-    const tabsMarkup = hasTabs
-      ? `<div class="tab-bar view-header-tabs" role="tablist">${parts.tabsHtml}</div>`
-      : "";
-    return (
-      `<header class="view-header view-header-frame${hasTabs ? " view-header-frame--tabbed" : " view-header-frame--ruled"}${extraClass}"${pathAttr}>` +
-      `<div class="view-header-eyebrow">${parts.eyebrowHtml ?? ""}</div>` +
-      '<div class="view-header-heading">' +
-      `<span class="view-header-icon file-identity-icon${iconClass}"${iconStyle} aria-hidden="true">${parts.iconHtml ?? ""}</span>` +
-      '<div class="view-header-title-group">' +
-      `<h1 class="view-header-title page-heading">${escapeHtml(parts.title)}</h1>` +
-      `<div class="view-header-line page-header-line">${parts.lineHtml ?? ""}</div>` +
-      "</div>" +
-      "</div>" +
-      `<span class="view-header-end"${counterpart}>${parts.endHtml ?? ""}</span>` +
-      tabsMarkup +
-      "</header>"
-    );
-  }
-
-  /**
-   * Mount the shared SDK view-header frame into *container* and return slot references plus
-   * an in-place `update(nextParts)` handle so async metadata and counterpart controls never
-   * recreate the header box or shift its geometry.
+   * Mount the shared SDK view-header frame (mb-7t5s; docs/design-system.md, "View Headers")
+   * into *container*, without app.js's internal shell closures, and return slot references
+   * plus an in-place `update(nextParts)` handle so async metadata and counterpart controls
+   * never recreate the header box or shift its geometry. Plugin pages reach it through
+   * `metabrowser.mountViewHeaderFrame`.
    *
    * @param {HTMLElement} container
    * @param {MetabrowserViewHeaderFrameParts} initialParts
@@ -869,11 +832,6 @@
     line.className = "view-header-line page-header-line";
     line.innerHTML = current.lineHtml ?? "";
 
-    titleGroup.appendChild(title);
-    titleGroup.appendChild(line);
-    heading.appendChild(icon);
-    heading.appendChild(titleGroup);
-
     const end = doc.createElement("span");
     end.className = "view-header-end";
     if (hasCounterpart) {
@@ -881,9 +839,14 @@
     }
     end.innerHTML = current.endHtml ?? "";
 
+    titleGroup.appendChild(title);
+    titleGroup.appendChild(end);
+    titleGroup.appendChild(line);
+    heading.appendChild(icon);
+    heading.appendChild(titleGroup);
+
     element.appendChild(eyebrow);
     element.appendChild(heading);
-    element.appendChild(end);
 
     /** @type {HTMLElement | null} */
     let tabs = null;
@@ -996,7 +959,6 @@
   window.MetabrowserViewHeader = Object.freeze({
     create,
     mountFrame,
-    renderFrameHtml,
     isGithubRepoRoot,
     formatCompactCount,
     describeRepoStanding,

@@ -6,7 +6,7 @@
 // (docs/design-system.md, "Stacks" and "Page Headers"): a header, a tab bar, and a body.
 //
 // The header is a page header, in a pull request's order: the Layers glyph in the state
-// icon's slot, "Stack", and the number, with the View on GitHub button in its corner (the
+// icon's slot, "Stack", and the number, with the View on GitHub button beside it (the
 // SDK's `mountCounterpart`, which asks the server where `/stack/<n>` goes: GitHub's page of
 // the whole stack); the members as a stack, top first, each the stack menu's member row
 // (stack-member-row.js), in a card; the merge the stack makes, the top member's head → the
@@ -1785,7 +1785,7 @@ export function stackSizeInput(answer, files) {
 /**
  * The header a paint draws, row by row, a pull request's page's header made of the parts a
  * stack has, in a pull request's order (docs/design-system.md, "Stacks", "The Stack Page"):
- * its title and the View on GitHub corner; the row of ages, led by the tally of its members'
+ * its title and its View on GitHub button; the row of ages, led by the tally of its members'
  * states (`stateTally`), when a member was last opened and last updated (`ages`); the
  * author's row, its sentence (`stackSentence`) and the offline note when needed; the merge
  * the stack makes; the labels its members carry, each
@@ -1834,7 +1834,6 @@ export function stackHeader(envelope, known, listed, status, drawn, nowMs, offli
     cold: envelope === null,
     rows: [
       "title",
-      "corner",
       "opened",
       "meta",
       "merge",
@@ -2006,9 +2005,10 @@ export function mountStackPage(container, ctx, mb) {
     [STACK_OVERVIEW],
     number,
   );
-  // The header's corner, which holds View on GitHub: the SDK's control, which asks the
-  // server where this page's address goes (`/api/counterpart`), the stack's own page.
-  const corner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  // View on GitHub, beside the number: the SDK's control, which asks the server where this
+  // page's address goes (`/api/counterpart`), the stack's own page.
+  const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleRow = h("div", { class: "github-pull-title-row" }, [title, counterpartSlot]);
   // The members, top first, each the stack menu's member row, so the stack reads here as
   // it does under a pull request's stack button. They sit on the page's ground with no card,
   // as the Diff summary's files under its toggle do; the border is the popover menu's alone
@@ -2243,7 +2243,7 @@ export function mountStackPage(container, ctx, mb) {
 
   function followCounterpart() {
     if (typeof mb.mountCounterpart === "function") {
-      void mb.mountCounterpart(corner, window.location.pathname);
+      void mb.mountCounterpart(counterpartSlot, window.location.pathname);
     }
   }
 
@@ -2788,8 +2788,7 @@ export function mountStackPage(container, ctx, mb) {
     paintSize();
     /** @type {Record<string, HTMLElement>} */
     const rows = {
-      title,
-      corner,
+      title: titleRow,
       opened: openedRow,
       meta: meta.row,
       merge: branchesRow,

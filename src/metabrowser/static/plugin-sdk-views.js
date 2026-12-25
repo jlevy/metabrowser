@@ -2728,6 +2728,68 @@
   /** How long a copied link's confirmation stays under the button, as a code copy's does. */
   const COUNTERPART_COPIED_MS = 1500;
   let counterpartDestinationId = 0;
+  /**
+   * How far the open menu stays inside the edges of the box it is shown in: the room every
+   * floating surface keeps from the window's edge (`MENU_WINDOW_MARGIN` in
+   * filter-controls.js, `TOOLTIP_VIEWPORT_MARGIN` in app.js).
+   */
+  const COUNTERPART_MENU_MARGIN = 8;
+
+  /**
+   * The horizontal extent in which *el* can be seen: the padding box, less its scrollbar,
+   * of its nearest ancestor that clips its overflow, which on every page that draws the
+   * button is the main view (`.preview-pane`), or else the window's.
+   * @param {Element} el
+   * @returns {{left: number, right: number}}
+   */
+  function inlineClipOf(el) {
+    const doc = el.ownerDocument;
+    const view = doc.defaultView;
+    for (let box = el.parentElement; box && view; box = box.parentElement) {
+      if (view.getComputedStyle(box).overflowX !== "visible") {
+        const left = box.getBoundingClientRect().left + box.clientLeft;
+        return { left, right: left + box.clientWidth };
+      }
+    }
+    return { left: 0, right: doc.documentElement.clientWidth };
+  }
+
+  /**
+   * Place the open *menu* under its button *root*, its containing block, inside the box it
+   * is seen in (`inlineClipOf`; docs/design-system.md, "View on GitHub"): on the button's
+   * start edge where it fits there, else on the button's end edge (`data-align="end"`)
+   * where that fits, else on the box's start edge (`data-align="pinned"`), no wider than
+   * the box. Measured against the window, a menu flipped to the button's end in a narrow
+   * main view ran past the main view's start, under the navigation pane.
+   * @param {HTMLElement} root
+   * @param {HTMLElement} menu
+   */
+  function placeCounterpartMenu(root, menu) {
+    delete menu.dataset.align;
+    // A document without layout, as the browserless sessions' is, keeps the default.
+    if (typeof menu.getBoundingClientRect !== "function" || !root.ownerDocument.defaultView) {
+      return;
+    }
+    menu.style.removeProperty("inset-inline-start");
+    menu.style.removeProperty("max-inline-size");
+    const clip = inlineClipOf(root);
+    const start = clip.left + COUNTERPART_MENU_MARGIN;
+    const end = clip.right - COUNTERPART_MENU_MARGIN;
+    const anchor = root.getBoundingClientRect();
+    const width = menu.getBoundingClientRect().width;
+    if (anchor.left + width <= end) {
+      return;
+    }
+    if (anchor.right - width >= start) {
+      menu.dataset.align = "end";
+      return;
+    }
+    menu.dataset.align = "pinned";
+    menu.style.setProperty("inset-inline-start", `${start - anchor.left}px`);
+    if (width > end - start) {
+      menu.style.setProperty("max-inline-size", `${Math.max(0, end - start)}px`);
+    }
+  }
 
   /**
    * A page's external counterpart as a split button (docs/design-system.md, "View on
@@ -2775,15 +2837,13 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
+    open.setAttribute("aria-label", counterpart.label);
     open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
     mark.innerHTML = counterpartMarks[counterpart.provider] ?? "";
-    const label = doc.createElement("span");
-    label.className = "counterpart-label";
-    label.textContent = counterpart.label;
-    open.append(mark, label);
+    open.append(mark);
     const more = doc.createElement("button");
     more.type = "button";
     more.className = "chip chip-menu-trigger counterpart-more disclosure-toggle";
@@ -2865,6 +2925,7 @@
     function show(at) {
       if (menu.hidden) {
         menu.hidden = false;
+        placeCounterpartMenu(root, menu);
         more.setAttribute("aria-expanded", "true");
         dismissal?.opened();
       }
@@ -2902,7 +2963,7 @@
     return root;
   }
 
-  /** The page each corner last asked for, so a repaint of the same page asks once. */
+  /** The page each slot last asked for, so a repaint of the same page asks once. */
   /** @type {WeakMap<Element, string>} */
   const counterpartAsked = new WeakMap();
   /**
@@ -3003,54 +3064,59 @@
   }
 
   /**
-   * Put *counterpart*'s button in *corner*, keeping the one there when it is the same.
-   * @param {Element} corner
+   * Put *counterpart*'s button in *slot*, keeping the one there when it is the same.
+   * @param {Element} slot
    * @param {MetabrowserCounterpart | null} counterpart
    * @returns {HTMLElement | null}
    */
-  function drawCounterpart(corner, counterpart) {
-    const shown = /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+  function drawCounterpart(slot, counterpart) {
+    const shown = /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     if (counterpart === null) {
-      corner.replaceChildren();
+      slot.setAttribute("data-counterpart-state", "none");
+      slot.replaceChildren();
       return null;
     }
+    slot.removeAttribute("data-counterpart-state");
     const link = shown?.querySelector(".counterpart-open") ?? null;
     if (
       shown !== null &&
       link?.getAttribute("href") === counterpart.url &&
       shown.hasAttribute(`data-view-on-${counterpart.provider}`) &&
-      link.textContent === counterpart.label
+      link.getAttribute("aria-label") === counterpart.label
     ) {
       return shown;
     }
     const button = counterpartButton(counterpart);
-    corner.replaceChildren(button);
+    slot.replaceChildren(button);
     return button;
   }
 
   /**
    * Ask the server for *page*'s counterpart (`GET /api/counterpart`, the one place a
-   * github.com URL is made) and put its button in *corner*, a header's
-   * `.view-header-end`. *page* is the page's address as `location.pathname` spells it.
-   * A page with none, or an answer that does not arrive, leaves the corner empty. Asked
-   * again for the page a corner already asked for, it asks nothing; a corner asked for
+   * github.com URL is made) and put its button in *slot*, the `.view-header-end` after a
+   * page's title. *page* is the page's address as `location.pathname` spells it. A page
+   * with none, or an answer that does not arrive, leaves the slot empty. Asked
+   * again for the page a slot already asked for, it asks nothing; a slot asked for
    * another page before an answer lands drops that answer. A page answered before is
    * drawn at once, before this returns its promise, and asked again unless its answer is
    * fresh; the new answer replaces the button only when it differs. A request
    * `prefetchCounterpart` started is waited for, not repeated.
    *
-   * When a deactivating view passes `releaseView`, the corner is restored to *page*'s
-   * default counterpart only if that view is still the current owner of *corner*, so a
+   * When a deactivating view passes `releaseView`, the slot is restored to *page*'s
+   * default counterpart only if that view is still the current owner of *slot*, so a
    * sibling view activated earlier in the same tab switch keeps its own counterpart.
    *
-   * @param {Element} corner
+   * @param {Element} slot
    * @param {string} page
    * @param {{view?: string, releaseView?: string}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
-  async function mountCounterpart(corner, page, options) {
+  async function mountCounterpart(slot, page, options) {
     pruneDisconnectedRepoStandings();
-    const header = corner.parentElement;
+    const header =
+      typeof slot.closest === "function"
+        ? (slot.closest(".view-header") ?? slot.parentElement)
+        : slot.parentElement;
     if (header && typeof header.querySelector === "function") {
       const standingEl = /** @type {HTMLElement | null} */ (
         header.querySelector(".view-header-standing[data-repo-standing]")
@@ -3061,20 +3127,20 @@
     }
     const releaseView = typeof options?.releaseView === "string" ? options.releaseView.trim() : "";
     if (releaseView) {
-      const currentOwner = counterpartAsked.get(corner);
+      const currentOwner = counterpartAsked.get(slot);
       if (currentOwner !== undefined && currentOwner !== counterpartKey(page, releaseView)) {
-        return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+        return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
       }
     }
     const view = typeof options?.view === "string" ? options.view.trim() : "";
     const key = counterpartKey(page, view);
-    if (counterpartAsked.get(corner) === key) {
-      return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+    if (counterpartAsked.get(slot) === key) {
+      return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     }
-    counterpartAsked.set(corner, key);
+    counterpartAsked.set(slot, key);
     const kept = counterpartPages.get(key);
     if (kept?.answer !== undefined) {
-      const drawn = drawCounterpart(corner, kept.answer);
+      const drawn = drawCounterpart(slot, kept.answer);
       if (kept.fresh && kept.asking === undefined) {
         kept.fresh = false;
         counterpartPage(key);
@@ -3082,14 +3148,14 @@
       }
     }
     const counterpart = await askCounterpart(page, view);
-    if (counterpartAsked.get(corner) !== key) {
+    if (counterpartAsked.get(slot) !== key) {
       return null;
     }
     const answered = counterpartPages.get(key);
     if (answered !== undefined) {
       answered.fresh = false;
     }
-    return drawCounterpart(corner, counterpart);
+    return drawCounterpart(slot, counterpart);
   }
 
   /**

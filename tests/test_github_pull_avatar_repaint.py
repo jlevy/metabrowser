@@ -59,7 +59,7 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 # chip's glyph box and its drawing, and the glyph alone for a narrow row and
                 # its drawing. Both state and readiness badges size naturally to their label
                 # with no hidden sizers (mb-r0vi).
-                "built": 57,
+                "built": 58,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 6},
                 "shown": 7,

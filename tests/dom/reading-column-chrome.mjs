@@ -16,7 +16,7 @@
 //   card, and the folder's Overview sit in the middle of the pane's content box, the same
 //   room before them as after, at 1920 and 2560 px windows;
 // - the eyebrow's Up, the header's icon, the first tab, and the column share one edge, and
-//   the header's corner stays at the frame's end;
+//   the header's title and its View on GitHub button stay inside the column;
 // - with the pane shown, and in a window too narrow for the wide band, the column starts at
 //   the gutter, as it always has, and a source file keeps the gutter with the pane hidden;
 // - a real `\` and Shift-\ glide the column in every frame from where it was drawn to its
@@ -103,8 +103,9 @@ const READ = `(() => {
     up: box(live(".view-header-eyebrow > .folder-up")),
     icon: box(live(".view-header-heading > .view-header-icon")),
     tab: box(live(".tab-bar > .tab-btn")),
-    // Placed at the frame's end whether or not it holds a button yet.
-    corner: box(pane.querySelector(":scope > .view-header > .view-header-end")),
+    // Inline right after the title inside the reading column; collapsed when no counterpart.
+    title: box(live(".view-header-title")),
+    counterpart: box(live(".view-header-end")),
     collapsed: document.querySelector(".container").hasAttribute("data-nav-collapsed"),
     animations: ${FRAME_ANIMATIONS},
   };
@@ -163,7 +164,7 @@ async function open(path) {
     })()`,
     STEP_MS,
   );
-  // The view settles: the counterpart in the header's corner, and fonts.
+  // The view settles: the counterpart after the header's title, and fonts.
   await chrome.evaluate("document.fonts.ready.then(() => true)");
   await chrome.waitFor(SETTLED, STEP_MS).catch(() => {});
 }
@@ -260,8 +261,8 @@ function checkAtGutter(label, page) {
   );
 }
 
-/** Centered, with the header and tabs on its edge and the corner at the end. */
-function checkCentered(label, page, shownCorner) {
+/** Centered, with the header and tabs on its edge and the title and its button inside. */
+function checkCentered(label, page) {
   const before = page.column.left - page.paneLeft;
   const after = page.contentRight - page.end;
   check(
@@ -278,10 +279,24 @@ function checkCentered(label, page, shownCorner) {
     );
   }
   check(
-    `${label}: the header's corner stays at the frame's end`,
-    near(page.corner?.right ?? null, shownCorner),
-    `${page.corner?.right} against ${shownCorner}`,
+    `${label}: the header's title stays inside the reading column`,
+    page.title !== null &&
+      page.title.left >= page.column.left - TOLERANCE_PX &&
+      page.title.right <= page.end + TOLERANCE_PX,
+    JSON.stringify({ title: page.title, columnLeft: page.column.left, end: page.end }),
   );
+  if (page.counterpart !== null) {
+    check(
+      `${label}: the header's counterpart stays inside the reading column beside the title`,
+      page.counterpart.left >= page.column.left - TOLERANCE_PX &&
+        page.counterpart.right <= page.end + TOLERANCE_PX,
+      JSON.stringify({
+        counterpart: page.counterpart,
+        columnLeft: page.column.left,
+        end: page.end,
+      }),
+    );
+  }
 }
 
 // A real documentation table has three columns. KPress's default wide marker
@@ -384,7 +399,7 @@ try {
         `${shown.padding} then ${hiding.page.padding}`,
       );
       checkChevron(`${label} hidden`, hiding.page);
-      checkCentered(`${label} hidden`, hiding.page, shown.corner.right);
+      checkCentered(`${label} hidden`, hiding.page);
       checkGlide(`${label} hide`, hiding.frames, shown.column.left, hiding.page.column.left);
       const showing = await toggle(true);
       phase(`show ${label}`);
@@ -412,14 +427,14 @@ try {
   await chrome.waitFor(SETTLED, STEP_MS);
   const withRail = await chrome.evaluate(READ);
   check("expanded README: the pane is hidden", withRail.collapsed);
-  checkCentered("expanded README with its rail", withRail, withRail.corner.right);
+  checkCentered("expanded README with its rail", withRail);
   await chrome.evaluate(`${readme}.querySelector(".folder-overview-panel-toggle").click()`);
   await chrome.waitFor(
     `${readmeToc} && getComputedStyle(${readmeToc}).visibility === "hidden"`,
     STEP_MS,
   );
   const withoutRail = await chrome.evaluate(READ);
-  checkCentered("collapsed README without its rail", withoutRail, withRail.corner.right);
+  checkCentered("collapsed README without its rail", withoutRail);
   await press(true);
   await chrome.waitFor(SETTLED, STEP_MS);
   phase("collapsed README");
@@ -470,12 +485,11 @@ try {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
   await open("view/guide.md");
-  const still = await chrome.evaluate(READ);
   await press(false);
   const moved = await chrome.evaluate(READ);
   check("reduced motion: hidden at once", moved.collapsed);
   check("reduced motion: no glide", moved.animations === 0, `${moved.animations} animations`);
-  checkCentered("reduced motion", moved, still.corner.right);
+  checkCentered("reduced motion", moved);
   phase("reduced motion");
 } finally {
   await chrome.close();

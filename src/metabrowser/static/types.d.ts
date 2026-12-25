@@ -2214,10 +2214,11 @@ type MetabrowserSdk = {
       onCopyResult?: (result: "copied" | "failed") => void;
     },
   ): [HTMLButtonElement, HTMLAnchorElement];
-  /** Ask `GET /api/counterpart` for `page`'s counterpart and put its button in `corner`,
-   *  a header's `.view-header-end`; resolves to the button, or null when there is none. */
+  /** Ask `GET /api/counterpart` for `page`'s counterpart and put its button in `slot`,
+   *  the `.view-header-end` after a page's title; resolves to the button, or null when
+   *  there is none. */
   mountCounterpart(
-    corner: Element,
+    slot: Element,
     page: string,
     options?: { view?: string; releaseView?: string },
   ): Promise<HTMLElement | null>;
@@ -6458,7 +6459,6 @@ declare global {
     /** static/view-header.js, an on-demand bundle loadViewComposition fetches. */
     MetabrowserViewHeader?: Readonly<{
       create(shell: MetabrowserViewHeaderShell): Readonly<MetabrowserViewHeaderBuilders>;
-      renderFrameHtml(parts: MetabrowserViewHeaderFrameParts): string;
       mountFrame(
         container: HTMLElement,
         parts: MetabrowserViewHeaderFrameParts,

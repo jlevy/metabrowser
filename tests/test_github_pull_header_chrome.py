@@ -10,9 +10,9 @@ and KPress's faces, and compares each row with the empty record's
 same session lays out Pulls rows as their stack places arrive, a file header as a run's
 status badge changes its label in place, and the Diff summary's row as its pending
 placeholder gives way to the summary, and checks that nothing moves. It also places the
-View on GitHub button in the header's corner and holds it to the corner's tokens
-(mb-4wqh). It runs in parts, one case each, so each part has a bound of its own under the
-suite's.
+View on GitHub button after the title's number and holds it to its slot's tokens
+(mb-4wqh, mb-1wly). It runs in parts, one case each, so each part has a bound of its own
+under the suite's.
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).
 """
@@ -50,7 +50,7 @@ PARTS = (
     "labels",
     "summary-wait",
     "cold-landing",
-    "corner",
+    "counterpart",
     "readiness",
     "live-changes",
     "baselines",
@@ -100,7 +100,7 @@ def test_the_pull_header_keeps_its_box_in_chrome(
             "CHROME_BIN": chrome,
             "CHROME_PROFILES": str(chrome_profile),
             "KPRESS_STATIC": str(_kpress_faces(tmp_path / "kpress")),
-            # The reading width a page has by default, which the corner part sets.
+            # The reading width a page has by default, which the counterpart part sets.
             "METABROWSER_DOC_MAX_CHARS_DEFAULT": str(DOC_MAX_CHARS_DEFAULT),
         },
     )

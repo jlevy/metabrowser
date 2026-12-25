@@ -369,9 +369,7 @@
   --tooltip-font-size: var(--body-font-size);
   --micro-font-size: 10px;
   --page-title-font-size: 24px;
-  /* The page title's line height (`.page-heading`), which a view header's icon and the
-     strut in its corner (`.view-header-end`) take too, so the corner's baseline is the
-     title's first line's. */
+  /* The page title's line height (`.page-heading`), which a view header's icon takes too. */
   --page-title-line-height: 1.25;
   /* The space between a page's title and its metadata, one on every page (mb-wcbc): beside
      the title on a view header's row, before its metadata line (`.view-header-title`), and
@@ -584,6 +582,7 @@
      beside text; it takes --menu-seg-icon-size. */
   --icon-glyph: 14px;
   --menu-seg-icon-size: 16px;
+  --counterpart-icon-size: var(--menu-seg-icon-size);
   --icon-box: 16px;
   --icon-btn-size: 24px;
   /* Centered text-adjacent marks sit optically above their slots. Translate the
@@ -835,33 +834,13 @@
   --view-header-padding-bottom: 8px;
   --view-header-line-height: 22px;
   --view-header-up-size: 24px;
-  /* The header's corner, which holds a page's View on GitHub button (docs/design-system.md,
-     "View on GitHub"): at the end of the title's first line, from the top of that line
-     and the header's right edge, and the button's height. Where on that line the button
-     sits is the title's: the corner sets its label on the title's first baseline
-     (`.view-header-end`), so a native bar that draws the same button, as the macOS app's
-     over its GitHub popover may, takes the title's type with these three to put it in the
-     same place. The top inset is the header's top pad, under the eyebrow's row where
-     there is one; the height matches `--chip-height`, a chip group's whole box. */
-  --view-header-corner-inset-top: var(--view-header-padding-top);
-  --view-header-corner-inset-end: var(--content-padding-x);
-  --view-header-corner-height: var(--chip-height);
-  /* The room the title's first line leaves the corner from first paint, before the
-     button is drawn: the button's width and the heading row's 8 px gap. Measured
-     2026-11-18 in Chrome 152 with the shell's faces, the button is 140.05 px wide at
-     every pane width and in both themes, 148.05 px with the gap; the room rounds that up
-     to the next 10 px. tests/dom/github-pull-header-chrome.mjs (`corner`) and
-     tests/dom/view-header-chrome.mjs hold the button and its gap within it. */
-  --view-header-corner-room: 150px;
-  /* The first line a title keeps beside the corner's room: a name up to this wide is
-     whole on one line there. Below the main view's width that leaves it (the container
-     condition after `.view-header-title-group::before`), the corner is on the eyebrow's
-     row instead. Measured 2026-11-19 in Chrome 152 with the shell's faces, this
-     repository's 2,164 file and folder names at the title's type: half are at most 250
-     px, 90% at most 424 ("test_kpress_dynamic_render_smoke.py"), 95% at most 505. 450 px
-     holds 91% of them. A container condition takes no var(), so the condition is a number
-     tests/test_view_header_chrome.py holds to this and the tokens beside it. */
-  --view-header-title-room: 450px;
+  /* The height of the slot beside a page's title that holds its View on GitHub button
+     (docs/design-system.md, "View on GitHub"): `--chip-height`, a chip group's whole box. */
+  --view-header-counterpart-height: var(--chip-height);
+  /* Reserved width for the inline icon-only View on GitHub split button (`[logo | v]`),
+     measured at 57 px in Chrome 152 across panes and light/dark themes, so async
+     `/api/counterpart` arrival shifts nothing beside the title. */
+  --view-header-counterpart-width: 57px;
   /* Tab bars (.tab-bar / .tab-btn) land at --section-bar-height (30px). */
   --file-tab-padding-x: 12px;
   --file-tab-padding-y: 4px;
@@ -1567,11 +1546,7 @@
    The window, not the main view, decides, so hiding or showing the navigation pane, which
    changes the main view's width, never moves the gutter mid-toggle; the chevron
    (`.nav-collapse-toggle`) stays centered in it. Every token made from these follows, as
-   the view header's top pad and corner inset do. A view header's narrow container
-   condition (`width < 680px`) is computed from the narrow gutter; a main view that
-   narrow in a stepped window comes only from dragging the navigation pane past the
-   window's width less 680 px, and there a title's first line beside the corner is up to
-   twice the step shorter than `--view-header-title-room`. */
+   the view header's top pad does. */
 @media (min-width: 1440px) {
   :root {
     --content-padding-x: 32px;
@@ -3720,9 +3695,9 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
    Markdown and folder plugins do, in the wide band. `--reading-inset` is then what puts
    the unit in the middle of the pane's content box, the scrollbar's gutter outside it,
    beyond the gutter every view keeps; the header's rows, the tab bar, and the body add it
-   to their start, so the title, the tabs, and the column keep one edge, and the header's
-   corner stays at the frame's end. A view with no unit, source and tables among them,
-   gets 0, and so does every view while the pane is in the layout.
+   to their start, so the title, the tabs, and the column keep one edge. A view with no
+   unit, source and tables among them, gets 0, and so does every view while the pane is in
+   the layout.
 
    It is a registered length: computed on the main view's children, where `cqi` is the
    pane's, it is pixels from there down, so a document's wide table reads the same value,
@@ -5215,8 +5190,6 @@ a.tab-btn {
    The block's rules are on .view-header, the structure a kind's header takes;
    .file-header names a file's or a folder's for the keymap and the key badges. */
 .view-header {
-  /* The box the header's corner is placed in (.view-header-end, below). */
-  position: relative;
   display: flex;
   flex-direction: column;
   padding-block-end: var(--view-header-padding-bottom);
@@ -5269,9 +5242,9 @@ a.tab-btn {
 /* The heading row: the kind's icon, then the title at the page title's size with the
    metadata line after it, the header's top pad under the eyebrow's rule. The icon is
    the title's first line's height and starts the row, so a name that wraps keeps it
-   beside its first line. The header's controls are not in the row: they are its
-   corner's (`.view-header-end`, below), so nothing here takes the title's size but the
-   icon and the title. */
+   beside its first line. The title's one control, its View on GitHub button, is in the
+   title's run after its last letter at a chip's size (`.view-header-end`, below), so
+   nothing here takes the title's size but the icon and the title. */
 .view-header-heading {
   display: flex;
   align-items: flex-start;
@@ -5310,81 +5283,41 @@ a.tab-btn {
   display: inline;
   padding-inline-end: var(--page-title-gap);
 }
-/* The header's corner (docs/design-system.md, "View on GitHub"): at the end of the
-   title's first line, the line's top and the header's right edge its insets, whatever
-   the rows hold, so a title that wraps or an address that fills the eyebrow never moves
-   it. A pull request's page and a commit's place the same corner in the page, whose top
-   pad is the header's (`.github-pull-header`, `.git-commit-view`). Its first item is a
-   strut, a line of the title's type with nothing to see in it, so the corner's line is
-   the title's first line, size, weight, and line height alike, from first paint; what
-   the corner holds opts in to that line's baseline, as a row's text does
-   (docs/design-system.md, "Row Text Shares a Baseline"), so View on GitHub's label sits
-   on the title's baseline, whatever the two sizes measure. */
+/* The header's View on GitHub control (docs/design-system.md, "View on GitHub"):
+   placed inline right after the item's title (or `#number` on PR/stack pages) so the
+   control clearly belongs to the item shown. An empty non-counterpart slot, or one
+   whose server answered no counterpart (`data-counterpart-state="none"`), collapses.
+   In a title's run (a view header's, a commit's) it sits on the bottom of the title's
+   line: the title's line height less its own under the line's top, whatever the engine's
+   font metrics put the baseline at, and inside the line, so it adds no height to it. The
+   slot holds a mark and no text, so it has no baseline of its own to set on the title's.
+   Chrome 159 draws it there 6 px under the line's top, where -4 px from the baseline had
+   put it before (a file, a folder, and a commit, 2026-12-25). */
 .view-header-end {
-  position: absolute;
-  inset-block-start: var(--view-header-corner-inset-top);
-  inset-inline-end: var(--view-header-corner-inset-end);
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  vertical-align: bottom;
   gap: 4px;
-  /* The title line's height whatever it holds: the button's baseline sits half a pixel
-     off the strut's, so an automatic height grew from 30 to 31 px as the button landed. */
-  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
+  block-size: var(--view-header-counterpart-height);
 }
-.view-header-end::before {
-  content: "\200b" / "";
-  align-self: baseline;
-  font-size: var(--page-title-font-size);
-  font-weight: var(--weight-bold);
-  line-height: var(--page-title-line-height);
+.view-header-end:empty:not([data-counterpart]),
+.view-header-end[data-counterpart-state="none"]:empty {
+  display: none;
 }
-.view-header-end > .counterpart {
-  align-self: baseline;
+/* Every slot that may hold the button holds its width from first paint. */
+.view-header-end[data-counterpart]:empty:not([data-counterpart-state="none"]) {
+  min-inline-size: var(--view-header-counterpart-width);
 }
-/* Under an eyebrow, the title's first line is the eyebrow's row further down. */
-.view-header-eyebrow:not(:empty) ~ .view-header-end {
-  inset-block-start: calc(var(--pane-header-row-height) + var(--view-header-corner-inset-top));
+.view-header-title-group > .view-header-end:not(:empty),
+.view-header-title-group > .view-header-end[data-counterpart]:not([data-counterpart-state="none"]) {
+  margin-inline-end: var(--page-title-gap);
 }
-/* A corner that may hold a button (`data-counterpart`, which view-header.js sets on a
-   page whose repository is on github.com) has the title's first line leave it its room
-   from first paint, so the button arriving moves nothing: a float of the room's width
-   and the title's line height, at the end of the title's first line. Only that line
-   gives way, so a name that wraps keeps the row's whole width under it. */
-.view-header:has(> .view-header-end[data-counterpart]) .view-header-title-group::before {
-  content: "";
-  float: inline-end;
-  inline-size: var(--view-header-corner-room);
-  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
-}
-/* A main view too narrow to leave the title's first line `--view-header-title-room`
-   beside the corner's room puts the corner on the eyebrow's row, centered on its line as
-   the row's controls are, and gives the eyebrow's end its room, so the title has the
-   heading row's whole width. A name wider than the first line beside the room breaks
-   there, since a page title breaks anywhere (`.page-heading`), and a float does not move
-   a word that can break below it: beside the room, "docs" broke after its first letter in
-   a 260 px main view, "CONTRIBUTING.md" at 380 px, and "arch-views-models-routes.md" at
-   560 px, each of which the row's whole width holds (Chrome 152, 2026-11-18 and 19). The
-   width is the title group's, the main view less its side pads, the icon, and the icon's
-   8 px gap, at the room and the title's first line: 2 * 24 + 24 + 8 + 150 + 450 px.
-   tests/test_view_header_chrome.py holds it to those tokens. A name wider than
-   `--view-header-title-room` still breaks beside the room in a main view a little wider
-   than this. */
-@container kpress-doc (width < 680px) {
-  .view-header:has(> .view-header-eyebrow:not(:empty)) > .view-header-end {
-    inset-block-start: calc(
-      (var(--pane-header-row-height) - 1px - var(--view-header-corner-height)) /
-      2
-    );
-  }
-  .view-header:has(> .view-header-eyebrow:not(:empty)) > .view-header-end::before {
-    display: none;
-  }
-  .view-header:has(> .view-header-eyebrow:not(:empty)) .view-header-title-group::before {
-    display: none;
-  }
-  .view-header:has(> .view-header-end[data-counterpart]) > .view-header-eyebrow {
-    padding-inline-end: calc(var(--content-padding-x) + var(--view-header-corner-room));
-  }
+.view-header-title-group:has(
+    > .view-header-end:not(:empty),
+    > .view-header-end[data-counterpart]:not([data-counterpart-state="none"])
+  )
+  > .view-header-title.page-heading {
+  padding-inline-end: 8px;
 }
 /* The metadata line: badges, then the item's values after muted dots, at the body size,
    on the title's baseline. A line wider than its row wraps between items, each item whole
@@ -5505,17 +5438,18 @@ a.tab-btn {
 }
 /* A page's external counterpart, its View on GitHub button (plugin-sdk-views.js,
    `counterpartButton`; docs/design-system.md, "View on GitHub"): a split button, a joined
-   chip group of the link, the provider's mark and label, and a chevron that opens a menu
-   of Copy Link and Open in Browser. The link is the group's primary action, in the text
-   ink; the chevron is a chip menu's trigger, muted until the pointer is on it or its
-   menu is open. Both take a chip's hover and focus ring. */
+   chip group of the link, the provider's mark alone with its label in `aria-label`, and a
+   chevron that opens a menu of Copy Link and Open in Browser. The link is the group's
+   primary action; it and the chevron, a chip menu's trigger, are muted until the pointer
+   is on them or the menu is open. Both take a chip's hover and focus ring. The button is
+   the menu's and the copy status's containing block. */
 .counterpart {
   position: relative;
   display: inline-flex;
   flex: none;
 }
 .counterpart-group {
-  block-size: var(--view-header-corner-height);
+  block-size: var(--view-header-counterpart-height);
 }
 .counterpart-group > .chip {
   display: inline-flex;
@@ -5523,20 +5457,14 @@ a.tab-btn {
   padding-block: 0;
 }
 .counterpart-open {
-  gap: 6px;
-  color: var(--text);
+  justify-content: center;
+  padding-inline: 7px;
+  color: var(--muted);
   text-decoration: none;
 }
-/* The label is the button's text, and so its baseline: it opts in to its chip's
-   baseline, as a row's text does, and the mark stays centered (docs/design-system.md,
-   "Row Text Shares a Baseline"). Without it the button's baseline was the mark's lower
-   edge, which a box with no text gives, and a corner that sets the button on its
-   title's baseline (`.view-header-end`) set the mark there, not the label. Baseline
-   alignment puts the label at the chip's top, so its line is the chip's whole height,
-   the group's less its frame, and it stays centered. */
-.counterpart-open > .counterpart-label {
-  align-self: baseline;
-  line-height: calc(var(--view-header-corner-height) - 2 * var(--chip-border));
+.counterpart-open:hover,
+.counterpart-open:focus-visible {
+  color: var(--text);
 }
 .counterpart-more {
   padding-inline: 5px;
@@ -5551,17 +5479,26 @@ a.tab-btn {
 }
 .counterpart-mark {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .counterpart-mark svg {
-  inline-size: var(--icon-glyph);
-  block-size: var(--icon-glyph);
+  inline-size: var(--counterpart-icon-size);
+  block-size: var(--counterpart-icon-size);
 }
-/* The menu opens under the button, its right edge on the button's. */
+/* The menu opens under the button on the button's start edge, on its end edge
+   (`[data-align="end"]`) where the start edge would run it past the main view's end, and
+   on the main view's start edge (`[data-align="pinned"]`, an inline inset) where neither
+   fits: `placeCounterpartMenu` in plugin-sdk-views.js measures it. */
 .counterpart-menu {
   position: absolute;
   inline-size: max-content;
   max-inline-size: max(100%, 28ch);
   inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+}
+.counterpart-menu[data-align="end"] {
+  inset-inline-start: auto;
   inset-inline-end: 0;
 }
 .counterpart-menu > .menu-link-url {
@@ -5577,7 +5514,7 @@ a.tab-btn {
 .counterpart-status {
   position: absolute;
   inset-block-start: calc(100% + 4px);
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   z-index: var(--z-overlay);
   color: var(--text);
   font-size: var(--ui-small-font-size);
@@ -6085,7 +6022,8 @@ a.tab-btn {
 :where(.page-header > *) {
   font-size: var(--body-font-size);
 }
-.page-header > .page-heading {
+.page-header > .page-heading,
+.page-header > :has(> .page-heading) {
   margin: 0 0 calc(var(--page-title-gap) - var(--page-header-line-gap));
 }
 .page-header-line {
@@ -8939,27 +8877,14 @@ pre.metabrowser-source-lines.source-excerpt > code {
 /* ── Commit detail view ─────────────────────────────────────── */
 
 .git-commit-view {
-  /* The box the header's corner is placed in (below). Its top pad is a view header's, the
-     corner's inset, so the subject's first line is the corner's line. */
-  position: relative;
+  /* Its top pad is a view header's. */
   padding: var(--view-header-padding-top) var(--content-padding-x) var(--content-padding-y);
 }
-/* The header's corner, its View on GitHub button (git-panel.js; docs/design-system.md, "View
-   on GitHub"), is a view header's, `.view-header-end` above, placed in the page rather than
-   in the header, as a pull request's is (github/styles.css): at the same insets from the
-   subject's first line and the page's right edge as a file's and a folder's from their
-   title's, and on the subject's baseline. The header is the reading column,
-   which in a wide pane ends left of the button; where it does not, the subject leaves the
-   button its room, less the space beside the column: the main view's width, `100cqi`, less
-   the page's pads and the subject's `100%`. */
-.git-commit-header:has(> .view-header-end[data-counterpart]) > .git-commit-subject {
-  padding-inline-end: max(
-    0px,
-    var(--view-header-corner-room) -
-    (100cqi - 100% - 2 * var(--content-padding-x))
-  );
+.git-commit-title-row > .git-commit-subject {
+  display: inline;
+  margin: 0;
+  padding-inline-end: 8px;
 }
-
 .git-commit-subject {
   margin: 0 0 8px;
 }
