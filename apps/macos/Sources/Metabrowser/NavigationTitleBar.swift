@@ -1,18 +1,33 @@
 import AppKit
 import ShellCore
 
-/// Owns the leading row's width so the chooser and address can shrink together.
-final class NavigationTitleBar: NSView {
+/// Owns the leading row's width so the chooser and right-aligned URL controls can shrink together.
+final class NavigationTitleBar: NSView, NSViewToolTipOwner {
+    static let copyToolTip = "Copy local URL"
+    static let copiedToolTip = "Copied"
+    static let openInBrowserToolTip = "Open in default browser"
+    /// Compact maximum width for the unified right-aligned URL + arrow button so long URLs
+    /// abbreviate cleanly while leaving generous draggable title-bar space in the center.
+    static let maxURLButtonWidth: CGFloat = 260
+    /// Minimum text width required to keep the local origin visible with middle truncation
+    /// before falling back to the path-only form at very narrow window widths.
+    private static let originVisibleMinimumTextWidth: CGFloat = 150
+
+    private enum DisabledToolTipSlot: Int {
+        case back = 1
+        case forward = 2
+        case copy = 3
+        case openInBrowser = 4
+    }
+
     let chooser: TitleBarTitleView
     let back = NavigationArrow(.back)
     let forward = NavigationArrow(.forward)
-    let copy = NSButton()
+    let copy = NavigationIconButton()
     /// The mark beside the title. AppKit moves both views into a companion window in
     /// fullscreen, where querying the window's title-bar accessories raises an exception.
     private let trailingView: NSView
-    let openInBrowser = NSButton()
-    private let address = NSTextField(labelWithString: "")
-    private let field = NSBox()
+    let openInBrowser = NavigationURLButton()
     private let linkIcon = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
     private let copiedIcon = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
     private let backHint = NavigationKeycap("[")
@@ -20,11 +35,12 @@ final class NavigationTitleBar: NSView {
     private var currentURL: URL?
     private var hintsVisible = false
     private var copyFeedback: Task<Void, Never>?
+    private var disabledToolTipTags: [NSView.ToolTipTag: DisabledToolTipSlot] = [:]
     var usesSystemFont = false {
         didSet {
             guard usesSystemFont != oldValue else { return }
             chooser.usesSystemFont = usesSystemFont
-            address.font = addressFont
+            openInBrowser.addressFont = addressFont
             needsLayout = true
             updateAddressText()
         }
@@ -40,34 +56,18 @@ final class NavigationTitleBar: NSView {
         chooser = TitleBarTitleView(trailingView: trailingView)
         super.init(frame: NSRect(x: 0, y: 0, width: 0, height: 32))
         chooser.sizesToTitle = false
-        field.boxType = .custom
-        field.cornerRadius = 6
-        field.borderWidth = 0.5
-        field.borderColor = .separatorColor
-        field.fillColor = .quaternarySystemFill
-        field.setAccessibilityElement(false)
 
         copy.image = linkIcon
-        copy.imagePosition = .imageOnly
-        copy.toolTip = "Internal Metabrowser server URL · Click to copy"
-        copy.setAccessibilityLabel("Copy internal Metabrowser server URL")
-        openInBrowser.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)
-        openInBrowser.imagePosition = .imageOnly
-        openInBrowser.toolTip = "Open in default browser"
-        openInBrowser.setAccessibilityLabel("Open in default browser")
-        for button in [copy, openInBrowser] {
-            button.setButtonType(.momentaryChange)
-            button.bezelStyle = .accessoryBarAction
-            button.isBordered = false
-        }
+        copy.toolTip = Self.copyToolTip
+        copy.setAccessibilityLabel(Self.copyToolTip)
+        copy.setAccessibilityHelp("Copies the current internal Metabrowser server URL")
 
-        address.setAccessibilityLabel("Internal Metabrowser server URL")
-        address.textColor = .secondaryLabelColor
-        address.font = addressFont
-        address.lineBreakMode = .byTruncatingMiddle
-        address.usesSingleLineMode = true
-        address.maximumNumberOfLines = 1
-        for view in [chooser, back, forward, field, copy, openInBrowser, address, backHint, forwardHint] {
+        openInBrowser.addressFont = addressFont
+        openInBrowser.toolTip = Self.openInBrowserToolTip
+        openInBrowser.setAccessibilityLabel(Self.openInBrowserToolTip)
+        openInBrowser.setAccessibilityHelp("Opens the current page in your default browser")
+
+        for view in [chooser, back, forward, copy, openInBrowser, backHint, forwardHint] {
             addSubview(view)
         }
         update(FolderNavigationState(url: nil, back: false, forward: false))
@@ -95,10 +95,18 @@ final class NavigationTitleBar: NSView {
             leading = max(own.minX, zoom?.maxX ?? 0)
         }
         let trailing = trailingView.frame.width
-        // The gap after the field serves as a window drag target beside the project mark.
-        let width = floor(max(0, window.frame.width - leading - trailing - 30))
+        // Keep a narrow margin beside the trailing mark; the open space between the
+        // navigation arrows and the right-aligned URL pill serves as the main drag target.
+        let width = floor(max(0, window.frame.width - leading - trailing - 10))
         if abs(width - frame.width) >= 1 { setFrameSize(NSSize(width: width, height: frame.height)) }
         needsLayout = true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self else { return hit }
+        let local = convert(point, from: superview)
+        return disabledToolTipText(at: local) != nil ? self : nil
     }
 
     override func layout() {
@@ -109,14 +117,13 @@ final class NavigationTitleBar: NSView {
         let controlY = bounds.midY - controlHeight / 2
         let arrowWidth: CGFloat = 27
         let controlGap: CGFloat = 5
-        let iconWidth: CGFloat = 23
-        let iconGap: CGFloat = 4
-        let addressInset = 1 + 2 * (iconWidth + iconGap)
-        let addressTrailingInset: CGFloat = 3
-        let fieldMinimumWidth = addressInset + 65 + addressTrailingInset
+        let copyWidth: CGFloat = 24
+        let pairGap: CGFloat = 2
+        let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
+        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
         let chooserWidth = max(0, min(
             174, 126 + (bounds.width - 310) * 0.21,
-            bounds.width - 2 * arrowWidth - 3 * controlGap - fieldMinimumWidth))
+            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
@@ -126,27 +133,32 @@ final class NavigationTitleBar: NSView {
         let forwardX = backX + arrowWidth + controlGap
         position(back, at: backX, y: controlY, width: arrowWidth, height: controlHeight)
         position(forward, at: forwardX, y: controlY, width: arrowWidth, height: controlHeight)
-        let fieldX = forwardX + arrowWidth + controlGap
-        let fieldWidth = max(0, bounds.width - fieldX)
-        position(field, at: fieldX, y: controlY, width: fieldWidth, height: controlHeight)
-        position(copy, at: fieldX + 1, y: controlY, width: iconWidth, height: controlHeight)
-        position(openInBrowser, at: fieldX + 1 + iconWidth + iconGap, y: controlY,
-                 width: iconWidth, height: controlHeight)
-        let textHeight = min(controlHeight, ceil(address.cell?.cellSize.height ?? controlHeight))
-        position(
-            address, at: fieldX + addressInset, y: bounds.midY - textHeight / 2,
-            width: max(0, fieldWidth - addressInset - addressTrailingInset), height: textHeight)
+
+        let trailingFloor = forwardX + arrowWidth + controlGap
+        let availableForURL = max(0, bounds.width - trailingFloor - copyWidth - pairGap)
+        let presentation = resolveAddressPresentation(availableForURL: availableForURL)
+        let urlButtonWidth = min(availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
+        let openX = bounds.width - urlButtonWidth
+        let copyX = max(trailingFloor, openX - pairGap - copyWidth)
+        position(copy, at: copyX, y: controlY, width: copyWidth, height: controlHeight)
+        position(openInBrowser, at: openX, y: controlY, width: urlButtonWidth, height: controlHeight)
+
         let hintSize: CGFloat = 14
         let hintY = controlY - 3
         position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
-        updateAddressText()
+        applyAddressPresentation(presentation)
+        openInBrowser.layoutSubtreeIfNeeded()
+        refreshDisabledToolTips()
     }
 
     func update(_ state: FolderNavigationState, interactive: Bool = true) {
         if currentURL?.absoluteString != state.url?.absoluteString {
-            resetTransientUI(clearHints: false)
+            // Keep any in-flight navigation arrow pulse alive across the URL change it
+            // triggered; only page switches (`resetTransientUI()`) cancel active pulses.
+            resetTransientUI(clearHints: false, cancelPulses: false)
             currentURL = state.url
+            needsLayout = true
         }
         back.isEnabled = interactive && state.back
         forward.isEnabled = interactive && state.forward
@@ -154,13 +166,23 @@ final class NavigationTitleBar: NSView {
         openInBrowser.isEnabled = copy.isEnabled
         updateAddressText()
         showHints(hintsVisible)
+        refreshDisabledToolTips()
     }
 
-    func resetTransientUI(clearHints: Bool = true) {
+    func resetTransientUI(clearHints: Bool = true, cancelPulses: Bool = true) {
         copyFeedback?.cancel()
         copyFeedback = nil
         copy.image = linkIcon
+        copy.toolTip = Self.copyToolTip
+        if cancelPulses {
+            back.cancelPulse()
+            forward.cancelPulse()
+        }
         if clearHints { showHints(false) }
+    }
+
+    func pulse(_ direction: HistoryDirection) {
+        arrow(direction).pulse()
     }
 
     func showHints(_ visible: Bool) {
@@ -172,6 +194,7 @@ final class NavigationTitleBar: NSView {
     func showCopied() {
         copyFeedback?.cancel()
         copy.image = copiedIcon
+        copy.toolTip = Self.copiedToolTip
         NSAccessibility.post(
             element: NSApplication.shared, notification: .announcementRequested,
             userInfo: [.announcement: "URL copied", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
@@ -179,24 +202,126 @@ final class NavigationTitleBar: NSView {
             try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled, let self else { return }
             copy.image = linkIcon
+            copy.toolTip = Self.copyToolTip
             copyFeedback = nil
         }
     }
 
-    private func updateAddressText() {
+    /// Registers pure AppKit tooltip rects on the bar for disabled navigation buttons,
+    /// since AppKit suppresses `NSButton.toolTip` while `isEnabled == false`.
+    private func refreshDisabledToolTips() {
+        removeAllToolTips()
+        disabledToolTipTags.removeAll(keepingCapacity: true)
+        let slots: [(NSButton, DisabledToolTipSlot)] = [
+            (back, .back),
+            (forward, .forward),
+            (copy, .copy),
+            (openInBrowser, .openInBrowser),
+        ]
+        for (button, slot) in slots where !button.isEnabled && !button.frame.isEmpty {
+            let tag = addToolTip(button.frame, owner: self, userData: nil)
+            disabledToolTipTags[tag] = slot
+        }
+    }
+
+    func view(
+        _ view: NSView,
+        stringForToolTip tag: NSView.ToolTipTag,
+        point: NSPoint,
+        userData data: UnsafeMutableRawPointer?
+    ) -> String {
+        disabledToolTipText(for: tag) ?? ""
+    }
+
+    func disabledToolTipText(for tag: NSView.ToolTipTag) -> String? {
+        guard let slot = disabledToolTipTags[tag] else { return nil }
+        return switch slot {
+        case .back: NavigationArrow.toolTipText(for: .back, enabled: false)
+        case .forward: NavigationArrow.toolTipText(for: .forward, enabled: false)
+        case .copy: Self.copyToolTip
+        case .openInBrowser: Self.openInBrowserToolTip
+        }
+    }
+
+    func disabledToolTipText(at point: NSPoint) -> String? {
+        let slots: [(NSButton, DisabledToolTipSlot)] = [
+            (back, .back),
+            (forward, .forward),
+            (copy, .copy),
+            (openInBrowser, .openInBrowser),
+        ]
+        for (button, slot) in slots where !button.isEnabled && button.frame.contains(point) {
+            return switch slot {
+            case .back: NavigationArrow.toolTipText(for: .back, enabled: false)
+            case .forward: NavigationArrow.toolTipText(for: .forward, enabled: false)
+            case .copy: Self.copyToolTip
+            case .openInBrowser: Self.openInBrowserToolTip
+            }
+        }
+        return nil
+    }
+
+    private struct AddressPresentation {
+        let displayText: String
+        let preferredWidth: CGFloat
+        let fullURL: String?
+        let fitsFull: Bool
+    }
+
+    private func availableURLWidthForCurrentBounds() -> CGFloat {
+        let arrowWidth: CGFloat = 27
+        let controlGap: CGFloat = 5
+        let copyWidth: CGFloat = 24
+        let pairGap: CGFloat = 2
+        let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
+        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
+        let chooserWidth = max(0, min(
+            174, 126 + (bounds.width - 310) * 0.21,
+            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
+        let trailingFloor = chooserWidth + 2 * arrowWidth + 3 * controlGap
+        return max(0, bounds.width - trailingFloor - copyWidth - pairGap)
+    }
+
+    private func resolveAddressPresentation(availableForURL: CGFloat) -> AddressPresentation {
         guard let url = currentURL else {
-            address.stringValue = ""
-            address.toolTip = nil
-            address.setAccessibilityHelp(nil)
-            return
+            return AddressPresentation(
+                displayText: "",
+                preferredWidth: openInBrowser.preferredWidth(for: ""),
+                fullURL: nil,
+                fitsFull: true)
         }
         let full = url.absoluteString
-        let width = (full as NSString).size(withAttributes: [.font: addressFont]).width
-        let available = address.cell?.titleRect(forBounds: address.bounds).width ?? address.bounds.width
-        let fits = width <= available
-        address.stringValue = fits ? full : compactPath(of: url)
-        address.toolTip = fits ? nil : full
-        address.setAccessibilityHelp(fits ? nil : full)
+        let fullTextWidth = openInBrowser.measuredTextWidth(for: full)
+        let maxButtonWidth = min(availableForURL, Self.maxURLButtonWidth)
+        let maxTextWidth = max(0, maxButtonWidth - NavigationURLButton.chromeWidth)
+        let fitsFull = fullTextWidth <= maxTextWidth
+        let showFull = fitsFull || maxTextWidth >= Self.originVisibleMinimumTextWidth
+        let displayText = showFull ? full : compactPath(of: url)
+        return AddressPresentation(
+            displayText: displayText,
+            preferredWidth: openInBrowser.preferredWidth(for: displayText),
+            fullURL: full,
+            fitsFull: fitsFull)
+    }
+
+    private func applyAddressPresentation(_ presentation: AddressPresentation) {
+        guard let full = presentation.fullURL else {
+            openInBrowser.displayText = ""
+            openInBrowser.toolTip = Self.openInBrowserToolTip
+            openInBrowser.setAccessibilityLabel(Self.openInBrowserToolTip)
+            openInBrowser.setAccessibilityHelp("Opens the current page in your default browser")
+            return
+        }
+        openInBrowser.displayText = presentation.displayText
+        openInBrowser.toolTip = presentation.fitsFull
+            ? Self.openInBrowserToolTip
+            : "\(Self.openInBrowserToolTip)\n\(full)"
+        openInBrowser.setAccessibilityLabel("\(Self.openInBrowserToolTip): \(full)")
+        openInBrowser.setAccessibilityHelp(presentation.fitsFull ? nil : full)
+    }
+
+    private func updateAddressText() {
+        applyAddressPresentation(resolveAddressPresentation(availableForURL: availableURLWidthForCurrentBounds()))
     }
 
     private func compactPath(of url: URL) -> String {
@@ -219,22 +344,71 @@ final class NavigationArrow: NSButton {
     let direction: HistoryDirection
     var openHistory: (() -> Void)?
     var isHostWindowKey: (() -> Bool)?
+    var nextTrackingEvent: ((Date) -> NSEvent?)?
+    private var pulseTask: Task<Void, Never>?
+    private(set) var isPulsing = false
+
+    func pulse() {
+        pulseTask?.cancel()
+        isPulsing = true
+        contentTintColor = .controlAccentColor
+        highlight(true)
+        pulseTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled, let self else { return }
+            self.isPulsing = false
+            self.contentTintColor = nil
+            self.highlight(false)
+            self.pulseTask = nil
+        }
+    }
+
+    func cancelPulse() {
+        pulseTask?.cancel()
+        pulseTask = nil
+        isPulsing = false
+        contentTintColor = nil
+        highlight(false)
+    }
+
+    static func toolTipText(for direction: HistoryDirection, enabled: Bool) -> String {
+        let isBack = direction == .back
+        let title = isBack ? "Back" : "Forward"
+        let arrow = isBack ? "←" : "→"
+        let bracket = isBack ? "[" : "]"
+        let base = "\(title) (⌘\(arrow) or ⌘\(bracket))"
+        return enabled ? "\(base) · Hold for history" : base
+    }
+
+    override var isEnabled: Bool {
+        didSet { updateToolTip() }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Yield hit testing while disabled so `NavigationTitleBar`'s native `NSViewToolTipOwner`
+        // rect shows the shortcut tooltip even when history cannot step in this direction.
+        isEnabled ? super.hitTest(point) : nil
+    }
+
+    private func updateToolTip() {
+        let tip = Self.toolTipText(for: direction, enabled: isEnabled)
+        toolTip = tip
+        setAccessibilityHelp(tip)
+    }
 
     init(_ direction: HistoryDirection) {
         self.direction = direction
         super.init(frame: .zero)
         let isBack = direction == .back
         let title = isBack ? "Back" : "Forward"
-        let key = isBack ? "[" : "]"
         image = isBack
             ? NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)
             : NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)
         imagePosition = .imageOnly
         bezelStyle = .accessoryBarAction
         setButtonType(.momentaryChange)
-        toolTip = "\(title) (⌘\(key) or \(key)) · Hold for history"
         setAccessibilityLabel(title)
-        setAccessibilityHelp(toolTip)
+        updateToolTip()
         setAccessibilityCustomActions([
             NSAccessibilityCustomAction(name: "Show Menu") { [weak self] in
                 self?.accessibilityPerformShowMenu() ?? false
@@ -270,14 +444,23 @@ final class NavigationArrow: NSButton {
             openHistory?()
             return
         }
+        cancelPulse()
         window?.makeFirstResponder(self)
         highlight(true)
-        defer { highlight(false) }
+        defer {
+            if !isPulsing {
+                highlight(false)
+            }
+        }
         let deadline = Date(timeIntervalSinceNow: 0.42)
         while isEnabled, isHostWindowKey?() ?? (window?.isKeyWindow == true) {
-            guard let next = window?.nextEvent(
-                matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
-            else {
+            let next = if let nextTrackingEvent {
+                nextTrackingEvent(deadline)
+            } else {
+                window?.nextEvent(
+                    matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
+            }
+            guard let next else {
                 openHistory?()
                 return
             }
@@ -327,5 +510,367 @@ private final class NavigationKeycap: NSTextField {
         layer?.borderColor = dark
             ? NSColor(srgbRed: 0.67, green: 0.57, blue: 0.24, alpha: 1).cgColor
             : NSColor(srgbRed: 0.77, green: 0.69, blue: 0.25, alpha: 1).cgColor
+    }
+}
+
+/// Frameless title-bar icon button with macOS-native hover/press fill, ink strengthening,
+/// and pointing-hand cursor matching `NavigationURLButton` and `TitleBarMarkButton`.
+final class NavigationIconButton: NSButton {
+    private static let hoverCornerRadius: CGFloat = 6
+    private var trackingArea: NSTrackingArea?
+    private var deactivationObservers: [NSObjectProtocol] = []
+    private(set) var isHovered = false {
+        didSet {
+            guard isHovered != oldValue else { return }
+            updateTint()
+            needsDisplay = true
+        }
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { isHovered = false }
+            updateTint()
+            needsDisplay = true
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        imagePosition = .imageOnly
+        bezelStyle = .accessoryBarAction
+        setButtonType(.momentaryChange)
+        isBordered = false
+        updateTint()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("unused") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Yield hit testing while disabled so `NavigationTitleBar`'s native `NSViewToolTipOwner`
+        // rect still displays the button's tooltip while the page is loading.
+        isEnabled ? super.hitTest(point) : nil
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isEnabled { NSCursor.pointingHand.set() }
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        if !flag {
+            if let window {
+                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                isHovered = isEnabled && bounds.contains(local)
+            } else {
+                isHovered = false
+            }
+        }
+        updateTint()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        updateTint()
+        if isEnabled, isHovered || isHighlighted {
+            drawTitleBarHoverFill(in: bounds, cornerRadius: Self.hoverCornerRadius, pressed: isHighlighted)
+        }
+        super.draw(dirtyRect)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        for token in deactivationObservers {
+            center.removeObserver(token)
+        }
+        deactivationObservers.removeAll(keepingCapacity: true)
+        isHovered = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        let center = NotificationCenter.default
+        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.isHovered = false }
+        }
+        deactivationObservers = [
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
+            center.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
+        ]
+    }
+
+    private func updateTint() {
+        if !isEnabled {
+            contentTintColor = .tertiaryLabelColor
+        } else if isHovered || isHighlighted {
+            contentTintColor = .labelColor
+        } else {
+            contentTintColor = .secondaryLabelColor
+        }
+    }
+}
+
+/// Unified right-aligned title-bar button showing the local server URL with a trailing
+/// `arrow.up.right` glyph; hovering highlights the whole button as one click target to
+/// open the page in the default browser, consistent with `NavigationIconButton` and
+/// `TitleBarMarkButton`.
+final class NavigationURLButton: NSButton {
+    private static let hoverCornerRadius: CGFloat = 6
+    private static let leadingPadding: CGFloat = 7
+    private static let arrowGap: CGFloat = 4
+    private static let arrowWidth: CGFloat = 13
+    private static let trailingPadding: CGFloat = 6
+    private static let emptyWidth: CGFloat = 24
+    static let chromeWidth: CGFloat = leadingPadding + arrowGap + arrowWidth + trailingPadding
+
+    let addressLabel = NSTextField(labelWithString: "")
+    let arrowView = NSImageView()
+    private let measureLabel: NSTextField = {
+        let field = NSTextField(labelWithString: "")
+        field.lineBreakMode = .byTruncatingMiddle
+        field.usesSingleLineMode = true
+        field.maximumNumberOfLines = 1
+        return field
+    }()
+    private var trackingArea: NSTrackingArea?
+    private var deactivationObservers: [NSObjectProtocol] = []
+
+    var addressFont: NSFont = NativeInterfaceFont.font(ofSize: 13) {
+        didSet {
+            addressLabel.font = addressFont
+            needsLayout = true
+        }
+    }
+
+    var displayText: String {
+        get { addressLabel.stringValue }
+        set {
+            addressLabel.stringValue = newValue
+            needsLayout = true
+        }
+    }
+
+    var availableTextWidth: CGFloat {
+        max(0, bounds.width - Self.chromeWidth)
+    }
+
+    private(set) var isHovered = false {
+        didSet {
+            guard isHovered != oldValue else { return }
+            updateAppearance()
+            needsDisplay = true
+        }
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { isHovered = false }
+            updateAppearance()
+            needsDisplay = true
+        }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        title = ""
+        image = nil
+        isBordered = false
+        setButtonType(.momentaryChange)
+
+        addressLabel.font = addressFont
+        addressLabel.lineBreakMode = .byTruncatingMiddle
+        addressLabel.usesSingleLineMode = true
+        addressLabel.maximumNumberOfLines = 1
+        addressLabel.setAccessibilityElement(false)
+        addressLabel.cell?.setAccessibilityElement(false)
+
+        arrowView.image = NSImage(systemSymbolName: "arrow.up.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11.5, weight: .medium))
+        arrowView.imageScaling = .scaleProportionallyDown
+        arrowView.setAccessibilityElement(false)
+
+        addSubview(addressLabel)
+        addSubview(arrowView)
+        updateAppearance()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("unused") }
+
+    func measuredTextWidth(for text: String) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        measureLabel.font = addressFont
+        measureLabel.stringValue = text
+        return ceil(measureLabel.cell?.cellSize.width ?? 0)
+    }
+
+    func preferredWidth(for text: String) -> CGFloat {
+        guard !text.isEmpty else { return Self.emptyWidth }
+        return measuredTextWidth(for: text) + Self.chromeWidth
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // Yield hit testing while disabled so `NavigationTitleBar`'s native `NSViewToolTipOwner`
+        // rect still displays the button's tooltip while the page is loading.
+        guard isEnabled else { return nil }
+        return bounds.contains(convert(point, from: superview)) ? self : nil
+    }
+
+    override func layout() {
+        super.layout()
+        let rtl = userInterfaceLayoutDirection == .rightToLeft
+        let hasText = !addressLabel.stringValue.isEmpty
+        if !hasText {
+            addressLabel.frame = .zero
+            let arrowX = floor((bounds.width - Self.arrowWidth) / 2)
+            arrowView.frame = NSRect(x: arrowX, y: floor((bounds.height - 14) / 2), width: Self.arrowWidth, height: 14)
+            return
+        }
+        let textWidth = availableTextWidth
+        let textHeight = min(bounds.height, ceil(addressLabel.cell?.cellSize.height ?? bounds.height))
+        let textY = bounds.midY - textHeight / 2
+        let arrowHeight: CGFloat = 14
+        let arrowY = floor(bounds.midY - arrowHeight / 2)
+        if rtl {
+            let arrowX = Self.trailingPadding
+            arrowView.frame = NSRect(x: arrowX, y: arrowY, width: Self.arrowWidth, height: arrowHeight)
+            addressLabel.frame = NSRect(
+                x: arrowX + Self.arrowWidth + Self.arrowGap, y: textY,
+                width: textWidth, height: textHeight)
+        } else {
+            let textX = Self.leadingPadding
+            addressLabel.frame = NSRect(x: textX, y: textY, width: textWidth, height: textHeight)
+            let arrowX = textX + textWidth + Self.arrowGap
+            arrowView.frame = NSRect(x: arrowX, y: arrowY, width: Self.arrowWidth, height: arrowHeight)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isEnabled { NSCursor.pointingHand.set() }
+    }
+
+    override func highlight(_ flag: Bool) {
+        super.highlight(flag)
+        if !flag {
+            if let window {
+                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                isHovered = isEnabled && bounds.contains(local)
+            } else {
+                isHovered = false
+            }
+        }
+        updateAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        updateAppearance()
+        if isEnabled, isHovered || isHighlighted {
+            drawTitleBarHoverFill(in: bounds, cornerRadius: Self.hoverCornerRadius, pressed: isHighlighted)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        for token in deactivationObservers {
+            center.removeObserver(token)
+        }
+        deactivationObservers.removeAll(keepingCapacity: true)
+        isHovered = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        let center = NotificationCenter.default
+        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.isHovered = false }
+        }
+        deactivationObservers = [
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
+            center.addObserver(
+                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
+        ]
+    }
+
+    private func updateAppearance() {
+        let ink: NSColor = if !isEnabled {
+            .tertiaryLabelColor
+        } else if isHovered || isHighlighted {
+            .labelColor
+        } else {
+            .secondaryLabelColor
+        }
+        addressLabel.textColor = ink
+        arrowView.contentTintColor = ink
+    }
+}
+
+private extension NSView {
+    /// Resolves the system hover/press fill in the plain light or dark appearance so the
+    /// vibrant title bar never distorts dark-mode fills (`TitleBarMarkButton.draw`).
+    func drawTitleBarHoverFill(in rect: NSRect, cornerRadius: CGFloat, pressed: Bool) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        var fill = NSColor.secondarySystemFill
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            let system: NSColor = pressed ? .systemFill : .secondarySystemFill
+            fill = NSColor(cgColor: system.cgColor) ?? fill
+        }
+        fill.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
     }
 }

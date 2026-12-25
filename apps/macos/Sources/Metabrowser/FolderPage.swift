@@ -114,7 +114,10 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private static func makeWebView(_ configuration: WKWebViewConfiguration) -> DropAwareWebView {
         let webView = DropAwareWebView(frame: .zero, configuration: configuration)
         webView.isInspectable = isInspectable
-        webView.allowsBackForwardNavigationGestures = true
+        // Native AppKit fluid swipe tracking (`DropAwareWebView.scrollWheel`) replaces
+        // WebKit's full-frame snapshot swipe, which shifted the sidebar and frame over a
+        // blank backdrop on the SPA. `WebPane` popovers keep WebKit swipe gestures on.
+        webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = true
         webView.pageZoom = PageZoom.restored(UserDefaults.standard.double(forKey: zoomKey))
         return webView
@@ -147,6 +150,34 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
             urls.forEach { app.request($0, as: .opened) }
             return true
         }
+        webView.swipeHooks = SwipeNavigationHooks(
+            availability: { [weak self] in
+                guard let self else {
+                    return SwipeNavigation.Availability(
+                        isSwipeTrackingEnabled: false, historyAvailable: false,
+                        canGoBack: false, canGoForward: false)
+                }
+                let state = self.navigationState
+                return SwipeNavigation.Availability(
+                    isSwipeTrackingEnabled: NSEvent.isSwipeTrackingFromScrollEventsEnabled,
+                    historyAvailable: self.historyAvailable && self.host?.page === self,
+                    canGoBack: state.back,
+                    canGoForward: state.forward,
+                    isRTL: self.webView.userInterfaceLayoutDirection == .rightToLeft)
+            },
+            probeBoundary: { [weak webView] point, completion in
+                guard let webView else {
+                    completion(.blocked)
+                    return
+                }
+                HorizontalScrollProbe.probe(at: point, in: webView, completion: completion)
+            },
+            onIndicatorChange: { [weak self] state in
+                self?.container.setSwipeIndicator(state)
+            },
+            onCommit: { [weak self] direction in
+                self?.moveInHistory(direction)
+            })
     }
 
     // MARK: - Server state
@@ -303,6 +334,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         discarded.navigationDelegate = nil
         discarded.uiDelegate = nil
         discarded.onFileDrop = nil
+        discarded.cancelSwipeNavigation()
+        discarded.swipeHooks = nil
         webPopover?.discard()
         webView = Self.makeWebView(Self.pageConfiguration())
         wire(webView)
@@ -383,6 +416,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+        webView.cancelSwipeNavigation()
+        webView.swipeHooks = nil
         session?.pageClosed(self)
     }
 
@@ -1041,9 +1076,15 @@ extension FolderPage {
         let state = navigationState
         switch direction {
         case .back:
-            if state.back { webView.goBack() }
+            guard state.back else { return }
+            host?.pulseNavigationArrow(.back)
+            prepareHistoryTransition(.back, in: webView)
+            webView.goBack()
         case .forward:
-            if state.forward { webView.goForward() }
+            guard state.forward else { return }
+            host?.pulseNavigationArrow(.forward)
+            prepareHistoryTransition(.forward, in: webView)
+            webView.goForward()
         }
     }
 
@@ -1053,7 +1094,15 @@ extension FolderPage {
     ) {
         guard historyAvailable, let item = historyTarget(target, direction: direction, from: current, in: view)
         else { return }
+        host?.pulseNavigationArrow(direction)
+        prepareHistoryTransition(direction, in: view)
         view.go(to: item)
+    }
+
+    private func prepareHistoryTransition(_ direction: HistoryDirection, in view: WKWebView) {
+        view.evaluateJavaScript(
+            "window.MetabrowserNativeNavigation?.prepareHistoryTransition?.('\(direction.rawValue)');",
+            completionHandler: nil)
     }
 
     /// Revalidates a captured entry against the page and history that still own it.
@@ -1094,10 +1143,17 @@ extension FolderPage {
     }
 
     private func handleNavigationRequest(_ request: NavigationHistoryRequests.Request, from frame: WKFrameInfo) {
+        if case .commandArrow(let direction) = request {
+            guard NavigationHistoryRequests.allows(frame, under: policy), webContentHasFocus else { return }
+            moveInHistory(direction)
+            return
+        }
         guard NavigationHistoryRequests.allows(frame, under: policy),
               let url = committedURL?.absoluteString
         else { return }
         switch request {
+        case .commandArrow:
+            return
         case .state(let address):
             guard address == url else { return }
             navigationChanged(in: webView, publish: true)

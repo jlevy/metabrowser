@@ -167,6 +167,17 @@ assert.deepEqual(fontPage.messages, [
   { kind: "interface-font", url: firstUrl, font: "system" },
   { kind: "interface-font", url: firstUrl, font: "clean" },
 ]);
+const preparedDirections = [];
+fontPage.window.MetabrowserPageLabels = {
+  addressChanged() {},
+  prepareHistoryTransition(direction) {
+    preparedDirections.push(direction);
+  },
+};
+fontBridge.prepareHistoryTransition("back");
+fontBridge.prepareHistoryTransition("forward");
+fontBridge.prepareHistoryTransition("invalid");
+assert.deepEqual(preparedDirections, ["back", "forward"]);
 fontPage.keymap.dispose();
 assert.equal(fontPage.fontObservers.size, 0);
 

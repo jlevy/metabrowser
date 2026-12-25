@@ -88,7 +88,10 @@
     const host = /** @type {Window & {
      *   metabrowserHost?: {actions?: readonly string[]},
      *   webkit?: {messageHandlers?: {metabrowserNavigation?: {postMessage(message: unknown): void}}},
-     *   MetabrowserNativeNavigation?: {setState(state: {back: boolean, forward: boolean}): void},
+     *   MetabrowserNativeNavigation?: {
+     *     setState(state: {back: boolean, forward: boolean}): void,
+     *     prepareHistoryTransition(direction: "back" | "forward"): void,
+     *   },
      * }} */ (window);
     const handler = host.webkit?.messageHandlers?.metabrowserNavigation;
     if (!handler || !host.metabrowserHost?.actions?.includes("navigation-history")) {
@@ -102,6 +105,12 @@
         available.back = state?.back === true;
         available.forward = state?.forward === true;
         reportInterfaceFont();
+      },
+      /** @param {"back" | "forward"} direction */
+      prepareHistoryTransition(direction) {
+        if (direction === "back" || direction === "forward") {
+          window.MetabrowserPageLabels?.prepareHistoryTransition?.(direction);
+        }
       },
     });
     host.MetabrowserNativeNavigation = bridge;

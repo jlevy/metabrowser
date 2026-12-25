@@ -581,6 +581,20 @@ Applications.
   itself, with a popover ([Web Panes and View on GitHub](#web-panes-and-view-on-github))
   or with Launch Services
   ([Open Links and the Host Descriptor](#open-links-and-the-host-descriptor)).
+- **History Swipes and Shortcuts.** Folder pages disable WebKit’s full-frame swipe
+  snapshot (`allowsBackForwardNavigationGestures = false`) while `WebPane` popovers keep
+  it enabled. `DropAwareWebView.scrollWheel(with:)` coordinates `SwipeNavigation` and
+  `HorizontalScrollProbe` (in `WKContentWorld.defaultClient`) with AppKit’s fluid
+  `NSEvent.trackSwipeEvent` so two-finger horizontal swipes at scroll boundaries drive
+  the translucent `SwipeIndicatorView` rounded-square edge chevron (matching the
+  title-bar Back/Forward button silhouette) without moving the window frame or sidebar,
+  pulse `NavigationArrow` on commit, and hint the deferred page bridge
+  (`window.MetabrowserNativeNavigation.prepareHistoryTransition`) to apply a subtle
+  content-only transition inside `#preview-pane` (honoring Reduce Motion).
+  Command-Left Arrow and Command-Right Arrow match Command-[ and Command-] on main
+  folder windows through `NavigationKeyEquivalent` (in native title-bar focus) and an
+  isolated `.defaultClient` key handler (`NavigationHistoryRequests.commandArrowScript`)
+  that leaves editable inputs and native `NSTextView` fields untouched.
 - **Downloads.** `WKDownload` with a save panel.
   An Open link’s copy of a file with no folder on disk downloads without one, into the
   app’s caches (`OpenFileDownloads`). A confirmed Replace downloads to a staging file on

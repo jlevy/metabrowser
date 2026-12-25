@@ -255,6 +255,9 @@
   let queued = false;
   function addressChanged() {
     if (observedHref !== window.location.href) {
+      if (pendingHistoryTransition?.popstateSeen) {
+        pendingHistoryTransition = null;
+      }
       observedHref = window.location.href;
       published = "";
     }
@@ -267,15 +270,145 @@
     }
   }
 
+  const HISTORY_TRANSITION_DURATION_MS = 90;
+  const HISTORY_TRANSITION_OFFSET_PX = 8;
+  const HISTORY_TRANSITION_TTL_MS = 600;
+  /** @type {{direction: "back" | "forward", expiresAt: number, popstateSeen: boolean, popstateHref: string | null} | null} */
+  let pendingHistoryTransition = null;
+  /** @type {Animation[]} */
+  let activeHistoryAnimations = [];
+
+  function cancelHistoryAnimations() {
+    for (const animation of activeHistoryAnimations) {
+      animation.cancel();
+    }
+    activeHistoryAnimations = [];
+  }
+
+  /** @param {"back" | "forward"} direction */
+  function prepareHistoryTransition(direction) {
+    if (direction !== "back" && direction !== "forward") {
+      return;
+    }
+    pendingHistoryTransition = {
+      direction,
+      expiresAt: Date.now() + HISTORY_TRANSITION_TTL_MS,
+      popstateSeen: false,
+      popstateHref: null,
+    };
+  }
+
+  /** @param {"back" | "forward"} direction */
+  function animateHistoryArrival(direction) {
+    cancelHistoryAnimations();
+    if (!preview || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      return;
+    }
+    const rtl = window.getComputedStyle?.(preview)?.direction === "rtl";
+    const sign = (direction === "back" ? -1 : 1) * (rtl ? -1 : 1);
+    const offset = sign * HISTORY_TRANSITION_OFFSET_PX;
+    const targets = Array.from(preview.children ?? []).filter(
+      (child) =>
+        child instanceof Element &&
+        !child.classList.contains("preview-file-stage") &&
+        !child.classList.contains("loading") &&
+        !(/** @type {HTMLElement} */ (child).inert),
+    );
+    for (const target of targets) {
+      if (typeof target.animate !== "function") {
+        continue;
+      }
+      const animation = target.animate(
+        [
+          { opacity: 0.92, transform: `translateX(${offset}px)` },
+          { opacity: 1, transform: "translateX(0)" },
+        ],
+        {
+          duration: HISTORY_TRANSITION_DURATION_MS,
+          easing: "cubic-bezier(0.2, 0, 0, 1)",
+        },
+      );
+      activeHistoryAnimations.push(animation);
+      animation.addEventListener?.(
+        "finish",
+        () => {
+          activeHistoryAnimations = activeHistoryAnimations.filter((item) => item !== animation);
+        },
+        { once: true },
+      );
+    }
+  }
+
   /** Stop suppressing repeats when traversing, including between equal URLs. */
   function restore() {
+    if (pendingHistoryTransition) {
+      if (Date.now() <= pendingHistoryTransition.expiresAt) {
+        pendingHistoryTransition.popstateSeen = true;
+        pendingHistoryTransition.popstateHref = window.location.href;
+      } else {
+        pendingHistoryTransition = null;
+      }
+    }
+    observedHref = window.location.href;
     published = "";
+    addressChanged();
+  }
+
+  /** @param {string} href */
+  function rootViewForHref(href) {
+    try {
+      const parsed = new URL(href);
+      const target = routes.parse(parsed.pathname, parsed.search, parsed.hash);
+      if (target?.path !== "") {
+        return null;
+      }
+      const view = /** @type {string | null | undefined} */ (
+        window.MetabrowserSourceLineAnchors?.preferredView(target)
+      );
+      return view === "pulse" || view === "activity" || view === "contributors" ? view : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** @param {HashChangeEvent} [event] */
+  function handleHashChange(event) {
+    if (pendingHistoryTransition) {
+      const oldView = event?.oldURL ? rootViewForHref(event.oldURL) : null;
+      const newView = rootViewForHref(window.location.href);
+      // Clear pending transitions on in-page hash jumps (which do not replace `#preview-pane`
+      // children) so they cannot animate an unrelated link click within the TTL window.
+      if (oldView === newView) {
+        pendingHistoryTransition = null;
+      }
+    }
     addressChanged();
   }
 
   // Most subtree work is body content (a diff, Markdown, a live log). Only changes
   // near an app-owned header, or the installation of a new pane, can change its identity.
   new MutationObserver((changes) => {
+    if (
+      pendingHistoryTransition?.popstateSeen &&
+      changes.some(
+        (change) =>
+          change.target === preview &&
+          change.type === "childList" &&
+          Array.from(change.addedNodes ?? []).some(
+            (node) =>
+              node instanceof Element &&
+              !node.classList.contains("preview-file-stage") &&
+              !node.classList.contains("loading") &&
+              !(/** @type {HTMLElement} */ (node).inert),
+          ),
+      )
+    ) {
+      const transition = pendingHistoryTransition;
+      pendingHistoryTransition = null;
+      if (Date.now() <= transition.expiresAt && transition.popstateHref === window.location.href) {
+        animateHistoryArrival(transition.direction);
+      }
+    }
     if (
       changes.some(({ target }) => {
         const node = target instanceof Element ? target : target.parentElement;
@@ -300,8 +433,8 @@
 
   window.addEventListener("popstate", restore);
   window.addEventListener("pageshow", restore);
-  window.addEventListener("hashchange", addressChanged);
+  window.addEventListener("hashchange", handleHashChange);
   window.addEventListener("metabrowser:navigation-fragment", addressChanged);
-  window.MetabrowserPageLabels = Object.freeze({ addressChanged });
+  window.MetabrowserPageLabels = Object.freeze({ addressChanged, prepareHistoryTransition });
   publish();
 })();

@@ -112,6 +112,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         clearNavigationHints()
         let old = page
         old.view.removeFromSuperview()
+        old.webView.cancelSwipeNavigation()
         old.host = nil
         page = newPage
         host(newPage)
@@ -144,11 +145,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        page.webView.cancelSwipeNavigation()
         clearNavigationHints()
         pageNavigationChanged()
     }
 
     func windowWillBeginSheet(_ notification: Notification) {
+        page.webView.cancelSwipeNavigation()
         isShowingSheet = true
         pageNavigationChanged()
     }
@@ -249,6 +252,10 @@ extension BrowserWindowController {
         page.moveInHistory(sender.direction)
     }
 
+    func pulseNavigationArrow(_ direction: HistoryDirection) {
+        navigationBar.pulse(direction)
+    }
+
     @objc private func copyAddress(_ sender: NSButton) { copyCurrentURL() }
 
     func copyCurrentURL() {
@@ -295,13 +302,17 @@ extension BrowserWindowController {
             return false
         }
         clearNavigationHints()
-        guard event.type == .keyDown, held.isEmpty, !event.isARepeat else { return false }
-        let direction: HistoryDirection
-        switch event.characters {
-        case "[": direction = .back
-        case "]": direction = .forward
-        default: return false
-        }
+        guard event.type == .keyDown, !event.isARepeat,
+              let direction = NavigationKeyEquivalent.direction(
+                keyCode: event.keyCode,
+                characters: event.characters,
+                command: event.modifierFlags.contains(.command),
+                shift: event.modifierFlags.contains(.shift),
+                option: event.modifierFlags.contains(.option),
+                control: event.modifierFlags.contains(.control),
+                function: event.modifierFlags.contains(.function),
+                allowBareBrackets: true)
+        else { return false }
         guard navigationBar.arrow(direction).isEnabled else { return false }
         page.moveInHistory(direction)
         return true

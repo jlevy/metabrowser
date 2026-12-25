@@ -282,9 +282,23 @@ page history. Hold either button or secondary-click it to open a menu of pages i
 direction, nearest first.
 Choose a page to jump directly to it.
 
-The title bar shows the current page’s address on the local Metabrowser server as plain
-text. The two icons before it let you copy the full address with the link icon or open
-that page in your default browser with the arrow.
+Two-finger trackpad swipes left and right also step Back and Forward when macOS’s
+Trackpad “Swipe between pages” setting is on and the content under the pointer cannot
+scroll further horizontally (so wide diffs, code blocks, and tables still scroll
+normally). Instead of sliding the whole window frame and sidebar, a translucent
+rounded-square edge chevron matching the title-bar buttons tracks your fingers, the
+matching title-bar arrow pulses on commit, and only the preview pane updates with a
+subtle directional transition.
+Use **Command-[** / **Command-]** or **Command-Left Arrow** / **Command-Right Arrow**
+outside text editing to step Back and Forward; inside the Find bar and page text inputs,
+Command-Left and Command-Right keep standard macOS beginning- and end-of-line cursor
+motion. View on GitHub popovers keep their own Back and Forward navigation unchanged.
+
+On the right side of the title bar beside the project mark sit two frameless buttons
+with matching hover highlights and native tooltips (leaving the center of the title bar
+open for dragging): a link icon to copy the full local Metabrowser server URL, and a
+compact clickable URL button with a trailing outward arrow that abbreviates long
+addresses and opens the full URL in your default browser.
 
 Edit > Find (Command-F) opens a find bar above the page.
 It searches as a browser’s find does: the whole page, the navigation pane included,

@@ -693,8 +693,29 @@ check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
    Click the link icon and check that it briefly shows a checkmark while the address
    stays visible as plain text.
    Paste into a text field and check for the full local URL of `deep.md`. Click the
-   outward arrow beside the link icon and verify that the default browser opens that
-   same URL.
+   local URL button (with its trailing outward arrow) beside the link icon and verify
+   that the default browser opens that same URL. Press Command-Left Arrow and
+   Command-Right Arrow on the page and confirm they step Back and Forward identically to
+   Command-[ and Command-] (with a subtle `#preview-pane` directional transition and a
+   brief highlight pulse on the matching title-bar arrow, while the sidebar stays
+   stationary). Focus the Find bar or Quick Search (`/`), type text, and confirm
+   Command-Left Arrow and Command-Right Arrow move the caret to the start and end of the
+   line without navigating history.
+   Swipe two fingers right and left on the trackpad: confirm a translucent
+   rounded-square edge chevron tracks your fingers without shifting the sidebar or
+   window frame, pulling back cancels cleanly, and releasing past the threshold
+   navigates immediately.
+   Hover the Back/Forward arrows (both enabled and disabled), the link copy icon, and
+   the unified clickable URL + trailing outward-arrow button on the right of the title
+   bar to confirm consistent hover highlights, pointing-hand cursors, and native
+   tooltips (`Back (⌘← or ⌘[)`, `Forward (⌘→ or ⌘])`, `Copy local URL`,
+   `Open in default browser`). Open a wide split diff or wide CSV table, scroll
+   horizontally into it, and confirm a two-finger horizontal scroll moves the content
+   instead of hijacking Back/Forward mid-scroll.
+   Enter fullscreen and confirm the title bar and edge indicator lay out cleanly without
+   crashing. Toggle System Settings > Trackpad > “Swipe between pages” off and confirm
+   trackpad history swipes stop while shortcuts and buttons still work.
+   Open View on GitHub and confirm the popover’s own Back/Forward behavior is unchanged.
 2. **Find and zoom.** Command-F opens the find bar over the page, typing `deep`
    highlights it, and Command-G moves to the next match.
    Zoom In (Command-=) and Zoom Out (Command-Minus) zoom the page, and Actual Size
