@@ -4315,8 +4315,11 @@ declare global {
     revision: string | null;
     generation: string | null;
     refreshing: boolean;
+    hold: Readonly<{
+      reason: "rate_limit" | "budget_floor" | "self_ceiling" | "backoff";
+      retry_at: string | null;
+    }> | null;
     last_refresh: Record<string, unknown> | null;
-    rate_limit_reset_at: string | null;
     latest_release_id: string | null;
     rows: ReadonlyArray<Record<string, unknown>>;
     next_after: string | null;

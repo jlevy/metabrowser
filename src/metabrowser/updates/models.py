@@ -56,7 +56,9 @@ CANONICAL_UPDATE_KINDS: Final[frozenset[str]] = frozenset(
     }
 )
 
-type SourceState = Literal["ready", "pending", "stale", "failed", "unsupported"]
+# A source's coverage: ``pending`` while its data is on its way, and ``held`` when an ask
+# for it would be refused now (a GitHub refresh hold, whose reason is the coverage's).
+type SourceState = Literal["ready", "pending", "held", "stale", "failed", "unsupported"]
 
 
 class UpdatesWindow(StrEnum):

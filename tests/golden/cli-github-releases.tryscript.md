@@ -60,8 +60,8 @@ status: 200
   "revision": null,
   "generation": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
-  "rate_limit_reset_at": null,
   "latest_release_id": null,
   "rows": [],
   "next_after": null,
@@ -104,8 +104,8 @@ status: 200
   "revision": null,
   "generation": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
-  "rate_limit_reset_at": null,
   "latest_release_id": null,
   "rows": [],
   "next_after": null,
@@ -141,8 +141,8 @@ status: 200
   "revision": "8dbd26399ac38438691093fc7d8a73658b74a33dafe8d2d26a782de0d1822ec4",
   "generation": "8dbd26399ac38438",
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -222,8 +222,8 @@ status: 202
     "revision": "8dbd26399ac38438691093fc7d8a73658b74a33dafe8d2d26a782de0d1822ec4",
     "generation": "8dbd26399ac38438",
     "refreshing": true,
+    "hold": null,
     "last_refresh": null,
-    "rate_limit_reset_at": null,
     "latest_release_id": "RE_kwDOrel0012",
     "rows": [
       {
@@ -480,13 +480,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -794,13 +794,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -945,13 +945,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -1096,13 +1096,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -1182,13 +1182,13 @@ status: 200
     "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
     "generation": "0bddc1a1fc0a32f7",
     "refreshing": false,
+    "hold": null,
     "last_refresh": {
       "outcome": "succeeded",
       "message": null,
       "reset_at": null,
       "at": "[TIMESTAMP]"
     },
-    "rate_limit_reset_at": null,
     "latest_release_id": "RE_kwDOrel0012",
     "rows": [
       {

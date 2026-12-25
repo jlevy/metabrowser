@@ -44,7 +44,7 @@ from typing import Any, Final, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -109,12 +109,17 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
+    RefreshHold,
+    RefreshVerdict,
     Unwritten,
+    budget_signature,
     check_hold,
     failure_stamp,
     rate_hold,
     record_failure,
+    snapshot_verdict,
     source_matches,
+    verdict_hold,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
@@ -290,8 +295,8 @@ class ReleasesEnvelope(TypedDict):
     revision: str | None
     generation: str | None
     refreshing: bool
+    hold: RefreshHold | None
     last_refresh: dict[str, Any] | None
-    rate_limit_reset_at: str | None
     latest_release_id: str | None
     rows: list[dict[str, Any]]
     next_after: str | None
@@ -1247,18 +1252,14 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
     return rate_hold(repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None))
 
 
-def refresh_wanted_from_snapshot(
+def refresh_verdict_from_snapshot(
     repository: ListedRepository,
     snapshot: ReleasesSnapshot,
     *,
     retry: bool = False,
     speculative: bool = False,
-) -> bool:
-    """Decide whether a releases refresh is due using a pre-read snapshot (zero extra SQLite reads)."""
-    if _rate_hold_from_snapshot(repository, snapshot) is not None:
-        return False
-    if retry:
-        return True
+) -> RefreshVerdict:
+    """What a releases ask gets now, from a pre-read snapshot (zero extra SQLite reads)."""
     stamp = last_refresh(repository.home, repository.source, snapshot)
     # Self-heal immediately if a previously succeeded row lost its Tier 2 blob on disk.
     blob_lost = (
@@ -1268,9 +1269,39 @@ def refresh_wanted_from_snapshot(
         and stamp is not None
         and stamp.outcome == "succeeded"
     )
-    if not blob_lost and remaining_freshness(stamp) > 0:
-        return False
-    return gh_budget.admission(("core",), now=pull_list.utc_now(), speculative=speculative).admitted
+    return snapshot_verdict(
+        held=_rate_hold_from_snapshot(repository, snapshot),
+        retry=retry,
+        stamp=stamp,
+        fresh_for_s=0.0 if blob_lost else REPO_RELEASES_FRESH_FOR_S,
+        resources=("core",),
+        speculative=speculative,
+    )
+
+
+def refresh_wanted_from_snapshot(
+    repository: ListedRepository,
+    snapshot: ReleasesSnapshot,
+    *,
+    retry: bool = False,
+    speculative: bool = False,
+) -> bool:
+    """Decide whether a releases refresh is due using a pre-read snapshot (zero extra SQLite reads)."""
+    verdict = refresh_verdict_from_snapshot(
+        repository, snapshot, retry=retry, speculative=speculative
+    )
+    return verdict == "due"
+
+
+def envelope_hold(
+    view: ReleasesView, snapshot: ReleasesSnapshot, verdict: RefreshVerdict | None = None
+) -> RefreshHold | None:
+    """The hold *verdict*, or else an automatic ask for *view*, meets now; none while its job runs."""
+    if view.repository is None or view.refreshing:
+        return None
+    if verdict is None:
+        verdict = refresh_verdict_from_snapshot(view.repository, snapshot)
+    return verdict_hold(verdict)
 
 
 def refresh_wanted(
@@ -1943,8 +1974,12 @@ def build_releases_envelope(
     snapshot: ReleasesSnapshot,
     *,
     query: ReleasesQuery | None = None,
+    verdict: RefreshVerdict | None = None,
 ) -> ReleasesEnvelope:
-    """Project a pre-read :class:`ReleasesSnapshot` into ``GET /api/plugin/github/releases``."""
+    """Project a pre-read :class:`ReleasesSnapshot` into ``GET /api/plugin/github/releases``.
+
+    Its ``hold`` is *verdict*'s, the one the caller's ask met, or else an automatic ask's.
+    """
     effective_query = query if query is not None else ReleasesQuery()
     repository = view.repository
     if repository is None:
@@ -1960,8 +1995,8 @@ def build_releases_envelope(
             revision=None,
             generation=None,
             refreshing=False,
+            hold=None,
             last_refresh=None,
-            rate_limit_reset_at=None,
             latest_release_id=None,
             rows=[],
             next_after=None,
@@ -1975,8 +2010,7 @@ def build_releases_envelope(
     stamp = last_refresh(repository.home, repository.source, snapshot)
     last_refresh_wire = stamp.model_dump(exclude={"reader"}) if stamp is not None else None
     fresh_s = remaining_freshness(stamp)
-    hold = _rate_hold_from_snapshot(repository, snapshot)
-    rate_limit_reset_at = hold.reset_at if hold is not None else None
+    hold = envelope_hold(view, snapshot, verdict)
 
     backing: Literal["releases", "repo_metadata", "none"] = "none"
     all_releases: tuple[ReleaseSummary, ...] = ()
@@ -2033,8 +2067,8 @@ def build_releases_envelope(
             revision=None,
             generation=None,
             refreshing=view.refreshing,
+            hold=hold,
             last_refresh=last_refresh_wire,
-            rate_limit_reset_at=rate_limit_reset_at,
             latest_release_id=None,
             rows=[],
             next_after=None,
@@ -2085,8 +2119,8 @@ def build_releases_envelope(
         revision=revision,
         generation=generation,
         refreshing=view.refreshing,
+        hold=hold,
         last_refresh=last_refresh_wire,
-        rate_limit_reset_at=rate_limit_reset_at,
         latest_release_id=latest_id,
         rows=[_project_release_wire(rel) for rel in page_items],
         next_after=next_after,
@@ -2295,6 +2329,7 @@ def _read_releases_cache_token(
         "db": db_part,
         "unwritten": _stamp_signature(unwritten),
         "meta_unwritten": _stamp_signature(meta_unwritten),
+        "budget": budget_signature(("core",), now_dt),
     }
     encoded = json.dumps(full, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:32]
@@ -2428,6 +2463,7 @@ __all__ = [
     "cached_releases_response",
     "compute_releases_revision",
     "envelope_etag",
+    "envelope_hold",
     "find_cached_release",
     "forget",
     "format_releases_cursor",
@@ -2440,6 +2476,7 @@ __all__ = [
     "read_repo_releases",
     "refresh_repo_releases",
     "refresh_wanted",
+    "refresh_verdict_from_snapshot",
     "refresh_wanted_from_snapshot",
     "releases_envelope",
     "releases_job_key",

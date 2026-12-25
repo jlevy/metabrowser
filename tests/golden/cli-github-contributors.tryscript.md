@@ -60,6 +60,7 @@ status: 200
   "reader": null,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "attributions_by_oid": {},
   "attributions_by_git_id": {},
@@ -97,6 +98,7 @@ status: 200
   "reader": null,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "attributions_by_oid": {},
   "attributions_by_git_id": {},
@@ -129,6 +131,7 @@ status: 202
     "reader": "gh:octo-reader",
     "revision": "7b6fe991d33b3172e256715bf9279c9c3d623871b5a9a9ee582310db4a91573c",
     "refreshing": true,
+    "hold": null,
     "last_refresh": null,
     "attributions_by_oid": {},
     "attributions_by_git_id": {},
@@ -157,6 +160,7 @@ status: 200
   "reader": "gh:octo-reader",
   "revision": "6e4849a6c1987268fb4ef917f529a9611f4a10174c28cd31b9782865494f5fb7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -235,6 +239,7 @@ status: 200
   "reader": "gh:octo-reader",
   "revision": "6e4849a6c1987268fb4ef917f529a9611f4a10174c28cd31b9782865494f5fb7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -313,6 +318,7 @@ status: 200
   "reader": "gh:octo-reader",
   "revision": "8d7be99dc929992d0db6e0c267bb29615e36a8d531af27ef9818859ceee52f40",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -396,6 +402,7 @@ status: 200
     "reader": "gh:octo-reader",
     "revision": "6e4849a6c1987268fb4ef917f529a9611f4a10174c28cd31b9782865494f5fb7",
     "refreshing": false,
+    "hold": null,
     "last_refresh": {
       "outcome": "succeeded",
       "message": null,
@@ -487,6 +494,7 @@ status: 200
   "reader": null,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "attributions_by_oid": {},
   "attributions_by_git_id": {},

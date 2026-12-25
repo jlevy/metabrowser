@@ -1163,6 +1163,8 @@ backoff, rate-hold checks, and unwritten-cache fallback with `repository_snapsho
   unwritten failure. Its `revision` is a deterministic SHA-256 digest of the normalized
   payload and spilled release-notes blob digests (independent of `fetched_at`), and its
   scoped ETag (`envelope_etag`) leaves out the `fresh_for_s` countdown.
+  Its `hold` says when an automatic ask would be refused
+  ([Refresh Holds](#refresh-holds)).
 - **One start.** `POST repo-metadata-refresh` accepts only an optional boolean `retry`
   and returns `refresh`, `repo_metadata`, and `status_route` (`202` on `started` or
   `joined`, `200` on `not_due`, `409` with `not_github` on a non-GitHub root).
@@ -1306,7 +1308,33 @@ in `repo_ops` (`catalog.sqlite3`, under `repo_activity:<reader>`), decoupled fro
   `is_activity_merge` merge OIDs for Tier 1 squash-merge pairing, reporting
   `covers_since`, and superseding fallback `("refs", "ref-moved")` via
   `supersedes_kinds` while `state` is `ready`), sharing one request-scoped read-only
-  SQLite snapshot.
+  SQLite snapshot. With no activity cached, `github-activity` is `held`, its `reason` the
+  hold’s, when the [refresh hold](#refresh-holds) would refuse the automatic ask, and
+  `pending` only when that ask would go ahead.
+
+## Refresh Holds
+
+Repository metadata, activity, releases, and contributors each say in their envelope
+when an automatic ask would be refused, so no reader infers work on its way from
+`absent`. `hold` is null when the ask would go ahead, and otherwise one `RefreshHold`
+(`repository_snapshot.py`): `reason` and `retry_at`, when the next attempt is due, or
+null when nothing names it.
+
+- **One verdict.** `snapshot_verdict` decides both the ask (`refresh_wanted` is its
+  `due`) and the hold, so the two cannot disagree.
+  It reads a rate hold (`rate_limit`, until the reset GitHub named), then `retry`, then
+  the stamp: a failure younger than its freshness window is `backoff` until the window
+  lifts. Past those, the governor’s `gh_budget.admission` refuses below the background
+  floor (`budget_floor`, until the last resource below it resets) or past the self
+  ceiling (`self_ceiling`). `HOLD_REASONS` maps the governor’s reasons, and `HoldReason`
+  lists every one.
+- **Reads stay offline.** The GET computes the automatic ask’s hold from what it already
+  reads and the in-process governor, with no `gh` call; an envelope whose job runs
+  (`refreshing`) names no hold.
+  A POST answers with the hold of the verdict it met.
+  Each ETag covers `hold`. Activity and releases also add the core budget’s admission to
+  the token that keys their read memo, so a hold that begins or lifts rebuilds the
+  envelope, and `/api/updates` with it.
 
 ## Background Prefetch
 

@@ -2037,6 +2037,23 @@ def repo_metadata_entries(origin: Origin | None = None, *, reader: str = READER)
     return {key: ok(key, {"data": repo_metadata_data(origin, reader=reader)})}
 
 
+# When the rate-limited repo-metadata golden's GraphQL budget comes back: pinned far ahead,
+# so the hold it leaves is still in force whenever the transcript runs.
+REPO_METADATA_RATE_RESET: Final = datetime(2100, 1, 1, tzinfo=UTC)
+
+
+def repo_metadata_rate_limited_entries() -> dict[str, Any]:
+    """Fake-gh API entry for a ``RepoPulseMeta`` GitHub refuses with its rate limit."""
+    reset = str(int(REPO_METADATA_RATE_RESET.timestamp()))
+    return {
+        "graphql:repo-metadata": {
+            "status": 403,
+            "headers": {"X-Ratelimit-Remaining": "0", "X-Ratelimit-Reset": reset},
+            "body": {"message": "API rate limit exceeded"},
+        }
+    }
+
+
 def contributor_user_node(
     login: str,
     *,
@@ -3341,6 +3358,11 @@ if __name__ == "__main__":
         install_fake_gh(
             Path(sys.argv[1]).resolve(),
             {"auth": account(), "api": repo_metadata_entries(), "api_failure": None},
+        )
+    elif len(sys.argv) == 3 and sys.argv[2] == "--repo-metadata-rate-limited-gh":
+        install_fake_gh(
+            Path(sys.argv[1]).resolve() / "limited",
+            {"auth": account(), "api": repo_metadata_rate_limited_entries(), "api_failure": None},
         )
     elif len(sys.argv) == 3 and sys.argv[2] == "--contributors-fake-gh":
         _install_contributors_golden_fixture(Path(sys.argv[1]).resolve())

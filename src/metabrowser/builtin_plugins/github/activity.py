@@ -57,7 +57,7 @@ from pydantic import (
 )
 
 from metabrowser import kpress_adapter
-from metabrowser.builtin_plugins.github import gh_budget, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
@@ -117,12 +117,17 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
+    RefreshHold,
+    RefreshVerdict,
     Unwritten,
+    budget_signature,
     check_hold,
     failure_stamp,
     rate_hold,
     record_failure,
+    snapshot_verdict,
     source_matches,
+    verdict_hold,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
@@ -414,6 +419,7 @@ class ActivityEnvelope(TypedDict):
     fresh_for_s: float
     revision: str | None
     refreshing: bool
+    hold: RefreshHold | None
     last_refresh: dict[str, Any] | None
     covers_since: dict[str, str | None]
     activity_items: list[dict[str, Any]]
@@ -1678,6 +1684,25 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
     return rate_hold(repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None))
 
 
+def refresh_verdict_from_snapshot(
+    repository: ListedRepository,
+    snapshot: ActivitySnapshot,
+    *,
+    retry: bool = False,
+    speculative: bool = False,
+) -> RefreshVerdict:
+    """What an ask gets now, from an already-read snapshot (zero extra SQLite reads)."""
+    payload = snapshot.activity_row.payload if snapshot.activity_row is not None else None
+    return snapshot_verdict(
+        held=_rate_hold_from_snapshot(repository, snapshot),
+        retry=retry,
+        stamp=last_refresh(repository.home, repository.source, snapshot),
+        fresh_for_s=effective_freshness_s(payload),
+        resources=("core",),
+        speculative=speculative,
+    )
+
+
 def refresh_wanted_from_snapshot(
     repository: ListedRepository,
     snapshot: ActivitySnapshot,
@@ -1686,15 +1711,21 @@ def refresh_wanted_from_snapshot(
     speculative: bool = False,
 ) -> bool:
     """Decide whether a refresh is due using an already-read snapshot (zero extra SQLite reads)."""
-    if _rate_hold_from_snapshot(repository, snapshot) is not None:
-        return False
-    if retry:
-        return True
-    stamp = last_refresh(repository.home, repository.source, snapshot)
-    payload = snapshot.activity_row.payload if snapshot.activity_row is not None else None
-    if remaining_freshness(stamp, payload) > 0:
-        return False
-    return gh_budget.admission(("core",), now=pull_list.utc_now(), speculative=speculative).admitted
+    verdict = refresh_verdict_from_snapshot(
+        repository, snapshot, retry=retry, speculative=speculative
+    )
+    return verdict == "due"
+
+
+def envelope_hold(
+    view: ActivityView, snapshot: ActivitySnapshot, verdict: RefreshVerdict | None = None
+) -> RefreshHold | None:
+    """The hold *verdict*, or else an automatic ask for *view*, meets now; none while its job runs."""
+    if view.repository is None or view.refreshing:
+        return None
+    if verdict is None:
+        verdict = refresh_verdict_from_snapshot(view.repository, snapshot)
+    return verdict_hold(verdict)
 
 
 def refresh_wanted(
@@ -2288,8 +2319,12 @@ def build_activity_envelope(
     window: UpdatesWindow = UpdatesWindow.d30,
     now_s: int | None = None,
     branches: Sequence[str] = (),
+    verdict: RefreshVerdict | None = None,
 ) -> ActivityEnvelope:
-    """Project a pre-read :class:`ActivitySnapshot` into ``GET /api/plugin/github/activity``."""
+    """Project a pre-read :class:`ActivitySnapshot` into ``GET /api/plugin/github/activity``.
+
+    Its ``hold`` is *verdict*'s, the one the caller's ask met, or else an automatic ask's.
+    """
     repository = view.repository
     empty_pull_velocity: dict[str, Any] = {
         "available": False,
@@ -2320,6 +2355,7 @@ def build_activity_envelope(
             fresh_for_s=0.0,
             revision=None,
             refreshing=False,
+            hold=None,
             last_refresh=None,
             covers_since={"activity": None, "events": None},
             activity_items=[],
@@ -2458,6 +2494,7 @@ def build_activity_envelope(
             fresh_for_s=fresh_s,
             revision=None,
             refreshing=view.refreshing,
+            hold=envelope_hold(view, snapshot, verdict),
             last_refresh=last_refresh_wire,
             covers_since=covers_since,
             activity_items=[],
@@ -2495,6 +2532,7 @@ def build_activity_envelope(
         fresh_for_s=fresh_s,
         revision=revision,
         refreshing=view.refreshing,
+        hold=envelope_hold(view, snapshot, verdict),
         last_refresh=last_refresh_wire,
         covers_since=covers_since,
         activity_items=filtered_activity,
@@ -2931,6 +2969,7 @@ def _read_catalog_cache_token(
         "meta_unwritten": meta_unwritten_sig,
         "aliases": alias_digest,
         "ref_pulls": ref_pulls_token,
+        "budget": budget_signature(("core",), now_dt),
     }
     encoded = json.dumps(full, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:32]
@@ -3964,10 +4003,15 @@ class GithubActivityUpdateSource:
         state: SourceState
         reason: str | None = None
         supersedes: frozenset[tuple[str, str]] = frozenset()
+        hold = verdict_hold(refresh_verdict_from_snapshot(repo, snap))
         if payload is None:
             if stamp is not None and stamp.outcome != "succeeded":
                 state = "failed"
                 reason = stamp.outcome
+            elif hold is not None:
+                # An ask would be refused: the work is held, not on its way.
+                state = "held"
+                reason = hold["reason"]
             else:
                 state = "pending"
                 reason = "not_cached"
@@ -4050,6 +4094,7 @@ __all__ = [
     "compute_activity_revision",
     "effective_freshness_s",
     "envelope_etag",
+    "envelope_hold",
     "forget",
     "github_update_sources",
     "last_refresh",
@@ -4064,6 +4109,7 @@ __all__ = [
     "read_repo_activity",
     "refresh_repo_activity",
     "refresh_wanted",
+    "refresh_verdict_from_snapshot",
     "refresh_wanted_from_snapshot",
     "remaining_freshness",
     "render_release_markdown",

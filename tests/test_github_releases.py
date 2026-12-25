@@ -1057,7 +1057,7 @@ def test_post_single_flight_joining_and_not_due_reads_one_sqlite_snapshot(
 # ── 5. Rate holds, monotonic observed_at, account switch, reader isolation ───
 
 
-def test_cross_key_active_rate_hold_blocks_writes_and_exposes_rate_limit_reset_at(
+def test_cross_key_active_rate_hold_blocks_writes_and_names_its_hold(
     repository: ListedRepository,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1115,10 +1115,10 @@ def test_cross_key_active_rate_hold_blocks_writes_and_exposes_rate_limit_reset_a
         ),
     )
 
-    # GET exposes rate_limit_reset_at and refresh_wanted refuses even retry=True!
+    # GET names the hold and refresh_wanted refuses even retry=True!
     view = ReleasesView(repository, None, False)
     env = releases_envelope(view)
-    assert env["rate_limit_reset_at"] == reset_later
+    assert env["hold"] == {"reason": "rate_limit", "retry_at": reset_later}
     assert not refresh_wanted(repository, retry=True)
 
     # Shared catalog list_refresh:all rate hold also blocks releases refresh with zero gh calls!
@@ -1134,7 +1134,7 @@ def test_cross_key_active_rate_hold_blocks_writes_and_exposes_rate_limit_reset_a
         repository.home, repository.slug, "list_refresh:all", catalog_hold.model_dump_json()
     )
     log_path = _install_gh(tmp_path, monkeypatch, releases_entries())
-    assert releases_envelope(view)["rate_limit_reset_at"] == reset_later
+    assert releases_envelope(view)["hold"] == {"reason": "rate_limit", "retry_at": reset_later}
     assert not refresh_wanted(repository, retry=True)
     asyncio.run(refresh_repo_releases(repository, retry=True))
     assert logged_gh_calls(log_path) == []
@@ -1644,15 +1644,15 @@ def test_releases_absent_catalog_unwritten_rate_hold_expiry_and_freshness_bounda
 
         r_held = client.get(RELEASES_ROUTE)
         assert r_held.status_code == 200
-        assert r_held.json()["rate_limit_reset_at"] == reset_at
+        assert r_held.json()["hold"] == {"reason": "rate_limit", "retry_at": reset_at}
         etag_held = r_held.headers["etag"]
 
         # While still held, conditional GET returns 304.
         assert client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held}).status_code == 304
 
-        # Once clock passes reset_at, conditional GET MUST return 200 with cleared reset_at!
+        # Once clock passes reset_at, conditional GET MUST return 200 without the rate limit!
         fixed_clock[0] = FETCHED_AT + timedelta(seconds=180)
         r_expired = client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held})
         assert r_expired.status_code == 200
-        assert r_expired.json()["rate_limit_reset_at"] is None
+        assert (r_expired.json()["hold"] or {}).get("reason") != "rate_limit"
         assert r_expired.headers["etag"] != etag_held
