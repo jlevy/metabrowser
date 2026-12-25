@@ -1190,7 +1190,13 @@ read-only caches.
   Null and non-user handles are negatively cached as empty-payload tombstones
   (`payload_json = ""`) in `contributor_profiles` for `CONTRIBUTOR_PROFILES_TTL_S` so
   repeat visits reach `200` `not_due` without spending GraphQL points while reads skip
-  tombstones cleanly. Both queries verify `viewer.login` and `asked_repository`, validate
+  tombstones cleanly. A commit GitHub answers null for, as it does for one not pushed
+  yet, is recorded as an `absent` row of `commit_attributions` and not asked for again
+  until `ABSENT_COMMIT_FRESH_FOR_S` has passed; the constant’s comment in
+  `contributors.py` gives the reason for the bound.
+  An `absent` row never reaches the envelope: `attributions_by_oid` has no key for a
+  commit nothing is known of, and holds null only for one GitHub has and links to no
+  account. Both queries verify `viewer.login` and `asked_repository`, validate
   `website_url` and `html_url` on both write and cache read via `SafeHttpUrl`
   (`safe_http_url`), normalize avatar URLs at both sizes in `avatars.py`
   (`AVATAR_SIZES`, `AvatarUrl80`), bound text fields by JSON-escaped size, and commit
@@ -1212,14 +1218,14 @@ read-only caches.
 - **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
   accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
   `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips
-  `unlinked` OIDs and fresh profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S`
-  unless `retry` is true, and answers `200` `not_due` without spending GraphQL points
-  when every target is already satisfied.
-  Batch refreshes run under `contributors_job_key`, while targeted single-profile
-  requests (`logins` of length 1 with no `sample_oids`) use a dedicated per-login
-  coordinator key (`contributors_login_job_key`), capped at `MAX_CONTRIBUTOR_LOGIN_JOBS`
-  (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
-  behind background batches.
+  `unlinked` OIDs, `absent` OIDs younger than `ABSENT_COMMIT_FRESH_FOR_S`, and fresh
+  profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S` unless `retry` is true, and
+  answers `200` `not_due` without spending GraphQL points when every target is already
+  satisfied. Batch refreshes run under `contributors_job_key`, while targeted
+  single-profile requests (`logins` of length 1 with no `sample_oids`) use a dedicated
+  per-login coordinator key (`contributors_login_job_key`), capped at
+  `MAX_CONTRIBUTOR_LOGIN_JOBS` (`429` `too_many`), and `readers_own` budget so clicking
+  a contributor never waits behind background batches.
 
 ## Repository Activity and Release Notes
 

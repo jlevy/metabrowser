@@ -27,6 +27,7 @@ from metabrowser.builtin_plugins.github import (
     pull_list,
 )
 from metabrowser.builtin_plugins.github.contributors import (
+    ABSENT_COMMIT_FRESH_FOR_S,
     CONTRIBUTORS_ROUTE,
     MAX_CONTRIBUTOR_LOGIN_JOBS,
     MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES,
@@ -565,12 +566,26 @@ def test_tier_a_commit_attribution_immutability_unlinked_and_unpushed(
         ContributorsRefreshRequest(sample_oids=(OID_ALICE,), retry=True),
     )
 
-    # Unpushed commit was NOT cached as unlinked, so once pushed it resolves on auto refresh!
+    # The unpushed commit was NOT cached as unlinked. GitHub's answer that it has no such
+    # commit is kept for ABSENT_COMMIT_FRESH_FOR_S, so asking again at once spends nothing,
+    # though a reader's retry asks whatever is remembered.
     commits[OID_UNPUSHED] = {
         "oid": OID_UNPUSHED,
         "author": {"email": "alice@example.com", "name": "Alice", "user": alice},
     }
     _gh(tmp_path, monkeypatch, contributor_profiles_entries(commits=commits))
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,)))
+    asyncio.run(refresh_contributors(repository, sample_oids=(OID_ALICE, OID_UNPUSHED)))
+    assert logged_gh_calls(tmp_path) == []
+    assert OID_UNPUSHED not in contributors_envelope(view)["attributions_by_oid"]
+    assert refresh_wanted(
+        repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,), retry=True)
+    )
+
+    # Once that time has passed, the commit pushed meanwhile resolves on an automatic refresh.
+    _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S - 1)
+    assert not refresh_wanted(repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,)))
+    _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S)
     assert refresh_wanted(repository, ContributorsRefreshRequest(sample_oids=(OID_UNPUSHED,)))
     asyncio.run(refresh_contributors(repository, sample_oids=(OID_ALICE, OID_UNPUSHED)))
     assert logged_gh_calls(tmp_path) == [
@@ -600,6 +615,163 @@ def test_tier_a_commit_attribution_immutability_unlinked_and_unpushed(
         after["attributions_by_git_id"][contributor_id_for("Bob", "bob@example.com")] == "bob-dev"
     )
     assert "bob-dev" in after["profiles"]
+
+
+def test_absent_commit_answer_never_replaces_what_github_said_of_the_author(
+    repository: ListedRepository,
+) -> None:
+    """A commit GitHub no longer has says nothing new of an author it once answered for."""
+    reader = f"gh:{READER}"
+    t0 = utc_stamp(FETCHED_AT)
+    t1 = utc_stamp(FETCHED_AT + timedelta(seconds=1))
+    t2 = utc_stamp(FETCHED_AT + timedelta(seconds=2))
+    answer = {
+        "viewer": {"login": READER},
+        "repository": {"id": "R_demo", "nameWithOwner": "octo/demo", "c0": None},
+    }
+    # GitHub answered null for the first commit and nothing at all for the second.
+    absent, _profiles = parse_commit_profiles(
+        answer,
+        requested_oids=(OID_UNPUSHED, OID_ALICE_2),
+        expected_login=READER,
+        fetched_at=t0,
+        repository_id="R_demo",
+    )
+    assert absent == [
+        CommitAttributionWrite(
+            oid=OID_UNPUSHED, login=None, email_hash="", status="absent", resolved_at=t0
+        )
+    ]
+
+    def publish(*writes: CommitAttributionWrite, at: str) -> None:
+        assert publish_contributors(
+            repository,
+            reader=reader,
+            attributions=writes,
+            profiles=(),
+            stamp=PullRefreshStamp(outcome="succeeded", at=at, reader=reader),
+        )
+
+    def absent_at(oid: str, at: str) -> CommitAttributionWrite:
+        return CommitAttributionWrite(
+            oid=oid, login=None, email_hash="", status="absent", resolved_at=at
+        )
+
+    publish(
+        CommitAttributionWrite(
+            oid=OID_ALICE,
+            login="octocat",
+            email_hash=hash_email("alice@example.com"),
+            status="resolved",
+            resolved_at=t0,
+        ),
+        CommitAttributionWrite(
+            oid=OID_UNLINKED,
+            login=None,
+            email_hash=hash_email("bob@example.com"),
+            status="unlinked",
+            resolved_at=t0,
+        ),
+        absent_at(OID_UNPUSHED, t0),
+        at=t0,
+    )
+    publish(
+        absent_at(OID_ALICE, t1),
+        absent_at(OID_UNLINKED, t1),
+        absent_at(OID_UNPUSHED, t1),
+        at=t1,
+    )
+    view = ContributorsView(repository=repository, coordinator=None, refreshing=False)
+    env = contributors_envelope(view)
+    # The envelope has no key for the absent commit: only a confirmed answer is `null`.
+    assert env["attributions_by_oid"] == {OID_ALICE: "octocat", OID_UNLINKED: None}
+    assert env["attributions_by_git_id"] == {
+        contributor_id_for("Alice", "alice@example.com"): "octocat"
+    }
+
+    # The commit, pushed, replaces the absent answer with the author GitHub names.
+    publish(
+        CommitAttributionWrite(
+            oid=OID_UNPUSHED,
+            login="octocat",
+            email_hash=hash_email("alice@example.com"),
+            status="resolved",
+            resolved_at=t2,
+        ),
+        at=t2,
+    )
+    assert contributors_envelope(view)["attributions_by_oid"][OID_UNPUSHED] == "octocat"
+
+
+def test_commit_github_lacks_is_asked_for_once_a_freshness_window_through_the_route(
+    pull_origin: Origin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unpushed sample commit costs one query a window, and delays no other commit."""
+    home = tmp_path / "home"
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(home))
+    monkeypatch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
+    _gh(tmp_path, monkeypatch, contributor_profiles_entries(pull_origin))
+    topic, base = pull_origin["topic"], pull_origin["base"]
+
+    def asked_github() -> list[str]:
+        return [call for call in logged_gh_calls(tmp_path) if "contributor-commits" in call]
+
+    with _serving(checkout) as client:
+
+        def ask(**body: Any) -> str:
+            answer = client.post(
+                "/api/plugin/github/contributors-refresh",
+                json=body,
+                headers={"origin": "http://testserver"},
+            )
+            assert answer.status_code in (200, 202)
+            return str(answer.json()["refresh"])
+
+        # The first batch names the unpushed commit beside a pushed one: one query.
+        assert ask(sample_oids=[OID_UNPUSHED, topic]) == "started"
+        first = _wait_for_settle(client)
+        assert first["attributions_by_oid"] == {topic: "octocat"}
+        assert asked_github() == [f"gh api graphql contributor-commits oids={OID_UNPUSHED},{topic}"]
+
+        # Asked for alone, at once: GitHub's answer is remembered, so no job and no query.
+        assert ask(sample_oids=[OID_UNPUSHED]) == "not_due"
+        assert ask(sample_oids=[OID_UNPUSHED], speculative=True) == "not_due"
+        assert asked_github() == []
+
+        # Asked for beside a commit that is due, the query names the due commit alone.
+        assert ask(sample_oids=[OID_UNPUSHED, base]) == "started"
+        second = _wait_for_settle(client)
+        assert second["attributions_by_oid"] == {topic: "octocat", base: None}
+        assert asked_github() == [f"gh api graphql contributor-commits oids={base}"]
+
+        # A reader's retry asks whatever is remembered.
+        assert ask(sample_oids=[OID_UNPUSHED], retry=True) == "started"
+        _wait_for_settle(client)
+        assert asked_github() == [f"gh api graphql contributor-commits oids={OID_UNPUSHED}"]
+
+        # Pushed, the commit is still not asked for inside the window, and resolves after it.
+        pushed = contributor_profiles_entries(
+            commits={
+                OID_UNPUSHED: {
+                    "oid": OID_UNPUSHED,
+                    "author": {
+                        "email": "carol@example.com",
+                        "name": "Carol",
+                        "user": contributor_user_node("maintainer", name="Repo Maintainer"),
+                    },
+                }
+            }
+        )
+        _gh(tmp_path, monkeypatch, pushed)
+        _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S - 1)
+        assert ask(sample_oids=[OID_UNPUSHED]) == "not_due"
+        assert asked_github() == []
+        _later(monkeypatch, ABSENT_COMMIT_FRESH_FOR_S)
+        assert ask(sample_oids=[OID_UNPUSHED]) == "started"
+        resolved = _wait_for_settle(client)
+        assert resolved["attributions_by_oid"][OID_UNPUSHED] == "maintainer"
+        assert asked_github() == [f"gh api graphql contributor-commits oids={OID_UNPUSHED}"]
 
 
 def test_repository_owner_handles_deleted_bot_and_org_without_aborting_batch(

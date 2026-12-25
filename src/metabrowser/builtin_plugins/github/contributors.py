@@ -136,6 +136,17 @@ MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES: Final = 4096
 # click is refused ``too_many`` (429) so request-supplied logins cannot spawn unbounded
 # concurrent ``readers_own`` tasks while already-running logins still join cleanly.
 MAX_CONTRIBUTOR_LOGIN_JOBS: Final = 8
+# How long GitHub's answer that it has no such commit is kept before the commit is asked
+# for again (an ``absent`` row of ``commit_attributions``). A sample commit GitHub lacks is
+# one not pushed yet, and without the answer every view of a page asked for it again:
+# opening Overview and then Contributors on a six-author fixture sent four queries that
+# named one unpushed commit, a GraphQL point and a job each, and the tab's other authors
+# waited behind them (real server, fake ``gh``, 2026-12-25). The answer changes when the
+# commit is pushed, the event ``FRESHNESS_WINDOW_S`` is sized for, so that window bounds
+# it: inside one the views of a page share one answer, and a reader who pushes and looks
+# again a minute later is asked for afresh. The hour a profile tombstone lasts
+# (``CONTRIBUTOR_PROFILES_TTL_S``) would leave a pushed author unnamed that long.
+ABSENT_COMMIT_FRESH_FOR_S: Final = FRESHNESS_WINDOW_S
 # Bounded repository-wide scan over ``pulls`` matching ``pull_catalog._HEADS_SCAN_ROWS`` and
 # ``_HEADS_READ_OPCODES`` (measured 2026-12-21 on a 250,000-PR SQLite catalog: scanning the
 # newest 50,000 rows via ``ORDER BY number DESC LIMIT ?`` takes ~433k opcodes and ~29 ms,
@@ -220,12 +231,18 @@ class _ContributorsRefreshOp(_Model):
 
 @dataclass(frozen=True, slots=True)
 class CommitAttributionWrite:
-    """One verified commit-to-GitHub-login attribution ready to upsert."""
+    """What GitHub answered for one commit, ready to upsert.
+
+    ``resolved`` names the author's account and ``unlinked`` says GitHub knows the commit
+    and links its author to none. ``absent`` says GitHub has no such commit, which says
+    nothing of its author: it carries no login and no email hash, is kept for
+    :data:`ABSENT_COMMIT_FRESH_FOR_S`, and never reaches the envelope.
+    """
 
     oid: str
     login: str | None
     email_hash: str
-    status: Literal["resolved", "unlinked"]
+    status: Literal["resolved", "unlinked", "absent"]
     resolved_at: str
 
 
@@ -672,9 +689,25 @@ def parse_commit_profiles(
     attributions: list[CommitAttributionWrite] = []
     profiles_by_cf: dict[str, tuple[ContributorProfile, str, str]] = {}
     for idx, oid in enumerate(requested_oids):
-        raw_commit = repo.get(f"c{idx}")
-        if raw_commit is None or not isinstance(raw_commit, Mapping):
-            # Missing or unpushed commit: do not cache as unlinked.
+        alias = f"c{idx}"
+        if alias not in repo:
+            # GitHub did not answer for this commit, so nothing is learned of it.
+            continue
+        raw_commit = repo[alias]
+        if raw_commit is None:
+            # GitHub has no such commit, as one not pushed yet: remembered as absent, never
+            # as unlinked, so it is not asked for again until the answer can have changed.
+            attributions.append(
+                CommitAttributionWrite(
+                    oid=oid,
+                    login=None,
+                    email_hash="",
+                    status="absent",
+                    resolved_at=fetched_at,
+                )
+            )
+            continue
+        if not isinstance(raw_commit, Mapping):
             continue
         returned_oid = raw_commit.get("oid")
         if not isinstance(returned_oid, str) or returned_oid.lower() != oid:
@@ -777,6 +810,15 @@ def _is_profile_stale(fetched_at: str, *, now: datetime) -> bool:
     except ValueError:
         return True
     return age >= CONTRIBUTOR_PROFILES_TTL_S
+
+
+def _is_absent_answer_stale(resolved_at: str, *, now: datetime) -> bool:
+    """Whether GitHub's answer that it has no such commit is old enough to ask again."""
+    try:
+        age = (now - pull_list.parse_stamp(resolved_at)).total_seconds()
+    except ValueError:
+        return True
+    return age >= ABSENT_COMMIT_FRESH_FOR_S
 
 
 def _select_refresh_ops(db: sqlite3.Connection, *, source: str) -> list[_ContributorsRefreshOp]:
@@ -1023,6 +1065,8 @@ def _read_snapshot_in_tx(
                         attributions_by_git_id[git_id] = canonical_login
             elif status == "unlinked" and login is None:
                 attributions_by_oid[oid] = None
+            # An ``absent`` row is what the next refresh consults (``filter_due_targets``):
+            # the envelope has no key for its commit, as for one never asked for.
 
     # Precedence: repo alias > global alias > verified commit_attributions > local Git.
     for git_id, alias_login in aliases.by_git_id.items():
@@ -1301,7 +1345,9 @@ def filter_due_targets(
     """Return ``(due_oids, due_logins)`` not already satisfied by cached v8 tables.
 
     Always skips ``'resolved'`` commit attributions (immutable); skips ``'unlinked'``
-    attributions unless *retry* is True; skips profiles whose ``fetched_at`` age is below
+    attributions unless *retry* is True; skips ``'absent'`` ones, commits GitHub answered
+    it does not have, younger than :data:`ABSENT_COMMIT_FRESH_FOR_S` unless *retry* is
+    True; skips profiles whose ``fetched_at`` age is below
     :data:`~metabrowser.settings.CONTRIBUTOR_PROFILES_TTL_S` unless *retry* is True.
     """
     if not sample_oids and not logins:
@@ -1348,18 +1394,24 @@ def filter_due_targets(
         if sample_oids:
             placeholders = ",".join("?" for _ in sample_oids)
             existing_oids = {
-                str(oid): str(status)
-                for oid, status in db.execute(
-                    "SELECT oid, status FROM commit_attributions "
+                str(oid): (str(status), str(resolved_at))
+                for oid, status, resolved_at in db.execute(
+                    "SELECT oid, status, resolved_at FROM commit_attributions "
                     f"WHERE reader = ? AND source = ? AND oid IN ({placeholders})",
                     (target_reader, repository.source, *sample_oids),
                 ).fetchall()
             }
             for oid in sample_oids:
-                status = existing_oids.get(oid)
+                status, answered_at = existing_oids.get(oid, ("", ""))
                 if status == "resolved":
                     continue
                 if status == "unlinked" and not retry:
+                    continue
+                if (
+                    status == "absent"
+                    and not retry
+                    and not _is_absent_answer_stale(answered_at, now=moment)
+                ):
                     continue
                 due_oids.append(oid)
 
@@ -1527,6 +1579,10 @@ def publish_contributors(
                 if prior_attr is not None and prior_attr[0] == repository.source:
                     prior_status, prior_at = str(prior_attr[1]), str(prior_attr[2])
                     if prior_status == "resolved" and attr.status != "resolved":
+                        continue
+                    if attr.status == "absent" and prior_status == "unlinked":
+                        # GitHub no longer has the commit, which says nothing new of its
+                        # author: what it answered while it had the commit stands.
                         continue
                     if _is_strictly_newer_timestamp(prior_at, attr.resolved_at):
                         continue
@@ -2055,6 +2111,7 @@ def start_refresh(
 
 
 __all__ = [
+    "ABSENT_COMMIT_FRESH_FOR_S",
     "CONTRIBUTORS_ROUTE",
     "MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES",
     "MAX_CONTRIBUTOR_LOGIN_JOBS",
