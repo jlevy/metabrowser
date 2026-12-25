@@ -2,6 +2,7 @@
 // Standalone Releases, and Two-Column Branches and Tags) plus shared pure helpers reused
 // by `activity-model.js`.
 
+import { noticeOffer } from "./github-notice.js";
 import {
   deduplicateContributorTotals,
   normalizeActorWithLookup,
@@ -75,13 +76,7 @@ export function refreshOutcomeSdk() {
  *   section: "releases" | "refs" | null,
  * }>} ParsedPulseFragment
  *
- * @typedef {Readonly<{
- *   show: boolean,
- *   severity: "warning" | "error" | null,
- *   message: string | null,
- *   actionLabel: "Fetch" | "Retry" | "Reset saved data" | null,
- *   actionKind?: "retry" | "reset_data" | null,
- * }>} GitHubActivityNotice
+ * @typedef {import("./github-notice.js").GitHubNotice} GitHubActivityNotice
  *
  * @typedef {Readonly<{
  *   start: string,
@@ -470,10 +465,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
   let noticeSeverity = null;
   /** @type {string | null} */
   let noticeMessage = null;
-  /** @type {"Fetch" | "Retry" | "Reset saved data" | null} */
-  let noticeAction = null;
-  /** @type {"retry" | "reset_data" | null} */
-  let noticeActionKind = null;
+  let offer = noticeOffer(null);
 
   if (options.isGithub && !options.pinStale) {
     const sdk = refreshOutcomeSdk();
@@ -495,14 +487,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
         failureKind === "rate_limited"
           ? sdk.rateLimitText(resetAt)
           : sdk.refreshFailureText(failureKind, {}, fallback);
-      noticeAction =
-        policy.action === "reset_data"
-          ? "Reset saved data"
-          : policy.action === "retry"
-            ? "Retry"
-            : null;
-      noticeActionKind =
-        policy.action === "reset_data" ? "reset_data" : policy.action === "retry" ? "retry" : null;
+      offer = noticeOffer(policy.action);
     } else if (!ghHasData && options.ghError) {
       const errObj =
         typeof options.ghError === "object" && options.ghError !== null
@@ -513,14 +498,12 @@ export function describeGitHubActivityNotice(ghAct, options) {
         showNotice = true;
         noticeSeverity = "warning";
         noticeMessage = sdk.rateLimitText(null);
-        noticeAction = "Retry";
-        noticeActionKind = "retry";
+        offer = noticeOffer("retry");
       } else if (errStatus !== 409) {
         showNotice = true;
         noticeSeverity = "error";
         noticeMessage = fallback;
-        noticeAction = "Retry";
-        noticeActionKind = "retry";
+        offer = noticeOffer("retry");
       }
     }
   }
@@ -528,8 +511,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
     show: showNotice,
     severity: noticeSeverity,
     message: noticeMessage,
-    actionLabel: noticeAction,
-    ...(noticeActionKind !== null ? { actionKind: noticeActionKind } : {}),
+    ...offer,
   });
 }
 

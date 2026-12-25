@@ -13,6 +13,8 @@ const { pathToFileURL } = require("node:url");
 const root = path.resolve(__dirname, "../..");
 const fixture = (name) =>
   JSON.parse(fs.readFileSync(path.join(root, "tests/fixtures", name), "utf8"));
+// What a notice's button says for each policy action that offers one.
+const OFFERS = { retry: "Retry", reset_data: "Reset saved data" };
 const files = fixture("github-pull-files-responses.json");
 const pages = fixture("github-pull-page-responses.json");
 for (const answer of Object.values(pages)) {
@@ -258,7 +260,7 @@ globalThis.window = {
       );
       assert.equal(
         pulseDesc.metadataStatus.actionLabel,
-        policy.action === "retry" ? "Retry" : null,
+        OFFERS[policy.action] ?? null,
         `repo-pulse actionLabel for ${outcome}`,
       );
       if (outcome === "rate_limited") {
@@ -306,7 +308,7 @@ globalThis.window = {
       );
       assert.equal(
         contribDesc.githubNotice.actionLabel,
-        policy.action === "retry" ? "Retry" : null,
+        OFFERS[policy.action] ?? null,
         `contributors actionLabel for ${outcome}`,
       );
       if (outcome === "rate_limited") {
@@ -340,7 +342,7 @@ globalThis.window = {
     );
     assert.equal(
       pulseStale.metadataStatus.actionLabel,
-      policy.action === "retry" ? "Retry" : null,
+      OFFERS[policy.action] ?? null,
       `stale repo-pulse action ${outcome}`,
     );
     assert(!String(pulseStale.metadataStatus.noticeText).includes(RAW_SECRET));
@@ -372,7 +374,7 @@ globalThis.window = {
     );
     assert.equal(
       contribStale.githubNotice.actionLabel,
-      policy.action === "retry" ? "Retry" : null,
+      OFFERS[policy.action] ?? null,
       `stale contributors action ${outcome}`,
     );
     assert(!String(contribStale.githubNotice.message).includes(RAW_SECRET));

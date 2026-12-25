@@ -19,6 +19,7 @@ import {
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
+import { createGitHubNoticePainter } from "./github-notice.js";
 import { exactTimestampTip, headingTallyHtml, renderDigestLinkRow } from "./pulse-digest-rows.js";
 import {
   buildGuideDensityMap,
@@ -637,7 +638,9 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {{avatarUrl: string | null, identityEl: HTMLElement | null}} */
   const profileAvatarCache = { avatarUrl: null, identityEl: null };
 
-  let lastNoticeSig = "";
+  const paintNotice = createGitHubNoticePainter(noticeSlot, "notice folder-contributors-notice");
+  /** @type {readonly unknown[]} */
+  let noticeRows = [];
   let lastStatusSig = "";
   let lastTimelineSig = "";
   let lastFreshnessSig = "";
@@ -849,77 +852,25 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /**
    * Paint a notice box when GitHub enrichment failed visibly without cached data.
    *
-   * @param {import("./contributors-model.js").ContributorsViewDescription["githubNotice"]} notice
+   * @param {import("./github-notice.js").GitHubNotice} notice
    * @param {readonly unknown[]} rawRows
    */
   function paintGitHubNotice(notice, rawRows) {
-    const sig = JSON.stringify(notice);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!notice.show || !notice.message) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const box = doc.createElement("div");
-    box.className = "notice folder-contributors-notice";
-    if (notice.severity === "error") {
-      box.setAttribute("data-severity", "error");
-      box.setAttribute("role", "alert");
-    } else {
-      box.setAttribute("data-severity", "warning");
-      box.setAttribute("role", "status");
-    }
-    const msg = doc.createElement("span");
-    msg.textContent = notice.message;
-    box.append(msg);
-    if (notice.actionLabel && ghHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = notice.actionLabel;
-      btn.addEventListener("click", () => {
-        lastAutoEnrichSig = null;
-        batchedEnrichOids.clear();
-        attemptedUnlinkedOids.clear();
-        const targets = collectEnrichmentTargets(rawRows, null);
-        const runRefresh = () =>
-          ghHandle
-            ?.refresh({
-              sample_oids: [...targets.sampleOids],
-              logins: [...targets.logins],
-              retry: true,
-            })
-            .catch(() => {});
-        if (notice.actionKind === "reset_data") {
-          btn.disabled = true;
-          void fetch("/api/plugin/github/cache-clear", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: "{}",
-          })
-            .then((response) => {
-              if (!response.ok) {
-                msg.textContent = "Could not reset saved GitHub data.";
-                btn.disabled = false;
-                return;
-              }
-              return runRefresh();
-            })
-            .catch(() => {
-              msg.textContent = "Could not reset saved GitHub data.";
-              btn.disabled = false;
-            });
-          return;
-        }
-        void runRefresh();
-      });
-      box.append(btn);
-    }
-    noticeSlot.replaceChildren(box);
-    noticeSlot.hidden = false;
+    noticeRows = rawRows;
+    paintNotice(notice, ghHandle === null ? null : refreshFromNotice);
+  }
+
+  /** Fetch again for the rows shown now, forgetting which of them were already asked for. */
+  function refreshFromNotice() {
+    lastAutoEnrichSig = null;
+    batchedEnrichOids.clear();
+    attemptedUnlinkedOids.clear();
+    const targets = collectEnrichmentTargets(noticeRows, null);
+    return ghHandle?.refresh({
+      sample_oids: [...targets.sampleOids],
+      logins: [...targets.logins],
+      retry: true,
+    });
   }
 
   /** @param {import("./contributors-model.js").ContributorsViewDescription["freshness"]} freshness */

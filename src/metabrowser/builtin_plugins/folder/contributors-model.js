@@ -6,6 +6,7 @@
 // (`GET /api/plugin/github/contributors`), never leaking raw personal emails outside the
 // explicit merged-identities disclosure (`include_identities=1`).
 
+import { noticeOffer } from "./github-notice.js";
 import {
   buildResponsiveAxisTicks,
   describeBucketUnit,
@@ -173,13 +174,7 @@ function refreshOutcomeSdk() {
  *     updatedEpoch: number | null,
  *     refreshing: boolean,
  *   }>,
- *   githubNotice: Readonly<{
- *     show: boolean,
- *     severity: "warning" | "error" | null,
- *     message: string | null,
- *     actionLabel: "Fetch" | "Retry" | "Reset saved data" | null,
- *     actionKind?: "retry" | "reset_data" | null,
- *   }>,
+ *   githubNotice: import("./github-notice.js").GitHubNotice,
  *   summary: Readonly<{
  *     contributorsTotal: number,
  *     contributorsMatching: number,
@@ -1343,15 +1338,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
                 {},
                 "Could not load GitHub contributor profiles; showing local Git data.",
               ),
-        actionLabel:
-          policy.action === "reset_data"
-            ? "Reset saved data"
-            : policy.action === "retry"
-              ? "Retry"
-              : null,
-        ...(policy.action === "reset_data" || policy.action === "retry"
-          ? { actionKind: policy.action }
-          : {}),
+        ...noticeOffer(policy.action),
       });
     } else if (!ghHasData && options.ghError) {
       const errObj =
@@ -1365,8 +1352,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         message: isRateLimited
           ? sdk.rateLimitText(null)
           : "Could not load GitHub contributor profiles; showing local Git data.",
-        actionLabel: "Retry",
-        actionKind: "retry",
+        ...noticeOffer("retry"),
       });
     }
   }

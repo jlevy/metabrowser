@@ -15,6 +15,7 @@
 // `"github-contributors"`, and `"pulls"`) with zero duplicate fetches. Plain folders and
 // subfolders return `null` from `resolve()` and issue zero requests.
 
+import { createGitHubNoticePainter, noticeOffer } from "./github-notice.js";
 import {
   createStaticRefChip,
   deduplicateContributorTotals,
@@ -385,10 +386,8 @@ function refreshOutcomeSdk() {
  *     pending: boolean,
  *     showNotice: boolean,
  *     noticeText: string | null,
- *     actionLabel: "Fetch" | "Retry" | "Reset saved data" | null,
- *     actionKind?: "retry" | "reset_data" | null,
  *     severity: "error" | "warning" | null,
- *   }>,
+ *   }> & import("./github-notice.js").GitHubNoticeOffer,
  *   about: Readonly<{
  *     description: string | null,
  *     homepage: Readonly<{url: string, label: string}> | null,
@@ -925,10 +924,7 @@ export function describeRepoPulse(
   let showNotice = false;
   /** @type {string | null} */
   let noticeText = null;
-  /** @type {"Fetch" | "Retry" | "Reset saved data" | null} */
-  let actionLabel = null;
-  /** @type {"retry" | "reset_data" | null} */
-  let actionKind = null;
+  let offer = noticeOffer(null);
   /** @type {"error" | "warning" | null} */
   let severity = null;
 
@@ -953,22 +949,14 @@ export function describeRepoPulse(
         outcome === "rate_limited"
           ? sdk.rateLimitText(resetAt)
           : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
-      actionLabel =
-        policy.action === "reset_data"
-          ? "Reset saved data"
-          : policy.action === "retry"
-            ? "Retry"
-            : null;
-      actionKind =
-        policy.action === "reset_data" ? "reset_data" : policy.action === "retry" ? "retry" : null;
+      offer = noticeOffer(policy.action);
       severity = policy.severity;
     }
   }
   if (isGithub && !standing && !showNotice && hasMetaError && !pinStale) {
     showNotice = true;
     noticeText = "Could not load GitHub repository metadata.";
-    actionLabel = "Retry";
-    actionKind = "retry";
+    offer = noticeOffer("retry");
     severity = "error";
   }
 
@@ -1068,8 +1056,7 @@ export function describeRepoPulse(
     pending: metaPending,
     showNotice,
     noticeText,
-    actionLabel,
-    ...(actionKind !== null ? { actionKind } : {}),
+    ...offer,
     severity,
   });
 
@@ -2033,7 +2020,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   const contributorCache = new Map();
 
   let disposed = false;
-  let lastNoticeSig = "";
+  const paintMetadataNotice = createGitHubNoticePainter(noticeSlot, "notice repo-pulse-notice");
   let lastAboutSig = "";
   let lastRailSig = "";
   let lastHistorySig = "";
@@ -2065,61 +2052,16 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
   /** @param {RepoPulseDescription["metadataStatus"]} status */
   function paintNotice(status) {
-    const sig = JSON.stringify(status);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!status.showNotice || !status.noticeText) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const notice = doc.createElement("div");
-    notice.className = "notice repo-pulse-notice";
-    if (status.severity === "error") {
-      notice.setAttribute("data-severity", "error");
-      notice.setAttribute("role", "alert");
-    } else {
-      notice.setAttribute("data-severity", "warning");
-      notice.setAttribute("role", "status");
-    }
-    const text = doc.createElement("span");
-    text.textContent = status.noticeText;
-    notice.append(text);
-    if (status.actionLabel && metadataHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = status.actionLabel;
-      btn.addEventListener("click", () => {
-        if (status.actionKind === "reset_data") {
-          btn.disabled = true;
-          void fetch("/api/plugin/github/cache-clear", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: "{}",
-          })
-            .then((response) => {
-              if (!response.ok) {
-                text.textContent = "Could not reset saved GitHub data.";
-                btn.disabled = false;
-                return;
-              }
-              return metadataHandle.refresh().catch(() => {});
-            })
-            .catch(() => {
-              text.textContent = "Could not reset saved GitHub data.";
-              btn.disabled = false;
-            });
-          return;
-        }
-        void metadataHandle.refresh().catch(() => {});
-      });
-      notice.append(btn);
-    }
-    noticeSlot.replaceChildren(notice);
-    noticeSlot.hidden = false;
+    paintMetadataNotice(
+      {
+        show: status.showNotice,
+        severity: status.severity,
+        message: status.noticeText,
+        actionLabel: status.actionLabel,
+        actionKind: status.actionKind,
+      },
+      metadataHandle === null ? null : () => metadataHandle.refresh(),
+    );
   }
 
   /**
@@ -3011,8 +2953,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       if (slot instanceof HTMLElement) {
         slot.hidden = true;
       }
-      noticeSlot.replaceChildren();
-      noticeSlot.hidden = true;
+      paintMetadataNotice({ show: false, severity: null, message: null, actionLabel: null }, null);
       aboutEl.replaceChildren();
       aboutEl.hidden = true;
       railEl.replaceChildren();
@@ -3023,7 +2964,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       branchesCol.hidden = true;
       contributorCache.clear();
       digestEl.hidden = true;
-      lastNoticeSig = "";
       lastAboutSig = "";
       lastRailSig = "";
       lastHistorySig = "";

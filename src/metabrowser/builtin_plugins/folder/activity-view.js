@@ -26,6 +26,7 @@ import {
   safeHttpUrl,
   safeRelativeHref,
 } from "./activity-model.js";
+import { createGitHubNoticePainter } from "./github-notice.js";
 import {
   buildActivityMemberList,
   createPreservedActorState,
@@ -764,7 +765,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     resolveInitial = () => resolve(undefined);
   });
 
-  let lastNoticeSig = "";
+  const paintNotice = createGitHubNoticePainter(noticeSlot, "notice folder-activity-notice");
   let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastActiveFiltersSig = "";
@@ -1228,63 +1229,12 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
   }
 
   // ── Painters ──────────────────────────────────────────────────────────
-  /** @param {import("./pulse-model.js").GitHubActivityNotice} notice */
+  /** @param {import("./github-notice.js").GitHubNotice} notice */
   function paintGitHubNotice(notice) {
-    const sig = JSON.stringify(notice);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!notice.show || !notice.message) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const box = doc.createElement("div");
-    box.className = "notice folder-activity-notice";
-    if (notice.severity === "error") {
-      box.setAttribute("data-severity", "error");
-      box.setAttribute("role", "alert");
-    } else {
-      box.setAttribute("data-severity", "warning");
-      box.setAttribute("role", "status");
-    }
-    const msg = doc.createElement("span");
-    msg.textContent = notice.message;
-    box.append(msg);
-    if (notice.actionLabel && ghActivityHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = notice.actionLabel;
-      btn.addEventListener("click", () => {
-        if (notice.actionKind === "reset_data") {
-          btn.disabled = true;
-          void fetch("/api/plugin/github/cache-clear", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: "{}",
-          })
-            .then((response) => {
-              if (!response.ok) {
-                msg.textContent = "Could not reset saved GitHub data.";
-                btn.disabled = false;
-                return;
-              }
-              return ghActivityHandle?.refresh({ retry: true }).catch(() => {});
-            })
-            .catch(() => {
-              msg.textContent = "Could not reset saved GitHub data.";
-              btn.disabled = false;
-            });
-          return;
-        }
-        void ghActivityHandle?.refresh({ retry: true }).catch(() => {});
-      });
-      box.append(btn);
-    }
-    noticeSlot.replaceChildren(box);
-    noticeSlot.hidden = false;
+    paintNotice(
+      notice,
+      ghActivityHandle === null ? null : () => ghActivityHandle?.refresh({ retry: true }),
+    );
   }
 
   /** @param {import("./activity-model.js").ActivityViewDescription["freshness"]} freshness */
