@@ -6,13 +6,16 @@ share a store only when the id is the same. A persisted shape the id leaves out 
 two builds can disagree on inside one store, which is the failure the id exists to make
 impossible. So the gate here reads every module of the plugin and names each version it
 declares that is not an input, and the rest holds the id to what a name of a format must
-be: the same in every process, different whenever an input is, and unmoved by prose.
+be: the same in every process and under every release of a dependency, and different
+whenever an input is. ``tests/test_github_provider_shapes.py`` holds the one input that
+is a digest, of the models' shapes, to what the models say.
 """
 
 from __future__ import annotations
 
 import ast
 import importlib
+import inspect
 import os
 import re
 import subprocess
@@ -22,10 +25,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import BaseModel
+from pydantic import TypeAdapter
+from pydantic.json_schema import GenerateJsonSchema
 
-from metabrowser.builtin_plugins.github import provider_format, pull_catalog, pull_list
-from metabrowser.cache import providers
+from metabrowser.builtin_plugins.github import (
+    provider_format,
+    pull_catalog,
+    pull_list,
+    pull_status,
+)
+from metabrowser.cache import provider_blobs, providers
 from metabrowser.cache.locks import is_entry_name
 
 PLUGIN = Path(provider_format.__file__).parent
@@ -130,7 +139,6 @@ def undeclared_versions(sources: Mapping[str, str], inputs: Mapping[str, Any]) -
 
     versions: Mapping[str, int] = inputs["versions"]
     payloads: Mapping[str, list[int]] = inputs["payloads"]
-    models: Mapping[str, object] = inputs["models"]
     found: list[str] = []
     fields: set[str] = set()
     for module, source in sorted(sources.items()):
@@ -161,7 +169,7 @@ def undeclared_versions(sources: Mapping[str, str], inputs: Mapping[str, Any]) -
                 )
         for field, admitted, default in _version_fields(tree):
             key = f"{module}.{field}"
-            covered = key.rpartition(".")[0] in models or key in _NOT_IN_THE_STORE
+            covered = key in _NOT_IN_THE_STORE
             if admitted is None:
                 number = _whole_number(default)
                 if number is not None and not covered:
@@ -207,7 +215,6 @@ def test_every_version_the_plugin_declares_is_an_input_of_the_provider_format() 
 _INPUTS: dict[str, Any] = {
     "versions": {"CATALOG_SCHEMA": 8, "REPO_THING_SCHEMA_VERSION": 1},
     "payloads": {"things.Thing.schema_version": [1]},
-    "models": {"catalog.State": {}},
 }
 _THING = "class Thing:\n    schema_version: Literal[1] = 1\n"
 
@@ -283,7 +290,7 @@ def test_the_gate_leaves_what_declares_no_version_of_the_store() -> None:
         "catalog": (
             "CATALOG_SCHEMA = 8\n"
             "_TABLES_SCHEMA: Final[tuple[str, ...]] = _A + _B\n"
-            "class State:\n    schema_version: Literal[1, 2] = 2\n"
+            "class State:\n    name: str\n"
         ),
         "gh": 'GITHUB_API_VERSION: Final = "2022-11-28"\n',
         "kept": (
@@ -345,41 +352,64 @@ def test_the_fingerprint_follows_the_catalogs_tables(monkeypatch: pytest.MonkeyP
     assert provider_format.format_fingerprint() != before
 
 
-def test_the_fingerprint_follows_a_models_constraints_and_not_its_prose(
+def test_the_fingerprint_follows_the_models_shapes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two builds with one set of versions and a model that differs do not share a store."""
+
+    before = provider_format.format_fingerprint()
+    monkeypatch.setattr(provider_format, "PROVIDER_SHAPES", "f" * 64)
+    assert provider_format.format_fingerprint() != before
+
+
+def _leaves(value: object) -> Iterator[object]:
+    if isinstance(value, dict):
+        for key, inner in value.items():  # pyright: ignore[reportUnknownVariableType]
+            yield key
+            yield from _leaves(inner)
+    elif isinstance(value, list):
+        for inner in value:  # pyright: ignore[reportUnknownVariableType]
+            yield from _leaves(inner)
+    else:
+        yield value
+
+
+def test_every_input_of_the_id_is_text_or_a_whole_number_this_repository_spells() -> None:
+    """An input a dependency renders would move a reader's store when it was upgraded.
+
+    The versions and the shapes digest are literals by their gates. The catalog's rows
+    are checked here: each name and each statement is a string the catalog's source, or
+    the blob pointers', spells, and none is read back from SQLite.
+    """
+
+    inputs = provider_format.format_inputs()
+    assert {type(leaf) for leaf in _leaves(inputs)} <= {str, int, type(None)}
+
+    spelled = {
+        node.value
+        for module in (pull_catalog, provider_blobs)
+        for node in ast.walk(ast.parse(inspect.getsource(module)))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+    rows: list[list[str | None]] = inputs["catalog"]  # pyright: ignore[reportAssignmentType]
+    assert rows and {text for row in rows for text in row if text is not None} <= spelled
+
+
+def test_the_id_does_not_follow_how_a_dependency_renders_a_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    before = provider_format.format_fingerprint()
+    """An install is not locked, so the same Metabrowser runs over many Pydantic releases.
 
-    class Described(pull_list.PullListRow):
-        """The same row, under another name and with other words about it."""
+    Under one that words every JSON Schema differently, the id is the one it was.
+    """
 
-    with monkeypatch.context() as patched:
-        patched.setattr(pull_list, "PullListRow", Described)
-        assert provider_format.format_fingerprint() == before
+    before = provider_format.format_fingerprint(), provider_format.format_inputs()
 
-    class Widened(pull_list.PullListRow):
-        added_by_a_later_build: int
+    def reworded(self: GenerateJsonSchema, *_args: object, **_kwargs: object) -> dict[str, Any]:
+        return {"title": "As another release words it", "type": "object"}
 
-    with monkeypatch.context() as patched:
-        patched.setattr(pull_list, "PullListRow", Widened)
-        assert provider_format.format_fingerprint() != before
-
-
-def test_only_a_schemas_annotations_are_left_out_of_the_inputs() -> None:
-    """A field called ``title``, and data that holds such a key, is not an annotation."""
-
-    class Titled(BaseModel):
-        """Prose about the model."""
-
-        title: str
-        description: int = 3
-        nested: dict[str, int] = {"title": 1}
-
-    constraints: Any = provider_format._constraints(Titled.model_json_schema())  # pyright: ignore[reportPrivateUsage]
-    assert set(constraints) == {"properties", "required", "type"}
-    assert set(constraints["properties"]) == {"title", "description", "nested"}
-    assert constraints["properties"]["title"] == {"type": "string"}
-    assert constraints["properties"]["nested"]["default"] == {"title": 1}
+    monkeypatch.setattr(GenerateJsonSchema, "generate", reworded)
+    for model in (pull_catalog.CatalogState, pull_list.PullListRow, pull_status.PullStatus):
+        assert model.model_json_schema() == TypeAdapter(model).json_schema() == reworded(None)  # pyright: ignore[reportArgumentType]
+    assert (provider_format.format_fingerprint(), provider_format.format_inputs()) == before
 
 
 @pytest.mark.parametrize("seed", ["0", "1", "random"])

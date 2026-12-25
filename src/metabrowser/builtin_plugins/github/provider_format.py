@@ -1,8 +1,8 @@
 """The provider format: every shape this build persists for a repository, as one id.
 
 Two builds may share a provider store only when they agree on all of it: the catalog's
-tables, the versions it declares, the models it validates what it reads against, and the
-version of every payload kept beside it. :func:`format_id` names that agreement, and
+tables, the versions it declares, the version of every payload kept beside it, and the
+shape of every model it keeps. :func:`format_id` names that agreement, and
 :func:`metabrowser.cache.paths.source_pulls_directory` puts the name in the store's path,
 so builds that disagree never open the same file. Neither can then refuse what the other
 wrote as a newer release's, nor replace it
@@ -12,16 +12,26 @@ The id is computed, never committed: :func:`format_fingerprint` hashes what
 :func:`format_inputs` reads from the running code, so a working tree with an edited schema
 gets a store of its own with no step for its author to forget.
 
+Every input is a literal this repository's source spells: a table's SQL, a version
+number, a name. Nothing a dependency renders is one. An install is not locked to the
+versions this repository was tested with, so an id that followed how Pydantic words a
+JSON Schema, or how SQLite or Python prints anything, would move a reader's data to
+another store when a dependency was upgraded under the same Metabrowser. A model's
+shape therefore reaches the id as a literal too: the version its module declares for it,
+and :data:`PROVIDER_SHAPES`, the digest of the shapes as
+``tests/test_github_provider_shapes.py`` reads them. That test fails when a model the
+store keeps changes shape and the literal does not.
+
 Nothing here is imported from the plugin until an id is asked for, and then only the
-catalog and the three modules it already imports. ``metab doctor`` and ``metab cache``
+catalog and the two modules it already imports. ``metab doctor`` and ``metab cache``
 spell a provider path through :mod:`metabrowser.cache.compatibility`, which loads the
 catalog and nothing more of the plugin. That is why the payload versions of the modules
 that import the catalog are held here: the constants as their definitions, which those
 modules import back, and the versions a model declares on itself in
 :data:`PAYLOAD_VERSIONS`. Measured on 2026-12-25 on Linux with Python 3.13, in five
-fresh processes with the catalog loaded: an id took 4.0 to 5.4 ms and loaded no further
+fresh processes with the catalog loaded: an id took 0.07 to 0.11 ms and loaded no further
 module of Metabrowser, where importing the eight modules those payload versions belong
-to took 173 to 228 ms and loaded 87.
+to took 158 to 161 ms and loaded 87.
 
 A version the plugin declares cannot be left out: ``tests/test_github_provider_format.py``
 reads every module of the plugin and fails, naming it, for a version constant or a
@@ -48,14 +58,16 @@ REPO_METADATA_SCHEMA_VERSION: Final = 1
 REPO_RELEASES_SCHEMA_VERSION: Final = 1
 REPO_ACTIVITY_SCHEMA_VERSION: Final = 1
 
-# The version each payload model of the provider store declares on itself, as
+# The version each model of the provider store declares on itself, as
 # ``<module>.<class>.<field>`` and the values its ``Literal`` admits. These are copies:
-# the models' modules import the catalog, so reading them where they are would load them
-# for an id (the cost above). The gate in ``tests/test_github_provider_format.py`` reads
-# each from source and fails when a copy differs, is missing, or names no model.
+# most of the models' modules import the catalog, so reading them where they are would
+# load them for an id (the cost above). The gate in
+# ``tests/test_github_provider_format.py`` reads each from source and fails when a copy
+# differs, is missing, or names no model.
 PAYLOAD_VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
     "contributors.ContributorProfile.schema_version": (1,),
     "contributors._ContributorsRefreshOp.schema_version": (1,),
+    "pull_catalog.CatalogState.schema_version": (1, 2),
     "pull_core_cache.CachedCore.schema_version": (2,),
     "pull_core_cache.CachedCoreFailure.schema_version": (1,),
     "pull_labels.LabelCache.schema_version": (1,),
@@ -64,85 +76,37 @@ PAYLOAD_VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
     "repo_metadata.ReleaseNotesBlob.schema_version": (1,),
 }
 
+# The digest of the shape of every model a provider store keeps: what each admits and
+# writes, as ``tests/test_github_provider_shapes.py`` reads the models, which fails when
+# this is not the digest of what it reads and prints the one that is. A model that
+# changes shape therefore moves the id, and two branches that change one differently get
+# two ids. ``tests/golden/github-provider-shapes.txt`` shows the shapes this names.
+PROVIDER_SHAPES: Final = "1df523225e3ce9b1be02efe07e97fd3ea983d66508a254d5f9e72b99142872de"
+
 # How much of the fingerprint an id shows, in hexadecimal digits: 48 bits. An id only has
 # to tell apart the formats that ever share one cache, and among a thousand of those a
 # collision has a chance near two in a billion.
 _ID_DIGITS: Final = 12
 
-# What a JSON Schema says about a value without constraining it, which a documentation
-# edit changes.
-_ANNOTATIONS: Final = frozenset({"title", "description", "examples"})
-# Where a JSON Schema keeps other schemas: by name, alone, and in a list.
-_SCHEMAS_BY_NAME: Final = frozenset(
-    {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
-)
-_SCHEMAS_ALONE: Final = frozenset(
-    {
-        "items",
-        "additionalProperties",
-        "contains",
-        "propertyNames",
-        "not",
-        "if",
-        "then",
-        "else",
-        "unevaluatedItems",
-        "unevaluatedProperties",
-    }
-)
-_SCHEMAS_LISTED: Final = frozenset({"prefixItems", "anyOf", "oneOf", "allOf"})
-
-
-def _constraints(schema: object) -> object:
-    """*schema* without its annotations, in every schema it holds.
-
-    Only a keyword of a schema is dropped. A property called ``title``, or a default or
-    an enumerated value that holds such a key, is data and stays.
-    """
-
-    if not isinstance(schema, dict):
-        return schema
-    kept: dict[str, object] = {}
-    for key, value in schema.items():
-        if not isinstance(key, str) or key in _ANNOTATIONS:
-            continue
-        if key in _SCHEMAS_BY_NAME and isinstance(value, dict):
-            kept[key] = {name: _constraints(inner) for name, inner in value.items()}
-        elif key in _SCHEMAS_ALONE:
-            kept[key] = _constraints(value)
-        elif key in _SCHEMAS_LISTED and isinstance(value, list):
-            kept[key] = [_constraints(inner) for inner in value]
-        else:
-            kept[key] = value
-    return kept
-
 
 def format_inputs() -> dict[str, object]:
     """Everything two builds must agree on to share a provider store, as a JSON document.
 
-    - ``catalog``: every ``sqlite_schema`` row of the catalog, the blob pointers' table
-      among them.
-    - ``models``: the JSON Schema of each model the catalog validates what it reads
-      against, without annotations, so a constraint moves the id and a docstring does not.
+    - ``catalog``: every ``sqlite_schema`` row of the catalog as its module spells
+      them, the blob pointers' table among them.
     - ``payloads``: :data:`PAYLOAD_VERSIONS`.
+    - ``shapes``: :data:`PROVIDER_SHAPES`.
     - ``versions``: every version constant of the provider store, and the protocol.
 
-    The schemas are Pydantic's, so two installs of one commit with different Pydantic
-    releases can differ here. They then keep separate stores, which is the safe side.
+    Whole numbers, text, and ``None`` only, each from a literal in this repository.
     """
 
-    from metabrowser.builtin_plugins.github import pull_catalog, pull_list, pull_record, pull_status
+    from metabrowser.builtin_plugins.github import pull_catalog, pull_list, pull_record
 
     return {
         "catalog": [list(entry) for entry in pull_catalog.catalog_shape()],
-        "models": {
-            "pull_catalog.CatalogState": _constraints(
-                pull_catalog.CatalogState.model_json_schema()
-            ),
-            "pull_list.PullListRow": _constraints(pull_list.PullListRow.model_json_schema()),
-            "pull_status.PullStatus": _constraints(pull_status.PullStatus.model_json_schema()),
-        },
         "payloads": {name: list(admitted) for name, admitted in PAYLOAD_VERSIONS.items()},
+        "shapes": PROVIDER_SHAPES,
         "versions": {
             "CATALOG_PROJECTION": pull_catalog.CATALOG_PROJECTION,
             "CATALOG_SCHEMA": pull_catalog.CATALOG_SCHEMA,
@@ -185,6 +149,7 @@ def format_id() -> str:
 
 __all__ = [
     "PAYLOAD_VERSIONS",
+    "PROVIDER_SHAPES",
     "PROVIDER_STORE_PROTOCOL",
     "REPO_ACTIVITY_SCHEMA_VERSION",
     "REPO_METADATA_SCHEMA_VERSION",
