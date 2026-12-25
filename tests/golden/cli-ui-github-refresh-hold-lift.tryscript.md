@@ -458,6 +458,24 @@ $ node tests/dom/github-refresh-hold-lift-session.js
     },
     {
       "story": "a lift asks as eagerly as its holders",
+      "name": "github-activity",
+      "holders": [
+        "speculative",
+        "eager, released"
+      ],
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/activity",
+          "15:10:00 POST /api/plugin/github/activity-refresh {\"speculative\":true} -> started",
+          "15:10:00 GET /api/plugin/github/activity"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a lift asks as eagerly as its holders",
       "name": "github-releases",
       "holders": [
         "speculative"
@@ -484,6 +502,24 @@ $ node tests/dom/github-refresh-hold-lift-session.js
         "asked": [
           "15:10:00 GET /api/plugin/github/releases",
           "15:10:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/releases"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a lift asks as eagerly as its holders",
+      "name": "github-releases",
+      "holders": [
+        "speculative",
+        "eager, released"
+      ],
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/releases",
+          "15:10:00 POST /api/plugin/github/releases-refresh {\"speculative\":true} -> started",
           "15:10:00 GET /api/plugin/github/releases"
         ],
         "work": "idle",

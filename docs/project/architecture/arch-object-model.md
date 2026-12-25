@@ -105,8 +105,10 @@ null for never. The GitHub sources answer when an envelope’s hold lifts
   A server whose clock is behind the browser’s is read until it lets the ask through,
   and one that keeps naming a near time cannot read the projection in a loop.
 - **Behind what it shows.** The read it starts joins one on its way and keeps the
-  freshness shown until it lands, so a surface does not flash to loading; it asks as
-  eagerly as the projection’s holders, speculative only when every one took it so.
+  freshness shown until it lands, so a surface does not flash to loading.
+- **As eagerly as its holders.** What a source asks of its own accord, at a lift as on a
+  first read, is speculative only when every surface holding the projection then took it
+  so (`controls.speculative()`), however eager one that has since left was.
 - **Only on a shown page.** A revalidation due while the page is hidden waits until it
   is shown (`whenVisible`).
 - **On take.** A surface that takes a projection whose value names a revalidation time,

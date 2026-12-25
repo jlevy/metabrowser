@@ -5661,17 +5661,6 @@
     }
 
     /**
-     * The acquire options of what holds *proj* now: speculative only when every holder took
-     * it speculatively, so a read the store starts asks as eagerly as its holders do.
-     *
-     * @param {ActiveProjection} proj
-     * @returns {MetabrowserProjectionAcquireOptions | undefined}
-     */
-    function heldOptions(proj) {
-      return proj.eagerRefs > 0 ? undefined : { speculative: true };
-    }
-
-    /**
      * Read *proj* again behind what it shows, as its source asked: its freshness stays until
      * the answer lands, so a surface keeps saying what it holds meanwhile. Joins a read on
      * its way.
@@ -5682,7 +5671,7 @@
       if (proj.inFlight || proj.disposed || proj.refs <= 0) {
         return;
       }
-      void runProjection(proj, false, heldOptions(proj), true).catch(() => {});
+      void runProjection(proj, false, undefined, true).catch(() => {});
     }
 
     /** @param {ActiveProjection} proj */
@@ -5944,6 +5933,13 @@
                   ? "stale"
                   : "error";
             notifyProjection(target);
+          },
+          /**
+           * Whether every surface holding the projection now took it speculatively, as none
+           * holding it did: what a source asks of its own accord is speculative only then.
+           */
+          speculative() {
+            return target === null || target.eagerRefs === 0;
           },
           /** @param {Promise<unknown>} work */
           track(work) {
@@ -8915,7 +8911,6 @@
       let disposed = false;
       let autoRefreshAttempted = false;
       let autoRefreshWasSpeculative = false;
-      let nonSpeculativeDemanded = false;
       /** @type {unknown} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -9173,8 +9168,7 @@
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
         revalidateAt: holdLiftsAt,
-        /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
-        async read(acquireOptions) {
+        async read() {
           cancelWork();
           const token = runToken;
           const snapshot = (await fetchStatus(token)).snapshot;
@@ -9189,7 +9183,7 @@
           if (refreshing) {
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
-            const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
+            const speculative = controls?.speculative?.() === true;
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
             trackWork(
@@ -9203,7 +9197,6 @@
           cancelWork();
           autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = true;
           const token = runToken;
           const opts =
             options && typeof options === "object"
@@ -9313,7 +9306,6 @@
           }
         },
         onIdle() {
-          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
             autoRefreshWasSpeculative = false;
@@ -9335,9 +9327,6 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
-          if (!speculative) {
-            nonSpeculativeDemanded = true;
-          }
           if (refreshing) {
             schedulePoll(runToken);
           } else if (
@@ -9361,7 +9350,6 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          nonSpeculativeDemanded = true;
           if (autoRefreshAttempted && autoRefreshWasSpeculative) {
             const currentSnap = snapshot ?? lastSnapshot;
             autoRefreshWasSpeculative = false;
@@ -9374,14 +9362,12 @@
         onInvalidate() {
           autoRefreshAttempted = false;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
-          nonSpeculativeDemanded = false;
           lastEtag = null;
           cancelWork();
         },
@@ -9435,7 +9421,6 @@
       let disposed = false;
       let autoRefreshAttempted = false;
       let autoRefreshWasSpeculative = false;
-      let nonSpeculativeDemanded = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -9776,8 +9761,7 @@
         }
       }
 
-      /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
-      async function readOnce(acquireOptions) {
+      async function readOnce() {
         cancelWork();
         const token = runToken;
         const snapshot = (await fetchPage(token, null)).snapshot;
@@ -9794,7 +9778,7 @@
         if (refreshing) {
           schedulePoll(token);
         } else if (!autoRefreshAttempted) {
-          const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
+          const speculative = controls?.speculative?.() === true;
           const body = autoRefreshBody(snapshot, speculative);
           if (body !== null) {
             autoRefreshAttempted = true;
@@ -9903,7 +9887,6 @@
           cancelWork();
           autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = true;
           const token = runToken;
           const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
@@ -10059,7 +10042,6 @@
           }
         },
         onIdle() {
-          nonSpeculativeDemanded = false;
           if (activePostController !== null) {
             autoRefreshAttempted = false;
             autoRefreshWasSpeculative = false;
@@ -10082,9 +10064,6 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
-          if (!speculative) {
-            nonSpeculativeDemanded = true;
-          }
           if (refreshing) {
             schedulePoll(runToken);
           } else if (!autoRefreshAttempted) {
@@ -10111,7 +10090,6 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          nonSpeculativeDemanded = true;
           if (autoRefreshAttempted && autoRefreshWasSpeculative) {
             const currentSnap = snapshot ?? lastSnapshot;
             const body = autoRefreshBody(currentSnap, false);
@@ -10125,14 +10103,12 @@
         onInvalidate() {
           autoRefreshAttempted = false;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();

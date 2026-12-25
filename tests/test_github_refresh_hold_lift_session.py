@@ -187,6 +187,7 @@ def test_a_lift_asks_as_eagerly_as_the_surfaces_that_hold_it(record: dict[str, A
     assert {entry["name"] for entry in stories} == {"github-activity", "github-releases"}
     for entry in stories:
         (post,) = _posts(entry["lifted"]["asked"])
+        # A holder that left before the lift has no say in it.
         speculative_only = "eager" not in entry["holders"]
         assert (_body(post).get("speculative") is True) == speculative_only, entry
 

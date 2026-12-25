@@ -502,16 +502,26 @@ async function main() {
     handle.release();
   }
 
-  // 8. A lift asks as eagerly as the surfaces that hold the projection: speculatively only
-  // when every one took it so, as Overview's warm-up does.
+  // 8. A lift asks as eagerly as the surfaces that hold the projection when it lifts:
+  // speculatively only when every one took it so, as Overview's warm-up does, however
+  // eager one that has left was.
   for (const name of ["github-activity", "github-releases"]) {
-    for (const holders of [["speculative"], ["speculative", "eager"]]) {
+    for (const holders of [
+      ["speculative"],
+      ["speculative", "eager"],
+      ["speculative", "eager, released"],
+    ]) {
       const world = createWorld();
       world.server.holdUntil = LIFT;
       const handles = holders.map((holder) =>
         world.store.projection({ name }, holder === "speculative" ? { speculative: true } : {}),
       );
       await settle();
+      holders.forEach((holder, index) => {
+        if (holder.endsWith("released")) {
+          handles[index].release();
+        }
+      });
       world.look(handles[0]);
       await world.clock.moveTo(LIFT);
       stories.push({
