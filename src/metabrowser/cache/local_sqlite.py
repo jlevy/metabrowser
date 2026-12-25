@@ -24,9 +24,12 @@ directly. It enforces five invariants by construction:
 4. **Four-case read-only and zero-side-effect GET WAL matrix.** Active pooled databases
    reuse the pooled read connection; quiescent WAL files open ``?mode=ro&immutable=1`` with
    pre/post validation; live external dirty WALs open ``?mode=ro`` (falling through on
-   read-only permissions); crashed or unwritable dirty WALs read from a bounded private
+   read-only permissions); unowned or unwritable dirty WALs read from a bounded private
    ``0700`` ``$TMPDIR`` copy (reusing :func:`metabrowser.sqlite_access._private_copy` and
-   :data:`metabrowser.sqlite_access.COPY_MAX_BYTES`).
+   :data:`metabrowser.sqlite_access.COPY_MAX_BYTES`). A stopped server leaves such a log
+   behind, so this is the ordinary state of a database nobody has open. A caller that
+   keeps the copy (:meth:`LocalSqlitePool.copy_database`) has it made where it will
+   stay, bounded by what that caller allows.
 5. **Deterministic teardown.** Pooled connections run ``PRAGMA optimize`` on clean write
    close and close automatically on :func:`metabrowser.storage_lease.cache_use_scope` exit,
    ``clear_pulls``, observed inode replacement, and between tests; forked children detach
@@ -148,6 +151,26 @@ class OversizedUnrecoveredWalError(OSError):
     """An unrecovered dirty WAL plus main file exceeds COPY_MAX_BYTES for a read-only copy."""
 
 
+class UnownedLogError(OSError):
+    """The database's log holds frames that no connection can read where it stands.
+
+    No live connection holds the log, or this process may not join the one that does. A
+    read then goes through a private copy; a caller that asked for none hears this.
+    """
+
+
+class CopyTooLargeError(OSError):
+    """The database is larger than the caller of a copy lets the copy be."""
+
+
+class CopyTargetError(OSError):
+    """Writing a copy failed where the copy is kept, or may have.
+
+    It says nothing about the database being copied. ``errno`` is the failure's own
+    where it has one, as for no room on the disk.
+    """
+
+
 class DirLockTimeoutError(TimeoutError):
     """Acquiring a maintenance DirLock exceeded its timeout."""
 
@@ -170,12 +193,21 @@ def run_retried_read[T](
     deadline: float | None = None,
 ) -> T:
     """Run *fn* on a connection from *open_connection*, retrying lock-free validation races."""
+
+    def attempt() -> T:
+        with open_connection() as conn:
+            return fn(conn)
+
+    return _run_retried(attempt, deadline=deadline)
+
+
+def _run_retried[T](attempt: Callable[[], T], *, deadline: float | None = None) -> T:
+    """Run *attempt* until it meets no change to the files it read without a lock."""
     retry_deadline = deadline if deadline is not None else time.monotonic() + _READ_RETRY_BUDGET_S
     wait = sqlite_access.RETRY_FIRST_SECONDS
     while True:
         try:
-            with open_connection() as conn:
-                return fn(conn)
+            return attempt()
         except _RetryableReadError:
             if time.monotonic() >= retry_deadline:
                 raise ReadRaceError("database changed during read") from None
@@ -751,6 +783,100 @@ def _validate_header(
         raise EmptyDatabaseError("the database file is empty")
     if header and inspect_header is not None:
         inspect_header(header)
+
+
+def _primary_code(exc: sqlite3.Error) -> int:
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF
+
+
+# What a failed backup reports that only reading its source can cause. The target is a
+# file nothing else has open, emptied before the backup: no other connection holds a
+# lock on it, it has no page to be damaged, and none of it is read.
+_SOURCE_ONLY_PRIMARY_CODES: Final = frozenset(
+    {
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+        sqlite3.SQLITE_CORRUPT,
+        sqlite3.SQLITE_NOTADB,
+    }
+)
+_SOURCE_ONLY_CODES: Final = frozenset({sqlite3.SQLITE_IOERR_READ, sqlite3.SQLITE_IOERR_SHORT_READ})
+
+
+def _backup_failed_at_source(exc: sqlite3.Error) -> bool:
+    """Whether a failed backup says its source could not be read, and nothing of the copy."""
+    return (
+        _primary_code(exc) in _SOURCE_ONLY_PRIMARY_CODES
+        or getattr(exc, "sqlite_errorcode", 0) in _SOURCE_ONLY_CODES
+    )
+
+
+def _copy_failed(exc: OSError) -> CopyTargetError:
+    """*exc*, met while a copy was written, as the copy's failure, in the system's words.
+
+    Only the error's number is kept: its own text can name the file, which below a home
+    can be a private repository's slug.
+    """
+    code = exc.errno if exc.errno is not None else errno.EIO
+    return CopyTargetError(code, os.strerror(code))
+
+
+# How much of a file one read of a copy takes.
+_COPY_CHUNK_BYTES: Final = 1024 * 1024
+
+
+def _copy_private_file(
+    home: Path,
+    source_relative: str,
+    target_relative: str,
+    seen: sqlite_access.FileState,
+    *,
+    create: bool,
+) -> None:
+    """Copy the owner-only file at *source_relative*, which was *seen*, to *target_relative*.
+
+    The source is opened as any private file another owner keeps: only read, and refused
+    if it is shared. It must still be the file that was seen, and must not outgrow what
+    was seen of it. The target is an existing private file, or with *create* a new one.
+    A failure of the target is :class:`CopyTargetError`; one of the source, or a source
+    that is no longer the file seen, is a read to make again.
+    """
+    try:
+        source_fd = open_private_file(
+            home, source_relative, os.O_RDONLY | os.O_CLOEXEC, shared="refuse"
+        )
+    except OSError as exc:
+        raise _RetryableReadError("a file of the database could not be opened") from exc
+    try:
+        if not seen.same_content(sqlite_access.FileState.of(os.fstat(source_fd))):
+            raise _RetryableReadError("a file of the database changed before it was copied")
+        flags = os.O_WRONLY | os.O_CLOEXEC | (os.O_CREAT | os.O_EXCL if create else os.O_TRUNC)
+        try:
+            target_fd = open_private_file(home, target_relative, flags)
+        except PrivateStorageError as exc:
+            raise CopyTargetError(errno.EACCES, str(exc)) from exc
+        except OSError as exc:
+            raise _copy_failed(exc) from exc
+        try:
+            left = seen.size
+            while left > 0:
+                try:
+                    chunk = os.read(source_fd, min(_COPY_CHUNK_BYTES, left))
+                except OSError as exc:
+                    raise _RetryableReadError("a file of the database could not be read") from exc
+                if not chunk:
+                    raise _RetryableReadError("a file of the database shrank while it was copied")
+                left -= len(chunk)
+                try:
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[os.write(target_fd, view) :]
+                except OSError as exc:
+                    raise _copy_failed(exc) from exc
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
 
 
 def _is_busy_error(exc: sqlite3.Error) -> bool:
@@ -1404,6 +1530,7 @@ class LocalSqlitePool:
         cache_kib: int = DEFAULT_CACHE_KIB,
         inspect_header: Callable[[bytes], None] | None = None,
         deadline: float | None = None,
+        private_copy: bool = True,
     ) -> T:
         """Execute *fn* on a read-only connection, retrying lock-free validation races."""
         return run_retried_read(
@@ -1415,6 +1542,7 @@ class LocalSqlitePool:
                 cache_kib=cache_kib,
                 inspect_header=inspect_header,
                 deadline=deadline,
+                private_copy=private_copy,
             ),
             fn,
             deadline=deadline,
@@ -1431,6 +1559,7 @@ class LocalSqlitePool:
         cache_kib: int = DEFAULT_CACHE_KIB,
         inspect_header: Callable[[bytes], None] | None = None,
         deadline: float | None = None,
+        private_copy: bool = True,
     ) -> Generator[sqlite3.Connection]:
         """Yield a read-only connection following the four-case read-only WAL matrix.
 
@@ -1440,9 +1569,12 @@ class LocalSqlitePool:
           pre/post validation (zero files created, works on ``chmod 500`` / ``ST_RDONLY``).
         - **Case 3 (Live external dirty WAL):** opens ``?mode=ro`` directly, falling
           through to Case 4 on read-only permission errors.
-        - **Case 4 (Crashed or unwritable dirty WAL):** reads from a bounded private
+        - **Case 4 (Unowned or unwritable dirty WAL):** reads from a bounded private
           ``0700`` ``$TMPDIR`` copy (raising :class:`OversizedUnrecoveredWalError` if over
-          ``COPY_MAX_BYTES``).
+          ``COPY_MAX_BYTES``). With *private_copy* false it raises
+          :class:`UnownedLogError` and copies nothing: for a caller that reads only where
+          the database stands, and copies it elsewhere when it cannot
+          (:meth:`copy_database`).
         """
         # Try Case 1 first when a slot already exists with an active pooled connection.
         while True:
@@ -1558,6 +1690,7 @@ class LocalSqlitePool:
             cache_kib=cache_kib,
             inspect_header=inspect_header,
             deadline=deadline,
+            private_copy=private_copy,
         ) as conn:
             yield conn
 
@@ -1572,6 +1705,7 @@ class LocalSqlitePool:
         cache_kib: int,
         inspect_header: Callable[[bytes], None] | None,
         deadline: float | None,
+        private_copy: bool,
     ) -> Generator[sqlite3.Connection]:
         """Run cold ``0 -> 1`` read-only admission and open under Case 2, Case 3, or Case 4."""
         # First observe cold while checking whether a slot exists (and registering an
@@ -1590,6 +1724,7 @@ class LocalSqlitePool:
                     cache_kib=cache_kib,
                     inspect_header=inspect_header,
                     deadline=deadline,
+                    private_copy=private_copy,
                 ) as conn:
                     yield conn
                 return
@@ -1663,7 +1798,11 @@ class LocalSqlitePool:
                         _close_reader_cleanly(case3_conn)
                     return
 
-            # Case 4: Crashed or unwritable dirty WAL -> bounded private 0700 $TMPDIR copy.
+            # Case 4: Unowned or unwritable dirty WAL -> bounded private 0700 $TMPDIR copy.
+            if not private_copy:
+                raise UnownedLogError(
+                    errno.EAGAIN, "the database's log cannot be read where it stands"
+                )
             with self._open_private_copy(
                 obs,
                 read_opcodes=read_opcodes,
@@ -1813,6 +1952,161 @@ class LocalSqlitePool:
                 yield conn
             finally:
                 _close_reader_cleanly(conn)
+
+    # ── A copy the caller keeps ─────────────────────────────────────────────────
+
+    def copy_database(
+        self,
+        home: Path,
+        relative_path: str,
+        target_relative: str,
+        *,
+        max_bytes: int,
+        admit: Callable[[sqlite3.Connection], object] | None = None,
+        read_opcodes: int = DEFAULT_READ_OPCODES,
+        value_max_bytes: int = sqlite_access.VALUE_MAX_BYTES,
+        cache_kib: int = DEFAULT_CACHE_KIB,
+        inspect_header: Callable[[bytes], None] | None = None,
+    ) -> Literal["pages", "files"]:
+        """Leave in *target_relative* a copy of the database at *relative_path*, as of one moment.
+
+        For a database this process does not own and must not write beside. The source
+        is only read, as :meth:`read_connection` reads it, and nothing is created in its
+        directory. *target_relative* names an existing owner-only file that nothing else
+        uses, as :meth:`initialize_from` gives its builder; what it holds, and any
+        journal or log beside it, is replaced. Returns how the copy was made:
+
+        - ``"pages"``: a connection read the source where it stands (cases 1 to 3 of
+          :meth:`read_connection`). *admit* looked at it inside the read transaction,
+          and what it raised stopped the copy before a page moved. SQLite's backup then
+          copied that transaction's pages, which runs none of the source's SQL.
+        - ``"files"``: the source's log holds frames no connection can read in place
+          (case 4). The main file and then its log were copied as files, to the target
+          and to the log's name beside it, and the copy counts only if the source was
+          the same after it as before, as for a private copy. *admit* has not seen it.
+
+        Either way the caller opens the target next, which recovers a log beside it.
+        This is :meth:`read_connection`'s private copy made where the caller keeps it:
+        bounded by *max_bytes*, since it is made once and not for every request, on the
+        disk the copy stays on and not in the temporary folder, and never copied twice.
+
+        A failure says whose it is. :class:`CopyTargetError` is one of writing the copy,
+        or one that may have been, and says nothing about the source. Every other error
+        is of reading the source: :class:`CopyTooLargeError` for one past *max_bytes*,
+        :class:`ReadRaceError` when it kept changing under the copy or its files could
+        not be read, and whatever *admit* or opening it raises.
+        """
+        target = home / target_relative
+
+        def clear() -> None:
+            # An earlier try may have left a log or a journal beside the target, and
+            # SQLite would apply it to whatever the target holds next.
+            try:
+                os.truncate(target, 0)
+                for suffix in _SIDECARS:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(f"{target}{suffix}")
+            except OSError as exc:
+                raise _copy_failed(exc) from exc
+
+        def copy_pages(db: sqlite3.Connection) -> None:
+            db.execute("BEGIN")
+            try:
+                if admit is not None:
+                    admit(db)
+                page_size: int = db.execute("PRAGMA main.page_size").fetchone()[0]
+                page_count: int = db.execute("PRAGMA main.page_count").fetchone()[0]
+                if page_size * page_count > max_bytes:
+                    raise CopyTooLargeError(
+                        errno.EFBIG, "the database is larger than its copy may be"
+                    )
+                clear()
+                try:
+                    copied = sqlite3.connect(
+                        target, isolation_level=None, cached_statements=_CACHED_STATEMENTS
+                    )
+                except sqlite3.Error as exc:
+                    raise CopyTargetError(errno.EIO, "the copy could not be opened") from exc
+                with contextlib.closing(copied):
+                    try:
+                        db.backup(copied)
+                    except sqlite3.Error as exc:
+                        if _backup_failed_at_source(exc):
+                            raise
+                        raise CopyTargetError(
+                            errno.ENOSPC
+                            if _primary_code(exc) == sqlite3.SQLITE_FULL
+                            else errno.EIO,
+                            "the copy could not be written",
+                        ) from exc
+            finally:
+                if db.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        db.execute("ROLLBACK")
+
+        def attempt() -> Literal["pages", "files"]:
+            try:
+                with self.read_connection(
+                    home,
+                    relative_path,
+                    read_opcodes=read_opcodes,
+                    value_max_bytes=value_max_bytes,
+                    cache_kib=cache_kib,
+                    inspect_header=inspect_header,
+                    private_copy=False,
+                ) as db:
+                    copy_pages(db)
+            except UnownedLogError:
+                clear()
+                self._copy_files(
+                    home,
+                    relative_path,
+                    target_relative,
+                    max_bytes=max_bytes,
+                    inspect_header=inspect_header,
+                )
+                return "files"
+            return "pages"
+
+        return _run_retried(attempt)
+
+    def _copy_files(
+        self,
+        home: Path,
+        relative_path: str,
+        target_relative: str,
+        *,
+        max_bytes: int,
+        inspect_header: Callable[[bytes], None] | None,
+    ) -> None:
+        """:meth:`copy_database` for a database whose log no connection reads in place.
+
+        Its own look at the source, under its own guard against a writer of this
+        process: the main file goes first, as in a private copy, because a checkpoint
+        during the copy moves only pages the log still holds, so the pair is consistent
+        unless the log restarts, which the look after the copy sees.
+        """
+        slot = self._enter_ephemeral_read(home, relative_path)
+        if slot is None:
+            # This process opened the database meanwhile, or the home is gone: the next
+            # try reads it in place, or says what is missing.
+            raise _RetryableReadError("the database is open in this process")
+        try:
+            _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
+            _validate_header(obs.header, write=False, inspect_header=inspect_header)
+            if obs.journal_live or obs.wal is None or not obs.wal_has_frames:
+                raise _RetryableReadError("the database no longer has a log to copy")
+            if obs.main.size + obs.wal.size > max_bytes:
+                raise CopyTooLargeError(errno.EFBIG, "the database is larger than its copy may be")
+            _copy_private_file(home, relative_path, target_relative, obs.main, create=False)
+            _copy_private_file(
+                home, relative_path + "-wal", target_relative + "-wal", obs.wal, create=True
+            )
+            after = _reobserve_fast(obs.path)
+            if after is None or not obs.unchanged(after):
+                raise _RetryableReadError("the database changed while its files were copied")
+        finally:
+            self._leave_ephemeral_read(slot)
 
     # ── Write path: pooled WAL writer, BEGIN IMMEDIATE, jittered retry ──────────
 
@@ -2226,6 +2520,8 @@ __all__ = [
     "WRITE_RETRY_BUDGET_S",
     "WRITE_RETRY_MAX_S",
     "WRITE_RETRY_MIN_S",
+    "CopyTargetError",
+    "CopyTooLargeError",
     "DirLock",
     "DirLockTimeoutError",
     "EmptyDatabaseError",
@@ -2233,5 +2529,6 @@ __all__ = [
     "NotSqliteDatabaseError",
     "OversizedUnrecoveredWalError",
     "ReadRaceError",
+    "UnownedLogError",
     "run_retried_read",
 ]

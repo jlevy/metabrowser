@@ -9,11 +9,15 @@ stores, and the store of a build with another format. Every path here comes from
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
 import os
 import stat
+import subprocess
+import sys
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -119,6 +123,52 @@ def built_apart(
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.rename(apart / own, target)
     return target
+
+
+_OWNER = """
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("BEGIN IMMEDIATE")
+for sql, values in json.loads(sys.argv[2]):
+    db.execute(sql, values)
+db.execute("COMMIT")
+print("ready", flush=True)
+sys.stdin.readline()
+"""
+
+
+@contextlib.contextmanager
+def owned_by_another_process(
+    database: Path, statements: Sequence[tuple[str, Sequence[object]]]
+) -> Generator[None]:
+    """Another process commits *statements* to *database* and keeps it open, then is killed.
+
+    Inside the block that process is the database's live owner, and what it committed
+    is in the write-ahead log alone: it checkpoints nothing. On the way out it is
+    killed, as a server is that was stopped with no chance to close, so the log stays
+    with what it wrote and nobody owns it. That is how every server leaves the stores it
+    wrote, and a store closed in the test's own process never is.
+    """
+
+    owner = subprocess.Popen(
+        [sys.executable, "-c", _OWNER, str(database), json.dumps(statements)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert owner.stdout is not None
+        ready = owner.stdout.readline().strip()
+        assert ready == "ready", owner.communicate(timeout=10)
+        yield
+    finally:
+        owner.kill()
+        owner.communicate(timeout=10)
+    log = Path(f"{database}-wal")
+    assert log.stat().st_size > 32 and Path(f"{database}-shm").exists()
 
 
 def changed(before: Snapshot, after: Snapshot) -> list[str]:
