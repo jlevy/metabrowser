@@ -151,6 +151,14 @@ $ node tests/dom/contributors-session.js
           "alice@work.example",
           "alice@home.example"
         ],
+        "identitiesStatus": {
+          "listed": "ready",
+          "detailInFlight": "loading",
+          "detailIndexing": "loading",
+          "detailFailed": "unavailable",
+          "progressFailed": "unavailable",
+          "answeredWithout": "unavailable"
+        },
         "areas": [
           "src:5:71%",
           "docs:2:29%"
@@ -319,6 +327,11 @@ $ node tests/dom/contributors-session.js
         "fallbackIdentitiesExpanded": "false",
         "leakedAliceIdentities": false
       },
+      "failedIdentities": {
+        "loading": false,
+        "note": "Git author identities are unavailable.",
+        "items": 0
+      },
       "coldPostErrors": {
         "http500": {
           "show": true,
@@ -427,6 +440,60 @@ $ node tests/dom/contributors-session.js
       "step": "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
       "recreatedLoading": 0,
       "stylesheetRetrySucceeded": true
+    },
+    {
+      "step": "A held enrichment asks once its hold lifts, mounted or on the next mount",
+      "unheld": {
+        "postsWhileHeld": 0,
+        "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          }
+        ]
+      },
+      "liftWhileMounted": {
+        "postsWhileHeld": 0,
+        "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          }
+        ]
+      },
+      "liftBetweenMounts": {
+        "postsWhileHeld": 0,
+        "enrichment": [
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          },
+          {
+            "logins": [
+              "dependabot[bot]"
+            ],
+            "speculative": true
+          }
+        ]
+      }
     }
   ]
 }

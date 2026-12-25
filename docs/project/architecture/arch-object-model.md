@@ -76,12 +76,42 @@ to the eager startup path).
   holds runs its explicit `refresh()` past the run on its way, whose answer is dropped,
   and keeps its value until the refresh answers; one no surface holds is disposed, so
   the next acquire reads with a new source.
+  Work a source reports with `controls.track` belongs to the run that started it, as
+  that run’s answer does (`trackedWork`): the restart drops its count, so a request the
+  source’s cancel does not reach never holds the restarted projection at `refreshing`,
+  and its late answer releases nothing the new run counts.
   The reset of saved GitHub data
   ([Clearing the Cache](arch-plugin-github.md#clearing-the-cache)) is its caller.
 - **View registry and refresh integration:** `registerType`,
   `registerView(type, shape, renderer)`, `getView`, `registerRefreshPart`,
   `prefetchList`, and `mountList` connect registered renderers to the shared list host
   and navigation Refresh button.
+
+### Revalidation
+
+A source can say when what it holds is due to be read again: `revalidateAt(snapshot)`
+answers a time in milliseconds, `Infinity` for only when a surface next takes it, or
+null for never. The GitHub sources answer when an envelope’s hold lifts
+([Refresh Holds](arch-plugin-github.md#refresh-holds)).
+
+- **One timer per projection.** Each value a projection takes arms its one revalidation
+  (`armRevalidation`) at that time, while a surface holds it; a time already past arms
+  nothing, so an answer that still names one is not read again at once.
+  Release to idle and disposal clear it, and it belongs to the epoch it was armed in, so
+  a restart, invalidation, or superseding refresh leaves it nothing to do.
+- **Behind what it shows.** The read it starts joins one on its way and keeps the
+  freshness shown until it lands, so a surface does not flash to loading; it asks as
+  eagerly as the projection’s holders, speculative only when every one took it so.
+- **Only on a shown page.** A revalidation due while the page is hidden waits until it
+  is shown (`whenVisible`).
+- **On take.** A surface that takes a projection whose value names a revalidation time,
+  past or future, reads it first, in place of `onResume` and `onAcquire`, and its source
+  decides what to ask once the answer lands.
+
+`createObjectStore`’s `now`, `setTimeout`, `clearTimeout`, `isVisible`, and
+`whenVisible` are what it runs on, so `tests/dom/github-refresh-hold-lift-session.js`
+(`cli-ui-github-refresh-hold-lift.tryscript.md`,
+`tests/test_github_refresh_hold_lift_session.py`) drives it on a recorded clock.
 
 ## Shared View-Header Frame and Object List Host
 

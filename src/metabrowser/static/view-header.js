@@ -526,8 +526,9 @@
    *   formatInteger?: (n: number) => string,
    *   licensePath?: string | null,
    *   nowMs?: number,
-   *   metadataError?: unknown,
-   * }} [options]
+   *   inFlight?: boolean,
+   * }} [options] `inFlight` says the standing's request or job is running
+   *   (`mb.refreshWork`), the only time a missing standing paints its skeleton
    * @returns {MetabrowserRepoStandingDescription}
    */
   function describeRepoStanding(snapshot, repoContext, options = {}) {
@@ -564,12 +565,6 @@
 
     if (standing === null) {
       const state = typeof env?.state === "string" ? env.state : "";
-      const reason = typeof env?.reason === "string" ? env.reason : "";
-      const refreshing = env?.refreshing === true;
-      const lastRefresh =
-        env?.last_refresh && typeof env.last_refresh === "object"
-          ? /** @type {Record<string, unknown>} */ (env.last_refresh)
-          : null;
       if (state === "not_github") {
         return Object.freeze({
           visible: false,
@@ -580,15 +575,11 @@
           license: null,
         });
       }
-      const hasError = Boolean(options.metadataError);
-      const pending =
-        !hasError &&
-        (env === null ||
-          refreshing ||
-          (state === "absent" && reason === "not_cached" && lastRefresh === null));
+      // Only work in flight earns the skeleton: a hold, a failure, a signed-out reader, and
+      // a standing never read all paint nothing.
       return Object.freeze({
         visible: true,
-        mode: pending ? "pending" : "quiet",
+        mode: options.inFlight === true ? "pending" : "quiet",
         badges: Object.freeze([]),
         forkParent: null,
         counters: Object.freeze([]),

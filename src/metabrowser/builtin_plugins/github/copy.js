@@ -34,16 +34,17 @@ export function shouldPauseRefreshWatch(outcome) {
 }
 
 /**
- * What a rate limit says to a reader. The time is the one the next attempt is made at; a
- * limit with no known end names none. It opens with "GitHub rate limit", whole, which the
- * pull request page's held note keeps visible when it must cut the rest
- * (`.github-pull-meta-lead-held` in styles.css).
+ * What a rate limit says to a reader. The time is the one the next attempt is made at, which
+ * the SDK formats from the stamp; a limit with no known end names none. It opens with
+ * "GitHub rate limit", whole, which the pull request page's held note keeps visible when it
+ * must cut the rest (`.github-pull-meta-lead-held` in styles.css).
  *
- * @param {string | null} when The time the next attempt is made at, already formatted.
+ * @param {string | null} stamp The ISO 8601 instant the next attempt is made at.
+ * @param {number} [nowMs] The caller's clock; the reader's when it has none.
  * @returns {string}
  */
-export function rateLimitText(when) {
-  return outcomeSdk().rateLimitText(when);
+export function rateLimitText(stamp, nowMs) {
+  return outcomeSdk().rateLimitText(stamp, nowMs);
 }
 
 /**

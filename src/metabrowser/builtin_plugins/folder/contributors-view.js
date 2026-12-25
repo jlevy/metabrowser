@@ -15,7 +15,6 @@ import {
   describeContributorsView,
   formatContributorFragment,
   hasGitHubQueryMatch,
-  isGitHubEnrichmentHeld,
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
@@ -799,7 +798,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
           ghFreshness !== "refreshing" &&
           ghFreshness !== "pending" &&
           ghSnap &&
-          !isGitHubEnrichmentHeld(ghSnap)
+          !mb.autoRefreshHeld(ghSnap)
         ) {
           const rec = /** @type {Record<string, unknown>} */ (ghSnap);
           const byOid =
@@ -1415,7 +1414,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (identitiesExpanded) {
         const list = doc.createElement("ul");
         list.className = "folder-contributors-identities-list";
-        if (profile.identities.loaded) {
+        if (profile.identities.status === "ready") {
           for (const item of profile.identities.items) {
             const li = doc.createElement("li");
             li.className = "folder-contributors-identity-item";
@@ -1431,13 +1430,20 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
             li.append(who, cnt);
             list.append(li);
           }
-        } else {
+        } else if (profile.identities.status === "loading") {
           const loading = mb.createLoadingProgress("missing", "Loading Git author identities");
           const li = doc.createElement("li");
           li.append(loading);
           list.append(li);
         }
-        idBody.append(list);
+        if (profile.identities.status === "unavailable") {
+          const note = doc.createElement("p");
+          note.className = "folder-contributors-note";
+          note.textContent = "Git author identities are unavailable.";
+          idBody.append(note);
+        } else {
+          idBody.append(list);
+        }
       }
       idSection.append(idHeading, idBody);
       sections.push(idSection);
@@ -1747,7 +1753,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       ghFreshness !== "pending" &&
       rawRows.length > 0 &&
       ghSnap &&
-      !isGitHubEnrichmentHeld(ghSnap)
+      !mb.autoRefreshHeld(ghSnap)
     ) {
       const ghObj = /** @type {Record<string, unknown>} */ (ghSnap);
       if (ghObj.refreshing !== true) {

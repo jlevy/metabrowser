@@ -4529,6 +4529,9 @@
   ]);
   const DEFAULT_MAX_TYPE_ENTRIES = 2000;
   const DEFAULT_MAX_IDLE_PROJECTIONS = 64;
+  // The longest delay `setTimeout` keeps: past it, browsers and Node fire at once. A later
+  // revalidation fires at this bound, reads again, and is armed again from the answer.
+  const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
   const GENERATION_PAIR_RE = /^(\d+):(\d+)$/;
 
   /** @param {string} value */
@@ -4747,8 +4750,32 @@
   }
 
   /**
+   * Call *callback* once the page is next shown; the returned function stops waiting.
+   *
+   * @param {() => void} callback
+   * @returns {() => void}
+   */
+  function whenPageVisible(callback) {
+    const doc = global.document;
+    if (!doc || typeof doc.addEventListener !== "function") {
+      callback();
+      return () => {};
+    }
+    const shown = () => {
+      if (doc.visibilityState !== "hidden") {
+        doc.removeEventListener("visibilitychange", shown);
+        callback();
+      }
+    };
+    doc.addEventListener("visibilitychange", shown);
+    return () => doc.removeEventListener("visibilitychange", shown);
+  }
+
+  /**
    * Create an isolated `mb.objects` store instance (objects, atomic facets, collections,
    * ref-counted projections, view registry, pin/repository scoping, and refresh-plan bridge).
+   * *now*, the timers, *isVisible*, and *whenVisible* are what a projection's revalidation
+   * (`revalidateAt`) runs on: the clock, `setTimeout`, and the page's visibility by default.
    *
    * @param {{
    *   loadListModule?: () => Promise<MetabrowserObjectListModule>,
@@ -4756,6 +4783,11 @@
    *   getScope?: () => {revision?: string | null, repository?: string | null},
    *   provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void,
    *   maxIdleProjections?: number,
+   *   now?: () => number,
+   *   setTimeout?: typeof setTimeout,
+   *   clearTimeout?: typeof clearTimeout,
+   *   isVisible?: () => boolean,
+   *   whenVisible?: (callback: () => void) => () => void,
    * }} [deps]
    * @returns {MetabrowserObjectsApi}
    */
@@ -4776,6 +4808,16 @@
       deps.maxIdleProjections >= 0
         ? Math.floor(deps.maxIdleProjections)
         : DEFAULT_MAX_IDLE_PROJECTIONS;
+    // The clock, timers, and page visibility a projection's revalidation runs on.
+    const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+    const setTimer =
+      deps.setTimeout ??
+      (typeof global.setTimeout === "function" ? global.setTimeout.bind(global) : setTimeout);
+    const clearTimer =
+      deps.clearTimeout ??
+      (typeof global.clearTimeout === "function" ? global.clearTimeout.bind(global) : clearTimeout);
+    const pageVisible = deps.isVisible ?? (() => global.document?.visibilityState !== "hidden");
+    const whenVisible = deps.whenVisible ?? whenPageVisible;
 
     /** @type {Map<string, {normalize?: (raw: unknown) => unknown, load?: MetabrowserObjectLoader, scope: "revision" | "repository" | "root", maxEntries: number}>} */
     const types = new Map();
@@ -4833,10 +4875,14 @@
      *   inFlight: Promise<unknown> | null,
      *   inFlightIsRefresh: boolean,
      *   inFlightOptionsKey: string | null,
+     *   tracked: number,
+     *   trackedEpoch: number,
      *   epoch: number,
      *   invalidatedWhileHeld: boolean,
      *   disposed: boolean,
      *   source: MetabrowserProjectionSource,
+     *   eagerRefs: number,
+     *   revalidation: {cancel: () => void} | null,
      * }} ActiveProjection
      */
     /** @type {Map<string, ActiveProjection>} */
@@ -4970,6 +5016,7 @@
       proj.inFlight = null;
       proj.inFlightIsRefresh = false;
       proj.inFlightOptionsKey = null;
+      clearRevalidation(proj);
       idleProjectionKeys.delete(proj.key);
       if (activeProjections.get(proj.key) === proj) {
         activeProjections.delete(proj.key);
@@ -5041,6 +5088,7 @@
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
           proj.inFlightOptionsKey = null;
+          clearRevalidation(proj);
           proj.source.onInvalidate?.();
           if (proj.refs > 0) {
             proj.invalidatedWhileHeld = true;
@@ -5087,6 +5135,7 @@
         proj.inFlight = null;
         proj.inFlightIsRefresh = false;
         proj.inFlightOptionsKey = null;
+        clearRevalidation(proj);
         runs.push(runProjection(proj, true).catch(() => undefined));
       }
       return Promise.all(runs).then(() => undefined);
@@ -5558,6 +5607,137 @@
       }
     }
 
+    /**
+     * The work `controls.track` counts for *proj*'s current epoch. Work belongs to the epoch
+     * that started it, as an answer does (`runProjection`): a restart, an invalidation, a
+     * superseding refresh, or disposal drops the count with the answers, whether or not the
+     * source's cancel reaches the request.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {number}
+     */
+    function trackedWork(proj) {
+      return proj.trackedEpoch === proj.epoch ? proj.tracked : 0;
+    }
+
+    /**
+     * The freshness a handle reports: a settled snapshot whose source still has work in
+     * flight (`controls.track`) reads `refreshing`, so no view sees a gap between a read
+     * and the request it starts.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {MetabrowserFreshness}
+     */
+    function reportedFreshness(proj) {
+      const freshness = OBJECT_VALID_FRESHNESS.has(proj.freshness) ? proj.freshness : "absent";
+      return freshness === "current" && trackedWork(proj) > 0 ? "refreshing" : freshness;
+    }
+
+    /**
+     * When *proj*'s source wants what it holds read again (`revalidateAt`): a time in
+     * milliseconds, `Infinity` for only when a surface next takes it, or null for never.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {number | null}
+     */
+    function revalidationTime(proj) {
+      if (typeof proj.source.revalidateAt !== "function" || proj.value === undefined) {
+        return null;
+      }
+      const at = proj.source.revalidateAt(proj.value);
+      return typeof at === "number" && !Number.isNaN(at) ? at : null;
+    }
+
+    /**
+     * The acquire options of what holds *proj* now: speculative only when every holder took
+     * it speculatively, so a read the store starts asks as eagerly as its holders do.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {MetabrowserProjectionAcquireOptions | undefined}
+     */
+    function heldOptions(proj) {
+      return proj.eagerRefs > 0 ? undefined : { speculative: true };
+    }
+
+    /**
+     * Read *proj* again behind what it shows, as its source asked: its freshness stays until
+     * the answer lands, so a surface keeps saying what it holds meanwhile. Joins a read on
+     * its way.
+     *
+     * @param {ActiveProjection} proj
+     */
+    function revalidate(proj) {
+      if (proj.inFlight || proj.disposed || proj.refs <= 0) {
+        return;
+      }
+      void runProjection(proj, false, heldOptions(proj), true).catch(() => {});
+    }
+
+    /** @param {ActiveProjection} proj */
+    function clearRevalidation(proj) {
+      const pending = proj.revalidation;
+      proj.revalidation = null;
+      pending?.cancel();
+    }
+
+    /**
+     * Arm *proj*'s one revalidation at the time its source names for its value, while a
+     * surface holds it. It belongs to the epoch it was armed in, so a restart, invalidation,
+     * or superseding refresh leaves it nothing to do; it waits for the page to be shown
+     * rather than reading in a hidden one; and a time already past arms nothing, so an
+     * answer that still names one is not read again at once.
+     *
+     * @param {ActiveProjection} proj
+     */
+    function armRevalidation(proj) {
+      clearRevalidation(proj);
+      const at = revalidationTime(proj);
+      if (at === null || !Number.isFinite(at) || proj.disposed || proj.refs <= 0) {
+        return;
+      }
+      const delay = at - now();
+      if (!(delay > 0)) {
+        return;
+      }
+      const epoch = proj.epoch;
+      /** @type {(() => void) | null} */
+      let stopWaiting = null;
+      const live = () =>
+        proj.revalidation === entry &&
+        !proj.disposed &&
+        proj.epoch === epoch &&
+        proj.refs > 0 &&
+        activeProjections.get(proj.key) === proj;
+      const run = () => {
+        if (!live()) {
+          return;
+        }
+        proj.revalidation = null;
+        revalidate(proj);
+      };
+      const timer = setTimer(
+        () => {
+          if (!live()) {
+            return;
+          }
+          if (pageVisible()) {
+            run();
+          } else {
+            stopWaiting = whenVisible(run);
+          }
+        },
+        Math.min(delay, MAX_TIMER_DELAY_MS),
+      );
+      const entry = {
+        cancel() {
+          clearTimer(timer);
+          stopWaiting?.();
+          stopWaiting = null;
+        },
+      };
+      proj.revalidation = entry;
+    }
+
     /** @param {ActiveProjection} proj @param {unknown} snapshot */
     function applyProjectionSnapshot(proj, snapshot) {
       proj.value = snapshot;
@@ -5567,6 +5747,7 @@
       if (typeof proj.source.seedObjects === "function") {
         proj.source.seedObjects(snapshot, api);
       }
+      armRevalidation(proj);
       notifyProjection(proj);
     }
 
@@ -5580,8 +5761,13 @@
       );
     }
 
-    /** @param {ActiveProjection} proj @param {boolean} forceRefresh @param {unknown} [refreshOptions] */
-    function runProjection(proj, forceRefresh, refreshOptions) {
+    /**
+     * @param {ActiveProjection} proj
+     * @param {boolean} forceRefresh
+     * @param {unknown} [refreshOptions]
+     * @param {boolean} [quiet] A revalidation, which keeps the freshness shown until it lands.
+     */
+    function runProjection(proj, forceRefresh, refreshOptions, quiet = false) {
       const hasDistinctRefresh = typeof proj.source.refresh === "function";
       let optionsKey = null;
       if (refreshOptions !== undefined) {
@@ -5610,8 +5796,10 @@
       const runEpoch = proj.epoch;
       const isRefresh = forceRefresh && hasDistinctRefresh;
       const hadValue = proj.value !== undefined;
-      proj.freshness = hadValue ? "refreshing" : "pending";
-      proj.error = null;
+      if (!quiet) {
+        proj.freshness = hadValue ? "refreshing" : "pending";
+        proj.error = null;
+      }
 
       /** @type {Promise<unknown>} */
       let task;
@@ -5649,6 +5837,8 @@
               throw error;
             }
             clearFlight();
+            // The value it keeps is still due when it was: a superseded run's timer is gone.
+            armRevalidation(proj);
             if (isAbortError(error)) {
               proj.error = null;
               proj.freshness = proj.value !== undefined ? "stale" : "absent";
@@ -5667,7 +5857,9 @@
       proj.inFlight = task;
       proj.inFlightIsRefresh = isRefresh;
       proj.inFlightOptionsKey = isRefresh ? optionsKey : null;
-      notifyProjection(proj);
+      if (!quiet) {
+        notifyProjection(proj);
+      }
       return task;
     }
 
@@ -5708,6 +5900,7 @@
             if (typeof target.source.seedObjects === "function") {
               target.source.seedObjects(snapshot, api);
             }
+            armRevalidation(target);
             notifyProjection(target);
           },
           /** @param {unknown} error @param {{freshness?: MetabrowserFreshness}} [options] */
@@ -5723,6 +5916,35 @@
                   ? "stale"
                   : "error";
             notifyProjection(target);
+          },
+          /** @param {Promise<unknown>} work */
+          track(work) {
+            if (!target || target.disposed || activeProjections.get(key) !== target) {
+              return;
+            }
+            const owner = target;
+            const before = reportedFreshness(owner);
+            const epoch = owner.epoch;
+            owner.tracked = trackedWork(owner) + 1;
+            owner.trackedEpoch = epoch;
+            if (reportedFreshness(owner) !== before) {
+              notifyProjection(owner);
+            }
+            const settle = () => {
+              if (owner.trackedEpoch !== epoch) {
+                return;
+              }
+              const was = reportedFreshness(owner);
+              owner.tracked -= 1;
+              if (
+                !owner.disposed &&
+                activeProjections.get(key) === owner &&
+                reportedFreshness(owner) !== was
+              ) {
+                notifyProjection(owner);
+              }
+            };
+            work.then(settle, settle);
           },
         });
         const source = factory(ref, api, controls);
@@ -5740,10 +5962,14 @@
           inFlight: null,
           inFlightIsRefresh: false,
           inFlightOptionsKey: null,
+          tracked: 0,
+          trackedEpoch: 0,
           epoch: 0,
           invalidatedWhileHeld: false,
           disposed: false,
           source,
+          eagerRefs: 0,
+          revalidation: null,
         };
         target = proj;
         activeProjections.set(key, proj);
@@ -5751,9 +5977,18 @@
       const wasIdle = isReused && proj.refs === 0;
       idleProjectionKeys.delete(key);
       proj.refs += 1;
+      const eager = acquireOptions?.speculative !== true;
+      if (eager) {
+        proj.eagerRefs += 1;
+      }
       const retained = proj;
       if (retained.freshness === "absent") {
         void runProjection(retained, false, acquireOptions).catch(() => {});
+      } else if (isReused && !retained.inFlight && revalidationTime(retained) !== null) {
+        // What it holds is due to be read again, however long ago: a surface that takes it
+        // reads it first, and its source decides what to ask once the answer lands. A read
+        // on its way already will, told of this surface by `onAcquire` as ever.
+        revalidate(retained);
       } else if (wasIdle && !retained.inFlight) {
         retained.source.onResume?.(retained.value, acquireOptions);
       } else if (isReused && !wasIdle) {
@@ -5767,8 +6002,7 @@
       return Object.freeze({
         ref,
         get: () => retained.value,
-        freshness: () =>
-          OBJECT_VALID_FRESHNESS.has(retained.freshness) ? retained.freshness : "absent",
+        freshness: () => reportedFreshness(retained),
         error: () => retained.error,
         /** @param {unknown} [options] */
         refresh: (options) =>
@@ -5795,7 +6029,11 @@
           }
           ownedListeners.clear();
           retained.refs = Math.max(0, retained.refs - 1);
+          if (eager) {
+            retained.eagerRefs = Math.max(0, retained.eagerRefs - 1);
+          }
           if (retained.refs === 0) {
+            clearRevalidation(retained);
             if (retained.inFlight && typeof retained.source.onIdle === "function") {
               // Cancel-capable projections abort active work on idle; bump epoch and clear
               // `inFlight` first so the aborted promise never poisons freshness to `"error"`
@@ -6127,16 +6365,132 @@
   }
 
   /**
-   * What a rate limit says to a reader. It opens with "GitHub rate limit", whole, which
-   * the pull request page's held note keeps visible when it must cut the rest.
+   * When the next attempt is made, as the reader's clock says it: a time of day in the
+   * locale's short form when *stamp* falls on *nowMs*'s day, "2:05 PM", and otherwise a short
+   * date and time, "11/19/26, 2:05 PM", or null when *stamp* names no instant. It is the one
+   * formatter of `rateLimitText` and `refreshHoldText`, which take the envelope's stamp, so
+   * no surface prints the ISO string. The whole timestamp the shell prints elsewhere,
+   * "11/18/2026, 2:05:00 PM", left the pull request page's held note 120 px wider than the
+   * age it replaces, so it left the author's row from 640 px down (B3 of review B on #506).
    *
-   * @param {string | null} when
+   * @param {string} stamp An ISO 8601 instant: a hold's `retry_at` or a limit's `reset_at`.
+   * @param {number} nowMs
+   * @returns {string | null}
+   */
+  function nextAttemptTime(stamp, nowMs) {
+    const at = Date.parse(stamp);
+    if (!Number.isFinite(at)) {
+      return null;
+    }
+    const day = new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    });
+    const today = day.format(at) === day.format(nowMs);
+    return new Intl.DateTimeFormat(
+      undefined,
+      today ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" },
+    ).format(at);
+  }
+
+  /**
+   * *text*, then when the next attempt is made, if *stamp* names one.
+   *
+   * @param {string} text
+   * @param {string | null} stamp
+   * @param {number} nowMs
    * @returns {string}
    */
-  function rateLimitText(when) {
-    return when === null
-      ? "GitHub rate limit reached."
-      : `GitHub rate limit reached. Next attempt after ${when}.`;
+  function withNextAttempt(text, stamp, nowMs) {
+    const when = stamp === null ? null : nextAttemptTime(stamp, nowMs);
+    return when === null ? text : `${text} Next attempt after ${when}.`;
+  }
+
+  /**
+   * What a rate limit says to a reader, with the time *stamp* names, or none when the limit
+   * names no end. It opens with "GitHub rate limit", whole, which the pull request page's
+   * held note keeps visible when it must cut the rest.
+   *
+   * @param {string | null} stamp The ISO 8601 instant the next attempt is made at.
+   * @param {number} [nowMs] The caller's clock; the reader's when it has none.
+   * @returns {string}
+   */
+  function rateLimitText(stamp, nowMs = Date.now()) {
+    return withNextAttempt("GitHub rate limit reached.", stamp, nowMs);
+  }
+
+  // What a reader is told when the server would refuse an automatic ask (an envelope's
+  // `hold`, `RefreshHold` in `builtin_plugins/github/repository_snapshot.py`, whose reasons
+  // `tests/test_refresh_outcome_parity.py` checks against these keys). A rate limit says
+  // `rateLimitText`, as every other GitHub surface does.
+  /** @type {Readonly<Record<Exclude<RefreshHoldReason, "rate_limit">, string>>} */
+  const REFRESH_HOLD_TEXT = Object.freeze({
+    budget_floor: "Background GitHub updates are paused to keep rate limit for your own requests.",
+    self_ceiling: "Background GitHub updates are paused for this hour.",
+    backoff: "Waiting before asking GitHub again.",
+  });
+
+  /**
+   * What *hold* says to a reader, with the time its `retry_at` names, if any.
+   *
+   * @param {RefreshHold} hold
+   * @param {number} [nowMs] The caller's clock; the reader's when it has none.
+   * @returns {string}
+   */
+  function refreshHoldText(hold, nowMs = Date.now()) {
+    if (hold.reason === "rate_limit") {
+      return rateLimitText(hold.retry_at, nowMs);
+    }
+    return withNextAttempt(REFRESH_HOLD_TEXT[hold.reason], hold.retry_at, nowMs);
+  }
+
+  /** @param {unknown} value @returns {RefreshHold | null} */
+  function readRefreshHold(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (value);
+    const reason = rec.reason;
+    if (reason !== "rate_limit" && !Object.hasOwn(REFRESH_HOLD_TEXT, String(reason))) {
+      return null;
+    }
+    return Object.freeze({
+      reason: /** @type {RefreshHoldReason} */ (reason),
+      retry_at: typeof rec.retry_at === "string" && rec.retry_at ? rec.retry_at : null,
+    });
+  }
+
+  /**
+   * What a GitHub snapshot's handle is doing, the one answer every view paints from:
+   * `in_flight` only while the handle's own request is (`pending` or `refreshing`) or the
+   * server's job runs (`refreshing` on the envelope); `failed` when the handle's request
+   * failed, which outranks an envelope's `refreshing` because a handle whose poll failed
+   * no longer follows that job; `held` when the envelope says an automatic ask would be
+   * refused now (`hold`); and otherwise `idle`. No absence of data is read as work on its
+   * way.
+   *
+   * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null} handle
+   * @param {unknown} [snapshot] the envelope, when the caller holds a newer one than the handle
+   * @returns {RefreshWork}
+   */
+  function refreshWork(handle, snapshot = handle?.get()) {
+    const env =
+      snapshot && typeof snapshot === "object"
+        ? /** @type {Record<string, unknown>} */ (snapshot)
+        : null;
+    const freshness = handle ? handle.freshness() : "absent";
+    if (freshness === "pending" || freshness === "refreshing") {
+      return Object.freeze({ state: "in_flight", hold: null });
+    }
+    if (freshness === "error" || handle?.error()) {
+      return Object.freeze({ state: "failed", hold: null });
+    }
+    if (env?.refreshing === true) {
+      return Object.freeze({ state: "in_flight", hold: null });
+    }
+    const hold = readRefreshHold(env?.hold);
+    return Object.freeze({ state: hold === null ? "idle" : "held", hold });
   }
 
   /**
@@ -6172,6 +6526,88 @@
       : policy.action === "update_gh"
         ? "update"
         : undefined;
+  }
+
+  /**
+   * Whether an automatic ask for *snapshot* would be refused, so none is sent: a
+   * repository not on GitHub, an outcome whose policy pauses watching (`refreshPaused`), or
+   * the envelope's `hold` until its `retry_at` has passed on *nowMs*'s clock. A hold that
+   * names no time (`self_ceiling`) stands until the snapshot is read again. Only automatic
+   * asks wait: the server alone judges a reader's own.
+   *
+   * @param {unknown} snapshot
+   * @param {{nowMs?: number}} [options]
+   * @returns {boolean}
+   */
+  function autoRefreshHeld(snapshot, { nowMs = Date.now() } = {}) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const hold = readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold);
+    const lifted = hold?.retry_at != null && Date.parse(hold.retry_at) <= nowMs;
+    return (hold !== null && !lifted) || refreshPaused(snapshot);
+  }
+
+  /**
+   * When an envelope's hold is due to be read again (a projection's `revalidateAt`): at its
+   * `retry_at`, or only when a surface next takes it when it names no time; null with no
+   * hold.
+   *
+   * @param {unknown} snapshot
+   * @returns {number | null}
+   */
+  function holdLiftsAt(snapshot) {
+    const hold =
+      snapshot && typeof snapshot === "object"
+        ? readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold)
+        : null;
+    if (hold === null) {
+      return null;
+    }
+    const at = hold.retry_at === null ? Number.NaN : Date.parse(hold.retry_at);
+    return Number.isFinite(at) ? at : Number.POSITIVE_INFINITY;
+  }
+
+  /**
+   * Whether no ask for *snapshot* is worth sending, hold or none: a repository not on
+   * GitHub, or an outcome whose policy pauses watching.
+   *
+   * @param {unknown} snapshot
+   * @returns {boolean}
+   */
+  function refreshPaused(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (snapshot);
+    if (rec.state === "not_github") {
+      return true;
+    }
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    if (refreshOutcomePolicy(reason)?.autoPause === true) {
+      return true;
+    }
+    const last =
+      rec.last_refresh && typeof rec.last_refresh === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+        : null;
+    const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+    return refreshOutcomePolicy(outcome)?.autoPause === true;
+  }
+
+  /**
+   * Report *work*, the request a projection's read or resume started, in flight until it
+   * settles (`controls.track`), so a view never sees the gap between the two.
+   *
+   * @param {MetabrowserProjectionControls | undefined} controls
+   * @param {Promise<unknown>} work
+   */
+  function trackWork(controls, work) {
+    if (typeof controls?.track === "function") {
+      controls.track(work);
+    } else {
+      void work;
+    }
   }
 
   /**
@@ -6311,6 +6747,7 @@
    *   gitPollIntervalMs?: number,
    *   metadataPollIntervalMs?: number,
    *   maxPolls?: number,
+   *   now?: () => number,
    * }} [deps]
    */
   function registerPulseProjections(store, deps = {}) {
@@ -6331,6 +6768,8 @@
     const gitPollMs = deps.gitPollIntervalMs ?? GIT_PULSE_POLL_INTERVAL_MS;
     const metadataPollMs = deps.metadataPollIntervalMs ?? REPO_METADATA_POLL_INTERVAL_MS;
     const maxPolls = deps.maxPolls ?? PROJECTION_MAX_POLLS;
+    // The clock a hold lifts by (`autoRefreshHeld`).
+    const now = typeof deps.now === "function" ? deps.now : () => Date.now();
 
     store.registerType("repository", { scope: "repository" });
     store.registerType("contributor", { scope: "revision" });
@@ -6787,22 +7226,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true) {
-          return false;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return false;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        if (refreshOutcomePolicy(outcome)?.autoPause === true) {
-          return false;
-        }
-        return true;
+        return rec.refreshing !== true && !autoRefreshHeld(rec, { nowMs: now() });
       }
 
       /** @param {number} token */
@@ -6854,6 +7278,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.repo_metadata);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           lastSnapshot = env;
           const refreshing = env.refreshing === true;
           controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
@@ -6871,6 +7299,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         async read() {
           cancelWork();
           const token = runToken;
@@ -6887,7 +7317,7 @@
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
             autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+            trackWork(controls, startBackgroundRefresh(token));
           }
           return snapshot;
         },
@@ -7012,7 +7442,7 @@
             schedulePoll(token);
           } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
             autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+            trackWork(controls, startBackgroundRefresh(token));
           }
         },
         onInvalidate() {
@@ -7567,27 +7997,6 @@
         return env.state === "current" || env.state === "stale";
       }
 
-      /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
       /**
        * @param {unknown} snapshot
        * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean} | null}
@@ -7597,7 +8006,12 @@
           return null;
         }
         const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.refreshing === true || isHeld(rec)) {
+        // A contributor's own page asks for that contributor as a reader would, which the
+        // server alone judges: only an automatic ask waits for a hold.
+        if (
+          rec.refreshing === true ||
+          (targetLogin ? refreshPaused(rec) : autoRefreshHeld(rec, { nowMs: now() }))
+        ) {
           return null;
         }
         const profiles =
@@ -7894,6 +8308,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.contributors);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           const refreshing = env.refreshing === true;
           if (targetLogin) {
             if (refreshing) {
@@ -7924,6 +8342,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         async read() {
           cancelWork();
           const token = runToken;
@@ -7942,7 +8362,7 @@
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, targets);
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
           return snapshot;
@@ -8097,7 +8517,7 @@
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, targets);
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
         },
@@ -8482,27 +8902,6 @@
       }
 
       /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
-      /** @param {unknown} snapshot @returns {boolean} */
       function shouldAutoRefresh(snapshot) {
         if (!snapshot || typeof snapshot !== "object") {
           return false;
@@ -8512,7 +8911,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { nowMs: now() })) {
           return false;
         }
         return true;
@@ -8696,6 +9095,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.activity);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           const refreshing = env.refreshing === true;
           if (refreshing) {
             // POST flipped `refreshing` to true without returning the GET response ETag; clear
@@ -8739,6 +9142,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
         async read(acquireOptions) {
           cancelWork();
@@ -8758,7 +9163,10 @@
             const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, speculative ? { speculative: true } : {});
+            trackWork(
+              controls,
+              startBackgroundRefresh(token, speculative ? { speculative: true } : {}),
+            );
           }
           return snapshot;
         },
@@ -8910,7 +9318,10 @@
             cancelWork();
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(runToken, speculative ? { speculative: true } : {});
+            trackWork(
+              controls,
+              startBackgroundRefresh(runToken, speculative ? { speculative: true } : {}),
+            );
           }
         },
         /**
@@ -8927,7 +9338,7 @@
             autoRefreshWasSpeculative = false;
             if (shouldAutoRefresh(currentSnap)) {
               cancelWork();
-              void startBackgroundRefresh(runToken, {});
+              trackWork(controls, startBackgroundRefresh(runToken, {}));
             }
           }
         },
@@ -9010,27 +9421,6 @@
         return env.state === "current" || env.state === "stale";
       }
 
-      /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
       /**
        * Whether an initial read should kick off a background `POST /api/plugin/github/releases-refresh`.
        * When `repo_metadata` already holds the complete release list (`complete === true`), skip
@@ -9049,7 +9439,7 @@
         if (state !== "absent" && state !== "stale") {
           return null;
         }
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { nowMs: now() })) {
           return null;
         }
         if (rec.backing === "repo_metadata") {
@@ -9311,6 +9701,10 @@
             return;
           }
           const env = /** @type {Record<string, unknown>} */ (started.releases);
+          // An ask the server held is not spent: once the hold lifts, the next read asks again.
+          if (readRefreshHold(env.hold) !== null) {
+            autoRefreshAttempted = false;
+          }
           const refreshing = env.refreshing === true;
           if (refreshing) {
             lastEtag = null;
@@ -9376,7 +9770,7 @@
           if (body !== null) {
             autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, body);
+            trackWork(controls, startBackgroundRefresh(token, body));
           }
         }
         return snapshot;
@@ -9384,6 +9778,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         read: readOnce,
         async refresh(options) {
           const opts =
@@ -9667,14 +10063,14 @@
             if (body !== null) {
               autoRefreshAttempted = true;
               autoRefreshWasSpeculative = speculative;
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           } else if (!speculative && autoRefreshWasSpeculative) {
             const body = autoRefreshBody(snapshot, false);
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
               cancelWork();
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
@@ -9693,7 +10089,7 @@
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
               cancelWork();
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
@@ -9955,12 +10351,11 @@
         return;
       }
       const snapshot = handle.get() ?? store.get({ type: "repository", id: "root" }) ?? null;
-      const metadataError = handle.error() ?? (handle.freshness() === "error" ? true : null);
       const licensePath = findRootLicensePath(catalog);
       const desc = headerRuntime.describeRepoStanding(snapshot, repoContext, {
         formatInteger: mb.formatInteger,
         licensePath,
-        metadataError,
+        inFlight: refreshWork(handle).state === "in_flight",
       });
       const rev =
         snapshot &&
@@ -10593,9 +10988,13 @@
     formatKpressError: formatKpressError,
     loadStructuredTree,
     REFRESH_OUTCOME_POLICIES,
+    REFRESH_HOLD_TEXT,
     isKnownRefreshFailure,
     refreshOutcomePolicy,
     rateLimitText,
+    refreshHoldText,
+    refreshWork,
+    autoRefreshHeld,
     refreshFailureText,
     setupHelp,
     shouldPauseRefreshWatch,

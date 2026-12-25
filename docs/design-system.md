@@ -5717,7 +5717,11 @@ view scripts.
 
 `mountOperationalStatus` uses the same mark for a working model in its scoped host.
 Paused and failed operations still show their state and remedy immediately.
-Use `renderIndexProgress` in that status slot when a scan has a factual count to show.
+Loading chrome shows only while a request or job is in flight, never because data is
+absent: a paused, held, failed, or signed-out state shows its sentence or nothing.
+A GitHub snapshot’s view reads that from `refreshWork`
+([Refresh Holds](project/architecture/arch-plugin-github.md#refresh-holds)). Use
+`renderIndexProgress` in that status slot when a scan has a factual count to show.
 
 ### Progress Spinners Stay Neutral
 

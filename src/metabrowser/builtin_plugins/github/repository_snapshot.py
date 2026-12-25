@@ -11,6 +11,8 @@ module holds what they do alike:
 - the age of a refresh (:func:`remaining_freshness`);
 - GitHub's rate-limit hold, which the catalog's outcome imposes on them and they read but
   never write (:func:`rate_hold`, :func:`check_hold`);
+- what an ask for a snapshot gets now, and the hold its envelope reports when the ask
+  would be refused (:func:`snapshot_verdict`, :class:`RefreshHold`);
 - the publish step, which checks the source and refuses a superseded writer
   (:func:`publish_revision`);
 - the outcome a failed refresh records, keeping the preceding snapshot
@@ -24,13 +26,14 @@ import json
 import logging
 import sqlite3
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final, Literal, Protocol, TypedDict
 
 from pydantic import ValidationError
 
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.gh import GhError
 from metabrowser.builtin_plugins.github.gh_lists import (
     PullDataError,
@@ -167,6 +170,81 @@ def rate_hold(
     now = pull_list.utc_now()
     candidates = (own, pull_list.read_list_refresh(repository.home, repository.slug, "all"))
     return next((stamp for stamp in candidates if pull_list.rate_limit_holds(stamp, now=now)), None)
+
+
+# Why an automatic ask for a snapshot would be refused now: GitHub's rate limit (a refusal
+# this process or the catalog recorded), the budget floor of a resource it spends, this
+# process's own hourly ceiling, or a failed refresh still inside its freshness window.
+type HoldReason = Literal["rate_limit", "budget_floor", "self_ceiling", "backoff"]
+HOLD_REASONS: Final[dict[gh_budget.AdmissionReason, HoldReason]] = {
+    "rate_hold": "rate_limit",
+    "below_floor": "budget_floor",
+    "self_ceiling": "self_ceiling",
+}
+
+
+class RefreshHold(TypedDict):
+    """The ``hold`` of the repository metadata, activity, releases, and contributors envelopes.
+
+    ``None`` while their job runs or when an ask would start one or find nothing due;
+    otherwise why the ask would be refused, and ``retry_at``, the UTC stamp at which it is
+    next due, or ``None`` when no time is known (``self_ceiling``). Each snapshot's
+    ``refresh_wanted`` derives from the same :func:`snapshot_verdict`, so the refusal and
+    this explanation cannot disagree.
+    """
+
+    reason: HoldReason
+    retry_at: str | None
+
+
+# What an ask gets now: a refresh starts (``due``), nothing is due (``not_due``), or it is
+# refused for the hold's reason.
+type RefreshVerdict = Literal["due", "not_due"] | RefreshHold
+
+
+def snapshot_verdict(
+    *,
+    held: PullRefreshStamp | None,
+    retry: bool,
+    stamp: PullRefreshStamp | None,
+    fresh_for_s: float,
+    resources: Iterable[str],
+    speculative: bool = False,
+) -> RefreshVerdict:
+    """What an ask for a snapshot gets now. Never calls ``gh``; reads only this process.
+
+    *held* is the rate-limit stamp that still holds (:func:`rate_hold`), which even a
+    reader's own *retry* waits for. Otherwise *retry* is due; a refresh that ended at
+    *stamp* within *fresh_for_s* is not due when it succeeded and backs off when it
+    failed; and past that window :func:`.gh_budget.admission` decides.
+    """
+
+    if held is not None:
+        return RefreshHold(reason="rate_limit", retry_at=held.reset_at)
+    if retry:
+        return "due"
+    if stamp is not None and remaining_freshness(stamp, fresh_for_s) > 0:
+        if stamp.outcome == "succeeded":
+            return "not_due"
+        lifts = pull_list.parse_stamp(stamp.at) + timedelta(seconds=fresh_for_s)
+        return RefreshHold(reason="backoff", retry_at=utc_stamp(lifts))
+    verdict = gh_budget.admission(resources, now=pull_list.utc_now(), speculative=speculative)
+    if verdict.admitted or verdict.reason is None:
+        return "due"
+    return RefreshHold(reason=HOLD_REASONS[verdict.reason], retry_at=verdict.until)
+
+
+def verdict_hold(verdict: RefreshVerdict) -> RefreshHold | None:
+    """The hold *verdict* names, or ``None`` when it starts a refresh or finds none due."""
+
+    return None if isinstance(verdict, str) else verdict
+
+
+def budget_signature(resources: Iterable[str], now: datetime) -> tuple[str | None, str | None]:
+    """The budget's part of a ``hold``, for a memo that keys on its stamps already."""
+
+    verdict = gh_budget.admission(resources, now=now)
+    return verdict.reason, verdict.until
 
 
 async def check_hold(held: Callable[[], PullRefreshStamp | None]) -> None:

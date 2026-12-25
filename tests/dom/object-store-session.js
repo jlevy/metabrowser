@@ -1418,6 +1418,75 @@ async function main() {
     reacquired.release();
   }
 
+  // 14. Work a source tracks (`controls.track`) belongs to the epoch that started it, as its
+  // answers do: a restart drops its count, so a request the source's cancel never reaches
+  // does not hold the restarted projection at `refreshing`, and its late settle releases
+  // nothing the new epoch counts. The source here cancels nothing, like step 13's.
+  {
+    const store = runtime.createObjectStore();
+    /** @returns {{promise: Promise<unknown>, resolve: (value?: unknown) => void}} */
+    const deferred = () => {
+      /** @type {(value?: unknown) => void} */
+      let resolve = () => {};
+      const promise = new Promise((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const pending = new Map();
+    store.registerProjection("tracked", (ref, _api, controls) => ({
+      scope: "repository",
+      read() {
+        const automatic = deferred();
+        pending.set(`${ref.params.story} automatic`, automatic);
+        controls.track?.(automatic.promise);
+        return { answer: "read" };
+      },
+      refresh() {
+        if (ref.params.story === "restart tracks its own") {
+          const own = deferred();
+          pending.set(`${ref.params.story} restarted`, own);
+          controls.track?.(own.promise);
+        }
+        const answer = deferred();
+        pending.set(`${ref.params.story} refresh`, answer);
+        return answer.promise;
+      },
+    }));
+    const stories = {};
+    for (const story of ["restart tracks nothing", "restart tracks its own"]) {
+      const handle = store.projection({ name: "tracked", params: { story } });
+      /** @type {string[]} */
+      const notified = [];
+      handle.subscribe(() => notified.push(handle.freshness()));
+      await turn();
+      const record = { afterRead: handle.freshness() };
+      const restarted = store.restartProjections(["tracked"]);
+      await turn();
+      record.duringRestart = handle.freshness();
+      pending.get(`${story} refresh`).resolve({ answer: "restarted" });
+      await restarted;
+      await turn();
+      record.afterRestart = handle.freshness();
+      // The automatic request from before the restart answers late.
+      pending.get(`${story} automatic`).resolve();
+      await turn();
+      record.afterLateSettle = handle.freshness();
+      pending.get(`${story} restarted`)?.resolve();
+      await turn();
+      record.afterOwnSettle = handle.freshness();
+      record.value = handle.get();
+      record.notified = notified;
+      stories[story] = record;
+      handle.release();
+    }
+    steps.push({
+      step: "tracked work belongs to its epoch, so a restart drops what it counted",
+      stories,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 

@@ -24,7 +24,9 @@ before: >-
   git -C checkout remote add origin https://github.com/octo/demo.git &&
   printf '{}\n' > empty.json &&
   uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
-  --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --repo-metadata-fake-gh
+  --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --repo-metadata-fake-gh &&
+  uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
+  --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --repo-metadata-rate-limited-gh
 ---
 # Golden tests: GitHub repository standing and releases
 
@@ -38,6 +40,9 @@ below fails immediately if it attempts to invoke `gh`. Only the explicit refresh
 prepends `$PWD/fake-gh-bin` (installed by
 `github_pull_fixture.py --repo-metadata-fake-gh`) to replay the synthetic `octo/demo`
 GraphQL response.
+The last refresh prepends `$PWD/limited/fake-gh-bin` instead (installed
+by `--repo-metadata-rate-limited-gh`), whose GraphQL answer is GitHub’s rate limit with
+a reset pinned far ahead.
 
 ## Test: non-GitHub folder returns `not_github` on GET and 409 on POST
 
@@ -55,6 +60,7 @@ status: 200
   "fresh_for_s": 0.0,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "repository": null,
   "releases": [],
@@ -91,6 +97,7 @@ status: 200
   "fresh_for_s": 0.0,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "repository": null,
   "releases": [],
@@ -117,6 +124,7 @@ status: 202
     "fresh_for_s": 0.0,
     "revision": null,
     "refreshing": true,
+    "hold": null,
     "last_refresh": null,
     "repository": null,
     "releases": [],
@@ -136,6 +144,7 @@ status: 200
   "fresh_for_s": [FRESH_FOR],
   "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -264,6 +273,7 @@ status: 200
   "fresh_for_s": [FRESH_FOR],
   "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -394,6 +404,7 @@ status: 200
     "fresh_for_s": [FRESH_FOR],
     "revision": "0da2b332bb4d4c5624511b9ad9fc348335fbb44cd0af4184e3ad860dfdba17ec",
     "refreshing": false,
+    "hold": null,
     "last_refresh": {
       "outcome": "succeeded",
       "message": null,
@@ -535,7 +546,102 @@ status: 200
   "fresh_for_s": 0.0,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
+  "repository": null,
+  "releases": [],
+  "releases_total": null
+}
+? 0
+```
+
+## Test: a rate limit holds the next automatic ask, and GET names the hold
+
+GitHub answers the refresh job with its rate limit, so the job fails and nothing is
+cached.
+The envelope then names the hold that refuses the next automatic ask, rather than
+leaving a reader to infer pending work from `absent`: the reason is `rate_limit` and
+`retry_at` is the reset GitHub named.
+The offline GET that follows calls no `gh` and names the same hold.
+
+```console
+$ PATH=$PWD/limited/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/limited/fake-gh-scenario.json FAKE_GH_STATE=$PWD/limited/fake-gh-state.json metab api /api/plugin/github/repo-metadata-refresh -C checkout --cache-dir home --config-dir config --data empty.json
+api: /api/plugin/github/repo-metadata-refresh
+status: 202
+{
+  "refresh": "started",
+  "repo_metadata": {
+    "state": "absent",
+    "reason": "not_cached",
+    "freshness": "absent",
+    "source": "https://github.com/octo/demo",
+    "reader": null,
+    "fetched_at": null,
+    "fresh_for_s": 0.0,
+    "revision": null,
+    "refreshing": true,
+    "hold": null,
+    "last_refresh": null,
+    "repository": null,
+    "releases": [],
+    "releases_total": null
+  },
+  "status_route": "/api/plugin/github/repo-metadata"
+}
+after: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "absent",
+  "reason": "rate_limited",
+  "freshness": "absent",
+  "source": "https://github.com/octo/demo",
+  "reader": null,
+  "fetched_at": null,
+  "fresh_for_s": [FRESH_FOR],
+  "revision": null,
+  "refreshing": false,
+  "hold": {
+    "reason": "rate_limit",
+    "retry_at": "2100-01-01T00:00:00Z"
+  },
+  "last_refresh": {
+    "outcome": "rate_limited",
+    "message": "GitHub's API rate limit is exhausted until 2100-01-01T00:00:00Z",
+    "reset_at": "2100-01-01T00:00:00Z",
+    "at": "[TIMESTAMP]"
+  },
+  "repository": null,
+  "releases": [],
+  "releases_total": null
+}
+Error: the refresh ended with rate_limited
+? 1
+```
+
+```console
+$ metab api /api/plugin/github/repo-metadata -C checkout --cache-dir home --config-dir config
+api: /api/plugin/github/repo-metadata
+status: 200
+{
+  "state": "absent",
+  "reason": "rate_limited",
+  "freshness": "absent",
+  "source": "https://github.com/octo/demo",
+  "reader": null,
+  "fetched_at": null,
+  "fresh_for_s": [FRESH_FOR],
+  "revision": null,
+  "refreshing": false,
+  "hold": {
+    "reason": "rate_limit",
+    "retry_at": "2100-01-01T00:00:00Z"
+  },
+  "last_refresh": {
+    "outcome": "rate_limited",
+    "message": "GitHub's API rate limit is exhausted until 2100-01-01T00:00:00Z",
+    "reset_at": "2100-01-01T00:00:00Z",
+    "at": "[TIMESTAMP]"
+  },
   "repository": null,
   "releases": [],
   "releases_total": null

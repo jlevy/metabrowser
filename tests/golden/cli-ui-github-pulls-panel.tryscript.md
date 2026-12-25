@@ -744,7 +744,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "account_changed": "stale | degraded | activate:Retry | details=true | Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
     "gh_missing": "current | degraded | link:Install GitHub CLI | details=true | GitHub CLI is not installed. Showing the pull requests last loaded.",
     "cache_unwritable": "current | degraded | activate:Retry | details=true | Could not save the GitHub update. Showing the pull requests last loaded.",
-    "rate_limited": "current | degraded | none | details=true | GitHub rate limit reached. Next attempt after 2026-09-18T00:00:00.000Z. Showing the pull requests last loaded."
+    "rate_limited": "current | degraded | none | details=true | GitHub rate limit reached. Next attempt after 9/18/26, 12:00 AM. Showing the pull requests last loaded."
   },
   "hostile": {
     "number": 7,

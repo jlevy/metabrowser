@@ -612,9 +612,13 @@ function sourceDisplayLabel(id) {
  *   updatesError?: unknown,
  *   ghError?: unknown,
  *   updatesLoading?: boolean,
+ *   githubInFlight?: boolean,
  *   pinStale?: boolean,
  *   actorNameHint?: string | null,
- * }} [options]
+ *   nowMs?: number,
+ * }} [options] `githubInFlight` is the GitHub activity handle's `mb.refreshWork` verdict
+ *   (`in_flight`), the only reason to say GitHub activity is on its way; `nowMs` is the
+ *   clock a held attempt's time is said on
  * @returns {ActivityViewDescription}
  */
 export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiState, options = {}) {
@@ -657,6 +661,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
     pinStale,
     ghError: options.ghError,
     fallbackText: "Could not load GitHub activity; showing local Git activity.",
+    nowMs: options.nowMs,
   });
 
   const truncated = updates?.truncated === true;
@@ -904,7 +909,7 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       .map((s) => `${s.label} since ${s.coversSinceLabel}`);
     if (bounds.length > 0) {
       coverageSummary = bounds.join(" · ");
-    } else if (coverage.some((s) => s.state === "pending" && s.id === "github-activity")) {
+    } else if (options.githubInFlight === true) {
       coverageSummary = "Showing local Git activity while GitHub activity refreshes.";
     }
   }

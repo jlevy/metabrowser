@@ -93,7 +93,6 @@ function story(tree, answers, refresh = REFRESH_STARTED) {
       cancel: (handle) => timers.delete(handle),
       now: () => now,
       isVisible: () => true,
-      formatTime: (iso) => iso,
       formatCount: (count) => count.toLocaleString("en-US"),
       render(model) {
         lastModel = model;

@@ -63,6 +63,10 @@ def test_root_header_standing_model_and_provisional_honesty(
     assert ready["license"]["href"].startswith("/")
     assert step["unsafeAndFailure"]["forkUrl"] is None
     assert step["unsafeAndFailure"]["licenseSpdx"] is None
+    # Loading only while the caller says its request is in flight, never from absence.
+    assert step["provisionalModes"]["pendingCold"] == "pending"
+    assert step["provisionalModes"]["absentIdle"] == "quiet"
+    assert step["provisionalModes"]["absentHeld"] == "quiet"
     assert step["provisionalModes"]["pendingCounters"] == 0
     assert step["provisionalModes"]["quietCounters"] == 0
     assert step["provisionalModes"]["hiddenLocal"] == "hidden"
@@ -613,3 +617,44 @@ def test_overview_decoupled_recent_activity_loading_preservation_and_idle_preloa
         "releasesPostBody": None,
         "githubRequestCount": 0,
     }
+
+
+@pytest.mark.parametrize("post_answer", ["held", "job"])
+def test_get_absent_then_automatic_post_never_lapses_loading(
+    steps: dict[str, dict[str, Any]], post_answer: str
+) -> None:
+    step = steps[
+        "Interleaving: GET absent then automatic POST keeps loading; a hold paints quiet and says why"
+    ]
+    run = step[post_answer]
+    assert run["calls"]["metaPost"] == 1
+    # From the GET answering absent until the POST answers, every notification and the
+    # header read loading: there is no instant that paints nothing.
+    assert run["beforePostAnswered"]
+    for seen in run["beforePostAnswered"]:
+        assert seen == {"work": "in_flight", "standingMode": "pending", "hasData": False}
+    # Afterwards the header leaves loading only for what the answer says: data, or a hold.
+    for seen in run["seenAfter"]:
+        if seen["work"] == "in_flight":
+            assert seen["standingMode"] == "pending"
+        elif post_answer == "held":
+            assert seen == {"work": "held", "standingMode": "quiet", "hasData": False}
+        else:
+            assert seen["hasData"] is True
+            assert seen["standingMode"] == "ready"
+    after = run["afterPostAnswered"]
+    assert after["aboutReserved"] is False
+    if post_answer == "held":
+        assert after["work"] == "held"
+        assert after["standingMode"] == "quiet"
+        assert after["noticeText"].startswith(step["heldNoticeExpected"])
+        assert "cache" not in after["noticeText"].lower()
+        assert after["noticeButton"] == "Retry"
+    else:
+        assert after == {
+            "work": "idle",
+            "standingMode": "ready",
+            "noticeText": None,
+            "noticeButton": None,
+            "aboutReserved": False,
+        }

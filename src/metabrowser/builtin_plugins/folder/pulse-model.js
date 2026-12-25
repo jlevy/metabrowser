@@ -58,7 +58,7 @@ export const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
 export function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -447,7 +447,8 @@ export function formatPulseFragment(options = {}) {
  *   pinStale: boolean,
  *   ghError?: unknown,
  *   fallbackText?: string,
- * }} options
+ *   nowMs?: number,
+ * }} options `nowMs` is the clock a held attempt's time is said on.
  * @returns {GitHubActivityNotice}
  */
 export function describeGitHubActivityNotice(ghAct, options) {
@@ -485,7 +486,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
       noticeSeverity = policy.severity;
       noticeMessage =
         failureKind === "rate_limited"
-          ? sdk.rateLimitText(resetAt)
+          ? sdk.rateLimitText(resetAt, options.nowMs)
           : sdk.refreshFailureText(failureKind, {}, fallback);
       offer = noticeOffer(policy.action);
     } else if (!ghHasData && options.ghError) {
@@ -505,6 +506,15 @@ export function describeGitHubActivityNotice(ghAct, options) {
         noticeMessage = fallback;
         offer = noticeOffer("retry");
       }
+    }
+    // With nothing to show and nothing failed, an ask the server would refuse says why;
+    // a reader's own Retry asks past every hold but a rate limit.
+    const hold = sdk.refreshWork(null, ghAct).hold;
+    if (!showNotice && !ghHasData && hold !== null) {
+      showNotice = true;
+      noticeSeverity = "warning";
+      noticeMessage = sdk.refreshHoldText(hold, options.nowMs);
+      offer = noticeOffer("retry");
     }
   }
   return Object.freeze({
@@ -621,6 +631,7 @@ function parseBranchPullChips(raw) {
  *   pulseError?: unknown,
  *   ghError?: unknown,
  *   pinStale?: boolean,
+ *   nowMs?: number,
  * }} [options]
  * @returns {PulseViewDescription}
  */
@@ -708,6 +719,7 @@ export function describePulseView(
     pinStale,
     ghError: options.ghError,
     fallbackText: "Could not load GitHub pulse data; showing local Git metrics.",
+    nowMs: options.nowMs,
   });
 
   const defaultBranch =

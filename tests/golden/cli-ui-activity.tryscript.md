@@ -162,6 +162,21 @@ $ node tests/dom/activity-session.js
         "message": "Saved GitHub data was written by a newer version of Metabrowser.",
         "actionLabel": "Reset saved data",
         "actionKind": "reset_data"
+      },
+      "heldGithubActivity": {
+        "coverageSummary": null,
+        "notice": {
+          "show": true,
+          "severity": "warning",
+          "message": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM.",
+          "actionLabel": "Retry",
+          "actionKind": "retry"
+        },
+        "expected": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 12/20/26, 4:00 PM."
+      },
+      "inFlightGithubActivity": {
+        "coverageSummary": "Showing local Git activity while GitHub activity refreshes.",
+        "showNotice": false
       }
     },
     {
@@ -285,6 +300,14 @@ $ node tests/dom/activity-session.js
         "pulseCalls": 0,
         "coverageSummary": "Local Git only",
         "noticeCount": 0
+      },
+      "staleNotDue": {
+        "whilePosting": {
+          "feedReads": 1,
+          "coverage": "Git commits since Nov 20, 2026 · Branches and tags since Nov 20, 2026 · Pull requests since Nov 20, 2026 · GitHub activity since Dec 1, 2026"
+        },
+        "feedReadsAfter": 1,
+        "posts": 1
       }
     },
     {

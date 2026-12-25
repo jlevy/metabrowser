@@ -49,7 +49,7 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import pull_list
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -92,15 +92,16 @@ from metabrowser.builtin_plugins.github.pull_statuses_route import unscanned
 from metabrowser.builtin_plugins.github.repo_metadata import safe_http_url
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
+    RefreshHold,
+    RefreshVerdict,
     Unwritten,
     check_hold,
     failure_stamp,
     rate_hold,
     record_failure,
+    snapshot_verdict,
     source_matches,
-)
-from metabrowser.builtin_plugins.github.repository_snapshot import (
-    remaining_freshness as snapshot_freshness,
+    verdict_hold,
 )
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.config_file import (
@@ -287,6 +288,7 @@ class ContributorsEnvelope(TypedDict):
     reader: str | None
     revision: str | None
     refreshing: bool
+    hold: RefreshHold | None
     last_refresh: dict[str, Any] | None
     attributions_by_oid: dict[str, str | None]
     attributions_by_git_id: dict[str, str]
@@ -298,6 +300,8 @@ class ContributorsEnvelope(TypedDict):
 
 # A refused cache write still backs off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
+# What a page's own visit asks, the ask a ``GET`` envelope's ``hold`` answers for.
+_AUTOMATIC_ASK: Final = ContributorsRefreshRequest()
 # Tracks live per-login coordinator keys and their owning tasks per coordinator/source
 # so ``GET /api/plugin/github/contributors`` reports ``refreshing: true`` accurately and
 # an older task's done callback never removes a newer task's entry.
@@ -1389,33 +1393,54 @@ def filter_due_targets(
     )
 
 
-def refresh_wanted(repository: ListedRepository, ask: ContributorsRefreshRequest) -> bool:
-    """Whether *ask* needs to contact GitHub now. Blocking, never calls ``gh``."""
-    effective_logins = _effective_batch_logins(repository, ask)
-    if not ask.sample_oids and not effective_logins:
-        return False
-    if _rate_hold(repository) is not None:
-        return False
-    now = pull_list.utc_now()
+def refresh_hold(
+    repository: ListedRepository, ask: ContributorsRefreshRequest = _AUTOMATIC_ASK
+) -> RefreshHold | None:
+    """The hold *ask*, an automatic one unless named, meets now, whatever its targets.
+
+    Blocking, never calls ``gh``. A refresh that succeeded backs nothing off: which targets
+    are due says whether one runs (:func:`filter_due_targets`).
+    """
+    stamp: PullRefreshStamp | None = None
     if not ask.bypasses_floor:
         durable = _read_latest_stamp(repository)
-        stamp = _UNWRITTEN.last_refresh(repository.home, repository.source, durable)
-        if (
-            stamp is not None
-            and stamp.outcome != "succeeded"
-            and snapshot_freshness(stamp, FRESHNESS_WINDOW_S) > 0
-        ):
-            return False
-        if not gh_budget.admission(("graphql",), now=now, speculative=ask.speculative).admitted:
-            return False
+        latest = _UNWRITTEN.last_refresh(repository.home, repository.source, durable)
+        stamp = latest if latest is not None and latest.outcome != "succeeded" else None
+    return verdict_hold(
+        snapshot_verdict(
+            held=_rate_hold(repository),
+            retry=ask.bypasses_floor,
+            stamp=stamp,
+            fresh_for_s=FRESHNESS_WINDOW_S,
+            resources=("graphql",),
+            speculative=ask.speculative,
+        )
+    )
+
+
+def refresh_verdict(
+    repository: ListedRepository, ask: ContributorsRefreshRequest
+) -> RefreshVerdict:
+    """What *ask* gets now. Blocking, never calls ``gh``."""
+    effective_logins = _effective_batch_logins(repository, ask)
+    if not ask.sample_oids and not effective_logins:
+        return "not_due"
+    hold = refresh_hold(repository, ask)
+    if hold is not None:
+        return hold
     due_oids, due_logins = filter_due_targets(
         repository,
         sample_oids=ask.sample_oids,
         logins=effective_logins,
         retry=ask.retry,
-        now=now,
+        now=pull_list.utc_now(),
     )
-    return bool(due_oids or due_logins)
+    return "due" if due_oids or due_logins else "not_due"
+
+
+def refresh_wanted(repository: ListedRepository, ask: ContributorsRefreshRequest) -> bool:
+    """Whether *ask* needs to contact GitHub now. Blocking, never calls ``gh``."""
+    return refresh_verdict(repository, ask) == "due"
 
 
 def _known_repository_id(repository: ListedRepository) -> str | None:
@@ -1848,8 +1873,15 @@ def contributors_view(app: Any, *, login: str | None = None) -> ContributorsView
 def build_contributors_envelope(
     view: ContributorsView, snapshot: ContributorsSnapshot
 ) -> ContributorsEnvelope:
-    """Project a pre-read :class:`ContributorsSnapshot` into the canonical wire envelope."""
+    """Project a pre-read :class:`ContributorsSnapshot` into the canonical wire envelope.
+
+    Its ``hold`` is the one the page's own automatic ask meets now (:func:`refresh_hold`),
+    whichever ask it answers: a speculative or targeted ask, or a reader's retry, learns
+    its verdict from the POST's ``refresh``. None while a job runs. Blocking, never calls
+    ``gh``.
+    """
     repository = view.repository
+    hold = None if repository is None or view.refreshing else refresh_hold(repository)
     if repository is None:
         return ContributorsEnvelope(
             state="not_github",
@@ -1859,6 +1891,7 @@ def build_contributors_envelope(
             reader=None,
             revision=None,
             refreshing=False,
+            hold=None,
             last_refresh=None,
             attributions_by_oid={},
             attributions_by_git_id={},
@@ -1902,6 +1935,7 @@ def build_contributors_envelope(
             reader=None,
             revision=None,
             refreshing=view.refreshing,
+            hold=hold,
             last_refresh=last_refresh_wire,
             attributions_by_oid={},
             attributions_by_git_id={},
@@ -1931,6 +1965,7 @@ def build_contributors_envelope(
         reader=snapshot.active_reader,
         revision=revision,
         refreshing=view.refreshing,
+        hold=hold,
         last_refresh=last_refresh_wire,
         attributions_by_oid=snapshot.attributions_by_oid,
         attributions_by_git_id=snapshot.attributions_by_git_id,
@@ -2055,6 +2090,8 @@ __all__ = [
     "publish_contributors",
     "read_contributors_snapshot",
     "refresh_contributors",
+    "refresh_hold",
+    "refresh_verdict",
     "refresh_wanted",
     "start_refresh",
 ]

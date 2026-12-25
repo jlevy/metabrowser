@@ -66,6 +66,7 @@ status: 200
   "fresh_for_s": 0.0,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "covers_since": {
     "activity": null,
@@ -145,6 +146,7 @@ status: 200
   "fresh_for_s": 0.0,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "covers_since": {
     "activity": null,
@@ -217,6 +219,7 @@ status: 202
     "fresh_for_s": 0.0,
     "revision": "d3ae4e8c60c6d4989711627db60f8cd62a963f2c36703df6b2f0bca7043e603c",
     "refreshing": true,
+    "hold": null,
     "last_refresh": null,
     "covers_since": {
       "activity": null,
@@ -314,6 +317,7 @@ status: 200
   "fresh_for_s": [FRESH_FOR],
   "revision": "c2d6f1964b51109cdd2cf06301fe7ea99f06ee850449ff5675858d4fb62c1f13",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -421,6 +425,7 @@ status: 200
   "fresh_for_s": [FRESH_FOR],
   "revision": "28aee8298be8d58657a2b153eb144158de4260ba768177048fce300658a329c5",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -707,6 +712,7 @@ status: 200
     "fresh_for_s": [FRESH_FOR],
     "revision": "c2d6f1964b51109cdd2cf06301fe7ea99f06ee850449ff5675858d4fb62c1f13",
     "refreshing": false,
+    "hold": null,
     "last_refresh": {
       "outcome": "succeeded",
       "message": null,
@@ -1261,6 +1267,7 @@ status: 200
   "fresh_for_s": 0.0,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "covers_since": {
     "activity": null,

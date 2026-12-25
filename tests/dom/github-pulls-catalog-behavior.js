@@ -126,7 +126,6 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
       now: () => state.now,
       isVisible: () => state.visible,
       isOnline: () => state.online,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
       render: (next, _identity, arrivals) => {
         model = next;
@@ -203,7 +202,6 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
       nowMs: page.state.now,
       error: null,
       more: false,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
     }).countSummary;
   const cached = {
@@ -853,7 +851,7 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   transient.state.refreshing = true;
   await transient.respond();
   steadyRetry();
-  assert.equal(panel.refreshFailure(transient.envelope("?state=open"), at), null);
+  assert.equal(panel.refreshFailure(transient.envelope("?state=open")), null);
   transient.state.refreshing = false;
   transient.state.lastRefresh = makeFailure("succeeded", transient.state.now);
   transient.state.automatic = true;

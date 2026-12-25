@@ -105,3 +105,47 @@ def test_a_clear_never_answered_gives_the_button_back_at_its_deadline(
 
 def test_surfaces_that_went_hear_no_later_clear(steps: list[dict[str, Any]]) -> None:
     assert steps[5]["requests"] == [f"{CLEAR} {{}}"]
+
+
+def test_an_automatic_refresh_the_clear_aborts_takes_its_in_flight_count_with_it(
+    steps: list[dict[str, Any]],
+) -> None:
+    step = next(step for step in steps if step["step"].startswith("an automatic refresh"))
+    automatic = [line for line in step["asked"] if line.endswith("-refresh {}")]
+    assert len(automatic) == len(step["seen"])
+    for line in automatic:
+        assert f"aborted {line}" in step["requests"]
+    in_flight = {"freshness": "refreshing", "work": "in_flight"}
+    settled = {"freshness": "current", "work": "idle"}
+    for name, seen in step["seen"].items():
+        assert step["tracked"][name] == step["during"][name] == in_flight
+        # In flight until the restarted refresh answers, and settled once it has, with no
+        # paint between: the aborted request's count neither outlives it nor ends it early.
+        assert seen[:-1] and all(entry == in_flight for entry in seen[:-1])
+        assert seen[-1] == step["after"][name] == settled
+
+
+def test_a_clear_under_a_hold_leaves_every_surface_with_data_or_the_hold(
+    steps: list[dict[str, Any]],
+) -> None:
+    held = [step for step in steps if step["step"].startswith("a clear under a")]
+    assert len(held) == 2
+    for step in held:
+        for name, surface in step["after"].items():
+            # Nothing is on its way, so no surface shows a skeleton.
+            assert surface["work"] != "in_flight", name
+            if surface["work"] == "held":
+                assert surface["notice"] == {"message": step["holdText"], "button": "Retry"}
+                # Its Retry is the painter's button: it asks once, and the hold is said again.
+                press = step["retried"][name]
+                assert len(press["requests"]) == 1
+                assert press["after"] == surface["notice"]
+            else:
+                assert surface == {"notice": None, "work": "idle", "state": "current"}, name
+        assert set(step["retried"]) == {
+            name for name, surface in step["after"].items() if surface["work"] == "held"
+        }
+        assert "2026-09-17T13:00:00Z" not in json.dumps(step["after"])
+    # A rate limit holds even the restart's own retry, so every surface says it.
+    rate = next(step for step in held if "rate_limit" in step["step"])
+    assert {surface["work"] for surface in rate["after"].values()} == {"held"}

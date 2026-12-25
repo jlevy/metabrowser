@@ -67,7 +67,6 @@ async function treeLoadFailsOnce(create) {
       cancel() {},
       now: () => 1000,
       isVisible: () => true,
-      formatTime: (stamp) => stamp,
       formatCount: (count) => count.toLocaleString("en-US"),
       render: (next) => {
         model = next;
@@ -130,7 +129,6 @@ function rig(create) {
       cancel: (id) => timers.delete(id),
       now: () => 1000,
       isVisible: () => visible,
-      formatTime: (stamp) => stamp,
       formatCount: (count) => count.toLocaleString("en-US"),
       render: (next) => {
         model = next;

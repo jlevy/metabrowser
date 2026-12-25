@@ -1387,7 +1387,7 @@ async def repo_metadata_refresh_handler(request: Request) -> Response:
     from metabrowser.builtin_plugins.github.repo_metadata import (
         REPO_METADATA_ROUTE,
         read_view_record,
-        refresh_wanted,
+        refresh_verdict,
         repo_metadata_envelope,
         repo_metadata_view,
         start_refresh,
@@ -1409,15 +1409,18 @@ async def repo_metadata_refresh_handler(request: Request) -> Response:
             status_code=409,
             headers=_NO_STORE,
         )
-    wanted = await asyncio.to_thread(refresh_wanted, view.repository, retry=retry)
+    verdict = await asyncio.to_thread(refresh_verdict, view.repository, retry=retry)
     # Read before starting so a fast job cannot race the pre-settlement 202 envelope.
     found = await asyncio.to_thread(read_view_record, view)
     with _whose(retry):
-        started = start_refresh(view, retry=retry, wanted=wanted)
+        started = start_refresh(view, retry=retry, wanted=verdict == "due")
     after = repo_metadata_view(request.app)
     if not after.refreshing:
         found = await asyncio.to_thread(read_view_record, after)
-    envelope = repo_metadata_envelope(after, record=found, read_cache=False)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(
+        partial(repo_metadata_envelope, after, record=found, read_cache=False)
+    )
     return JSONResponse(
         {
             "refresh": started,
@@ -1483,7 +1486,7 @@ async def contributors_refresh_handler(request: Request) -> Response:
         contributors_refresh_request,
         contributors_view,
         read_contributors_snapshot,
-        refresh_wanted,
+        refresh_verdict,
         start_refresh,
     )
 
@@ -1502,7 +1505,7 @@ async def contributors_refresh_handler(request: Request) -> Response:
             status_code=409,
             headers=_NO_STORE,
         )
-    wanted = await asyncio.to_thread(refresh_wanted, view.repository, ask)
+    verdict = await asyncio.to_thread(refresh_verdict, view.repository, ask)
     found = await asyncio.to_thread(read_contributors_snapshot, view.repository)
     readers_own = ask.bypasses_floor
     lane: gh_lanes.Lane = "background" if (ask.speculative and not readers_own) else "visible"
@@ -1510,11 +1513,12 @@ async def contributors_refresh_handler(request: Request) -> Response:
         gh_lanes.serving(lane),
         _whose(readers_own, speculative=ask.speculative and not readers_own),
     ):
-        started = start_refresh(view, ask, wanted=wanted)
+        started = start_refresh(view, ask, wanted=verdict == "due")
     after = contributors_view(request.app)
     if started not in {"not_due", "too_many"} and not after.refreshing:
         found = await asyncio.to_thread(read_contributors_snapshot, after.repository)
-    envelope = build_contributors_envelope(after, found)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(build_contributors_envelope, after, found)
     answer: dict[str, Any] = {
         "refresh": started,
         "contributors": dict(envelope),
@@ -1578,7 +1582,7 @@ async def activity_refresh_handler(request: Request) -> Response:
         activity_view,
         build_activity_envelope,
         read_activity_snapshot,
-        refresh_wanted_from_snapshot,
+        refresh_verdict_from_snapshot,
         start_refresh,
     )
     from metabrowser.updates.models import WINDOW_SECONDS, UpdatesWindow
@@ -1610,7 +1614,7 @@ async def activity_refresh_handler(request: Request) -> Response:
         include_contributors=False,
         include_stacks=True,
     )
-    wanted = refresh_wanted_from_snapshot(
+    verdict = refresh_verdict_from_snapshot(
         view.repository, found, retry=ask.retry, speculative=ask.speculative
     )
     lane: gh_lanes.Lane = "background" if (ask.speculative and not ask.retry) else "visible"
@@ -1618,7 +1622,7 @@ async def activity_refresh_handler(request: Request) -> Response:
         gh_lanes.serving(lane),
         _whose(ask.retry, speculative=ask.speculative and not ask.retry),
     ):
-        started = start_refresh(view, ask, wanted=wanted)
+        started = start_refresh(view, ask, wanted=verdict == "due")
     after = activity_view(request.app)
     if started != "not_due" and not after.refreshing:
         found = await asyncio.to_thread(
@@ -1629,7 +1633,10 @@ async def activity_refresh_handler(request: Request) -> Response:
             include_contributors=False,
             include_stacks=True,
         )
-    envelope = build_activity_envelope(after, found, window=window, now_s=now_s)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(
+        partial(build_activity_envelope, after, found, window=window, now_s=now_s)
+    )
     return JSONResponse(
         {
             "refresh": started,
@@ -1733,7 +1740,7 @@ async def releases_refresh_handler(request: Request) -> Response:
         ReleasesRequestError,
         build_releases_envelope,
         read_releases_snapshot,
-        refresh_wanted_from_snapshot,
+        refresh_verdict_from_snapshot,
         releases_refresh_request,
         releases_view,
         start_refresh,
@@ -1755,7 +1762,7 @@ async def releases_refresh_handler(request: Request) -> Response:
             headers=_NO_STORE,
         )
     found = await asyncio.to_thread(read_releases_snapshot, view.repository)
-    wanted = refresh_wanted_from_snapshot(
+    verdict = refresh_verdict_from_snapshot(
         view.repository, found, retry=ask.retry, speculative=ask.speculative
     )
     lane: gh_lanes.Lane = "background" if (ask.speculative and not ask.retry) else "visible"
@@ -1763,11 +1770,12 @@ async def releases_refresh_handler(request: Request) -> Response:
         gh_lanes.serving(lane),
         _whose(ask.retry, speculative=ask.speculative and not ask.retry),
     ):
-        started = start_refresh(view, ask, wanted=wanted)
+        started = start_refresh(view, ask, wanted=verdict == "due")
     after = releases_view(request.app)
     if started != "not_due" and not after.refreshing:
         found = await asyncio.to_thread(read_releases_snapshot, after.repository)
-    envelope = build_releases_envelope(after, found)
+    # `refresh` is this ask's verdict; the envelope's hold is the page's automatic ask's.
+    envelope = await asyncio.to_thread(build_releases_envelope, after, found)
     return JSONResponse(
         {
             "refresh": started,

@@ -257,6 +257,42 @@ $ node tests/dom/object-store-session.js
         "answer": "other"
       },
       "reacquiredFreshness": "pending"
+    },
+    {
+      "step": "tracked work belongs to its epoch, so a restart drops what it counted",
+      "stories": {
+        "restart tracks nothing": {
+          "afterRead": "refreshing",
+          "duringRestart": "refreshing",
+          "afterRestart": "current",
+          "afterLateSettle": "current",
+          "afterOwnSettle": "current",
+          "value": {
+            "answer": "restarted"
+          },
+          "notified": [
+            "refreshing",
+            "refreshing",
+            "current"
+          ]
+        },
+        "restart tracks its own": {
+          "afterRead": "refreshing",
+          "duringRestart": "refreshing",
+          "afterRestart": "refreshing",
+          "afterLateSettle": "refreshing",
+          "afterOwnSettle": "current",
+          "value": {
+            "answer": "restarted"
+          },
+          "notified": [
+            "refreshing",
+            "refreshing",
+            "refreshing",
+            "current"
+          ]
+        }
+      }
     }
   ]
 }

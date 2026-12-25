@@ -304,7 +304,7 @@ $ node tests/dom/github-pull-files-tree-session.js
       "capped": false,
       "truncated": false,
       "failure": "rate_limited",
-      "says": "GitHub rate limit reached. Next attempt after 2026-09-23T16:46:00Z."
+      "says": "GitHub rate limit reached. Next attempt after 9/23/26, 4:46 PM."
     },
     "a list the pull request has changed since": {
       "status": "stale",
@@ -412,7 +412,7 @@ $ node tests/dom/github-pull-files-tree-session.js
         "capped": false,
         "truncated": false,
         "failure": "rate_limited",
-        "says": "GitHub rate limit reached. Next attempt after 2026-09-17T12:14:06Z."
+        "says": "GitHub rate limit reached. Next attempt after 12:14 PM."
       },
       "gh_missing": {
         "status": "stale",

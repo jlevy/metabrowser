@@ -1130,6 +1130,34 @@ async function main() {
       { isGithub: true },
     );
 
+    // GitHub activity held by the server (a core budget floor): nothing is on its way, so
+    // the feed never says it refreshes, and the notice says why; in flight, it says so.
+    const heldUpdates = {
+      ...sampleUpdatesPage1(),
+      sources: [
+        { id: "commits", state: "ready", covers_since: null, reason: null },
+        { id: "github-activity", state: "held", covers_since: null, reason: "budget_floor" },
+      ],
+    };
+    const heldGhActivity = {
+      state: "absent",
+      reason: "not_cached",
+      refreshing: false,
+      last_refresh: null,
+      hold: { reason: "budget_floor", retry_at: "2026-12-20T16:00:00Z" },
+    };
+    const heldUi = { window: "30d", scope: "default", kindGroup: "all", actorFilter: null };
+    const heldDesc = activityModel.describeActivityView(heldUpdates, heldGhActivity, heldUi, {
+      isGithub: true,
+      githubInFlight: false,
+    });
+    const inFlightDesc = activityModel.describeActivityView(
+      heldUpdates,
+      { ...heldGhActivity, hold: null, refreshing: true },
+      heldUi,
+      { isGithub: true, githubInFlight: true },
+    );
+
     steps.push({
       step: "pure activity-model: fragments, day sections, feed rows, kind counts, actor labels & notices",
       parsedFragments,
@@ -1173,6 +1201,15 @@ async function main() {
       },
       rateLimitedNotice: rateLimitedDesc.githubNotice,
       newerCacheNotice: newerCacheDesc.githubNotice,
+      heldGithubActivity: {
+        coverageSummary: heldDesc.feed.coverageSummary,
+        notice: heldDesc.githubNotice,
+        expected: mb.refreshHoldText(heldGhActivity.hold),
+      },
+      inFlightGithubActivity: {
+        coverageSummary: inFlightDesc.feed.coverageSummary,
+        showNotice: inFlightDesc.githubNotice.show,
+      },
     });
   }
 
@@ -1691,6 +1728,102 @@ async function main() {
     localHandle.dispose();
     sandbox.METABROWSER_REPOSITORY_CONTEXT = prevCtx;
 
+    // Stale GitHub activity whose automatic POST answers `not_due` with the revision already
+    // shown: the POST is in flight in between (the feed says GitHub activity refreshes), and
+    // its answer is no new activity, so the feed is read once and not again for it.
+    let releaseStalePost = () => {};
+    const stalePostGate = new Promise((resolve) => {
+      releaseStalePost = resolve;
+    });
+    const staleRequests = [];
+    const staleActivity = sampleGhActivity({
+      state: "stale",
+      freshness: "stale",
+      revision: "gh-stale-1",
+    });
+    const staleContributors = {
+      state: "current",
+      reason: null,
+      freshness: "current",
+      refreshing: false,
+      hold: null,
+      last_refresh: { outcome: "succeeded", at: "2026-12-20T15:55:00Z" },
+      attributions_by_git_id: {},
+      attributions_by_oid: {},
+      profiles: {},
+      pulls_by_login: {},
+      pulls_limited: false,
+      recent_pulls: [],
+    };
+    const staleFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      staleRequests.push(`${method} ${u}`);
+      if (u.startsWith("/api/updates")) {
+        return makeResponse(200, sampleUpdatesPage1({ next_after: null }));
+      }
+      if (u.startsWith("/api/plugin/github/activity-refresh") && method === "POST") {
+        await stalePostGate;
+        return makeResponse(200, { refresh: "not_due", activity: staleActivity });
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        return makeResponse(200, staleActivity);
+      }
+      if (u.startsWith("/api/plugin/github/contributors-refresh") && method === "POST") {
+        return makeResponse(200, { refresh: "not_due", contributors: staleContributors });
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, staleContributors);
+      }
+      throw new Error(`Unexpected stale fetch ${method} ${u}`);
+    };
+    const staleStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-stale-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(staleStore, {
+      fetch: staleFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const staleContainer = doc.createElement("div");
+    const staleHandle = await activityView.renderActivityView(
+      staleContainer,
+      { path: "" },
+      { ...liveMb, objects: staleStore, mountCounterpart: () => Promise.resolve() },
+      { fetch: staleFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await staleHandle.ready;
+    const stalePostSent = async () => {
+      const deadline = Date.now() + 5000;
+      while (!staleRequests.some((r) => r.startsWith("POST /api/plugin/github/activity-refresh"))) {
+        if (Date.now() >= deadline) {
+          throw new Error("Timed out waiting for the stale automatic POST");
+        }
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+    await stalePostSent();
+    await new Promise((r) => setTimeout(r, 20));
+    await turn();
+    const feedReads = () => staleRequests.filter((r) => r.startsWith("GET /api/updates?")).length;
+    const staleWhilePosting = {
+      feedReads: feedReads(),
+      coverage:
+        staleContainer.querySelector(".folder-activity-coverage")?.textContent.trim() ?? null,
+    };
+    releaseStalePost();
+    await new Promise((r) => setTimeout(r, 40));
+    await turn();
+    const staleNotDue = {
+      whilePosting: staleWhilePosting,
+      feedReadsAfter: feedReads(),
+      posts: staleRequests.filter((r) => r.startsWith("POST /api/plugin/github/activity-refresh"))
+        .length,
+    };
+    staleHandle.dispose();
+
     steps.push({
       step: "mounted streamlined activity view: feed at top, zero telemetry bands, clumped disclosure, load more, refresh, actor handoff, local-only",
       sheetInjected,
@@ -1723,6 +1856,7 @@ async function main() {
       listenersLeaked,
       ghActivityCalled: ghActivityCalls >= 1,
       localOnly,
+      staleNotDue,
     });
   }
 

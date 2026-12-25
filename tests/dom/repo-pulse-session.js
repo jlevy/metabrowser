@@ -315,6 +315,18 @@ function makeResponse(status, body) {
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
+/** Poll *predicate* every 5 ms until it holds, failing with *label* after *timeoutMs*. */
+async function waitUntil(predicate, label, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Timed out waiting for ${label}`);
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  await turn();
+}
+
 async function main() {
   const doc = createMiniDocument("git");
   const windowListeners = new Map();
@@ -444,14 +456,19 @@ async function main() {
       { formatInteger: mb.formatInteger },
     );
 
-    const pendingCold = vh.describeRepoStanding(
-      {
-        state: "absent",
-        reason: "not_cached",
-        refreshing: false,
-        last_refresh: null,
-        repository: null,
-      },
+    // Absence alone is never work on its way: only the caller's in-flight answer is.
+    const absentEnvelope = {
+      state: "absent",
+      reason: "not_cached",
+      refreshing: false,
+      last_refresh: null,
+      hold: null,
+      repository: null,
+    };
+    const pendingCold = vh.describeRepoStanding(absentEnvelope, githubCtx, { inFlight: true });
+    const absentIdle = vh.describeRepoStanding(absentEnvelope, githubCtx);
+    const absentHeld = vh.describeRepoStanding(
+      { ...absentEnvelope, hold: { reason: "budget_floor", retry_at: "2026-12-20T16:00:00Z" } },
       githubCtx,
     );
     const quietSignedOut = vh.describeRepoStanding(
@@ -506,6 +523,8 @@ async function main() {
       provisionalModes: {
         pendingCold: pendingCold.mode,
         pendingCounters: pendingCold.counters.length,
+        absentIdle: absentIdle.mode,
+        absentHeld: absentHeld.mode,
         quietSignedOut: quietSignedOut.mode,
         quietCounters: quietSignedOut.counters.length,
         hiddenLocal: hiddenLocal.mode,
@@ -2520,6 +2539,159 @@ async function main() {
     });
   }
 
+  // ── Step 7c: GET answering absent, then the automatic POST: loading never lapses ──
+  // The first GET answers absent and the projection's read sends the automatic POST after
+  // it; until that POST answers, every notification and the header must still read loading.
+  // When the POST answers that GitHub is held, the header paints nothing and the panel says
+  // why; when it answers with a job, loading stays until the job's data lands.
+  {
+    /**
+     * @param {"held" | "job"} postAnswer
+     */
+    async function runInterleaving(postAnswer) {
+      /** @type {(value?: unknown) => void} */
+      let releasePost = () => {};
+      const postGate = new Promise((resolve) => {
+        releasePost = resolve;
+      });
+      const calls = { metaGet: 0, metaPost: 0 };
+      const retryAt = "2026-12-20T16:00:00Z";
+      const absent = {
+        state: "absent",
+        reason: "not_cached",
+        refreshing: false,
+        last_refresh: null,
+        hold: null,
+        repository: null,
+        releases: [],
+      };
+      const ready = {
+        state: "current",
+        reason: null,
+        refreshing: false,
+        hold: null,
+        last_refresh: { outcome: "succeeded", at: "2026-12-20T15:00:00Z" },
+        repository: {
+          type: "repository",
+          id: "root",
+          href: "/view/",
+          title: "octo/demo",
+          updated_at: "2026-12-20T15:00:00Z",
+          standing: { stars: 3, forks: 1, open_issues: 0, releases_total: 0 },
+        },
+        releases: [],
+      };
+      const ivStore = storeApi.createObjectStore({
+        getScope: () => ({ revision: `rev-iv-${postAnswer}`, repository: "github.com/octo/demo" }),
+      });
+      storeApi.registerPulseProjections(ivStore, {
+        fetch: async (url, init) => {
+          const u = String(url);
+          const method = init?.method ?? "GET";
+          if (u.startsWith("/api/git/pulse")) {
+            return makeResponse(500, { error: "not under test" });
+          }
+          if (!u.startsWith("/api/plugin/github/repo-metadata")) {
+            return makeResponse(500, { error: "not under test" });
+          }
+          if (method === "POST") {
+            calls.metaPost += 1;
+            await postGate;
+            if (postAnswer === "held") {
+              return makeResponse(200, {
+                refresh: "not_due",
+                repo_metadata: { ...absent, hold: { reason: "budget_floor", retry_at: retryAt } },
+              });
+            }
+            return makeResponse(202, {
+              refresh: "started",
+              repo_metadata: { ...absent, refreshing: true },
+            });
+          }
+          calls.metaGet += 1;
+          return makeResponse(200, calls.metaPost > 0 && postAnswer === "job" ? ready : absent);
+        },
+        gitPollIntervalMs: 1000,
+        metadataPollIntervalMs: 5,
+      });
+      const ivDoc = createMiniDocument("git");
+      const standingEl = ivDoc.createElement("div");
+      standingEl.className = "view-header-standing page-header-line";
+      standingEl.setAttribute("data-repo-standing", "");
+      const standingHandle = storeApi.mountRepoStanding(standingEl, {
+        store: ivStore,
+        repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
+        fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      });
+      const panelEl = ivDoc.createElement("div");
+      const panelMb = Object.assign(Object.create(mb), {
+        objects: ivStore,
+        fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      });
+      const panelHandle = pulseMod.mountRepoPulsePanel(
+        panelEl,
+        { path: "" },
+        { root: true, isGithub: true },
+        panelMb,
+        {},
+      );
+      const probe = ivStore.projection({ name: "repo-metadata" });
+      /** @type {{work: string, standingMode: string | null, hasData: boolean}[]} */
+      const seen = [];
+      const record = () => {
+        const snap = probe.get();
+        seen.push({
+          work: mb.refreshWork(probe).state,
+          standingMode: standingEl.getAttribute("data-standing-mode"),
+          hasData: Boolean(snap && typeof snap === "object" && snap.repository),
+        });
+      };
+      const unsubscribe = probe.subscribe(record);
+      await waitUntil(() => calls.metaPost === 1, `automatic POST sent (${postAnswer})`);
+      await new Promise((r) => setTimeout(r, 20));
+      await turn();
+      record();
+      const beforePostAnswered = seen.splice(0);
+      releasePost();
+      await waitUntil(
+        () =>
+          postAnswer === "held"
+            ? mb.refreshWork(probe).state === "held"
+            : Boolean(probe.get()?.repository),
+        `automatic POST answered (${postAnswer})`,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      await turn();
+      record();
+      const notice = panelEl.querySelector(".repo-pulse-notice");
+      const afterPostAnswered = {
+        work: mb.refreshWork(probe).state,
+        standingMode: standingEl.getAttribute("data-standing-mode"),
+        noticeText: notice?.textContent ?? null,
+        noticeButton: notice?.querySelector("button")?.textContent ?? null,
+        aboutReserved: panelEl.querySelector(".repo-pulse-about")?.hidden === false,
+      };
+      const seenAfter = seen.splice(0);
+      unsubscribe();
+      probe.release();
+      standingHandle.dispose();
+      panelHandle.dispose();
+      return { calls, beforePostAnswered, seenAfter, afterPostAnswered };
+    }
+
+    const held = await runInterleaving("held");
+    const job = await runInterleaving("job");
+    steps.push({
+      step: "Interleaving: GET absent then automatic POST keeps loading; a hold paints quiet and says why",
+      held,
+      job,
+      heldNoticeExpected: mb.refreshHoldText({
+        reason: "budget_floor",
+        retry_at: "2026-12-20T16:00:00Z",
+      }),
+    });
+  }
+
   // ── Step 8: Shared pulse-timeline-chart.js captions, bucket_step, responsive pickAxisTicks, Overview DOM ──
   {
     const mkIso = (epoch) => new Date(epoch * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -4387,7 +4559,14 @@ async function main() {
         isGithub,
         releasesTotal,
         metaRateLimitResetAt = null,
+        budgetHoldMs = 0,
       }) {
+        // The store's clock and timers: a budget hold on the metadata lifts when the
+        // scenario moves the clock past it.
+        let clockNow = Date.now();
+        const budgetHoldUntil = budgetHoldMs > 0 ? clockNow + budgetHoldMs : null;
+        const storeTimers = new Map();
+        let nextTimer = 1;
         const scenarioDoc = createMiniDocument(rootKind);
         scenarioDoc.head = scenarioDoc.createElement("head");
         globalThis.document = scenarioDoc;
@@ -4450,12 +4629,19 @@ async function main() {
             }
             if (u.startsWith("/api/plugin/github/repo-metadata")) {
               const rateLimited = metaRateLimitResetAt !== null;
+              const budgetHeld = budgetHoldUntil !== null && clockNow < budgetHoldUntil;
               return makeResponse(200, {
                 state: "current",
                 reason: rateLimited ? "rate_limited" : null,
                 freshness: "current",
                 revision: "meta-1",
                 refreshing: false,
+                // The server names a rate limit that still holds as the envelope's hold.
+                hold: rateLimited
+                  ? { reason: "rate_limit", retry_at: metaRateLimitResetAt }
+                  : budgetHeld
+                    ? { reason: "budget_floor", retry_at: new Date(budgetHoldUntil).toISOString() }
+                    : null,
                 last_refresh: rateLimited
                   ? {
                       outcome: "rate_limited",
@@ -4546,9 +4732,18 @@ async function main() {
             revision: `rev-${rootKind}-${path}-${releasesTotal}-${metaRateLimitResetAt ?? "ok"}`,
             repository: isGithub ? "github.com/octo/demo" : "",
           }),
+          now: () => clockNow,
+          setTimeout(fn, delayMs) {
+            const id = nextTimer;
+            nextTimer += 1;
+            storeTimers.set(id, { at: clockNow + delayMs, fn });
+            return id;
+          },
+          clearTimeout: (id) => storeTimers.delete(id),
         });
         storeApi.registerPulseProjections(scenarioStore, {
           fetch: scenarioFetch,
+          now: () => clockNow,
           gitPollIntervalMs: 5,
           metadataPollIntervalMs: 5,
         });
@@ -4589,11 +4784,37 @@ async function main() {
           `initial preload mount (${rootKind}/${path})`,
         );
         // Flush scheduled idle tasks (may schedule releases preload in a second wave).
-        for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
-          for (const fn of idleQueue.splice(0)) {
-            fn();
+        const flushIdle = async () => {
+          for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
+            for (const fn of idleQueue.splice(0)) {
+              fn();
+            }
+            await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
           }
-          await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
+        };
+        await flushIdle();
+        const githubPostsWhileHeld = reqs.filter(
+          (r) => r.method === "POST" && r.url.includes("/api/plugin/github/"),
+        ).length;
+        if (budgetHoldUntil !== null) {
+          // The hold's time comes: the store reads the metadata again, and the paint that
+          // follows warms what the hold deferred.
+          clockNow = budgetHoldUntil;
+          for (const [id, timer] of [...storeTimers]) {
+            if (timer.at <= clockNow) {
+              storeTimers.delete(id);
+              timer.fn();
+            }
+          }
+          await waitForCondition(
+            () =>
+              inFlightFetches === 0 &&
+              reqs.some(
+                (r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh",
+              ),
+            "warm-up after the metadata hold lifts",
+          );
+          await flushIdle();
         }
         const preloadedSheets = scenarioDoc.head.children
           .filter((el) => el.rel === "preload")
@@ -4615,6 +4836,7 @@ async function main() {
             reqs.find((r) => r.method === "POST" && r.url === "/api/plugin/github/releases-refresh")
               ?.body ?? null,
           githubRequestCount: reqs.filter((r) => r.url.includes("/api/plugin/github/")).length,
+          ...(budgetHoldUntil === null ? {} : { githubPostsWhileHeld }),
         };
       }
 
@@ -4637,6 +4859,13 @@ async function main() {
         isGithub: true,
         releasesTotal: 15,
         metaRateLimitResetAt: futureResetIso,
+      });
+      const ghBudgetHeld = await runPreloadScenario({
+        rootKind: "git",
+        path: "",
+        isGithub: true,
+        releasesTotal: 15,
+        budgetHoldMs: 600_000,
       });
       const localGitRoot = await runPreloadScenario({
         rootKind: "git",
@@ -4675,6 +4904,12 @@ async function main() {
       assert.equal(ghRateLimited.releasesPostBody, null);
       assert.equal(ghRateLimited.githubRequestCount, 2); // repo-metadata + contributors only
 
+      // A hold at the idle moment defers the warm-up: once it lifts, the paint after the
+      // metadata is read again warms Activity and the releases as an unheld root does.
+      assert.equal(ghBudgetHeld.githubPostsWhileHeld, 0);
+      assert.deepEqual(ghBudgetHeld.activityPostBody, { speculative: true });
+      assert.deepEqual(ghBudgetHeld.releasesPostBody, { speculative: true });
+
       assert.equal(localGitRoot.warmedPulse30dChurn, true);
       assert.equal(localGitRoot.warmedContributors, true);
       assert.equal(localGitRoot.githubRequestCount, 0);
@@ -4698,6 +4933,7 @@ async function main() {
         ghManyReleases,
         ghFewReleases,
         ghRateLimited,
+        ghBudgetHeld,
         localGitRoot,
         subfolderCheck,
         plainFolderCheck,

@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -73,12 +73,16 @@ from metabrowser.builtin_plugins.github.pull_record import (
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
+    RefreshHold,
+    RefreshVerdict,
     Unwritten,
     check_hold,
     failure_stamp,
     rate_hold,
     record_failure,
+    snapshot_verdict,
     source_matches,
+    verdict_hold,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
@@ -339,6 +343,7 @@ class RepoMetadataEnvelope(TypedDict):
     fresh_for_s: float
     revision: str | None
     refreshing: bool
+    hold: RefreshHold | None
     last_refresh: dict[str, Any] | None
     repository: dict[str, Any] | None
     releases: list[dict[str, Any]]
@@ -904,18 +909,27 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
     return rate_hold(repository, last_refresh(repository.home, repository.source, record))
 
 
+def refresh_verdict(repository: ListedRepository, *, retry: bool = False) -> RefreshVerdict:
+    """What an ask for repository metadata gets now. Blocking, never calls ``gh``."""
+    record = read_repo_metadata(repository.home, repository.slug, repository.source)
+    return _verdict_at(repository, last_refresh(repository.home, repository.source, record), retry)
+
+
+def _verdict_at(
+    repository: ListedRepository, stamp: PullRefreshStamp | None, retry: bool
+) -> RefreshVerdict:
+    return snapshot_verdict(
+        held=rate_hold(repository, stamp),
+        retry=retry,
+        stamp=stamp,
+        fresh_for_s=REPO_METADATA_FRESH_FOR_S,
+        resources=("graphql",),
+    )
+
+
 def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool:
     """Whether an ask reads repository metadata from GitHub now. Blocking, never calls ``gh``."""
-    if _rate_hold(repository) is not None:
-        return False
-    if retry:
-        return True
-    record = read_repo_metadata(repository.home, repository.slug, repository.source)
-    stamp = last_refresh(repository.home, repository.source, record)
-    return (
-        remaining_freshness(stamp) == 0
-        and gh_budget.admission(("graphql",), now=pull_list.utc_now()).admitted
-    )
+    return refresh_verdict(repository, retry=retry) == "due"
 
 
 def _is_strictly_newer_timestamp(existing_at: str, incoming_at: str) -> bool:
@@ -1249,7 +1263,13 @@ def repo_metadata_envelope(
     record: RepoMetadataRecord | None = None,
     read_cache: bool = True,
 ) -> RepoMetadataEnvelope:
-    """Build the canonical ``GET /api/plugin/github/repo-metadata`` envelope."""
+    """Build the canonical ``GET /api/plugin/github/repo-metadata`` envelope.
+
+    Its ``hold`` is what the page's own automatic ask meets now, from the stamp this
+    envelope reads, whichever ask it answers: a reader's retry learns its own verdict from
+    the POST's ``refresh``, and never leaves the page a hold its automatic ask would not
+    meet.
+    """
     repository = view.repository
     if repository is None:
         return RepoMetadataEnvelope(
@@ -1262,6 +1282,7 @@ def repo_metadata_envelope(
             fresh_for_s=0.0,
             revision=None,
             refreshing=False,
+            hold=None,
             last_refresh=None,
             repository=None,
             releases=[],
@@ -1281,6 +1302,7 @@ def repo_metadata_envelope(
         and stamp.reader is not None
         and stamp.reader != loaded.reader
     )
+    hold = None if view.refreshing else verdict_hold(_verdict_at(repository, stamp, False))
     if loaded is None or loaded.payload is None or reader_mismatch:
         return RepoMetadataEnvelope(
             state="absent",
@@ -1292,6 +1314,7 @@ def repo_metadata_envelope(
             fresh_for_s=fresh_s,
             revision=None,
             refreshing=view.refreshing,
+            hold=hold,
             last_refresh=last_refresh_wire,
             repository=None,
             releases=[],
@@ -1309,6 +1332,7 @@ def repo_metadata_envelope(
         fresh_for_s=fresh_s,
         revision=loaded.revision or None,
         refreshing=view.refreshing,
+        hold=hold,
         last_refresh=last_refresh_wire,
         repository=loaded.payload.repository.model_dump(mode="json"),
         releases=[release.model_dump(mode="json") for release in loaded.payload.releases],
@@ -1377,6 +1401,7 @@ __all__ = [
     "read_repo_metadata",
     "read_view_record",
     "refresh_repo_metadata",
+    "refresh_verdict",
     "refresh_wanted",
     "release_notes_entity_key",
     "release_notes_owners",

@@ -122,50 +122,6 @@ function notifyOverviewPrimarySettled(mb) {
 }
 
 /**
- * Whether a GitHub projection snapshot currently carries a refresh-outcome hold (`autoPause`),
- * an active `rate_limited` hold, or `not_github` status so idle speculative warming stays silent.
- *
- * @param {unknown} snapshot
- * @returns {boolean}
- */
-function isGitHubSnapshotAutoPaused(snapshot) {
-  if (!snapshot || typeof snapshot !== "object") {
-    return false;
-  }
-  const rec = /** @type {Record<string, unknown>} */ (snapshot);
-  if (rec.state === "not_github") {
-    return true;
-  }
-  const { refreshOutcomePolicy } = refreshOutcomeSdk();
-  const reason = typeof rec.reason === "string" ? rec.reason : "";
-  if (refreshOutcomePolicy(reason)?.autoPause === true) {
-    return true;
-  }
-  const last =
-    rec.last_refresh && typeof rec.last_refresh === "object"
-      ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-      : null;
-  const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  if (refreshOutcomePolicy(outcome)?.autoPause === true) {
-    return true;
-  }
-  if (reason === "rate_limited" || outcome === "rate_limited") {
-    const rawReset =
-      typeof rec.rate_limit_reset_at === "string" && rec.rate_limit_reset_at
-        ? rec.rate_limit_reset_at
-        : typeof last?.reset_at === "string" && last.reset_at
-          ? last.reset_at
-          : null;
-    if (!rawReset) {
-      return true;
-    }
-    const resetMs = Date.parse(rawReset);
-    return !Number.isFinite(resetMs) || resetMs > Date.now();
-  }
-  return false;
-}
-
-/**
  * Extract `releases_total` from a `"repo-metadata"` snapshot, returning `null` when unknown.
  *
  * @param {unknown} metaSnap
@@ -292,7 +248,7 @@ const COMMUNITY_FILE_SPECS = Object.freeze([
   }),
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText">} */
 function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -847,7 +803,7 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
  *   shortCommit?: (commit: string) => string,
  *   nowMs?: number,
  *   pulseError?: unknown,
- *   metadataError?: unknown,
+ *   metadataWork?: RefreshWork,
  *   pinStale?: boolean,
  *   githubContributorsSnapshot?: unknown,
  *   mergeOverviewTopContributors?: typeof import("./contributors-model.js").mergeOverviewTopContributors,
@@ -928,7 +884,10 @@ export function describeRepoPulse(
   /** @type {"error" | "warning" | null} */
   let severity = null;
 
-  const hasMetaError = Boolean(options.metadataError);
+  // What the standing's request is doing (`mb.refreshWork`): the only source of its
+  // skeleton, its failure, and its hold.
+  const metadataWork = options.metadataWork ?? null;
+  const hasMetaError = metadataWork?.state === "failed";
   const pinStale = options.pinStale === true;
   if (isGithub && meta && meta.refreshing !== true && !pinStale) {
     const sdk = refreshOutcomeSdk();
@@ -947,7 +906,7 @@ export function describeRepoPulse(
       showNotice = true;
       noticeText =
         outcome === "rate_limited"
-          ? sdk.rateLimitText(resetAt)
+          ? sdk.rateLimitText(resetAt, options.nowMs)
           : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
       offer = noticeOffer(policy.action);
       severity = policy.severity;
@@ -958,6 +917,13 @@ export function describeRepoPulse(
     noticeText = "Could not load GitHub repository metadata.";
     offer = noticeOffer("retry");
     severity = "error";
+  }
+  // An ask the server would refuse says why, and a reader's own Retry asks past the floor.
+  if (isGithub && !standing && !showNotice && metadataWork?.hold && !pinStale) {
+    showNotice = true;
+    noticeText = refreshOutcomeSdk().refreshHoldText(metadataWork.hold, options.nowMs);
+    offer = noticeOffer("retry");
+    severity = "warning";
   }
 
   // About & right rail model.
@@ -1043,14 +1009,7 @@ export function describeRepoPulse(
     ticks: buildResponsiveAxisTicks([]),
   });
   const emptyCommitBars = describeCommitBarsChart(null, null, { windowKey: "all" });
-  const metaPending =
-    isGithub &&
-    !standing &&
-    !hasMetaError &&
-    !pinStale &&
-    (meta === null ||
-      meta.refreshing === true ||
-      (metaState === "absent" && metaReason === "not_cached" && lastRefresh === null));
+  const metaPending = isGithub && !standing && !pinStale && metadataWork?.state === "in_flight";
   const metadataStatus = Object.freeze({
     state: metaState,
     pending: metaPending,
@@ -2689,6 +2648,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   let idlePreloadScheduled = false;
   let idlePreloadExecuted = false;
   let releasesPreloadScheduled = false;
+  let activityWarmed = false;
 
   function clearIdlePreload() {
     if (cancelIdlePreload) {
@@ -2736,7 +2696,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     ) {
       return;
     }
-    if (isGitHubSnapshotAutoPaused(metaSnap)) {
+    if (mb.autoRefreshHeld(metaSnap)) {
       return;
     }
     const releasesTotal = readReleasesTotal(metaSnap);
@@ -2827,23 +2787,38 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       }
       // 3. Speculative GitHub warming (<= 3 core pts total, 0 GraphQL pts, honoring autoPause).
       if (isGithub) {
-        const currentMeta =
-          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null;
-        if (!isGitHubSnapshotAutoPaused(currentMeta)) {
-          try {
-            preloadHandles.push(
-              mb.objects.projection(
-                { name: "github-activity", params: { window: "30d" } },
-                { speculative: true },
-              ),
-            );
-          } catch {
-            // Ignore when projection is unavailable.
-          }
-          maybeScheduleReleasesPreload(currentMeta);
-        }
+        maybeWarmGitHub(
+          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null,
+        );
       }
     });
+  }
+
+  /**
+   * Warm Activity and the releases speculatively once the idle preload has run and the
+   * repository metadata holds no automatic ask. A paint after its hold lifts warms them
+   * then, so a hold at the idle moment defers the warm-up rather than skipping it.
+   *
+   * @param {unknown} metaSnap
+   */
+  function maybeWarmGitHub(metaSnap) {
+    if (!isGithub || disposed || !idlePreloadExecuted || mb.autoRefreshHeld(metaSnap)) {
+      return;
+    }
+    if (!activityWarmed) {
+      activityWarmed = true;
+      try {
+        preloadHandles.push(
+          mb.objects.projection(
+            { name: "github-activity", params: { window: "30d" } },
+            { speculative: true },
+          ),
+        );
+      } catch {
+        // Ignore when projection is unavailable.
+      }
+    }
+    maybeScheduleReleasesPreload(metaSnap);
   }
 
   function repaint() {
@@ -2897,9 +2872,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     const metaSnap =
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
-    const metadataError = metadataHandle
-      ? (metadataHandle.error() ?? (metadataHandle.freshness() === "error" ? true : null))
-      : null;
+    const metadataWork = metadataHandle ? mb.refreshWork(metadataHandle) : undefined;
     const pullsRows = pullsHandle ? pullsHandle.rows() : [];
     const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
     const ghContribSnap = githubContributorsHandle?.get() ?? null;
@@ -2913,7 +2886,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       pulseSnap &&
       typeof pulseSnap === "object" &&
       ghContribSnap &&
-      !contributorsModel.isGitHubEnrichmentHeld(ghContribSnap)
+      !mb.autoRefreshHeld(ghContribSnap)
     ) {
       const ghRec = /** @type {Record<string, unknown>} */ (ghContribSnap);
       const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
@@ -2945,7 +2918,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       formatInteger: mb.formatInteger,
       shortCommit: mb.shortCommit,
       pulseError,
-      metadataError,
+      metadataWork,
       pinStale,
       githubContributorsSnapshot: ghContribSnap,
       mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
@@ -3002,7 +2975,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     }
     if (!pinStale && desc.state === "ready" && pulseObj && pulseObj.is_repo !== false) {
       scheduleRootIdlePreload();
-      maybeScheduleReleasesPreload(metaSnap);
+      maybeWarmGitHub(metaSnap);
     }
   }
 
