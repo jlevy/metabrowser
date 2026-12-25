@@ -1711,14 +1711,19 @@ what `.field` owns.
 
 ### Chip Sizes
 
-| Use | Height | Components |
+| Use | Height token | Components |
 | --- | --- | --- |
-| Compact labels and references | `--compact-chip-height`, including any border | Branches, tags, GitHub labels, ref chooser tags such as “checked out”, and links to referenced table rows |
-| Filters and other chip controls | `--chip-height` | Navigation filters, segmented chips, and removable table filters |
-| Status and file-type badges | The badge’s line plus its padding or border | Pull request states such as Merged, checks, and file headers |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref`), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Standard branch and tag chips | `--tag-height` | Prominent branch chips (`.git-ref-standard`) in the Files-tab branch chooser, pull-request and stack headers, `/pulls` wide rows, and commit headers |
+| Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
+| Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
-Compact chips share `--compact-chip-padding-inline` and `--radius-tag`. A bordered chip
-fits its line inside the shared height.
+Compact chips share `--compact-chip-padding-inline`, and standard branch chips share
+`--tag-padding-inline`. Static bordered tags (`.github-pull-label`,
+`.github-pull-required`, `.repo-pulse-topic`, and `.source-ref-selector-badge`) use
+square corners (`--radius-chrome`), while clickable chips and `.git-ref` keep
+`--radius-tag` ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered
+chip fits its line inside the shared height.
 For GitHub labels, set the outer box with `block-size: var(--compact-chip-height)`.
 Center the capital-height band with `text-box: trim-both cap alphabetic` and
 `align-content: center`, the same approach as file-header badges.
@@ -1766,11 +1771,17 @@ the shell’s chip atoms once, in the list its rules share, and applies them by 
 chip that is a link or a button, or the child of one, is clickable, and every other chip
 is static by having no rule.
 
+- **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
+  `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
+  Clickable internal badges (such as the pull-request Checks readiness link) and the
+  pull-request stack trigger take `--radius-tag`. Branch/ref chips (`.git-ref`) are an
+  explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
+  Filter pills and pill action groups keep `--radius-pill`.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
-  dark. So it works over any fill, a status tint, a label’s color, a trunk ref’s solid
-  ground, or none, with no token for each, and the ink keeps its contrast: laid under
-  the ink, the lowest clickable ink fell under 4.5:1 in the light theme.
+  dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid
+  inverse fill, or none, with no token for each, and the ink keeps its contrast: laid
+  under the ink, the lowest clickable ink fell under 4.5:1 in the light theme.
   Its alpha takes `--hover-bg`’s step over `--bg`, and the figures are beside the token.
 - **No context’s link rule reaches a chip.** A link or button that holds a chip is never
   underlined, by an important rule for that one property: the readiness badge’s link

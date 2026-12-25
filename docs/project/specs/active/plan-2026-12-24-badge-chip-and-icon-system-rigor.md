@@ -284,16 +284,19 @@ Intended formal GitHub PR stacks:
 - **Stack 1 (Phase 1 — Stabilization & Gates):** Layer 1 (`mb-n4hn`, `mb-c1nj` optical
   and immediate bug fixes), Layer 2 (`mb-06g7` Chrome alignment and CSS structural
   gates).
-- **Stack 2 (Phase 2 — Size Tiers & Stack Chip):** Layer 1 (`mb-4j6k` tokens, shared
-  primitives, compact/standard tiers), Layer 2 (`mb-8p74` PR stack trigger `20px` and
-  GitHub/Diff row harmonization).
-- **Stack 3 (Phase 3 — Corner Semantics & Badge Docs):** Layer 1 (`mb-0rkx`
-  square-static vs rounded-clickable internal badge rules and `.git-ref` exception),
-  Layer 2 (`mb-y6tt` docs reconciliation).
-- **Stack 4 (Phase 4 — SoftSchema Icon Catalog & Weight):** Layer 1 (`mb-sfyk`
-  SoftSchema contract and catalog), Layer 2 (`mb-i490` semantic/Unicode/registry
-  cleanup, `mb-4wzw` PR “Status unavailable” status question-mark icon), Layer 3
-  (`mb-zueb` visual-weight, stroke-width, and ink-bounds normalization + gate).
+- **Formal Stack `#1197` (consolidated continuation):**
+  - Layer 1 (`mb-4j6k` tokens, shared primitives, compact/standard tiers)
+  - Layer 2 (`mb-8p74` pull-request stack trigger sizing and GitHub/Diff row
+    harmonization)
+  - Layer 3 (`mb-0rkx` square-static vs rounded-clickable internal badge rules and
+    `.git-ref` exception, `mb-ryee` solid-inverse branch chips everywhere with additive
+    `HEAD` ring, `mb-8us2` two-line branch action menu header, `mb-r0vi` natural-width
+    PR state and readiness badges)
+  - Layer 4 (`mb-y6tt` docs reconciliation)
+  - Layers 5–7 (`mb-sfyk` SoftSchema contract and catalog, `mb-i490`
+    semantic/Unicode/registry cleanup, `mb-4wzw` PR “Status unavailable” status
+    question-mark icon, `mb-zueb` visual-weight, stroke-width, and ink-bounds
+    normalization + gate)
 
 ## Testing Strategy
 
@@ -314,35 +317,46 @@ Intended formal GitHub PR stacks:
 ## Rollout Plan
 
 Ship Phase 1 first to fix the most visible vertical misalignments and lock in Chrome
-pixel measurements. Ship Phases 2, 3, and 4 as independent formal stacks so each visual
-and schema change is straightforward to review with screenshots and golden updates.
+pixel measurements. Ship subsequent layers on formal Stack `#1197` so each visual, docs,
+and schema change is straightforward to review cleanly in order.
 
 ## Settled Decisions
 
 - **D1 — Internal vs external action affordance:** Rounded interactive badges
-  (`--radius-tag: 3px`) are the default policy for internal in-app actions and
-  navigation (such as the PR header Readiness link jumping to the Checks tab and the PR
-  stack trigger opening the stack menu).
+  (`--radius-tag`) are the default policy for internal in-app actions and navigation
+  (such as the PR header Readiness link jumping to the Checks tab and the PR stack
+  trigger opening the stack menu).
   External destinations (such as Checks tab `item.action` links to GitHub Actions or
   third-party CI) stay on dedicated external links/buttons carrying a GitHub icon or
   external indicator (`checkLink`), while the Checks tab status badge stays static and
-  square (`--radius-chrome: 0`).
-- **D2 — PR stack trigger icon size:** Inside the `20px` PR stack trigger
-  (`[Layers] 12/12`), use a **`12px`** (`--toggle-chevron-size`) `layers` icon—an exact
-  `2:1` downscale of Lucide’s `24×24` grid (`1.0px` stroke), giving even `3px` vertical
-  symmetry inside the `18px` inner box with no new size token.
+  square (`--radius-chrome`).
+- **D2 — PR stack trigger icon size:** Inside the `--badge-height` PR stack trigger
+  (`[Layers] 12/12`), use a `--toggle-chevron-size` `layers` icon—an exact `2:1`
+  downscale of Lucide’s `24×24` grid, giving even vertical symmetry inside the inner box
+  with no new size token.
 - **D3 — Semantic corner radius and branch-chip exception:** Badges, tags, and buttons
-  follow square (`--radius-chrome: 0`) for static/structural items (including
-  non-clickable GitHub PR labels, `Required`, and topic tags) and rounded
-  (`--radius-tag: 3px`, or `--radius-pill: 999px` for filter pills) for clickable items.
+  follow square (`--radius-chrome`) for static/structural items (including non-clickable
+  GitHub PR labels, `Required`, and topic tags) and rounded (`--radius-tag`, or
+  `--radius-pill` for filter pills) for clickable items.
   Branch/ref chips (`.git-ref`) are an explicit exception: they keep their distinct
-  visual identity (`--radius-tag: 3px`, tinted ground, bold) everywhere since they are
-  normally clickable and recognized as refs.
+  visual identity (`--radius-tag`, bold) everywhere since they are normally clickable
+  and recognized as refs.
 - **D4 — Generated icon catalog tables:** `docs/design-system-icons.md` keeps its
   hand-authored prose sections while its inventory tables are deterministically
   generated from SoftSchema-validated `src/metabrowser/data/icons/icon-catalog.yaml`
   between `<!-- BEGIN/END GENERATED ICON TABLES -->` markers, enforced by
   `tests/test_icon_catalog.py` and `make lint-check`.
+- **D5 — Solid-inverse branch chips everywhere (`mb-ryee`):** Drop the trunk-only
+  solid-inverse distinction and draw every `.git-ref` chip with the solid-inverse fill
+  (`background: var(--git-ref-ink); color: var(--git-ref-bg);`). Keep `.git-ref-head` as
+  an additive outer outline ring.
+  Keep `is_trunk` as factual server metadata on `/api/git/*`.
+- **D6 — Two-line branch action menu header (`mb-8us2`):** Stack the branch action menu
+  header onto two lines with the muted ref kind (`.git-ref-menu-kind`) above the
+  primary-ink branch or tag name (`.git-ref-menu-name`).
+- **D7 — Natural-width PR state and readiness badges (`mb-r0vi`):** Size PR state
+  (`Open`) and readiness (`Checks failing`) badges naturally to their label and glyph,
+  with no invisible sizer elements stretching shorter labels.
 
 ## References
 

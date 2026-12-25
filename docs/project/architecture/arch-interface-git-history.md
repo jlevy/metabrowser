@@ -285,45 +285,36 @@ What each context’s chip measured before and after is in
 
 | Kind or mark | Token | Form | Cue besides hue |
 | --- | --- | --- | --- |
-| Remote branch | `--git-ref-remote`, blue | Plain | In a history, and in a checkout’s ref selector, the name carries its remote, `origin/topic`; a merge and a mirror’s ref selector show only remote branches |
-| Local branch | `--git-ref-local`, blue-green | Plain | A name with no remote |
-| Tag | `--git-ref-tag`, amber | Notched left edge, `<v1.0)` | The notch |
-| Trunk | Its kind’s color becomes the ground | Solid | The solid form |
-| `HEAD` | Its kind’s color, `--git-ref-ink`, so a ring on solid trunk shows too | A ring, kept inside a history row’s clip | The ring |
+| Remote branch | `--git-ref-remote`, blue | Solid inverse (`background: var(--git-ref-ink); color: var(--git-ref-bg);`) | In a history, and in a checkout’s ref selector, the name carries its remote, `origin/topic`; a merge and a mirror’s ref selector show only remote branches |
+| Local branch | `--git-ref-local`, blue-green | Solid inverse | A name with no remote |
+| Tag | `--git-ref-tag`, amber | Solid inverse, notched left edge, `<v1.0)` | The notch |
+| `HEAD` | Its kind’s color, `--git-ref-ink` | Additive outer ring (`.git-ref-head`), kept inside a history row’s clip | The ring |
 
-Hue is never the only cue: shape carries the kind, because a reader who does not
-separate the branch and tag hues would otherwise see one vocabulary with two colors.
-Trunk and `HEAD` are marks on top of a kind.
-`HEAD` can sit on trunk, an ordinary branch, or nothing, so it is a ring and leaves the
-chip’s form alone.
+Hue is never the only cue: shape carries tags separately from branches, because a reader
+who does not separate the branch and tag hues would otherwise see one vocabulary with
+two colors. Every ref chip uses the solid inverse form everywhere; `is_trunk` remains
+factual server metadata on `/api/git/*`, not a separate visual inversion.
+`HEAD` is an additive outer ring (`.git-ref-head`) so it never changes the chip’s fill.
 
 #### Which Kind Each Context Gets
 
-A chip’s kind says where the ref lives, and trunk and `HEAD` come only from the server,
-so a definition cannot differ between two places.
+A chip’s kind says where the ref lives, and `HEAD` comes only from the server, so a
+definition cannot differ between two places.
 
-| Context | Drawn from | Kind | Trunk | `HEAD` | Menu |
-| --- | --- | --- | --- | --- | --- |
-| A checkout’s history row | The history page’s refs (`renderRefBadges` in `static/git-panel.js`) | The wire’s `kind`: `refs/heads/` local, `refs/remotes/` remote, `refs/tags/` tag | The ref’s `is_trunk` | The ref’s `is_head` | Beside the row |
-| A mirror’s history row | The same | Its branches are `refs/remotes/origin/…`, so remote; its tags, tag | The ref’s `is_trunk` | None: a pin is detached | Beside the row |
-| A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | As its row | In the chip |
-| A commit’s tooltip | The same | As its row | As its row | As its row | None: a tooltip owns no action |
-| A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | Never | In the chip |
-| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “default” beside a mirror’s default branch | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | The revision button opens the chooser. Its current-source summary holds the ref’s action chip |
+| Context | Drawn from | Kind | `HEAD` | Menu |
+| --- | --- | --- | --- | --- |
+| A checkout’s history row | The history page’s refs (`renderRefBadges` in `static/git-panel.js`) | The wire’s `kind`: `refs/heads/` local, `refs/remotes/` remote, `refs/tags/` tag | The ref’s `is_head` | Beside the row |
+| A mirror’s history row | The same | Its branches are `refs/remotes/origin/…`, so remote; its tags, tag | None: a pin is detached | Beside the row |
+| A commit’s summary | Its detail’s refs, the same parser as the row | As its row | As its row | In the chip |
+| A commit’s tooltip | The same | As its row | As its row | None: a tooltip owns no action |
+| A pull request’s header | `mb.mergeRefs`, head → base | Remote: GitHub’s branches, a fork’s as `owner:branch` | Never | In the chip |
+| The Files revision row and chooser list | `mb.refChip` in `static/source-ref-selector.js` | Tag for a tag. A mirror’s branch is remote. A checkout’s own branch is local and its remote-tracking branch remote | Never. The list says “checked out” beside the branch a checkout’s `HEAD` is on | The revision button opens the chooser. Its current-source summary holds the ref’s action chip |
 
 The reasons:
 
 - **A pull request’s branches are remote** even when a checkout has a local branch of
   the same name. They are the hosted repository’s refs, and the local branch is another
   ref that can point elsewhere; in the checkout’s history it is a local chip.
-- **Trunk is a fact about a Git ref**, `main` or `master`, local or on a remote, decided
-  server-side by `is_trunk_ref` in `git/log.py` from the same names that scope the
-  history walk. The history page, a commit’s detail, and `/api/git/refs` all carry it.
-- **A merge never draws trunk.** The arrow already names the target, and a solid base on
-  nearly every pull request would stop trunk standing out where it is worth finding: in
-  a history of many refs.
-- **The ref selector never draws trunk.** Its default branch is the mirror’s default,
-  which need not be the branch the history draws solid, so it says “default” in words.
 - **The ref selector never draws `HEAD`.** A checkout’s list says “checked out” beside
   the branch `HEAD` is on.
   The mark would say the page is there, and it is not: that branch, chosen, shows its
@@ -333,19 +324,18 @@ The reasons:
 
 `test_each_context_assigns_its_chip_kind` in `tests/test_design_vocabulary.py` holds
 this table against the code that draws each context, and `tests/test_git_api.py` holds
-that a commit’s detail and `/api/git/refs` carry the refs and trunk its history row
-does.
+that a commit’s detail and `/api/git/refs` carry the refs its history row does.
 
 #### Color
 
-The chips’ ground is `--git-ref-bg`, a near-neutral of its own rather than the shared
-chip surface, sitting at the value of the surfaces beside it with just enough chroma to
-separate from them. The three ref colors are one lightness and three hues, and the dark
-theme raises their lightness so they stay the same three colors.
+Every ref chip uses its kind color (`--git-ref-remote`, `--git-ref-local`, or
+`--git-ref-tag`) as the solid fill and `--git-ref-bg` as the inverse text ink.
+The three ref colors are one lightness and three hues, and the dark theme raises their
+lightness so they stay the same three colors.
 The branch most chips show is remote, so remote is the blue.
 The local blue-green is clear of that blue, of a merged pull request’s purple, and of
-the tag’s amber. Each color reads at 4.5:1 or better on `--git-ref-bg` in both themes,
-and the figures are beside the tokens in `styles.css`.
+the tag’s amber. Each pairing reads at 4.5:1 or better in both themes, and the figures
+are beside the tokens in `styles.css`.
 `test_branch_chips_are_blue_and_never_a_merged_pull_requests_purple` in
 `tests/test_design_vocabulary.py` holds the contrast, the blue, and the distance from
 the merged purple.
@@ -367,8 +357,9 @@ In the [Files revision row](../../design-system.md#the-ref-selector), the ref is
 the chooser’s one button.
 Its action chip lives in the open chooser’s current-source summary.
 
-The menu names the ref and its kind.
-**Copy Branch Name** and **Copy Tag Name** copy the underlying name.
+The menu header stacks two lines: the muted ref kind (`.git-ref-menu-kind`) above the
+primary-ink ref name (`.git-ref-menu-name`). **Copy Branch Name** and **Copy Tag Name**
+copy the underlying name.
 **View This Branch** or **View This Tag** uses the in-app right arrow and selects the
 full ref, including its Git namespace, through the same source-switch route as the
 chooser. The current-source summary chip offers copying and an applicable GitHub
