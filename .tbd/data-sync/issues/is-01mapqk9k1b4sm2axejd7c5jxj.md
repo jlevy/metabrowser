@@ -5,7 +5,7 @@ title: "Online performance and offline graceful handling: two-plane connectivity
 kind: epic
 status: in_progress
 priority: 1
-version: 11
+version: 12
 labels:
   - Improvement
   - linear
@@ -20,10 +20,10 @@ child_order_hints:
   - is-01mapqm2x2eb9hh87xxhy3rj4p
   - is-01mapqpyjn1xp81c4wkverxnzc
 created_at: 2026-12-25T13:52:40.544Z
-updated_at: 2026-12-25T13:56:22.737Z
+updated_at: 2026-12-25T13:56:35.015Z
 extensions:
   linear:
     id: 717bbd0e-6067-4953-a622-52b0492e8cc6
-    linked_at: 2026-12-25T13:56:22.737Z
+    linked_at: 2026-12-25T13:56:35.015Z
 ---
 End-to-end effort to make Metabrowser aggressively fast and current online while degrading gracefully across offline, low-bandwidth, flaky-API, blackholed-network, and sleep/wake scenarios (including full cloud-mirror offline usability), with a green/yellow/offline Refresh button indicator + hover details and a lightweight fault-injection simulation harness. Anchored by docs/project/reviews/review-2026-12-25-offline-online-graceful-handling.md (reconciled at a7c9323e7).
