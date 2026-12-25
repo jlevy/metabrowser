@@ -676,6 +676,49 @@ same way.
 When a change makes an existing test purely duplicative, delete that test in the same
 change and say so in the pull request.
 
+### After Fixing a Race Bug
+
+A point fix for a concurrency, ordering, or timing race (an extra guard at one call
+site, a wider timeout, or a boolean flag around one transition) repairs only the one
+interleaving that happened to fail.
+The underlying API shape, ownership boundary, or split state stays open to every sibling
+caller and every future change.
+
+After fixing a race bug, review what made the race possible before closing the work and
+close the class at the mechanism or contract level:
+
+- **Reconcile from current state, not only transition edges.** When a consumer depends
+  on one or more reactive sources (such as shared `mb.objects` projections or cached
+  snapshots), reconcile against current state on bind or encode cross-source
+  invalidation inside the store rather than relying solely on future subscription
+  callbacks. An edge-triggered listener misses any source that settled before the
+  consumer mounted.
+- **Return explicit outcomes instead of forcing state inference.** When an asynchronous
+  operation can complete, restart, or be superseded (such as a paginated projection
+  refresh racing a bare refresh or a stale-cursor reset), absorb the retry under one
+  owner token inside the mechanism or return a typed outcome.
+  Callers should not guess what happened by inspecting `undefined` or comparing shared
+  mutable fields.
+- **Scope lifetimes and cancellation explicitly.** Separate request-scoped or detached
+  work from process-global mutable counters, never cache request-owned handles or leases
+  across requests, and bind background tasks and timers to an explicit scope or
+  cancellation token torn down on exit.
+- **Encode multi-phase ordering in pure state machines with synchronous handoffs.** Keep
+  phase and direction invariants (such as gesture tracking, scroll probes, or transient
+  UI transitions) in a pure state machine where illegal combinations are
+  unrepresentable, and perform order-sensitive dispatch synchronously before yielding to
+  competing event handlers.
+
+Finish the post-fix review with three concrete actions:
+
+1. Audit sibling surfaces that share the same primitive, store, or lifecycle boundary
+   for the same interleaving.
+2. Land the structural hardening when it is local and clear, or file a tracked bead
+   naming the construction when changing the underlying API belongs in its own focused
+   change.
+3. Add any newly discovered race pattern or construction to this list, and delete an
+   item once the underlying mechanism can no longer produce it.
+
 ## Python
 
 [AGENTS.md](../AGENTS.md#python-and-dependencies) sets the Python rules.
