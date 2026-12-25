@@ -417,7 +417,6 @@ async function main() {
       now: () => Date.parse(catalogAnswers.current.body.fetched_at),
       isVisible: () => true,
       isOnline: () => true,
-      formatTime: String,
       formatCount: String,
       render: (next) => {
         catalogModel = next;

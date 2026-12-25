@@ -422,11 +422,10 @@ function pullsCount(count, formatCount) {
  * What a list's last refresh failure says to a reader. Paging checks the settled
  * state, while the operational status can keep showing it during a recovery attempt.
  * @param {PullsEnvelope} envelope
- * @param {(iso: string) => string} _formatTime Unread: `rateLimitText` formats the stamp.
  * @param {{includeWhileRefreshing?: boolean}} [options]
  * @returns {{text: string, help: "install" | "update" | null, action: RefreshOutcomePolicy["action"], outcome: string, at: string | null} | null}
  */
-export function refreshFailure(envelope, _formatTime, { includeWhileRefreshing = false } = {}) {
+export function refreshFailure(envelope, { includeWhileRefreshing = false } = {}) {
   const last = envelope.last_refresh;
   if (
     last === null ||
@@ -543,7 +542,6 @@ export function describeOperationalStatus(connection, holding) {
  *   rowsVersion: number,
  *   filterTotals?: PullFilterTotals | null,
  *   nowMs: number,
- *   formatTime: (iso: string) => string,
  *   formatCount: (count: number) => string,
  *   more: boolean,
  *   displayLimit?: number,
@@ -623,7 +621,7 @@ export function describePulls(envelope, page) {
     model.operation = describeOperationalStatus(model.connection, false);
     return model;
   }
-  const failure = refreshFailure(envelope, page.formatTime, { includeWhileRefreshing: true });
+  const failure = refreshFailure(envelope, { includeWhileRefreshing: true });
   const holding =
     envelope.fetched > 0 ||
     page.rows.length > 0 ||
@@ -835,7 +833,6 @@ function pinChanged(response) {
  *   now(): number,
  *   isVisible(): boolean,
  *   isOnline?(): boolean,
- *   formatTime(iso: string): string,
  *   formatCount(count: number): string,
  *   render(model: PullsModel, identity: import("./pull-stacks.js").StackIdentity | null, arrivals: number[]): void,
  *   markCurrent(previous: number | null, next: number | null): void,
@@ -1509,7 +1506,7 @@ export function createPullsController(deps, options = {}) {
       warmGeneration = envelope.generation;
       if (
         envelope.reason === "not_github" ||
-        refreshFailure(envelope, deps.formatTime) !== null ||
+        refreshFailure(envelope) !== null ||
         rateHoldMs(envelope, deps.now()) > 0
       ) {
         pauseCoreQueue(envelope.last_refresh);
@@ -1925,7 +1922,6 @@ export function createPullsController(deps, options = {}) {
       rowsVersion: list.version,
       filterTotals,
       nowMs: deps.now(),
-      formatTime: deps.formatTime,
       formatCount: deps.formatCount,
       more: list.more,
       displayLimit: list.displayLimit,
@@ -2827,7 +2823,7 @@ export function createPullsController(deps, options = {}) {
     if (
       warmPaused &&
       list.envelope !== null &&
-      refreshFailure(list.envelope, deps.formatTime) === null &&
+      refreshFailure(list.envelope) === null &&
       rateHoldMs(list.envelope, deps.now()) === 0
     ) {
       warmPaused = false;
@@ -3882,7 +3878,7 @@ export function createPullsController(deps, options = {}) {
       !online() ||
       watchPaused(envelope) ||
       rateHoldMs(envelope, deps.now()) > 0 ||
-      refreshFailure(envelope, deps.formatTime) !== null;
+      refreshFailure(envelope) !== null;
     const limit = Math.min(
       list.displayLimit + WINDOW_ROWS,
       envelope.total ?? Number.POSITIVE_INFINITY,
@@ -4762,8 +4758,7 @@ export function createPullsController(deps, options = {}) {
       }
       const unhydratedRows = list.rows.length === 0 && envelope.fetched > 0;
       const requesting = isActive && refreshReads.size > 0;
-      const hasFailure =
-        refreshFailure(envelope, deps.formatTime, { includeWhileRefreshing: true }) !== null;
+      const hasFailure = refreshFailure(envelope, { includeWhileRefreshing: true }) !== null;
       const paused = hasFailure || watchPaused(envelope) || rateHoldMs(envelope, deps.now()) > 0;
       const refreshing =
         online() &&
@@ -6807,7 +6802,6 @@ export function mountPullsPanel(container, ctx, mb) {
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
       isOnline: () => window.navigator?.onLine !== false,
-      formatTime: (iso) => mb.formatTimestamp(Date.parse(iso) / 1000),
       formatCount: (count) => mb.formatInteger(count),
       retellAges: tellAges,
       refreshDetailChanged: updateRefreshTooltip,

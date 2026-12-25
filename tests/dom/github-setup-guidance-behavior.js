@@ -60,7 +60,7 @@ globalThis.window = {
     assert.equal(envelope.last_refresh.outcome, state);
     for (const last of [envelope.last_refresh, { ...envelope.last_refresh, message: null }]) {
       const supplied = { ...envelope, last_refresh: last };
-      const catalogFailure = catalog.refreshFailure(supplied, (at) => at);
+      const catalogFailure = catalog.refreshFailure(supplied);
       const fileFailure = tree.fileListFailure(
         supplied,
         String,
@@ -91,17 +91,14 @@ globalThis.window = {
     }
   }
   const refused = "gh's github.com credentials were refused; run gh auth login";
-  const rejected = catalog.refreshFailure(
-    {
-      ...files["failed not_logged_in"],
-      last_refresh: { ...files["failed not_logged_in"].last_refresh, message: refused },
-    },
-    (at) => at,
-  );
+  const rejected = catalog.refreshFailure({
+    ...files["failed not_logged_in"],
+    last_refresh: { ...files["failed not_logged_in"].last_refresh, message: refused },
+  });
   assert.equal(rejected.text, "Run gh auth login --hostname github.com to sign in to GitHub.");
   for (const state of ["network_error", "not_found_or_private", "rate_limited"]) {
     const supplied = files[`failed ${state}`];
-    const notice = catalog.refreshFailure(supplied, (at) => at);
+    const notice = catalog.refreshFailure(supplied);
     assert.equal(
       notice.help,
       null,
@@ -173,7 +170,6 @@ globalThis.window = {
       rows: [],
       rowsVersion: 1,
       nowMs: Date.parse("2026-09-17T12:01:30Z"),
-      formatTime: (iso) => iso,
       formatCount: String,
       more: false,
       error: null,

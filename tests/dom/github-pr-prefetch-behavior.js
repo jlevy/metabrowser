@@ -346,7 +346,6 @@ async function run() {
       now: () => now,
       isVisible: () => visible,
       isOnline: () => online,
-      formatTime: (s) => s,
       formatCount: (count) => count.toLocaleString("en-US"),
       render() {},
       markCurrent() {},

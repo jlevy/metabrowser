@@ -803,33 +803,6 @@ export function widestNote(note) {
   return widest.length >= note.length ? widest : note;
 }
 
-/**
- * When a rate limit's hold lifts, as the note says it in the freshness note's place: a time
- * of day in the locale's short form when it lifts today, "2:05 PM", and otherwise a short
- * date and time, "11/19/26, 2:05 PM" (B3 of review B on #506). The whole timestamp the page
- * prints elsewhere, "11/18/2026, 2:05:00 PM", left the hold 120 px wider than the age it
- * replaces, so it left the author's row from 640 px down. *locale* and *timeZone* default to
- * the reader's; a session passes its own so what it prints does not depend on the machine.
- *
- * @param {number} liftMs
- * @param {number} nowMs
- * @param {string} [locale]
- * @param {string} [timeZone]
- */
-export function holdLiftText(liftMs, nowMs, locale = undefined, timeZone = undefined) {
-  const day = new Intl.DateTimeFormat(locale, {
-    timeZone,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  });
-  const today = day.format(liftMs) === day.format(nowMs);
-  return new Intl.DateTimeFormat(
-    locale,
-    today ? { timeZone, timeStyle: "short" } : { timeZone, dateStyle: "short", timeStyle: "short" },
-  ).format(liftMs);
-}
-
 /** @param {unknown} value */
 function text(value) {
   return typeof value === "string" ? value : "";
@@ -1913,9 +1886,8 @@ export function rateLimitLifts(envelope) {
  * `comparisonQueued`); *comparisonRefusal* is why the page's last comparison request
  * was refused, kept until it asks again. *refreshDue* is the page's own automatic refresh of
  * a stale record, scheduled or on its way, and *readerRefresh* a refresh the reader asked
- * for that the server is still running; *online* is false when the browser reports no
- * network, and *formatHold* says when a rate limit lifts, `holdLiftText` in the reader's
- * locale where it is not given.
+ * for that the server is still running; and *online* is false when the browser reports no
+ * network.
  *
  * Content already shown is never covered by progress: while a refresh runs or is about to,
  * `revalidating` says so, and the page breathes its progress text. A cached page can
@@ -1939,7 +1911,7 @@ export function rateLimitLifts(envelope) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, formatHold?: (liftMs: number, nowMs: number) => string, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -2576,7 +2548,6 @@ export function renderedTextsHeld() {
  *   now(): number,
  *   isVisible(): boolean,
  *   isOnline?(): boolean,
- *   formatHold?(liftMs: number, nowMs: number): string,
  *   ownsChanges?(): boolean,
  *   ownsConversation?(): boolean,
  *   scheduleComparison?(callback: () => void): () => void,
@@ -3024,7 +2995,6 @@ export function createPullController(deps, options) {
       readerRefresh,
       refreshDue: autoAsk !== "none" && autoAskStale,
       online: online(),
-      ...(deps.formatHold === undefined ? {} : { formatHold: deps.formatHold }),
       ownsChanges: walkSettling || ownsChanges(),
       comparisonAttempted,
       comparisonRefusal,
@@ -10839,8 +10809,6 @@ export function mountPullPage(container, ctx, mb) {
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
       isOnline: () => navigator.onLine !== false,
-      // A hold's lift time as the reader's clock says it, short (`holdLiftText`).
-      formatHold: (liftMs, nowMs) => holdLiftText(liftMs, nowMs),
       ownsChanges: () => onDiffRoute(),
       ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {

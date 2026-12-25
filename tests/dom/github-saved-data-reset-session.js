@@ -370,7 +370,6 @@ async function main() {
           now: () => Date.parse(AT),
           isVisible: () => true,
           isOnline: () => online,
-          formatTime: (iso) => iso,
           formatCount: (count) => String(count),
           render(next) {
             model = next;

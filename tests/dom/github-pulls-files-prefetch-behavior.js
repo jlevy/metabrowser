@@ -260,7 +260,6 @@ function rig({
       now: () => now,
       isVisible: () => true,
       isOnline: () => true,
-      formatTime: (at) => at,
       formatCount: (count) => count.toLocaleString("en-US"),
       render() {},
       markCurrent() {},
