@@ -4125,6 +4125,7 @@ declare global {
     /** The eyebrow's markup; an empty eyebrow is left out of the header's rhythm. */
     eyebrow: string;
     iconHtml: string;
+    iconId?: string;
     iconClass?: string;
     iconStyle?: string;
     title: string;
@@ -6162,6 +6163,7 @@ declare global {
   }
 
   interface Window {
+    MetabrowserPageLabels?: Readonly<{ addressChanged(): void }>;
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
 

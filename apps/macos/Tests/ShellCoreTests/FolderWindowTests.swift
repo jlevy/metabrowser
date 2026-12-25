@@ -172,6 +172,40 @@ import WebKit
         #expect(title.frame.width > 0 && title.frame.maxX < mark.frame.minX)
     }
 
+    @Test func theNavigationTitleBarFitsBesideTheMarkInAnUntitledHostAndRespectsHostFocus() async throws {
+        await runAppKitEventLoop()
+        let companion = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 60),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        companion.isReleasedWhenClosed = false
+        defer { companion.close() }
+        let chrome = try #require(companion.contentView)
+        let mark = TitleBarMarkController().view
+        mark.setFrameOrigin(NSPoint(x: chrome.bounds.maxX - mark.frame.width, y: 0))
+        chrome.addSubview(mark)
+
+        let navigation = NavigationTitleBar(trailingView: mark)
+        let folder = URL(filePath: "/" + String(repeating: "long-folder-name-", count: 10))
+        navigation.chooser.show(WindowTitle(FolderIdentity.localFolder(folder)), representing: folder)
+        chrome.addSubview(navigation)
+        navigation.refit()
+
+        #expect(navigation.frame.width > 0 && navigation.frame.maxX < mark.frame.minX)
+
+        // In fullscreen, Find focuses an NSSearchField inside the folder window while
+        // NavigationTitleBar lives in AppKit's companion window (`companion.firstResponder === companion`).
+        let folderWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        folderWindow.isReleasedWhenClosed = false
+        defer { folderWindow.close() }
+        let search = NSSearchField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
+        folderWindow.contentView?.addSubview(search)
+        folderWindow.orderFront(nil)
+        #expect(folderWindow.makeFirstResponder(search))
+        #expect(!navigation.ownsFocus(in: folderWindow))
+    }
+
     /// No window is in a tab group with another, and each refuses to join one.
     private func expectAlone(_ windows: [NSWindow], sourceLocation: SourceLocation = #_sourceLocation) {
         for window in windows {
@@ -217,6 +251,87 @@ import WebKit
         expectAlone([first, second])
         #expect(first.isVisible && second.isVisible)
         await harness.closeAll()
+    }
+
+    @Test func nativeHistoryKeepsDuplicateAddressesSeparateAndResetsOnNewOrigin() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("<h1>Navigation test</h1>".utf8)
+        let before = try LocalHTTPServer(body: html, contentType: "text/html; charset=utf-8")
+        let after = try LocalHTTPServer(body: html, contentType: "text/html; charset=utf-8")
+        let originalOrigin = before.start()
+        let newOrigin = after.start()
+        defer { before.stop(); after.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("native-navigation"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let page = controller.page
+        let route = "/view/a%20b.md?tab=checks#L13"
+        let originalAddress = try #require(URL(string: route, relativeTo: originalOrigin)?.absoluteURL)
+        page.attach(ServerEndpoint(origin: originalOrigin, entryURL: originalAddress), authorization: .none)
+        #expect(await eventually(within: .seconds(5)) { page.navigationState.url == originalAddress })
+        #expect(!page.navigationState.back)
+        let oldView = page.webView
+        _ = try await oldView.evaluateJavaScript("""
+            history.replaceState({ visit: 1 }, "", location.href);
+            history.pushState({ visit: 2 }, "", location.href);
+            history.pushState({ visit: 3 }, "", location.href);
+            0;
+            """)
+        #expect(await eventually(within: .seconds(5)) { page.historyItems(.back).count == 2 })
+        let items = page.historyItems(.back)
+        let nearest = try #require(items.first)
+        let oldest = try #require(items.last)
+        #expect(nearest !== oldest)
+        #expect(nearest.url == originalAddress)
+        #expect(oldest.url == originalAddress)
+        #expect(page.navigationState.back)
+        let originalItem = try #require(oldView.backForwardList.currentItem)
+        window.orderOut(nil)
+        #expect(!page.historyAvailable)
+        page.traverseHistory(to: oldest, direction: .back, from: originalItem, in: oldView)
+        window.orderFront(nil)
+        let unchanged = try await oldView.evaluateJavaScript("history.state.visit")
+        #expect(unchanged as? Int == 3)
+        #expect(oldView.backForwardList.currentItem === originalItem)
+
+        // AppKit may never grant this test process a key window. Verify the same
+        // guarded selection the action uses, then exercise its exact WebKit jump.
+        #expect(page.historyTarget(oldest, direction: .back, from: nearest, in: oldView) == nil)
+        #expect(page.historyTarget(oldest, direction: .forward, from: originalItem, in: oldView) == nil)
+
+        let target = try #require(page.historyTarget(oldest, direction: .back, from: originalItem, in: oldView))
+        #expect(target === oldest)
+        oldView.go(to: target)
+        #expect(await eventually(within: .seconds(5)) { oldView.backForwardList.currentItem === oldest })
+        let restored = try await oldView.evaluateJavaScript("history.state.visit")
+        #expect(restored as? Int == 1)
+        #expect(page.historyItems(.forward).count == 2)
+
+        page.showStarting()
+        #expect(page.navigationState.url == nil)
+        let newAddress = try #require(URL(string: route, relativeTo: newOrigin)?.absoluteURL)
+        page.attach(ServerEndpoint(origin: newOrigin, entryURL: newOrigin), authorization: .none)
+        #expect(await eventually(within: .seconds(5)) { page.navigationState.url == newAddress })
+        #expect(page.webView !== oldView)
+        #expect(!page.navigationState.back)
+        #expect(!page.navigationState.forward)
+
+        // A submitted load has a provisional URL while Back still belongs to the committed page.
+        let view = page.webView
+        let committed = try #require(view.backForwardList.currentItem)
+        _ = try await view.evaluateJavaScript("history.pushState({}, '', location.href); 0;")
+        #expect(await eventually(within: .seconds(5)) { page.historyItems(.back).first === committed })
+        let pending = try #require(URL(string: "/view/pending.md", relativeTo: newOrigin)?.absoluteURL)
+        view.load(URLRequest(url: pending))
+        #expect(view.url == pending)
+        #expect(page.navigationState.url == nil)
+        #expect(page.navigationState.back)
+        #expect(page.historyItems(.back).first === committed)
     }
 
     /// A Command-click on a link to the folder's server, and `target=_blank`, open another
