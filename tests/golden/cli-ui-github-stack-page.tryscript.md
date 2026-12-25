@@ -602,7 +602,7 @@ $ node tests/dom/github-stack-page-session.js
   "header": {
     "first_paint": {
       "cold": true,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -618,7 +618,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "pending": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [],
       "ages": {
         "opened": null,
@@ -637,7 +637,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "current": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -663,7 +663,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "lacking": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, labels, status, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, status, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "open: 1 Pull Open",
@@ -694,7 +694,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "unknown_first_paint": {
       "cold": true,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -707,7 +707,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "unknown_not_linear": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, labels, members",
+      "rows": "title, opened, meta, merge, labels, members",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -733,7 +733,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "labelled_first_paint": {
       "cold": true,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -753,7 +753,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "bare_first_paint": {
       "cold": true,
-      "rows": "title, corner, opened, meta, merge, size, members, summary",
+      "rows": "title, opened, meta, merge, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -769,7 +769,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "bare_current": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, size, members, summary",
+      "rows": "title, opened, meta, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -791,7 +791,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "held_labels_answered_bare": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, size, members, summary",
+      "rows": "title, opened, meta, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -813,7 +813,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "offline_behind": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -839,7 +839,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "offline_current": {
       "cold": false,
-      "rows": "title, corner, opened, meta, merge, labels, size, members, summary",
+      "rows": "title, opened, meta, merge, labels, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"

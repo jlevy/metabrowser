@@ -7586,11 +7586,13 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   // The header's corner, which holds the View on GitHub button every page with a github.com
-  // counterpart has (docs/design-system.md, "View on GitHub"): a view header's corner, right
-  // after the title in the reading order, placed in the page's upper right
-  // (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
+  // counterpart has (docs/design-system.md, "View on GitHub"), right after the title and its
+  // number (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
   // counterpart, so the button follows the page's address: the SDK asks once per address.
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  // The title's row, one node for the page's life: a new one each paint would take the button
+  // out of the page and back, closing its menu and dropping its focus.
+  const titleRow = h("div", { class: "github-pull-title-row" });
   /** Ask for the button of the address the page is at now. */
   function followCounterpart() {
     if (typeof mb.mountCounterpart === "function") {
@@ -7708,12 +7710,8 @@ export function mountPullPage(container, ctx, mb) {
         opened.row,
         stackColumn,
       ]);
-      children.push(
-        h("div", { class: "github-pull-title-row" }, [title, counterpartCorner]),
-        openedRow,
-        paintStateRow(pull),
-        branchesRow,
-      );
+      placeChildren(titleRow, [title, counterpartCorner]);
+      children.push(titleRow, openedRow, paintStateRow(pull), branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
         ["branches", branchesRow],
@@ -7743,18 +7741,17 @@ export function mountPullPage(container, ctx, mb) {
         coldSeed = listed?.title ? { state: listed.state, title: listed.title } : null;
       }
       const seed = coldSeed;
-      children.push(
-        h("div", { class: "github-pull-title-row" }, [
-          headerPart("loading title", [model.number, seed], () =>
-            seed === null
-              ? h("h1", { class: "page-heading github-pull-title" }, [
-                  `Pull request #${model.number}`,
-                ])
-              : pullTitle(seed.state, seed.title, model.number).heading,
-          ),
-          counterpartCorner,
-        ]),
-      );
+      placeChildren(titleRow, [
+        headerPart("loading title", [model.number, seed], () =>
+          seed === null
+            ? h("h1", { class: "page-heading github-pull-title" }, [
+                `Pull request #${model.number}`,
+              ])
+            : pullTitle(seed.state, seed.title, model.number).heading,
+        ),
+        counterpartCorner,
+      ]);
+      children.push(titleRow);
       // While the record is on its way the header keeps the rows it will have, empty, at
       // their heights, and its title the Pulls tab's row's or two lines held (`coldSeed`,
       // `holdColdPage`), so the record lands without moving the tab bar. The labels row is

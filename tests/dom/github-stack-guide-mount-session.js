@@ -507,27 +507,25 @@ async function run() {
   // The header's rows as the reader sees them: each row, and what it holds.
   const header = container.querySelector(".github-pull-header");
   const rowName = (node) =>
-    node.tag === "h1"
+    node.classes.has("github-pull-title-row")
       ? "title"
-      : node.classes.has("view-header-end")
-        ? "corner"
-        : node.classes.has("github-pull-stack-members-row")
-          ? "members"
-          : node.classes.has("github-pull-opened")
-            ? "opened"
-            : node.classes.has("github-pull-meta")
-              ? "meta"
-              : node.classes.has("github-pull-branches")
-                ? "merge"
-                : node.classes.has("github-pull-labels")
-                  ? "labels"
-                  : node.classes.has("github-pull-status")
-                    ? "status"
-                    : node.classes.has("github-pull-size")
-                      ? "size"
-                      : node.classes.has("github-pull-summary")
-                        ? "summary"
-                        : node.tag;
+      : node.classes.has("github-pull-stack-members-row")
+        ? "members"
+        : node.classes.has("github-pull-opened")
+          ? "opened"
+          : node.classes.has("github-pull-meta")
+            ? "meta"
+            : node.classes.has("github-pull-branches")
+              ? "merge"
+              : node.classes.has("github-pull-labels")
+                ? "labels"
+                : node.classes.has("github-pull-status")
+                  ? "status"
+                  : node.classes.has("github-pull-size")
+                    ? "size"
+                    : node.classes.has("github-pull-summary")
+                      ? "summary"
+                      : node.tag;
   const holds = (node) =>
     node.querySelector(".tally-pending") !== null ? "(pending)" : node.textContent;
   const rowsOf = (shown) =>
@@ -553,7 +551,7 @@ async function run() {
             labels: node.querySelectorAll(".github-pull-label").map((chip) => chip.textContent),
           };
         }
-        return name === "title" || name === "corner" ? name : { [name]: holds(node) };
+        return name === "title" ? name : { [name]: holds(node) };
       });
   const rows = () => rowsOf(header);
   const firstPaint = rows();

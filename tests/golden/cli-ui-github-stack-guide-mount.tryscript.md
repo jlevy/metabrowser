@@ -104,7 +104,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "header": {
     "first_paint": [
       "title",
-      "corner",
       {
         "opened": "  "
       },
@@ -137,7 +136,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
     ],
     "settled": [
       "title",
-      "corner",
       {
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
       },
@@ -297,7 +295,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "cold_without_labels": {
     "first_paint": [
       "title",
-      "corner",
       {
         "opened": "  "
       },
@@ -327,7 +324,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
     ],
     "settled": [
       "title",
-      "corner",
       {
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
       },
@@ -359,7 +355,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
   "unknown_stack": {
     "first_paint": [
       "title",
-      "corner",
       {
         "opened": "  "
       },
@@ -389,7 +384,6 @@ $ node tests/dom/github-stack-guide-mount-session.js
     ],
     "settled": [
       "title",
-      "corner",
       {
         "opened": "1 Pull Draft1 Pull Merged· Last opened now · Last update now "
       },

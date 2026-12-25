@@ -10,7 +10,7 @@
   const routes = window.MetabrowserNavigationRoute;
   const shellTitle = document.title;
   const fileHeader = ":scope > .view-header";
-  const pullHeader = ":scope > .github-pull > .page-header > .github-pull-title";
+  const pullHeader = ":scope > .github-pull > .page-header .github-pull-title";
   const commitStage = ":scope > .git-commit-stage";
   const stackOverview = "Stack Overview";
   const pullsList = "Pull requests";
@@ -173,7 +173,7 @@
     const review = stack || pull;
     if (review) {
       const heading = preview?.querySelector(pullHeader);
-      const host = heading?.parentElement?.parentElement;
+      const host = /** @type {HTMLElement | null | undefined} */ (heading?.closest(".github-pull"));
       const number = `#${review.number}`;
       const committed =
         !!heading &&
