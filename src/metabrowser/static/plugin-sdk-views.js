@@ -4532,6 +4532,17 @@
   // The longest delay `setTimeout` keeps: past it, browsers and Node fire at once. A later
   // revalidation fires at this bound, reads again, and is armed again from the answer.
   const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+  // The least a projection's revalidation waits, and its first wait when the time its value
+  // names is not ahead: an answer that still names a hold already due, or a read that
+  // failed. A hold's `retry_at` has second precision (`utc_stamp`), so a server can hold a
+  // second past the time it names, and longer by as much as its clock runs behind the
+  // browser's (`metab remote`); two seconds covers the stamp, and as the floor of every wait
+  // it bounds a server that keeps naming near times to one read per two seconds.
+  const REVALIDATION_RETRY_MS = 2000;
+  // Each wait for a time that is still not ahead doubles, to this. The hold's sentence names
+  // a minute ("Next attempt after 5:04 PM"), so a lift seen within a minute keeps it true to
+  // its own precision.
+  const REVALIDATION_RETRY_MAX_MS = 60_000;
   const GENERATION_PAIR_RE = /^(\d+):(\d+)$/;
 
   /** @param {string} value */
@@ -4883,6 +4894,7 @@
      *   source: MetabrowserProjectionSource,
      *   eagerRefs: number,
      *   revalidation: {cancel: () => void} | null,
+     *   revalidationRetryMs: number,
      * }} ActiveProjection
      */
     /** @type {Map<string, ActiveProjection>} */
@@ -5683,22 +5695,31 @@
     /**
      * Arm *proj*'s one revalidation at the time its source names for its value, while a
      * surface holds it. It belongs to the epoch it was armed in, so a restart, invalidation,
-     * or superseding refresh leaves it nothing to do; it waits for the page to be shown
-     * rather than reading in a hidden one; and a time already past arms nothing, so an
-     * answer that still names one is not read again at once.
+     * or superseding refresh leaves it nothing to do, and it waits for the page to be shown
+     * rather than reading in a hidden one. It never waits less than `REVALIDATION_RETRY_MS`:
+     * a time that is not that far ahead, as an answer still naming a hold already due or a
+     * read that failed leaves, is read again after a wait that doubles each time to
+     * `REVALIDATION_RETRY_MAX_MS`, until an answer names no time or one ahead.
      *
      * @param {ActiveProjection} proj
      */
     function armRevalidation(proj) {
       clearRevalidation(proj);
       const at = revalidationTime(proj);
-      if (at === null || !Number.isFinite(at) || proj.disposed || proj.refs <= 0) {
+      if (at === null || !Number.isFinite(at)) {
+        // Nothing to wait for, or only for a surface to take it.
+        proj.revalidationRetryMs = REVALIDATION_RETRY_MS;
         return;
       }
-      const delay = at - now();
-      if (!(delay > 0)) {
+      if (proj.disposed || proj.refs <= 0) {
         return;
       }
+      const ahead = at - now();
+      const retrying = !(ahead >= REVALIDATION_RETRY_MS);
+      if (!retrying) {
+        proj.revalidationRetryMs = REVALIDATION_RETRY_MS;
+      }
+      const delay = retrying ? proj.revalidationRetryMs : ahead;
       const epoch = proj.epoch;
       /** @type {(() => void) | null} */
       let stopWaiting = null;
@@ -5713,6 +5734,12 @@
           return;
         }
         proj.revalidation = null;
+        if (retrying) {
+          proj.revalidationRetryMs = Math.min(
+            proj.revalidationRetryMs * 2,
+            REVALIDATION_RETRY_MAX_MS,
+          );
+        }
         revalidate(proj);
       };
       const timer = setTimer(
@@ -5837,7 +5864,8 @@
               throw error;
             }
             clearFlight();
-            // The value it keeps is still due when it was: a superseded run's timer is gone.
+            // The value it keeps is still due when it was, and a revalidation that failed is
+            // tried again after its wait: a superseded run's timer is gone.
             armRevalidation(proj);
             if (isAbortError(error)) {
               proj.error = null;
@@ -5970,6 +5998,7 @@
           source,
           eagerRefs: 0,
           revalidation: null,
+          revalidationRetryMs: REVALIDATION_RETRY_MS,
         };
         target = proj;
         activeProjections.set(key, proj);

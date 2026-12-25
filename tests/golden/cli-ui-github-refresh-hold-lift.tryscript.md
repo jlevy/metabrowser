@@ -7,17 +7,19 @@ sandbox: false
 What each GitHub projection asks while the server holds its automatic ask, and when it
 asks again (`revalidateAt` in `static/plugin-sdk-views.js`). The session runs the
 production object store and GitHub sources against one recorded server on one recorded
-clock, and prints every request the server is asked, with how each POST was answered,
-what `mb.refreshWork` says, and the revalidation the store has armed.
+clock, and prints every request the server is asked, at its time and with how each POST
+was answered, what `mb.refreshWork` says, and the revalidation the store has armed.
 
 A warm-up refused by its own speculative share is answered with the page’s own hold,
 none, so the page that opens next asks.
 A held projection asks nothing until its hold’s time, then reads and makes the automatic
-ask it held; an answer that still names a time already due is not read again until a
-surface takes the projection again, and the hourly ceiling, which names no time, is read
-again only then.
-The one timer lives while a surface holds the projection and for the run
-that armed it, and a lift on a hidden page waits until the page is shown.
+ask it held. An answer that still names a time already due, as from a server whose clock
+is behind, or a read that fails, is read again after a wait that doubles to a bound
+(`REVALIDATION_RETRY_MS`), and a server that keeps naming a time a moment ahead is read
+no faster. The hourly ceiling, which names no time, is read again only when a surface
+takes the projection.
+The one timer lives while a surface holds the projection and for the run that armed it,
+and a lift on a hidden page waits until the page is shown.
 A contributor’s own lookup is sent whatever the hold, for the server to judge.
 
 ```console
@@ -30,8 +32,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "github-activity",
       "warmed": {
         "asked": [
-          "GET /api/plugin/github/activity",
-          "POST /api/plugin/github/activity-refresh {\"speculative\":true} -> not_due"
+          "15:00:00 GET /api/plugin/github/activity",
+          "15:00:00 POST /api/plugin/github/activity-refresh {\"speculative\":true} -> not_due"
         ],
         "work": "idle",
         "said": null,
@@ -39,8 +41,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "opened": {
         "asked": [
-          "POST /api/plugin/github/activity-refresh {} -> started",
-          "GET /api/plugin/github/activity"
+          "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:00:00 GET /api/plugin/github/activity"
         ],
         "work": "idle",
         "said": null,
@@ -52,8 +54,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "github-releases",
       "warmed": {
         "asked": [
-          "GET /api/plugin/github/releases",
-          "POST /api/plugin/github/releases-refresh {\"speculative\":true} -> not_due"
+          "15:00:00 GET /api/plugin/github/releases",
+          "15:00:00 POST /api/plugin/github/releases-refresh {\"speculative\":true} -> not_due"
         ],
         "work": "idle",
         "said": null,
@@ -61,8 +63,8 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "opened": {
         "asked": [
-          "POST /api/plugin/github/releases-refresh {} -> started",
-          "GET /api/plugin/github/releases"
+          "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:00:00 GET /api/plugin/github/releases"
         ],
         "work": "idle",
         "said": null,
@@ -74,7 +76,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "repo-metadata",
       "held": {
         "asked": [
-          "GET /api/plugin/github/repo-metadata"
+          "15:00:00 GET /api/plugin/github/repo-metadata"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
@@ -92,9 +94,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "lifted": {
         "asked": [
-          "GET /api/plugin/github/repo-metadata",
-          "POST /api/plugin/github/repo-metadata-refresh {} -> started",
-          "GET /api/plugin/github/repo-metadata"
+          "15:10:00 GET /api/plugin/github/repo-metadata",
+          "15:10:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/repo-metadata"
         ],
         "work": "idle",
         "said": null,
@@ -106,7 +108,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "github-activity",
       "held": {
         "asked": [
-          "GET /api/plugin/github/activity"
+          "15:00:00 GET /api/plugin/github/activity"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
@@ -124,9 +126,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "lifted": {
         "asked": [
-          "GET /api/plugin/github/activity",
-          "POST /api/plugin/github/activity-refresh {} -> started",
-          "GET /api/plugin/github/activity"
+          "15:10:00 GET /api/plugin/github/activity",
+          "15:10:00 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/activity"
         ],
         "work": "idle",
         "said": null,
@@ -138,7 +140,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "github-releases",
       "held": {
         "asked": [
-          "GET /api/plugin/github/releases"
+          "15:00:00 GET /api/plugin/github/releases"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
@@ -156,9 +158,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "lifted": {
         "asked": [
-          "GET /api/plugin/github/releases",
-          "POST /api/plugin/github/releases-refresh {} -> started",
-          "GET /api/plugin/github/releases"
+          "15:10:00 GET /api/plugin/github/releases",
+          "15:10:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/releases"
         ],
         "work": "idle",
         "said": null,
@@ -170,7 +172,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "github-contributors",
       "held": {
         "asked": [
-          "GET /api/plugin/github/contributors"
+          "15:00:00 GET /api/plugin/github/contributors"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
@@ -188,9 +190,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "lifted": {
         "asked": [
-          "GET /api/plugin/github/contributors",
-          "POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
-          "GET /api/plugin/github/contributors"
+          "15:10:00 GET /api/plugin/github/contributors",
+          "15:10:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "15:10:00 GET /api/plugin/github/contributors"
         ],
         "work": "idle",
         "said": null,
@@ -198,40 +200,87 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       }
     },
     {
-      "story": "an answer naming a hold already due is not read again at once",
+      "story": "a server whose clock is behind is read again until it lets the ask through",
       "name": "github-activity",
       "atLift": {
         "asked": [
-          "GET /api/plugin/github/activity",
-          "POST /api/plugin/github/activity-refresh {} -> not_due"
+          "15:10:00 GET /api/plugin/github/activity",
+          "15:10:00 POST /api/plugin/github/activity-refresh {} -> not_due"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
-        "armed": []
+        "armed": [
+          "2026-12-20T15:10:02Z"
+        ]
       },
       "minuteLater": {
-        "asked": [],
-        "work": "held",
-        "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
-        "armed": []
-      },
-      "retaken": {
         "asked": [
-          "GET /api/plugin/github/activity",
-          "POST /api/plugin/github/activity-refresh {} -> started",
-          "GET /api/plugin/github/activity"
+          "15:10:02 GET /api/plugin/github/activity",
+          "15:10:02 POST /api/plugin/github/activity-refresh {} -> not_due",
+          "15:10:06 GET /api/plugin/github/activity",
+          "15:10:06 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:10:06 GET /api/plugin/github/activity"
         ],
         "work": "idle",
         "said": null,
         "armed": []
       }
+    },
+    {
+      "story": "a read at the lift that fails is tried again",
+      "name": "repo-metadata",
+      "atLift": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/repo-metadata -> 503"
+        ],
+        "work": "failed",
+        "said": null,
+        "armed": [
+          "2026-12-20T15:10:02Z"
+        ]
+      },
+      "minuteLater": {
+        "asked": [
+          "15:10:02 GET /api/plugin/github/repo-metadata",
+          "15:10:02 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "15:10:02 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a server naming a time a moment ahead is read at a widening interval",
+      "name": "github-activity",
+      "readsAt": [
+        "15:00:00",
+        "15:00:02",
+        "15:00:06",
+        "15:00:14",
+        "15:00:30",
+        "15:01:02",
+        "15:02:02",
+        "15:03:02",
+        "15:04:02",
+        "15:05:02",
+        "15:06:02",
+        "15:07:02",
+        "15:08:02",
+        "15:09:02"
+      ],
+      "posts": 0,
+      "seen": [
+        "held"
+      ],
+      "armed": 1
     },
     {
       "story": "a hold naming no time is read again when a surface takes it",
       "name": "repo-metadata",
       "held": {
         "asked": [
-          "GET /api/plugin/github/repo-metadata"
+          "15:00:00 GET /api/plugin/github/repo-metadata"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused for this hour.",
@@ -245,7 +294,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "secondTaken": {
         "asked": [
-          "GET /api/plugin/github/repo-metadata"
+          "17:00:00 GET /api/plugin/github/repo-metadata"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused for this hour.",
@@ -253,9 +302,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "takenAfterLift": {
         "asked": [
-          "GET /api/plugin/github/repo-metadata",
-          "POST /api/plugin/github/repo-metadata-refresh {} -> started",
-          "GET /api/plugin/github/repo-metadata"
+          "17:00:00 GET /api/plugin/github/repo-metadata",
+          "17:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "17:00:00 GET /api/plugin/github/repo-metadata"
         ],
         "work": "idle",
         "said": null,
@@ -267,7 +316,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "name": "github-releases",
       "held": {
         "asked": [
-          "GET /api/plugin/github/releases"
+          "15:00:00 GET /api/plugin/github/releases"
         ],
         "work": "held",
         "said": "GitHub rate limit reached. Next attempt after 3:10 PM.",
@@ -283,7 +332,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "taken": {
         "asked": [
-          "GET /api/plugin/github/releases"
+          "15:09:00 GET /api/plugin/github/releases"
         ],
         "work": "held",
         "said": "GitHub rate limit reached. Next attempt after 3:10 PM.",
@@ -294,7 +343,7 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "duringRestart": [],
       "afterRestart": {
         "asked": [
-          "POST /api/plugin/github/releases-refresh {\"retry\":true} -> not_due"
+          "15:09:00 POST /api/plugin/github/releases-refresh {\"retry\":true} -> not_due"
         ],
         "work": "held",
         "said": "GitHub rate limit reached. Next attempt after 3:10 PM.",
@@ -321,9 +370,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       },
       "shown": {
         "asked": [
-          "GET /api/plugin/github/contributors",
-          "POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
-          "GET /api/plugin/github/contributors"
+          "15:10:00 GET /api/plugin/github/contributors",
+          "15:10:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "15:10:00 GET /api/plugin/github/contributors"
         ],
         "work": "idle",
         "said": null,
@@ -340,9 +389,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "reason": "budget_floor",
       "taken": {
         "asked": [
-          "GET /api/plugin/github/contributors",
-          "POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"]} -> started",
-          "GET /api/plugin/github/contributors"
+          "15:00:00 GET /api/plugin/github/contributors",
+          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"]} -> started",
+          "15:00:00 GET /api/plugin/github/contributors"
         ],
         "work": "held",
         "said": "Background GitHub updates are paused to keep rate limit for your own requests. Next attempt after 3:10 PM.",
@@ -357,9 +406,9 @@ $ node tests/dom/github-refresh-hold-lift-session.js
       "reason": "rate_limit",
       "taken": {
         "asked": [
-          "GET /api/plugin/github/contributors",
-          "POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"]} -> not_due",
-          "GET /api/plugin/github/contributors"
+          "15:00:00 GET /api/plugin/github/contributors",
+          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"]} -> not_due",
+          "15:00:00 GET /api/plugin/github/contributors"
         ],
         "work": "held",
         "said": "GitHub rate limit reached. Next attempt after 3:10 PM.",

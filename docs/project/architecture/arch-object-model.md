@@ -94,11 +94,16 @@ answers a time in milliseconds, `Infinity` for only when a surface next takes it
 null for never. The GitHub sources answer when an envelope’s hold lifts
 ([Refresh Holds](arch-plugin-github.md#refresh-holds)).
 
-- **One timer per projection.** Each value a projection takes arms its one revalidation
-  (`armRevalidation`) at that time, while a surface holds it; a time already past arms
-  nothing, so an answer that still names one is not read again at once.
+- **One timer per projection.** Each value a projection takes, and each read that fails,
+  arms its one revalidation (`armRevalidation`) at that time, while a surface holds it.
   Release to idle and disposal clear it, and it belongs to the epoch it was armed in, so
   a restart, invalidation, or superseding refresh leaves it nothing to do.
+- **Never sooner than a floor.** A time less than `REVALIDATION_RETRY_MS` ahead, as an
+  answer that still names a hold already due or a failed read leaves, is read again
+  after a wait that doubles each time to `REVALIDATION_RETRY_MAX_MS`, and an answer that
+  names no time or one ahead starts it over.
+  A server whose clock is behind the browser’s is read until it lets the ask through,
+  and one that keeps naming a near time cannot read the projection in a loop.
 - **Behind what it shows.** The read it starts joins one on its way and keeps the
   freshness shown until it lands, so a surface does not flash to loading; it asks as
   eagerly as the projection’s holders, speculative only when every one took it so.

@@ -6,12 +6,15 @@ GitHub projections against a recorded server on a recorded clock, and
 record to the contract in ``arch-plugin-github.md`` (Refresh Holds) and
 ``arch-object-model.md`` (Revalidation): the envelope's hold answers the page's own
 automatic ask; a hold is read again at its ``retry_at`` while a surface holds it and the
-page is shown, and whenever a surface takes it; and nothing reads again in a loop.
+page is shown, and whenever a surface takes it; an answer that leaves it stale is read again
+after a wait that widens; and nothing reads again in a loop.
 """
 
 from __future__ import annotations
 
 import json
+from collections import Counter
+from datetime import datetime
 from typing import Any, Final
 
 import pytest
@@ -36,16 +39,26 @@ def _looks(entry: dict[str, Any]) -> list[dict[str, Any]]:
     return [value for value in entry.values() if isinstance(value, dict) and "asked" in value]
 
 
+def _method(line: str) -> str:
+    """The method of a logged request: ``"<time> <method> <path> [body] [-> answer]"``."""
+    return line.split(" ", 2)[1]
+
+
 def _gets(asked: list[str]) -> list[str]:
-    return [line for line in asked if line.startswith("GET ")]
+    return [line for line in asked if _method(line) == "GET"]
 
 
 def _posts(asked: list[str]) -> list[str]:
-    return [line for line in asked if line.startswith("POST ")]
+    return [line for line in asked if _method(line) == "POST"]
 
 
 def _body(post: str) -> dict[str, Any]:
-    return json.loads(post.split(" ", 2)[2].rsplit(" -> ", 1)[0])
+    return json.loads(post.split(" ", 3)[3].rsplit(" -> ", 1)[0])
+
+
+def _seconds(clock_time: str) -> int:
+    parsed = datetime.strptime(clock_time, "%H:%M:%S")
+    return parsed.hour * 3600 + parsed.minute * 60 + parsed.second
 
 
 def test_a_warm_up_refused_by_its_own_share_leaves_the_pages_ask_free(
@@ -73,22 +86,53 @@ def test_a_hold_asks_nothing_until_its_time_then_reads_and_asks(record: dict[str
         assert held["work"] == "held" and held["armed"] == [record["lift"]], entry
         assert before["asked"] == [] and before["armed"] == [record["lift"]], entry
         # At its time the projection reads first, then makes the automatic ask it held.
-        assert lifted["asked"][0].startswith("GET "), entry
+        assert _method(lifted["asked"][0]) == "GET", entry
         assert [post.endswith("-> started") for post in _posts(lifted["asked"])] == [True], entry
         assert lifted["work"] != "held" and lifted["armed"] == [], entry
 
 
-def test_an_answer_naming_a_hold_already_due_is_not_read_again_at_once(
+@pytest.mark.parametrize(
+    "story",
+    [
+        "a server whose clock is behind is read again until it lets the ask through",
+        "a read at the lift that fails is tried again",
+    ],
+)
+def test_an_answer_that_leaves_a_lift_stale_is_read_again_after_a_wait(
+    record: dict[str, Any], story: str
+) -> None:
+    (entry,) = _stories(record, story)
+    at_lift, later = entry["atLift"], entry["minuteLater"]
+    # The lift's answer still names a hold already due, or failed: one read, one wait armed.
+    assert len(_gets(at_lift["asked"])) == 1 and len(_posts(at_lift["asked"])) <= 1, entry
+    assert len(at_lift["armed"]) == 1, entry
+    # It is read again later, not at once, until the server lets the ask through.
+    first_again = later["asked"][0]
+    assert _method(first_again) == "GET", entry
+    assert _seconds(first_again.split(" ")[0]) > _seconds(at_lift["asked"][0].split(" ")[0])
+    assert _posts(later["asked"])[-1].endswith("-> started"), entry
+    assert later["work"] != "held" and later["armed"] == [], entry
+
+
+def test_a_server_naming_a_time_a_moment_ahead_cannot_drive_reads(
     record: dict[str, Any],
 ) -> None:
-    (entry,) = _stories(record, "an answer naming a hold already due is not read again at once")
-    at_lift = entry["atLift"]
-    assert len(_gets(at_lift["asked"])) == 1 and len(_posts(at_lift["asked"])) == 1, entry
-    assert at_lift["armed"] == [], entry
-    assert entry["minuteLater"]["asked"] == [], entry
-    # A surface that takes it again reads it again, once.
-    assert entry["retaken"]["asked"][0].startswith("GET "), entry
-    assert len(_posts(entry["retaken"]["asked"])) == 1, entry
+    (entry,) = _stories(
+        record, "a server naming a time a moment ahead is read at a widening interval"
+    )
+    gaps = [
+        later - earlier
+        for earlier, later in zip(
+            map(_seconds, entry["readsAt"]), map(_seconds, entry["readsAt"][1:]), strict=False
+        )
+    ]
+    assert gaps, entry
+    # A floor between reads, a wait that only widens, and a bound it settles at.
+    assert min(gaps) >= 1 and gaps == sorted(gaps) and gaps[-1] > gaps[0], entry
+    assert len(set(gaps[-3:])) == 1, entry
+    assert entry["posts"] == 0 and entry["armed"] == 1, entry
+    # The reads are quiet: a surface is never shown the projection loading.
+    assert entry["seen"] == ["held"], entry
 
 
 def test_a_hold_naming_no_time_is_read_again_only_when_a_surface_takes_it(
@@ -100,7 +144,7 @@ def test_a_hold_naming_no_time_is_read_again_only_when_a_surface_takes_it(
     # A second surface reads it again, offline: still held, so nothing is asked of GitHub.
     assert entry["secondTaken"]["asked"] == _gets(entry["secondTaken"]["asked"]) != [], entry
     after = entry["takenAfterLift"]
-    assert after["asked"][0].startswith("GET ") and len(_posts(after["asked"])) == 1, entry
+    assert _method(after["asked"][0]) == "GET" and len(_posts(after["asked"])) == 1, entry
     assert after["work"] != "held", entry
 
 
@@ -124,7 +168,7 @@ def test_a_hold_that_lifts_on_a_hidden_page_is_read_when_it_is_shown(
 ) -> None:
     (entry,) = _stories(record, "a hold that lifts on a hidden page is read when the page is shown")
     assert entry["hidden"]["asked"] == [] and entry["hidden"]["waiting"] == 1, entry
-    assert entry["shown"]["asked"][0].startswith("GET "), entry
+    assert _method(entry["shown"]["asked"][0]) == "GET", entry
     assert len(_posts(entry["shown"]["asked"])) == 1, entry
     assert entry["releasedWhileHidden"] == {"waiting": 0, "asked": []}, entry
 
@@ -144,5 +188,6 @@ def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
     for entry in record["stories"]:
         for look in _looks(entry):
             assert len(look.get("armed", [])) <= 1, entry
-            assert len(_gets(look["asked"])) <= 2, entry
-            assert len(_posts(look["asked"])) <= 1, entry
+            # At any one time a projection reads at most twice, around its one ask.
+            at = Counter((line.split(" ")[0], _method(line)) for line in look["asked"])
+            assert all(count <= (2 if method == "GET" else 1) for (_, method), count in at.items())
