@@ -5,7 +5,7 @@ title: Object data model, views, and view state
 kind: epic
 status: in_progress
 priority: 0
-version: 32
+version: 33
 spec_path: docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md
 refs:
   - kind: pr
@@ -43,8 +43,9 @@ child_order_hints:
   - is-01ma7gv30rbv5rdatr45g4h8x8
   - is-01ma7gv3shgj858cd7w08f4cxr
   - is-01ma7gv4kwjc70rk6pc91jkqsf
+  - is-01maphq3m7gphffd6x7han056c
 created_at: 2026-11-15T07:48:21.218Z
-updated_at: 2026-12-19T16:06:01.082Z
+updated_at: 2026-12-25T12:09:54.051Z
 duplicate_of: null
 extensions:
   linear:
