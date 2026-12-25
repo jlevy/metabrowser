@@ -5,15 +5,20 @@ title: Audit all views so breathing loading skeletons only render while work is 
 kind: task
 status: in_progress
 priority: 2
-version: 3
+version: 7
 delegate: claude-code@vm
 labels: []
 dependencies: []
 parent_id: is-01mappv7gc272shfyqtxyqdfy0
+child_order_hints:
+  - is-01mapsx00fgwh7patga13y98gr
+  - is-01mapsx0mzdns654gxeje07ma9
+  - is-01mapsx1b61c50znpfpxngc769
+  - is-01mapsx1zksgc75fd40pme0z5n
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:43.698Z
-updated_at: 2026-12-25T14:19:18.015Z
+updated_at: 2026-12-25T14:32:57.586Z
 started_at: 2026-12-25T14:19:18.014Z
 ---
 Systematically verify describeRepoStanding, repo-pulse-panel, pull-page, pulls-panel, object-list, pulse-view, activity-view, and contributors-view never render breathing loading skeletons on terminal, paused, or format-error states.
