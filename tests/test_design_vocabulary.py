@@ -5231,13 +5231,6 @@ def test_inline_flex_badge_clusters_clip_without_breaking_baseline() -> None:
         )
 
 
-# Existing literal-px SVG sizes tracked for cleanup under `mb-zueb`.
-_LITERAL_PX_SVG_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("styles.css", ".menu-seg svg"),
-        ("styles.css", ".git-ref-menu-caret > svg"),
-    }
-)
 _PX_LITERAL = re.compile(r"\b(?:\d+(?:\.\d+)?|\.\d+)px\b")
 _SVG_SIZE_PROPS = (
     "width",
@@ -5252,14 +5245,12 @@ _SVG_SIZE_PROPS = (
 
 
 def test_svg_icon_rules_use_size_tokens_not_px_literals() -> None:
-    """New SVG sizing rules must use icon tokens (`--icon-glyph`, etc.), not literal `px`."""
+    """SVG sizing rules must use icon tokens (`--icon-glyph`, etc.), not literal `px`."""
 
     problems: list[str] = []
     for sheet in _stylesheets():
         name = _sheet_name(sheet)
         for selector, declarations in _rules_of(sheet):
-            if (name, selector) in _LITERAL_PX_SVG_ALLOWLIST:
-                continue
             compounds = _compounds(selector)
             subject = compounds[-1] if compounds else selector
             if not _SVG_TYPE_RE.search(subject):

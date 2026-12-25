@@ -445,6 +445,8 @@ icon_catalog:
       y: 6.0
       width: 20.0
       height: 11.5
+    optical_notes: Wide Lucide double-check (20x11.5 in 24x24, y center 11.75); canonical
+      Lucide path preserved.
   - id: gitMergeConflict
     table: git-and-github-objects
     source: Plugin
@@ -908,7 +910,7 @@ icon_catalog:
     upstream:
       family: octicon
       id: mark-github-16
-    view_box: 0 0 16 16
+    view_box: -1.5 -1.5 19 19
     render_mode: fill
     stroke_width: null
     ink_bounds:
@@ -916,6 +918,8 @@ icon_catalog:
       y: 0.0
       width: 16.0
       height: 15.5
+    optical_notes: Padded viewBox gives 16/19 (84.2%) visual coverage matching Lucide's
+      20/24 (83.3%).
   - id: arrowRight
     table: git-and-github-objects
     source: View bundle
@@ -1791,7 +1795,7 @@ icon_catalog:
       family: lucide
       id: chevron-right
     render_mode: stroke
-    stroke_width: 2.0
+    stroke_width: 2.5
     view_box: 0 0 24 24
     ink_bounds:
       x: 9.0
@@ -1970,7 +1974,7 @@ icon_catalog:
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
-    size: 'One step over `--icon-glyph`: a segment’s glyph is its whole label (`.menu-seg
+    size: '`--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg
       svg`)'
     usages:
     - ui-chrome-and-actions
@@ -1993,7 +1997,8 @@ icon_catalog:
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
-    size: One step over `--icon-glyph`, as `monitor`
+    size: '`--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg
+      svg`)'
     usages:
     - ui-chrome-and-actions
     upstream:
@@ -2015,7 +2020,8 @@ icon_catalog:
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
-    size: One step over `--icon-glyph`, as `monitor`
+    size: '`--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg
+      svg`)'
     usages:
     - ui-chrome-and-actions
     upstream:
@@ -2037,7 +2043,8 @@ icon_catalog:
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
-    size: One step over `--icon-glyph`, as `monitor`
+    size: '`--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg
+      svg`)'
     usages:
     - ui-chrome-and-actions
     upstream:
@@ -2060,7 +2067,8 @@ icon_catalog:
     defined_in:
     - static/icons.js
     ink: '`--muted`, `--link` when chosen'
-    size: One step over `--icon-glyph`, as `monitor`
+    size: '`--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg
+      svg`)'
     usages:
     - ui-chrome-and-actions
     upstream:

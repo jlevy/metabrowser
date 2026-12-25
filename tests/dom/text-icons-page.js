@@ -80,10 +80,17 @@ const category = new DOMParser().parseFromString(window.MetabrowserIcons.doc, "t
 category.classList.add("category-icon");
 other.querySelector("#category").replaceWith(category);
 const outside = document.createElement("a");
+outside.id = "outside-issue";
 outside.href = "https://github.com/octo/demo/issues/1";
 outside.textContent = "An issue";
 mb.decorateExternalLink(outside);
 other.append(outside);
+const outsideGithub = document.createElement("a");
+outsideGithub.id = "outside-github";
+outsideGithub.href = "https://github.com/octo/demo";
+outsideGithub.textContent = "GitHub repository";
+mb.decorateExternalLink(outsideGithub);
+other.append(outsideGithub);
 const ready = { verdict: "ready", tone: "success", label: "Ready to merge" };
 other.append(readinessIcon(ready), readinessBadge(ready));
 pulls.append(other);
@@ -182,6 +189,11 @@ window.__textIconProbe = () => {
       inlineInkBottomFromBaseline: svgInk(inline).bottom - inlineBase,
     };
   });
+  const inkHeight = (svg) => {
+    const b = svg.getBBox();
+    const view = svg.viewBox.baseVal;
+    return b.height * (rect(svg).height / view.height);
+  };
   return {
     offset: getComputedStyle(document.documentElement)
       .getPropertyValue("--text-icon-offset-y")
@@ -195,6 +207,8 @@ window.__textIconProbe = () => {
     ].map(rect),
     wide: rect(natural.querySelector("svg")),
     wideSlot: rect(natural.querySelector(".file-identity-icon")),
+    issueInkHeight: inkHeight(document.querySelector("#outside-issue svg")),
+    githubInkHeight: inkHeight(document.querySelector("#outside-github svg")),
   };
 };
 window.__textIconsReady = true;

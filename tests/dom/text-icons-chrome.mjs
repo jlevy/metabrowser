@@ -120,6 +120,10 @@ try {
       measured.wideSlot.width > measured.wide.width,
       "the inline gap follows the intrinsic width",
     );
+    assert(
+      Math.abs(measured.githubInkHeight - measured.issueInkHeight) <= 1.5,
+      `github ink height ${measured.githubInkHeight}px differs from issue ${measured.issueInkHeight}px`,
+    );
     assert(Number.parseFloat(measured.offset) < 0, "text-adjacent icons have an optical lift");
     await chrome.evaluate(
       `document.documentElement.style.setProperty('--text-icon-offset-y','0px')`,
