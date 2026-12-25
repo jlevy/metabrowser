@@ -78,6 +78,7 @@ import {
   authorLabel,
   avatarUrl,
   botBadge,
+  commitRef,
   describeLabel,
   editedCue,
   h,
@@ -1195,13 +1196,6 @@ export function describePullMetadata(envelope, projection = null) {
 /** @param {unknown} value @param {string} revision @returns {import("./conversation-view.js").UnifiedTimelineProjection | null} */
 function readTimelineProjection(value, revision) {
   return parseUnifiedTimelineProjection(value, revision);
-}
-
-/** The exact PR's GitHub commit page, built from the held record's source. @param {string} source @param {number} number @param {string} oid */
-function timelineCommitHref(source, number, oid) {
-  return /^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(source)
-    ? `${source}/pull/${number}/commits/${oid}`
-    : null;
 }
 
 /**
@@ -4803,7 +4797,7 @@ export function alignRefreshing(root) {
  */
 export function stackMemberIdentity(mb) {
   return (login, avatar) =>
-    authorLabel(mb, login, avatar, "github-pull-stack-member-author", { placeholder: false });
+    authorLabel(mb, login, avatar, "github-pull-stack-member-author", { placeholder: true });
 }
 
 /**
@@ -7527,29 +7521,74 @@ export function mountPullPage(container, ctx, mb) {
    * @param {Map<string, HTMLElement>} shownRows
    * @returns {HTMLElement | null}
    */
-  function commitRow(event, source, shownRows) {
-    const shownRow = shownRows.get(event.oid);
-    if (shownRow !== undefined) {
+  /**
+   * @param {{
+   *   kind: "commit",
+   *   oid: string,
+   *   subject: string,
+   *   committed_at: string | null,
+   *   author?: string | null,
+   *   author_avatar_url?: string | null,
+   * }} event
+   * @param {string} _source
+   * @param {Map<string, HTMLElement>} shownRows
+   */
+  function commitRow(event, _source, shownRows) {
+    const oid = event.oid.toLowerCase();
+    const actorName = typeof event.author === "string" && event.author ? event.author : "";
+    const actorAvatar = actorName ? avatarUrl(event.author_avatar_url) : null;
+    const rowSig = JSON.stringify([oid, actorName, actorAvatar ?? "", event.subject]);
+    const shownRow = shownRows.get(event.oid) ?? shownRows.get(oid);
+    if (shownRow !== undefined && shownRow.dataset?.mbCommitSig === rowSig) {
       retellAges(mb, shownRow);
       return shownRow;
     }
-    const href = timelineCommitHref(source, number, event.oid);
-    if (href === null) {
-      return null;
-    }
+    const href = `/pull/${number}/commits/${encodeURIComponent(oid)}`;
+    const navigateToCommit = () => {
+      wantedCommit = oid;
+      void open({ number, tab: "commits", file: oid });
+    };
+    const openCommitInApp = (/** @type {Event} */ clickEvent) => {
+      if (isPlainClick(clickEvent)) {
+        clickEvent.preventDefault();
+        navigateToCommit();
+      }
+    };
+    // Attribute strictly to the commit's own author; never substitute the PR opener when
+    // `event.author` is absent.
+    const actorChip = actorName
+      ? h("span", { class: "github-pull-commit-actor", "data-tip-text": actorName }, [
+          authorLabel(mb, actorName, actorAvatar),
+        ])
+      : null;
+    const subjectLink = h(
+      "a",
+      { href, class: "github-pull-commit-subject" },
+      mb.titleNodes(event.subject || "Commit"),
+    );
+    subjectLink.addEventListener("click", openCommitInApp);
+    const shaLink = commitRef({
+      oid,
+      href,
+      onOpen: navigateToCommit,
+      mb,
+    });
     // An event on the Conversation's timeline, said as a card head says a comment: the
-    // subject where the author is, then when, in the head's type (docs/design-system.md,
-    // "Conversation Timeline").
-    return h("div", { class: "github-pull-commit github-pull-event" }, [
-      h("span", { class: "github-pull-commit-subject" }, mb.titleNodes(event.subject || "Commit")),
+    // commit author's avatar (when attributed), the subject linking in-app to
+    // `/pull/<n>/commits/<oid>`, when, and the 7-character short commit ID
+    // (docs/design-system.md, "Conversation Timeline").
+    const row = h("div", { class: "github-pull-commit github-pull-event" }, [
+      actorChip,
+      subjectLink,
       event.committed_at !== null && Number.isFinite(Date.parse(event.committed_at))
         ? h("span", {}, ["committed ", age(event.committed_at)])
         : null,
-      mb.decorateExternalLink(
-        outside(mb, href, "", [mb.shortCommit(event.oid)], "github-pull-commit-id git-commit-sha"),
-        { icon: "github" },
-      ),
+      shaLink,
     ]);
+    if (row.dataset) {
+      row.dataset.mbCommitSig = rowSig;
+    }
+    return row;
   }
 
   /** Remove the commit rows a superseded record's projection placed. */
@@ -7680,6 +7719,9 @@ export function mountPullPage(container, ctx, mb) {
             oid: ev.oid,
             subject: text(ev.subject),
             committed_at: typeof ev.committed_at === "string" ? ev.committed_at : null,
+            author: typeof ev.author === "string" ? ev.author : null,
+            author_avatar_url:
+              typeof ev.author_avatar_url === "string" ? ev.author_avatar_url : null,
           },
           source,
           previousInserts,
@@ -7710,8 +7752,12 @@ export function mountPullPage(container, ctx, mb) {
         }
         const built = buildNonCardRow(event, idx);
         if (built !== null) {
-          if (!previousInserts.has(built.key)) {
+          const prevNode = previousInserts.get(built.key);
+          if (prevNode === undefined) {
             body.append(built.row);
+          } else if (prevNode !== built.row) {
+            body.insertBefore(built.row, prevNode);
+            prevNode.remove();
           }
           inserts.set(built.key, built.row);
         }
@@ -9969,7 +10015,7 @@ export function mountPullPage(container, ctx, mb) {
           stackGlyph: () => (stackSvg === null ? null : document.importNode(stackSvg, true)),
           identity: (login, avatar) =>
             authorLabel(mb, login, avatar, "github-pull-stack-member-author", {
-              placeholder: false,
+              placeholder: true,
             }),
           loadStyles: (assets) =>
             Promise.all([

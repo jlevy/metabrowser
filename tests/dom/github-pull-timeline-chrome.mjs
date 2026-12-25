@@ -353,8 +353,9 @@ const MEASURE = `async (arrangement, width, theme) => {
     };
     if (kind === "commit") {
       const subject = node.querySelector(".github-pull-commit-subject");
+      const actor = node.querySelector(".github-pull-commit-actor > .actor-identity > .actor-avatar");
       const when = [...node.children].find((child) => /^committed /.test(child.textContent || ""));
-      item.text = firstLine(subject);
+      item.text = actor ? box(actor) : firstLine(subject);
       item.glyphs = glyphs(node);
       item.type = {
         row: type(node),

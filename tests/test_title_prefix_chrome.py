@@ -69,7 +69,8 @@ SURFACES = (
     (PLUGINS / "github" / "pull-page.js", "titleNodes: mb.titleNodes,"),
     (
         PLUGINS / "github" / "pull-page.js",
-        'h("span", { class: "github-pull-commit-subject" }, mb.titleNodes(event.subject || "Commit"))',
+        '      { href, class: "github-pull-commit-subject" },\n'
+        '      mb.titleNodes(event.subject || "Commit"),',
     ),
     # Quick Search's pull requests.
     (
@@ -79,7 +80,7 @@ SURFACES = (
     # The Commits tab's rows, a commit's page, and its tooltip.
     (
         STATIC / "git-panel.js",
-        '`<span class="git-graph-subject">${subjectHtml(commit.subject)}</span>`',
+        "subjectEl.innerHTML = subjectHtml(commit.subject);",
     ),
     (STATIC / "git-panel.js", "${subjectHtml(commit.subject)}</${subjectTag}>`"),
     (STATIC / "git-panel.js", "return window.MetabrowserFormatters.titleHtml(subject);"),

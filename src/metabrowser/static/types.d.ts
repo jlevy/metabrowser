@@ -2305,10 +2305,13 @@ type MetabrowserSdk = {
    *  where it is not or the image fails; `placeholder: false` draws no box without one
    *  (docs/design-system.md, "Actor Identity"). */
   actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;
-  /** The same identity as markup, its box holding the person glyph. */
+  /** The same identity as markup, holding a validated avatar image or the person glyph. */
   actorIdentityHtml(
     name: string,
-    options?: Pick<MetabrowserActorIdentityOptions, "className" | "nameClass">,
+    options?: Pick<
+      MetabrowserActorIdentityOptions,
+      "avatar" | "loading" | "className" | "nameClass" | "avatarSize"
+    >,
   ): string;
   /** A page's external counterpart as a split button: its link, and a menu of Copy Link
    *  and Open in Browser (docs/design-system.md, "View on GitHub"). */

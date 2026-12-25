@@ -1403,13 +1403,25 @@ def test_a_person_is_one_identity_on_every_page() -> None:
     icons = (STATIC / "icons.js").read_text(encoding="utf-8")
     assert "circle-user" not in icons and "person:" not in icons
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
-    assert 'window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author" })' in (
-        " ".join(panel.split())
+    panel_flat = " ".join(panel.split())
+    assert (
+        'window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author", '
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
+    )
+    assert (
+        "pluginSdk.actorIdentity(resolvedAuthor.name, { "
+        'avatar: resolvedAuthor.avatarUrl, loading: "eager", })' in panel_flat
     )
     assert "github-pull-" not in panel and "authorLabel" not in panel, "core names no plugin's"
     ui = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-ui.js").read_text(encoding="utf-8")
     assert "return mb.actorIdentity(name, {" in ui
     assert '"github-pull-avatar' not in ui, "no avatar of the plugin's own"
+    commits_view = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-commits-view.js").read_text(
+        encoding="utf-8"
+    )
+    assert "authorLabel(" in commits_view
+    pull_page = (REPO_ROOT / BUILTIN_PLUGINS / "github/pull-page.js").read_text(encoding="utf-8")
+    assert '"github-pull-commit-actor"' in pull_page
     types = (STATIC / "types.d.ts").read_text(encoding="utf-8")
     assert (
         "actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;"
@@ -3301,7 +3313,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     # A conversation commit's hash links to it on GitHub and is a short commit ID, in the
     # commit-ID gray under the pointer too, which only underlines it (docs/design-system.md,
     # "Short Commit IDs"); tests/test_github_pull_timeline_chrome.py measures it.
-    assert '"github-pull-commit-id git-commit-sha"' in page
+    assert '"github-pull-commit-id git-commit-sha"' in ui and "commitRef(" in page
     assert not any(
         "color" in declarations
         for selector, declarations in _rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css")
@@ -3341,15 +3353,15 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert 'h("span", {}, ["committed ", age(event.committed_at)])' in page
     # The events the line joins: the description, each comment and review, and each commit.
     assert page.count("github-pull-event") == 3, "the description, a card, and a commit"
-    # Every author there is the shell's identity, whose avatar's box is there for an author
-    # without one, the person glyph in it (mb-nunw); only a Pulls row, a stack menu member, and
-    # a guide's pull request row (mb-x0z1) ask for none.
-    assert page.count("authorLabel(mb, ") == 6, (
-        "the header, the description, a card, a reply, a member, a guide's pull request row"
+    # Every author on the pull request page is the shell's identity, whose avatar box is
+    # always present (real avatar when cached, person glyph fallback otherwise), including
+    # conversation commits, stack menu members, and guided review rows.
+    assert page.count("authorLabel(mb, ") == 7, (
+        "the header, the description, a card, a reply, a conversation commit, a member, "
+        "a guide's pull request row"
     )
-    # Biome sets the guide's on lines of their own, so its braces are read past white space.
-    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 2, (
-        "a stack menu member and a guide's pull request row"
+    assert len(re.findall(r"\{\s*placeholder: false,?\s*\}", page)) == 0, (
+        "stack menu members and guided review rows now draw the uniform actor icon"
     )
     assert "{ slot: true }" not in page and "github-pull-avatar-slot" not in github
     shell = dict(_rules_of(STATIC / "styles.css"))

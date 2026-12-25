@@ -832,7 +832,7 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
       ageWrap.className = "pulse-digest-age repo-pulse-activity-age";
       ageWrap.hidden = true;
 
-      row.append(iconEl, titleEl, refSlot, shaEl, actorSlot, ageWrap);
+      row.append(iconEl, shaEl, titleEl, refSlot, actorSlot, ageWrap);
       itemEl.append(row);
       cached = {
         itemEl,
@@ -869,7 +869,11 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
     if (rowSig !== cached.lastSig) {
       cached.lastSig = rowSig;
       cached.iconEl.innerHTML = mb.pulseGlyph(item.icon);
-      cached.titleEl.textContent = item.title;
+      if (typeof mb.titleNodes === "function") {
+        cached.titleEl.replaceChildren(...mb.titleNodes(item.title));
+      } else {
+        cached.titleEl.textContent = item.title;
+      }
 
       if (item.refPill) {
         cached.refSlot.replaceChildren(createStaticRefChip(mb, doc, item.refPill));
@@ -899,7 +903,7 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
         },
         {
           className: "pulse-digest-actor",
-          placeholder: item.avatarUrl !== null,
+          placeholder: true,
           loading: "eager",
         },
       );
@@ -1002,10 +1006,15 @@ export function buildActivityMemberList(mb, doc, summaries, options = {}) {
 
     const titleSpan = doc.createElement("span");
     titleSpan.className = "folder-activity-child-title";
-    titleSpan.textContent =
+    const childTitle =
       typeof item.title === "string" && item.title.trim()
         ? item.title.trim()
         : String(item.id ?? "Item");
+    if (typeof mb.titleNodes === "function") {
+      titleSpan.replaceChildren(...mb.titleNodes(childTitle));
+    } else {
+      titleSpan.textContent = childTitle;
+    }
     rowEl.append(titleSpan);
 
     const normalizedActor = normalizeActorWithLookup(item.actor, lookup, {
@@ -1082,7 +1091,11 @@ export function renderDigestLinkRow(mb, doc, item) {
   }
   const titleEl = doc.createElement("span");
   titleEl.className = item.titleClassName;
-  titleEl.textContent = item.title;
+  if (typeof mb.titleNodes === "function") {
+    titleEl.replaceChildren(...mb.titleNodes(item.title));
+  } else {
+    titleEl.textContent = item.title;
+  }
   link.append(titleEl);
   if (item.trailNodes && item.trailNodes.length > 0) {
     link.append(...item.trailNodes);

@@ -8593,7 +8593,13 @@ pre.metabrowser-source-lines.source-excerpt > code {
    the age" (docs/project/architecture/arch-interface-git-history.md, "History Rows"),
    where the column's own clip cut the
    age's end at the narrowest pane. */
-.git-graph-meta > .actor-name {
+.git-graph-meta > .actor-identity {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.git-graph-meta > .actor-name,
+.git-graph-meta > .actor-identity > .actor-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
