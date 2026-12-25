@@ -2032,6 +2032,9 @@ def _carry_deferred(exc: sqlite3.Error | OSError) -> provider_seed.CarryDeferred
     """*exc* as a reason that passes, or ``None`` for one nobody expects to.
 
     The candidate's owner is writing it or holds it locked, or this disk has no room.
+    The reason given is a sentence of this function's own. It reaches a reader in a
+    refresh's message, and the exception's text can name a file below the home, so the
+    exception is the caller's cause and no part of the sentence.
     """
 
     if isinstance(exc, sqlite3.Error):
@@ -2039,13 +2042,13 @@ def _carry_deferred(exc: sqlite3.Error | OSError) -> provider_seed.CarryDeferred
         passing = isinstance(exc, ReadRaceError) or (
             type(code) is int and code & 0xFF in _TRANSIENT_CODES
         )
+        reason = "what an earlier version saved is in use and cannot be carried over yet"
     else:
         passing = exc.errno in _NO_ROOM
+        reason = "this disk has no room to carry over what an earlier version saved"
     if not passing:
         return None
-    return provider_seed.CarryDeferredError(
-        errno.EAGAIN, f"an earlier version's catalog cannot be carried now: {exc}"
-    )
+    return provider_seed.CarryDeferredError(errno.EAGAIN, reason)
 
 
 def _look_at_candidate(home: Path, relative: str) -> provider_seed.Carriable | None:

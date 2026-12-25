@@ -775,7 +775,7 @@ _NOT_NOW: dict[str, tuple[str, BaseException, type[BaseException]]] = {
     ),
     "no room for the payloads": (
         "carry_blobs",
-        OSError(errno.ENOSPC, "No space left on device"),
+        OSError(errno.ENOSPC, "No space left on device", "/a/cache/sources/a-private-slug/blob"),
         provider_seed.CarryDeferredError,
     ),
     "a failure nobody expects, from SQLite": (
@@ -801,6 +801,9 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
     refresh that GitHub answers ends as one whose cache cannot be written, and no
     catalog stands in this build's store when the reason has passed: the carry is then
     made, of the store that was the best all along.
+
+    What the refresh tells its reader is a sentence about the carry and holds none of
+    the failure's own text, which can name a file below the home.
     """
 
     best = built_apart(repository, LEGACY, _filled([1, 2], fetched_at=LATER))
@@ -820,6 +823,10 @@ def test_a_carry_that_cannot_be_made_now_leaves_the_store_unborn(
         with pytest.raises(PullDataError) as refused:
             asyncio.run(refresh_pull_list(repository, "all", retry=True))
         assert refused.value.state == "cache_unwritable"
+        if isinstance(failed.value, provider_seed.CarryDeferredError):
+            told = str(refused.value)
+            assert failed.value.strerror and failed.value.strerror in told
+            assert str(error) not in told and "a-private-slug" not in told
         assert not catalog.exists()
         assert not [name for name in _entries(_own(repository)) if "staged" in name]
 
