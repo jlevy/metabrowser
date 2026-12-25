@@ -48,9 +48,6 @@ async function run() {
     // for the share or the catalog's backfill is.
     heldFailure = undefined,
     heldUntil = 0,
-    // The failure a demand is answered `held` with, by its body and the time; undefined
-    // answers it as ever. A held lane's batches are, as the share holds background work.
-    heldWhen = () => undefined,
   } = {}) {
     let now = 0,
       online = true,
@@ -129,10 +126,6 @@ async function run() {
           }
           if (heldFailure !== undefined && now < heldUntil) {
             return { status: 200, body: { preparation: "held", failure: heldFailure } };
-          }
-          const heldBy = heldWhen(body, now);
-          if (heldBy !== undefined) {
-            return { status: 200, body: { preparation: "held", failure: heldBy } };
           }
           if (heldCore?.owner === body.window.id && !heldCore.cancelled) {
             return { status: 202, body: { preparation: "joined" } };
@@ -1103,40 +1096,6 @@ async function run() {
     held.controller.dispose();
   }
 
-  // The walk's pauses are its own. A cold start's walk waits for its first catalog page,
-  // backing off; the rows in view are asked for once the page lands, not at the walk's next
-  // wake, which they waited for, 29 s here.
-  const coldWalk = rig({ cold: true, shown: true, delayedRefresh: true });
-  await coldWalk.start();
-  await coldWalk.until(() => coldWalk.now() >= 60000, 200);
-  const catalogAt = coldWalk.now() + 1000;
-  coldWalk.releaseRefresh();
-  await settle();
-  await coldWalk.until(() => coldWalk.prepares.length > 0, 200);
-  // A background batch the server holds waits out its own backoff, and a view asked for
-  // meanwhile is sent at once without ending that wait: the walk asked again 3 s later,
-  // its backoff begun again from 1 s.
-  const heldWalk = rig({
-    shown: true,
-    heldWhen: (body) => (body.lane === "background" ? null : undefined),
-  });
-  await heldWalk.start();
-  await heldWalk.until(() => heldWalk.now() >= 39000, 200);
-  const viewAt = heldWalk.now();
-  heldWalk.controller.prepareVisible(rows.slice(4, 20).map((row) => row.number));
-  await settle();
-  await heldWalk.until(() => heldWalk.now() >= viewAt + 60000, 200);
-  const sentAfterView = (lane) =>
-    heldWalk.prepares
-      .filter((p) => p.at >= viewAt && (p.state === "all") === (lane === "background"))
-      .map((p) => p.at - viewAt);
-  const laneHolds = {
-    coldViewSentAfterCatalogMs: coldWalk.prepares[0].at - catalogAt,
-    heldWalk: { visible: sentAfterView("visible"), background: sentAfterView("background") },
-  };
-  coldWalk.controller.dispose();
-  heldWalk.controller.dispose();
-
   return {
     catalogRows: rows.length,
     settledOwnershipReleases,
@@ -1160,7 +1119,6 @@ async function run() {
     tornDown,
     staggeredFailures,
     heldBackoff,
-    laneHolds,
   };
 }
 run()

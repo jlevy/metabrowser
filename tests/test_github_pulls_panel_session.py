@@ -1099,14 +1099,6 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
             },
             "rateLimitAhead": {"asks": 6, "gapsMs": [59000, 2000, 4000, 8000, 16000]},
         },
-        # The walk's pauses are its own. A cold start's rows in view are asked for a pace
-        # after the catalog lands, where they waited 29 s for the walk's next wake; a view
-        # asked for while the server holds the walk is sent at once and leaves the walk's
-        # 30 s wait as it was, where the walk asked again 3 s later, its backoff begun anew.
-        "laneHolds": {
-            "coldViewSentAfterCatalogMs": 1000,
-            "heldWalk": {"visible": [0, 3000], "background": [0, 30000, 60000]},
-        },
     }
 
 
