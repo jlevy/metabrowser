@@ -2513,17 +2513,17 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
         metaRow.append(tfSpan);
       }
       if (desc.history.shallow) {
-        const badge = doc.createElement("span");
-        badge.className = "file-header-badge repo-pulse-shallow-badge";
-        badge.textContent = desc.history.shallowSince
+        const label = desc.history.shallowSince
           ? `Shallow since ${desc.history.shallowSince}`
           : "Shallow clone";
+        const badge = mb.statusBadge(label, { className: "repo-pulse-shallow-badge", doc });
         metaRow.append(badge);
       }
       if (desc.history.truncated) {
-        const badge = doc.createElement("span");
-        badge.className = "file-header-badge repo-pulse-shallow-badge";
-        badge.textContent = "History window capped";
+        const badge = mb.statusBadge("History window capped", {
+          className: "repo-pulse-shallow-badge",
+          doc,
+        });
         metaRow.append(badge);
       }
       blocks.push(metaRow);

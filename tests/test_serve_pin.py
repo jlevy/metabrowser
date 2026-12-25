@@ -544,7 +544,7 @@ def test_the_shell_names_the_repository_and_its_pinned_revision(
     button = ElementTree.fromstring(chooser.group(0))
     label = button.find(".//span[@id='source-ref-selector-label']")
     assert label is not None and "".join(label.itertext()) == "topic"
-    ref = label.find(".//span[@class='git-ref git-ref-remote']")
+    ref = label.find(".//span[@class='git-ref git-ref-remote git-ref-standard']")
     assert ref is not None and "".join(ref.itertext()) == "topic", (
         "the Files source row names the branch as a remote ref chip"
     )

@@ -389,6 +389,7 @@ export function paintPullWideRow(frame, initial, mb) {
           mb.mergeRefs(
             { name: desc.headLabel, kind: "remote", menu: false, copy: false },
             { name: desc.baseLabel, kind: "remote", menu: false, copy: false },
+            { size: "standard" },
           ),
         );
       } else {

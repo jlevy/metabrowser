@@ -430,7 +430,8 @@
 .github-pull-badge {
   padding-block: 0;
   border: 1px solid currentcolor;
-  block-size: calc(1lh + 2 * 1px);
+  block-size: var(--badge-height);
+  line-height: calc(var(--badge-height) - 2 * 1px);
 }
 /* A state's badge is as wide as the widest state's, so a stale record that turns out
    merged does not widen it under the reader. Its slot is a one-column grid: the badge,

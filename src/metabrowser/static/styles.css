@@ -626,6 +626,12 @@
   /* Inline labels and references share an outer height, including any border. */
   --compact-chip-height: 16px;
   --compact-chip-padding-inline: 5px;
+  /* Standard branch chips and tags (18px, never 20px since branch names run long). */
+  --tag-height: 18px;
+  --tag-padding-inline: 6px;
+  /* Standard status and pull-request badges (20px across core and GitHub). */
+  --badge-height: 20px;
+  --badge-padding-inline: 8px;
   /* A chip's box, in one place. The filter bar has to reserve a chip's height
      before any chip exists (see `.nav-filter-bar`), so the padding and border
      that make up that height cannot live only in `.chip` -- a reservation that
@@ -825,11 +831,10 @@
      (`.view-header-end`), so a native bar that draws the same button, as the macOS app's
      over its GitHub popover may, takes the title's type with these three to put it in the
      same place. The top inset is the header's top pad, under the eyebrow's row where
-     there is one; the height is a chip group's whole box, a chip's 20 px line and its
-     frame's 1 px above and below. */
+     there is one; the height matches `--chip-height`, a chip group's whole box. */
   --view-header-corner-inset-top: var(--view-header-padding-top);
   --view-header-corner-inset-end: var(--content-padding-x);
-  --view-header-corner-height: 22px;
+  --view-header-corner-height: var(--chip-height);
   /* The room the title's first line leaves the corner from first paint, before the
      button is drawn: the button's width and the heading row's 8 px gap. Measured
      2026-11-18 in Chrome 152 with the shell's faces, the button is 140.05 px wide at
@@ -5802,16 +5807,21 @@ a.tab-btn {
 .file-header-badge {
   display: inline-block;
   flex-shrink: 0;
-  block-size: calc(1lh + 2 * 2px);
-  padding: 2px 8px;
+  block-size: var(--badge-height);
+  padding: 0 var(--badge-padding-inline);
   border-radius: var(--radius-chrome);
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-bold);
-  line-height: 1.5;
+  line-height: var(--badge-height);
   white-space: nowrap;
   align-content: center;
   text-box: trim-both cap alphabetic;
+}
+.file-header-badge-compact {
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  line-height: var(--compact-chip-height);
 }
 /* A run's status badge changes its label in place (Running to Live, Live to Run
    ended), so it sits in a slot as wide as the widest label from first paint: a
@@ -8802,6 +8812,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  block-size: var(--compact-chip-height);
   /* Wide enough for the branch names this project actually uses, in em of
      the chip's own fixed size, so it is one width everywhere. Measured in
      Chrome against this repository's 497 branches, remote branches, and
@@ -8823,6 +8834,16 @@ pre.metabrowser-source-lines.source-excerpt > code {
   color: var(--git-ref-ink);
   font-size: var(--git-ref-font-size);
   font-weight: var(--weight-bold);
+}
+
+.git-ref-standard {
+  block-size: var(--tag-height);
+  padding: 0 var(--tag-padding-inline);
+  line-height: var(--tag-height);
+  font-size: var(--ui-small-font-size);
+}
+.git-ref-standard.git-ref-tag {
+  padding-left: calc(4px + var(--tag-padding-inline));
 }
 
 .git-ref-remote {
@@ -8995,6 +9016,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .page-header .git-commit-refs > .git-ref {
   margin-block: calc((var(--page-header-row-height) - var(--compact-chip-height)) / 2);
+}
+.page-header .git-commit-refs > .git-ref-standard {
+  margin-block: calc((var(--page-header-row-height) - var(--tag-height)) / 2);
 }
 .git-commit-ages {
   gap: 0.3em;
@@ -9319,6 +9343,16 @@ pre.metabrowser-source-lines.source-excerpt > code {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .git-ref-label {
+    text-box: trim-both cap alphabetic;
+    /* Fill the chip's full vertical box so horizontal ellipsis never clips descenders early. */
+    padding-block: calc((var(--compact-chip-height) - 1cap) / 2);
+  }
+  .git-ref-standard > .git-ref-label {
+    padding-block: calc((var(--tag-height) - 1cap) / 2);
+  }
 }
 :where(.git-ref-action) {
   position: relative;

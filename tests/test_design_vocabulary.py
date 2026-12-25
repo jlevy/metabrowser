@@ -548,21 +548,22 @@ def test_branch_chips_are_bold_and_square() -> None:
 def test_badges_center_their_capitals_in_the_box_they_had() -> None:
     """A badge trims its line to the capitals and the baseline, and centers what is left.
 
-    Centered by its line box, a 12px Source Sans 3 word sat 0.93px high in Chrome and in
-    WebKit; trimmed and centered, 0.02-0.09px (the comment above `.file-header-badge`). The
-    box keeps the height its line, pads, and borders gave it, so each badge states that
-    sum against its own pads and borders.
+    Core and GitHub status badges share `--badge-height` (20px) and `--badge-padding-inline`,
+    while compact badges opt into `--compact-chip-height` (16px).
     """
-    base = dict(_rules_of(STATIC / "styles.css"))[".file-header-badge"]
+    shell = dict(_rules_of(STATIC / "styles.css"))
+    base = shell[".file-header-badge"]
     assert base["display"] == "inline-block", "text-box trims a block container's line"
     assert base["text-box"] == "trim-both cap alphabetic"
     assert base["align-content"] == "center"
     assert base["white-space"] == "nowrap", "a fixed-height badge holds one line"
-    assert base["padding"] == "2px 8px" and "border" not in base
-    assert base["block-size"] == "calc(1lh + 2 * 2px)"
+    assert base["padding"] == "0 var(--badge-padding-inline)" and "border" not in base
+    assert base["block-size"] == "var(--badge-height)"
+    compact = shell[".file-header-badge-compact"]
+    assert compact["block-size"] == "var(--compact-chip-height)"
     pull = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))[".github-pull-badge"]
     assert pull["padding-block"] == "0" and pull["border"].startswith("1px ")
-    assert pull["block-size"] == "calc(1lh + 2 * 1px)"
+    assert pull["block-size"] == "var(--badge-height)"
 
 
 def test_row_targets_share_the_hover_token() -> None:
@@ -951,6 +952,7 @@ def test_ref_chip_kinds_differ_in_form_not_only_hue() -> None:
 _CHIP_CLASSES = frozenset(
     {
         "git-ref",
+        "git-ref-standard",
         "git-ref-local",
         "git-ref-remote",
         "git-ref-tag",
@@ -991,26 +993,33 @@ _CHIP_TYPE_AND_BOX = frozenset(
 )
 # A form's own room, on the chip itself and never from a context: the tag's notch and
 # the copyable chip's reserved control.
-_CHIP_FORM_ROOM = {".git-ref-tag": {"padding-left"}}
+_CHIP_FORM_ROOM = {
+    ".git-ref-tag": {"padding-left"},
+    ".git-ref-standard.git-ref-tag": {"padding-left"},
+    ".git-ref-label": {"padding-block"},
+    ".git-ref-standard > .git-ref-label": {"padding-block"},
+}
 
 
 def test_branch_chips_are_one_size_everywhere() -> None:
-    """A ref chip is one size in every context ("Branch Chips", "One Size").
+    """Ref chips come in two explicit named forms: compact (16px) and standard (18px).
 
-    As a ratio of the text around it, a chip's type ran 10.8px to 12.6px against a box
-    that stayed one height, so a name sat level in a history row and low in a commit's
-    header (mb-uokj). Now `.git-ref` alone sets a chip's type and box, from tokens that
-    resolve to lengths with no part taken from the text the chip sits in, and no rule in
-    any shipped stylesheet restyles a chip from where it sits. What size that is, and
-    where the name then sits in the box, is the tokens' to say: it is measured in a
-    browser, not pinned here.
+    No rule in any shipped stylesheet may restyle a ref chip from its surrounding context;
+    every chip uses either `.git-ref` (compact, `--compact-chip-height`) or the explicit
+    `.git-ref-standard` builder form (`--tag-height`).
     """
     doc = GIT_HISTORY_INTERFACE.read_text(encoding="utf-8")
     section = doc.split("#### One Size", 1)[1].split("\n#### ", 1)[0]
     assert "test_branch_chips_are_one_size_everywhere" in section
     # Only the core :root defines the tokens a chip's type and box are made of: a rule
     # anywhere else, a plugin's included, that set one would resize every chip inside it.
-    chip_tokens = ("--git-ref-font-scale", "--git-ref-font-size", "--compact-chip-height")
+    chip_tokens = (
+        "--git-ref-font-scale",
+        "--git-ref-font-size",
+        "--compact-chip-height",
+        "--tag-height",
+        "--tag-padding-inline",
+    )
     for token in chip_tokens:
         defined = [
             (_sheet_name(sheet), selector)
@@ -1020,25 +1029,27 @@ def test_branch_chips_are_one_size_everywhere() -> None:
         ]
         assert defined == [("styles.css", ":root")], f"{token} is defined at {defined}"
     root = _root_rule(STATIC / "styles.css")
-    # The size is the navigation column's chip size: a ratio of that column's fixed text
-    # size, so it has no unit that resolves against the chip's surroundings.
     assert root["--git-ref-font-size"] == ("calc(var(--git-ref-font-scale) * var(--nav-font-size))")
     assert re.fullmatch(r"\d+(\.\d+)?", root["--git-ref-font-scale"])
-    for token in ("--nav-font-size", "--compact-chip-height"):
+    for token in ("--nav-font-size", "--compact-chip-height", "--tag-height"):
         assert re.fullmatch(r"\d+(\.\d+)?px", root[token]), f"{token} is not a fixed length"
     shell = dict(_rules_of(STATIC / "styles.css"))
     chip = shell[".git-ref"]
     assert chip["font-size"] == "var(--git-ref-font-size)"
     assert chip["font-weight"] == "var(--weight-bold)"
-    # The line is the box's height, so one token sets the height and centers the name. The
-    # shared outer height leaves room for the HEAD ring in a history row.
     assert chip["line-height"] == "var(--compact-chip-height)"
+    assert chip["block-size"] == "var(--compact-chip-height)"
     assert chip["align-items"] == "center"
-    assert not {"height", "min-height", "block-size", "padding-top", "padding-bottom"} & set(chip)
+    assert not {"height", "min-height", "padding-top", "padding-bottom"} & set(chip)
     assert float(root["--compact-chip-height"].removesuffix("px")) + 4 <= 22
     assert chip["padding"] == "0 var(--compact-chip-padding-inline)"
     assert chip["border-radius"] == "var(--radius-tag)"
     assert chip["max-width"] == "22em", "the width bound is in the chip's own fixed size"
+    standard = shell[".git-ref-standard"]
+    assert standard["line-height"] == "var(--tag-height)"
+    assert standard["block-size"] == "var(--tag-height)"
+    assert standard["padding"] == "0 var(--tag-padding-inline)"
+    assert standard["font-size"] == "var(--ui-small-font-size)"
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
     table = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "table/styles.css"))
     for bordered_chip in (
@@ -1058,7 +1069,7 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     for sheet in _stylesheets():
         for selector, declarations in _rules_of(sheet):
             classes = set(re.findall(r"\.([\w-]+)", _compounds(selector)[-1]))
-            if selector == ".git-ref" or not classes & _CHIP_CLASSES:
+            if selector in {".git-ref", ".git-ref-standard"} or not classes & _CHIP_CLASSES:
                 continue
             touched = _CHIP_TYPE_AND_BOX & set(declarations)
             touched -= _CHIP_FORM_ROOM.get(selector, set())
@@ -1099,14 +1110,19 @@ def test_each_context_assigns_its_chip_kind() -> None:
     # marks included, through one function.
     panel = (STATIC / "git-panel.js").read_text(encoding="utf-8")
     badges = re.search(
-        r"function renderRefBadges\(refs, menu = \"sibling\"\) \{(.*?)\n  \}", panel, re.S
+        r'function renderRefBadges\(refs, menu = "sibling", size = "compact"\) \{(.*?)\n  \}',
+        panel,
+        re.S,
     )
     assert badges is not None
     for option in ("kind: ref.kind,", "trunk: ref.is_trunk,", "head: ref.is_head,"):
         assert option in badges[1], f"history chips lost {option!r}"
     assert panel.count("refChipHtml(") == 1, "git history draws chips only in renderRefBadges"
     assert "renderRefBadges(commit.refs || [])" in panel
-    assert 'renderRefBadges(commit.refs, compact ? false : "inline")' in panel
+    assert (
+        'renderRefBadges(commit.refs, compact ? false : "inline", compact ? "compact" : "standard")'
+        in panel
+    )
     # A merge's two branches are the hosted repository's: remote, never trunk or HEAD. The
     # pull request's page draws them; a Pulls row names no branches.
     for name in ("pull-page.js",):
@@ -1682,6 +1698,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("styles.css", ".filter-check"): "a filter",
     ("styles.css", ".chip-clear"): "a chip's control",
     ("styles.css", ".file-header-badge"): "a badge",
+    ("styles.css", ".git-ref-standard"): "the standard (18px) branch/ref chip form",
     (
         "styles.css",
         ".mb-image-fallback",

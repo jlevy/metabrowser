@@ -247,26 +247,32 @@ ref it is, whether it is trunk, and whether `HEAD` is on it.
 
 #### One Size
 
-A chip is the same size in every context: the navigation’s history, a commit’s page, a
-pull request’s header, and the ref chooser.
-Its font size is `--git-ref-font-size`, the size a chip has in the navigation column,
-and its line is the box’s height, the shared
-[compact chip height](../../design-system.md#chip-sizes), so one token sets the height
-and centers the name.
+Ref chips come in two explicit named builder forms, never restyled from their
+surrounding context:
+
+- **Compact (default `.git-ref`):** Used in space-tight contexts—Git commit history
+  lines, ref-chooser dropdown list rows, hover cards, and dense tables—where the box
+  uses `--compact-chip-height`, `--compact-chip-padding-inline`, and
+  `--git-ref-font-size` in `src/metabrowser/static/styles.css`.
+- **Standard (`.git-ref-standard` via `{ size: "standard" }`):** Used in prominent
+  headers—the Files-tab top-level branch chooser (`source-ref-selector.js`),
+  pull-request headers, stack headers, `/pulls` wide rows, and commit page headers—where
+  the box uses `--tag-height` (kept shorter than `--badge-height` since branch names
+  tend to be long), `--tag-padding-inline`, and `--ui-small-font-size` in
+  `src/metabrowser/static/styles.css`.
+
 Nothing about a chip follows the text it sits in.
 When the type was a ratio of that text and the box stayed one height, a name sat level
 in a history row and low in a commit’s header, where the text is larger.
-A context that needed another size would get a named form from the builder, never a rule
-that restyles the chip where it sits; there is none.
 
 | Property | Rule | Why |
 | --- | --- | --- |
-| Size | `--git-ref-font-size` | One length, the navigation column’s chip size: slightly smaller than the smallest text a chip sits in, so a branch name reads as a tag on that text rather than the text itself |
+| Size | `--git-ref-font-size` (compact) / `--ui-small-font-size` (standard) | Fixed lengths, never derived from surrounding text |
 | Weight | `--weight-bold` | The name carries the meaning |
-| Line height | `--compact-chip-height` | The box’s height and the name’s centering, from one token. Aligns with the label chips and fits a `HEAD` ring inside a history row |
-| Corner | `--radius-tag` | Square-ish, so a ref and a filter never read as the same control |
-| Padding | `--compact-chip-padding-inline` | A tag adds room on the left for its notch. The menu chevron overlays the chip ([Action Menu](#action-menu)) |
-| Width | A maximum in em, ellipsized, with the full name in its tooltip | In em of the chip’s own size, so one width everywhere; the measurement is beside it |
+| Line height | `--compact-chip-height` / `--tag-height` | Sets box height and centers the label; compact fits a `HEAD` ring inside a history row |
+| Corner | `--radius-tag` | Distinct ref-chip identity across contexts |
+| Padding | `--compact-chip-padding-inline` / `--tag-padding-inline` | Tags add room on the left for their notch; the menu chevron overlays the chip ([Action Menu](#action-menu)) |
+| Width | A maximum in em, ellipsized, with the full name in its tooltip | Scales in em of each tier’s own font size; the measurement is beside it |
 
 `test_branch_chips_are_one_size_everywhere` in `tests/test_design_vocabulary.py` holds
 the mechanism, not the pixels: it fails on a rule in any shipped stylesheet that sets a

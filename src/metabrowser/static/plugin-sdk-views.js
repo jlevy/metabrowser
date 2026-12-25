@@ -830,6 +830,7 @@
    *   label?: string, kind?: string, trunk?: boolean, head?: boolean,
    *   menu?: "inline" | "sibling" | false, copy?: "inline" | "sibling" | false,
    *   ref?: string, repository?: string | null, snapshot?: string, current?: boolean,
+   *   size?: "compact" | "standard",
    * }} RefChipOptions
    */
 
@@ -839,6 +840,9 @@
     const menu = options.menu ?? options.copy ?? "inline";
     const label = options.label ?? name;
     const classes = ["git-ref", `git-ref-${kind}`];
+    if (options.size === "standard") {
+      classes.push("git-ref-standard");
+    }
     if (options.trunk) {
       classes.push("git-ref-trunk");
     }
@@ -10393,6 +10397,44 @@
     };
   }
 
+  /**
+   * @typedef {{
+   *   compact?: boolean,
+   *   tone?: "completed" | "failed" | "running" | "pending" | "adapter" | "compressed" | "live",
+   *   className?: string,
+   *   title?: string,
+   *   doc?: Document,
+   * }} StatusBadgeOptions
+   */
+
+  /**
+   * Build a standard (20px) or compact (16px) static status badge.
+   *
+   * @param {string} label
+   * @param {StatusBadgeOptions} [options]
+   * @returns {HTMLSpanElement}
+   */
+  function statusBadge(label, options = {}) {
+    const owner = options.doc ?? document;
+    const badge = owner.createElement("span");
+    const classes = ["file-header-badge"];
+    if (options.compact) {
+      classes.push("file-header-badge-compact");
+    }
+    if (options.tone) {
+      classes.push(`badge-${options.tone}`);
+    }
+    if (options.className) {
+      classes.push(options.className);
+    }
+    badge.className = classes.join(" ");
+    badge.textContent = label;
+    if (options.title) {
+      badge.dataset.tipText = options.title;
+    }
+    return badge;
+  }
+
   Object.assign(mb, {
     objects,
     pulseGlyph,
@@ -10441,6 +10483,7 @@
     refChipHtml,
     refChip,
     mergeRefs,
+    statusBadge,
     mountRefMenus,
     mountRefCopies: mountRefMenus,
     ageBucket,

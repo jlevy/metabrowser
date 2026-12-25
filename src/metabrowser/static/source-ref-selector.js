@@ -1692,12 +1692,14 @@
           window.metabrowser.refChip(model.selectedRef.name, {
             label: model.selectedRef.label,
             kind: model.selectedRef.kind,
+            size: "standard",
             menu: false,
           }),
         );
         const actions = window.metabrowser.refChip(model.selectedRef.name, {
           label: model.selectedRef.label,
           kind: model.selectedRef.kind,
+          size: "standard",
           ref: model.selectedRef.ref,
           current: true,
         });
