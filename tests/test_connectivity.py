@@ -1,0 +1,631 @@
+"""Tests for app-scoped ConnectivityCoordinator, sleep/wake recovery, pre-connect gates,
+lock-free pull_refs waits, POST /api/source/connectivity, and CLI --offline."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import re
+import time
+from collections.abc import AsyncGenerator
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from click.testing import CliRunner
+from starlette.testclient import TestClient
+
+from metabrowser import network_cause, server
+from metabrowser.cache import acquire, pull_refs
+from metabrowser.cache.acquire import RemoteAccessError, acquire_source
+from metabrowser.cache.locks import store_fetch_lock
+from metabrowser.cache.providers import url_reducers
+from metabrowser.cache.pull_refs import PullRefError, fetch_into_store
+from metabrowser.cache.urls import GitSource, classify_root_argument
+from metabrowser.cli import git_pin_cli
+from metabrowser.cli.app import create_cli
+from metabrowser.cli.selection import PullOpen
+from metabrowser.connectivity import (
+    OFFLINE_ENV,
+    WAKE_DRIFT_S,
+    ConnectivityCoordinator,
+    ConnectivityEvent,
+    bind_connectivity,
+    connectivity_coordinator,
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
+    is_offline_env,
+    jittered_backoff,
+)
+from metabrowser.errors import CLIError
+from metabrowser.git.process import GitCommandError, detect_git_version
+from metabrowser.settings import SSE_HEARTBEAT_INTERVAL_S
+from tests.fault_injector import DualClock, fault_injection
+from tests.required_tools import needs_git, require_git
+from tests.test_cache_acquire import _file_source, _git
+
+runner = CliRunner()
+_cli: Any = create_cli()
+_JSON = {"content-type": "application/json"}
+
+
+def _start_clock() -> DualClock:
+    return DualClock(start_wall=datetime(2026, 12, 25, 12, 0, tzinfo=UTC), start_monotonic=1000.0)
+
+
+def _patch_acquisition_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    require_git()
+    version, raw = detect_git_version()
+    if version is None:
+        pytest.fail(f"installed Git version is unparseable: {raw!r}")
+    monkeypatch.setattr("metabrowser.cache.acquire.require_acquisition_git", lambda: version)
+
+
+# ── Helpers and environment parsing ───────────────────────────────────────────
+
+
+def test_is_offline_env_and_url_helpers() -> None:
+    for truthy in ("1", "true", "TRUE", "yes", "Yes", "on", " ON "):
+        assert is_offline_env({OFFLINE_ENV: truthy}) is True
+    for falsy in ("", "0", "false", "no", "off", "maybe"):
+        assert is_offline_env({OFFLINE_ENV: falsy}) is False
+    assert host_port_from_url("https://GitHub.com./octo/demo") == ("github.com", 443)
+    assert host_port_from_url("http://example.org:8080/repo") == ("example.org", 8080)
+    assert host_port_from_url("file:///tmp/origin.git") is None
+    assert host_port_from_url("not-a-url") is None
+    # Deterministic jitter with injected rng.
+    assert jittered_backoff(10.0, 1, cap_s=60.0, jitter=0.15, rng=lambda: 0.0) == pytest.approx(8.5)
+    assert jittered_backoff(10.0, 1, cap_s=60.0, jitter=0.15, rng=lambda: 1.0) == pytest.approx(
+        11.5
+    )
+    assert jittered_backoff(10.0, 5, cap_s=60.0, jitter=0.0) == 60.0
+
+
+# ── Core state machine, probe() -> None, half-open canary, manual_offline ────
+
+
+def test_coordinator_transitions_from_cause_even_when_probe_returns_none() -> None:
+    """Under METABROWSER_NETWORK_PROBE=0 (default in tests), probe_host returns None;
+    record_failure MUST still transition state from TRANSPORT_CAUSES and server_error."""
+
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=clock.wall_time,
+        monotonic=clock.monotonic,
+        jitter_rng=lambda: 0.5,
+    )
+    events: list[ConnectivityEvent] = []
+    unsub = coord.subscribe(events.append)
+
+    assert asyncio.run(coord.probe_host("api.github.com")) is None
+    assert coord.overall_state() == "online"
+
+    # Server error -> degraded (does not defer).
+    degraded = coord.record_failure("api.github.com", "server_error")
+    assert degraded.state == "degraded"
+    assert degraded.cause == "server_error"
+    assert coord.should_defer("api.github.com") is None
+
+    # Transport cause -> offline with wall-clock next_probe_at.
+    offline = coord.record_failure("api.github.com", "dns_failed")
+    assert offline.state == "offline"
+    assert offline.cause == "dns_failed"
+    assert offline.consecutive_failures == 2
+    assert offline.next_probe_at is not None and offline.next_probe_at > clock.wall_time()
+    assert coord.should_defer("api.github.com") is not None
+
+    # Non-network application answers never mark the host offline.
+    coord.record_success("api.github.com")
+    assert coord.host_state("api.github.com").state == "online"
+    assert coord.recovery_epoch == 1
+    assert coord.recovered_at == clock.now()
+    still_online = coord.record_failure("api.github.com", "not_found")
+    assert still_online.state == "online"
+    assert coord.record_failure("api.github.com", "auth_refused").state == "online"
+
+    # Subscribers saw state transitions and recovery; unsubscribe stops delivery.
+    assert [e.kind for e in events] == ["state_changed", "state_changed", "recovered"]
+    unsub()
+    unsub()  # idempotent
+    coord.record_failure("api.github.com", "connect_timeout")
+    assert len(events) == 3
+
+
+def test_half_open_single_canary_and_manual_offline_bypass_rules() -> None:
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=clock.wall_time,
+        monotonic=clock.monotonic,
+        probe_backoff_initial_s=5.0,
+        probe_backoff_cap_s=30.0,
+        jitter_rng=lambda: 0.5,
+    )
+    failed = coord.record_failure("github.com", "connect_timeout")
+    assert failed.next_probe_at == pytest.approx(clock.wall_time() + 5.0)
+
+    # Before next_probe_at: automatic calls defer; explicit retry bypasses auto-detected hold.
+    clock.advance(4.0)
+    assert coord.should_defer("github.com", retry=False) is not None
+    assert coord.should_defer("github.com", retry=True) is None
+
+    # At next_probe_at: ONLY the first caller gets the single half-open canary; the second defers.
+    clock.advance(1.5)
+    assert coord.should_defer("github.com", retry=False) is None
+    second = coord.should_defer("github.com", retry=False)
+    assert second is not None and second.state == "offline"
+
+    # Manual offline ALWAYS defers, even when retry=True, until explicitly disabled.
+    snap = coord.set_manual_offline(True, reason="airplane")
+    assert snap["state"] == "manual_offline" and snap["manual_offline"] is True
+    for retry in (False, True):
+        deferred = coord.should_defer("github.com", retry=retry)
+        assert deferred is not None and deferred.state == "manual_offline"
+
+    # Disabling manual offline bumps recovery_epoch and allows traffic again.
+    before_epoch = coord.recovery_epoch
+    after = coord.set_manual_offline(False, reason="landed")
+    assert after["state"] == "online" and after["manual_offline"] is False
+    assert after["recovery_epoch"] == before_epoch + 1
+    assert coord.should_defer("github.com", retry=False) is None
+
+
+def test_sleep_wake_drift_clears_holds_in_zero_ms_and_clamps_backward_clock_jump() -> None:
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=clock.wall_time,
+        monotonic=clock.monotonic,
+        probe_backoff_initial_s=5.0,
+        probe_backoff_cap_s=30.0,
+        jitter_rng=lambda: 0.5,
+    )
+    events: list[ConnectivityEvent] = []
+    coord.subscribe(events.append)
+
+    # Enter offline with exponential backoff.
+    coord.record_failure("github.com", "dns_failed")
+    coord.record_failure("github.com", "dns_failed")
+    assert coord.should_defer("github.com") is not None
+    assert coord.recovery_epoch == 0
+
+    # Simulate macOS laptop sleep for 1 hour: wall advances 3600 s, monotonic stays frozen.
+    clock.sleep_wake(3600.0)
+    assert coord.check_wake() is True
+    assert coord.recovery_epoch == 1
+    assert coord.recovered_at == clock.now()
+    host = coord.host_state("github.com")
+    assert host.state == "online"
+    assert host.consecutive_failures == 0
+    assert host.next_probe_at is None
+    assert coord.should_defer("github.com") is None
+    assert events[-1].kind == "wake"
+
+    # Sleep/wake must NOT lift explicit manual_offline.
+    coord.set_manual_offline(True)
+    clock.sleep_wake(3600.0)
+    assert coord.check_wake() is False
+    assert coord.manual_offline is True
+    assert coord.should_defer("github.com", retry=True) is not None
+    coord.set_manual_offline(False)
+
+    # Backward NTP wall-clock jump clamps next_probe_at instead of stretching holds.
+    coord.record_failure("github.com", "connect_timeout")
+    back_wall = [clock.wall_time()]
+    back_mono = [clock.monotonic()]
+    ntp_coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=lambda: back_wall[0],
+        monotonic=lambda: back_mono[0],
+        probe_backoff_initial_s=5.0,
+        probe_backoff_cap_s=30.0,
+        jitter_rng=lambda: 0.5,
+    )
+    ntp_coord.record_failure("github.com", "connect_timeout")
+    back_wall[0] -= 600.0  # NTP jumps clock back 10 minutes
+    state = ntp_coord.host_state("github.com")
+    assert state.next_probe_at is not None
+    assert state.next_probe_at <= back_wall[0] + 30.0
+    assert WAKE_DRIFT_S == 30.0
+
+
+# ── Single-flight probes & pre-connect reachability under FaultInjector ──────
+
+
+def test_single_flight_probe_coalescing_and_ensure_reachable_with_fault_injector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=clock.wall_time,
+        monotonic=clock.monotonic,
+        jitter_rng=lambda: 0.5,
+    )
+    with fault_injection(monkeypatch, clock=clock) as injector:
+        injector.blackhole(delay_s=0.05)
+
+        async def burst() -> list[network_cause.ProbeResult | None]:
+            return list(
+                await asyncio.gather(*(coord.probe_host("github.com", 443) for _ in range(5)))
+            )
+
+        results = asyncio.run(burst())
+        assert len(results) == 5
+        assert all(r is not None and r.verdict == "connect_timeout" for r in results)
+        # All 5 concurrent callers coalesced into a single probe and one failure increment.
+        assert len(injector.take_calls("probe")) == 1
+        snap = coord.host_state("github.com")
+        assert snap.state == "offline"
+        assert snap.cause == "connect_timeout"
+        assert snap.consecutive_failures == 1
+
+        # Immediate ensure_reachable fast-defers with zero extra probes.
+        deferred = asyncio.run(coord.ensure_reachable("github.com", 443, honor_all_proxy=True))
+        assert deferred.state == "offline"
+        assert len(injector.take_calls("probe")) == 0
+
+        # Online hint + network restored -> canary probe succeeds and heals host.
+        injector.online()
+        coord.apply_hint(hint="online", reason="wifi_up")
+        healed = asyncio.run(coord.ensure_reachable("github.com", 443, honor_all_proxy=True))
+        assert healed.state == "online"
+        assert len(injector.take_calls("probe")) == 1
+
+        # Recently-succeeded host skips probing on subsequent ensure_reachable calls.
+        cached_ok = asyncio.run(coord.ensure_reachable("github.com", 443, honor_all_proxy=True))
+        assert cached_ok.state == "online"
+        assert len(injector.take_calls("probe")) == 0
+
+
+# ── POST /api/source/connectivity & server lifespan / settings wiring ────────
+
+
+def test_source_connectivity_route_all_modes_validation_canary_and_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / "README.md").write_text("hi\n", encoding="utf-8")
+    server._set_root_dir(folder)  # pyright: ignore[reportPrivateUsage]
+
+    with TestClient(server.app) as client:
+        coord1 = connectivity_coordinator(server.app)
+        assert coord1 is not None
+
+        # METABROWSER_SETTINGS exposes SSE_HEARTBEAT_INTERVAL_MS matching server constant.
+        shell = client.get("/view/")
+        assert shell.status_code == 200
+        match = re.search(r"window\.METABROWSER_SETTINGS=(\{.*?\});</script>", shell.text)
+        assert match is not None
+        settings = json.loads(match.group(1))
+        assert settings["SSE_HEARTBEAT_INTERVAL_MS"] == int(SSE_HEARTBEAT_INTERVAL_S * 1000)
+
+        # Plain folder accepts empty body, hints, manual_offline toggle, and returns 200.
+        r0 = client.post("/api/source/connectivity", json={}, headers=_JSON)
+        assert r0.status_code == 200
+        assert r0.json()["state"] == "online"
+
+        r1 = client.post(
+            "/api/source/connectivity",
+            json={"hint": "offline", "constrained": True, "reason": "browser_offline"},
+            headers=_JSON,
+        )
+        assert r1.status_code == 200
+        assert r1.json()["state"] == "offline"
+        assert r1.json()["constrained"] is True
+
+        r2 = client.post(
+            "/api/source/connectivity",
+            json={"manual_offline": True, "reason": "user_toggle"},
+            headers=_JSON,
+        )
+        assert r2.status_code == 200
+        assert r2.json()["state"] == "manual_offline"
+        assert r2.json()["manual_offline"] is True
+
+        # Strict validation rejects bad types, values, unknown keys, and overlong reason.
+        for bad in (
+            {"hint": "maybe"},
+            {"constrained": "yes"},
+            {"manual_offline": 1},
+            {"reason": "x" * 300},
+            {"extra": True},
+        ):
+            resp = client.post("/api/source/connectivity", json=bad, headers=_JSON)
+            assert resp.status_code == 400 and resp.json()["code"] == "invalid_request", bad
+
+        # Hint "online" triggers a single canary probe for previously-failing hosts.
+        with fault_injection(monkeypatch) as injector:
+            injector.online()
+            coord1.set_manual_offline(False)
+            coord1.record_failure("api.github.com", "dns_failed")
+            assert coord1.host_state("api.github.com").state == "offline"
+            recovered = client.post(
+                "/api/source/connectivity",
+                json={"hint": "online", "constrained": False, "reason": "wake"},
+                headers=_JSON,
+            )
+            assert recovered.status_code == 200
+            assert recovered.json()["state"] == "online"
+            assert recovered.json()["recovery_epoch"] >= 2
+            # Give the background canary probe a brief moment to complete in the portal loop.
+            deadline = time.monotonic() + 2.0
+            while not injector.calls and time.monotonic() < deadline:
+                time.sleep(0.01)
+            probe_calls = injector.take_calls("probe")
+            assert len(probe_calls) == 1
+            assert probe_calls[0].command == "api.github.com:443"
+
+    # App-scoped isolation: a second lifespan starts with a brand-new coordinator.
+    with TestClient(server.app) as client2:
+        coord2 = connectivity_coordinator(server.app)
+        assert coord2 is not None and coord2 is not coord1
+        assert client2.post("/api/source/connectivity", json={}, headers=_JSON).json() == {
+            "state": "online",
+            "manual_offline": False,
+            "constrained": False,
+            "recovery_epoch": 0,
+            "recovered_at": None,
+            "hosts": {},
+        }
+
+
+# ── cache/pull_refs.py: lock-free flock wait, pre-connect gate, typed causes ──
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="POSIX flock and owner-only cache required")
+def test_pull_refs_lock_free_wait_does_not_hold_network_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R10 / D3: while waiting on a busy cross-process fetch lock, NetworkSlots is NOT held."""
+
+    _patch_acquisition_git(monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "trunk")
+    (work / "README.md").write_text("hello\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "first")
+    origin = tmp_path / "origin.git"
+    _git(work, "clone", "-q", "--bare", "--template=", "--", str(work), str(origin))
+    home = tmp_path / "home"
+    published = asyncio.run(acquire_source(_file_source(origin), home=home))
+
+    # Add a second commit on the origin to fetch.
+    (work / "two.txt").write_text("two\n", encoding="utf-8")
+    _git(work, "add", "two.txt")
+    _git(work, "commit", "-qm", "second")
+    _git(work, "push", "-q", str(origin), "trunk")
+
+    # Hold the store's fetch lock externally while fetch_into_store starts waiting.
+    external = store_fetch_lock(published.home, published.store_key)
+    slot_held = False
+    slot_held_while_external_busy = False
+    slot_entered = 0
+
+    @contextlib.asynccontextmanager
+    async def spy_slot() -> AsyncGenerator[None]:
+        nonlocal slot_held, slot_held_while_external_busy, slot_entered
+        slot_entered += 1
+        slot_held = True
+        if external.held:
+            slot_held_while_external_busy = True
+        try:
+            yield
+        finally:
+            slot_held = False
+
+    monkeypatch.setattr(pull_refs, "FETCH_LOCK_RETRY_S", 0.02)
+
+    async def run() -> None:
+        task = asyncio.create_task(
+            fetch_into_store(
+                published,
+                ["+refs/heads/trunk:refs/remotes/origin/trunk"],
+                slot_factory=spy_slot,
+            )
+        )
+        # Let fetch_into_store hit the busy flock several times.
+        await asyncio.sleep(0.08)
+        assert not slot_held, "NetworkSlots MUST NOT be held while waiting on busy flock"
+        assert slot_entered == 0
+        external.release()
+        await task
+
+    try:
+        asyncio.run(run())
+    finally:
+        if external.held:
+            external.release()
+
+    assert slot_entered == 1
+    assert not slot_held_while_external_busy
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only cache required")
+def test_pull_refs_pre_connect_gate_and_typed_remote_states(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A3 / R31: pre-connect gate fails fast with zero git spawns; typed causes preserved."""
+
+    _patch_acquisition_git(monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "main")
+    (work / "README.md").write_text("hello\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "first")
+    origin = tmp_path / "origin.git"
+    _git(work, "clone", "-q", "--bare", "--template=", "--", str(work), str(origin))
+    home = tmp_path / "home"
+    published = asyncio.run(acquire_source(_file_source(origin), home=home))
+    https_source = classify_root_argument("https://github.com/octo/demo")
+    assert isinstance(https_source, GitSource)
+    https_published = replace(published, source=https_source)
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _s: "https://github.com/octo/demo")
+
+    # 1. Pre-connect gate under blackhole fails via probe with zero git spawns.
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+    with fault_injection(monkeypatch, clock=clock) as injector, bind_connectivity(coord):
+        injector.blackhole(delay_s=0.05)
+        with pytest.raises(PullRefError) as err:
+            asyncio.run(pull_refs.fetch_pull_head(https_published, 1))
+        assert err.value.state == "network_error"
+        assert err.value.remote_state == "timed_out"
+        assert err.value.cause == "connect_timeout"
+        injector.assert_zero_spawns("git")
+
+    # 2. Specific remote failure states are preserved on PullRefError instead of collapsing.
+    for stderr, expected_remote_state, expected_cause in (
+        ("SSL certificate problem: certificate verify failed", "tls_failed", "tls_failed"),
+        ("CONNECT tunnel failed, response 407", "proxy_auth_required", "proxy_auth_required"),
+        ("The requested URL returned error: 429", "rate_limited", "rate_limited"),
+        ("The requested URL returned error: 503", "server_error", "server_error"),
+    ):
+
+        async def _fail_git(*_a: Any, _msg: str = stderr, **_kw: Any) -> bytes:
+            raise GitCommandError(["fetch"], 128, _msg)
+
+        monkeypatch.setattr(pull_refs, "run_git", _fail_git)
+        with pytest.raises(PullRefError) as caught:
+            asyncio.run(pull_refs.fetch_pull_head(https_published, 1))
+        assert caught.value.state == "network_error"
+        assert caught.value.remote_state == expected_remote_state
+        assert caught.value.cause == expected_cause
+
+
+# ── cache/acquire.py & CLI --offline ─────────────────────────────────────────
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only cache required")
+def test_acquire_source_offline_warm_hit_succeeds_and_cold_miss_fails_before_first_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_acquisition_git(monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "main")
+    (work / "README.md").write_text("hello\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "first")
+    origin = tmp_path / "origin.git"
+    _git(work, "clone", "-q", "--bare", "--template=", "--", str(work), str(origin))
+
+    https_source = classify_root_argument("https://github.com/octo/demo")
+    assert isinstance(https_source, GitSource)
+    home = tmp_path / "home"
+
+    # Cold miss under manual_offline fails fast BEFORE check_first_clone().
+    first_clone_called = False
+
+    async def spy_check_first_clone(*_a: Any, **_kw: Any) -> None:
+        nonlocal first_clone_called
+        first_clone_called = True
+
+    monkeypatch.setattr(acquire, "check_first_clone", spy_check_first_clone)
+    with bind_connectivity(ConnectivityCoordinator(manual_offline=True)):
+        with pytest.raises(RemoteAccessError) as missed:
+            asyncio.run(acquire_source(https_source, home=home))
+        assert missed.value.state == "network_unreachable"
+        assert "offline mode is active" in str(missed.value)
+        assert not first_clone_called
+
+    # Seed the cache online (via local replica seam), then confirm warm hit succeeds offline!
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _s: f"file://{origin.resolve()}")
+    seeded = asyncio.run(acquire_source(https_source, home=home))
+    with (
+        fault_injection(monkeypatch) as injector,
+        bind_connectivity(ConnectivityCoordinator(manual_offline=True)),
+    ):
+        warm = asyncio.run(acquire_source(https_source, home=home))
+        assert warm.store_id == seeded.store_id
+        injector.assert_zero_spawns()
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "posix", reason="POSIX owner-only cache required")
+def test_git_pin_cli_passes_fetch_never_under_manual_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_acquisition_git(monkeypatch)
+    work = tmp_path / "work"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "main")
+    (work / "README.md").write_text("hello\n", encoding="utf-8")
+    _git(work, "add", "README.md")
+    _git(work, "commit", "-qm", "first")
+    origin = tmp_path / "origin.git"
+    _git(work, "clone", "-q", "--bare", "--template=", "--", str(work), str(origin))
+    home = tmp_path / "home"
+    pr_url = classify_root_argument("https://github.com/octo/demo/pull/7", reducers=url_reducers())
+    assert isinstance(pr_url, GitSource)
+    assert pr_url.selection is not None and pr_url.selection.pull_request == 7
+    monkeypatch.setattr(acquire, "remote_url_for", lambda _s: f"file://{origin.resolve()}")
+    monkeypatch.setattr(acquire, "check_first_clone", lambda *_a, **_kw: asyncio.sleep(0))
+    published = asyncio.run(acquire_source(pr_url, home=home))
+
+    seen_fetches: list[str] = []
+
+    async def fake_acquire(*_a: Any, **_kw: Any) -> Any:
+        return published
+
+    async def fake_open_pull(_pub: Any, number: int, *, fetch: str, anchor: Any = None) -> PullOpen:
+        del anchor
+        seen_fetches.append(fetch)
+        return PullOpen(number=number, pin=None, unavailable="offline")
+
+    monkeypatch.setattr(git_pin_cli, "acquire_for_cli", fake_acquire)
+    monkeypatch.setattr(git_pin_cli, "open_pull_for_cli", fake_open_pull)
+
+    with bind_connectivity(ConnectivityCoordinator(manual_offline=True)):
+        selected = asyncio.run(git_pin_cli._select(pr_url, allow_pending=True, serving=True))  # pyright: ignore[reportPrivateUsage]
+    assert seen_fetches == ["never"]
+    assert selected.published.store_id == published.store_id
+
+
+def test_cli_offline_flag_wiring_and_refusals(tmp_path: Path) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / "README.md").write_text("hi\n", encoding="utf-8")
+    body = tmp_path / "empty.json"
+    body.write_text("{}", encoding="utf-8")
+
+    # Supported subcommands accept --offline without leaving METABROWSER_OFFLINE set.
+    res = runner.invoke(
+        _cli,
+        ["api", "--offline", "/api/source/connectivity", "-C", str(folder), "--data", str(body)],
+    )
+    assert res.exit_code == 0, res.output
+    assert '"state": "manual_offline"' in res.output
+    assert os.environ.get(OFFLINE_ENV) is None
+    assert current_connectivity() is None
+    assert not is_manual_offline()
+
+    # Check --help exposes --offline on serve, open, show, api, doctor, check.
+    for cmd in ("serve", "open", "show", "api", "doctor", "check"):
+        help_res = runner.invoke(_cli, [cmd, "--help"])
+        assert help_res.exit_code == 0 and "--offline" in help_res.output, cmd
+
+    # Explicitly refuse metab fetch --offline and metab remote --offline with CLIError.
+    fetch_res = runner.invoke(_cli, ["fetch", "--offline", "https://github.com/octo/demo"])
+    assert fetch_res.exit_code != 0
+    assert isinstance(fetch_res.exception, CLIError)
+    assert "--offline is not valid with `metab fetch`" in str(fetch_res.exception)
+
+    remote_res = runner.invoke(_cli, ["remote", "--offline", "example.org:/srv/repo"])
+    assert remote_res.exit_code != 0
+    assert isinstance(remote_res.exception, CLIError)
+    assert "--offline is not valid with `metab remote`" in str(remote_res.exception)

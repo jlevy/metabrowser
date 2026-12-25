@@ -49,11 +49,13 @@ server never loads them.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
+import time
 import weakref
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +65,14 @@ from metabrowser.checkout_revisions import (
     checkout_revisions,
     set_origin_opener,
     set_origin_session,
+)
+from metabrowser.connectivity import (
+    ConnectivityCoordinator,
+    ConnectivityEvent,
+    connectivity_coordinator,
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
 )
 from metabrowser.mirror_refresh import (
     STORE_IDLE_REFRESH_S,
@@ -74,10 +84,12 @@ from metabrowser.mirror_refresh import (
     mirror_session,
     refresh_coordinator,
 )
+from metabrowser.network_cause import NetworkCause, classify
 from metabrowser.paths_safe import register_root_callback
 
 if TYPE_CHECKING:
     from metabrowser.cache.acquire import PublishedSource
+    from metabrowser.cache.origin import RemoteFailureState
     from metabrowser.cache.urls import GitSource
     from metabrowser.git.process import GitLocation
     from metabrowser.git.tree_source import GitRevisionSubject
@@ -185,18 +197,34 @@ class OriginStore(TypedDict):
     refreshing: bool
 
 
+# Bounded retry attempts when another process claims the source reservation in the
+# narrow race window between waiting outside StoreTurn and acquiring StoreTurn (R10).
+_RESERVATION_RACE_ATTEMPTS: Final = 3
+
+
 class CheckoutStoreError(Exception):
     """A checkout's store could not be acquired. ``code`` is an :data:`AcquisitionFailure`.
 
     ``str()`` is safe to show only for ``refreshing_elsewhere``, where it can name the
     cache's reservation lock for a reader to find its holder. ``hint`` is what the
     origin's provider says to do about it, a clause safe to show, or ``None``.
+    ``remote_state`` and ``cause`` preserve the specific remote classification (R31).
     """
 
-    def __init__(self, code: AcquisitionFailure, message: str, *, hint: str | None = None) -> None:
+    def __init__(
+        self,
+        code: AcquisitionFailure,
+        message: str,
+        *,
+        hint: str | None = None,
+        remote_state: RemoteFailureState | None = None,
+        cause: NetworkCause | None = None,
+    ) -> None:
         super().__init__(message)
         self.code: AcquisitionFailure = code
         self.hint = hint
+        self.remote_state: RemoteFailureState | None = remote_state
+        self.cause: NetworkCause | None = cause
 
 
 # Held weakly: a turn lives while anything holds it, a session, the GitHub plugin's
@@ -268,14 +296,40 @@ async def acquire_checkout_store(
         raise CheckoutStoreError("lender_missing", "the checkout cannot lend its objects") from exc
     except RemoteAccessError as exc:
         unreadable = "the repository could not be read from its origin"
+        raw_cause = exc.__cause__
+        cause_text = str(getattr(raw_cause, "stderr_summary", "") or raw_cause or "")
+        cause = classify(cause_text) if cause_text else None
         if exc.state == "not_found_or_private":
             # What to do is the provider's to say, as the command line's refusal has it:
             # for GitHub, how to sign gh in, or which account it is signed in as.
             hint = provider_credential_hint(source.normalized)
-            raise CheckoutStoreError("not_found_or_private", unreadable, hint=hint) from exc
-        raise CheckoutStoreError("network_error", unreadable) from exc
+            raise CheckoutStoreError(
+                "not_found_or_private",
+                unreadable,
+                hint=hint,
+                remote_state=exc.state,
+                cause=cause,
+            ) from exc
+        if exc.state == "timed_out":
+            raise CheckoutStoreError(
+                "timed_out",
+                unreadable,
+                remote_state=exc.state,
+                cause=cause or "connect_timeout",
+            ) from exc
+        raise CheckoutStoreError(
+            "network_error",
+            unreadable,
+            remote_state=exc.state,
+            cause=cause or _cause_for_remote_state(exc.state),
+        ) from exc
     except GitTimeoutError as exc:
-        raise CheckoutStoreError("timed_out", "the acquisition ran out its deadline") from exc
+        raise CheckoutStoreError(
+            "timed_out",
+            "the acquisition ran out its deadline",
+            remote_state="timed_out",
+            cause="stalled",
+        ) from exc
     except GitError as exc:
         raise CheckoutStoreError("git_failed", "Git could not prepare the store") from exc
     except LockBusyError as exc:
@@ -380,6 +434,47 @@ def _cached(source: GitSource, home: Path) -> PublishedSource | None:
         return None
 
 
+def _cause_for_remote_state(state: RemoteFailureState) -> NetworkCause | None:
+    mapping: dict[str, NetworkCause] = {
+        "network_unreachable": "network_unreachable",
+        "connection_interrupted": "connection_reset",
+        "tls_failed": "tls_failed",
+        "timed_out": "connect_timeout",
+        "server_error": "server_error",
+        "rate_limited": "rate_limited",
+        "proxy_auth_required": "proxy_auth_required",
+    }
+    return mapping.get(state)
+
+
+def _reservation_held_elsewhere(source: GitSource, home: Path) -> bool:
+    """Non-blocking probe of whether another process currently holds *source*'s reservation."""
+
+    from metabrowser.cache.identity import source_identity
+    from metabrowser.cache.layout import retain_cache_for_read
+    from metabrowser.cache.locks import (
+        LockBusyError,
+        source_acquisition_lock,
+        source_acquisition_lock_name,
+    )
+    from metabrowser.home import PrivateStorageError, StorageDirectoryError
+
+    source_id = source_identity(source.transport, source.normalized)
+    try:
+        if (
+            not retain_cache_for_read(home)
+            or not (home / source_acquisition_lock_name(source_id)).exists()
+        ):
+            return False
+        lock = source_acquisition_lock(home, source_id)
+    except LockBusyError:
+        return True
+    except (PrivateStorageError, StorageDirectoryError, OSError):
+        return False
+    lock.release()
+    return False
+
+
 class CheckoutStore:
     """One served checkout's store of its origin: acquiring it, and its session once made.
 
@@ -390,18 +485,29 @@ class CheckoutStore:
     fetch, and follows and probes nothing.
     """
 
-    def __init__(self, root: Path, coordinator: RefreshCoordinator, *, serving: bool) -> None:
+    def __init__(
+        self,
+        root: Path,
+        coordinator: RefreshCoordinator,
+        *,
+        serving: bool,
+        connectivity: ConnectivityCoordinator | None = None,
+    ) -> None:
         self.root = root
         self._coordinator = coordinator
         self._serving = serving
+        self._connectivity = connectivity if connectivity is not None else current_connectivity()
+        self._unsubscribe_connectivity: Callable[[], None] | None = None
         self._origin: _Origin | None = None
         self._opened = False
         self._absent: OriginAbsence | None = None
         # What the origin's provider says to do about the last failure, if anything.
         self._hint: str | None = None
-        # When the acquisition last failed, on the loop's clock, and how many times in a
-        # row it has: what the next unasked try waits for (:meth:`retry_at`).
+        # When the acquisition last failed, on both the loop's clock and wall clock (R7),
+        # the connectivity recovery epoch at that failure, and how many failures in a row.
         self._failed_at: float | None = None
+        self._failed_at_wall: float | None = None
+        self._failed_recovery_epoch: int = 0
         self._failures = 0
         # Whether an acquisition this store asked for has yet to end, and the event set
         # each time one ends, however it ends, for the timer to look again.
@@ -415,6 +521,38 @@ class CheckoutStore:
         self._opening = asyncio.Lock()
         self._tasks: list[asyncio.Task[None]] = []
         self._key = "checkout-store:" + hashlib.sha256(str(root).encode()).hexdigest()[:24]
+
+    def _coord(self) -> ConnectivityCoordinator | None:
+        return self._connectivity or current_connectivity()
+
+    def _wall_time(self) -> float:
+        coord = self._coord()
+        if coord is not None:
+            return coord.now_epoch()
+        return time.time()
+
+    def _is_manual_offline(self) -> bool:
+        coord = self._coord()
+        if coord is not None:
+            return coord.manual_offline
+        return is_manual_offline()
+
+    def _subscribe_connectivity(self) -> None:
+        if self._unsubscribe_connectivity is not None:
+            return
+        coord = self._coord()
+        if coord is None:
+            return
+        loop = asyncio.get_running_loop()
+
+        def _on_event(event: ConnectivityEvent) -> None:
+            if event.kind not in {"recovered", "wake", "manual_offline", "hint"}:
+                return
+            if not loop.is_closed():
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(self._settled.set)
+
+        self._unsubscribe_connectivity = coord.subscribe(_on_event)
 
     # ── What the routes read ────────────────────────────────────
 
@@ -519,7 +657,12 @@ class CheckoutStore:
         await self.ensure_open()
         if self._closed or not self._fetchable():
             return
-        if self.session is None and self._absent not in _NOT_RETRIED_UNASKED:
+        self._subscribe_connectivity()
+        if (
+            not self._is_manual_offline()
+            and self.session is None
+            and self._absent not in _NOT_RETRIED_UNASKED
+        ):
             self.request_acquisition()
         await self._keep_fresh()
 
@@ -564,35 +707,82 @@ class CheckoutStore:
     async def _acquire_job(self) -> None:
         origin = self._origin
         assert origin is not None and origin.source is not None and origin.home is not None
-        # Not background work at the store: a pull request's job that needs this store
-        # waits for it and then finds it made, where stopping this would start it again.
+        source, home = origin.source, origin.home
         try:
-            async with store_turn(origin.home, origin.source)(lambda: False, acquisition=True):
-                await self._acquire(origin.source, origin.home)
+            await self._acquire_outer(source, home)
         finally:
             self._pending = False
             self._settled.set()
 
-    async def _acquire(self, source: GitSource, home: Path) -> None:
-        """Acquire the store and adopt it, or record why not. The caller holds the store's turn."""
+    async def _acquire_outer(self, source: GitSource, home: Path) -> None:
+        """Wait for any cross-process reservation OUTSIDE StoreTurn, then acquire under it (R10).
+
+        Keeps StoreTurn non-preemptible (``acquisition=True``) so
+        ``StoreTurn.read_during_acquisition()`` remains intact, while never blocking
+        other store jobs behind a cross-process cold reservation wait.
+        """
 
         from metabrowser.cache.acquire import AcquiringElsewhereError, wait_for_source_reservation
+        from metabrowser.cache.layout import FutureLayoutFormatError
         from metabrowser.cache.locks import LockBusyError
         from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
-        try:
+        for attempt in range(_RESERVATION_RACE_ATTEMPTS):
+            if self._closed or self._is_manual_offline():
+                return
             try:
-                # Another process's cold open is waited out holding no network slot.
+                # Another process's cold open is waited out holding neither StoreTurn nor a slot.
                 await wait_for_source_reservation(source, home=home)
-            except AcquiringElsewhereError as exc:
-                raise CheckoutStoreError("refreshing_elsewhere", str(exc)) from exc
+            except AcquiringElsewhereError:
+                log.info("the checkout's store was not acquired: refreshing_elsewhere")
+                self._failed("refreshing_elsewhere", None)
+                return
             except (LockBusyError, PrivateStorageError, StorageDirectoryError, OSError):
                 # The acquisition that follows meets the same condition and reports it.
                 log.debug("could not wait for another cold open", exc_info=True)
+            if self._closed or self._is_manual_offline():
+                return
+            # Not background work at the store: a pull request's job that needs this store
+            # waits for it and then finds it made, where stopping this would start it again.
+            async with store_turn(home, source)(lambda: False, acquisition=True):
+                if self.session is not None or self._closed:
+                    return
+                try:
+                    cached = await asyncio.to_thread(_cached, source, home)
+                except FutureLayoutFormatError as exc:
+                    kind = "configuration" if exc.storage == "configuration" else "cache"
+                    self._failed(
+                        "newer_cache",
+                        f"{kind} format {exc.found} is newer than supported {exc.supported}",
+                    )
+                    return
+                if cached is not None:
+                    await self._adopt(cached)
+                    return
+                if attempt + 1 < _RESERVATION_RACE_ATTEMPTS and await asyncio.to_thread(
+                    _reservation_held_elsewhere, source, home
+                ):
+                    # Another process grabbed the reservation in the narrow race window;
+                    # release StoreTurn before waiting again.
+                    continue
+                await self._acquire(source, home)
+                return
+
+    async def _acquire(self, source: GitSource, home: Path) -> None:
+        """Acquire the store and adopt it, or record why not. The caller holds the store's turn."""
+
+        from metabrowser.cache import acquire
+
+        remote_url = acquire.remote_url_for(source)
+        host_port = host_port_from_url(remote_url)
+        coord = self._coord()
+        try:
             async with self._coordinator.slot():
                 published = await acquire_checkout_store(source, home=home, checkout=self.root)
         except CheckoutStoreError as exc:
             log.info("the checkout's store was not acquired: %s", exc.code)
+            if coord is not None and host_port is not None and exc.cause is not None:
+                coord.record_failure(host_port[0], exc.cause)
             self._failed(exc.code, exc.hint)
             return
         except asyncio.CancelledError:
@@ -601,29 +791,60 @@ class CheckoutStore:
             log.exception("acquiring the checkout's store failed")
             self._failed("fetch_failed", None)
             return
+        if coord is not None and host_port is not None:
+            coord.record_success(host_port[0])
         await self._adopt(published)
 
     def _failed(self, reason: AcquisitionFailure, hint: str | None) -> None:
         self._absent = reason
         self._hint = hint
         self._failed_at = asyncio.get_running_loop().time()
+        self._failed_at_wall = self._wall_time()
+        coord = self._coord()
+        self._failed_recovery_epoch = coord.recovery_epoch if coord is not None else 0
         self._failures += 1
 
-    def retry_at(self) -> float | None:
-        """When the next unasked try of a failed acquisition is due, on the loop's clock.
+    def retry_due_in(self) -> float | None:
+        """Seconds until the next unasked try of a failed acquisition, honoring wall-clock wake drift (R7).
 
-        ``STORE_IDLE_REFRESH_S`` after the attempt ended, and twice as long after each
-        failure in a row, up to :data:`ACQUISITION_RETRY_CAP_S`. ``None`` when nothing has
-        failed, and for a failure only a reader's refresh tries again
-        (:data:`_NOT_RETRIED_UNASKED`). The timer and a visible page's own ask both wait
-        for it; a reader's refresh waits for nothing.
+        Returns ``0.0`` immediately when wall-clock time has passed the backoff delay or
+        when :class:`~metabrowser.connectivity.ConnectivityCoordinator` recorded a wake or
+        recovery since the failure. Returns ``None`` when nothing has failed or the
+        failure is in :data:`_NOT_RETRIED_UNASKED`.
         """
 
         failed = self._failed_at
         if failed is None or self._absent in _NOT_RETRIED_UNASKED:
             return None
+        coord = self._coord()
+        if coord is not None and coord.recovery_epoch != self._failed_recovery_epoch:
+            return 0.0
         doubled = STORE_IDLE_REFRESH_S * 2 ** min(self._failures - 1, 32)
-        return failed + min(doubled, ACQUISITION_RETRY_CAP_S)
+        delay = min(doubled, ACQUISITION_RETRY_CAP_S)
+        mono_elapsed = max(0.0, asyncio.get_running_loop().time() - failed)
+        wall_elapsed = (
+            max(0.0, self._wall_time() - self._failed_at_wall)
+            if self._failed_at_wall is not None
+            else 0.0
+        )
+        elapsed = max(mono_elapsed, wall_elapsed)
+        return max(delay - elapsed, 0.0)
+
+    def retry_at(self) -> float | None:
+        """When the next unasked try of a failed acquisition is due, on the loop's clock.
+
+        ``STORE_IDLE_REFRESH_S`` after the attempt ended, and twice as long after each
+        failure in a row, up to :data:`ACQUISITION_RETRY_CAP_S`, shortened immediately by
+        wall-clock sleep/wake drift or connectivity recovery (:meth:`retry_due_in`).
+        ``None`` when nothing has failed, and for a failure only a reader's refresh tries
+        again (:data:`_NOT_RETRIED_UNASKED`). The timer and a visible page's own ask both
+        wait for it; a reader's refresh waits for nothing.
+        """
+
+        remaining = self.retry_due_in()
+        if remaining is None:
+            return None
+        return asyncio.get_running_loop().time() + remaining
 
     async def _adopt(self, published: PublishedSource) -> None:
         from metabrowser.cache.served_mirror import StoreMirror
@@ -645,6 +866,7 @@ class CheckoutStore:
             follow_elsewhere=self._serving,
             store_turn=store_turn(origin.home, origin.source),
             owns=owns,
+            connectivity=self._coord(),
         )
         try:
             await session.observe()
@@ -659,6 +881,7 @@ class CheckoutStore:
         self._absent = None
         self._hint = None
         self._failed_at = None
+        self._failed_at_wall = None
         self._failures = 0
         set_origin_session(self.root, session)
 
@@ -667,31 +890,58 @@ class CheckoutStore:
 
         An origin that could not be reached when the folder opened is asked again no more
         often than a store with no page visible is fetched, and less often each time it
-        fails again (:meth:`retry_at`). So is a checkout that could not lend: a partial
+        fails again (:meth:`retry_due_in`). So is a checkout that could not lend: a partial
         clone can be made whole, and one that borrowed objects can repack, and the check
         that refused it reads a few of its files. A failure that is not tried again
-        unasked waits here for the acquisition a reader's refresh starts.
+        unasked waits here for the acquisition a reader's refresh starts. Under
+        ``manual_offline``, sleeps quietly until manual offline is disabled; wakes
+        immediately when connectivity recovers or after sleep/wake drift (R7).
         """
 
-        loop = asyncio.get_running_loop()
         while self.session is None:
             self._settled.clear()
+            if self._is_manual_offline():
+                await self._settled.wait()
+                continue
+            if (
+                not self._pending
+                and self._failed_at is None
+                and self._absent not in _NOT_RETRIED_UNASKED
+            ):
+                try:
+                    self.request_acquisition()
+                except RuntimeError:
+                    return
             # While one runs, the last failure's time says nothing of the next try.
-            due = None if self._pending else self.retry_at()
-            if due is None and (self._pending or self._failed_at is None):
+            wait = None if self._pending else self.retry_due_in()
+            if wait is None and (self._pending or self._failed_at is None):
                 # One runs, or was stopped before it began or ended: looked at again
                 # after an idle interval, in case its end never arrives.
-                due = loop.time() + STORE_IDLE_REFRESH_S
-            wait = None if due is None else max(due - loop.time(), 0.0)
+                wait = STORE_IDLE_REFRESH_S
             try:
                 await asyncio.wait_for(self._settled.wait(), wait)
             except TimeoutError:
                 # A try that ended in the same loop iteration as the timeout, one a page's
                 # own ask started, still times the wait out: its end moved when the next
                 # is due, so that is worked out again before anything starts.
-                if self._settled.is_set():
+                if self._settled.is_set() or self._is_manual_offline():
                     continue
                 if self.session is None:
+                    try:
+                        self.request_acquisition()
+                    except RuntimeError:
+                        return
+            else:
+                # Woken by _settled (either an attempt ended or ConnectivityCoordinator
+                # signaled wake/recovery/manual_offline change): if now immediately due,
+                # start the retry without waiting another full idle interval.
+                if (
+                    self.session is None
+                    and not self._pending
+                    and not self._is_manual_offline()
+                    and self._absent not in _NOT_RETRIED_UNASKED
+                    and (self._failed_at is None or self.retry_due_in() == 0.0)
+                ):
                     try:
                         self.request_acquisition()
                     except RuntimeError:
@@ -707,11 +957,13 @@ class CheckoutStore:
 
         With a store it is the store session's answer, as a mirror's. Without one it
         starts or joins the acquisition; a page's own ask starts none before the timer's
-        own next try of one that failed (:meth:`retry_at`), so a visible page asks a
+        own next try of one that failed (:meth:`retry_due_in`), so a visible page asks a
         failing origin no more often than a hidden one. The second value is how a pull
         request's refresh was answered, which only a commit's fetch asks for.
         """
 
+        if self._is_manual_offline():
+            return ("fresh" if purpose == "commit" else "not_due"), None
         session = self.session
         if session is not None:
             if purpose == "commit":
@@ -727,8 +979,8 @@ class CheckoutStore:
         if not self._opened:
             return "joined", None
         if purpose == "page" and self._failed_at is not None:
-            due = self.retry_at()
-            if due is None or asyncio.get_running_loop().time() < due:
+            remaining = self.retry_due_in()
+            if remaining is None or remaining > 0:
                 return "not_due", None
         return self.request_acquisition(), None
 
@@ -736,6 +988,9 @@ class CheckoutStore:
         """Stop the timer and any probe, and leave the working tree served."""
 
         self._closed = True
+        unsubscribe, self._unsubscribe_connectivity = self._unsubscribe_connectivity, None
+        if unsubscribe is not None:
+            unsubscribe()
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -824,7 +1079,12 @@ async def lifespan_checkout_store(app: Any) -> AsyncGenerator[None]:
     if checkout is not None and coordinator is not None and origin_store_wanted():
         # Nothing an earlier application in this process kept for the root is this one's.
         set_origin_session(checkout.root, None)
-        store = CheckoutStore(checkout.root, coordinator, serving=_serving)
+        store = CheckoutStore(
+            checkout.root,
+            coordinator,
+            serving=_serving,
+            connectivity=connectivity_coordinator(app) or current_connectivity(),
+        )
         app.state.checkout_store = store
         # A switch of what the folder serves opens the store first, so a ref named as
         # the application starts reads the origin's from it.

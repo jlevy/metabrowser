@@ -324,10 +324,16 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             assert started.status_code == 202
             recorded["unreachable_started"] = started.json()
             recorded["unreachable_after"] = _settle(client)
-            # A commit this stale mirror lacks: a page's own request fetches for it,
-            # because the last fetch is older than the freshness window, and the fetch
-            # cannot run.
-            asked = _commit_fetch(client)
+            # Right after a failed fetch in the same session, an automatic commit fetch
+            # honors the failure hold rather than launching a second doomed fetch (R21).
+            held_commit = answer(_commit_fetch(client))
+            assert (held_commit["status"], held_commit["body"]["refresh"]) == (200, "fresh")
+            # Once the failure hold has elapsed on a stale mirror whose origin is gone,
+            # a page's own request for a missing commit fetches once and fails cleanly.
+            past_hold = time.monotonic() + FRESHNESS_WINDOW_S * 4
+            with monkeypatch.context() as expired:
+                expired.setattr("metabrowser.mirror_refresh._monotonic", lambda: past_hold)
+                asked = _commit_fetch(client)
             recorded["commit_stale_started"] = answer(asked)
             recorded["commit_stale_unfetched"] = _settle(client)
         # A URL selection the mirror lacked when the page opened: a branch the origin

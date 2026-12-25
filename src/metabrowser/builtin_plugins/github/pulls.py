@@ -1673,6 +1673,15 @@ def _keep_stamp(
 ) -> None:
     try:
         stamp = PullRefreshStamp.model_validate(fields)
+        if stamp.outcome == "rate_limited":
+            gh_budget.write_persisted_rate_hold(
+                published.home,
+                published.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
         write_pull_refresh(
             published.home, published.slug, number, stamp, expected=expected, timing=timing
         )
@@ -1722,7 +1731,8 @@ async def open_pull_request(
     """The pin of pull request *number*, from its record, fetching only as *fetch* allows.
 
     ``if_missing`` answers from a cached record whose head the store has, with no call
-    to gh or the network; otherwise, and always for ``always``, it refreshes first. A
+    to gh or the network; ``never`` answers only from such a cached record and refuses
+    without contacting GitHub when none is usable; ``always`` refreshes first. A
     refresh that fails beside such a record answers from it and says why. Raises only
     :class:`PullDataError`.
     """
@@ -1734,8 +1744,13 @@ async def open_pull_request(
         )
     except GitError as exc:
         raise _git_failure(number, exc) from exc
-    if usable and isinstance(record, PullRecord) and fetch == "if_missing":
+    if usable and isinstance(record, PullRecord) and fetch in {"if_missing", "never"}:
         return _pin(number, record)
+    if fetch == "never":
+        raise PullDataError(
+            "network_error",
+            f"pull request {number} is not cached locally and offline mode skips network fetches",
+        )
     try:
         fresh = await refresh_pull_request(published, number, adopt_current=False)
     except PullObservationSuperseded as exc:

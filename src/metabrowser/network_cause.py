@@ -25,6 +25,7 @@ runs at most once per :data:`PROBE_INTERVAL_S` per target, finishes within
 from __future__ import annotations
 
 import asyncio
+import atexit
 import contextlib
 import errno
 import ipaddress
@@ -33,11 +34,13 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Final, Literal
+from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
 from metabrowser import event_log
@@ -352,9 +355,42 @@ CONTROL_TARGET: Final = ("captive.apple.com", 80)
 _OFF: Final = frozenset({"0", "false", "no", "off"})
 # The variables gh's Go HTTP client reads for an https request, upper case first
 # (``golang.org/x/net/http/httpproxy``): it ignores ``ALL_PROXY`` and honors ``NO_PROXY``.
+# Git (curl) also honors ``ALL_PROXY`` / ``all_proxy`` and ``HTTP_PROXY`` / ``http_proxy``
+# for plain HTTP; :func:`probe_target_for` selects the appropriate chain via
+# *honor_all_proxy*.
 _PROXY_VARIABLES: Final = ("HTTPS_PROXY", "https_proxy")
+_CURL_HTTPS_PROXY_VARIABLES: Final = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")
+_CURL_HTTP_PROXY_VARIABLES: Final = ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy")
 _NO_PROXY_VARIABLES: Final = ("NO_PROXY", "no_proxy")
 _UNREACHABLE_ERRNOS: Final = frozenset({errno.ENETUNREACH, errno.EHOSTUNREACH})
+
+# Dedicated bounded executor for blocking ``socket.getaddrinfo`` calls inside probes so
+# timed-out DNS lookups never leak threads into the default loop executor.
+DNS_PROBE_MAX_WORKERS: Final = 2
+_dns_executor_lock = threading.Lock()
+_dns_pool: ThreadPoolExecutor | None = None
+
+
+def _dns_executor() -> ThreadPoolExecutor:
+    """Return the lazily initialized bounded executor for probe DNS lookups."""
+
+    global _dns_pool
+    with _dns_executor_lock:
+        if _dns_pool is None:
+            executor = ThreadPoolExecutor(
+                max_workers=DNS_PROBE_MAX_WORKERS,
+                thread_name_prefix="metab-dns-probe",
+            )
+            atexit.register(executor.shutdown, wait=False, cancel_futures=True)
+            _dns_pool = executor
+        return _dns_pool
+
+
+def _resolve_dns(host: str, port: int) -> list[Any]:
+    """Run blocking TCP stream name resolution for :func:`_resolve_and_connect`."""
+
+    return socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+
 
 type ProbeVerdict = Literal[
     "reachable",
@@ -379,6 +415,65 @@ _VERDICT_OF: Final[Mapping[AttemptResult, ProbeVerdict]] = {
     "unreachable": "network_unreachable",
     "failed": "connect_failed",
 }
+# Deterministic failure ranking across resolved addresses so dual-stack DNS ordering
+# (e.g. an unreachable IPv6 address preceding a refused or timed-out IPv4 address) never
+# picks an arbitrary verdict from ``attempts[0]``. Lower number wins.
+_PROBE_VERDICT_RANK: Final[Mapping[ProbeVerdict, int]] = {
+    "reachable": 0,
+    "connect_refused": 1,
+    "connect_timeout": 2,
+    "network_unreachable": 3,
+    "connect_failed": 4,
+    "dns_failed": 5,
+}
+# Deterministic priority across full :data:`NetworkCause` values when merging or selecting
+# a representative cause (most specific actionable failure first).
+CAUSE_PRIORITY: Final[tuple[NetworkCause, ...]] = (
+    "tls_failed",
+    "proxy_auth_required",
+    "proxy_failed",
+    "connect_refused",
+    "connect_timeout",
+    "network_unreachable",
+    "dns_failed",
+    "connection_reset",
+    "stalled",
+    "no_answer",
+    "connect_failed",
+    "rate_limited",
+    "server_error",
+    "auth_refused",
+    "forbidden",
+    "not_found",
+    "not_signed_in",
+)
+_CAUSE_RANK: Final[Mapping[NetworkCause, int]] = {
+    cause: idx for idx, cause in enumerate(CAUSE_PRIORITY)
+}
+
+
+def rank_probe_verdict(attempts: Sequence[Attempt]) -> ProbeVerdict:
+    """Choose one deterministic :data:`ProbeVerdict` across all resolved-address *attempts*."""
+
+    if not attempts:
+        return "dns_failed"
+    if any(attempt.result == "connected" for attempt in attempts):
+        return "reachable"
+    return min(
+        (_VERDICT_OF[attempt.result] for attempt in attempts),
+        key=lambda verdict: _PROBE_VERDICT_RANK[verdict],
+    )
+
+
+def rank_causes(causes: Iterable[NetworkCause]) -> NetworkCause | None:
+    """Return the highest-priority cause from *causes*, or ``None`` if empty."""
+
+    found = list(causes)
+    if not found:
+        return None
+    return min(found, key=lambda cause: _CAUSE_RANK[cause])
+
+
 # What failed, after "GitHub could not be reached because"; ``{where}`` is the name and
 # the addresses that failed.
 _HOW: Final[Mapping[ProbeVerdict, str]] = {
@@ -548,12 +643,22 @@ def _bypasses_proxy(host: str, port: int, no_proxy: str) -> bool:
     return False
 
 
-def probe_target(environ: Mapping[str, str] | None = None) -> tuple[str, int, bool] | None:
-    """``(host, port, via_proxy)`` to probe, or ``None`` when probing is off.
+def probe_target_for(
+    host: str,
+    port: int = PROBE_PORT,
+    *,
+    environ: Mapping[str, str] | None = None,
+    honor_all_proxy: bool = False,
+    scheme: Literal["https", "http"] | None = None,
+) -> tuple[str, int, bool] | None:
+    """``(host, port, via_proxy)`` to probe for *host*:*port*, or ``None`` when probing is off.
 
-    gh connects through ``HTTPS_PROXY`` when one is set and ``NO_PROXY`` does not exempt
-    GitHub, so the probe connects to that proxy: a direct connection would test a path gh
-    does not take. The proxy URL's credentials are never read.
+    When *honor_all_proxy* is false (default, matching ``gh``'s Go HTTP client), only
+    ``HTTPS_PROXY`` / ``https_proxy`` are consulted and ``ALL_PROXY`` is ignored. When
+    *honor_all_proxy* is true (matching Git / curl), ``ALL_PROXY`` / ``all_proxy`` are
+    consulted after the scheme-specific proxy variables (``HTTPS_PROXY`` for HTTPS,
+    ``HTTP_PROXY`` for HTTP). ``NO_PROXY`` / ``no_proxy`` always exempts matching hosts.
+    Proxy URL credentials are never read.
     """
 
     env = os.environ if environ is None else environ
@@ -562,24 +667,47 @@ def probe_target(environ: Mapping[str, str] | None = None) -> tuple[str, int, bo
         return None
     if setting is not None:
         return *setting, False
+    normalized = host.strip().rstrip(".").lower()
+    if not normalized:
+        return None
     no_proxy = next((env[n] for n in _NO_PROXY_VARIABLES if env.get(n, "").strip()), "")
-    if no_proxy and _bypasses_proxy(PROBE_HOST, PROBE_PORT, no_proxy):
-        return PROBE_HOST, PROBE_PORT, False
-    for name in _PROXY_VARIABLES:
+    if no_proxy and _bypasses_proxy(normalized, port, no_proxy):
+        return normalized, port, False
+    effective_scheme = scheme or ("http" if port == 80 else "https")
+    if honor_all_proxy:
+        proxy_vars = (
+            _CURL_HTTP_PROXY_VARIABLES
+            if effective_scheme == "http"
+            else _CURL_HTTPS_PROXY_VARIABLES
+        )
+    else:
+        proxy_vars = _PROXY_VARIABLES
+    for name in proxy_vars:
         proxy = env.get(name, "").strip()
         if not proxy:
             continue
         try:
             parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
             default_port = 443 if parts.scheme == "https" else 80
-            port = parts.port or (1080 if parts.scheme.startswith("socks") else default_port)
+            proxy_port = parts.port or (1080 if parts.scheme.startswith("socks") else default_port)
         except ValueError:
             continue
         if parts.hostname:
-            return parts.hostname, port, True
-        # gh takes the first set variable whole, so an unusable one is no proxy at all.
+            return parts.hostname, proxy_port, True
+        # Take the first set variable whole, so an unusable one is no proxy at all.
         break
-    return PROBE_HOST, PROBE_PORT, False
+    return normalized, port, False
+
+
+def probe_target(environ: Mapping[str, str] | None = None) -> tuple[str, int, bool] | None:
+    """``(host, port, via_proxy)`` to probe for GitHub, or ``None`` when probing is off.
+
+    gh connects through ``HTTPS_PROXY`` when one is set and ``NO_PROXY`` does not exempt
+    GitHub, so the probe connects to that proxy: a direct connection would test a path gh
+    does not take. The proxy URL's credentials are never read.
+    """
+
+    return probe_target_for(PROBE_HOST, PROBE_PORT, environ=environ, honor_all_proxy=False)
 
 
 def control_target(
@@ -610,10 +738,16 @@ _recent: dict[tuple[str, int], ProbeResult] = {}
 _running: dict[tuple[int, str, int], asyncio.Future[ProbeResult]] = {}
 
 
-def recent_probe(environ: Mapping[str, str] | None = None) -> ProbeResult | None:
-    """The last probe of the current target, if it ran within :data:`PROBE_INTERVAL_S`."""
+def recent_probe_for(
+    host: str,
+    port: int = PROBE_PORT,
+    *,
+    environ: Mapping[str, str] | None = None,
+    honor_all_proxy: bool = False,
+) -> ProbeResult | None:
+    """The last probe of *host*:*port* (or its proxy), if it ran within :data:`PROBE_INTERVAL_S`."""
 
-    target = probe_target(environ)
+    target = probe_target_for(host, port, environ=environ, honor_all_proxy=honor_all_proxy)
     if target is None:
         return None
     found = _recent.get(target[:2])
@@ -622,39 +756,72 @@ def recent_probe(environ: Mapping[str, str] | None = None) -> ProbeResult | None
     return found
 
 
-async def probe(
-    environ: Mapping[str, str] | None = None, *, timeout_s: float = PROBE_TIMEOUT_S
+def recent_probe(environ: Mapping[str, str] | None = None) -> ProbeResult | None:
+    """The last probe of the GitHub target, if it ran within :data:`PROBE_INTERVAL_S`."""
+
+    return recent_probe_for(PROBE_HOST, PROBE_PORT, environ=environ, honor_all_proxy=False)
+
+
+async def probe_host(
+    host: str,
+    port: int = PROBE_PORT,
+    *,
+    environ: Mapping[str, str] | None = None,
+    timeout_s: float = PROBE_TIMEOUT_S,
+    honor_all_proxy: bool = False,
+    bypass_cache: bool = False,
 ) -> ProbeResult | None:
-    """Resolve and connect to the API host (or proxy); ``None`` when probing is off.
+    """Resolve and TCP-connect to *host*:*port* (or its proxy); ``None`` when probing is off.
 
-    A probe from the last :data:`PROBE_INTERVAL_S` is reused, and one under way on this
-    event loop is awaited rather than repeated. When the target cannot be reached, the
-    control host (:func:`control_target`) is tried too, all within *timeout_s*.
+    Unless *bypass_cache* is true, a probe from the last :data:`PROBE_INTERVAL_S` is
+    reused. Concurrent calls for the same target on this event loop share one in-flight
+    probe. When the target cannot be reached, the control host (:func:`control_target`) is
+    tried too, all within *timeout_s*.
 
-    Best effort: it explains a failure and must never replace it, so anything it cannot
-    do, such as a proxy whose name is not a valid host, is logged and the answer is
-    ``None``. Only a cancellation passes through.
+    Best effort: never raises except for cancellation; logs unexpected errors and returns
+    ``None``.
     """
 
     try:
-        target = probe_target(environ)
+        target = probe_target_for(host, port, environ=environ, honor_all_proxy=honor_all_proxy)
         if target is None:
             return None
-        host, port, via_proxy = target
-        found = recent_probe(environ)
-        if found is not None:
-            return found
-        key = (id(asyncio.get_running_loop()), host, port)
+        resolved_host, resolved_port, via_proxy = target
+        if not bypass_cache:
+            found = recent_probe_for(host, port, environ=environ, honor_all_proxy=honor_all_proxy)
+            if found is not None:
+                return found
+        key = (id(asyncio.get_running_loop()), resolved_host, resolved_port)
         running = _running.get(key)
         if running is None:
             control = control_target(environ, via_proxy=via_proxy)
-            running = asyncio.ensure_future(_probe(host, port, via_proxy, timeout_s, control))
+            running = asyncio.ensure_future(
+                _probe(resolved_host, resolved_port, via_proxy, timeout_s, control)
+            )
             _running[key] = running
             running.add_done_callback(lambda _: _running.pop(key, None))
         return await asyncio.shield(running)
     except Exception as exc:
         log.debug("the network probe failed: %s", exc, exc_info=True)
         return None
+
+
+async def probe(
+    environ: Mapping[str, str] | None = None, *, timeout_s: float = PROBE_TIMEOUT_S
+) -> ProbeResult | None:
+    """Resolve and connect to the GitHub API host (or proxy); ``None`` when probing is off.
+
+    Wrapper around :func:`probe_host` for :data:`PROBE_HOST` with ``honor_all_proxy=False``
+    to match ``gh``'s Go HTTP client.
+    """
+
+    return await probe_host(
+        PROBE_HOST,
+        PROBE_PORT,
+        environ=environ,
+        timeout_s=timeout_s,
+        honor_all_proxy=False,
+    )
 
 
 async def _connect(address: tuple[str, int], family: int, deadline: float) -> Attempt:
@@ -694,7 +861,7 @@ async def _resolve_and_connect(
     started = time.perf_counter()
     try:
         infos = await asyncio.wait_for(
-            loop.getaddrinfo(host, port, type=socket.SOCK_STREAM),
+            loop.run_in_executor(_dns_executor(), _resolve_dns, host, port),
             timeout=max(0.001, deadline - time.monotonic()),
         )
         dns_ms = round((time.perf_counter() - started) * 1000, 1)
@@ -709,11 +876,7 @@ async def _resolve_and_connect(
         attempts = tuple(
             await asyncio.gather(*(_connect(addr, fam, deadline) for fam, addr in targets))
         )
-        if any(a.result == "connected" for a in attempts):
-            verdict = "reachable"
-        else:
-            # Every address failed; the first one's way of failing names the verdict.
-            verdict = _VERDICT_OF[attempts[0].result]
+        verdict = rank_probe_verdict(attempts)
     return ProbeResult(
         host=host,
         port=port,
@@ -762,10 +925,12 @@ def forget_probes() -> None:
 
 __all__ = [
     "CAUSES",
+    "CAUSE_PRIORITY",
     "GITHUB_API_HOST",
     "CONTROL_ENV",
     "CONTROL_TARGET",
     "CONTROL_TIMEOUT_S",
+    "DNS_PROBE_MAX_WORKERS",
     "PROBE_ADDRESSES",
     "PROBE_ENV",
     "PROBE_HOST",
@@ -786,8 +951,13 @@ __all__ = [
     "forget_probes",
     "http_status",
     "probe",
+    "probe_host",
     "probe_target",
+    "probe_target_for",
+    "rank_causes",
+    "rank_probe_verdict",
     "reason",
     "recent_probe",
+    "recent_probe_for",
     "remember_probe",
 ]

@@ -64,6 +64,7 @@ from metabrowser.cli.selection import (
 from metabrowser.cli.selection_href import selection_view_href
 from metabrowser.cli.serve import serve_until_interrupted, stop_on_interrupt
 from metabrowser.cli.show_cli import git_wire_candidates
+from metabrowser.connectivity import is_manual_offline
 from metabrowser.dotenv import load_dotenv_chain
 from metabrowser.errors import CLIError
 from metabrowser.git.process import GitError, GitTimeoutError, GitUnavailableError
@@ -203,8 +204,9 @@ async def _select(
     pull: PullOpen | None = None
     if selection.pull_request is not None:
         number = selection.pull_request
-        fetch: PullRequestFetch = "if_missing"
-        if selection.kind != "pull-request":
+        manual_offline = is_manual_offline()
+        fetch: PullRequestFetch = "never" if manual_offline else "if_missing"
+        if not manual_offline and selection.kind != "pull-request":
             # A commit inside the pull request that the mirror lacks can be newer than
             # the cached record, and only a refresh fetches refs/pull/<n>/head, which
             # brings it: the one refresh this open makes either way.
@@ -213,7 +215,7 @@ async def _select(
                 fetch = "always"
         reading = (
             saying_while_waiting(f"reading pull request {number}")
-            if serving
+            if serving and fetch != "never"
             else contextlib.nullcontext()
         )
         async with reading:

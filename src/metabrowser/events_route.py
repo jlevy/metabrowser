@@ -5,7 +5,7 @@ This module owns:
 * ``GET /api/events`` — global inventory SSE stream backed by the
   application-owned inventory coordinator. Emits an ``fs.snapshot`` on
   connect, then projects provider invalidations into ``fs.change`` ops.
-  A heartbeat comment after ``SSE_HEARTBEAT_INTERVAL_S`` without an event.
+  A named ``heartbeat`` event after ``SSE_HEARTBEAT_INTERVAL_S`` without an event.
   Reconnects receive a new coherent snapshot boundary;
   pre-snapshot deltas are never replayed after it.
 * ``GET /api/catalog`` — one-shot Quick File universe. A filesystem
@@ -72,7 +72,6 @@ from metabrowser.events import (
     FsUpsert,
     RingBuffer,
     StreamEvent,
-    encode_heartbeat_comment,
     encode_sse,
 )
 from metabrowser.file_watches import (
@@ -169,6 +168,9 @@ def _git_revision_subject() -> GitRevisionSubject | None:
 RING_BUFFER_CAPACITY = SSE_RING_BUFFER_CAPACITY
 PER_CONNECTION_QUEUE_SIZE = SSE_PER_CONNECTION_QUEUE_SIZE
 HEARTBEAT_INTERVAL_S = SSE_HEARTBEAT_INTERVAL_S
+# Named SSE keepalive frame so browser EventSource listeners observe liveness
+# (colon comments are invisible to JS EventSource and cannot drive a silence watchdog).
+_SSE_HEARTBEAT_FRAME = b"event: heartbeat\ndata: {}\n\n"
 
 VALID_SCOPES: tuple[str, ...] = (
     "root-depth-2",
@@ -873,7 +875,7 @@ async def _stream_events(
                     client_str,
                 )
             except TimeoutError:
-                yield encode_heartbeat_comment()
+                yield _SSE_HEARTBEAT_FRAME
     finally:
         bus.detach_connection(queue)
         LOG.debug("sse: detached client=%s conns=%d", client_str, bus.connection_count())

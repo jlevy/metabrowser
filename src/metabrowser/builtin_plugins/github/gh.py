@@ -40,6 +40,7 @@ import hmac
 import json
 import logging
 import os
+import random
 import re
 import secrets
 import shutil
@@ -56,6 +57,7 @@ from typing import Any, Final, Literal
 from metabrowser import event_log, network_cause
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
+from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.git.process import (
     complete_process_group,
     spawn_tool,
@@ -77,6 +79,19 @@ GH_API_TIMEOUT_S: Final[float] = 30.0
 GH_API_MAX_BYTES: Final[int] = 8 * 1024 * 1024
 GH_HOSTNAME: Final = "github.com"
 GITHUB_API_VERSION: Final = "2022-11-28"
+# Local zero-network commands that must run even under manual offline mode and never update
+# ConnectivityCoordinator host reachability.
+_LOCAL_GH_COMMANDS: Final[frozenset[tuple[str, ...]]] = frozenset(
+    {("--version",), ("stack", "--version")}
+)
+# Bounded fast-fail transient retry (D6): at most 1 retry after 0.3–0.6 s jitter ONLY when
+# the first attempt failed fast (< 3.0 s) and the coordinator is not offline/manual_offline.
+# GraphQL gateway 502s (often 10.5 s and billed 1 point) are never retried; REST retries
+# 502/503/504 and connection_reset, GraphQL retries connection_reset only.
+FAST_RETRY_ELAPSED_S: Final[float] = 3.0
+FAST_RETRY_DELAY_MIN_S: Final[float] = 0.3
+FAST_RETRY_DELAY_MAX_S: Final[float] = 0.6
+_FAST_RETRY_REST_STATUSES: Final[frozenset[int]] = frozenset({502, 503, 504})
 _READ_CHUNK_BYTES: Final[int] = 64 * 1024
 _STDERR_MAX_BYTES: Final[int] = 16 * 1024
 _ACCOUNT_MAX_BYTES: Final[int] = 64 * 1024
@@ -319,6 +334,58 @@ async def _read_capped(
     return b"".join(chunks), overflowed
 
 
+def _is_local_command(args: Sequence[str]) -> bool:
+    return tuple(args) in _LOCAL_GH_COMMANDS
+
+
+def _record_gh_success() -> None:
+    coord = current_connectivity()
+    if coord is not None:
+        coord.record_success(network_cause.GITHUB_API_HOST)
+
+
+def _record_gh_failure(exc: GhError, *, probe: network_cause.ProbeResult | None = None) -> None:
+    coord = current_connectivity()
+    if coord is None or coord.manual_offline:
+        return
+    if not (isinstance(exc, GhServerError) or exc.state == "network_error"):
+        return
+    # Server errors confirm the host answered over TCP/TLS, so never attach an older
+    # unreachable probe that would flip degraded -> offline.
+    effective_probe = (
+        None
+        if isinstance(exc, GhServerError)
+        else (probe if probe is not None else network_cause.recent_probe())
+    )
+    coord.record_failure(network_cause.GITHUB_API_HOST, exc.cause, probe=effective_probe)
+
+
+def _fast_retry_delay_s() -> float:
+    return random.uniform(FAST_RETRY_DELAY_MIN_S, FAST_RETRY_DELAY_MAX_S)
+
+
+def _should_fast_retry(exc: GhError, *, elapsed_s: float, graphql: bool) -> bool:
+    """Whether a fast-failing transient error qualifies for one bounded retry (D6)."""
+
+    if elapsed_s >= FAST_RETRY_ELAPSED_S:
+        return False
+    if is_manual_offline():
+        return False
+    coord = current_connectivity()
+    if coord is not None and coord.host_state(network_cause.GITHUB_API_HOST).state in {
+        "offline",
+        "manual_offline",
+    }:
+        return False
+    # Never retry when a fresh probe already proved the host is unreachable.
+    if exc.cause == "connection_reset":
+        probe = network_cause.recent_probe()
+        return probe is None or probe.reachable
+    return (
+        not graphql and isinstance(exc, GhServerError) and exc.status in _FAST_RETRY_REST_STATUSES
+    )
+
+
 async def _run(
     args: Sequence[str],
     *,
@@ -335,6 +402,14 @@ async def _run(
     records its status and cost, and the result carries it.
     """
 
+    if not _is_local_command(args) and is_manual_offline():
+        raise _noted(
+            GhError(
+                "Offline mode is active; outbound GitHub CLI calls are disabled.",
+                state="network_error",
+                cause="network_unreachable",
+            )
+        )
     exe = gh_executable()
     if exe is None:
         raise GhUnavailableError
@@ -439,7 +514,9 @@ async def _explained_silence(silence: GhError, *, timeout_s: float) -> GhError:
             state="network_error",
             cause=found.cause,
         )
-    return _noted(_counted(failure))
+    result = _noted(_counted(failure))
+    _record_gh_failure(result, probe=found)
+    return result
 
 
 def _counted(failure: GhError) -> GhError:
@@ -654,7 +731,13 @@ async def run_gh(
 
     completed = await _run(args, timeout_s=timeout_s, max_bytes=max_bytes)
     if completed.returncode != 0:
+        if not _is_local_command(args):
+            diagnosed = _diagnosed_failure(completed.stderr.decode("utf-8", errors="replace"))
+            if diagnosed is not None:
+                _record_gh_failure(diagnosed)
         raise GhError(f"gh exited {completed.returncode}")
+    if not _is_local_command(args):
+        _record_gh_success()
     return completed.stdout
 
 
@@ -877,24 +960,38 @@ async def gh_api(path: str, *, etag: str | None = None, now: datetime | None = N
             raise ValueError("not an ETag")
         args += ["-H", f"If-None-Match: {etag}"]
     args.append(path)
-    completed = await _run(
-        args, timeout_s=GH_API_TIMEOUT_S, max_bytes=GH_API_MAX_BYTES, answer="rest"
-    )
-    read = completed.answer
-    if read is None:
-        raise _failure_without_response(completed)
-    response = read.response
-    moment = now or datetime.now(UTC)
-    gh_budget.observe(response.headers, resource="core")
-    gh_budget.spent(read.cost, now=moment)
-    refused = _refusal(response, now=moment)
-    if refused is not None:
-        if refused.state == "rate_limited":
-            gh_budget.hold(refused.reset_at, now=moment)
-        elif refused.state == "not_logged_in":
-            invalidate_account_cache()
-        raise refused
-    return response
+    for attempt in range(2):
+        started = time.monotonic()
+        completed = await _run(
+            args, timeout_s=GH_API_TIMEOUT_S, max_bytes=GH_API_MAX_BYTES, answer="rest"
+        )
+        elapsed_s = time.monotonic() - started
+        read = completed.answer
+        if read is None:
+            exc = _failure_without_response(completed)
+            if attempt == 0 and _should_fast_retry(exc, elapsed_s=elapsed_s, graphql=False):
+                await asyncio.sleep(_fast_retry_delay_s())
+                continue
+            _record_gh_failure(exc)
+            raise exc
+        response = read.response
+        moment = now or datetime.now(UTC)
+        gh_budget.observe(response.headers, resource="core")
+        gh_budget.spent(read.cost, now=moment)
+        refused = _refusal(response, now=moment)
+        if refused is not None:
+            if refused.state == "rate_limited":
+                gh_budget.hold(refused.reset_at, now=moment)
+            elif refused.state == "not_logged_in":
+                invalidate_account_cache()
+            elif attempt == 0 and _should_fast_retry(refused, elapsed_s=elapsed_s, graphql=False):
+                await asyncio.sleep(_fast_retry_delay_s())
+                continue
+            _record_gh_failure(refused)
+            raise refused
+        _record_gh_success()
+        return response
+    raise AssertionError("unreachable")
 
 
 _GH_GRAPHQL_FIELDS: Final = frozenset({"query", "operationName"})
@@ -1003,70 +1100,89 @@ async def gh_graphql(
             args.extend(("-f", f"{name}={value}"))
         else:
             args.extend(("-F", f"{name}={json.dumps(value)}"))
-    completed = await _run(args, timeout_s=GH_API_TIMEOUT_S, max_bytes=max_bytes, answer="graphql")
-    read = completed.answer
-    if read is None:
-        raise _failure_without_response(completed)
-    response = read.response
-    moment = now or datetime.now(UTC)
-    gh_budget.observe(response.headers, resource="graphql")
-    # Counted before anything below can refuse the answer: GitHub charged for it.
-    gh_budget.spent(read.cost, now=moment)
-    refused = _refusal(response, now=moment)
-    if refused is not None:
-        if refused.state == "rate_limited":
-            gh_budget.hold(refused.reset_at, now=moment)
-        elif refused.state == "not_logged_in":
-            invalidate_account_cache()
-        raise refused
-    if read.json_error is not None:
-        raise GhError("GitHub answered with something other than JSON") from read.json_error
-    payload = read.payload
-    if not isinstance(payload, dict):
-        raise GhError("GitHub answered with an unreadable GraphQL response")
-    errors = payload.get("errors")
-    if errors:
-        failures = errors if isinstance(errors, list) else []
-        limited = any(
-            isinstance(error, dict)
-            and (
-                error.get("type") == "RATE_LIMITED"
-                or "rate limit" in str(error.get("message", "")).lower()
-            )
-            for error in failures
+    for attempt in range(2):
+        started = time.monotonic()
+        completed = await _run(
+            args, timeout_s=GH_API_TIMEOUT_S, max_bytes=max_bytes, answer="graphql"
         )
-        if limited:
-            reset = rate_limit_reset(GhResponse(429, response.headers, response.body), now=moment)
-            reset_at = None if reset == "unknown" else reset
-            gh_budget.hold(reset_at, now=moment)
-            raise GhError(
-                "GitHub's API rate limit is exhausted", state="rate_limited", reset_at=reset_at
+        elapsed_s = time.monotonic() - started
+        read = completed.answer
+        if read is None:
+            exc = _failure_without_response(completed)
+            if attempt == 0 and _should_fast_retry(exc, elapsed_s=elapsed_s, graphql=True):
+                await asyncio.sleep(_fast_retry_delay_s())
+                continue
+            _record_gh_failure(exc)
+            raise exc
+        response = read.response
+        moment = now or datetime.now(UTC)
+        gh_budget.observe(response.headers, resource="graphql")
+        # Counted before anything below can refuse the answer: GitHub charged for it.
+        gh_budget.spent(read.cost, now=moment)
+        refused = _refusal(response, now=moment)
+        if refused is not None:
+            if refused.state == "rate_limited":
+                gh_budget.hold(refused.reset_at, now=moment)
+            elif refused.state == "not_logged_in":
+                invalidate_account_cache()
+            _record_gh_failure(refused)
+            raise refused
+        if read.json_error is not None:
+            raise GhError("GitHub answered with something other than JSON") from read.json_error
+        payload = read.payload
+        if not isinstance(payload, dict):
+            raise GhError("GitHub answered with an unreadable GraphQL response")
+        errors = payload.get("errors")
+        if errors:
+            failures = errors if isinstance(errors, list) else []
+            limited = any(
+                isinstance(error, dict)
+                and (
+                    error.get("type") == "RATE_LIMITED"
+                    or "rate limit" in str(error.get("message", "")).lower()
+                )
+                for error in failures
             )
-        if any(
-            isinstance(error, dict)
-            and (
-                error.get("type") == "INVALID_CURSOR_ARGUMENTS"
-                or (
-                    "cursor" in str(error.get("message", "")).lower()
-                    and any(
-                        word in str(error.get("message", "")).lower()
-                        for word in ("invalid", "exist", "expired")
+            if limited:
+                reset = rate_limit_reset(
+                    GhResponse(429, response.headers, response.body), now=moment
+                )
+                reset_at = None if reset == "unknown" else reset
+                gh_budget.hold(reset_at, now=moment)
+                raise GhError(
+                    "GitHub's API rate limit is exhausted",
+                    state="rate_limited",
+                    reset_at=reset_at,
+                )
+            if any(
+                isinstance(error, dict)
+                and (
+                    error.get("type") == "INVALID_CURSOR_ARGUMENTS"
+                    or (
+                        "cursor" in str(error.get("message", "")).lower()
+                        and any(
+                            word in str(error.get("message", "")).lower()
+                            for word in ("invalid", "exist", "expired")
+                        )
                     )
                 )
-            )
-            for error in failures
-        ):
-            raise GhCursorError("GitHub could not resume the metadata cursor")
-        if any(
-            isinstance(error, dict) and error.get("type") in ("NOT_FOUND", "FORBIDDEN")
-            for error in failures
-        ):
-            raise GhError("GitHub has no readable repository here", state="not_found_or_private")
-        raise GhError("GitHub could not complete the metadata query")
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        raise GhError("GitHub answered without query data")
-    return data
+                for error in failures
+            ):
+                raise GhCursorError("GitHub could not resume the metadata cursor")
+            if any(
+                isinstance(error, dict) and error.get("type") in ("NOT_FOUND", "FORBIDDEN")
+                for error in failures
+            ):
+                raise GhError(
+                    "GitHub has no readable repository here", state="not_found_or_private"
+                )
+            raise GhError("GitHub could not complete the metadata query")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise GhError("GitHub answered without query data")
+        _record_gh_success()
+        return data
+    raise AssertionError("unreachable")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1202,14 +1318,24 @@ async def gh_active_account(*, timeout_s: float = GH_TIMEOUT_S) -> GhAccount:
             in network_cause.TRANSPORT_CAUSES
         ):
             await network_cause.probe()
-        account = parse_active_account(completed.stdout)
+        try:
+            account = parse_active_account(completed.stdout)
+        except GhError as exc:
+            _record_gh_failure(exc)
+            raise
         if account is None:
             raise GhError(_SIGN_IN_MESSAGE, state="not_logged_in")
+        if account.problem is not None:
+            _record_gh_failure(account.problem)
+        else:
+            _record_gh_success()
         gh_budget.note_account(account.login)
         return account
     if b"unknown flag" in completed.stderr:
         raise GhError(_TOO_OLD_MESSAGE, state="gh_too_old")
-    raise _failure_without_response(completed)
+    exc = _failure_without_response(completed)
+    _record_gh_failure(exc)
+    raise exc
 
 
 # How long a verified ``gh api user`` login may be reused within one process when a caller
@@ -1505,6 +1631,9 @@ __all__ = [
     "ACCOUNT_PATH",
     "ACCOUNT_VERIFY_TTL_S",
     "ENVIRONMENT_TOKENS",
+    "FAST_RETRY_DELAY_MAX_S",
+    "FAST_RETRY_DELAY_MIN_S",
+    "FAST_RETRY_ELAPSED_S",
     "GH_API_MAX_BYTES",
     "GH_API_TIMEOUT_S",
     "GH_MAX_BYTES",

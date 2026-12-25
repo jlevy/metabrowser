@@ -50,7 +50,7 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -1606,11 +1606,24 @@ def _read_refresh_ops(repository: ListedRepository) -> list[_ContributorsRefresh
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
+    now = pull_list.utc_now()
     ops = _read_refresh_ops(repository)
-    own_hold = _active_rate_hold(
-        ops, home=repository.home, source=repository.source, now=pull_list.utc_now()
-    )
-    return rate_hold(repository, own_hold)
+    own_hold = _active_rate_hold(ops, home=repository.home, source=repository.source, now=now)
+    candidates: list[PullRefreshStamp] = []
+    if (local := rate_hold(repository, own_hold)) is not None:
+        candidates.append(local)
+    if (
+        persisted := gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now)
+    ) is not None:
+        candidates.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=persisted.reset_at,
+                at=persisted.observed_at,
+            )
+        )
+    return _pick_longest_active_hold(candidates, now=now)
 
 
 def _read_latest_stamp(repository: ListedRepository) -> PullRefreshStamp | None:
@@ -1765,6 +1778,8 @@ def refresh_verdict(
     """What *ask* gets now. Blocking, never calls ``gh``."""
     effective_logins = _effective_batch_logins(repository, ask)
     if not ask.sample_oids and not effective_logins:
+        return "not_due"
+    if gh_budget.connectivity_would_defer(retry=ask.bypasses_floor):
         return "not_due"
     hold = refresh_hold(repository, ask)
     if hold is not None:
@@ -1977,6 +1992,8 @@ async def refresh_contributors(
         return
     if retry and await asyncio.to_thread(_rate_hold, repository) is not None:
         return
+    if gh_budget.connectivity_defer(retry=ask.bypasses_floor):
+        return
 
     reader: str | None = None
     try:
@@ -2108,6 +2125,16 @@ async def refresh_contributors(
             unavailable="The repository's contributors are unavailable",
         )
         note_refresh_outcome(stamp)
+        if stamp.outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="graphql",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
     await record_failure(
         partial(
             publish_contributors,

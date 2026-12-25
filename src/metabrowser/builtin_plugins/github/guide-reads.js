@@ -47,6 +47,9 @@ export const GUIDE_DOCUMENT_HOLD_MS = 6_000;
 // the description's Markdown answered before the guide's first step every time, and the
 // overview showed 6 to 151 ms after that step's answer.
 export const GUIDE_INTRODUCTION_HOLD_MS = GUIDE_DOCUMENT_HOLD_MS;
+// Bounded wait for one guided-review step fetch + body decode so a hung request
+// cannot wedge `flights` indefinitely.
+export const GUIDE_READ_TIMEOUT_MS = 15_000;
 
 // What a step's later read can answer otherwise. A note's renderer that was busy or could not
 // start renders it next time (`_rendered_note` in guided_review.py). A reference to another
@@ -96,6 +99,8 @@ export function guideAsks(subject) {
  * @param {{
  *   fetch?: (url: string, signal: AbortSignal) => Promise<{ok: boolean, text: () => Promise<string>}>,
  *   maxChars?: number,
+ *   timeoutMs?: number,
+ *   errors?: Pick<MetabrowserPublicSdk["errors"], "withRequestDeadline">,
  * }} [options]
  */
 export function createGuideReads(options = {}) {
@@ -104,6 +109,7 @@ export function createGuideReads(options = {}) {
     ((/** @type {string} */ url, /** @type {AbortSignal} */ signal) =>
       globalThis.fetch(url, { cache: "no-store", signal }));
   const maxChars = options.maxChars ?? GUIDE_KEPT_CHARS;
+  const timeoutMs = options.timeoutMs ?? GUIDE_READ_TIMEOUT_MS;
   /** @type {Map<string, {answer: Step, moved: boolean, chars: number}>} */
   const kept = new Map();
   /**
@@ -191,8 +197,8 @@ export function createGuideReads(options = {}) {
     }
     const controller = new AbortController();
     const asked = generation;
-    const promise = (async () => {
-      const response = await fetcher(`/api/plugin/github/guided-review?${key}`, controller.signal);
+    const runRead = async (/** @type {AbortSignal} */ signal) => {
+      const response = await fetcher(`/api/plugin/github/guided-review?${key}`, signal);
       if (!response.ok) {
         throw new Error("Could not read the guide");
       }
@@ -208,7 +214,18 @@ export function createGuideReads(options = {}) {
         keep(key, answer, moved, text.length);
       }
       return answer;
-    })();
+    };
+    const deadline =
+      options.errors?.withRequestDeadline ??
+      globalThis.window?.MetabrowserRequestErrors?.withRequestDeadline;
+    const canDeadline =
+      typeof deadline === "function" &&
+      typeof AbortSignal === "function" &&
+      typeof AbortSignal.timeout === "function" &&
+      typeof AbortSignal.any === "function";
+    const promise = canDeadline
+      ? deadline(runRead, { owner: controller.signal, timeoutMs })
+      : runRead(controller.signal);
     const entry = { revision, moved, promise, controller };
     flights.set(key, entry);
     const done = () => {

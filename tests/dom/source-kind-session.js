@@ -97,6 +97,7 @@ var quickFileCatalogFeed = {
 function refreshIndexProgress(force) {
   __probe.progressRefreshes += 1;
 }
+function _bindEsLifecycleListeners() {}
 function _createInventoryEventSource() {
   __probe.eventSourcesOpened += 1;
 }

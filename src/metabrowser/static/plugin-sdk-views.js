@@ -1202,12 +1202,24 @@
     }
     try {
       const selection = data.snapshot ? { oid: data.snapshot, under: data.ref } : { ref: data.ref };
-      const response = await global.fetch("/api/source/pin", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify(selection),
-      });
+      const postPin = (/** @type {AbortSignal | undefined} */ signal) =>
+        global.fetch("/api/source/pin", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify(selection),
+          signal,
+        });
+      const timeoutMs = Number(global.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS) || 10_000;
+      const deadline = global.MetabrowserRequestErrors?.withRequestDeadline;
+      const canDeadline =
+        typeof deadline === "function" &&
+        typeof AbortSignal === "function" &&
+        typeof AbortSignal.timeout === "function" &&
+        typeof AbortSignal.any === "function";
+      const response = canDeadline
+        ? await deadline(postPin, { timeoutMs })
+        : await postPin(undefined);
       if (response.status === 200) {
         global.location.assign("/view/");
         leaving = true;
@@ -4842,12 +4854,24 @@
    *   now?: () => number,
    *   setTimeout?: typeof setTimeout,
    *   clearTimeout?: typeof clearTimeout,
+   *   isOnline?: () => boolean,
    *   isVisible?: () => boolean,
    *   whenVisible?: (callback: () => void) => () => void,
    * }} [deps]
-   * @returns {MetabrowserObjectsApi}
+   * @returns {MetabrowserObjectsApi & {
+   *   isOnline(): boolean,
+   *   isVisible(): boolean,
+   *   notifyConnectivity(online: boolean): void,
+   *   notifyVisibility(visible: boolean): void,
+   * }}
    */
   function createObjectStore(deps = {}) {
+    /**
+     * @typedef {MetabrowserProjectionSource & {
+     *   onConnectivityChange?: (online: boolean, active?: boolean) => void,
+     *   onVisibilityChange?: (visible: boolean) => void,
+     * }} ConnectivityProjectionSource
+     */
     /**
      * @typedef {{
      *   summary: MetabrowserObjectRecord,
@@ -4857,6 +4881,15 @@
      *   snapshot: MetabrowserObjectRecord,
      * }} StoredEntry
      */
+
+    const isOnline =
+      typeof deps.isOnline === "function"
+        ? deps.isOnline
+        : () => global.navigator?.onLine !== false;
+    const isVisible =
+      typeof deps.isVisible === "function"
+        ? deps.isVisible
+        : () => global.document?.visibilityState !== "hidden";
 
     const maxIdleProjections =
       typeof deps.maxIdleProjections === "number" &&
@@ -6331,7 +6364,34 @@
       return mod.mountList(container, { store: api, ...options });
     }
 
-    /** @type {MetabrowserObjectsApi} */
+    /** @param {boolean} online */
+    function notifyConnectivity(online) {
+      for (const proj of [...activeProjections.values()]) {
+        if (proj.disposed) {
+          continue;
+        }
+        const source = /** @type {ConnectivityProjectionSource} */ (proj.source);
+        source.onConnectivityChange?.(online, proj.refs > 0);
+      }
+    }
+
+    /** @param {boolean} visible */
+    function notifyVisibility(visible) {
+      for (const proj of [...activeProjections.values()]) {
+        if (proj.disposed || proj.refs <= 0) {
+          continue;
+        }
+        const source = /** @type {ConnectivityProjectionSource} */ (proj.source);
+        source.onVisibilityChange?.(visible);
+      }
+    }
+
+    /** @type {MetabrowserObjectsApi & {
+     *   isOnline(): boolean,
+     *   isVisible(): boolean,
+     *   notifyConnectivity(online: boolean): void,
+     *   notifyVisibility(visible: boolean): void,
+     * }} */
     const api = Object.freeze({
       get,
       put,
@@ -6353,6 +6413,10 @@
       registerRefreshTooltip,
       mountList,
       prefetchList,
+      isOnline,
+      isVisible,
+      notifyConnectivity,
+      notifyVisibility,
     });
 
     return api;
@@ -7048,28 +7112,10 @@
   const GIT_PULSE_POLL_INTERVAL_MS = 200;
   const REPO_METADATA_POLL_INTERVAL_MS = 250;
   const PROJECTION_MAX_POLLS = 120;
-  // How long a GitHub source waits for one answer of its routes: a read of saved data, or
-  // the acknowledgement of an ask, which admits a job and does not wait for it. A request
-  // that is never answered would otherwise keep its surface refreshing until a reload, and
-  // keep `savedGitHubData.reset()`, which waits for the sources it restarts, pending.
-  //
-  // The bound is what the server can take with nothing lost, so that a slow answer is
-  // taken and only a lost one ends here. A request that finds this build's store unborn
-  // waits for another's carry into it (`SEED_READ_WAIT_S`, builtin_plugins/github/
-  // provider_seed.py) or carries the earlier catalog itself, which took a few seconds at
-  // the store's bounds (measured beside that constant), and any read can then wait out
-  // SQLite's busy timeout behind a writer (`BUSY_TIMEOUT_MS`, cache/local_sqlite.py).
-  // `tests/test_github_source_deadline.py` takes the wait from each route's own first
-  // request to such a store and holds this above the two waits together; what is left is
-  // for the carry, a loaded machine, and the transfer.
-  //
-  // Measured 2026-12-26 on the real server over loopback (Linux, 4 CPUs, a catalog of a
-  // few rows): 1,204 answers of the four sources' eight routes took a median of 2.3 ms
-  // and 4.6 ms at the 90th percentile, 8.4 ms beside three busy cores, and the slowest,
-  // the server's first read of the checkout, 70 ms. A catalog of 5,000 pull requests reads
-  // in tens of milliseconds, and in under a second beside heavy list reads
-  // (builtin_plugins/github/operational-requests.js).
   const GITHUB_SOURCE_REQUEST_TIMEOUT_MS = 30_000;
+  const PROJECTION_REQUEST_TIMEOUT_MS = 15_000;
+  const PROJECTION_POLL_BACKOFF_BASE_MS = 1_000;
+  const PROJECTION_POLL_BACKOFF_CAP_MS = 30_000;
 
   // Outcomes that indicate an automatic background `POST` should not loop are derived from
   // `REFRESH_OUTCOME_POLICIES` via `isKnownRefreshFailure`. An explicit user `refresh()`
@@ -7091,9 +7137,23 @@
    *   metadataPollIntervalMs?: number,
    *   maxPolls?: number,
    *   now?: () => number,
+   *   isOnline?: () => boolean,
+   *   isVisible?: () => boolean,
+   *   requestTimeoutMs?: number,
+   *   withRequestDeadline?: MetabrowserPublicSdk["errors"]["withRequestDeadline"],
    * }} [deps]
    */
   function registerPulseProjections(store, deps = {}) {
+    /**
+     * @typedef {MetabrowserProjectionSource & {
+     *   onConnectivityChange?: (online: boolean, active?: boolean) => void,
+     *   onVisibilityChange?: (visible: boolean) => void,
+     * }} ConnectivityProjectionSource
+     */
+    const extStore =
+      /** @type {MetabrowserObjectsApi & { isOnline?: () => boolean, isVisible?: () => boolean }} */ (
+        store
+      );
     /** @type {typeof fetch} */
     const fetchImpl = (input, init) => {
       const fn = deps.fetch ?? global.fetch;
@@ -7113,6 +7173,330 @@
     const maxPolls = deps.maxPolls ?? PROJECTION_MAX_POLLS;
     // The clock a hold lifts by (`autoRefreshHeld`).
     const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+    const requestTimeoutMs = deps.requestTimeoutMs ?? PROJECTION_REQUEST_TIMEOUT_MS;
+    const isOnline =
+      typeof deps.isOnline === "function"
+        ? deps.isOnline
+        : typeof extStore.isOnline === "function"
+          ? extStore.isOnline
+          : () => global.navigator?.onLine !== false;
+    const isVisible =
+      typeof deps.isVisible === "function"
+        ? deps.isVisible
+        : typeof extStore.isVisible === "function"
+          ? extStore.isVisible
+          : () => global.document?.visibilityState !== "hidden";
+
+    /**
+     * Build an Error annotated with HTTP status and optional structured server `code`.
+     *
+     * @param {"GET" | "POST"} method
+     * @param {string} route
+     * @param {number} status
+     * @param {string | null} code
+     * @returns {Error & {status: number, code: string | null}}
+     */
+    function makeHttpError(method, route, status, code) {
+      const err = /** @type {Error & {status: number, code: string | null}} */ (
+        new Error(`${method} ${route} failed (${status})`)
+      );
+      err.status = status;
+      err.code = code;
+      return err;
+    }
+
+    /**
+     * Read structured `code` from an error JSON response without throwing if non-JSON.
+     *
+     * @param {Response} response
+     * @returns {Promise<string | null>}
+     */
+    async function readResponseCode(response) {
+      try {
+        const body = await response.json();
+        return body && typeof body === "object" && typeof body.code === "string" ? body.code : null;
+      } catch {
+        return null;
+      }
+    }
+
+    /**
+     * Read an `ETag` response header safely across real `Response` objects and lightweight
+     * browserless test mocks that may omit `headers` or `headers.get`.
+     *
+     * @param {Response | null | undefined} response
+     * @returns {string | null}
+     */
+    function readResponseEtag(response) {
+      if (!response?.headers || typeof response.headers.get !== "function") {
+        return null;
+      }
+      const raw = response.headers.get("etag");
+      return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+    }
+
+    /** @param {unknown} error @returns {boolean} */
+    function isAbortErr(error) {
+      return Boolean(
+        error &&
+          typeof error === "object" &&
+          "name" in error &&
+          /** @type {{name?: unknown}} */ (error).name === "AbortError",
+      );
+    }
+
+    /** @param {unknown} error @returns {boolean} */
+    function isTransportError(error) {
+      if (!error || typeof error !== "object") {
+        return true;
+      }
+      if (isAbortErr(error)) {
+        return false;
+      }
+      if (
+        "status" in error &&
+        typeof (/** @type {{status?: unknown}} */ (error).status) === "number"
+      ) {
+        const status = /** @type {{status: number}} */ (error).status;
+        return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;
+      }
+      return true;
+    }
+
+    /**
+     * Wrap `fetchImpl` + response decoding in `withRequestDeadline` when available,
+     * degrading cleanly in minimal unit-test sandboxes that omit `MetabrowserRequestErrors`.
+     *
+     * @template T
+     * @param {string} route
+     * @param {RequestInit} init
+     * @param {(response: Response) => Promise<T>} decode
+     * @param {number} [timeoutMs]
+     * @returns {Promise<T>}
+     */
+    function fetchWithDeadline(route, init, decode, timeoutMs = requestTimeoutMs) {
+      const owner = init.signal ?? undefined;
+      const run = async (/** @type {AbortSignal | undefined} */ signal) => {
+        const response = await fetchImpl(route, signal ? { ...init, signal } : init);
+        return decode(response);
+      };
+      const deadline =
+        deps.withRequestDeadline ?? global.MetabrowserRequestErrors?.withRequestDeadline;
+      const canDeadline =
+        typeof deadline === "function" &&
+        Number.isFinite(timeoutMs) &&
+        timeoutMs > 0 &&
+        typeof AbortSignal === "function" &&
+        typeof AbortSignal.timeout === "function" &&
+        typeof AbortSignal.any === "function";
+      if (canDeadline) {
+        return deadline((signal) => run(signal), { owner, timeoutMs });
+      }
+      return run(owner);
+    }
+
+    /**
+     * Centralized poller shared by all 9 pulse/activity/releases/contributors projections.
+     * Pauses scheduled polls while hidden without burning `maxPolls`, resumes when visible,
+     * and applies bounded exponential backoff on transient poll read errors instead of
+     * hammering at 200–250 ms or dying permanently.
+     *
+     * @param {{
+     *   pollMs: number,
+     *   maxPolls: number,
+     *   isDisposed: () => boolean,
+     *   getToken: () => number,
+     *   onStep: (token: number) => Promise<boolean>,
+     *   onTimeout: () => void,
+     *   onError: (error: unknown) => void,
+     * }} config
+     */
+    function createProjectionPoller(config) {
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let pollTimer = null;
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let waitTimer = null;
+      /** @type {((ok: boolean) => void) | null} */
+      let waitResolve = null;
+      /** @type {(() => void) | null} */
+      let visibleResolve = null;
+      let pollCount = 0;
+      let errorStreak = 0;
+      let paused = false;
+      let pausedToken = 0;
+
+      function cancel() {
+        if (pollTimer !== null) {
+          clearTimer(pollTimer);
+          pollTimer = null;
+        }
+        if (waitTimer !== null) {
+          clearTimer(waitTimer);
+          waitTimer = null;
+        }
+        if (waitResolve !== null) {
+          const resolve = waitResolve;
+          waitResolve = null;
+          resolve(false);
+        }
+        if (visibleResolve !== null) {
+          const resolve = visibleResolve;
+          visibleResolve = null;
+          resolve();
+        }
+        pollCount = 0;
+        errorStreak = 0;
+        paused = false;
+      }
+
+      /** @param {number} token @param {number} [delayOverrideMs] */
+      function schedule(token, delayOverrideMs) {
+        if (config.isDisposed() || token !== config.getToken() || pollTimer !== null) {
+          return;
+        }
+        if (!isVisible()) {
+          paused = true;
+          pausedToken = token;
+          return;
+        }
+        if (pollCount >= config.maxPolls) {
+          config.onTimeout();
+          return;
+        }
+        paused = false;
+        pollCount += 1;
+        const delayMs = delayOverrideMs ?? config.pollMs;
+        pollTimer = setTimer(async () => {
+          pollTimer = null;
+          if (config.isDisposed() || token !== config.getToken()) {
+            return;
+          }
+          if (!isVisible()) {
+            pollCount = Math.max(0, pollCount - 1);
+            paused = true;
+            pausedToken = token;
+            return;
+          }
+          try {
+            const done = await config.onStep(token);
+            if (config.isDisposed() || token !== config.getToken()) {
+              return;
+            }
+            errorStreak = 0;
+            if (!done) {
+              schedule(token);
+            }
+          } catch (error) {
+            if (config.isDisposed() || token !== config.getToken() || isAbortErr(error)) {
+              return;
+            }
+            config.onError(error);
+            if (isTransportError(error)) {
+              const backoffMs = Math.min(
+                PROJECTION_POLL_BACKOFF_CAP_MS,
+                PROJECTION_POLL_BACKOFF_BASE_MS * 2 ** errorStreak,
+              );
+              errorStreak += 1;
+              schedule(token, backoffMs);
+            }
+          }
+        }, delayMs);
+      }
+
+      /**
+       * Sleep one poll step inside an explicit `refresh()` loop, pausing while hidden
+       * without consuming `maxPolls` and resolving `false` immediately on `cancel()`.
+       *
+       * @param {number} token
+       * @returns {Promise<boolean>}
+       */
+      async function waitStep(token) {
+        while (!config.isDisposed() && token === config.getToken()) {
+          if (!isVisible()) {
+            await new Promise((resolve) => {
+              visibleResolve = () => {
+                visibleResolve = null;
+                resolve(undefined);
+              };
+            });
+            continue;
+          }
+          if (pollCount >= config.maxPolls) {
+            return false;
+          }
+          pollCount += 1;
+          const slept = await new Promise((resolve) => {
+            let settled = false;
+            const finish = (/** @type {boolean} */ ok) => {
+              if (settled) {
+                return;
+              }
+              settled = true;
+              if (waitResolve === finish) {
+                waitResolve = null;
+              }
+              resolve(ok);
+            };
+            waitResolve = finish;
+            waitTimer = setTimer(() => {
+              waitTimer = null;
+              finish(true);
+            }, config.pollMs);
+          });
+          if (!slept) {
+            if (config.isDisposed() || token !== config.getToken()) {
+              return false;
+            }
+            // Interrupted because the tab became hidden: loop to await visibility.
+            continue;
+          }
+          return !config.isDisposed() && token === config.getToken();
+        }
+        return false;
+      }
+
+      /** @param {boolean} visible */
+      function onVisibilityChange(visible) {
+        if (!visible) {
+          if (pollTimer !== null) {
+            clearTimer(pollTimer);
+            pollTimer = null;
+            pollCount = Math.max(0, pollCount - 1);
+            paused = true;
+            pausedToken = config.getToken();
+          }
+          if (waitTimer !== null) {
+            clearTimer(waitTimer);
+            waitTimer = null;
+            pollCount = Math.max(0, pollCount - 1);
+            if (waitResolve !== null) {
+              const resolve = waitResolve;
+              waitResolve = null;
+              resolve(false);
+            }
+          }
+          return;
+        }
+        if (visibleResolve !== null) {
+          const resolve = visibleResolve;
+          visibleResolve = null;
+          resolve();
+        }
+        if (paused && !config.isDisposed() && pausedToken === config.getToken()) {
+          paused = false;
+          errorStreak = 0;
+          schedule(config.getToken());
+        }
+      }
+
+      return Object.freeze({
+        schedule,
+        waitStep,
+        onVisibilityChange,
+        cancel,
+        isPending: () => pollTimer !== null || paused,
+      });
+    }
 
     // What a source reads of an ask the server refused with 409 for another reason than a
     // changed pin: no answer to take, which no JSON body can be mistaken for.
@@ -7138,10 +7522,16 @@
      * @returns {Promise<T>}
      */
     function githubRequest(owner, route, init, read) {
-      return global.MetabrowserRequestErrors.withRequestDeadline(
-        async (signal) => read(await fetchImpl(route, { ...init, cache: "no-store", signal })),
-        { owner, timeoutMs: GITHUB_SOURCE_REQUEST_TIMEOUT_MS },
-      );
+      const deadline =
+        deps.withRequestDeadline ?? global.MetabrowserRequestErrors?.withRequestDeadline;
+      const timeoutMs = deps.requestTimeoutMs ?? GITHUB_SOURCE_REQUEST_TIMEOUT_MS;
+      if (typeof deadline === "function") {
+        return deadline(
+          async (signal) => read(await fetchImpl(route, { ...init, cache: "no-store", signal })),
+          { owner, timeoutMs },
+        );
+      }
+      return fetchImpl(route, { ...init, cache: "no-store", signal: owner }).then(read);
     }
 
     store.registerType("repository", { scope: "repository" });
@@ -7163,42 +7553,32 @@
       });
       const route = `/api/git/pulse?${query.toString()}`;
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
       let runToken = 0;
       let disposed = false;
-
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        pollCount = 0;
-      }
 
       /** @param {number} token */
       async function fetchPulse(token) {
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            throw new Error(`GET ${route} failed (${response.status})`);
-          }
-          const payload = await response.json();
+          const payload = await fetchWithDeadline(
+            route,
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
           if (disposed || token !== runToken) {
             return payload;
           }
@@ -7223,40 +7603,38 @@
         return rec.is_repo === true && progress?.state === "indexing";
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: gitPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchPulse(token);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          const indexing = isIndexing(next);
+          controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+          return !indexing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("Repository pulse indexing timed out."), {
             freshness: "error",
           });
-          return;
+        },
+        onError(error) {
+          // Surface non-abort poll failures while indexing so the panel exits loading with Retry.
+          controls?.fail?.(error, { freshness: "error" });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchPulse(token);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.update(next, { freshness: isIndexing(next) ? "refreshing" : "current" });
-            if (isIndexing(next)) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            // Surface non-abort poll failures while indexing so the panel exits loading with Retry.
-            controls?.fail?.(error, { freshness: "error" });
-          }
-        }, gitPollMs);
       }
 
       async function readOnce() {
@@ -7264,12 +7642,13 @@
         const token = runToken;
         const snapshot = await fetchPulse(token);
         if (!disposed && token === runToken && isIndexing(snapshot)) {
-          schedulePoll(token);
+          poller.schedule(token);
         }
         return snapshot;
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "revision",
         read: readOnce,
         refresh: readOnce,
@@ -7312,15 +7691,17 @@
             return;
           }
           if (isIndexing(snapshot)) {
-            schedulePoll(runToken);
+            poller.schedule(runToken);
           }
         },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate: cancelWork,
         dispose() {
           disposed = true;
           cancelWork();
         },
       };
+      return source;
     });
 
     store.registerProjection("git-pulse-commits", (ref, _api, controls) => {
@@ -7338,42 +7719,32 @@
       }
       const route = `/api/git/pulse/commits?${query.toString()}`;
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
       let runToken = 0;
       let disposed = false;
-
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        pollCount = 0;
-      }
 
       /** @param {number} token */
       async function fetchCommitBars(token) {
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            throw new Error(`GET ${route} failed (${response.status})`);
-          }
-          const payload = await response.json();
+          const payload = await fetchWithDeadline(
+            route,
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
           if (disposed || token !== runToken) {
             return payload;
           }
@@ -7403,40 +7774,37 @@
         );
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: gitPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchCommitBars(token);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          const indexing = isCommitBarsIndexing(next);
+          controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+          return !indexing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("Commit bar history indexing timed out."), {
             freshness: "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, { freshness: "error" });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchCommitBars(token);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            const indexing = isCommitBarsIndexing(next);
-            controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
-            if (indexing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, { freshness: "error" });
-          }
-        }, gitPollMs);
       }
 
       async function readOnce() {
@@ -7444,12 +7812,13 @@
         const token = runToken;
         const snapshot = await fetchCommitBars(token);
         if (!disposed && token === runToken && isCommitBarsIndexing(snapshot)) {
-          schedulePoll(token);
+          poller.schedule(token);
         }
         return snapshot;
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "revision",
         read: readOnce,
         refresh: readOnce,
@@ -7459,28 +7828,27 @@
             return;
           }
           if (isCommitBarsIndexing(snapshot)) {
-            schedulePoll(runToken);
+            poller.schedule(runToken);
           }
         },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate: cancelWork,
         dispose() {
           disposed = true;
           cancelWork();
         },
       };
+      return source;
     });
 
     store.registerProjection("repo-metadata", (_ref, _api, controls) => {
       const GET_ROUTE = "/api/plugin/github/repo-metadata";
       const POST_ROUTE = "/api/plugin/github/repo-metadata-refresh";
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
-      /** @type {(() => void) | null} */
-      let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
+      /** @type {AbortController | null} */
+      let activePostController = null;
       let runToken = 0;
       let disposed = false;
       // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
@@ -7501,26 +7869,6 @@
         return Boolean(repo?.standing && typeof repo.standing === "object");
       }
 
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (pollWaiterResolve !== null) {
-          const resolve = pollWaiterResolve;
-          pollWaiterResolve = null;
-          resolve();
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        // An ask this aborted before its answer was never judged.
-        standingAsk.abandon();
-        pollCount = 0;
-      }
-
       /** @param {number} token */
       async function fetchStatus(token) {
         const controller = new AbortController();
@@ -7532,7 +7880,8 @@
             { method: "GET", headers: { Accept: "application/json" } },
             async (response) => {
               if (!response.ok) {
-                throw new Error(`GET ${GET_ROUTE} failed (${response.status})`);
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", GET_ROUTE, response.status, code);
               }
               return response.json();
             },
@@ -7552,6 +7901,7 @@
       async function postRefresh(token, retry) {
         const controller = new AbortController();
         activeController = controller;
+        activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
           const payload = await githubRequest(
@@ -7569,12 +7919,13 @@
               if (response.status === 409) {
                 const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
                 if (servedPin !== null) {
-                  throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
                 }
                 return REFUSED;
               }
               if (!response.ok) {
-                throw new Error(`POST ${POST_ROUTE} failed (${response.status})`);
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
               }
               return response.json();
             },
@@ -7591,6 +7942,9 @@
         } finally {
           // No answer of its own: the request failed, unless its run ended and forgot it.
           asked.failed();
+          if (activePostController === controller) {
+            activePostController = null;
+          }
           if (activeController === controller) {
             activeController = null;
           }
@@ -7610,45 +7964,48 @@
         return rec.refreshing !== true && !autoRefreshHeld(rec, { nowMs: now() });
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: metadataPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          lastSnapshot = next;
+          const refreshing =
+            next &&
+            typeof next === "object" &&
+            /** @type {Record<string, unknown>} */ (next).refreshing === true;
+          controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+          return !refreshing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("Repository metadata refresh timed out."), {
             freshness: hasStanding(lastSnapshot) ? "stale" : "error",
           });
-          return;
+        },
+        onError(error) {
+          // Keep prior cached standing intact on poll failure; clear pending when uncached.
+          controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            lastSnapshot = next;
-            const refreshing =
-              next &&
-              typeof next === "object" &&
-              /** @type {Record<string, unknown>} */ (next).refreshing === true;
-            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
-            if (refreshing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            // Keep prior cached standing intact on poll failure; clear pending when uncached.
-            controls?.fail?.(error, { freshness: hasStanding(lastSnapshot) ? "stale" : "error" });
-          }
-        }, metadataPollMs);
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
+        }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
       }
 
       /** @param {number} token */
@@ -7663,7 +8020,7 @@
           const refreshing = env.refreshing === true;
           controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
           if (refreshing) {
-            schedulePoll(token);
+            poller.schedule(token);
           }
         } catch (error) {
           if (disposed || token !== runToken) {
@@ -7674,7 +8031,8 @@
         }
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
         revalidateAt: holdLiftsAt,
@@ -7691,8 +8049,8 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           if (refreshing) {
-            schedulePoll(token);
-          } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+            poller.schedule(token);
+          } else if (isOnline() && standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
             trackWork(controls, startBackgroundRefresh(token));
           }
           return snapshot;
@@ -7719,24 +8077,7 @@
           controls?.update(env, { freshness: "refreshing" });
           // Poll until settled so explicit callers awaiting refresh() see the updated state.
           let latest = env;
-          while (!disposed && token === runToken && pollCount < maxPolls) {
-            pollCount += 1;
-            await new Promise((resolve) => {
-              const done = () => {
-                if (pollWaiterResolve === done) {
-                  pollWaiterResolve = null;
-                }
-                resolve(undefined);
-              };
-              pollWaiterResolve = done;
-              pollTimer = setTimer(() => {
-                pollTimer = null;
-                done();
-              }, metadataPollMs);
-            });
-            if (disposed || token !== runToken) {
-              return latest;
-            }
+          while (await poller.waitStep(token)) {
             const next = await fetchStatus(token);
             if (disposed || token !== runToken) {
               return latest;
@@ -7810,11 +8151,35 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const token = runToken;
           if (refreshing) {
-            schedulePoll(token);
-          } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+            poller.schedule(token);
+          } else if (isOnline() && standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
             trackWork(controls, startBackgroundRefresh(token));
           }
         },
+        onConnectivityChange(online, active = true) {
+          if (!online) {
+            if (activePostController !== null) {
+              activePostController.abort();
+              activePostController = null;
+              standingAsk.abandon();
+            }
+            return;
+          }
+          standingAsk.forget();
+          if (!active || disposed) {
+            return;
+          }
+          const refreshing =
+            lastSnapshot &&
+            typeof lastSnapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
+          if (refreshing) {
+            poller.schedule(runToken);
+          } else if (shouldAutoRefresh(lastSnapshot)) {
+            trackWork(controls, startBackgroundRefresh(runToken));
+          }
+        },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
           lastSnapshot = null;
@@ -7825,59 +8190,12 @@
           cancelWork();
         },
       };
+      return source;
     });
 
     const GIT_CONTRIBUTORS_VALID_SORTS = new Set(["commits", "recent", "name"]);
     const FULL_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
     const CONTRIBUTORS_REFRESH_BATCH_CAP = 20;
-
-    /**
-     * Build an Error annotated with HTTP status and optional structured server `code`.
-     *
-     * @param {"GET" | "POST"} method
-     * @param {string} route
-     * @param {number} status
-     * @param {string | null} code
-     * @returns {Error & {status: number, code: string | null}}
-     */
-    function makeHttpError(method, route, status, code) {
-      const err = /** @type {Error & {status: number, code: string | null}} */ (
-        new Error(`${method} ${route} failed (${status})`)
-      );
-      err.status = status;
-      err.code = code;
-      return err;
-    }
-
-    /**
-     * Read structured `code` from an error JSON response without throwing if non-JSON.
-     *
-     * @param {Response} response
-     * @returns {Promise<string | null>}
-     */
-    async function readResponseCode(response) {
-      try {
-        const body = await response.json();
-        return body && typeof body === "object" && typeof body.code === "string" ? body.code : null;
-      } catch {
-        return null;
-      }
-    }
-
-    /**
-     * Read an `ETag` response header safely across real `Response` objects and lightweight
-     * browserless test mocks that may omit `headers` or `headers.get`.
-     *
-     * @param {Response | null | undefined} response
-     * @returns {string | null}
-     */
-    function readResponseEtag(response) {
-      if (!response?.headers || typeof response.headers.get !== "function") {
-        return null;
-      }
-      const raw = response.headers.get("etag");
-      return typeof raw === "string" && raw.trim() ? raw.trim() : null;
-    }
 
     /** @param {unknown} snapshot @returns {boolean} */
     function isGitProgressIndexing(snapshot) {
@@ -7935,28 +8253,12 @@
         return `/api/git/contributors?${paged.toString()}`;
       }
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
       let runToken = 0;
       let disposed = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
-
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        pollCount = 0;
-      }
 
       /** @param {number} token @param {string | null} [after] */
       async function fetchPage(token, after = null) {
@@ -7964,17 +8266,22 @@
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          const payload = await response.json();
+          const payload = await fetchWithDeadline(
+            route,
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
           if (disposed || token !== runToken) {
             return payload;
           }
@@ -7986,43 +8293,40 @@
         }
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: gitPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchPage(token, null);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          if (next && typeof next === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+          }
+          const indexing = isGitProgressIndexing(next);
+          controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+          return !indexing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("Contributors indexing timed out."), {
             freshness: "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, { freshness: "error" });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchPage(token, null);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            if (next && typeof next === "object") {
-              lastSnapshot = /** @type {Record<string, unknown>} */ (next);
-            }
-            const indexing = isGitProgressIndexing(next);
-            controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
-            if (indexing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, { freshness: "error" });
-          }
-        }, gitPollMs);
       }
 
       async function readOnce() {
@@ -8034,7 +8338,7 @@
             lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
           }
           if (isGitProgressIndexing(snapshot)) {
-            schedulePoll(token);
+            poller.schedule(token);
           }
         }
         return snapshot;
@@ -8105,7 +8409,8 @@
         }
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "revision",
         read: readOnce,
         refresh: refreshOrPage,
@@ -8139,9 +8444,10 @@
             lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
           }
           if (isGitProgressIndexing(snapshot)) {
-            schedulePoll(runToken);
+            poller.schedule(runToken);
           }
         },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           lastSnapshot = null;
           cancelWork();
@@ -8152,6 +8458,7 @@
           cancelWork();
         },
       };
+      return source;
     });
 
     store.registerProjection("git-contributor", (ref, _api, controls) => {
@@ -8172,43 +8479,32 @@
       });
       const route = `/api/git/contributor?${query.toString()}`;
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
       let runToken = 0;
       let disposed = false;
-
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        pollCount = 0;
-      }
 
       /** @param {number} token */
       async function fetchDetail(token) {
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          const payload = await response.json();
+          const payload = await fetchWithDeadline(
+            route,
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
           if (disposed || token !== runToken) {
             return payload;
           }
@@ -8220,40 +8516,37 @@
         }
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: gitPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchDetail(token);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          const indexing = isGitProgressIndexing(next);
+          controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
+          return !indexing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("Contributor detail indexing timed out."), {
             freshness: "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, { freshness: "error" });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchDetail(token);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            const indexing = isGitProgressIndexing(next);
-            controls?.update(next, { freshness: indexing ? "refreshing" : "current" });
-            if (indexing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, { freshness: "error" });
-          }
-        }, gitPollMs);
       }
 
       async function readOnce() {
@@ -8261,12 +8554,13 @@
         const token = runToken;
         const snapshot = await fetchDetail(token);
         if (!disposed && token === runToken && isGitProgressIndexing(snapshot)) {
-          schedulePoll(token);
+          poller.schedule(token);
         }
         return snapshot;
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "revision",
         read: readOnce,
         refresh: readOnce,
@@ -8312,15 +8606,17 @@
             return;
           }
           if (isGitProgressIndexing(snapshot)) {
-            schedulePoll(runToken);
+            poller.schedule(runToken);
           }
         },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate: cancelWork,
         dispose() {
           disposed = true;
           cancelWork();
         },
       };
+      return source;
     });
 
     store.registerProjection("github-contributors", (ref, _api, controls) => {
@@ -8343,13 +8639,10 @@
         : "/api/plugin/github/contributors";
       const POST_ROUTE = "/api/plugin/github/contributors-refresh";
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
-      /** @type {(() => void) | null} */
-      let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
+      /** @type {AbortController | null} */
+      let activePostController = null;
       let runToken = 0;
       let disposed = false;
       // The refresh this source asks for, among its asks every one a view or a reader
@@ -8537,26 +8830,6 @@
         return body;
       }
 
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (pollWaiterResolve !== null) {
-          const resolve = pollWaiterResolve;
-          pollWaiterResolve = null;
-          resolve();
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        // An ask this aborted before its answer was never judged.
-        standingAsk.abandon();
-        pollCount = 0;
-      }
-
       /** @param {number} token */
       async function fetchStatus(token) {
         const controller = new AbortController();
@@ -8611,6 +8884,7 @@
       async function postRefresh(token, body) {
         const controller = new AbortController();
         activeController = controller;
+        activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
           const payload = await githubRequest(
@@ -8651,52 +8925,58 @@
         } finally {
           // No answer of its own: the request failed, unless its run ended and forgot it.
           asked.failed();
+          if (activePostController === controller) {
+            activePostController = null;
+          }
           if (activeController === controller) {
             activeController = null;
           }
         }
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: metadataPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          lastSnapshot = next;
+          const refreshing =
+            next &&
+            typeof next === "object" &&
+            /** @type {Record<string, unknown>} */ (next).refreshing === true;
+          controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+          return !refreshing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("GitHub contributor refresh timed out."), {
             freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            lastSnapshot = next;
-            const refreshing =
-              next &&
-              typeof next === "object" &&
-              /** @type {Record<string, unknown>} */ (next).refreshing === true;
-            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
-            if (refreshing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, {
-              freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
-            });
-          }
-        }, metadataPollMs);
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
+        }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
       }
 
       /**
@@ -8713,7 +8993,7 @@
           const refreshing = env.refreshing === true;
           if (targetLogin) {
             if (refreshing) {
-              schedulePoll(token);
+              poller.schedule(token);
             } else {
               const targeted = await fetchStatus(token);
               if (!disposed && token === runToken) {
@@ -8726,7 +9006,7 @@
           lastSnapshot = env;
           controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
           if (refreshing) {
-            schedulePoll(token);
+            poller.schedule(token);
           }
         } catch (error) {
           if (disposed || token !== runToken) {
@@ -8736,27 +9016,6 @@
             freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
           });
         }
-      }
-
-      /**
-       * Wait one poll interval, or until this run's work is cancelled.
-       *
-       * @returns {Promise<void>}
-       */
-      function pollWait() {
-        return new Promise((resolve) => {
-          const done = () => {
-            if (pollWaiterResolve === done) {
-              pollWaiterResolve = null;
-            }
-            resolve(undefined);
-          };
-          pollWaiterResolve = done;
-          pollTimer = setTimer(() => {
-            pollTimer = null;
-            done();
-          }, metadataPollMs);
-        });
       }
 
       /**
@@ -8774,12 +9033,7 @@
           controls?.update(env, { freshness: "refreshing" });
         }
         let latest = env;
-        while (!disposed && token === runToken && pollCount < maxPolls) {
-          pollCount += 1;
-          await pollWait();
-          if (disposed || token !== runToken) {
-            return latest;
-          }
+        while (await poller.waitStep(token)) {
           const next = await fetchStatus(token);
           if (disposed || token !== runToken) {
             return latest;
@@ -8797,7 +9051,8 @@
         return latest;
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
         revalidateAt: holdLiftsAt,
@@ -8814,8 +9069,8 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           if (refreshing) {
-            schedulePoll(token);
-          } else if (standingAsk.due(snapshot)) {
+            poller.schedule(token);
+          } else if (isOnline() && standingAsk.due(snapshot)) {
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               trackWork(controls, startBackgroundRefresh(token, targets));
@@ -8944,14 +9199,41 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const token = runToken;
           if (refreshing) {
-            schedulePoll(token);
-          } else if (standingAsk.due(snapshot)) {
+            poller.schedule(token);
+          } else if (isOnline() && standingAsk.due(snapshot)) {
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
               trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
         },
+        onConnectivityChange(online, active = true) {
+          if (!online) {
+            if (activePostController !== null) {
+              activePostController.abort();
+              activePostController = null;
+              standingAsk.abandon();
+            }
+            return;
+          }
+          standingAsk.forget();
+          if (!active || disposed) {
+            return;
+          }
+          const refreshing =
+            lastSnapshot &&
+            typeof lastSnapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
+          if (refreshing) {
+            poller.schedule(runToken);
+          } else {
+            const targets = autoRefreshTargets(lastSnapshot);
+            if (targets) {
+              trackWork(controls, startBackgroundRefresh(runToken, targets));
+            }
+          }
+        },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
           lastSnapshot = null;
@@ -8962,6 +9244,7 @@
           cancelWork();
         },
       };
+      return source;
     });
 
     const UPDATES_CORE_SOURCE_IDS = new Set(["commits", "refs"]);
@@ -9027,28 +9310,12 @@
         return `/api/updates?${paged.toString()}`;
       }
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      let pollCount = 0;
       let runToken = 0;
       let disposed = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
-
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        pollCount = 0;
-      }
 
       /** @param {number} token @param {string | null} [after] */
       async function fetchPage(token, after = null) {
@@ -9056,17 +9323,22 @@
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          const payload = await response.json();
+          const payload = await fetchWithDeadline(
+            route,
+            {
+              method: "GET",
+              headers: { Accept: "application/json" },
+              cache: "no-store",
+              signal: controller.signal,
+            },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
           if (disposed || token !== runToken) {
             return payload;
           }
@@ -9078,43 +9350,40 @@
         }
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: gitPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const next = await fetchPage(token, null);
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          if (next && typeof next === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+          }
+          const pending = hasCorePendingUpdateSource(next);
+          controls?.update(next, { freshness: pending ? "refreshing" : "current" });
+          return !pending;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("Activity feed loading timed out."), {
             freshness: "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, { freshness: "error" });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const next = await fetchPage(token, null);
-            if (disposed || token !== runToken) {
-              return;
-            }
-            if (next && typeof next === "object") {
-              lastSnapshot = /** @type {Record<string, unknown>} */ (next);
-            }
-            const pending = hasCorePendingUpdateSource(next);
-            controls?.update(next, { freshness: pending ? "refreshing" : "current" });
-            if (pending) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, { freshness: "error" });
-          }
-        }, gitPollMs);
       }
 
       async function readOnce() {
@@ -9126,7 +9395,7 @@
             lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
           }
           if (hasCorePendingUpdateSource(snapshot)) {
-            schedulePoll(token);
+            poller.schedule(token);
           }
         }
         return snapshot;
@@ -9201,7 +9470,8 @@
         }
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "revision",
         read: readOnce,
         refresh: refreshOrPage,
@@ -9239,9 +9509,10 @@
             lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
           }
           if (hasCorePendingUpdateSource(snapshot)) {
-            schedulePoll(runToken);
+            poller.schedule(runToken);
           }
         },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           lastSnapshot = null;
           cancelWork();
@@ -9252,6 +9523,7 @@
           cancelWork();
         },
       };
+      return source;
     });
 
     store.registerProjection("github-activity", (ref, _api, controls) => {
@@ -9304,15 +9576,10 @@
       const POST_ROUTE = "/api/plugin/github/activity-refresh";
       const hasCustomQuery = windowParam !== "30d" || branchesList.length > 0 || Boolean(nowParam);
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
-      /** @type {(() => void) | null} */
-      let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
       /** @type {AbortController | null} */
       let activePostController = null;
-      let pollCount = 0;
       let runToken = 0;
       let disposed = false;
       // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`),
@@ -9347,30 +9614,6 @@
           return false;
         }
         return true;
-      }
-
-      function cancelWork() {
-        runToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (pollWaiterResolve !== null) {
-          const resolve = pollWaiterResolve;
-          pollWaiterResolve = null;
-          resolve();
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        if (activePostController !== null) {
-          activePostController.abort();
-          activePostController = null;
-        }
-        // An ask this aborted before its answer was never judged.
-        standingAsk.abandon();
-        pollCount = 0;
       }
 
       /**
@@ -9480,57 +9723,57 @@
         }
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken || pollTimer !== null) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: metadataPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const fetched = await fetchStatus(token, { conditional: true });
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          if (fetched.notModified) {
+            const stillRefreshing =
+              lastSnapshot &&
+              typeof lastSnapshot === "object" &&
+              /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
+            return !stillRefreshing;
+          }
+          const next = fetched.snapshot;
+          lastSnapshot = next;
+          const refreshing =
+            next &&
+            typeof next === "object" &&
+            /** @type {Record<string, unknown>} */ (next).refreshing === true;
+          controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
+          return !refreshing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("GitHub activity refresh timed out."), {
             freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const fetched = await fetchStatus(token, { conditional: true });
-            if (disposed || token !== runToken) {
-              return;
-            }
-            if (fetched.notModified) {
-              const stillRefreshing =
-                lastSnapshot &&
-                typeof lastSnapshot === "object" &&
-                /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
-              if (stillRefreshing) {
-                schedulePoll(token);
-              }
-              return;
-            }
-            const next = fetched.snapshot;
-            lastSnapshot = next;
-            const refreshing =
-              next &&
-              typeof next === "object" &&
-              /** @type {Record<string, unknown>} */ (next).refreshing === true;
-            controls?.update(next, { freshness: refreshing ? "refreshing" : "current" });
-            if (refreshing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, {
-              freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
-            });
-          }
-        }, metadataPollMs);
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
+        }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
       }
 
       /**
@@ -9560,7 +9803,7 @@
                 lastSnapshot = marked;
                 controls?.update(marked, { freshness: "refreshing" });
               }
-              schedulePoll(token);
+              poller.schedule(token);
             } else {
               const exact = (await fetchStatus(token)).snapshot;
               if (!disposed && token === runToken) {
@@ -9573,7 +9816,7 @@
           lastSnapshot = env;
           controls?.update(env, { freshness: refreshing ? "refreshing" : "current" });
           if (refreshing) {
-            schedulePoll(token);
+            poller.schedule(token);
           }
         } catch (error) {
           if (disposed || token !== runToken) {
@@ -9585,7 +9828,8 @@
         }
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
         revalidateAt: holdLiftsAt,
@@ -9602,8 +9846,8 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           if (refreshing) {
-            schedulePoll(token);
-          } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+            poller.schedule(token);
+          } else if (isOnline() && standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
             const speculative = controls?.speculative?.() === true;
             autoRefreshWasSpeculative = speculative;
             trackWork(
@@ -9670,24 +9914,7 @@
           }
           // Poll until settled so explicit callers awaiting refresh() see updated data.
           let latest = env;
-          while (!disposed && token === runToken && pollCount < maxPolls) {
-            pollCount += 1;
-            await new Promise((resolve) => {
-              const done = () => {
-                if (pollWaiterResolve === done) {
-                  pollWaiterResolve = null;
-                }
-                resolve(undefined);
-              };
-              pollWaiterResolve = done;
-              pollTimer = setTimer(() => {
-                pollTimer = null;
-                done();
-              }, metadataPollMs);
-            });
-            if (disposed || token !== runToken) {
-              return latest;
-            }
+          while (await poller.waitStep(token)) {
             const fetched = await fetchStatus(token, { conditional: true });
             if (disposed || token !== runToken) {
               return latest;
@@ -9742,8 +9969,9 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
           if (refreshing) {
-            schedulePoll(runToken);
+            poller.schedule(runToken);
           } else if (
+            isOnline() &&
             (standingAsk.due(snapshot) || (!speculative && autoRefreshWasSpeculative)) &&
             shouldAutoRefresh(snapshot)
           ) {
@@ -9766,12 +9994,47 @@
           const currentSnap = snapshot ?? lastSnapshot;
           if (!standingAsk.due(currentSnap) && autoRefreshWasSpeculative) {
             autoRefreshWasSpeculative = false;
+            if (!isOnline()) {
+              standingAsk.forget();
+              return;
+            }
             if (shouldAutoRefresh(currentSnap)) {
               cancelWork();
               trackWork(controls, startBackgroundRefresh(runToken, {}));
             }
           }
         },
+        onConnectivityChange(online, active = true) {
+          if (!online) {
+            if (activePostController !== null) {
+              activePostController.abort();
+              activePostController = null;
+              standingAsk.abandon();
+              autoRefreshWasSpeculative = false;
+            }
+            return;
+          }
+          standingAsk.forget();
+          autoRefreshWasSpeculative = false;
+          if (!active || disposed) {
+            return;
+          }
+          const refreshing =
+            lastSnapshot &&
+            typeof lastSnapshot === "object" &&
+            /** @type {Record<string, unknown>} */ (lastSnapshot).refreshing === true;
+          if (refreshing) {
+            poller.schedule(runToken);
+          } else if (shouldAutoRefresh(lastSnapshot)) {
+            const speculative = controls?.speculative?.() === true;
+            autoRefreshWasSpeculative = speculative;
+            trackWork(
+              controls,
+              startBackgroundRefresh(runToken, speculative ? { speculative: true } : {}),
+            );
+          }
+        },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
           autoRefreshWasSpeculative = false;
@@ -9785,6 +10048,7 @@
           cancelWork();
         },
       };
+      return source;
     });
 
     store.registerProjection("github-releases", (ref, _api, controls) => {
@@ -9818,17 +10082,12 @@
         return qs ? `${GET_BASE}?${qs}` : GET_BASE;
       }
 
-      /** @type {ReturnType<typeof setTimeout> | null} */
-      let pollTimer = null;
-      /** @type {(() => void) | null} */
-      let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
       /** @type {AbortController | null} */
       let activePostController = null;
       /** @type {AbortController | null} */
       let activePageController = null;
-      let pollCount = 0;
       let runToken = 0;
       let pageToken = 0;
       let disposed = false;
@@ -9908,35 +10167,6 @@
           };
         }
         return nextRec;
-      }
-
-      function cancelWork() {
-        runToken += 1;
-        pageToken += 1;
-        if (pollTimer !== null) {
-          clearTimer(pollTimer);
-          pollTimer = null;
-        }
-        if (pollWaiterResolve !== null) {
-          const resolve = pollWaiterResolve;
-          pollWaiterResolve = null;
-          resolve();
-        }
-        if (activeController !== null) {
-          activeController.abort();
-          activeController = null;
-        }
-        if (activePostController !== null) {
-          activePostController.abort();
-          activePostController = null;
-        }
-        if (activePageController !== null) {
-          activePageController.abort();
-          activePageController = null;
-        }
-        // An ask this aborted before its answer was never judged.
-        standingAsk.abandon();
-        pollCount = 0;
       }
 
       /**
@@ -10080,55 +10310,60 @@
         }
       }
 
-      /** @param {number} token */
-      function schedulePoll(token) {
-        if (disposed || token !== runToken || pollTimer !== null) {
-          return;
-        }
-        if (pollCount >= maxPolls) {
+      const poller = createProjectionPoller({
+        pollMs: metadataPollMs,
+        maxPolls,
+        isDisposed: () => disposed,
+        getToken: () => runToken,
+        async onStep(token) {
+          const fetched = await fetchPage(token, null, { conditional: true });
+          if (disposed || token !== runToken) {
+            return true;
+          }
+          if (fetched.notModified) {
+            return lastSnapshot?.refreshing !== true;
+          }
+          const effectiveNext = mergePreservingPaginated(lastSnapshot, fetched.snapshot);
+          if (effectiveNext && typeof effectiveNext === "object") {
+            lastSnapshot = /** @type {Record<string, unknown>} */ (effectiveNext);
+          }
+          const refreshing =
+            effectiveNext &&
+            typeof effectiveNext === "object" &&
+            /** @type {Record<string, unknown>} */ (effectiveNext).refreshing === true;
+          controls?.update(effectiveNext, { freshness: refreshing ? "refreshing" : "current" });
+          return !refreshing;
+        },
+        onTimeout() {
           controls?.fail?.(new Error("GitHub releases refresh timed out."), {
             freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
           });
-          return;
+        },
+        onError(error) {
+          controls?.fail?.(error, {
+            freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
+          });
+        },
+      });
+
+      function cancelWork() {
+        runToken += 1;
+        pageToken += 1;
+        poller.cancel();
+        if (activeController !== null) {
+          activeController.abort();
+          activeController = null;
         }
-        pollCount += 1;
-        pollTimer = setTimer(async () => {
-          pollTimer = null;
-          if (disposed || token !== runToken) {
-            return;
-          }
-          try {
-            const fetched = await fetchPage(token, null, { conditional: true });
-            if (disposed || token !== runToken) {
-              return;
-            }
-            if (fetched.notModified) {
-              if (lastSnapshot?.refreshing === true) {
-                schedulePoll(token);
-              }
-              return;
-            }
-            const effectiveNext = mergePreservingPaginated(lastSnapshot, fetched.snapshot);
-            if (effectiveNext && typeof effectiveNext === "object") {
-              lastSnapshot = /** @type {Record<string, unknown>} */ (effectiveNext);
-            }
-            const refreshing =
-              effectiveNext &&
-              typeof effectiveNext === "object" &&
-              /** @type {Record<string, unknown>} */ (effectiveNext).refreshing === true;
-            controls?.update(effectiveNext, { freshness: refreshing ? "refreshing" : "current" });
-            if (refreshing) {
-              schedulePoll(token);
-            }
-          } catch (error) {
-            if (disposed || token !== runToken) {
-              return;
-            }
-            controls?.fail?.(error, {
-              freshness: hasCachedData(lastSnapshot) ? "stale" : "error",
-            });
-          }
-        }, metadataPollMs);
+        if (activePostController !== null) {
+          activePostController.abort();
+          activePostController = null;
+        }
+        if (activePageController !== null) {
+          activePageController.abort();
+          activePageController = null;
+        }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
       }
 
       /**
@@ -10143,7 +10378,7 @@
           }
           if (!started?.releases) {
             if (lastSnapshot?.refreshing === true) {
-              schedulePoll(token);
+              poller.schedule(token);
             }
             return;
           }
@@ -10159,7 +10394,7 @@
                 lastSnapshot = marked;
                 controls?.update(marked, { freshness: "refreshing" });
               }
-              schedulePoll(token);
+              poller.schedule(token);
             } else {
               const exact = (await fetchPage(token, null)).snapshot;
               if (!disposed && token === runToken) {
@@ -10178,7 +10413,7 @@
           lastSnapshot = effectiveEnv;
           controls?.update(effectiveEnv, { freshness: refreshing ? "refreshing" : "current" });
           if (refreshing) {
-            schedulePoll(token);
+            poller.schedule(token);
           }
         } catch (error) {
           if (disposed || token !== runToken) {
@@ -10205,8 +10440,8 @@
           typeof snapshot === "object" &&
           /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
         if (refreshing) {
-          schedulePoll(token);
-        } else if (standingAsk.due(snapshot)) {
+          poller.schedule(token);
+        } else if (isOnline() && standingAsk.due(snapshot)) {
           const speculative = controls?.speculative?.() === true;
           const body = autoRefreshBody(snapshot, speculative);
           if (body !== null) {
@@ -10217,7 +10452,8 @@
         return snapshot;
       }
 
-      return {
+      /** @type {ConnectivityProjectionSource} */
+      const source = {
         scope: "repository",
         // A held snapshot is read again when its hold lifts, and when a surface takes it.
         revalidateAt: holdLiftsAt,
@@ -10292,11 +10528,11 @@
               lastSnapshot = merged;
               if (
                 merged.refreshing === true &&
-                pollTimer === null &&
+                !poller.isPending() &&
                 activePostController === null &&
                 activeController === null
               ) {
-                schedulePoll(token);
+                poller.schedule(token);
               }
               return merged;
             } catch (error) {
@@ -10367,7 +10603,7 @@
                 typeof effectiveFallback === "object" &&
                 /** @type {Record<string, unknown>} */ (effectiveFallback).refreshing === true
               ) {
-                schedulePoll(token);
+                poller.schedule(token);
               }
               return effectiveFallback;
             }
@@ -10398,24 +10634,7 @@
               lastSnapshot = marked;
               controls?.update(marked, { freshness: "refreshing" });
             }
-            while (!disposed && token === runToken && pollCount < maxPolls) {
-              pollCount += 1;
-              await new Promise((resolve) => {
-                const done = () => {
-                  if (pollWaiterResolve === done) {
-                    pollWaiterResolve = null;
-                  }
-                  resolve(undefined);
-                };
-                pollWaiterResolve = done;
-                pollTimer = setTimer(() => {
-                  pollTimer = null;
-                  done();
-                }, metadataPollMs);
-              });
-              if (disposed || token !== runToken) {
-                return latest;
-              }
+            while (await poller.waitStep(token)) {
               const fetched = await fetchPage(token, null, { conditional: true });
               if (disposed || token !== runToken) {
                 return latest;
@@ -10488,14 +10707,14 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
           if (refreshing) {
-            schedulePoll(runToken);
-          } else if (standingAsk.due(snapshot)) {
+            poller.schedule(runToken);
+          } else if (isOnline() && standingAsk.due(snapshot)) {
             const body = autoRefreshBody(snapshot, speculative);
             if (body !== null) {
               autoRefreshWasSpeculative = speculative;
               trackWork(controls, startBackgroundRefresh(runToken, body));
             }
-          } else if (!speculative && autoRefreshWasSpeculative) {
+          } else if (isOnline() && !speculative && autoRefreshWasSpeculative) {
             const body = autoRefreshBody(snapshot, false);
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
@@ -10516,12 +10735,43 @@
           if (!standingAsk.due(currentSnap) && autoRefreshWasSpeculative) {
             const body = autoRefreshBody(currentSnap, false);
             autoRefreshWasSpeculative = false;
+            if (!isOnline()) {
+              standingAsk.forget();
+              return;
+            }
             if (body !== null && body.speculative !== true) {
               cancelWork();
               trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
+        onConnectivityChange(online, active = true) {
+          if (!online) {
+            if (activePostController !== null) {
+              activePostController.abort();
+              activePostController = null;
+              standingAsk.abandon();
+              autoRefreshWasSpeculative = false;
+            }
+            return;
+          }
+          standingAsk.forget();
+          autoRefreshWasSpeculative = false;
+          if (!active || disposed) {
+            return;
+          }
+          if (lastSnapshot?.refreshing === true) {
+            poller.schedule(runToken);
+          } else {
+            const speculative = controls?.speculative?.() === true;
+            const body = autoRefreshBody(lastSnapshot, speculative);
+            if (body !== null) {
+              autoRefreshWasSpeculative = speculative;
+              trackWork(controls, startBackgroundRefresh(runToken, body));
+            }
+          }
+        },
+        onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           standingAsk.forget();
           autoRefreshWasSpeculative = false;
@@ -10536,6 +10786,7 @@
           cancelWork();
         },
       };
+      return source;
     });
   }
 
@@ -10879,6 +11130,16 @@
   });
   registerPulseProjections(objects);
   const savedGitHubData = createSavedDataReset(objects);
+
+  if (typeof global.addEventListener === "function") {
+    global.addEventListener("online", () => objects.notifyConnectivity(true));
+    global.addEventListener("offline", () => objects.notifyConnectivity(false));
+  }
+  if (typeof global.document?.addEventListener === "function") {
+    global.document.addEventListener("visibilitychange", () => {
+      objects.notifyVisibility(global.document.visibilityState !== "hidden");
+    });
+  }
 
   let pinChangedInvalidated = false;
   if (typeof global.addEventListener === "function") {

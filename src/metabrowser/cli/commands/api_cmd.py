@@ -12,6 +12,7 @@ from metabrowser.cli.core.options import (
     DEFAULT_INDEX_TIMEOUT_S,
     attach_global_options,
     is_option_explicit,
+    offline_option,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import (
@@ -91,9 +92,10 @@ def _api_action(
         "--allow-edits",
         help="Publish the mutations capability as enabled.",
     ),
+    offline: bool = offline_option(),
 ) -> None:
     """Issue one /api/ route in-process without a listening port."""
-    context = prepare_command_context(ctx, use_cache_lease=True)
+    context = prepare_command_context(ctx, use_cache_lease=True, offline=offline)
     if event_log:
         if is_option_explicit(ctx, "root"):
             ctx.fail("--event-log names the root directory; do not pass -C/--root beside it")

@@ -18,6 +18,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, Final
 
+from metabrowser import network_cause
 from metabrowser.builtin_plugins.github.gh import (
     ENVIRONMENT_TOKENS,
     GhError,
@@ -42,9 +43,11 @@ from metabrowser.builtin_plugins.github.urls import (
     GithubUrlReducer,
     parse_repository_url,
 )
-from metabrowser.cache.acquire import AcquisitionError
+from metabrowser.cache.acquire import AcquisitionError, RemoteAccessError
 from metabrowser.cache.free_space import refuse_unless_it_fits
+from metabrowser.cache.origin import RemoteFailureState
 from metabrowser.cache.providers import PullRequestUnavailableError
+from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.git.wire import is_full_revision
 from metabrowser.repository_context import RepositoryContext
 
@@ -177,6 +180,52 @@ def _unavailable(published: PublishedSource, number: int, exc: PullDataError) ->
     return f"{text} ({exc.state})"
 
 
+def _remote_state_for_cause(cause: network_cause.NetworkCause | None) -> RemoteFailureState:
+    if cause in {"connect_timeout", "stalled", "no_answer"}:
+        return "timed_out"
+    if cause == "connection_reset":
+        return "connection_interrupted"
+    if cause == "tls_failed":
+        return "tls_failed"
+    if cause == "proxy_auth_required":
+        return "proxy_auth_required"
+    if cause == "server_error":
+        return "server_error"
+    if cause == "rate_limited":
+        return "rate_limited"
+    return "network_unreachable"
+
+
+def _confirmed_unreachable_error(
+    source_url: str, *, cause: network_cause.NetworkCause | None = None
+) -> RemoteAccessError | None:
+    """Return a fast-fail :class:`RemoteAccessError` when offline/unreachability is confirmed."""
+
+    if is_manual_offline():
+        return RemoteAccessError("network_unreachable", source_url, detail="offline mode is active")
+    coord = current_connectivity()
+    if coord is not None:
+        host = coord.host_state(network_cause.GITHUB_API_HOST)
+        if host.state in {"offline", "manual_offline"}:
+            return RemoteAccessError(
+                _remote_state_for_cause(cause or host.cause),
+                source_url,
+                detail="offline mode is active"
+                if host.state == "manual_offline"
+                else "origin is unreachable",
+            )
+    if cause in network_cause.TRANSPORT_CAUSES:
+        return RemoteAccessError(
+            _remote_state_for_cause(cause), source_url, detail="origin is unreachable"
+        )
+    probe = network_cause.recent_probe()
+    if probe is not None and not probe.reachable:
+        return RemoteAccessError(
+            _remote_state_for_cause(probe.cause), source_url, detail="origin is unreachable"
+        )
+    return None
+
+
 class GithubProvider:
     """The built-in :class:`~metabrowser.cache.providers.RepositoryProvider` for GitHub."""
 
@@ -216,6 +265,24 @@ class GithubProvider:
         parsed = parse_repository_url(source.normalized)
         if parsed is None:
             return
+        # Fail fast before spawning gh or letting acquire_into_staging burn 30 s on
+        # git ls-remote when manual offline mode or ConnectivityCoordinator confirms
+        # GitHub is unreachable (R21).
+        if is_manual_offline():
+            raise RemoteAccessError(
+                "network_unreachable", source.normalized, detail="offline mode is active"
+            )
+        coord = current_connectivity()
+        if coord is not None:
+            deferred = coord.should_defer(network_cause.GITHUB_API_HOST)
+            if deferred is not None and deferred.state in {"offline", "manual_offline"}:
+                raise RemoteAccessError(
+                    _remote_state_for_cause(deferred.cause),
+                    source.normalized,
+                    detail="offline mode is active"
+                    if deferred.state == "manual_offline"
+                    else "origin is unreachable",
+                )
         # The GitHub status check comes first, and its answer is kept for the hint a
         # failed clone adds. A public repository clones without gh, so only a pull
         # request, which gh alone can read, stops here.
@@ -224,9 +291,14 @@ class GithubProvider:
         number = selection.pull_request if selection is not None else None
         if number is not None and status.stops_github_work:
             raise GithubSignInRequiredError(source.normalized, number, status)
+        if (
+            status.state == "network_error"
+            and (unreachable := _confirmed_unreachable_error(source.normalized)) is not None
+        ):
+            raise unreachable
         if status.state in _NO_SIZE_READ_STATES or gh_executable() is None:
-            # No gh, signed out, or offline: the size read would fail too, and the clone
-            # itself reports what is wrong.
+            # No gh, signed out, or unconfirmed network error: the size read would fail too,
+            # and the clone itself reports what is wrong.
             log.debug("skipped the size check for %s: %s", source.normalized, status.state)
             return
         if free_bytes is None:
@@ -249,8 +321,12 @@ class GithubProvider:
                 max_bytes=_SIZE_OUTPUT_MAX_BYTES,
             )
         except GhError as exc:
-            # Signed out, offline, or a repository the API cannot see: the clone itself
-            # reports what is wrong, so the check steps aside.
+            if (
+                unreachable := _confirmed_unreachable_error(source.normalized, cause=exc.cause)
+            ) is not None:
+                raise unreachable from exc
+            # Signed out or a repository the API cannot see: the clone itself reports what
+            # is wrong, so the check steps aside.
             log.debug("skipped the size check for %s: %s", source.normalized, exc)
             return
         text = out.decode("ascii", errors="replace").strip()

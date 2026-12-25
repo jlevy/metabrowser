@@ -1298,3 +1298,140 @@ def test_future_layout_format_is_reported_as_newer_cache_without_retry(
         assert state["reason"] == "newer_cache"
         assert "Upgrade Metabrowser" in state["detail"]
         assert state["refreshing"] is False
+
+
+def test_r10_reservation_wait_runs_outside_store_turn_while_acquisition_stays_non_preemptible(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wait on a cross-process cold reservation OUTSIDE StoreTurn so peer store jobs are
+    never blocked, while keeping the actual acquisition turn non-preemptible."""
+
+    from metabrowser.cache import acquire
+    from metabrowser.checkout_store import CheckoutStore
+    from metabrowser.mirror_refresh import RefreshCoordinator
+
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+    saw_read_during_acq = False
+
+    async def slow_wait(_source: Any, *, home: Path) -> None:
+        del home
+        waiting.set()
+        await release.wait()
+
+    real_acquire = checkout_store.acquire_checkout_store
+
+    async def spy_acquire(source: Any, *, home: Path, checkout: Path) -> Any:
+        nonlocal saw_read_during_acq
+        turn = store_turn(home, source)
+        with turn.read_during_acquisition() as lent:
+            saw_read_during_acq = lent
+        return await real_acquire(source, home=home, checkout=checkout)
+
+    monkeypatch.setattr(acquire, "wait_for_source_reservation", slow_wait)
+    monkeypatch.setattr(checkout_store, "acquire_checkout_store", spy_acquire)
+
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator()
+        store = CheckoutStore(folder.checkout, coordinator, serving=True)
+        try:
+            await store.open()
+            origin = store._origin  # pyright: ignore[reportPrivateUsage]
+            assert origin is not None and origin.source is not None and origin.home is not None
+            store.request_acquisition()
+            await asyncio.wait_for(waiting.wait(), timeout=5.0)
+            # While waiting on the external reservation, StoreTurn is FREE for another job.
+            turn = store_turn(origin.home, origin.source)
+            assert not turn.acquiring
+            async with asyncio.timeout(1.0), turn(lambda: True):
+                pass
+            release.set()
+            await coordinator.drain(timeout_s=10.0)
+            assert store.session is not None
+        finally:
+            await store.aclose()
+            await coordinator.aclose()
+
+    asyncio.run(scenario())
+    assert saw_read_during_acq is True
+
+
+def test_r7_sleep_wake_clears_checkout_store_backoff_and_offline_adopts_cached_read_only(
+    folder: _Folder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DualClock.sleep_wake(3600) wakes CheckoutStore immediately, and --offline adopts a
+    cached store read-only while skipping unasked acquisition and network fetches."""
+
+    from datetime import UTC, datetime
+
+    from metabrowser.checkout_store import CheckoutStore
+    from metabrowser.connectivity import ConnectivityCoordinator
+    from metabrowser.mirror_refresh import RefreshCoordinator
+    from tests.fault_injector import DualClock
+
+    clock = DualClock(start_wall=datetime(2026, 12, 25, 12, 0, tzinfo=UTC), start_monotonic=500.0)
+    coord = ConnectivityCoordinator(
+        manual_offline=False, wall_time=clock.wall_time, monotonic=clock.monotonic
+    )
+
+    async def wake_scenario() -> float | None:
+        coordinator = RefreshCoordinator()
+        store = CheckoutStore(folder.checkout, coordinator, serving=True, connectivity=coord)
+        try:
+            await store.open()
+            store._failed("network_error", None)  # pyright: ignore[reportPrivateUsage]
+            before = store.retry_due_in()
+            assert before is not None and before > 100.0
+            clock.sleep_wake(3600.0)
+            assert coord.check_wake() is True
+            return store.retry_due_in()
+        finally:
+            await store.aclose()
+            await coordinator.aclose()
+
+    assert asyncio.run(wake_scenario()) == 0.0
+
+    # Under manual_offline: cold checkout skips acquisition; warm cached checkout adopts read-only.
+    acquires: list[str] = []
+
+    async def should_not_acquire(*_a: Any, **_kw: Any) -> Any:
+        acquires.append("called")
+        raise AssertionError("must not acquire under manual_offline")
+
+    offline_coord = ConnectivityCoordinator(manual_offline=True)
+    with pytest.MonkeyPatch.context() as local_patch:
+        local_patch.setattr(checkout_store, "acquire_checkout_store", should_not_acquire)
+
+        async def cold_offline() -> Any:
+            coordinator = RefreshCoordinator()
+            store = CheckoutStore(
+                folder.checkout, coordinator, serving=True, connectivity=offline_coord
+            )
+            try:
+                store.start()
+                await asyncio.sleep(0.05)
+                return store.state()
+            finally:
+                await store.aclose()
+                await coordinator.aclose()
+
+        cold_state = asyncio.run(cold_offline())
+    assert cold_state is not None and cold_state["state"] == "absent"
+    assert acquires == []
+
+    # Seed the store online, then verify manual_offline adopts it read-only with zero fetches.
+    source = checkout_origin(folder.checkout)
+    assert source is not None
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+    asyncio.run(acquire_checkout_store(source, home=folder.home, checkout=folder.checkout))
+    with pytest.MonkeyPatch.context() as offline_patch:
+        offline_patch.setenv("METABROWSER_OFFLINE", "1")
+        server._set_root_dir(folder.checkout)  # pyright: ignore[reportPrivateUsage]
+        serve_checkout_store()
+        with TestClient(server.app) as client:
+            listing = _refs(client, "remote")
+            assert listing["origin"]["state"] == "ready"
+            assert _by_name(listing)["origin/trunk"] == folder.ahead
+            # Refresh while manual_offline starts nothing.
+            r = _post(client, "/api/source/refresh")
+            assert r.status_code == 200 and r.json()["refresh"] == "not_due"
