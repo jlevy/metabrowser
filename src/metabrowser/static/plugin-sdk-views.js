@@ -6195,6 +6195,11 @@
   const SAVED_DATA_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
   const SAVED_DATA_RESET_LABEL = "Reset saved data";
   const SAVED_DATA_RESET_FAILED = "Could not reset saved GitHub data.";
+  // Every press joins the clear that is running, so one that is never answered would hold
+  // every surface's button until a reload. The server answers within its own wait for the
+  // cache's lock (`DirLock`, cache/local_sqlite.py), so this is past that wait: a slow
+  // clear is answered, and only a lost one ends here.
+  const SAVED_DATA_CLEAR_TIMEOUT_MS = 40_000;
   // The shared projections read from the repository's saved GitHub data. `updates` carries
   // GitHub events too, and the Activity view reads it again once `github-activity` settles.
   const SAVED_GITHUB_PROJECTIONS = Object.freeze([
@@ -6209,7 +6214,7 @@
    *
    * `reset()` posts the clear once, however many surfaces press it while it runs, and
    * answers whether the data was cleared. The server's words stay out of the page: a
-   * refusal or a request that never answered is `false`, which the pressed surface says
+   * refusal, or a request with no answer by its deadline, is `false`, which the pressed surface says
    * as `failed`, and nothing reads again. A clear that succeeded restarts every live
    * projection in `SAVED_GITHUB_PROJECTIONS` (`restartProjections`), so no answer asked
    * for before it lands, then tells each `subscribe` listener, the surfaces that hold
@@ -6217,7 +6222,7 @@
    * projections have. A surface unsubscribes when it goes.
    *
    * @param {MetabrowserObjectsApi} store
-   * @param {{fetch?: typeof fetch}} [deps]
+   * @param {{fetch?: typeof fetch, deadline?: (timeoutMs: number) => AbortSignal}} [deps]
    * @returns {MetabrowserSavedGitHubData}
    */
   function createSavedDataReset(store, deps = {}) {
@@ -6234,6 +6239,7 @@
           headers: { "content-type": "application/json" },
           cache: "no-store",
           body: "{}",
+          signal: (deps.deadline ?? ((ms) => AbortSignal.timeout(ms)))(SAVED_DATA_CLEAR_TIMEOUT_MS),
         });
         return response.ok;
       } catch {

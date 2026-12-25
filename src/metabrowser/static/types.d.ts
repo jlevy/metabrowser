@@ -6526,7 +6526,7 @@ declare global {
       ): void;
       createSavedDataReset(
         store: MetabrowserObjectsApi,
-        deps?: { fetch?: typeof fetch },
+        deps?: { fetch?: typeof fetch; deadline?: (timeoutMs: number) => AbortSignal },
       ): MetabrowserSavedGitHubData;
       mountRepoStanding(
         element: HTMLElement,

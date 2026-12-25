@@ -303,7 +303,16 @@ async function main() {
       gitPollIntervalMs: 0,
       metadataPollIntervalMs: 0,
     });
-    const savedData = storeApi.createSavedDataReset(store, { fetch });
+    // The clear's deadline passes when a story says so, not by the clock.
+    const deadlines = [];
+    const savedData = storeApi.createSavedDataReset(store, {
+      fetch,
+      deadline: () => {
+        const controller = new AbortController();
+        deadlines.push(controller);
+        return controller.signal;
+      },
+    });
     let online = true;
 
     /** A folder view's notice over its projection, painted from the view's own model. */
@@ -424,6 +433,11 @@ async function main() {
       stack,
       setOnline(value) {
         online = value;
+      },
+      passDeadline() {
+        for (const controller of deadlines.splice(0)) {
+          controller.abort();
+        }
       },
     };
   }
@@ -576,7 +590,34 @@ async function main() {
     }
   }
 
-  // 5. A surface that went hears no later clear.
+  // 5. A clear that is never answered ends at its deadline: the button comes back, and the
+  // next press sends a clear of its own.
+  {
+    const world = createWorld();
+    const pulse = world.folder("pulse");
+    await settle();
+    world.server.requests();
+    world.server.hold("POST /api/plugin/github/cache-clear");
+    pulse.press();
+    await settle();
+    const waiting = pulse.look();
+    world.passDeadline();
+    await settle();
+    const after = pulse.look();
+    const requests = world.server.requests();
+    pulse.press();
+    await settle();
+    steps.push({
+      step: "a clear never answered ends at its deadline, and the next press clears",
+      waiting,
+      after,
+      requests,
+      again: { requests: world.server.requests(), look: pulse.look() },
+    });
+    pulse.dispose();
+  }
+
+  // 6. A surface that went hears no later clear.
   {
     const world = createWorld();
     const overview = world.folder("overview");

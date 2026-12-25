@@ -4,7 +4,7 @@ sandbox: false
 ---
 # Golden test: the View on GitHub button
 
-The button every page with a github.com counterpart draws in its header’s upper right
+The button every page with a github.com counterpart draws beside its title
 (docs/design-system.md, “View on GitHub”): the production `counterpartButton` and
 `mountCounterpart` from `static/plugin-sdk-views.js`, loaded with the SDK into a context
 of their own over a stand-in DOM that keeps attributes, focus, `hidden`, listeners, and

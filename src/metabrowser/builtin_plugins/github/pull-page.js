@@ -3732,6 +3732,9 @@ export function createPullController(deps, options) {
     }
   }
 
+  /** How many clears of the saved data this page has heard announced. */
+  let clearsHeard = 0;
+
   /**
    * Press the page's one reset of saved GitHub data (`deps.savedData`), when the
    * record's failure offers it. A press on any surface clears for all of them, and this
@@ -3757,6 +3760,7 @@ export function createPullController(deps, options) {
     errorFromRefresh = false;
     render();
     const savedData = deps.savedData;
+    const heard = clearsHeard;
     let cleared = false;
     try {
       // The page stops waiting when it goes or at the acknowledgement deadline, which says
@@ -3774,7 +3778,8 @@ export function createPullController(deps, options) {
     if (disposed) {
       return;
     }
-    if (!cleared) {
+    // A clear announced while the page waited did succeed, whatever the wait came to.
+    if (!cleared && clearsHeard === heard) {
       error = savedDataCopy().failed;
       errorFromComparison = false;
       errorFromRefresh = true;
@@ -3791,6 +3796,7 @@ export function createPullController(deps, options) {
     if (disposed) {
       return;
     }
+    clearsHeard += 1;
     cancelAsk();
     shownRequest = ++sent;
     envelope = null;

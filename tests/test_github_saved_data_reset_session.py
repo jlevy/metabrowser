@@ -92,5 +92,16 @@ def test_a_clear_that_fails_asks_nothing_and_says_only_the_fixed_sentence(
         assert "SECRET" not in json.dumps(after)
 
 
+def test_a_clear_never_answered_gives_the_button_back_at_its_deadline(
+    steps: list[dict[str, Any]],
+) -> None:
+    lost = steps[4]
+    assert lost["after"] == {"message": FAILED, "button": "Reset saved data"}
+    assert not any("-refresh" in line for line in lost["requests"])
+    # The next press sends a clear of its own, which recovers the view.
+    assert clears(lost["again"]) == 1
+    assert NEWER not in json.dumps(lost["again"]["look"])
+
+
 def test_surfaces_that_went_hear_no_later_clear(steps: list[dict[str, Any]]) -> None:
-    assert steps[4]["requests"] == [f"{CLEAR} {{}}"]
+    assert steps[5]["requests"] == [f"{CLEAR} {{}}"]

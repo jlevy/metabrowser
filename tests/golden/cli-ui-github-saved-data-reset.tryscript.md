@@ -21,6 +21,8 @@ new read. A surface that starts while the clear is on its way is asked again wit
 rest. A clear the server refuses, or one that never reaches it, asks nothing more: each
 surface pressed says the reset’s fixed sentence, never the server’s words, with its
 button back, and a surface not pressed keeps its own notice.
+A clear that is never answered ends the same way at its deadline, and the next press
+sends another.
 
 ```console
 $ node tests/dom/github-saved-data-reset-session.js
@@ -208,6 +210,28 @@ $ node tests/dom/github-saved-data-reset-session.js
           "message": "Could not reset saved GitHub data.",
           "action": "reset_data"
         }
+      }
+    },
+    {
+      "step": "a clear never answered ends at its deadline, and the next press clears",
+      "waiting": {
+        "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+        "button": "Reset saved data (held)"
+      },
+      "after": {
+        "message": "Could not reset saved GitHub data.",
+        "button": "Reset saved data"
+      },
+      "requests": [
+        "POST /api/plugin/github/cache-clear {}",
+        "aborted POST /api/plugin/github/cache-clear {}"
+      ],
+      "again": {
+        "requests": [
+          "POST /api/plugin/github/cache-clear {}",
+          "POST /api/plugin/github/activity-refresh {\"retry\":true}"
+        ],
+        "look": null
       }
     },
     {
