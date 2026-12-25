@@ -199,6 +199,12 @@ class StoreMirror:
         return self.store_key
 
     @property
+    def canonical_origin(self) -> str:
+        """The source's normalized origin address, without ``~`` display abbreviation."""
+
+        return self.source.normalized
+
+    @property
     def _repository(self) -> Path:
         return self.home / store_git_directory(self.store_key)
 

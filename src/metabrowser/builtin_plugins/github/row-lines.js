@@ -167,6 +167,8 @@ export const documentRowLines = createRowLineIndex();
  *   read(numbers: number[], signal: AbortSignal): Promise<{status: number, body: unknown}>,
  *   schedule(callback: () => void): unknown,
  *   cancel(handle: unknown): void,
+ *   scheduleDelay?(callback: () => void, delayMs: number): unknown,
+ *   cancelDelay?(handle: unknown): void,
  *   settle(): void,
  *   isVisible(): boolean,
  *   now(): number,
@@ -176,6 +178,14 @@ export const documentRowLines = createRowLineIndex();
  */
 export function createRowLines(deps) {
   const index = deps.index ?? documentRowLines;
+  const scheduleDelay =
+    deps.scheduleDelay ??
+    ((/** @type {() => void} */ callback, /** @type {number} */ delayMs) =>
+      globalThis.setTimeout(callback, delayMs));
+  const cancelDelay =
+    deps.cancelDelay ??
+    ((/** @type {unknown} */ timer) =>
+      globalThis.clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (timer)));
   /** @type {string | null} */
   let source = null;
   /** The rows the list draws, in its order, as last asked. @type {LineRow[]} */
@@ -188,6 +198,8 @@ export function createRowLines(deps) {
   let reading = [];
   /** @type {unknown} */
   let handle = null;
+  /** @type {unknown} */
+  let awaitingTimer = null;
   /** @type {{numbers: number[], controller: AbortController} | null} */
   let running = null;
   /**
@@ -226,15 +238,56 @@ export function createRowLines(deps) {
     return true;
   }
 
+  function clearAwaitingTimer() {
+    if (awaitingTimer !== null) {
+      cancelDelay(awaitingTimer);
+      awaitingTimer = null;
+    }
+  }
+
   /** End the waits for the lane that have lasted a minute: those rows are read again. */
   function expireAwaiting() {
     const now = deps.now();
+    /** @type {number[]} */
+    const expired = [];
     for (const [number, since] of [...awaiting]) {
       if (now - since >= ROW_LINE_RETRY_MS) {
         awaiting.delete(number);
         unsettle([number]);
+        expired.push(number);
       }
     }
+    if (awaiting.size === 0) {
+      clearAwaitingTimer();
+    }
+    return expired;
+  }
+
+  /** Arm one bounded timer for the earliest `awaiting` entry so placeholders never hang past `ROW_LINE_RETRY_MS`. */
+  function scheduleAwaitingExpiry() {
+    clearAwaitingTimer();
+    if (disposed || awaiting.size === 0) {
+      return;
+    }
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const since of awaiting.values()) {
+      if (since < earliest) {
+        earliest = since;
+      }
+    }
+    const delay = Math.max(0, earliest + ROW_LINE_RETRY_MS - deps.now());
+    awaitingTimer = scheduleDelay(() => {
+      awaitingTimer = null;
+      if (disposed) {
+        return;
+      }
+      const expired = expireAwaiting();
+      if (expired.length > 0) {
+        deps.changed(expired);
+        next();
+      }
+      scheduleAwaitingExpiry();
+    }, delay);
   }
 
   /** The rows drawn whose line is to be read, in the list's order, at most one read's worth. */
@@ -342,6 +395,7 @@ export function createRowLines(deps) {
           at,
         });
       }
+      scheduleAwaitingExpiry();
       note(
         found.size === numbers.length
           ? `read ${numbers.length}: ${[...found.values()].filter((row) => row.state === "listed").length} listed`
@@ -428,6 +482,7 @@ export function createRowLines(deps) {
       if (rowsSource !== source) {
         source = rowsSource;
         awaiting.clear();
+        clearAwaitingTimer();
         refusedAll = false;
       }
       drawn = rows;
@@ -454,6 +509,7 @@ export function createRowLines(deps) {
       if (rowsSource !== source) {
         source = rowsSource;
         awaiting.clear();
+        clearAwaitingTimer();
         refusedAll = false;
       }
       reading = rows;
@@ -479,6 +535,7 @@ export function createRowLines(deps) {
         }
       }
       if (waiting.length > 0) {
+        scheduleAwaitingExpiry();
         deps.changed(waiting);
       }
     },
@@ -507,6 +564,7 @@ export function createRowLines(deps) {
       for (const number of all) {
         awaiting.delete(number);
       }
+      scheduleAwaitingExpiry();
       unsettle(all);
       deps.changed([...all]);
       next();
@@ -528,6 +586,7 @@ export function createRowLines(deps) {
       if (seen !== undefined && seen.generation !== generation) {
         unsettle([number]);
         awaiting.delete(number);
+        scheduleAwaitingExpiry();
         next();
       }
     },
@@ -536,6 +595,7 @@ export function createRowLines(deps) {
       drawn = [];
       reading = [];
       awaiting.clear();
+      clearAwaitingTimer();
       if (handle !== null) {
         deps.cancel(handle);
         handle = null;

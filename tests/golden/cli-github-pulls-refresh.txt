@@ -965,8 +965,8 @@ status: 200
   "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
-    "outcome": "network_error",
-    "message": "GitHub could not be reached because api.github.com did not resolve (DNS)",
+    "outcome": "github_unavailable",
+    "message": "GitHub answered HTTP 503",
     "reset_at": null,
     "at": "2026-09-17T12:01:01Z"
   },
@@ -996,12 +996,11 @@ status: 200
   }
 }
 --- stderr ---
-Error: the refresh ended with network_error
+Error: the refresh ended with github_unavailable
 --- body ---
 {"retry": true}
 --- gh ---
 gh api user
-gh auth status
 gh api graphql catalog state=open cursor=start
 gh api graphql statuses cursor=start
 # metab api '/api/plugin/github/pulls?limit=0' -C https://github.com/octo/demo
@@ -1021,8 +1020,8 @@ status: 200
   "probe_every_s": 10.0,
   "refreshing": false,
   "last_refresh": {
-    "outcome": "network_error",
-    "message": "GitHub could not be reached because api.github.com did not resolve (DNS)",
+    "outcome": "github_unavailable",
+    "message": "GitHub answered HTTP 503",
     "reset_at": null,
     "at": "2026-09-17T12:01:01Z"
   },
@@ -1072,8 +1071,8 @@ status: 202
     "probe_every_s": 10.0,
     "refreshing": true,
     "last_refresh": {
-      "outcome": "network_error",
-      "message": "GitHub could not be reached because api.github.com did not resolve (DNS)",
+      "outcome": "github_unavailable",
+      "message": "GitHub answered HTTP 503",
       "reset_at": null,
       "at": "2026-09-17T12:01:01Z"
     },

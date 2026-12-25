@@ -38,8 +38,10 @@ from metabrowser.cache.atomic import RecordError
 from metabrowser.cache.lender import (
     LenderGoneError,
     OverlayFetch,
+    lender_problem,
     overlay_fetch_arguments,
     own_boundary,
+    read_store_lender,
 )
 from metabrowser.cache.locks import (
     CacheLock,
@@ -52,8 +54,10 @@ from metabrowser.cache.locks import (
 )
 from metabrowser.cache.origin import (
     BRANCH_MIRROR_PREFIX,
+    REMOTE_PROBE_TIMEOUT_S,
     classify_remote_failure,
     fetched_refs,
+    ls_remote_head_args,
     origin_git_args,
 )
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER
@@ -270,6 +274,25 @@ async def fetch_into_store(
         if removed:
             log.debug("removed files an interrupted fetch left in a store: %s", removed)
         target = _target(published)
+        # Validate the lender without mutating the store first, then confirm an https
+        # origin is reachable before sweeping dangling refs or severing a shallow link.
+        lender = await asyncio.to_thread(read_store_lender, published.home, published.store_key)
+        if lender is not None:
+            problem = await asyncio.to_thread(lender_problem, lender)
+            if problem is not None:
+                raise LenderGoneError(problem)
+        if remote_url.startswith("https://") and (deepen is not None or lender is not None):
+            probe_timeout_s = (
+                min(timeout_s, REMOTE_PROBE_TIMEOUT_S)
+                if timeout_s is not None
+                else REMOTE_PROBE_TIMEOUT_S
+            )
+            await run_git(
+                ls_remote_head_args(remote_url),
+                target=target,
+                policy=ACQUISITION_POLICY,
+                timeout_s=probe_timeout_s,
+            )
         overlay = await _overlay_preparation(published, target, lock)
         if deepen is not None:
             await finish_despite_cancel(asyncio.to_thread(own_boundary, published.git_dir))

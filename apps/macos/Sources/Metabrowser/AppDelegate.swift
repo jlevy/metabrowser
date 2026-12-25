@@ -750,9 +750,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         session.onOpenLog = { [weak self] in self?.openAppFile($0) }
         session.onRootRefused = { [weak self] refused in self?.folderWindows.rootRefused(refused) }
-        session.onLinkNotFound = { [weak self] missing, link, outcome in
-            let name = missing.served.identity().fullName
-            if let alert = LinkAlert.linkNotFound(outcome, link: link, repository: name) { self?.noteLinkProblem(alert) }
+        session.onLinkFailure = { [weak self] failed, link, outcome in
+            let name = failed.served.identity().fullName
+            if let alert = LinkAlert.linkFailure(outcome, link: link, repository: name) { self?.noteLinkProblem(alert) }
         }
         session.onAllPagesClosed = { [weak self] closed in
             self?.sessions.retire(closed)

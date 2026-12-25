@@ -267,7 +267,7 @@ $ node tests/dom/revision-ages-session.js
         "fetch /api/index/progress",
         "event metabrowser:file-ages-landed {\"state\":\"ready\",\"files\":6,\"dated\":6}",
         "subtreeCache.clear",
-        "fileCache.clear",
+        "fileNeedsRevalidate.add docs/guide.md",
         "loadTree {\"reconcileMountedRoot\":true}",
         "loadRecent",
         "selectFile docs/guide.md in rendered"
@@ -319,27 +319,27 @@ $ node tests/dom/revision-ages-session.js
     "aRereadKeepsWhatThePaneShows": {
       "aFileInSource": [
         "subtreeCache.clear",
-        "fileCache.clear",
+        "fileNeedsRevalidate.add docs/guide.md",
         "loadTree {\"reconcileMountedRoot\":true}",
         "loadRecent",
         "selectFile docs/guide.md in source"
       ],
       "aFolderInTreemap": [
         "subtreeCache.clear",
-        "fileCache.clear",
+        "fileNeedsRevalidate.add docs/guide.md",
         "loadTree {\"reconcileMountedRoot\":true}",
         "loadRecent",
         "selectFile docs in treemap"
       ],
       "aPullRequestPage": [
         "subtreeCache.clear",
-        "fileCache.clear",
+        "fileNeedsRevalidate.add docs/guide.md",
         "loadTree {\"reconcileMountedRoot\":true}",
         "loadRecent"
       ],
       "nothingChosen": [
         "subtreeCache.clear",
-        "fileCache.clear",
+        "fileNeedsRevalidate.add docs/guide.md",
         "loadTree {\"reconcileMountedRoot\":true}",
         "loadRecent"
       ]

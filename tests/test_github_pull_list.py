@@ -1218,12 +1218,20 @@ def test_untrusted_catalog_reads_are_bounded_and_never_modify(
         path.chmod(0o644)
     before = _fingerprint(repository.home)
     assert catalog_window(repository.home, repository.slug, "all", limit=100) == (None, [], None)
-    assert catalog_search(repository, "#1") == {
+    expected_degraded = {
+        "future-schema": "newer_cache",
+        "unsupported-journal": "catalog_unusable",
+        "bad-checkpoint": "catalog_unusable",
+    }.get(damage)
+    expected_search: dict[str, Any] = {
         "rows": [],
         "complete": False,
         "limited": False,
         "truncated": False,
     }
+    if expected_degraded is not None:
+        expected_search["degraded"] = expected_degraded
+    assert catalog_search(repository, "#1") == expected_search
     assert _fingerprint(repository.home) == before
 
 

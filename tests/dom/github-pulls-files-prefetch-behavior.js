@@ -876,8 +876,8 @@ const stories = {
       inView[15],
       inView[12],
     ]);
-    // Hidden, parked, or offline, the panel empties the warmer's queue with an empty ask, and
-    // a hidden one names nothing more.
+    // Hidden or parked, the panel empties the warmer's queue with an empty ask, and a hidden
+    // one names nothing more. Going offline preserves local comparison warming.
     const stops = {};
     for (const [why, stop] of [
       ["hidden", () => controller.setShown(false)],
@@ -893,7 +893,7 @@ const stories = {
       stops[why] = seen.warmAsks.slice(before);
     }
     facts.warmStops = stops;
-    assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [[]] });
+    assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [] });
     controller.dispose();
     // A tab hidden but reading ahead warms what a switch to it opens first: its landing,
     // the list's top row, and then a pull request picked in Quick Search.

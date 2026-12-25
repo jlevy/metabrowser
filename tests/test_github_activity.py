@@ -998,7 +998,7 @@ def test_monotonic_observed_at_rejects_older_write_and_failure_preserves_last_kn
     kept = read_repo_activity(repository.home, repository.slug, repository.source)
     assert kept is not None and kept.revision == rev
 
-    # Subsequent network failure preserves last-known-good payload, revision, and ETags!
+    # Subsequent offline network failure preserves last-known-good payload, revision, and ETags!
     fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 120)
     _install_gh(
         tmp_path,
@@ -1007,12 +1007,37 @@ def test_monotonic_observed_at_rejects_older_write_and_failure_preserves_last_kn
         api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1},
     )
     asyncio.run(refresh_repo_activity(repository, retry=True))
-    after_fail = read_repo_activity(repository.home, repository.slug, repository.source)
+    snap_after_fail = read_activity_snapshot(repository)
+    assert snap_after_fail.durable_stamp is not None
+    assert snap_after_fail.durable_stamp.outcome == "network_error"
+    after_fail = snap_after_fail.activity_row
     assert after_fail is not None and after_fail.payload is not None
     assert after_fail.revision == rev
     assert after_fail.activity_etag == 'W/"act-1"'
     assert after_fail.events_etag == 'W/"ev-1"'
-    assert after_fail.last_refresh.outcome == "network_error"
+
+    # Reader-scoped upstream failure also preserves payload, revision, and ETags in place.
+    fixed_clock[0] = FETCHED_AT + timedelta(seconds=REPO_ACTIVITY_TTL_S + 240)
+    _install_gh(
+        tmp_path,
+        monkeypatch,
+        {
+            **activity_entries(),
+            "repos/octo/demo/activity?per_page=100": {
+                "status": 503,
+                "body": {"message": "Service Unavailable"},
+            },
+        },
+    )
+    asyncio.run(refresh_repo_activity(repository, retry=True))
+    after_503 = read_repo_activity(
+        repository.home, repository.slug, repository.source, reader=f"gh:{READER}"
+    )
+    assert after_503 is not None and after_503.payload is not None
+    assert after_503.revision == rev
+    assert after_503.activity_etag == 'W/"act-1"'
+    assert after_503.events_etag == 'W/"ev-1"'
+    assert after_503.last_refresh.outcome == "github_unavailable"
 
 
 def test_account_switch_during_refresh_discards_payload_and_records_account_changed(

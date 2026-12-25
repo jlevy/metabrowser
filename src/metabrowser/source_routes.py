@@ -1210,6 +1210,9 @@ async def api_source_refresh(request: Request) -> JSONResponse:
 class _LinkResolver(Protocol):
     """A served mirror that reads what a link selects in it (``StoreMirror.resolve_link``)."""
 
+    @property
+    def canonical_origin(self) -> str: ...
+
     async def resolve_link(
         self, selection: RepositorySelection
     ) -> ResolvedSelection | UnresolvedSelection: ...
@@ -1258,10 +1261,15 @@ def _link_selection(link: str, origin: str) -> RepositorySelection:
     return classified.selection or RepositorySelection()
 
 
-def _link_error(message: str, code: str, status_code: int) -> JSONResponse:
+def _link_error(
+    message: str, code: str, status_code: int, *, outcome: str | None = None
+) -> JSONResponse:
     """A link request's refusal: nowhere to go, and why."""
 
-    return JSONResponse({"error": message, "href": None, "code": code}, status_code=status_code)
+    return JSONResponse(
+        {"error": message, "href": None, "code": code, "outcome": outcome},
+        status_code=status_code,
+    )
 
 
 async def api_source_link(request: Request) -> JSONResponse:
@@ -1286,15 +1294,17 @@ async def api_source_link(request: Request) -> JSONResponse:
       names, at its ``/view/`` address, as ``POST /api/source/pin`` would. So a window
       never shows a link's page at another revision than the link's.
 
-    Every answer has ``href`` and ``code``, one of them null. ``href`` is where the page
-    goes, ``kind`` what the link selects, ``changed`` whether
+    Every answer has ``href``, ``code``, and ``outcome`` (null when unused). ``href`` is
+    where the page goes, ``kind`` what the link selects, ``changed`` whether
     the served pin moved, ``refresh`` how the refresh was answered (``null`` without
     one), and ``status`` the envelope after the switch. A ref or commit the mirror lacks
     answers ``202`` with ``selection_pending`` while a fetch could bring it, and the
     client asks again with ``"fetch": false`` once ``refreshing`` in
-    ``/api/source/status`` is false; then, or with nothing to fetch, it is ``404`` with
-    the reason's code. A link into another repository is ``409 other_repository``; a
-    folder, a checkout among them, answers ``409`` as the refresh route does.
+    ``/api/source/status`` is false; when that refresh failed to fetch from the origin it
+    answers ``502`` with ``selection_fetch_failed`` and ``outcome`` naming the failure,
+    and otherwise, or with nothing to fetch, it is ``404`` with the reason's code. A link
+    into another repository is ``409 other_repository``; a folder, a checkout among them,
+    answers ``409`` as the refresh route does.
     """
 
     # Imported here: a folder's server, which registers these routes too, never reads a link.
@@ -1304,10 +1314,8 @@ async def api_source_link(request: Request) -> JSONResponse:
     try:
         link, fetch = _link_request(await _json_object(request))
         mirror = _served_mirror(request, "link")
-        selection = _link_selection(link, mirror.mirror.display.origin)
     except _BadRequestError as exc:
-        code = "other_repository" if exc.status_code == 409 else "invalid_link"
-        return _link_error(str(exc), code, exc.status_code)
+        return _link_error(str(exc), "invalid_link", exc.status_code)
     except UnsupportedSourceCapabilityError as exc:
         return JSONResponse(unsupported_source_payload(exc), status_code=409)
     resolver = mirror.mirror
@@ -1315,6 +1323,12 @@ async def api_source_link(request: Request) -> JSONResponse:
         return JSONResponse(
             unsupported_source_payload(UnsupportedSourceCapabilityError("link")), status_code=409
         )
+    try:
+        selection = _link_selection(link, resolver.canonical_origin)
+    except _BadRequestError as exc:
+        code = "other_repository" if exc.status_code == 409 else "invalid_link"
+        return _link_error(str(exc), code, exc.status_code)
+    link_key = (selection.kind, selection.ref_and_path, selection.commit, selection.pull_request)
     refresh: str | None = mirror.request_refresh() if fetch else None
     try:
         resolution = await resolver.resolve_link(selection)
@@ -1328,24 +1342,39 @@ async def api_source_link(request: Request) -> JSONResponse:
             # data served beside the mirror was stale; it joins the one already running.
             fetched = mirror.request_refresh(for_selection=True)
             refresh = "started" if "started" in (refresh, fetched) else fetched
+            pull_job: str | None = None
             if selection.pull_request is not None and mirror.pull_requests is not None:
                 # A commit inside a pull request may come only with the pull request's own.
-                mirror.request_pull_refresh(selection.pull_request, "record")
+                asked = mirror.request_pull_refresh(selection.pull_request, "record")
+                if asked != "too_many":
+                    pull_job = mirror.pull_requests.key(selection.pull_request)
+            mirror.record_link_miss(link_key, pull_job=pull_job)
             return JSONResponse(
                 {
                     "error": "the mirror is fetching from its origin; ask again when it finishes",
                     "href": None,
                     "code": "selection_pending",
+                    "outcome": None,
                     "kind": selection.kind,
                     "refresh": refresh,
                     "status": dict(source_status(mirror)),
                 },
                 status_code=202,
             )
+        if resolution.needs_fetch:
+            failed_outcome = mirror.link_miss_fetch_failed(link_key)
+            if failed_outcome is not None:
+                return _link_error(
+                    "the mirror could not fetch from its origin; ask again when the origin is reachable",
+                    "selection_fetch_failed",
+                    502,
+                    outcome=failed_outcome,
+                )
         reason = resolution.reason
         return _link_error(
             _UNRESOLVED_LINK.get(reason, _UNRESOLVED_LINK["ref_not_found"]), reason, 404
         )
+    mirror.clear_link_miss(link_key)
     changed = False
     href = selection_view_href(selection, resolution.path, commit=resolution.commit)
     if selection.kind == "file" or (
@@ -1364,6 +1393,7 @@ async def api_source_link(request: Request) -> JSONResponse:
         {
             "href": href,
             "code": None,
+            "outcome": None,
             "kind": selection.kind,
             "changed": changed,
             "refresh": refresh,

@@ -1097,15 +1097,21 @@ async function loadTree(options = {}) {
     return await _perf.measureAsync("loadTree", async () => {
       renderInitialTreeRows();
 
-      /** Replace whatever is on screen with a failure the reader can act on. */
+      /** Replace an unmounted Files panel with a failure the reader can act on. */
       /** @param {unknown} cause */
       function failTree(cause) {
         console.warn("loadTree: could not load the tree", cause);
-        const treeEl = document.getElementById("tree-content");
-        if (treeEl) {
-          treeEl.innerHTML =
-            '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
+        const panel = document.getElementById("tab-files");
+        if (!panel) {
+          return;
         }
+        // A refresh of a mounted Files tree keeps its rendered rows intact so a transient
+        // outage never blanks the panel or wipes sibling tabs (#tab-pulls, #tab-git).
+        if (reconcileMountedRoot && panel.querySelector(".tree-item") !== null) {
+          return;
+        }
+        panel.innerHTML =
+          '<div class="preview-empty" role="alert">Could not load files. Reload the page to try again.</div>';
       }
 
       let resp;
@@ -4305,6 +4311,8 @@ var indexProgressInFlight = false;
 var indexScanActive = false;
 var indexProgressLastRendered = null;
 var indexProgressCompletionRefreshInFlight = false;
+/** @type {string | null} */
+var indexProgressEtag = null;
 var pendingTallyDiagnosticSequence = 0;
 
 function compactTallyEntry(entry) {
@@ -4600,9 +4608,14 @@ async function refreshIndexProgress(force) {
   }
   indexProgressInFlight = true;
   try {
+    /** @type {Record<string, string>} */
+    var headers = {};
+    if (!force && typeof indexProgressEtag === "string" && indexProgressEtag) {
+      headers["If-None-Match"] = indexProgressEtag;
+    }
     var { resp, meta } = await window.MetabrowserRequestErrors.withRequestDeadline(
       async (signal) => {
-        var resp = await fetch("/api/index/progress", { cache: "no-store", signal });
+        var resp = await fetch("/api/index/progress", { cache: "no-cache", headers, signal });
         return { resp, meta: resp.ok ? await resp.json() : null };
       },
       { timeoutMs: /** @type {number} */ (_METABROWSER_SETTINGS.STATUS_REQUEST_TIMEOUT_MS) },
@@ -4612,10 +4625,12 @@ async function refreshIndexProgress(force) {
     }
     if (!resp.ok) {
       console.warn(`index progress: HTTP ${resp.status}`);
+      indexProgressEtag = null;
       renderIndexProgress(null);
       stopIndexProgressPolling();
       return;
     }
+    indexProgressEtag = resp.headers?.get?.("etag") ?? null;
     var wasScanning = indexScanActive;
     indexScanActive = indexProgressIsActive(meta);
     if (shouldRenderIndexProgress(meta, force)) {
@@ -4637,6 +4652,7 @@ async function refreshIndexProgress(force) {
     }
   } catch (error) {
     // A missing sample hides stale progress. The next poll can still confirm completion.
+    indexProgressEtag = null;
     renderIndexProgress(null);
     if (!(error instanceof DOMException && error.name === "TimeoutError")) {
       stopIndexProgressPolling();
@@ -6550,10 +6566,24 @@ var selectFileAbortController = null;
  * @param {object | undefined} cached
  * @param {HTMLElement} preview
  * @param {number} previewClaim
+ * @param {((failure: {detail: string, kind: "error" | "unreachable", summary: string}, showError: (failure: {detail: string, kind: "error" | "unreachable", summary: string}) => void) => void) | undefined} [keepCached]
  * @returns {QuickFileOpenOutcome}
  */
-function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim) {
-  return window.MetabrowserNavigationRoute.settleFileSelectionFailure({
+function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim, keepCached) {
+  /** @param {{detail: string, kind: "error" | "unreachable", summary: string}} failure */
+  const showError = (failure) => {
+    if (loadingIndicatorTimer) {
+      clearTimeout(loadingIndicatorTimer);
+      loadingIndicatorTimer = null;
+    }
+    disposeActivePluginViews();
+    stopFolderHeaderSubscription();
+    delete preview.dataset.stale;
+    delete preview.dataset.renderedPath;
+    preview.innerHTML = previewErrorHtml(failure.summary, failure.detail);
+    finishRetainedPullPage();
+  };
+  const settleOptions = {
     cached: !!cached,
     claim: previewClaim,
     error: err,
@@ -6566,18 +6596,16 @@ function fileSelectionFailureOutcome(err, path, cached, preview, previewClaim) {
     path,
     // An unreachable server and a real file error share the error markup;
     // the module decides which message it carries.
-    showError: (failure) => {
-      if (loadingIndicatorTimer) {
-        clearTimeout(loadingIndicatorTimer);
-        loadingIndicatorTimer = null;
-      }
-      disposeActivePluginViews();
-      stopFolderHeaderSubscription();
-      delete preview.dataset.renderedPath;
-      preview.innerHTML = previewErrorHtml(failure.summary, failure.detail);
-      finishRetainedPullPage();
-    },
-  });
+    showError,
+    ...(keepCached
+      ? {
+          keepCached: (
+            /** @type {{detail: string, kind: "error" | "unreachable", summary: string}} */ failure,
+          ) => keepCached(failure, showError),
+        }
+      : {}),
+  };
+  return window.MetabrowserNavigationRoute.settleFileSelectionFailure(settleOptions);
 }
 
 /**
@@ -6670,22 +6698,24 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           clearTimeout(loadingIndicatorTimer);
         }
         if (!retainedPreview) {
-          loadingIndicatorTimer = setTimeout(() => {
-            loadingIndicatorTimer = null;
-            var loading =
-              currentPath === path
-                ? previewPlaceholderHtml(previewPane.placeholder(previewClaim))
-                : null;
-            if (loading === null) {
-              return;
-            }
-            disposeActivePluginViews();
-            stopFolderHeaderSubscription();
-            delete preview.dataset.renderedPath;
-            preview.innerHTML = loading;
-            finishRetainedPullPage();
-            beginPreviewNavigation(previewClaim);
-          }, LOADING_INDICATOR_DELAY_MS);
+          if (!(cached && preview.dataset.renderedPath === path)) {
+            loadingIndicatorTimer = setTimeout(() => {
+              loadingIndicatorTimer = null;
+              var loading =
+                currentPath === path
+                  ? previewPlaceholderHtml(previewPane.placeholder(previewClaim))
+                  : null;
+              if (loading === null) {
+                return;
+              }
+              disposeActivePluginViews();
+              stopFolderHeaderSubscription();
+              delete preview.dataset.renderedPath;
+              preview.innerHTML = loading;
+              finishRetainedPullPage();
+              beginPreviewNavigation(previewClaim);
+            }, LOADING_INDICATOR_DELAY_MS);
+          }
         }
 
         selectFileAbortController =
@@ -6779,7 +6809,38 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
           maybeOpenLiveStream(path, data);
           return openedFileOutcome(path, data, preview, previewClaim);
         } catch (err) {
-          return fileSelectionFailureOutcome(err, path, cached, preview, previewClaim);
+          return fileSelectionFailureOutcome(
+            err,
+            path,
+            cached,
+            preview,
+            previewClaim,
+            cached
+              ? (failure, showError) => {
+                  if (loadingIndicatorTimer) {
+                    clearTimeout(loadingIndicatorTimer);
+                    loadingIndicatorTimer = null;
+                  }
+                  preview.dataset.stale = "true";
+                  if (preview.dataset.renderedPath === path) {
+                    finishRetainedPullPage();
+                    return;
+                  }
+                  navigationController.canonicalizePath(path, cached.kind === "folder");
+                  void renderFile(cached, preferredViewId, previewClaim, renderOptions)
+                    .then((painted) => {
+                      if (painted && currentPath === path && isPreviewClaimCurrent(previewClaim)) {
+                        preview.dataset.stale = "true";
+                      }
+                    })
+                    .catch(() => {
+                      if (currentPath === path && isPreviewClaimCurrent(previewClaim)) {
+                        showError(failure);
+                      }
+                    });
+                }
+              : undefined,
+          );
         }
       },
       { path: path, preferred_view: preferredViewId || "" },
@@ -6807,6 +6868,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
  */
 function openedFileOutcome(path, data, preview, previewClaim) {
   // An empty folder is content too: its Overview states that it has no files.
+  delete preview.dataset.stale;
   previewPane.settle(previewClaim, "content");
   if (path && data.kind !== "folder") {
     knownFileCatalog?.observeNavigation(path, data.logical_ext || null);
@@ -7573,9 +7635,15 @@ function observeFileAges(ages, undated) {
 // The ages landed, or the header's Refresh asked (static/refresh-plan.js): the tree and the
 // file or folder the pane holds are read and drawn again, in the view the reader is on, a
 // Markdown file's Source say, as Load more keeps it. Settles when both are drawn.
+// Cached files stay intact and are marked for revalidation (skipped on unchanged pinned Git
+// commits, where file contents are immutable while folder views still refresh via handle.refresh).
 function rereadFiles() {
   subtreeCache.clear();
-  fileCache.clear();
+  if (!isGitRevisionSource()) {
+    for (const path of fileCache.keys()) {
+      fileNeedsRevalidate.add(path);
+    }
+  }
   var tree = loadTree({ reconcileMountedRoot: true });
   if (filesPanelUsesRecentSource()) {
     loadRecent(currentRecentFilterCursor());

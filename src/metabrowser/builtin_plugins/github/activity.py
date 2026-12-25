@@ -3562,6 +3562,7 @@ class PullRequestsUpdateSource:
                 token=f"failed:query_interrupted:{actor_token}",
                 actor_map=snap.actor_map,
                 actor_aliases=snap.actor_aliases,
+                memoizable=False,
             )
         if not snap.pulls_available or snap.checkpoint is None:
             return UpdateSourceResult(

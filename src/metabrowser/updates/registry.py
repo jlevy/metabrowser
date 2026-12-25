@@ -94,6 +94,7 @@ class UpdateSourceResult:
     actor_map: Mapping[str, Actor] = field(default_factory=dict)
     actor_aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
     supersedes_kinds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
+    memoizable: bool = True
 
 
 class UpdateSource(Protocol):

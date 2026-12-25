@@ -51,7 +51,13 @@ from pathlib import Path
 from typing import Final
 
 from metabrowser.cache.atomic import RecordError, read_record, write_record_atomic
-from metabrowser.cache.lender import LenderGoneError, OverlayFetch, overlay_fetch_arguments
+from metabrowser.cache.lender import (
+    LenderGoneError,
+    OverlayFetch,
+    lender_problem,
+    overlay_fetch_arguments,
+    read_store_lender,
+)
 from metabrowser.cache.locks import (
     CacheLock,
     LockBusyError,
@@ -323,9 +329,15 @@ async def _fetch_atomically(
         )
         return _Fetched(porcelain, before)
     except GitCommandError as exc:
+        if (
+            remote_url.startswith("https://")
+            and classify_remote_failure(exc.stderr_summary) is not None
+        ):
+            raise _FetchFailedError(exc, pruned=False) from exc
         log.debug("the atomic fetch failed; pruning stale refs, then once more: %s", _detail(exc))
     except GitError as exc:
         raise _FetchFailedError(exc, pruned=False) from exc
+    prune_timeout_s = REMOTE_PROBE_TIMEOUT_S if remote_url.startswith("https://") else None
     try:
         # Deletions only, so nothing in it can clash; then the transaction runs again.
         await run_git(
@@ -333,6 +345,7 @@ async def _fetch_atomically(
             target=target,
             policy=ACQUISITION_POLICY,
             pass_fds=(lock_fd,),
+            timeout_s=prune_timeout_s,
         )
     except GitError as exc:
         # A prune deletes one ref at a time, so a failed one may have deleted some.
@@ -480,11 +493,12 @@ async def _fetch(
     target: RepositoryStoreTarget,
     remote_url: str,
     *,
+    head_ref: str | None,
     lock_fd: int,
     previous_ref: str | None,
     overlay: OverlayFetch,
 ) -> StoreUpdate:
-    """Observe the origin's HEAD, fetch, and read the default branch back from the mirror.
+    """Fetch into *target* after origin HEAD has been observed, and read the default branch back.
 
     Git's own messages can carry the origin's local path and span several lines, so
     they are logged at debug only; an https failure is reported by the state its text
@@ -492,22 +506,6 @@ async def _fetch(
     """
 
     require_no_hierarchy_locks("a store refresh")
-    probe_timeout_s = REMOTE_PROBE_TIMEOUT_S if remote_url.startswith("https://") else None
-    try:
-        observed = await run_git(
-            ls_remote_head_args(remote_url),
-            target=target,
-            policy=ACQUISITION_POLICY,
-            timeout_s=probe_timeout_s,
-        )
-        head_ref, _advertised = parse_symref_head(observed)
-    except GitError as exc:
-        log.debug("refresh could not read the origin: %s", _detail(exc))
-        outcome = _named(exc, remote_url, RefreshOutcome.origin_unavailable)
-        return StoreUpdate(outcome, canonical_now())
-    except OriginHeadError as exc:
-        log.debug("refresh could not read the origin: %s", _detail(exc))
-        return StoreUpdate(RefreshOutcome.origin_unavailable, canonical_now())
     # On a case-insensitive filesystem, what the store held before is kept, so a fetch
     # that folded two refs into one file can be undone; see ``folded_refs``.
     before = await mirror_refs(target) if await store_ignores_case(target) else None
@@ -683,18 +681,44 @@ async def update_store(home: Path, store_key: str, *, remote_url: str) -> StoreU
             log.debug("removed files an interrupted fetch left in a store: %s", removed)
         previous_ref = await asyncio.to_thread(_previous_default_ref, home, store_key)
         try:
-            prepared = await _overlay_preparation(
-                home, store_key, target, fetch_lock.descriptor, previous_ref
-            )
-            update = await _fetch(
-                target,
-                remote_url,
-                lock_fd=fetch_lock.descriptor,
-                previous_ref=previous_ref,
-                overlay=prepared,
-            )
-            if prepared.swept:
-                update = replace(update, swept=prepared.swept)
+            require_no_hierarchy_locks("a store refresh")
+            # Check the lender without mutating the store first, then confirm the origin
+            # is reachable before sweeping dangling refs or dropping a shallow boundary.
+            lender = await asyncio.to_thread(read_store_lender, home, store_key)
+            if lender is not None:
+                problem = await asyncio.to_thread(lender_problem, lender)
+                if problem is not None:
+                    raise LenderGoneError(problem)
+            probe_timeout_s = REMOTE_PROBE_TIMEOUT_S if remote_url.startswith("https://") else None
+            try:
+                observed = await run_git(
+                    ls_remote_head_args(remote_url),
+                    target=target,
+                    policy=ACQUISITION_POLICY,
+                    timeout_s=probe_timeout_s,
+                )
+                head_ref, _advertised = parse_symref_head(observed)
+            except GitError as exc:
+                log.debug("refresh could not read the origin: %s", _detail(exc))
+                outcome = _named(exc, remote_url, RefreshOutcome.origin_unavailable)
+                update = StoreUpdate(outcome, canonical_now())
+            except OriginHeadError as exc:
+                log.debug("refresh could not read the origin: %s", _detail(exc))
+                update = StoreUpdate(RefreshOutcome.origin_unavailable, canonical_now())
+            else:
+                prepared = await _overlay_preparation(
+                    home, store_key, target, fetch_lock.descriptor, previous_ref
+                )
+                update = await _fetch(
+                    target,
+                    remote_url,
+                    head_ref=head_ref,
+                    lock_fd=fetch_lock.descriptor,
+                    previous_ref=previous_ref,
+                    overlay=prepared,
+                )
+                if prepared.swept:
+                    update = replace(update, swept=prepared.swept)
         except LenderGoneError as exc:
             log.info("refresh skipped: %s", exc)
             update = StoreUpdate(RefreshOutcome.lender_missing, canonical_now())

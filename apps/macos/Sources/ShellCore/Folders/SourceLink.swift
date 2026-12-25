@@ -17,7 +17,8 @@ import Foundation
 ///
 /// A ref or commit the mirror lacks is `202 selection_pending` while the refresh the
 /// request started runs. The app then asks `/api/source/status` until `refreshing` is
-/// false, and asks the route once more with `"fetch": false`, which answers the page or
+/// false, and asks the route once more with `"fetch": false`, which answers the page,
+/// `502 selection_fetch_failed` when the refresh could not fetch from the origin, or
 /// `404`: no second refresh, and no question that waits forever.
 public nonisolated enum SourceLink {
     public static let route = "api/source/link"
@@ -37,6 +38,10 @@ public nonisolated enum SourceLink {
         /// Even after the refresh, the mirror has nothing the link names: `code` is the
         /// route's, such as `ref_not_found`. The window stays where it was.
         case notFound(code: String)
+        /// The refresh the link waited for failed to fetch from the origin (for example,
+        /// while offline): `outcome` is the route's failure outcome, such as
+        /// `origin_unavailable`. The window stays where it was.
+        case fetchFailed(outcome: String?)
         /// No answer the app can act on: the window stays where it was.
         case unknown(String)
     }
@@ -45,6 +50,7 @@ public nonisolated enum SourceLink {
         case page(PageAddress)
         case pending
         case notFound(String)
+        case fetchFailed(outcome: String?)
         case failed(String)
     }
 
@@ -73,6 +79,8 @@ public nonisolated enum SourceLink {
             return .pending
         case 404:
             return .notFound(fields["code"] as? String ?? "not_found")
+        case 502 where fields["code"] as? String == "selection_fetch_failed":
+            return .fetchFailed(outcome: fields["outcome"] as? String)
         default:
             return .failed("status \(status): \(fields["code"] as? String ?? "no code")")
         }
@@ -97,6 +105,7 @@ public nonisolated enum SourceLink {
         switch await ask(link, origin: origin, authorization: authorization, fetch: true, transport: transport) {
         case .page(let page): return .page(page)
         case .notFound(let code): return .notFound(code: code)
+        case .fetchFailed(let outcome): return .fetchFailed(outcome: outcome)
         case .failed(let reason): return .unknown(reason)
         case .pending: break
         }
@@ -122,6 +131,7 @@ public nonisolated enum SourceLink {
         switch await ask(link, origin: origin, authorization: authorization, fetch: false, transport: transport) {
         case .page(let page): return .page(page)
         case .notFound(let code): return .notFound(code: code)
+        case .fetchFailed(let outcome): return .fetchFailed(outcome: outcome)
         case .failed(let reason): return .unknown(reason)
         case .pending: return .unknown("still pending after the refresh ended")
         }
@@ -140,13 +150,28 @@ public nonisolated enum SourceLink {
 }
 
 extension LinkAlert {
-    /// What the app says when the mirror of `name`, a repository's name as
-    /// `github.com/o/r`, has nothing `link` names even after a refresh, or nil.
-    public static func linkNotFound(_ outcome: SourceLink.Outcome, link: URL, repository name: String) -> LinkAlert? {
-        guard case .notFound = outcome else { return nil }
-        return LinkAlert(
-            message: "\(name) has nothing this link names",
-            detail: "Even after fetching, \(name) has no branch, tag, commit, or file that this link names, so its window stays where it was.\n\n\(GitHubLink.shown(link))",
-            links: .notOpened(1))
+    /// What the app says when a link into `name`, a repository's name as
+    /// `github.com/o/r`, could not be opened in its mirror, or nil when it opened.
+    public static func linkFailure(_ outcome: SourceLink.Outcome, link: URL, repository name: String) -> LinkAlert? {
+        let shown = GitHubLink.shown(link)
+        switch outcome {
+        case .page:
+            return nil
+        case .notFound:
+            return LinkAlert(
+                message: "\(name) has nothing this link names",
+                detail: "Even after fetching, \(name) has no branch, tag, commit, or file that this link names, so its window stays where it was.\n\n\(shown)",
+                links: .notOpened(1))
+        case .fetchFailed:
+            return LinkAlert(
+                message: "Could not refresh \(name) to open this link",
+                detail: "The local mirror does not have what this link names yet, and its origin could not be reached — you may be offline. Check your connection and open the link again; the window stays where it was.\n\n\(shown)",
+                links: .notOpened(1))
+        case .unknown:
+            return LinkAlert(
+                message: "Could not open this link in \(name)",
+                detail: "The local mirror server did not return an answer Metabrowser could open, so its window stays where it was. Try opening the link again.\n\n\(shown)",
+                links: .notOpened(1))
+        }
     }
 }
