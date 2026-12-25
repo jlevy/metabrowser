@@ -213,6 +213,7 @@ extension BrowserWindowController {
         for arrow in [bar.back, bar.forward] {
             arrow.target = self
             arrow.action = #selector(advance(_:))
+            arrow.isHostWindowKey = { [weak self] in self?.window?.isKeyWindow == true }
             arrow.openHistory = { [weak self, weak arrow] in
                 guard let self, let arrow else { return }
                 showHistory(arrow.direction)
@@ -274,7 +275,7 @@ extension BrowserWindowController {
             return false
         }
         if showingPageHints { clearNavigationHints() }
-        guard navigationBar.ownsFocus else {
+        guard navigationBar.ownsFocus(in: window) else {
             clearNavigationHints()
             return false
         }
@@ -284,7 +285,9 @@ extension BrowserWindowController {
             clearNavigationHints()
             hintTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(200))
-                guard !Task.isCancelled, let self, page.historyAvailable, navigationBar.ownsFocus else { return }
+                guard !Task.isCancelled, let self, let hostWindow = self.window, page.historyAvailable,
+                      navigationBar.ownsFocus(in: hostWindow)
+                else { return }
                 navigationBar.showHints(true)
             }
             return false
@@ -412,8 +415,6 @@ extension BrowserWindowController {
             NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         case "monitor":
             NSImage(systemSymbolName: "display", accessibilityDescription: nil)
-        case "fileCode":
-            NSImage(systemSymbolName: "document.badge.ellipsis", accessibilityDescription: nil)
         default: nil
         }
         return icon

@@ -212,10 +212,9 @@ final class NavigationTitleBar: NSView {
         details?.performClose(nil)
     }
 
-    var ownsFocus: Bool {
-        guard let window else { return false }
-        if window.firstResponder === window { return true }
-        guard let view = window.firstResponder as? NSView, !(view is NSTextView) else { return false }
+    func ownsFocus(in hostWindow: NSWindow) -> Bool {
+        if hostWindow.firstResponder === hostWindow { return true }
+        guard let view = hostWindow.firstResponder as? NSView, !(view is NSTextView) else { return false }
         return view.isDescendant(of: self)
     }
 }
@@ -223,6 +222,7 @@ final class NavigationTitleBar: NSView {
 final class NavigationArrow: NSButton {
     let direction: HistoryDirection
     var openHistory: (() -> Void)?
+    var isHostWindowKey: (() -> Bool)?
 
     init(_ direction: HistoryDirection) {
         self.direction = direction
@@ -278,7 +278,7 @@ final class NavigationArrow: NSButton {
         highlight(true)
         defer { highlight(false) }
         let deadline = Date(timeIntervalSinceNow: 0.42)
-        while isEnabled, window?.isKeyWindow == true {
+        while isEnabled, isHostWindowKey?() ?? (window?.isKeyWindow == true) {
             guard let next = window?.nextEvent(
                 matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
             else {

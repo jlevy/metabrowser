@@ -122,6 +122,12 @@ commit(":scope > .view-header", root);
 show("served root preserves its distinct folder glyph");
 address("/view/#contributors");
 show("served root contributors view uses clean context label");
+address("/view/#pulse");
+show("served root pulse view uses clean context label");
+address("/view/#pulse-releases");
+show("served root pulse releases section uses clean context label");
+address("/view/#activity&actor=git%3Aabc");
+show("served root activity view strips internal query fragment");
 
 const pull = new Element();
 pull.parentElement = { parentElement: new Element({ class: "pull-request-host" }) };
@@ -154,7 +160,9 @@ commit(":scope > .git-commit-stage", commitPage);
 show("commit subject and change context");
 
 address("/pulls?state=closed", "popstate");
-commit(":scope > .pull-request-list-host[data-preview-empty]", new Element());
+commit(":scope > .pull-request-list-host", new Element());
+show("empty pulls host waits for mounted page");
+commit(":scope > .pull-request-list-host > .github-pulls-page", new Element());
 show("pulls overview and filter");
 
 history.state = { gitLanding: true };

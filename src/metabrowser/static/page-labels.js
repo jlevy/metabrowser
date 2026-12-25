@@ -98,14 +98,20 @@
       const view = /** @type {string | null | undefined} */ (
         window.MetabrowserSourceLineAnchors?.preferredView(target)
       );
-      const viewContext =
-        view === "source"
-          ? "Source"
-          : view === "table"
-            ? "Table"
-            : view === "contributors"
-              ? "Contributors"
+      const rootViewContext =
+        view === "contributors"
+          ? "Contributors"
+          : view === "pulse"
+            ? target.fragment === "pulse-releases"
+              ? "Pulse · Releases"
+              : target.fragment === "pulse-refs"
+                ? "Pulse · Branches & Tags"
+                : "Pulse"
+            : view === "activity"
+              ? "Activity"
               : null;
+      const viewContext =
+        view === "source" ? "Source" : view === "table" ? "Table" : rootViewContext;
       const rootKind = document.getElementById("header-root-kind")?.dataset.rootKind;
       const rootIcon = rootIcons.get(rootKind ?? "") || "folder";
       const fileIcon = committed
@@ -126,9 +132,7 @@
                 : "file",
         context: contextText(
           basenameContext,
-          viewContext === "Contributors"
-            ? viewContext
-            : (lineContext(target.fragment) ?? target.fragment ?? viewContext),
+          rootViewContext ?? lineContext(target.fragment) ?? target.fragment ?? viewContext,
         ),
         committed,
       };
@@ -165,7 +169,9 @@
         title: pullsList,
         icon: "list",
         context: filters.get(list.state),
-        committed: !!preview?.querySelector(":scope > .pull-request-list-host[data-preview-empty]"),
+        committed: !!preview?.querySelector(
+          ":scope > .pull-request-list-host > .github-pulls-page",
+        ),
       };
     }
 
@@ -260,7 +266,7 @@
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ["data-preview-empty", "data-state", "data-page-icon", "data-preview-owner"],
+    attributeFilter: ["data-state", "data-page-icon", "data-preview-owner"],
   });
 
   window.addEventListener("popstate", restore);

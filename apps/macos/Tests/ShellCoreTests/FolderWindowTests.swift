@@ -172,6 +172,40 @@ import WebKit
         #expect(title.frame.width > 0 && title.frame.maxX < mark.frame.minX)
     }
 
+    @Test func theNavigationTitleBarFitsBesideTheMarkInAnUntitledHostAndRespectsHostFocus() async throws {
+        await runAppKitEventLoop()
+        let companion = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 60),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        companion.isReleasedWhenClosed = false
+        defer { companion.close() }
+        let chrome = try #require(companion.contentView)
+        let mark = TitleBarMarkController().view
+        mark.setFrameOrigin(NSPoint(x: chrome.bounds.maxX - mark.frame.width, y: 0))
+        chrome.addSubview(mark)
+
+        let navigation = NavigationTitleBar(trailingView: mark)
+        let folder = URL(filePath: "/" + String(repeating: "long-folder-name-", count: 10))
+        navigation.chooser.show(WindowTitle(FolderIdentity.localFolder(folder)), representing: folder)
+        chrome.addSubview(navigation)
+        navigation.refit()
+
+        #expect(navigation.frame.width > 0 && navigation.frame.maxX < mark.frame.minX)
+
+        // In fullscreen, Find focuses an NSSearchField inside the folder window while
+        // NavigationTitleBar lives in AppKit's companion window (`companion.firstResponder === companion`).
+        let folderWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        folderWindow.isReleasedWhenClosed = false
+        defer { folderWindow.close() }
+        let search = NSSearchField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
+        folderWindow.contentView?.addSubview(search)
+        folderWindow.orderFront(nil)
+        #expect(folderWindow.makeFirstResponder(search))
+        #expect(!navigation.ownsFocus(in: folderWindow))
+    }
+
     /// No window is in a tab group with another, and each refuses to join one.
     private func expectAlone(_ windows: [NSWindow], sourceLocation: SourceLocation = #_sourceLocation) {
         for window in windows {
