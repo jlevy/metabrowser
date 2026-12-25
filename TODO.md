@@ -31,6 +31,10 @@ merged changes that have yet to ship.
 
 ## Follow-Ups to Delivered Work
 
+- [Navigation history stack stabilization and macOS native polish](docs/project/specs/done/plan-2026-12-24-navigation-history-stack-and-macos-polish.md)
+  has landed in formal stack #942 (#930, #940, #941, #1209; `mb-b4sq` closed; superseded
+  draft #927 closed). Optional SoftSchema `pinned_index` closed-scope/cross-thread
+  hardening stays in `mb-sysg`.
 - [Status messages, error surfacing, and compatibility rigor](docs/project/specs/done/plan-2026-12-23-status-errors-and-compatibility-rigor.md)
   has landed in formal stacks #1159, #1176, and #1180 (`mb-wsly` closed; separate
   earlier follow-ups `mb-bgev` and `mb-y7x1` remain tracked independently).
