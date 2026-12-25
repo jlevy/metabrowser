@@ -340,6 +340,8 @@ def test_activity_mount_settlement_after_overview_preload_and_stale_load_more_re
     assert step["updatesAfterFirstMount"] == 2
     assert step["rowsAfterFirstMount"] == 3
     assert step["updatesAfterSecondMount"] == 2
+    assert step["window7dUpdatesCalls"] == 1
     assert step["staleLoadMoreAttempts"] == 1
     assert step["freshPage2Calls"] == 1
     assert step["rowsAfterStaleLoadMore"] == 4
+    assert step["spuriousPage2AfterSupersede"] == 0

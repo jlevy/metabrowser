@@ -432,9 +432,11 @@ $ node tests/dom/activity-session.js
       "updatesAfterFirstMount": 2,
       "rowsAfterFirstMount": 3,
       "updatesAfterSecondMount": 2,
+      "window7dUpdatesCalls": 1,
       "staleLoadMoreAttempts": 1,
       "freshPage2Calls": 1,
-      "rowsAfterStaleLoadMore": 4
+      "rowsAfterStaleLoadMore": 4,
+      "spuriousPage2AfterSupersede": 0
     }
   ]
 }

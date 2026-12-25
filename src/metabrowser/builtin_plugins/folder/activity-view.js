@@ -1153,23 +1153,28 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     loadingMore = true;
     loadMoreBtn.disabled = true;
     try {
-      await handle.refresh({ after: nextAfter });
+      const refreshed = await handle.refresh({ after: nextAfter });
       // If a silent background sync shifted the feed generation mid-pagination (`409 updates_stale`),
       // the projection restarted cleanly at page 1 with a fresh generation and cursor; follow up
       // once against the fresh cursor so clicking Load more still appends page 2 cleanly.
-      if (!disposed && updatesHandle === handle) {
-        const afterSnap = handle.get();
-        const afterRec =
-          afterSnap && typeof afterSnap === "object"
-            ? /** @type {Record<string, unknown>} */ (afterSnap)
-            : null;
+      // Guard on `refreshed === handle.get()` and `!inManualRefresh` so a Load more call
+      // superseded by a bare refresh (`refreshed === undefined`) never triggers a spurious page 2.
+      if (
+        !disposed &&
+        !inManualRefresh &&
+        updatesHandle === handle &&
+        refreshed &&
+        typeof refreshed === "object" &&
+        refreshed === handle.get()
+      ) {
+        const afterRec = /** @type {Record<string, unknown>} */ (refreshed);
         const afterGeneration =
-          typeof afterRec?.generation === "string" && afterRec.generation.length > 0
+          typeof afterRec.generation === "string" && afterRec.generation.length > 0
             ? afterRec.generation
             : null;
-        const afterCount = Array.isArray(afterRec?.rows) ? afterRec.rows.length : 0;
+        const afterCount = Array.isArray(afterRec.rows) ? afterRec.rows.length : 0;
         const freshAfter =
-          typeof afterRec?.next_after === "string" && afterRec.next_after.length > 0
+          typeof afterRec.next_after === "string" && afterRec.next_after.length > 0
             ? afterRec.next_after
             : null;
         if (
@@ -1177,7 +1182,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           afterGeneration !== null &&
           afterGeneration !== prevGeneration &&
           afterCount <= prevCount &&
-          freshAfter !== null
+          freshAfter !== null &&
+          freshAfter !== nextAfter
         ) {
           await handle.refresh({ after: freshAfter });
         }
