@@ -1143,7 +1143,20 @@ export function createPullsController(deps, options = {}) {
   // Prime the already held default/filter page until a measured viewport replaces it.
   let primeHeldCores = false;
   let warming = false;
-  let warmPaused = false;
+  /**
+   * A lane's pause (`pauseCoreQueue`) until its wake. The walk's follows its own batch held
+   * or failed, or a catalog read it must wait for, and the rows in view never wait on it.
+   * The view's follows the reader's own batch held or failed, or a catalog that must be read
+   * again first; it holds the walk too, and a new view ends it. Each backs off on its own.
+   * @typedef {{paused: boolean, timer: unknown, retryDelay: number}} CorePause
+   */
+  /** @type {{background: CorePause, visible: CorePause}} */
+  const corePauses = {
+    background: { paused: false, timer: null, retryDelay: CORE_BUSY_RETRY_MS },
+    visible: { paused: false, timer: null, retryDelay: CORE_BUSY_RETRY_MS },
+  };
+  const viewPaused = () => corePauses.visible.paused;
+  const walkPaused = () => corePauses.background.paused || viewPaused();
   /** Last settled catalog row, retained across browser suspension. @type {number | null} */
   let warmAfter = null;
   /** @type {string | null} */
@@ -1156,7 +1169,6 @@ export function createPullsController(deps, options = {}) {
   // them at once, so it waits for the last, and none is asked for before its own.
   /** @type {number | null} */
   let passedOverUntil = null;
-  let warmRetryDelay = CORE_BUSY_RETRY_MS;
   /** @type {unknown} */
   let warmTimer = null;
   /** @type {AbortController | null} */
@@ -1337,7 +1349,7 @@ export function createPullsController(deps, options = {}) {
   function wake() {
     if (live() || ((warming || warmIdentity !== null) && visible() && !disposed)) {
       readAhead = readAhead || (!active() && warming);
-      warmPaused = false;
+      liftCorePauses();
       probeOnWake = true;
       render();
       void poll(!active());
@@ -1364,13 +1376,46 @@ export function createPullsController(deps, options = {}) {
     }
   }
 
+  /** @param {CorePause} pause */
+  function cancelPauseWake(pause) {
+    if (pause.timer !== null) {
+      deps.cancel(pause.timer);
+      pause.timer = null;
+    }
+  }
+
+  /** Stop the queue's pace and both pauses' wakes; a pause left without one lifts later. */
+  function cancelCoreTimers() {
+    cancelWarmTimer();
+    cancelPauseWake(corePauses.background);
+    cancelPauseWake(corePauses.visible);
+  }
+
+  /** End the pauses no wake will end; one with a wake waits for it, its backoff kept. */
+  function liftCorePauses() {
+    for (const pause of Object.values(corePauses)) {
+      if (pause.timer === null) {
+        pause.paused = false;
+      }
+    }
+  }
+
+  /** End both pauses and their wakes, for a pass begun afresh. */
+  function clearCorePauses() {
+    for (const pause of Object.values(corePauses)) {
+      cancelPauseWake(pause);
+      pause.paused = false;
+    }
+  }
+
   function queueCores() {
     if (!coreLive() || walkingTo !== null || (!warming && visibleCoreAt >= visibleCores.length)) {
-      cancelWarmTimer();
+      cancelCoreTimers();
       return;
     }
-    // A known reset owns the same one-shot queue timer while the source is held.
-    if (warmPaused) {
+    // A pause's wake owns what it holds: both lanes for the view's, and for the walk's, the
+    // walk while no row in view waits.
+    if (viewPaused() || (walkPaused() && visibleCoreAt >= visibleCores.length)) {
       return;
     }
     // Coalesce rather than debounce: a fast catalog watch must not postpone warming forever.
@@ -1383,10 +1428,20 @@ export function createPullsController(deps, options = {}) {
     }, CORE_BUSY_RETRY_MS);
   }
 
-  /** @param {{outcome?: string, reset_at?: string | null} | null | undefined} failure */
-  function pauseCoreQueue(failure) {
-    warmPaused = true;
-    cancelWarmTimer();
+  /**
+   * Pause *lane* until its wake: the walk (`"background"`), or the view (`"visible"`),
+   * which holds the walk too.
+   *
+   * @param {{outcome?: string, reset_at?: string | null} | null | undefined} failure
+   * @param {"visible" | "background"} lane
+   */
+  function pauseCoreQueue(failure, lane) {
+    const pause = corePauses[lane];
+    pause.paused = true;
+    cancelPauseWake(pause);
+    if (lane === "visible") {
+      cancelWarmTimer();
+    }
     if (!coreLive() || shouldPauseRefreshWatch(failure?.outcome ?? "")) {
       return;
     }
@@ -1397,11 +1452,11 @@ export function createPullsController(deps, options = {}) {
     const delay =
       Number.isFinite(reset) && reset > deps.now()
         ? Math.max(CORE_BUSY_RETRY_MS, reset - deps.now())
-        : warmRetryDelay;
-    warmRetryDelay = Math.min(warmRetryDelay * 2, SLOW_POLL_MS);
-    warmTimer = deps.schedule(() => {
-      warmTimer = null;
-      warmPaused = false;
+        : pause.retryDelay;
+    pause.retryDelay = Math.min(pause.retryDelay * 2, SLOW_POLL_MS);
+    pause.timer = deps.schedule(() => {
+      pause.timer = null;
+      pause.paused = false;
       // Refresh the held generation before retrying revoked or failed demand.
       // This reads local metadata; askIfDue retains provider freshness admission.
       readAhead = readAhead || (!shown && warming);
@@ -1418,7 +1473,7 @@ export function createPullsController(deps, options = {}) {
     warmDeferredAt = null;
     passedOverUntil = null;
     warming = true;
-    warmPaused = false;
+    clearCorePauses();
     visibleCoreKey = "";
     visibleCores = [];
     visibleCoreAt = 0;
@@ -1430,7 +1485,7 @@ export function createPullsController(deps, options = {}) {
 
   /** Read only the next batch of locally cataloged metadata; never extend the provider scan. */
   async function pumpCores() {
-    if (!coreLive() || warmPaused || warmRead !== null || walkingTo !== null) {
+    if (!coreLive() || viewPaused() || warmRead !== null || walkingTo !== null) {
       return;
     }
     if (coreWanted !== null && !coreWanted.done && coreWanted.canRetry) {
@@ -1456,7 +1511,7 @@ export function createPullsController(deps, options = {}) {
       );
       return;
     }
-    if (!warming) {
+    if (!warming || walkPaused()) {
       return;
     }
     if (
@@ -1469,7 +1524,7 @@ export function createPullsController(deps, options = {}) {
       // A cold startup's first catalog page may arrive after the refresh POST.
       // Read that selected/default filter before walking the rest of All.
       await poll(true);
-      pauseCoreQueue(list.envelope?.last_refresh);
+      pauseCoreQueue(list.envelope?.last_refresh, "background");
       return;
     }
     const controller = new AbortController();
@@ -1483,7 +1538,7 @@ export function createPullsController(deps, options = {}) {
         return;
       }
       if (response.status !== 200 || !isEnvelope(response.body)) {
-        pauseCoreQueue(null);
+        pauseCoreQueue(null, "background");
         return;
       }
       const envelope = response.body;
@@ -1513,7 +1568,7 @@ export function createPullsController(deps, options = {}) {
         refreshFailure(envelope) !== null ||
         rateHoldMs(envelope, deps.now()) > 0
       ) {
-        pauseCoreQueue(envelope.last_refresh);
+        pauseCoreQueue(envelope.last_refresh, "background");
         return;
       }
       if (envelope.rows.length === 0) {
@@ -1526,18 +1581,18 @@ export function createPullsController(deps, options = {}) {
             // Later rows have had their turn. Revisit only after the partial cohort's
             // existing attempt lease and every passed-over batch's deadline; successful
             // siblings stay cached.
-            pauseCoreQueue({ reset_at: new Date(retryAt).toISOString() });
+            pauseCoreQueue({ reset_at: new Date(retryAt).toISOString() }, "background");
           } else {
             warming = false;
-            warmRetryDelay = CORE_BUSY_RETRY_MS;
+            corePauses.background.retryDelay = CORE_BUSY_RETRY_MS;
           }
         } else {
-          pauseCoreQueue(envelope.last_refresh);
+          pauseCoreQueue(envelope.last_refresh, "background");
         }
         return;
       }
       if (typeof envelope.generation !== "string") {
-        pauseCoreQueue(null);
+        pauseCoreQueue(null, "background");
         return;
       }
       // A visible demand may have arrived during this cache read.
@@ -1549,7 +1604,7 @@ export function createPullsController(deps, options = {}) {
       prepareBatch(rows, "all", envelope.generation, contentOf(envelope), "background");
     } catch {
       if (!controller.signal.aborted) {
-        pauseCoreQueue(null);
+        pauseCoreQueue(null, "background");
       }
     } finally {
       if (warmRead === controller) {
@@ -1753,11 +1808,12 @@ export function createPullsController(deps, options = {}) {
                 (!Number.isFinite(retryAt) || (receipt.retry_numbers?.length ?? 0) === 0))
             ) {
               demand.done = true;
-              pauseCoreQueue(null);
+              // The catalog is read again before either lane asks again, as for not_owner.
+              pauseCoreQueue(null, "visible");
               continue;
             }
             demand.done = true;
-            warmRetryDelay = CORE_BUSY_RETRY_MS;
+            corePauses[demand.lane].retryDelay = CORE_BUSY_RETRY_MS;
             coreMisses = null;
             passedOverCores.delete(coreBatchKey(demand));
             if (retryAt !== null) {
@@ -1775,14 +1831,15 @@ export function createPullsController(deps, options = {}) {
             // Re-read the catalog before retrying either lane. Repeated revocations
             // back off rather than reissuing a fresh token every second.
             demand.done = true;
-            pauseCoreQueue(null);
+            pauseCoreQueue(null, "visible");
           } else {
             demand.done = true;
             if (receipt?.preparation !== "failed" && receipt?.preparation !== "held") {
               // A source-wide failure holds every batch; no answer at all holds only this one.
               noteCoreMiss(demand);
             }
-            pauseCoreQueue(receipt?.failure);
+            // The walk's batch held pauses the walk, and the reader's both lanes.
+            pauseCoreQueue(receipt?.failure, demand.lane);
           }
         }
       }
@@ -1907,7 +1964,9 @@ export function createPullsController(deps, options = {}) {
     visibleCoreKey = key;
     visibleCores = rows;
     visibleCoreAt = 0;
-    warmPaused = false;
+    // A new view ends the view's pause, and leaves the walk's as it was.
+    cancelPauseWake(corePauses.visible);
+    corePauses.visible.paused = false;
     if (rows.length === 0) {
       clearCoreWindow();
       queueCores();
@@ -2825,12 +2884,12 @@ export function createPullsController(deps, options = {}) {
     prefetchAfterScan();
     askAhead();
     if (
-      warmPaused &&
+      walkPaused() &&
       list.envelope !== null &&
       refreshFailure(list.envelope) === null &&
       rateHoldMs(list.envelope, deps.now()) === 0
     ) {
-      warmPaused = false;
+      liftCorePauses();
     }
     queueCores();
     recheckTail();
@@ -3655,7 +3714,7 @@ export function createPullsController(deps, options = {}) {
       coreWanted.lane !== "visible" ||
       !coreWanted.canRetry ||
       !coreLive() ||
-      warmPaused
+      viewPaused()
     ) {
       return false;
     }
@@ -4089,7 +4148,7 @@ export function createPullsController(deps, options = {}) {
     visibleCores = [];
     visibleCoreAt = 0;
     visibleCoreKey = "";
-    cancelWarmTimer();
+    cancelCoreTimers();
     warmRead?.abort();
     warmRead = null;
     requestEpoch += 1;
@@ -4331,7 +4390,7 @@ export function createPullsController(deps, options = {}) {
       readAhead = how.refreshAhead === true;
       warming = readAhead;
       primeHeldCores = warming;
-      warmPaused = false;
+      clearCorePauses();
       render();
       return poll(true);
     },
@@ -4621,14 +4680,14 @@ export function createPullsController(deps, options = {}) {
     },
     onFocus: wake,
     onOnline() {
-      warmPaused = false;
+      liftCorePauses();
       queueCores();
       arrivalBaseline = null;
       reconnectOnWake = true;
       wake();
     },
     onOffline() {
-      cancelWarmTimer();
+      cancelCoreTimers();
       stopWarming();
       cancelCoreRetry();
       stopPrefetchWatch();
@@ -4650,7 +4709,7 @@ export function createPullsController(deps, options = {}) {
         stopWarming();
         return;
       }
-      warmPaused = false;
+      liftCorePauses();
       queueCores();
       wake();
     },

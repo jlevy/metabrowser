@@ -804,10 +804,13 @@ A complete record always takes precedence.
 generation, one core job per source, a `visible` batch preempting a `background` one,
 each the lane its calls record; `pull_cores.py`’s docstring gives its outcomes, retries,
 and waits.
-A reader who selects a pull request with no record may ask its refresh to wait
-for the core, and the envelope then carries a `core_preview` until the full record
-lands. The page renders the preview’s description through `GET pull-markdown` as it
-renders the record’s, so the description shows rendered from its first paint, and the
+The Pulls list pauses each lane on its own (`corePauses` in `pulls-panel.js`):
+a held or failed background batch, or the walk’s wait for its catalog, pauses only the
+walk, so the rows in view never wait on it, and a held batch of theirs pauses both lanes
+until a new view. A reader who selects a pull request with no record may ask its refresh
+to wait for the core, and the envelope then carries a `core_preview` until the full
+record lands. The page renders the preview’s description through `GET pull-markdown` as
+it renders the record’s, so the description shows rendered from its first paint, and the
 record that follows with the same text reuses that render.
 
 ## Changed Files
