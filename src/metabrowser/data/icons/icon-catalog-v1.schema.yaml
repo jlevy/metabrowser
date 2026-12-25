@@ -1,0 +1,186 @@
+$defs:
+  IconRecord:
+    additionalProperties: false
+    properties:
+      defined_in:
+        items:
+          minLength: 1
+          type: string
+        minItems: 1
+        type: array
+      id:
+        minLength: 1
+        type: string
+      ink:
+        minLength: 1
+        type: string
+      ink_bounds:
+        $ref: '#/$defs/InkBounds'
+      loading_tier:
+        enum:
+        - eager
+        - prefetched
+        - on-demand
+        - native
+        type: string
+      meaning:
+        minLength: 1
+        type: string
+      optical_notes:
+        minLength: 1
+        type: string
+      render_mode:
+        enum:
+        - stroke
+        - fill
+        - text
+        - symbol
+        - asset
+        type: string
+      size:
+        minLength: 1
+        type: string
+      source:
+        enum:
+        - Registry
+        - Shell
+        - Plugin
+        - View bundle
+        - CSS mask
+        - Text
+        - Letter
+        - SF Symbol
+        - App glyph
+        - App mark
+        type: string
+      stroke_width:
+        minimum: 0
+        type:
+        - number
+        - 'null'
+      table:
+        enum:
+        - file-formats
+        - file-type-categories
+        - filesystem-objects
+        - source-kinds
+        - ordinary-folder
+        - git-and-github-objects
+        - status-change-letters
+        - status-failure-screen
+        - status-check-setup
+        - status-settings-tabs
+        - ui-chrome-and-actions
+        - keyboard-hints
+        - app-marks
+        type: string
+      upstream:
+        $ref: '#/$defs/UpstreamGlyph'
+      usages:
+        items:
+          minLength: 1
+          type: string
+        minItems: 1
+        type: array
+      view_box:
+        pattern: ^-?[0-9]+(?:\.[0-9]+)? -?[0-9]+(?:\.[0-9]+)? [0-9]+(?:\.[0-9]+)?
+          [0-9]+(?:\.[0-9]+)?$
+        type: string
+    required:
+    - id
+    - table
+    - source
+    - loading_tier
+    - meaning
+    - defined_in
+    - ink
+    - size
+    - render_mode
+    - usages
+    type: object
+  InkBounds:
+    additionalProperties: false
+    properties:
+      height:
+        minimum: 0
+        type: number
+      width:
+        minimum: 0
+        type: number
+      x:
+        type: number
+      y:
+        type: number
+    required:
+    - x
+    - y
+    - width
+    - height
+    type: object
+  SoftschemaHeader:
+    additionalProperties: false
+    properties:
+      contract:
+        const: metabrowser.icons:IconCatalog/v1
+        type: string
+      envelope:
+        const: icon_catalog
+        type: string
+      status:
+        const: enforced
+        type: string
+    required:
+    - contract
+    - envelope
+    - status
+    type: object
+  UpstreamGlyph:
+    additionalProperties: false
+    properties:
+      family:
+        enum:
+        - lucide
+        - octicon
+        - kpress
+        - sf-symbol
+        - bespoke
+        type: string
+      id:
+        minLength: 1
+        type: string
+      label:
+        minLength: 1
+        type: string
+    required:
+    - family
+    type: object
+$schema: https://json-schema.org/draft/2020-12/schema
+additionalProperties: false
+description: Structured inventory of every icon Metabrowser draws in the browser and
+  macOS app.
+properties:
+  icon_catalog:
+    additionalProperties: false
+    properties:
+      icons:
+        items:
+          $ref: '#/$defs/IconRecord'
+        minItems: 1
+        type: array
+      lucide_version:
+        minLength: 1
+        type: string
+    required:
+    - lucide_version
+    - icons
+    type: object
+  softschema:
+    $ref: '#/$defs/SoftschemaHeader'
+required:
+- softschema
+- icon_catalog
+title: IconCatalog
+type: object
+x-softschema:
+  contract: metabrowser.icons:IconCatalog/v1
+  schema_sha256: 78febe4c6d7e1ddb1404b9a8c0d2bd8ccea26475a826fb35307a5ff5efaeda0d
