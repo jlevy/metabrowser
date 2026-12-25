@@ -106,6 +106,10 @@ const HTML = `<!doctype html>
     <li><span class="file-header-badge github-pull-badge github-pull-tone" data-tone="success">Success</span><span class="github-pull-check-said" id="check-said-1"><span>lint</span></span></li>
     <li><span class="file-header-badge github-pull-badge github-pull-tone" data-tone="danger">Checks failing</span><span class="github-pull-check-said" id="check-said-2"><span>chrome</span></span></li>
   </ul>
+  <div id="rel-age-wrap" style="color: var(--muted); font-weight: 400;">
+    <span class="github-pull-age age-min" id="rel-age"><span data-age-value>45m</span> ago</span>
+    <span id="rel-age-color-probe" style="color: var(--file-age-min);"></span>
+  </div>
 </body>
 </html>`;
 
@@ -354,6 +358,20 @@ const PROBE = `(() => {
         };
       })(),
     },
+    relAge: (() => {
+      const wrap = getComputedStyle(document.getElementById("rel-age-wrap"));
+      const outer = getComputedStyle(document.getElementById("rel-age"));
+      const value = getComputedStyle(document.querySelector("#rel-age > [data-age-value]"));
+      const expected = getComputedStyle(document.getElementById("rel-age-color-probe")).color;
+      return {
+        wrapColor: wrap.color,
+        outerColor: outer.color,
+        outerWeight: Number(outer.fontWeight),
+        valueColor: value.color,
+        valueWeight: Number(value.fontWeight),
+        expectedValueColor: expected,
+      };
+    })(),
     cleanFontLoaded: [...document.fonts].some(
       (f) => f.family.includes("Source Sans 3") && f.status === "loaded",
     ),
@@ -573,6 +591,21 @@ try {
         m.monoBadge.outerH,
         fhTitle.outerH,
         `${label} .file-header-badge inherits parent line-height`,
+      );
+      assert.equal(
+        m.relAge.outerColor,
+        m.relAge.wrapColor,
+        `${label} relative age affix inherits surrounding muted color`,
+      );
+      assert.equal(m.relAge.outerWeight, 400, `${label} relative age affix keeps regular weight`);
+      assert.equal(
+        m.relAge.valueColor,
+        m.relAge.expectedValueColor,
+        `${label} relative age duration carries freshness color`,
+      );
+      assert(
+        m.relAge.valueWeight >= 600,
+        `${label} relative age duration carries recent bold weight (got ${m.relAge.valueWeight})`,
       );
       passes += 1;
     }

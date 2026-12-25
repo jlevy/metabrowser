@@ -96,6 +96,14 @@ def _subject_classes(selector: str) -> set[str]:
     return set(re.findall(r"\.([\w-]+)", subject))
 
 
+def _subject_targets_age_value(selector: str) -> bool:
+    """True when a selector's subject targets `[data-age-value]` outside `:not(...)`."""
+
+    compounds = re.split(r"\s*[>+~]\s*|\s+(?![^(]*\))", selector.strip())
+    subject = re.sub(r":not\((?:[^()]|\([^()]*\))*\)", "", compounds[-1])
+    return bool(re.search(r"\[\s*data-age-value\b", subject))
+
+
 def _sets_owned_property(declarations: str) -> list[str]:
     names = re.findall(r"(?:^|;)\s*([\w-]+)\s*:", declarations)
     return [name for name in names if name in OWNED_PROPERTIES]
@@ -113,15 +121,20 @@ def test_no_stylesheet_inks_an_age_but_the_freshness_rule() -> None:
             for selector in _split_top_level(selectors, ","):
                 classes = _subject_classes(selector)
                 freshness = {name for name in classes if FRESHNESS_CLASS.match(name)}
-                if sheet == SHARED_RULE_SHEET and freshness and freshness == classes:
-                    # The shared rule itself, `:is(.age-live, …, .age-old)`. It sets no size
-                    # either: an age reads at the size of the text it sits in ("Type Scale").
+                age_value = _subject_targets_age_value(selector)
+                if sheet == SHARED_RULE_SHEET and (
+                    (freshness and freshness == classes and not age_value)
+                    or (age_value and not classes)
+                ):
+                    # The shared rule itself, `:is(.age-live, …, .age-old)` and its
+                    # `> [data-age-value]` child. It sets no size either: an age reads
+                    # at the size of the text it sits in ("Type Scale").
                     sized = [name for name in owned if name in ("font-size", "font")]
                     if sized:
                         findings.append(f"{sheet.relative_to(ROOT)}:{line}: {selector} sizes ages")
                     continue
                 ages = freshness | {name for name in classes if CALL_SITE_CLASS.search(name)}
-                if ages:
+                if ages or age_value:
                     where = sheet.relative_to(ROOT)
                     findings.append(f"{where}:{line}: {selector} sets {', '.join(owned)}")
     assert findings == [], (

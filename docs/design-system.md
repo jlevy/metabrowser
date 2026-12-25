@@ -164,6 +164,12 @@ at the size of the text it sits in, a navigation row’s or a header line’s
 ([Type Scale](#type-scale)). Dense navigation uses the compact style (`<1m`, `5m`, `2h`,
 `3d`, `2w`). Full metadata and conversation cards use the relative style: `2h ago`,
 `just now`, or `in 2h` for a future timestamp.
+In relative ages with an affix (`45m ago`, `in 2h`), only the duration (`45m`, `2h`)
+receives the freshness color, recent bold weight, and tabular numerals (inside
+`<span data-age-value>`); the repeated affix (` ago`, `in `) inherits the surrounding
+text color and regular weight (typically `--muted`). Prominence matches significance:
+the duration carries the signal, so styling it alone keeps relative ages harmonious with
+compact ages (`45m`) in dense navigation.
 Unknown times have no age label.
 The Pulls sidebar, file tree, compact Git history, and the ref selector’s list remain
 condensed navigation; PR headers, comments, reviews, full commit summaries and file and

@@ -4163,14 +4163,21 @@ html[data-prose-font="sans"] .kpress-prose h2,
    the same tier hue, shared weight, and tabular numerals, and no size of
    its own: an age is secondary metadata, which reads at the size of the
    text it sits in, so a 13px row's age is 13px and a page header's 14px
-   (docs/design-system.md, "Type Scale"). Call sites own its position,
-   never its colour, weight, or size, exactly as they do for `.size`. */
-:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old) {
+   (docs/design-system.md, "Type Scale"). In relative ages with an affix
+   ("45m ago", "in 2h"), only the duration inside `[data-age-value]` carries
+   freshness prominence; repeated affixes inherit the surrounding text color
+   and regular weight. Call sites own its position, never its colour, weight,
+   or size, exactly as they do for `.size`. */
+:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old):not(
+  :has(> [data-age-value])
+),
+:is(.age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old) > [data-age-value] {
   color: var(--file-age-current);
   font-weight: var(--file-age-weight);
   font-variant-numeric: var(--tabular-numerals);
 }
-:is(.age-live, .age-sec, .age-min, .age-hr) {
+:is(.age-live, .age-sec, .age-min, .age-hr):not(:has(> [data-age-value])),
+:is(.age-live, .age-sec, .age-min, .age-hr) > [data-age-value] {
   font-weight: var(--file-age-weight-recent);
 }
 /* No margin: indentation is the rows' own left padding (see .tree-item),

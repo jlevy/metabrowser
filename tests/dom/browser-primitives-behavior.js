@@ -124,22 +124,47 @@ for (const name of [
   const { ageLabel, ageLabelHtml } = sandbox.MetabrowserFormatters;
   const sdk = createSdkSandbox();
   sdk.Date = sandbox.Date;
-  const { retellAge } = sdk.metabrowser;
   const element = () => {
     const attributes = new Map();
-    return {
-      textContent: "",
+    let children = [];
+    let text = "";
+    const node = {
+      get textContent() {
+        return children.length > 0 ? children.map((child) => child.textContent).join("") : text;
+      },
+      set textContent(value) {
+        children = [];
+        text = String(value);
+      },
+      get children() {
+        return children.filter((child) => child.nodeType === 1);
+      },
+      get firstElementChild() {
+        return this.children[0] ?? null;
+      },
+      nodeType: 1,
       getAttribute: (name) => attributes.get(name) ?? null,
       setAttribute: (name, value) => attributes.set(name, String(value)),
+      replaceChildren: (...next) => {
+        children = next;
+        text = "";
+      },
     };
+    return node;
   };
-  const doc = { createElement: element };
+  const doc = {
+    createElement: element,
+    createTextNode: (value) => ({ nodeType: 3, textContent: String(value) }),
+  };
+  sdk.document = doc;
+  const { retellAge } = sdk.metabrowser;
   const hourAgo = now / 1000 - 7200;
   const drawn = ageLabel(doc, hourAgo, { className: "row-age", tip: "exact" });
   check(
     "a drawn age carries the primitive's class after the call site's",
     drawn.getAttribute("class") === `row-age ${age(hourAgo).className}` &&
       drawn.textContent === age(hourAgo).label &&
+      drawn.firstElementChild === null &&
       drawn.getAttribute("data-tip-text") === "exact",
     drawn.getAttribute("class"),
   );
@@ -161,6 +186,59 @@ for (const name of [
     ageLabelHtml(hourAgo, { className: "row-age", tip: '<"x">' }) ===
       `<span class="row-age ${age(hourAgo).className}" data-tip-text="&lt;&quot;x&quot;&gt;">${age(hourAgo).label}</span>` &&
       ageLabelHtml(0, { className: "row-age" }) === "",
+  );
+  const relPast = ageLabel(doc, hourAgo, { className: "row-age", style: "relative" });
+  check(
+    "relative past age wraps only the duration in [data-age-value]",
+    relPast.textContent === "2h ago" &&
+      relPast.firstElementChild?.getAttribute("data-age-value") === "" &&
+      relPast.firstElementChild?.textContent === "2h" &&
+      ageLabelHtml(hourAgo, { className: "row-age", style: "relative" }) ===
+        `<span class="row-age ${age(hourAgo).className}"><span data-age-value>2h</span> ago</span>`,
+    relPast.textContent,
+  );
+  const relFuture = ageLabel(doc, now / 1000 + 7200, { className: "row-age", style: "relative" });
+  check(
+    "relative future age wraps only the duration in [data-age-value]",
+    relFuture.textContent === "in 2h" &&
+      relFuture.firstElementChild?.getAttribute("data-age-value") === "" &&
+      relFuture.firstElementChild?.textContent === "2h" &&
+      ageLabelHtml(now / 1000 + 7200, { className: "row-age", style: "relative" }) ===
+        `<span class="row-age ${age(now / 1000 + 7200).className}">in <span data-age-value>2h</span></span>`,
+    relFuture.textContent,
+  );
+  const relNow = ageLabel(doc, now / 1000 - 5, { className: "row-age", style: "relative" });
+  check(
+    "relative just now has no [data-age-value] wrapper",
+    relNow.textContent === "just now" &&
+      relNow.firstElementChild === null &&
+      ageLabelHtml(now / 1000 - 5, { className: "row-age", style: "relative" }) ===
+        `<span class="row-age age-sec">just now</span>`,
+    relNow.textContent,
+  );
+  retellAge(relNow, now / 1000 - 60, { style: "relative" });
+  check(
+    "retellAge transitions just now -> 1m ago with [data-age-value]",
+    relNow.textContent === "1m ago" &&
+      relNow.getAttribute("class") === "row-age age-min" &&
+      relNow.firstElementChild?.textContent === "1m",
+    relNow.textContent,
+  );
+  retellAge(relNow, now / 1000 - 30 * 86400, { style: "relative" });
+  check(
+    "retellAge transitions 1m ago -> 1mo ago with [data-age-value]",
+    relNow.textContent === "1mo ago" &&
+      relNow.getAttribute("class") === "row-age age-old" &&
+      relNow.firstElementChild?.textContent === "1mo",
+    relNow.textContent,
+  );
+  retellAge(relNow, null, { style: "relative" });
+  check(
+    "retellAge clears relative age cleanly",
+    relNow.textContent === "" &&
+      relNow.firstElementChild === null &&
+      relNow.getAttribute("class") === "row-age",
+    relNow.getAttribute("class"),
   );
   check(
     "an age is told as of the time it is given",
