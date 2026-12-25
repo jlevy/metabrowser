@@ -35,6 +35,7 @@ from metabrowser.cache.origin import BRANCH_MIRROR_PREFIX
 from metabrowser.cache.paths import store_git_directory, store_record
 from metabrowser.cache.records import (
     REPOSITORY_STORE_STATE_CONTRACT_ID,
+    RecordedOutcome,
     RepositoryStoreState,
     StoreOperation,
 )
@@ -1043,6 +1044,30 @@ def test_the_hold_after_a_failed_probe_runs_from_when_it_failed(
     assert len(asked) == 2
 
 
+def _write_store_state(
+    home: Path,
+    store_key: str,
+    *,
+    default_revision: str,
+    last_fetch_at: str,
+    outcome: RecordedOutcome,
+    at: str,
+) -> None:
+    relative = store_record(store_key, "state.yml")
+    with repository_store_lock(home, store_key):
+        write_record_atomic(
+            home,
+            relative,
+            RepositoryStoreState(
+                default_remote_ref="refs/remotes/origin/topic",
+                default_revision=default_revision,
+                last_fetch_at=last_fetch_at,
+                last_operation=StoreOperation(kind="refresh", outcome=outcome, at=at),
+            ),
+            REPOSITORY_STORE_STATE_CONTRACT_ID,
+        )
+
+
 def test_a_fetch_that_did_not_run_holds_no_probe_of_the_tip_it_was_started_for(
     served: TestClient, origin: _Origin, clock: _Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1055,6 +1080,17 @@ def test_a_fetch_that_did_not_run_holds_no_probe_of_the_tip_it_was_started_for(
 
     async def busy_once(home: Path, store_key: str, *, remote_url: str) -> StoreUpdate:
         if answers:
+            # Model another process finishing a successful pre-push refresh of the store:
+            # the followed outcome is succeeded, so only the unheld probe-tip guard is tested.
+            await asyncio.to_thread(
+                _write_store_state,
+                home,
+                store_key,
+                default_revision=origin.second,
+                last_fetch_at=_FUTURE,
+                outcome="succeeded",
+                at=_FUTURE,
+            )
             return answers.pop()
         return await real(home, store_key, remote_url=remote_url)
 
@@ -1067,6 +1103,56 @@ def test_a_fetch_that_did_not_run_holds_no_probe_of_the_tip_it_was_started_for(
     again = _page_ask(served)
     assert (again.status_code, again.json()["refresh"]) == (202, "started")
     assert _settle(served)["pin"] == newer
+
+
+def test_following_a_failed_refresh_elsewhere_holds_automatic_retries(
+    served: TestClient, origin: _Origin, clock: _Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Process B follows Process A's failed offline refresh, it enters the failure hold
+    instead of launching another doomed refresh on every 5 s page ask."""
+
+    later = datetime.now(UTC) + timedelta(seconds=FRESHNESS_WINDOW_S + 5)
+    monkeypatch.setattr("metabrowser.mirror_refresh._now_utc", lambda: later)
+    monkeypatch.setattr("metabrowser.mirror_refresh.ELSEWHERE_POLL_S", 0.01)
+    calls = 0
+
+    async def elsewhere_then_fail(home: Path, store_key: str, *, remote_url: str) -> StoreUpdate:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # Process A held the lock and finished with an offline failure recorded on disk.
+            await asyncio.to_thread(
+                _write_store_state,
+                home,
+                store_key,
+                default_revision=origin.second,
+                last_fetch_at=_STALE_AT,
+                outcome="origin_unavailable",
+                at=_FUTURE,
+            )
+            return StoreUpdate(RefreshOutcome.refreshing_elsewhere, _FUTURE)
+        return StoreUpdate(RefreshOutcome.origin_unavailable, _FUTURE)
+
+    monkeypatch.setattr("metabrowser.cache.served_mirror.update_store", elsewhere_then_fail)
+    first = _page_ask(served)
+    assert (first.status_code, first.json()["refresh"]) == (202, "started")
+    after = _settle(served)
+    assert after["last_outcome"]["outcome"] == "origin_unavailable"
+    assert calls == 1
+
+    # Visible page asks every 5 s stay held for the freshness window.
+    for _ in range(3):
+        clock.now += STORE_PROBE_S
+        held = _page_ask(served)
+        assert (held.status_code, held.json()["refresh"]) == (200, "not_due")
+    assert calls == 1
+
+    # Once the hold expires, the next ask retries.
+    clock.now += FRESHNESS_WINDOW_S
+    retried = _page_ask(served)
+    assert (retried.status_code, retried.json()["refresh"]) == (202, "started")
+    _settle(served)
+    assert calls == 2
 
 
 def test_a_probe_that_joins_a_fetch_says_so_and_holds_nothing(
@@ -1772,3 +1858,100 @@ def test_a_followed_refresh_counts_only_if_it_wrote_its_record() -> None:
     assert followed_outcome(later, baseline=None, since=busy_at, ended=True) == "succeeded"
     empty = RecordedFreshness(None, None, None, None)
     assert followed_outcome(empty, baseline=None, since=busy_at, ended=True) == "failed"
+
+
+def test_source_link_matches_a_file_mirror_under_home_despite_tilde_display(
+    origin: _Origin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``POST /api/source/link`` compares against canonical origin, not tilde display text."""
+
+    monkeypatch.setenv("HOME", str(origin.path.parent))
+    assert _serve(origin.url).exit_code == 0
+    with TestClient(server.app) as client:
+        status = client.get("/api/source/status").json()
+        assert status["origin"].startswith("file://~/")
+        opened = _post(client, "/api/source/link", {"link": origin.url, "fetch": False})
+        assert opened.status_code == 200, opened.json()
+        payload = opened.json()
+        assert (payload["href"], payload["code"], payload["outcome"]) == ("/view/", None, None)
+
+
+def test_missing_commit_reports_fetch_failed_when_waited_companion_fails_offline() -> None:
+    """A commit miss whose mirror fetch succeeded but whose waited pull-request refresh
+    failed offline reports ``SelectionFetchFailedError``, not ``SelectionNotFoundError``."""
+
+    from metabrowser.mirror_refresh import (
+        SelectionFetchFailedError,
+        SelectionNotFoundError,
+        SelectionPendingError,
+    )
+
+    class _OnlineMirror(_BusyMirror):
+        async def open_selection(
+            self, *, ref: str | None, oid: str | None, keep_refs: tuple[str, ...] = ()
+        ) -> GitRevisionSubject:
+            raise SelectionNotFoundError("not in the mirror")
+
+        async def refresh(self) -> RefreshResult:
+            return RefreshResult("succeeded", _FUTURE)
+
+    class _FailingCompanion:
+        key = "store:pull/7"
+
+        def __init__(self, outcome_value: str) -> None:
+            self.outcome_value = outcome_value
+            self.last: dict[str, str | None] | None = None
+
+        def is_stale(self, now: datetime, *, window_s: float) -> bool:
+            return True
+
+        def outcome(self) -> dict[str, str | None] | None:
+            return self.last
+
+        async def refresh(self, asks: object) -> None:
+            self.last = {
+                "outcome": self.outcome_value,
+                "message": None,
+                "reset_at": None,
+                "at": _FUTURE,
+            }
+
+    class _PullSet:
+        def __init__(self, served: _FailingCompanion) -> None:
+            self.served = served
+
+        def key(self, number: int) -> str:
+            return self.served.key
+
+        async def companion(self, number: int) -> _FailingCompanion:
+            return self.served
+
+        async def attend(self, number: int) -> _FailingCompanion:
+            return self.served
+
+    async def scenario(outcome_value: str) -> str:
+        coordinator = RefreshCoordinator()
+        companion = _FailingCompanion(outcome_value)
+        session = MirrorSession(
+            _OnlineMirror(_FUTURE),
+            coordinator,
+            fetch_on_miss=True,
+            pull_requests=_PullSet(companion),
+        )
+        await session.attend(7)
+        try:
+            with pytest.raises(SelectionPendingError):
+                await session.switch_pin(ref=None, oid="a" * 40)
+            await coordinator.drain(timeout_s=5)
+            try:
+                await session.switch_pin(ref=None, oid="a" * 40)
+            except SelectionFetchFailedError as exc:
+                return f"fetch_failed:{exc.outcome}"
+            except SelectionNotFoundError:
+                return "not_found"
+            return "unexpected"
+        finally:
+            await coordinator.aclose()
+
+    assert asyncio.run(scenario("network_error")) == "fetch_failed:network_error"
+    assert asyncio.run(scenario("succeeded")) == "not_found"

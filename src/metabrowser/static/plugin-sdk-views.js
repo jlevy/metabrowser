@@ -6209,6 +6209,8 @@
     /**
      * Register a refreshable projection or collection with the shell's single navigation
      * Refresh (`static/refresh-plan.js`), avoiding duplicate per-page Refresh controls.
+     * Registrations that arrive before `shell-tools` mounts `MetabrowserRefreshPlan` are
+     * queued on the global realm and drained as soon as `mount()` runs.
      *
      * @param {MetabrowserRefreshPart} partId
      * @param {() => unknown} refreshFn
@@ -6222,7 +6224,29 @@
       if (plan && typeof plan.provide === "function") {
         return plan.provide(partId, refreshFn);
       }
-      return () => {};
+      const queueKey = Symbol.for("metabrowser.pendingRefreshParts");
+      const bag = /** @type {Record<symbol, Set<any> | undefined>} */ (
+        /** @type {unknown} */ (global)
+      );
+      let queue = bag[queueKey];
+      if (!queue) {
+        queue = new Set();
+        bag[queueKey] = queue;
+      }
+      const entry = {
+        kind: "part",
+        partId,
+        refreshFn,
+        release: /** @type {(() => void) | null} */ (null),
+        cancelled: false,
+      };
+      queue.add(entry);
+      return () => {
+        entry.cancelled = true;
+        queue.delete(entry);
+        entry.release?.();
+        entry.release = null;
+      };
     }
 
     function loadListModule() {

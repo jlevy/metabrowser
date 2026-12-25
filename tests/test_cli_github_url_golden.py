@@ -367,6 +367,13 @@ def test_golden_a_link_opens_in_the_mirror_that_serves_its_repository(
         ask("link-elsewhere", {"link": "https://github.com/octo/other/pull/1", "fetch": False}),
         ask("link-not-a-link", {"link": "docs/v1.md", "fetch": False}),
     ]
+    origin.rename(tmp_path / "origin-away.git")
+    asked.extend(
+        [
+            ask("link-offline", {"link": f"{REPO}/tree/offline/docs"}),
+            ask("link-offline-again", {"link": f"{REPO}/tree/offline/docs", "fetch": False}),
+        ]
+    )
     by_name = {args[-1]: result for args, result in asked}
     answers = {
         name: json.loads(result.stdout[result.stdout.index("{") :])
@@ -396,6 +403,15 @@ def test_golden_a_link_opens_in_the_mirror_that_serves_its_repository(
     assert again["href"] == f"/view/{wire('docs')}/" and again["status"]["ref_name"] == "later"
     assert answers["link-elsewhere.json"]["code"] == "other_repository"
     assert answers["link-not-a-link.json"]["code"] == "invalid_link"
+    offline = answers["link-offline.json"]
+    assert (offline["code"], offline["refresh"]) == ("selection_pending", "started")
+    offline_again = answers["link-offline-again.json"]
+    assert by_name["link-offline-again.json"].exit_code == 1
+    assert (offline_again["href"], offline_again["code"], offline_again["outcome"]) == (
+        None,
+        "selection_fetch_failed",
+        "origin_unavailable",
+    )
 
     rendered = label_home("".join(_block(args, result) for args, result in asked), home)
     assert str(tmp_path) not in rendered and str(home) not in rendered

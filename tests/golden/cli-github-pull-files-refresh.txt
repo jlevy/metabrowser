@@ -1210,8 +1210,8 @@ status: 200
   "fresh_for_s": 60.0,
   "refreshing": false,
   "last_refresh": {
-    "outcome": "network_error",
-    "message": "GitHub could not be reached because api.github.com did not resolve (DNS)",
+    "outcome": "github_unavailable",
+    "message": "GitHub answered HTTP 503",
     "reset_at": null,
     "at": "2026-09-17T12:02:00Z"
   },
@@ -1226,12 +1226,11 @@ status: 200
   "rows": []
 }
 --- stderr ---
-Error: the refresh ended with network_error
+Error: the refresh ended with github_unavailable
 --- body ---
 {"number": 106, "retry": true}
 --- gh ---
 gh api user
-gh auth status
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
 # metab api '/api/plugin/github/pull-files?number=106&limit=0' -C https://github.com/octo/demo
 exit: 0
@@ -1253,8 +1252,8 @@ status: 200
   "fresh_for_s": 60.0,
   "refreshing": false,
   "last_refresh": {
-    "outcome": "network_error",
-    "message": "GitHub could not be reached because api.github.com did not resolve (DNS)",
+    "outcome": "github_unavailable",
+    "message": "GitHub answered HTTP 503",
     "reset_at": null,
     "at": "2026-09-17T12:02:00Z"
   },

@@ -75,7 +75,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice, zip_longest
 from pathlib import Path
-from typing import Any, Final, Literal, Self, TypedDict
+from typing import Any, Final, Literal, NotRequired, Self, TypedDict
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -1329,6 +1329,7 @@ def _upgrade(db: sqlite3.Connection) -> bool:
 
 def _finish_upgrade(home: Path, slug: str) -> None:
     """Best-effort passive WAL checkpoint and legacy JSON sweep after an in-place upgrade."""
+    _WARM_OVERLAY.clear_source(home, slug)
     with contextlib.suppress(
         DirLockTimeoutError,
         PrivateStorageError,
@@ -1772,12 +1773,15 @@ def _copy_window_result(
 
 
 def _copy_search_envelope(envelope: PullSearchEnvelope) -> PullSearchEnvelope:
-    return {
+    copied: PullSearchEnvelope = {
         "rows": [dict(row) for row in envelope["rows"]],  # type: ignore[misc]
         "complete": envelope["complete"],
         "limited": envelope["limited"],
         "truncated": envelope["truncated"],
     }
+    if "degraded" in envelope:
+        copied["degraded"] = envelope["degraded"]
+    return copied
 
 
 def catalog_window(
@@ -1891,11 +1895,15 @@ class PullSearchRow(TypedDict):
     state: Literal["open", "closed", "merged", "draft"]
 
 
+type CatalogDegradedReason = Literal["newer_cache", "catalog_unusable"]
+
+
 class PullSearchEnvelope(TypedDict):
     rows: list[PullSearchRow]
     complete: bool
     limited: bool
     truncated: bool
+    degraded: NotRequired[CatalogDegradedReason]
 
 
 def _search_numbers(
@@ -2074,24 +2082,65 @@ def _search_title_fts_and_fallback(
     return fallback_rows
 
 
-def catalog_search(repository: ListedRepository | None, query: str) -> PullSearchEnvelope:
-    """Read recent pulls or search local metadata across open and closed PRs."""
+def _search_title_legacy_body(
+    db: sqlite3.Connection, text: str, *, scan_limit: int
+) -> list[PullSearchRow]:
+    """Read-only title scan for pre-v6 catalogs lacking scalar columns and ``pulls_fts``.
+
+    Strictly read-only (safe on ``chmod 0o500`` caches), bounded to the newest
+    *scan_limit* rows via ``SELECT body FROM pulls ORDER BY number DESC LIMIT ?``, and
+    never invoked on ``version >= 6`` catalogs.
+    """
+    terms = tuple(dict.fromkeys(text.casefold().split()))
+    want = _SEARCH_RESULT_LIMIT + 1
+    matches: list[PullSearchRow] = []
+    cursor = db.execute(
+        "SELECT body FROM pulls ORDER BY number DESC LIMIT ?",
+        (scan_limit,),
+    )
+    for (body,) in cursor:
+        if not isinstance(body, str):
+            continue
+        try:
+            row = _search_row_from_body(body)
+        except ValueError:
+            continue
+        folded = row["title"].casefold()
+        if all(term in folded for term in terms):
+            matches.append(row)
+            if len(matches) >= want:
+                break
+    return matches
+
+
+def catalog_search_with_version(
+    repository: ListedRepository | None, query: str
+) -> tuple[PullSearchEnvelope, int | None]:
+    """Read-only PR catalog search returning ``(envelope, user_version)``.
+
+    On ``version < 6`` catalogs, runs a bounded read-only scan over ``pulls.body`` without
+    mutating disk. On newer or unreadable catalogs, surfaces ``degraded`` without modifying
+    the healthy envelope shape.
+    """
     empty = PullSearchEnvelope(rows=[], complete=False, limited=False, truncated=False)
     if repository is None:
-        return empty
+        return empty, None
     explicit = query.startswith("#")
     text = query[1:].strip() if explicit else query
     home_id = _home_identity(repository.home)
     lease_epoch = cache_use_epoch(repository.home)
     query_tag: tuple[object, ...] = ("search", repository.source, query, _SEARCH_TITLE_ROWS)
 
-    def run(db: sqlite3.Connection) -> PullSearchEnvelope:
+    def run(db: sqlite3.Connection) -> tuple[PullSearchEnvelope, int | None]:
         db.execute("BEGIN")
         state = _state(db, allow_previous=True)
         if state is None or state.source != repository.source:
-            return empty
+            return empty, None
+        version = db.execute("PRAGMA main.user_version").fetchone()[0]
+        if type(version) is not int:
+            raise CatalogUnusableError("unknown catalog schema")
         overlay_key: _OverlayEntryKey | None = None
-        if home_id is not None:
+        if version >= 6 and home_id is not None:
             overlay_key = (
                 home_id[0],
                 home_id[1],
@@ -2103,9 +2152,8 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
             )
             cached = _WARM_OVERLAY.get(overlay_key)
             if isinstance(cached, dict):
-                return _copy_search_envelope(cached)  # type: ignore[arg-type]
+                return _copy_search_envelope(cached), version  # type: ignore[arg-type]
 
-        version = db.execute("PRAGMA main.user_version").fetchone()[0]
         complete = state.done["all"]
         limited = False
         rows: list[PullSearchRow]
@@ -2122,8 +2170,9 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
                     (_SEARCH_RESULT_LIMIT + 1,),
                 )
             ]
-        elif type(version) is not int or version < 6:
-            return empty
+        elif version < 6:
+            limited = state.cached["all"] > _SEARCH_TITLE_ROWS
+            rows = _search_title_legacy_body(db, text, scan_limit=_SEARCH_TITLE_ROWS)
         else:
             limited = state.cached["all"] > _SEARCH_TITLE_ROWS
             oldest = 1
@@ -2149,12 +2198,25 @@ def catalog_search(repository: ListedRepository | None, query: str) -> PullSearc
                 home_str=str(repository.home),
                 row_count=len(envelope["rows"]),
             )
-        return envelope
+        return envelope, version
 
     try:
         return _read(repository.home, repository.slug, run, read_opcodes=_SEARCH_READ_OPCODES)
+    except NewerCatalogError:
+        return {**empty, "degraded": "newer_cache"}, None
+    except (UnknownCatalogError, CatalogUnusableError):
+        return {**empty, "degraded": "catalog_unusable"}, None
+    except sqlite3.DatabaseError as exc:
+        if _damaged(exc):
+            return {**empty, "degraded": "catalog_unusable"}, None
+        return empty, None
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
-        return empty
+        return empty, None
+
+
+def catalog_search(repository: ListedRepository | None, query: str) -> PullSearchEnvelope:
+    """Read recent pulls or search local metadata across open and closed PRs."""
+    return catalog_search_with_version(repository, query)[0]
 
 
 @dataclass(frozen=True, slots=True)
@@ -2188,10 +2250,10 @@ def catalog_heads(
 
     A pull request from a fork, or from a fork that was deleted, is left out: its branch is
     not one of the repository's. Only the newest ``_HEADS_SCAN_ROWS`` rows are looked
-    through using the ``pulls_head_repo_number`` index. *known* is the ``(epoch, revision)``
-    of the catalog the caller holds the answer for: the pull requests are then not read
-    again. Reads the cache alone, bounded; a catalog that cannot be read answers as an
-    absent one.
+    through using the ``pulls_head_repo_number`` index (or a bounded read-only ``pulls.body``
+    scan on pre-v6 catalogs). *known* is the ``(epoch, revision)`` of the catalog the caller
+    holds the answer for: the pull requests are then not read again. Reads the cache alone,
+    bounded; a catalog that cannot be read answers as an absent one.
     """
 
     absent = CatalogHeads(None, (), False)
@@ -2206,21 +2268,22 @@ def catalog_heads(
         CatalogState | None,
         bool,
         list[tuple[object, ...]] | None,
+        list[tuple[object, ...]] | None,
         CatalogHeads | None,
         _OverlayEntryKey | None,
     ]:
         db.execute("BEGIN")
         state = _state(db, allow_previous=True)
         if state is None or state.source != repository.source:
-            return None, False, None, None, None
+            return None, False, None, None, None, None
         version = db.execute("PRAGMA main.user_version").fetchone()[0]
-        if type(version) is not int or version < 6:
-            return None, False, None, None, None
+        if type(version) is not int:
+            return None, False, None, None, None, None
         limited = state.cached["all"] > _HEADS_SCAN_ROWS
         if known == (state.epoch, state.revision):
-            return state, limited, None, None, None
+            return state, limited, None, None, None, None
         overlay_key: _OverlayEntryKey | None = None
-        if home_id is not None:
+        if version >= 6 and home_id is not None:
             overlay_key = (
                 home_id[0],
                 home_id[1],
@@ -2232,7 +2295,13 @@ def catalog_heads(
             )
             cached = _WARM_OVERLAY.get(overlay_key)
             if isinstance(cached, CatalogHeads):
-                return state, limited, None, cached, overlay_key
+                return state, limited, None, None, cached, overlay_key
+        if version < 6:
+            legacy_bodies = db.execute(
+                "SELECT body FROM pulls ORDER BY number DESC LIMIT ?",
+                (_HEADS_SCAN_ROWS,),
+            ).fetchall()
+            return state, limited, None, legacy_bodies, None, None
         oldest = 1
         if limited:
             cutoff = db.execute(
@@ -2250,10 +2319,10 @@ def catalog_heads(
             "ORDER BY number DESC",
             (name, oldest),
         ).fetchall()
-        return state, limited, found, None, overlay_key
+        return state, limited, found, None, None, overlay_key
 
     try:
-        state, limited, found, cached_heads, overlay_key = _read(
+        state, limited, found, legacy_bodies, cached_heads, overlay_key = _read(
             repository.home, repository.slug, query, read_opcodes=_HEADS_READ_OPCODES
         )
     except (FileNotFoundError, PrivateStorageError, OSError, sqlite3.Error, ValueError):
@@ -2262,20 +2331,41 @@ def catalog_heads(
         return absent
     if cached_heads is not None:
         return cached_heads
-    if found is None:
+    if found is None and legacy_bodies is None:
         return CatalogHeads(state, None, limited)
     pulls: list[HeadPull] = []
-    for number, status, draft, merged, title, head_ref in found:
-        if (
-            not isinstance(number, int)
-            or status not in ("open", "closed")
-            or not isinstance(title, str)
-            or not isinstance(head_ref, str)
-            or not head_ref
-        ):
-            continue
-        shown = derive_pull_request_state(state=status, draft=bool(draft), merged=bool(merged))
-        pulls.append(HeadPull(number, title, shown, head_ref))
+    if legacy_bodies is not None:
+        target_cf = name.casefold()
+        for (body,) in legacy_bodies:
+            if not isinstance(body, str):
+                continue
+            try:
+                row = PullListRow.model_validate_json(body)
+            except ValueError:
+                continue
+            if (
+                row.head_repository is None
+                or row.head_repository.casefold() != target_cf
+                or not row.head_ref
+            ):
+                continue
+            shown = derive_pull_request_state(
+                state=row.state, draft=row.draft, merged_at=row.merged_at
+            )
+            pulls.append(HeadPull(row.number, row.title, shown, row.head_ref))
+    else:
+        assert found is not None
+        for number, status, draft, merged, title, head_ref in found:
+            if (
+                not isinstance(number, int)
+                or status not in ("open", "closed")
+                or not isinstance(title, str)
+                or not isinstance(head_ref, str)
+                or not head_ref
+            ):
+                continue
+            shown = derive_pull_request_state(state=status, draft=bool(draft), merged=bool(merged))
+            pulls.append(HeadPull(number, title, shown, head_ref))
     result = CatalogHeads(state, tuple(pulls), limited)
     if overlay_key is not None:
         _WARM_OVERLAY.put(

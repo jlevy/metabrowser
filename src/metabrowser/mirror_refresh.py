@@ -63,13 +63,21 @@ import logging
 import re
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
+    Callable,
+    Generator,
+    Hashable,
+    Mapping,
+    Sequence,
+)
 from collections.abc import Set as AbstractSet
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, Protocol, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, Protocol, TypedDict, cast
 
 from metabrowser import event_log
 from metabrowser.git.process import GIT_ACQUISITION_TIMEOUT_S
@@ -763,12 +771,30 @@ class _Miss:
     for on its account, which may bring it; a job is waited for whichever pull request is
     attended by the time it ends. ``pull_job_refused`` is set while the last ask for the
     attended one's job found the queue full, so that job has not run.
+    ``pull_job_generations`` records each waited job's finished-outcome generation when the
+    miss began waiting for it, so only a failure from a job that ended after the miss
+    counts.
     """
 
     refreshes_ended: int
     fetches_ran: int
     pull_jobs: set[str] = field(default_factory=set[str])
     pull_job_refused: bool = False
+    pull_job_generations: dict[str, int] = field(default_factory=dict[str, int])
+
+
+async def _companion_outcome(companion: CompanionRefresh) -> str | None:
+    """The typed outcome of *companion*'s refresh when the provider exposes one."""
+
+    outcome_method: object = getattr(companion, "outcome", None)
+    if callable(outcome_method):
+        result: object = await asyncio.to_thread(outcome_method)
+    else:
+        result = getattr(companion, "last", None)
+    if isinstance(result, Mapping):
+        value = cast("Mapping[object, object]", result).get("outcome")
+        return value if isinstance(value, str) else None
+    return None
 
 
 def _now_utc() -> datetime:
@@ -1840,9 +1866,10 @@ class StoreSession:
             await self.observe()
         except Exception:
             log.warning("could not observe the mirror after another refresh", exc_info=True)
-        await self._after_fetch(
-            followed_outcome(self._recorded, baseline=baseline, since=busy.at, ended=ended)
-        )
+        outcome = followed_outcome(self._recorded, baseline=baseline, since=busy.at, ended=ended)
+        self._fetch_ended = _monotonic()
+        self._fetch_failed = None if outcome in _UNHELD_OUTCOMES else self._fetch_ended
+        await self._after_fetch(outcome)
         if ended and self._last_result is busy:
             self._last_result = None
 
@@ -1894,6 +1921,11 @@ class MirrorSession(StoreSession):
         # was found missing: a later count means a fetch ran since.
         self._refreshes_ended = 0
         self._misses: dict[tuple[str | None, str | None], _Miss] = {}
+        self._link_misses: dict[Hashable, _Miss] = {}
+        # Finished pull-request companion outcomes, keyed by pull job key with a monotonic
+        # generation so misses distinguish a new failure from an older one.
+        self._pull_job_outcomes: dict[str, tuple[int, str]] = {}
+        self._pull_jobs_ended = 0
         self._tip: tuple[str, str | None] | None = None
         # The ref last served, kept while a commit pinned by ID is served under none.
         self._last_ref: str | None = None
@@ -2251,6 +2283,7 @@ class MirrorSession(StoreSession):
         def background() -> bool:
             return key in self._background_pulls
 
+        outcome: str | None = None
         try:
             # A background job takes no network slot; one promoted while it waited takes one
             # as any reader's does, since the slot is asked for once the turn has come.
@@ -2266,17 +2299,45 @@ class MirrorSession(StoreSession):
                 # holds nothing the set's bound could drop.
                 companion = await pulls.companion(number)
                 await companion.refresh(self._coordinator.asks(key))
+                outcome = await _companion_outcome(companion)
         except asyncio.CancelledError:
             raise
         except Exception:
+            outcome = "failed"
             log.exception("refreshing the data served beside the mirror failed")
         finally:
             self._background_pulls.discard(key)
+        if outcome is not None:
+            self._record_pull_job_outcome(key, outcome)
         try:
             # Its fetch moves the pull request's head, which a pin served under it follows.
             await self.observe()
         except Exception:
             log.warning("could not observe the mirror after a refresh", exc_info=True)
+
+    def _pull_job_generation(self, key: str) -> int:
+        recorded = self._pull_job_outcomes.get(key)
+        return 0 if recorded is None else recorded[0]
+
+    def _record_pull_job_outcome(self, key: str, outcome: str) -> None:
+        self._pull_jobs_ended += 1
+        self._pull_job_outcomes.pop(key, None)
+        if len(self._pull_job_outcomes) >= MAX_REMEMBERED_MISSES:
+            self._pull_job_outcomes.pop(next(iter(self._pull_job_outcomes)))
+        self._pull_job_outcomes[key] = (self._pull_jobs_ended, outcome)
+
+    def _failed_pull_job_outcome(self, seen: _Miss) -> str | None:
+        for job_key in seen.pull_jobs:
+            recorded = self._pull_job_outcomes.get(job_key)
+            if recorded is None:
+                continue
+            ended_gen, outcome = recorded
+            if (
+                ended_gen > seen.pull_job_generations.get(job_key, 0)
+                and outcome not in _FETCHED_OUTCOMES
+            ):
+                return outcome
+        return None
 
     async def _after_fetch(self, outcome: str) -> None:
         """Serve a waiting URL selection if the fetch brought it, and count the fetch.
@@ -2441,6 +2502,9 @@ class MirrorSession(StoreSession):
             # Not found only if a fetch ran to the end since the miss, not merely ended.
             if self._fetches_ran == seen.fetches_ran:
                 return SelectionFetchFailedError(self._last_fetch_outcome)
+            companion_failure = self._failed_pull_job_outcome(seen)
+            if companion_failure is not None:
+                return SelectionFetchFailedError(companion_failure)
             return not_found
         if seen is None:
             if len(self._misses) >= MAX_REMEMBERED_MISSES:
@@ -2458,10 +2522,66 @@ class MirrorSession(StoreSession):
             asked = self.request_companion_refresh("record")
             seen.pull_job_refused = asked == "too_many"
             if not seen.pull_job_refused:
-                seen.pull_jobs.add(self.companion.key)
+                job_key = self.companion.key
+                seen.pull_jobs.add(job_key)
+                if asked == "started":
+                    seen.pull_job_generations[job_key] = self._pull_job_generation(job_key)
+                else:
+                    seen.pull_job_generations.setdefault(
+                        job_key, self._pull_job_generation(job_key)
+                    )
             if mirror_done and asked == "started":
                 started = "started"
         return SelectionPendingError(started)
+
+    def record_link_miss(self, key: Hashable, *, pull_job: str | None = None) -> None:
+        """Remember a link selection that is waiting for the refresh started for it."""
+
+        seen = self._link_misses.get(key)
+        if seen is None:
+            if len(self._link_misses) >= MAX_REMEMBERED_MISSES:
+                self._link_misses.pop(next(iter(self._link_misses)))
+            seen = self._link_misses[key] = _Miss(self._refreshes_ended, self._fetches_ran)
+        else:
+            seen.refreshes_ended = self._refreshes_ended
+            seen.fetches_ran = self._fetches_ran
+        if pull_job is not None:
+            seen.pull_jobs.add(pull_job)
+            seen.pull_job_generations[pull_job] = self._pull_job_generation(pull_job)
+
+    def clear_link_miss(self, key: Hashable) -> None:
+        """Forget a link selection that resolved."""
+
+        self._link_misses.pop(key, None)
+
+    def link_miss_fetch_failed(self, key: Hashable) -> str | None:
+        """The failure outcome of the refresh a link miss waited for, or ``None``.
+
+        In a resident server (``_fetch_on_miss``), only a miss recorded on a prior
+        ``202 selection_pending`` whose waited refresh ended without fetching (or whose
+        waited pull-request companion failed) reports a fetch failure; a direct
+        ``{"fetch": false}`` call with no prior pending miss stays a ``404``.
+
+        In a one-shot command (``not _fetch_on_miss``), each invocation has its own
+        session and cannot hold an in-memory miss across commands, so a store whose last
+        recorded operation was a failed refresh reports that outcome.
+        """
+
+        seen = self._link_misses.pop(key, None)
+        if seen is not None:
+            if seen.refreshes_ended < self._refreshes_ended:
+                if self._fetches_ran == seen.fetches_ran:
+                    return self._last_fetch_outcome
+                return self._failed_pull_job_outcome(seen)
+            return None
+        if (
+            not self._fetch_on_miss
+            and self._recorded.last_operation == "refresh"
+            and self._recorded.last_outcome is not None
+            and self._recorded.last_outcome not in _FETCHED_OUTCOMES
+        ):
+            return self._recorded.last_outcome
+        return None
 
 
 def _served_revision() -> GitRevisionSubject | None:

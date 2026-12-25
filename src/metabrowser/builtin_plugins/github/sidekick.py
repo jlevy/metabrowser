@@ -833,12 +833,12 @@ async def pulls_handler(request: Request) -> Response:
         StaleCursorError,
         parse_catalog_query,
     )
-    from metabrowser.builtin_plugins.github.pull_catalog import catalog_search
     from metabrowser.builtin_plugins.github.pull_list_route import (
         ListWindow,
         envelope_etag,
         list_view,
         pull_list_envelope,
+        search_catalog,
     )
 
     try:
@@ -849,7 +849,7 @@ async def pulls_handler(request: Request) -> Response:
         assert query.q is not None
         await _resolve(request)
         view = list_view(request.app, "all")
-        matches = await asyncio.to_thread(catalog_search, view.repository, query.q)
+        matches = await asyncio.to_thread(search_catalog, view.repository, query.q)
         return JSONResponse({**matches, "refreshing": view.refreshing}, headers=_NO_STORE)
 
     window = ListWindow(

@@ -328,10 +328,10 @@ def test_an_account_check_that_finds_no_account_asks_gh_auth_status_why(stand: _
     assert "replace the token in GH_TOKEN" in str(token.value)
 
 
-def test_an_account_check_that_cannot_reach_github_names_the_account_gh_has_saved(
+def test_an_account_check_that_cannot_reach_github_fails_immediately_without_auth_status(
     stand: _Stand,
 ) -> None:
-    """Offline, ``gh auth status`` still names the saved account, so a switch is seen."""
+    """Offline, ``gh api user`` fails with ``network_error`` directly without spawning ``gh auth status``."""
 
     assert asyncio.run(active_account()) == READER
     stand.calls()
@@ -339,8 +339,10 @@ def test_an_account_check_that_cannot_reach_github_names_the_account_gh_has_save
     stand.answer(
         {**scenario(stand.origin), "auth": account("someone-else"), "api_failure": offline}
     )
-    assert asyncio.run(active_account()) == "someone-else"
-    assert _gh_commands(stand) == ['api user ["user-octo-reader"]', "auth status"]
+    with pytest.raises(PullDataError) as failed:
+        asyncio.run(active_account())
+    assert failed.value.state == "network_error"
+    assert _gh_commands(stand) == ['api user ["user-octo-reader"]']
 
 
 def test_a_gh_too_old_for_auth_status_json_still_passes_the_account_check(

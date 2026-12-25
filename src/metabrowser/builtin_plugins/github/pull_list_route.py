@@ -42,7 +42,10 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_WINDOW,
     CatalogRefreshTiming,
     CatalogState,
+    PullSearchEnvelope,
     catalog_row,
+    catalog_search,
+    catalog_search_with_version,
     read_catalog,
     read_catalog_refresh_timing,
     upgrade_catalog,
@@ -400,6 +403,20 @@ def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
         facets=result.facets,
         refresh_timing=timing,
     )
+
+
+def search_catalog(repository: ListedRepository | None, query: str) -> PullSearchEnvelope:
+    """Search cached pull requests, opportunistically upgrading a writable pre-v6 catalog."""
+
+    if repository is None:
+        return catalog_search(None, query)
+    envelope, version = catalog_search_with_version(repository, query)
+    if version is not None and version < 6:
+        # Local preparation of an existing legacy cache is independent of refresh admission.
+        with contextlib.suppress(PrivateStorageError, OSError, sqlite3.Error, ValueError):
+            if upgrade_catalog(repository):
+                return catalog_search(repository, query)
+    return envelope
 
 
 def pull_list_envelope(view: ListView, window: ListWindow) -> PullListEnvelope:

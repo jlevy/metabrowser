@@ -243,5 +243,3 @@ pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: G
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/11

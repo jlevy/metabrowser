@@ -318,8 +318,9 @@ class Lane:
     # and a page asks about once a second.
     waiting_for_turn: asyncio.Task[Any] | None = None
     # Until when a head fetch that failed is not tried again, so an ask that moves on does
-    # not repeat it at once; the lists go to GitHub meanwhile.
+    # not repeat it at once; while held for a network failure, only locally held lists run.
     heads_held_until: datetime | None = None
+    heads_held_offline: bool = False
     # When a page last asked for the lane, refused or not (:func:`request_prefetch`).
     asked_at: datetime | None = None
 
@@ -494,13 +495,19 @@ def _still_settled(
     }
 
 
+_UPSTREAM_STOPS: Final = frozenset(
+    {
+        "failed:rate_limited",
+        "failed:network_error",
+        "failed:github_unavailable",
+    }
+)
 _STOPS: Final = frozenset(
     {
         "deferred:below_floor",
         "deferred:rate_hold",
         "deferred:self_ceiling",
-        "failed:rate_limited",
-        "failed:network_error",
+        *_UPSTREAM_STOPS,
         "failed:unexpected",
         "preempted",
     }
@@ -626,11 +633,12 @@ async def _run_local(app: Any, host: PullHost, lane: Lane, first: Item) -> None:
 
 def _after(lane: Lane, item: Item, outcome: ItemOutcome) -> None:
     lane.note(item, outcome)
-    # A list the store gives costs GitHub nothing, so neither the governor's refusal nor
-    # the cap of lists drops one queued; anything else that stops the lane does.
+    # A list the store gives costs GitHub nothing, so neither the governor's refusal,
+    # an upstream/network failure, nor the cap of lists drops one queued; only an
+    # unexpected bug or preemption drops local items too.
     if outcome in _STOPS:
-        governor = outcome.startswith("deferred:")
-        lane.queue = deque(other for other in lane.queue if governor and _free(lane, other))
+        keep_local = outcome.startswith("deferred:") or outcome in _UPSTREAM_STOPS
+        lane.queue = deque(other for other in lane.queue if keep_local and _free(lane, other))
     elif outcome in _KIND_STOPS:
         lane.queue = deque(
             other for other in lane.queue if other.kind != item.kind or _free(lane, other)
@@ -768,7 +776,10 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             made = LocalComparison(published.git_dir, endpoints.base, head, base_ref=base_ref)
             lane.prepared[number] = made
             lane.local_ready.add(number)
-            lane.settled[number] = (made, None if base_sha is not None else fetched_at)
+            if base_sha is not None:
+                lane.settled[number] = (made, None)
+            elif fetched_at is not None:
+                lane.settled[number] = (made, fetched_at)
 
     def shas(chosen: dict[int, tuple[str, str, str | None]]) -> list[str]:
         return [sha for head, _, base in chosen.values() for sha in (head, base) if sha]
@@ -837,16 +848,22 @@ async def _prepare_at_turn(host: PullHost, lane: Lane, numbers: list[int]) -> No
             lane.waiting_for_turn = None
 
 
+async def _store_fetched_at(published: PublishedSource) -> datetime | None:
+    """When *published* last fetched its branches, as a UTC ``datetime``, or ``None``."""
+
+    from metabrowser.cache.acquire import store_last_fetch_at
+
+    stamp = await asyncio.to_thread(store_last_fetch_at, published)
+    return None if stamp is None else datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
 async def _fresh_since(published: PublishedSource, lane: Lane, bases: set[str]) -> datetime | None:
     """The oldest of *bases*' last fetches, by the store's refresh of every branch or the
     lane's own, when each is inside :data:`FRESHNESS_WINDOW_S`; else ``None``."""
 
-    from metabrowser.cache.acquire import store_last_fetch_at
-
     if not bases:
         return None
-    stamp = await asyncio.to_thread(store_last_fetch_at, published)
-    stored = None if stamp is None else datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    stored = await _store_fetched_at(published)
     now = pulls.utc_now()
     times = [
         max(filter(None, (stored, lane.bases_fetched.get(base))), default=None) for base in bases
@@ -854,6 +871,37 @@ async def _fresh_since(published: PublishedSource, lane: Lane, bases: set[str]) 
     if any(at is None or now - at >= timedelta(seconds=FRESHNESS_WINDOW_S) for at in times):
         return None
     return min(at for at in times if at is not None)
+
+
+async def _prepare_held_offline(
+    published: PublishedSource,
+    lane: Lane,
+    rest: dict[int, tuple[str, str, str | None]],
+    held: set[str],
+    prepare: Callable[
+        [PublishedSource, int, tuple[str, str, str | None], set[str], datetime | None],
+        Awaitable[None],
+    ],
+) -> None:
+    """Prepare locally held lists offline using the store's real fetch time and drop unheld ones."""
+
+    stored_at = await _store_fetched_at(published)
+    locally_held = {
+        number: source
+        for number, source in rest.items()
+        if source[0] in held and (source[2] is None or source[2] in held)
+    }
+    if locally_held:
+        await asyncio.gather(
+            *(prepare(published, n, source, held, stored_at) for n, source in locally_held.items())
+        )
+    unprepared = {number for number in rest if number not in lane.local_ready}
+    if unprepared:
+        lane.queue = deque(
+            other
+            for other in lane.queue
+            if not (other.kind == "files" and other.number in unprepared)
+        )
 
 
 async def _fetch_and_prepare(
@@ -873,7 +921,7 @@ async def _fetch_and_prepare(
         attach_store_for_lists,
     )
     from metabrowser.cache.pull_refs import PullRefError, commits_present, fetch_pull_heads
-    from metabrowser.git.process import GitError
+    from metabrowser.git.process import GitError, GitTimeoutError
 
     published = host.pulls.published
     if isinstance(published, CheckoutRepository):
@@ -884,6 +932,9 @@ async def _fetch_and_prepare(
         return
     now = pulls.utc_now()
     if lane.heads_held_until is not None and now < lane.heads_held_until:
+        if lane.heads_held_offline:
+            held = await commits_present(published, shas(rest))
+            await _prepare_held_offline(published, lane, rest, held, prepare)
         return
     started = time.monotonic()
     held = await commits_present(published, shas(rest))
@@ -893,11 +944,17 @@ async def _fetch_and_prepare(
             published, missing, base_branches=sorted({base for _, base, _ in rest.values()})
         )
     except (PullRefError, GitError) as exc:
-        # A list from a base branch the origin has since moved would be wrong, so none is
-        # made; GitHub's are read instead.
         lane.heads_held_until = now + timedelta(seconds=FRESHNESS_WINDOW_S)
+        is_network_error = (
+            isinstance(exc, PullRefError) and exc.state == "network_error"
+        ) or isinstance(exc, GitTimeoutError)
+        lane.heads_held_offline = is_network_error
         log.debug("the prefetch could not fetch %d heads: %r", len(rest), exc)
+        if is_network_error:
+            await _prepare_held_offline(published, lane, rest, held, prepare)
         return
+    lane.heads_held_until = None
+    lane.heads_held_offline = False
     log.debug(
         "the prefetch fetched %d heads and their base branches in %.0f ms",
         len(missing),

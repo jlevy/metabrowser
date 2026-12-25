@@ -440,9 +440,11 @@ export function refreshAsks(envelope, asks, now) {
 
 /**
  * A member's ask once the server answered it: taken when it started or joined a fetch
- * (202), and otherwise to be sent again after `ASK_BACKOFF_MS`, longer each time. *status*
- * is null for an ask that did not reach the server; *reads* is how many reads of the stack
- * the page had sent when the answer came.
+ * (202), and otherwise to be sent again after `ASK_BACKOFF_MS`, longer each time, up to
+ * `ASK_BACKOFF_MS.length` retries before settling to `"failed"` so persistent failures
+ * surface Retry instead of looping indefinitely. *status* is null for an ask that did not
+ * reach the server; *reads* is how many reads of the stack the page had sent when the
+ * answer came.
  *
  * @param {MemberAsk} ask
  * @param {number | null} status
@@ -454,7 +456,10 @@ export function askAnswered(ask, status, now, reads) {
   if (status === 202) {
     return { ...ask, phase: "accepted", after: reads, checked: false };
   }
-  const wait = ASK_BACKOFF_MS[Math.min(ask.tries, ASK_BACKOFF_MS.length - 1)];
+  if (ask.tries >= ASK_BACKOFF_MS.length) {
+    return { ...ask, phase: "failed", tries: ask.tries + 1, due: 0 };
+  }
+  const wait = ASK_BACKOFF_MS[ask.tries];
   return { ...ask, phase: "waiting", tries: ask.tries + 1, due: now + wait };
 }
 
@@ -581,31 +586,38 @@ export function absentText(reason) {
 /**
  * The poll's next delay, or null for none: a page out of sight reads nothing, as a pull
  * request's does, and reads again when it comes back. In sight it reads soon while a
- * member's fetch is asked for or running, and otherwise at the top member's probe
- * interval.
+ * member's fetch is asked for or running, backs off exponentially up to `SLOW_POLL_MS`
+ * across consecutive read errors, and otherwise reads at the top member's probe interval.
  *
  * @param {StackEnvelope | null} envelope
  * @param {boolean} visible
  * @param {boolean} [busy] Whether an ask is in flight or a member's fetch runs.
+ * @param {number} [consecutiveErrors] Consecutive failed stack reads.
  * @returns {number | null}
  */
-export function pollDelay(envelope, visible, busy = false) {
+export function pollDelay(envelope, visible, busy = false, consecutiveErrors = 0) {
   if (!visible) {
     return null;
   }
-  if (envelope === null || busy || envelope.members.some((member) => member.fetching === true)) {
-    return FAST_POLL_MS;
+  const baseDelay =
+    envelope === null || busy || envelope.members.some((member) => member.fetching === true)
+      ? FAST_POLL_MS
+      : envelope.probe === null
+        ? SLOW_POLL_MS
+        : envelope.probe.every_s * 1000;
+  if (consecutiveErrors > 0) {
+    return Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveErrors));
   }
-  return envelope.probe === null ? SLOW_POLL_MS : envelope.probe.every_s * 1000;
+  return baseDelay;
 }
 
 /**
  * A boxed notice about the stack: a failed read, a comparison it offers, the stack
- * moving or ceasing to be one comparison while one stays drawn, members its top lacks, or
- * members it could not fetch. `take` shows the new comparison; `retry` asks again for the
- * members named.
+ * moving or ceasing to be one comparison while one stays drawn, members its top lacks,
+ * members it could not fetch, or an offline cold load with nothing drawn yet. `take` shows
+ * the new comparison; `retry` asks again for the members named.
  *
- * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed", text: string, severity: "error" | "warning" | null, action: "take" | "earlier" | "retry" | null, pulls?: number[]}} StackNotice
+ * @typedef {{kind: "read" | "change" | "absent" | "lacking" | "failed" | "offline", text: string, severity: "error" | "warning" | null, action: "take" | "earlier" | "retry" | null, pulls?: number[]}} StackNotice
  */
 
 /**
@@ -1116,6 +1128,14 @@ export function bodyPlan(body, envelope, tab, failed, active = true) {
       (envelope === null ||
         (envelope.state === "pending" &&
           envelope.pending.some((number) => !failed.includes(number))));
+    if (!active && notices.length === 0 && (envelope === null || envelope.state === "pending")) {
+      notices.push({
+        kind: "offline",
+        text: "Offline. Stack changes cannot be fetched until you reconnect.",
+        severity: "warning",
+        action: null,
+      });
+    }
     return {
       action: { do: "notice", notices, pending },
       body: { ...body, shown: "", ready: false },
@@ -1167,6 +1187,7 @@ export function bodyMounted(body, key) {
  *   cancel(handle: unknown): void,
  *   now(): number,
  *   isVisible(): boolean,
+ *   isOnline?(): boolean,
  *   since(): string | null,
  *   render(model: StackModel): void,
  * }} StackDependencies
@@ -1184,6 +1205,7 @@ export function bodyMounted(body, key) {
  */
 export function createStackController(deps, options) {
   const requests = deps.requests ?? browserRequests;
+  const online = () => deps.isOnline?.() !== false;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
   /** @type {StackEnvelope | null} */
   let envelope = null;
@@ -1191,6 +1213,7 @@ export function createStackController(deps, options) {
   let answeredSince = null;
   /** @type {string | null} */
   let error = null;
+  let consecutiveReadErrors = 0;
   /** @type {string | null} */
   let etag = null;
   /** The exact request route (including `since`) that `etag` and `envelope` belong to.
@@ -1226,6 +1249,7 @@ export function createStackController(deps, options) {
   }
 
   function schedulePoll() {
+    cancelTimer();
     const delay = nextDelay();
     if (delay !== null && !disposed) {
       timer = deps.schedule(() => {
@@ -1289,10 +1313,25 @@ export function createStackController(deps, options) {
     if (disposed || asked === undefined || asked.phase !== "asking") {
       return;
     }
-    asks.set(due.key, askAnswered(asked, status, deps.now(), reads));
+    const settled = askAnswered(asked, status, deps.now(), reads);
+    asks.set(due.key, settled);
+    if (settled.phase === "failed") {
+      const failed = failedMembers(envelope, asks);
+      const serialized = JSON.stringify(failed);
+      if (serialized !== failedShown) {
+        failedShown = serialized;
+        deps.render({ envelope, error, failed, since: answeredSince });
+      }
+      if (activeRead === null) {
+        schedulePoll();
+      }
+    }
   }
 
   function askWhatIsDue() {
+    if (!online()) {
+      return;
+    }
     for (const due of refreshAsks(envelope, asks, deps.now())) {
       void ask(due);
     }
@@ -1309,19 +1348,19 @@ export function createStackController(deps, options) {
 
   /**
    * The next delay: the poll's, or sooner when a refused ask is due before it. An absent
-   * stack sends no ask (`refreshAsks`), so its waiting asks set no delay.
+   * stack or an offline browser sends no ask (`askWhatIsDue`), so waiting asks set no delay.
    */
   function nextDelay() {
-    const sends = envelope !== null && envelope.state !== "absent";
+    const sends = online() && envelope !== null && envelope.state !== "absent";
     let busy = false;
-    let delay = pollDelay(envelope, deps.isVisible(), false);
+    let delay = pollDelay(envelope, deps.isVisible(), false, consecutiveReadErrors);
     for (const ask of asks.values()) {
       busy ||= ask.phase === "asking" || ask.phase === "accepted";
       if (sends && delay !== null && ask.phase === "waiting") {
         delay = Math.min(delay, Math.max(0, ask.due - deps.now()));
       }
     }
-    return busy ? pollDelay(envelope, deps.isVisible(), true) : delay;
+    return busy ? pollDelay(envelope, deps.isVisible(), true, consecutiveReadErrors) : delay;
   }
 
   async function poll() {
@@ -1354,10 +1393,12 @@ export function createStackController(deps, options) {
         etag = response.etag;
         etagRoute = route;
         error = null;
+        consecutiveReadErrors = 0;
         changed = true;
         answered = true;
       } else if (response.status === 304) {
         answered = true;
+        consecutiveReadErrors = 0;
         if (answeredSince !== since) {
           answeredSince = since;
           changed = true;
@@ -1367,15 +1408,19 @@ export function createStackController(deps, options) {
           error = null;
           changed = true;
         }
-      } else if (error === null) {
-        // The route's own `error` is for `metab --api`, never the page's sentence.
-        error = UNREADABLE;
-        changed = true;
+      } else {
+        consecutiveReadErrors += 1;
+        if (error === null) {
+          // The route's own `error` is for `metab --api`, never the page's sentence.
+          error = UNREADABLE;
+          changed = true;
+        }
       }
     } catch {
       if (disposed || read !== reads) {
         return;
       }
+      consecutiveReadErrors += 1;
       if (error === null) {
         error = UNREADABLE;
         changed = true;
@@ -1492,6 +1537,7 @@ export function createStackController(deps, options) {
               etag = response.etag;
               etagRoute = route;
               error = null;
+              consecutiveReadErrors = 0;
               const { failed } = finishRead(read, true);
               applied = true;
               return { envelope, error, failed, since: answeredSince };
@@ -1524,12 +1570,38 @@ export function createStackController(deps, options) {
     );
   }
 
+  /** The browser's network came or went: online resets backoff/asks and polls; offline stops waiting-ask wakeups. */
+  function onConnectivityChange() {
+    if (disposed) {
+      return Promise.resolve();
+    }
+    if (online()) {
+      consecutiveReadErrors = 0;
+      for (const [key, ask] of asks) {
+        if (ask.phase === "waiting" || ask.phase === "failed") {
+          asks.delete(key);
+        }
+      }
+      if (failedShown !== "[]") {
+        failedShown = "[]";
+        deps.render({ envelope, error, failed: [], since: answeredSince });
+      }
+      return start();
+    }
+    if (activeRead === null) {
+      schedulePoll();
+    }
+    return Promise.resolve();
+  }
+
   return Object.freeze({
     start,
     probe,
     reading: () => activeRead !== null,
+    onConnectivityChange,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
+      consecutiveReadErrors = 0;
       for (const [key, ask] of asks) {
         if (ask.phase === "failed") {
           asks.delete(key);
@@ -3848,6 +3920,7 @@ export function mountStackPage(container, ctx, mb) {
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
+      isOnline: () => window.navigator?.onLine !== false,
       since: () => shown.drawn?.key ?? null,
       render(model) {
         applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
@@ -3891,8 +3964,9 @@ export function mountStackPage(container, ctx, mb) {
           activityConfirmed = false;
           paintHeader();
           void paintBody();
+          const resumed = controller.onConnectivityChange();
           if (type === "online") {
-            void controller.start().then(() => {
+            void resumed.then(() => {
               if (
                 !listening.signal.aborted &&
                 globalThis.navigator?.onLine !== false &&

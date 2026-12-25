@@ -583,11 +583,13 @@ function isEnvelope(value) {
  *   requests?: import("./operational-requests.js").OperationalRequests,
  * request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<{status: number, body: unknown, etag: string | null}>,
  * now(): number, schedule(callback: () => void, delay: number): unknown,
- * cancel(timer: unknown): void, isVisible(): boolean,
+ * cancel(timer: unknown): void, isVisible(): boolean, isOnline?(): boolean,
  * }} deps
  */
 export function createStackController(deps) {
   const requests = deps.requests ?? browserRequests;
+  const online = () =>
+    deps.isOnline !== undefined ? deps.isOnline() : globalThis.navigator?.onLine !== false;
   /** @type {StackEnvelope | null} */
   let envelope = null;
   let index = createStackIndex(null);
@@ -606,6 +608,7 @@ export function createStackController(deps) {
   let epoch = 0;
   let askedAt = Number.NEGATIVE_INFINITY;
   let freshUntil = 0;
+  let consecutiveErrors = 0;
   /** @type {Set<{shown: boolean, notify(index: StackIndex): void}>} */
   const readers = new Set();
   const live = () => deps.isVisible() && [...readers].some((reader) => reader.shown);
@@ -642,6 +645,7 @@ export function createStackController(deps) {
   }
   function due() {
     if (
+      !online() ||
       envelope === null ||
       envelope.refreshing ||
       envelope.reason === "not_github" ||
@@ -669,13 +673,18 @@ export function createStackController(deps) {
   function schedule() {
     clearTimer();
     if (live() && !["not_github", "gh_stack_missing"].includes(envelope?.reason ?? "")) {
-      timer = deps.schedule(
-        () => {
-          timer = null;
-          void read();
-        },
-        envelope?.refreshing ? STACKS_REFRESHING_POLL_MS : STACKS_POLL_MS,
-      );
+      const baseDelay = envelope?.refreshing ? STACKS_REFRESHING_POLL_MS : STACKS_POLL_MS;
+      const delay =
+        consecutiveErrors > 0
+          ? Math.max(
+              baseDelay,
+              Math.min(STACKS_POLL_MS, STACKS_REFRESHING_POLL_MS * 2 ** consecutiveErrors),
+            )
+          : baseDelay;
+      timer = deps.schedule(() => {
+        timer = null;
+        void read();
+      }, delay);
     }
   }
   async function read() {
@@ -698,8 +707,13 @@ export function createStackController(deps) {
         return;
       }
       if (answer.status === 200 && isEnvelope(answer.body)) {
+        consecutiveErrors = 0;
         etag = answer.etag;
         hold(answer.body);
+      } else if (answer.status === 304) {
+        consecutiveErrors = 0;
+      } else {
+        consecutiveErrors += 1;
       }
       if (due()) {
         askedAt = deps.now();
@@ -719,6 +733,7 @@ export function createStackController(deps) {
       }
     } catch {
       // Enrichment failure never replaces core PR data or a retained positive snapshot.
+      consecutiveErrors += 1;
     } finally {
       if (owner === mine) {
         owner = null;
@@ -774,6 +789,17 @@ export function createStackController(deps) {
       pause();
     }
   }
+  function onConnectivityChange() {
+    if (online()) {
+      consecutiveErrors = 0;
+      askedAt = Number.NEGATIVE_INFINITY;
+      if (live()) {
+        void read();
+      }
+    } else if (owner === null) {
+      schedule();
+    }
+  }
   return Object.freeze({
     /**
      * @param {(index: StackIndex) => void} notify
@@ -800,6 +826,7 @@ export function createStackController(deps) {
       });
     },
     visibilityChanged,
+    onConnectivityChange,
     snapshot: () => envelope,
   });
 }
@@ -842,11 +869,19 @@ export function watchStacks(notify, shown = true, ahead = false, requests = brow
     schedule: (callback, delay) => window.setTimeout(callback, delay),
     cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
     isVisible: () => document.visibilityState === "visible",
+    isOnline: () => window.navigator?.onLine !== false,
   });
   if (watching++ === 0) {
     const changed = () => shared?.visibilityChanged();
+    const connectivity = () => shared?.onConnectivityChange();
     document.addEventListener("visibilitychange", changed);
-    unwatch = () => document.removeEventListener?.("visibilitychange", changed);
+    window.addEventListener?.("online", connectivity);
+    window.addEventListener?.("offline", connectivity);
+    unwatch = () => {
+      document.removeEventListener?.("visibilitychange", changed);
+      window.removeEventListener?.("online", connectivity);
+      window.removeEventListener?.("offline", connectivity);
+    };
   }
   const reader = shared.watch(notify, shown, ahead);
   let disposed = false;

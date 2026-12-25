@@ -401,17 +401,45 @@ nonisolated private let failed = ServerState.failed(ServerFailure(summary: "The 
                 if request.url?.path() == "/api/source/status" { return (200, Self.status(refreshing: false)) }
                 let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 return body?["fetch"] as? Bool == false
-                    ? (404, Self.json(#"{"error": "no", "code": "ref_not_found"}"#)) : (202, Self.pending)
+                    ? (404, Self.json(#"{"error": "no", "code": "ref_not_found", "outcome": null}"#)) : (202, Self.pending)
             },
             interval: .milliseconds(1))
         #expect(outcome == .notFound(code: "ref_not_found"))
-        let alert = LinkAlert.linkNotFound(outcome, link: link, repository: "github.com/o/r")
+        let alert = LinkAlert.linkFailure(outcome, link: link, repository: "github.com/o/r")
         #expect(alert?.message == "github.com/o/r has nothing this link names")
         #expect(alert?.detail.contains("so its window stays where it was") == true)
         #expect(alert?.links == .notOpened(1))
     }
 
-    @Test func anAnswerTheAppCannotReadLeavesTheWindowWhereItWas() async {
+    @Test func aRefreshFailureOfflineIsReportedAsFetchFailedNotNotFound() async {
+        let outcome = await SourceLink.open(
+            link, origin: origin, authorization: .none,
+            transport: { request in
+                if request.url?.path() == "/api/source/status" { return (200, Self.status(refreshing: false)) }
+                let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                return body?["fetch"] as? Bool == false
+                    ? (502, Self.json(#"{"error": "offline", "href": null, "code": "selection_fetch_failed", "outcome": "origin_unavailable"}"#))
+                    : (202, Self.pending)
+            },
+            interval: .milliseconds(1))
+        #expect(outcome == .fetchFailed(outcome: "origin_unavailable"))
+        let alert = LinkAlert.linkFailure(outcome, link: link, repository: "github.com/o/r")
+        #expect(alert?.message == "Could not refresh github.com/o/r to open this link")
+        #expect(alert?.detail.contains("offline") == true)
+        #expect(alert?.detail.contains("has nothing this link names") == false)
+        #expect(alert?.links == .notOpened(1))
+
+        let withoutOutcome = SourceLink.read(
+            status: 502,
+            body: Self.json(#"{"href": null, "code": "selection_fetch_failed", "outcome": null}"#))
+        #expect(withoutOutcome == .fetchFailed(outcome: nil))
+        let otherGateway = SourceLink.read(
+            status: 502,
+            body: Self.json(#"{"href": null, "code": "bad_gateway", "outcome": null}"#))
+        #expect(otherGateway == .failed("status 502: bad_gateway"))
+    }
+
+    @Test func anAnswerTheAppCannotReadLeavesTheWindowWhereItWasAndAlerts() async {
         let refused = await SourceLink.open(link, origin: origin, authorization: .none, transport: { _ in (409, Self.json(#"{"code": "other_repository"}"#)) })
         #expect(refused == .unknown("status 409: other_repository"))
         let garbled = await SourceLink.open(link, origin: origin, authorization: .none, transport: { _ in (200, Self.json("<html>")) })
@@ -425,6 +453,10 @@ nonisolated private let failed = ServerState.failed(ServerFailure(summary: "The 
             },
             interval: .milliseconds(1), attempts: 3)
         #expect(slow == .unknown("still fetching after 3 answers"))
-        #expect(LinkAlert.linkNotFound(slow, link: link, repository: "github.com/o/r") == nil)
+        let alert = LinkAlert.linkFailure(slow, link: link, repository: "github.com/o/r")
+        #expect(alert?.message == "Could not open this link in github.com/o/r")
+        #expect(alert?.detail.contains("so its window stays where it was") == true)
+        #expect(alert?.links == .notOpened(1))
+        #expect(LinkAlert.linkFailure(.page(PageAddress(reference: "/view/")!), link: link, repository: "github.com/o/r") == nil)
     }
 }

@@ -718,13 +718,17 @@
       });
     }
 
-    function render() {
-      const model = describe(status, {
+    function currentModel() {
+      return describe(status, {
         shown,
         nowMs: deps.now(),
         error: error ?? followError,
         checkout,
       });
+    }
+
+    function render() {
+      const model = currentModel();
       if (model.follow !== null && !following && !disposed) {
         following = true;
         void follow(model.follow.ref);
@@ -1152,6 +1156,24 @@
      * @returns {Promise<void>}
      */
     async function refreshNow() {
+      // The first status may still be on its way, or an earlier initial poll may have failed.
+      if (!disposed && status === null && error !== null && deps.isVisible()) {
+        if (polling) {
+          await nextChange();
+        } else {
+          await poll();
+        }
+      }
+      while (!disposed && status === null && error === null) {
+        if (polling || !deps.isVisible()) {
+          await nextChange();
+        } else {
+          await poll();
+        }
+      }
+      if (disposed || status === null) {
+        return;
+      }
       if ((await requestRefresh()) === null) {
         return;
       }
@@ -1161,7 +1183,7 @@
     }
 
     async function acceptOffer() {
-      const model = describe(status, { shown, nowMs: deps.now(), error: followError });
+      const model = currentModel();
       const offer = model.offer;
       if (disposed || switching || offer === null) {
         return;

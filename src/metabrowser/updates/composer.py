@@ -69,6 +69,7 @@ class UpdatesComposeOutcome:
 
     response: UpdatesResponse
     source_tokens: tuple[str, ...]
+    source_results: tuple[UpdateSourceResult, ...] = ()
 
 
 def window_bounds(
@@ -122,6 +123,7 @@ def _validate_source_result(raw_result: object) -> UpdateSourceResult:
     result = _require_type(raw_result, UpdateSourceResult, "source.read result")
     _require_type(result.coverage, SourceCoverage, "UpdateSourceResult.coverage")
     _require_type(result.token, str, "UpdateSourceResult.token")
+    _require_type(result.memoizable, bool, "UpdateSourceResult.memoizable")
     for raw_pair in result.supersedes_kinds:
         pair = _require_type(raw_pair, tuple, "supersedes_kinds entry")
         if len(pair) != 2:
@@ -179,7 +181,7 @@ async def _run_single_source(
     query: UpdateSourceRequest,
 ) -> UpdateSourceResult:
     try:
-        return _validate_source_result(await source.read(query))
+        result = _validate_source_result(await source.read(query))
     except asyncio.CancelledError:
         raise
     except GitError as exc:
@@ -187,13 +189,18 @@ async def _run_single_source(
         return UpdateSourceResult(
             coverage=SourceCoverage(id=source.id, state="failed", reason=_failure_reason(exc)),
             token=f"failed:{_failure_reason(exc)}",
+            memoizable=False,
         )
     except Exception as exc:
         log.warning("updates source %s failed: %s", source.id, type(exc).__name__)
         return UpdateSourceResult(
             coverage=SourceCoverage(id=source.id, state="failed", reason="source_failed"),
             token="failed:source_failed",
+            memoizable=False,
         )
+    if result.coverage.id in ("commits", "refs") and result.coverage.state == "failed":
+        return replace(result, memoizable=False)
+    return result
 
 
 def _dedupe_sources(sources: Sequence[UpdateSource]) -> tuple[UpdateSource, ...]:
@@ -512,7 +519,11 @@ async def compose_updates(
         bucket=bucket,
     )
     source_tokens = tuple(f"{r.coverage.id}={r.coverage.state}:{r.token}" for r in results)
-    return UpdatesComposeOutcome(response=response, source_tokens=source_tokens)
+    return UpdatesComposeOutcome(
+        response=response,
+        source_tokens=source_tokens,
+        source_results=results,
+    )
 
 
 async def resolve_update_item(
