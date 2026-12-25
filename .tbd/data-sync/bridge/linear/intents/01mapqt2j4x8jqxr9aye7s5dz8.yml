@@ -1,0 +1,58 @@
+created_at: 2026-12-25T13:56:22.724Z
+ops:
+  - bead_id: is-01mapqk9k1b4sm2axejd7c5jxj
+    client_id: 717bbd0e-6067-4953-a622-52b0492e8cc6
+    kind: create_issue
+    patch:
+      description: End-to-end effort to make Metabrowser aggressively fast and current online
+        while degrading gracefully across offline, low-bandwidth, flaky-API,
+        blackholed-network, and sleep/wake scenarios (including full cloud-mirror
+        offline usability), with a green/yellow/offline Refresh button indicator + hover
+        details and a lightweight fault-injection simulation harness. Anchored by
+        docs/project/reviews/review-2026-12-25-offline-online-graceful-handling.md
+        (reconciled at a7c9323e7).
+      hold: null
+      priority: 1
+      resolution: null
+      slot: in_progress
+      status: in_progress
+      title: "Online performance and offline graceful handling: two-plane connectivity,
+        Refresh status indicator, and fault-injection harness"
+  - attachments:
+      - metadata:
+          assignee: null
+          bead_id: mb-wh0i
+          children: 8
+          created_at: 2026-12-25T13:52:40.544Z
+          dependencies: []
+          internal_id: is-01mapqk9k1b4sm2axejd7c5jxj
+          kind: epic
+          labels:
+            - Improvement
+            - linear
+          parent_id: null
+          priority: 1
+          ready_children: 2
+          spec_path: null
+          status: in_progress
+          updated_at: 2026-12-25T13:54:40.340Z
+        subtitle: in_progress · P1
+        title: mb-wh0i · epic
+        url: tbd://bead/mb-wh0i
+    bead_id: is-01mapqk9k1b4sm2axejd7c5jxj
+    external_id: 717bbd0e-6067-4953-a622-52b0492e8cc6
+    kind: upsert_attachments
+  - bead_id: is-01mapqk9k1b4sm2axejd7c5jxj
+    block: |-
+      ⟦tbd⟧
+      `mb-wh0i` · epic · in_progress · P1
+      Children: 8 (2 ready)
+      Bead: `tbd show mb-wh0i`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 717bbd0e-6067-4953-a622-52b0492e8cc6
+    kind: splice_description
+provider: linear
+run_id: 01mapqt2j4x8jqxr9aye7s5dz8
+type: in
