@@ -972,20 +972,20 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "its Pulls row in hand, mounted with no record in hand: header github-pull-cold, tab column github-pull-cold",
             'two repositories\' rows for its number, mounted with no record in hand: title "Pull request #7", plain',
         ],
-        # The header's corner, for the View on GitHub button (mb-4wqh): right after the
-        # title from the cold header on, one corner for the page's life, and the page asks
-        # the SDK for the button of the address it is at after each header paint. An SDK
-        # with no button leaves the corner empty.
+        # The slot for the View on GitHub button (mb-4wqh): right after the title from the
+        # cold header on, one slot for the page's life, and the page asks the SDK for the
+        # button of the address it is at after each header paint. An SDK with no button
+        # leaves the slot empty.
         "counterpart": [
-            'mounted with no record in hand: the corner after the title "Pull request #7"; '
+            'mounted with no record in hand: the slot after the title "Pull request #7"; '
             "asked /pull/7",
-            'its record lands: the corner after the title "Count to two in the app", '
-            "the same corner; asked /pull/7",
-            'a poll brings a new title: the corner after the title "Count to three in the app", '
-            "the same corner; asked /pull/7",
-            'the route shows Checks: the corner after the title "Count to three in the app", '
-            "the same corner; asked /pull/7/checks",
-            'an SDK with no button: the corner after the title "Count to two in the app"; '
+            'its record lands: the slot after the title "Count to two in the app", '
+            "the same slot; asked /pull/7",
+            'a poll brings a new title: the slot after the title "Count to three in the app", '
+            "the same slot; asked /pull/7",
+            'the route shows Checks: the slot after the title "Count to three in the app", '
+            "the same slot; asked /pull/7/checks",
+            'an SDK with no button: the slot after the title "Count to two in the app"; '
             "asked for none",
         ],
         # C, G, D, and E run the page's setTab through the shortcut facade, with or without
@@ -998,7 +998,7 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
         # control does in the paint on screen: Browse code asks to serve the head, by its
         # commit and under its ref, and, once a refresh serves it, opens the code; Refresh
         # asks for a refresh, and moves up to 1 when Browse code goes. View on GitHub, the
-        # corner's button, is not numbered (mb-4wqh).
+        # title's button, is not numbered (mb-4wqh).
         "tabKeys": [
             "before the record, the tab column in the page: "
             "Conversation C, Docs D, Changes G, Checks E; live conversation docs files checks",

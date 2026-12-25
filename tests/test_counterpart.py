@@ -482,9 +482,9 @@ def test_the_root_disclosure_reuses_the_shared_link_menu_rows() -> None:
     assert "window.metabrowser.externalLinkMenuItems(" in initializer
 
 
-def test_the_button_is_one_menu_button_and_the_corner_follows_the_page() -> None:
+def test_the_button_is_one_menu_button_and_the_slot_follows_the_page() -> None:
     """``tests/dom/counterpart-session.js`` over the production SDK: the app's hooks, the
-    menu's keyboard and pointer, Copy Link and its status line, and what a corner asks the
+    menu's keyboard and pointer, Copy Link and its status line, and what a slot asks the
     server and keeps."""
 
     told = run_session("counterpart-session.js")
@@ -555,21 +555,21 @@ def test_the_button_is_one_menu_button_and_the_corner_follows_the_page() -> None
     assert (closes["focus into a frame"], closes["focus to nothing"]) == ("closed", "open")
     mount = {step["step"]: step for step in told["mount"]}
     assert mount["the same page again"]["asked"] == []
-    assert mount["a page with none"]["corner"] == "empty"
-    assert mount["the first answer lands late"]["corner"].endswith("/pull/7/files")
-    assert mount["an answer whose address is a script"]["corner"] == "empty"
+    assert mount["a page with none"]["slot"] == "empty"
+    assert mount["the first answer lands late"]["slot"].endswith("/pull/7/files")
+    assert mount["an answer whose address is a script"]["slot"] == "empty"
     assert mount["another provider's answer"]["hook"] == "data-view-on-gitlab"
     assert mount["a page with a space and a hash"]["asked"] == [
         "/api/counterpart?page=%2Fview%2Fa%20b%23c.md"
     ]
     # A page answered before comes with its header (review A4 on #595), and is asked again.
-    redrawn = mount["a new corner for a page answered before"]
-    assert redrawn["drawnBeforeTheAnswer"] == redrawn["corner"] and redrawn["sameButton"]
+    redrawn = mount["a new slot for a page answered before"]
+    assert redrawn["drawnBeforeTheAnswer"] == redrawn["slot"] and redrawn["sameButton"]
     assert len(redrawn["asked"]) == 1
     changed = mount["a page whose answer changed since"]
-    assert changed["drawnBeforeTheAnswer"] != changed["corner"]
+    assert changed["drawnBeforeTheAnswer"] != changed["slot"]
     # A page asked for as it starts loading is asked once, and its answer, once in hand,
     # comes with the header.
     came = mount["a page whose answer came before its header"]
-    assert came["drawnBeforeTheAnswer"] == came["corner"] and len(came["asked"]) == 1
+    assert came["drawnBeforeTheAnswer"] == came["slot"] and len(came["asked"]) == 1
     assert len(mount["a page whose answer is in flight when its header is drawn"]["asked"]) == 1

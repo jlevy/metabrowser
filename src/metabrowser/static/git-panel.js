@@ -3858,15 +3858,15 @@
    * @param {string} revision
    */
   function mountCommitCounterpart(root, revision) {
-    const corner = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
+    const slot = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
     const routes = window.MetabrowserNavigationRoute;
-    if (!corner || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
+    if (!slot || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
       return;
     }
     const pathname = window.location?.pathname ?? "";
     const page =
       routes.parseCommit(pathname)?.revision === revision ? pathname : routes.commitHref(revision);
-    void window.metabrowser.mountCounterpart(corner, page);
+    void window.metabrowser.mountCounterpart(slot, page);
   }
 
   /** @param {HTMLElement} root */

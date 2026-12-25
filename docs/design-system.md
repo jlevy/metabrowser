@@ -478,9 +478,9 @@ a pull request, and a commit.
 Files and folders draw these parts today (`viewHeaderHtml` in `static/view-header.js`,
 an on-demand bundle the shell fetches beside the view compositor), and route-backed
 plugin pages such as `/pulls` mount the same shell-independent frame through
-`renderFrameHtml` / `mountFrame` (`mb.mountViewHeaderFrame`). A pull request’s page and
-a commit’s draw their title and lines as [Page Headers](#page-headers) says, and move
-onto the same rows, icon, and ground next (planned).
+`mountFrame` (`mb.mountViewHeaderFrame`). A pull request’s page and a commit’s draw
+their title and lines as [Page Headers](#page-headers) says, and move onto the same
+rows, icon, and ground next (planned).
 What another kind shares is the class structure, not that builder, which is the shell’s
 own: a `.view-header` block holding `.view-header-eyebrow`, `.view-header-heading`,
 which holds `.view-header-icon` and `.view-header-title-group` (the title,
@@ -539,9 +539,9 @@ The header has no print button ([Print](#print)).
 **The title’s button** is the page’s [View on GitHub](#view-on-github), directly after
 the name it opens: after the last letter of a file’s, a folder’s, or a commit’s title,
 wherever its last line ends, and after the number on a pull request’s and a stack’s. Its
-slot, `.view-header-end`, has one height, `--view-header-corner-height`, whatever it
-holds. On a page whose repository is on github.com the slot is marked `data-counterpart`
-before the server has answered, and holds the button’s width,
+slot, `.view-header-end`, has one height, `--view-header-counterpart-height`, whatever
+it holds. On a page whose repository is on github.com the slot is marked
+`data-counterpart` before the server has answered, and holds the button’s width,
 `--view-header-counterpart-width` in `static/styles.css`, from first paint, so the
 button arriving moves nothing after it.
 A page with no counterpart, such as a file that is not committed, gives that width back
@@ -609,11 +609,12 @@ Chrome at four pane widths in both themes, and a commit’s page at two.
 It holds the rows to those tokens; the eyebrow’s rule to the navigation path row’s
 height and its address to the navigation name’s baseline; the chevron and Up to the
 Metabrowser menu’s gear’s line, and Up to no surface at rest and one while hovered; the
-View on GitHub button to the title’s last line; the title and the line to their sizes
-and ink, the line to the title’s baseline and gap or to the next line’s start; the long
-name whole over several lines; the header and its tabs to one ground; every value whole
-and in sight; and every box but the line’s own still while the line’s values change and
-it stays after the name.
+View on GitHub button to the title’s last line, the width its slot holds, and its open
+menu to the main view at every width; the title and the line to their sizes and ink, the
+line to the title’s baseline and gap or to the next line’s start; the long name whole
+over several lines; the header and its tabs to one ground; every value whole and in
+sight; and every box but the line’s own still while the line’s values change and it
+stays after the name.
 
 ### Page Headers
 
@@ -1294,12 +1295,14 @@ It is a split button, a [joined chip group](#control-families) of two parts:
   address in a new tab.
 
 Both parts take a chip’s hover fill and focus ring, from tokens in both themes.
-The menu is the shell’s `.menu` of `.menu-item` rows, opened under the button, aligned
-to its start edge by default and flipping to `data-align="end"` when it would overflow
-the viewport’s end edge.
-It is a menu button’s menu: a click or Enter on the chevron opens it with focus on its
-first item, ArrowDown or ArrowUp on the chevron opens it at its first or last item, and
-the arrow keys, Home, and End move among the items.
+The menu is the shell’s `.menu` of `.menu-item` rows, opened under the button and always
+inside the main view: on the button’s start edge where it fits there, else on the
+button’s end edge where that fits, else on the main view’s own start edge.
+It is measured against the main view, the box that shows the page and clips what runs
+past it, never the window, whose start the navigation pane takes (`placeCounterpartMenu`
+in `static/plugin-sdk-views.js`). It is a menu button’s menu: a click or Enter on the
+chevron opens it with focus on its first item, ArrowDown or ArrowUp on the chevron opens
+it at its first or last item, and the arrow keys, Home, and End move among the items.
 Escape, a second click on the chevron, or choosing an item closes it and gives focus
 back to the chevron; Tab or a press outside the button closes it and leaves focus where
 the key or the press puts it, and so does focus that moves to another element, such as a
@@ -2059,8 +2062,9 @@ Its heading row sets the title and the metadata line after it at two sizes, and 
 line on the title’s baseline by setting both as one run of inline text rather than by
 these rules: aligned as a flex item, an item holding only a pending skeleton would sit
 the skeleton’s bottom edge on the baseline.
-The title’s View on GitHub button holds a mark and no text, so it is centered on the
-title’s line rather than set on its baseline.
+The title’s View on GitHub button holds a mark and no text, so it sits on the bottom of
+the title’s line, in a view header’s and a commit’s title, and centered on the line
+beside a pull request’s number, rather than set on its baseline.
 The Git commit summary’s metadata line sets a monospace revision beside sans text, and
 aligning the two faces on one baseline would grow the line, so it stays centered; that
 was measured before a revision took its line’s size, and has not been measured again.
@@ -5581,9 +5585,10 @@ for GitHub change detection.
 ### Regions Keep Their Boxes
 
 Every region’s box is decided by the first paint and does not depend on data that
-arrives later, except a navigation toolbar in a pane too narrow for it (below) and the
-scoped [operational footer](#operational-status), because chrome that comes and goes
-moves the content beside or below it
+arrives later, except a navigation toolbar in a pane too narrow for it (below), the
+scoped [operational footer](#operational-status), and the View on GitHub slot of a page
+with no counterpart (below), because chrome that comes and goes moves the content beside
+or below it
 ([measurements](../explorations/performance-loop/design-rule-measurements.md#regions-that-moved)).
 An operational footer can show a longer update or an action that needs attention.
 Its header and count metadata stay fixed when it resizes the list viewport.
@@ -5605,18 +5610,22 @@ when its tally lands, if the tally is wider than the pane; the Treemap’s legen
 likewise holds one line and takes as many as its entries wrap to
 ([Folder Treemap](project/architecture/arch-interface-files.md#folder-treemap)), which
 `tests/test_treemap_legend_hover_chrome.py` holds at one line where they fit.
-Heights are in line units, or struts of the controls a row holds, never pixels measured
-in one engine, because WebKit’s font metrics differ from Chrome’s. Where a region’s size
-is its data’s and arrives a moment after the rest, as the File Overview’s first rollup
-does, the view holds its first paint for that data, briefly, with the previous view
-still shown. The Files tree holds its first paint until the Files toolbar has its
-controls, so a toolbar that wraps in a narrow pane is at its height before the tree
-shows under it. The toolbar is drawn just before the tree’s first rows, so no row waits
-for it, and the hold ends at a bound, so a toolbar that never loads does not hide the
-tree; the bound and its measurement are beside the rule in `static/styles.css`. The
-server draws the tab an address lands on in front, a commit’s address on Commits, so a
-landing never shows one tab’s chrome and then swaps it; a toolbar that cannot load says
-so in its slot rather than pulsing.
+The slot after a page’s title holds the View on GitHub button’s width from first paint;
+on a page with no counterpart, such as a file that is not committed, it gives that width
+back when the server says so, and what follows the title on its line moves back by it,
+once ([View Headers](#view-headers)). Heights are in line units, or struts of the
+controls a row holds, never pixels measured in one engine, because WebKit’s font metrics
+differ from Chrome’s. Where a region’s size is its data’s and arrives a moment after the
+rest, as the File Overview’s first rollup does, the view holds its first paint for that
+data, briefly, with the previous view still shown.
+The Files tree holds its first paint until the Files toolbar has its controls, so a
+toolbar that wraps in a narrow pane is at its height before the tree shows under it.
+The toolbar is drawn just before the tree’s first rows, so no row waits for it, and the
+hold ends at a bound, so a toolbar that never loads does not hide the tree; the bound
+and its measurement are beside the rule in `static/styles.css`. The server draws the tab
+an address lands on in front, a commit’s address on Commits, so a landing never shows
+one tab’s chrome and then swaps it; a toolbar that cannot load says so in its slot
+rather than pulsing.
 `tests/test_reserved_chrome.py` pins the rules.
 
 ### Loading Chrome

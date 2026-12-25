@@ -423,12 +423,11 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
     """A late chip lands in the row's empty end, under the number (mb-646g, mb-dwha, mb-ablv).
 
     The slot takes the row's spare width, so the chip ends the row at the content edge,
-    under the end of the title's number where the title leaves the corner's button no room;
-    nothing follows it, since the page has no Refresh of its own, whose held slot there kept
-    the chip a Refresh's width short of the number. The ages take only the width the chips
-    leave, so they give
-    way before a chip does, and a chip's position is cut short only once they have none
-    left. tests/dom/github-pull-header-chrome.mjs measures it.
+    never before the end of the title's number; nothing follows it, since the page has no
+    Refresh of its own, whose held slot there kept the chip a Refresh's width short of the
+    number. The ages take only the width the chips leave, so they give way before a chip
+    does, and a chip's position is cut short only once they have none left.
+    tests/dom/github-pull-header-chrome.mjs measures it.
     """
 
     css = _github_css()

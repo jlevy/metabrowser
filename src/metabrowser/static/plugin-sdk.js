@@ -92,7 +92,7 @@
 //     actorIdentity(name, opts?)          — a person: an avatar's box, then the bold name,
 //                                          the person glyph in the box without an avatar
 //     actorIdentityHtml(name, opts?)      — its markup, the box holding the glyph
-//     mountCounterpart(corner, page)      — a page's View on GitHub button in a corner
+//     mountCounterpart(slot, page)        — a page's View on GitHub button after its title
 //     prefetchCounterpart(page)           — ask for it before the header is drawn
 //     counterpartButton(counterpart)      — the button, from the server's answer
 //     filterControls                      — shared filter markup and interaction

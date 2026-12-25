@@ -17,8 +17,8 @@
 // the run badge (`badges`), the label chips' colors in both themes (`labels`), the Diff
 // summary's row while its comparison is read, as it arrives, as it fails, and as the same
 // pull request is opened again in the document (`summary-wait`), a page mounted with no
-// record in hand as its record lands (`cold-landing`), and the View on GitHub button in the
-// header's corner (`corner`). With no part it runs every one. Each part writes how long
+// record in hand as its record lands (`cold-landing`), and the View on GitHub button after
+// the title's number (`counterpart`). With no part it runs every one. Each part writes how long
 // each of its steps took to stderr.
 //
 // KPRESS_STATIC holds KPress's style-tokens.css and the faces it names, which
@@ -446,11 +446,12 @@ const MEASURE = `async (name, change, tab, width) => {
     }
   }
   // A stack's chip arrives late, from its own answer, through the page's own builder, at
-  // the right end of the row of ages, ending it at the content edge, under the end of the
-  // title's number where the title leaves the corner no room (mb-646g, mb-dwha, mb-ablv): one stack, "⧉2/3", or two, "⧉286 4/4" and "⧉300 2/2", each named by its
-  // stack, as the page names a chip in more than one stack. Its Layers glyph is a bare svg at
-  // the glyph's size, so the chip is as wide as the page's. The strut that holds the row of
-  // ages at a chip's height, read before a chip replaces it.
+  // the right end of the row of ages, ending it at the content edge, never before the end
+  // of the title's number (mb-646g, mb-dwha, mb-ablv): one stack, "⧉2/3", or two, "⧉286
+  // 4/4" and "⧉300 2/2", each named by its stack, as the page names a chip in more than one
+  // stack. Its Layers glyph is a bare svg at the glyph's size, so the chip is as wide as the
+  // page's. The strut that holds the row of ages at a chip's height, read before a chip
+  // replaces it.
   const heldBy = header.querySelector(".github-pull-opened > .github-pull-stacks > .github-pull-stack-strut");
   const strutHeight = heldBy ? Math.round(box(heldBy).height * 100) / 100 : null;
   let chipMoves = null;
@@ -578,9 +579,8 @@ const MEASURE = `async (name, change, tab, width) => {
     probe.dispose();
     holder.remove();
   }
-  // The header's rows: its children but the corner, the View on GitHub button's, which is
-  // placed in the page's upper right out of their flow (mb-4wqh).
-  const headerRows = [...header.children].filter((row) => !row.matches(".view-header-end"));
+  // The header's rows: its children. The View on GitHub button is in the title's row.
+  const headerRows = [...header.children];
   const rows = headerRows.map((row) => ({
     row:
       row.tagName === "H1" || row.classList.contains("github-pull-title-row")
@@ -609,16 +609,12 @@ const MEASURE = `async (name, change, tab, width) => {
     numberRange.selectNodeContents(heading.querySelector(".github-pull-number"));
     const number = numberRange.getBoundingClientRect();
     const r = (v) => Math.round(v * 100) / 100;
-    // The room the title leaves the corner's button where the reading column reaches it
-    // (github/styles.css), which its number ends short of.
-    const room = parseFloat(getComputedStyle(heading).paddingInlineEnd);
     return {
       iconLeft: r(icon.left - left),
       textAfterIcon: r(text.left - icon.right),
       gap: r(parseFloat(getComputedStyle(heading).columnGap)),
-      room: r(room),
-      numberRight: r(number.right + room - right),
-      numberOverRow: opened ? r(number.right + room - box(opened).right) : null,
+      numberRight: r(number.right - right),
+      numberOverRow: opened ? r(number.right - box(opened).right) : null,
       numberBelowText: r(number.bottom - text.bottom),
     };
   })();
@@ -1181,9 +1177,9 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
   await new Promise((resolve) => setTimeout(resolve, delay * 2));
   await frames();
   const contentLeft = box(header).left + parseFloat(getComputedStyle(header).paddingLeft);
-  // The header's rows, but not the corner, which is out of their flow (mb-4wqh).
+  // The header's rows. The View on GitHub button is in the title's row.
   const places = () => ({
-    rows: [...header.children].filter((child) => !child.matches(".view-header-end")).map((child) => [
+    rows: [...header.children].map((child) => [
       child.tagName === "H1" || child.classList.contains("github-pull-title-row")
         ? "title"
         : [...child.classList].find((c) => c.startsWith("github-pull-")).slice(12),
@@ -1460,13 +1456,12 @@ const COLD_LANDING = `async (width, labelled, outcome, seeded) => {
 // `GET /api/counterpart` answers, here a stand-in answer for the page's address, which
 // tests/golden/cli-api-counterpart.tryscript.md pins. Read: where the button is in the page,
 // and where it would be over a held second line, its size, where the title's text and
-// number end, the title's room for it, and the inks and fills of its parts
-// and frame, beside the tokens each should resolve to in this theme, read from a probe
-// painted with them. The reading column is the width the server gives a page by
-// default, *maxChars* characters (`--doc-max-chars`), so a wide pane's column ends short of
-// the button. The page stays mounted, in `window.__corner`, so the pointer can be put on the
-// chevron; CORNER_HOVERED reads it there and CORNER_DONE unmounts it.
-const CORNER = `async (width, theme, longTitle, maxChars) => {
+// number end, and the inks and fills of its parts and frame, beside the tokens each should
+// resolve to in this theme, read from a probe painted with them. The reading column is the
+// width the server gives a page by default, *maxChars* characters (`--doc-max-chars`), so a
+// wide pane's column ends short of the header's end. The page stays mounted, in `window.__counterpart`, so the pointer can be
+// put on the chevron; COUNTERPART_HOVERED reads it there and COUNTERPART_DONE unmounts it.
+const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
   const recorded = window.__recorded ??= await (await fetch("/fixtures.json")).json();
   const page = window.__page ??= await import("/github/pull-page.js");
   const body = structuredClone(recorded.current.body);
@@ -1531,19 +1526,19 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
       mountCounterpart: mb.mountCounterpart,
     },
   );
-  window.__corner = handle;
+  window.__counterpart = handle;
   await document.fonts.ready;
   const header = container.querySelector(".github-pull-header");
-  const corner = header.querySelector(".view-header-end");
-  for (let frame = 0; frame < 20 && !corner?.querySelector(".counterpart"); frame += 1) {
+  const slot = header.querySelector(".view-header-end");
+  for (let frame = 0; frame < 20 && !slot?.querySelector(".counterpart"); frame += 1) {
     await new Promise((resolve) => requestAnimationFrame(resolve));
   }
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const round = (value) => Math.round(value * 100) / 100;
   const box = (node) => node.getBoundingClientRect();
-  const button = corner?.querySelector(":scope > .counterpart") ?? null;
+  const button = slot?.querySelector(":scope > .counterpart") ?? null;
   if (button === null) {
-    return { button: null, corner: corner !== null, marked: corner?.hasAttribute("data-counterpart") ?? false };
+    return { button: null, slot: slot !== null, marked: slot?.hasAttribute("data-counterpart") ?? false };
   }
   // A token as the engine resolves it: a length as a probe's width, a color as its ink.
   const resolved = (property, value) => {
@@ -1581,8 +1576,8 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
       height: round(placed.height),
       width: round(placed.width),
     },
-    afterTitle: corner.previousElementSibling === title,
-    marked: corner.hasAttribute("data-counterpart"),
+    afterTitle: slot.previousElementSibling === title,
+    marked: slot.hasAttribute("data-counterpart"),
     hooks: {
       root: button.hasAttribute("data-view-on-github"),
       open: open?.getAttribute("href") ?? null,
@@ -1596,12 +1591,11 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
     markWidth: round(box(open.querySelector("svg")).width),
     textEnd: round(box(title.querySelector(".github-pull-title-text")).right),
     numberEnd: round(box(title.querySelector(".github-pull-number")).right),
-    titleRoom: round(Number.parseFloat(getComputedStyle(title).paddingInlineEnd)),
     column: round(box(header).width),
     page: round(at.width),
     paneScrolls: pane.scrollWidth > pane.clientWidth,
     tokens: {
-      height: resolved("width", "var(--view-header-corner-height)"),
+      height: resolved("width", "var(--view-header-counterpart-height)"),
       markSize: resolved("width", "var(--counterpart-icon-size)"),
       reservedWidth: resolved("width", "var(--view-header-counterpart-width)"),
     },
@@ -1623,16 +1617,16 @@ const CORNER = `async (width, theme, longTitle, maxChars) => {
   };
 }`;
 // The chevron's ink and fill once every transition on it has ended.
-const CORNER_HOVERED = `(async () => {
+const COUNTERPART_HOVERED = `(async () => {
   const more = document.querySelector("#preview-pane .github-pull-header .counterpart-more");
   await Promise.all(more.getAnimations().map((motion) => motion.finished));
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const style = getComputedStyle(more);
   return { ink: style.color, fill: style.backgroundColor, hovered: more.matches(":hover") };
 })()`;
-const CORNER_DONE = `(() => {
-  window.__corner?.dispose();
-  window.__corner = null;
+const COUNTERPART_DONE = `(() => {
+  window.__counterpart?.dispose();
+  window.__counterpart = null;
   delete document.documentElement.dataset.theme;
   document.documentElement.style.removeProperty("--doc-max-chars");
   return true;
@@ -2112,7 +2106,7 @@ const PARTS = [
   "labels",
   "summary-wait",
   "cold-landing",
-  "corner",
+  "counterpart",
   "readiness",
   "live-changes",
   "baselines",
@@ -2320,9 +2314,8 @@ async function main() {
                 chip.moved === null,
                 JSON.stringify(chip.moved),
               );
-              // The chip ends on the content column's edge; `#number` now sits directly
-              // after the title text (beside the inline View on GitHub icon) rather than
-              // pinned to the far right edge of the header.
+              // The chip ends on the content column's edge, never before the title's number,
+              // which the View on GitHub button follows.
               check(
                 `${where}: the stack chip ends on the content column's edge and not before the title's number`,
                 Math.abs(chip.ends.content) <= 0.5 && chip.ends.number >= -0.5,
@@ -2904,10 +2897,6 @@ async function main() {
         );
         lap("the cold landings");
       }
-      // The View on GitHub button in the header's corner (mb-4wqh): at a pane where the
-      // reading column ends short of the button and two where it reaches it, in both themes,
-      // with a title of one line and one cut short at two. At the middle width the pointer is
-      // put on the chevron, then moved away.
       if (runs("readiness")) {
         // The readiness badge in a narrow row (mb-io36): the row of ages beside one stack's
         // chip, the row's 420 px case, from 400 to 760 px, and a pixel at a time around the
@@ -2987,7 +2976,11 @@ async function main() {
         }
         lap("the readiness forms measured");
       }
-      if (runs("corner")) {
+      // The View on GitHub button after the title's number (mb-4wqh, mb-1wly): at a pane
+      // where the reading column ends short of the header's end and two where it reaches it,
+      // in both themes, with a title of one line and one cut short at two. At the middle
+      // width the pointer is put on the chevron, then moved away.
+      if (runs("counterpart")) {
         // The server's default reading width, which the caller passes from settings.py.
         const maxChars = Number(process.env.METABROWSER_DOC_MAX_CHARS_DEFAULT);
         if (!Number.isFinite(maxChars) || maxChars <= 0) {
@@ -3000,7 +2993,7 @@ async function main() {
             for (const longTitle of [false, true]) {
               const where = `${width} px, ${theme}, a ${longTitle ? "long" : "short"} title`;
               const read = await browser.evaluate(
-                `(${CORNER})(${width}, ${JSON.stringify(theme)}, ${longTitle}, ${maxChars})`,
+                `(${COUNTERPART})(${width}, ${JSON.stringify(theme)}, ${longTitle}, ${maxChars})`,
               );
               const near = (a, b) => Math.abs(a - b) <= 0.5;
               check(
@@ -3009,7 +3002,7 @@ async function main() {
                 JSON.stringify(read),
               );
               if (read.button === null) {
-                await browser.evaluate(CORNER_DONE);
+                await browser.evaluate(COUNTERPART_DONE);
                 continue;
               }
               const { button, tokens, states, want, hooks } = read;
@@ -3038,8 +3031,8 @@ async function main() {
                 }),
               );
               check(
-                `${where}: the button is the corner's height and fits reserved width`,
-                near(button.height, tokens.height) && button.width <= tokens.reservedWidth + 0.5,
+                `${where}: the button is its slot's height and the width the slot holds for it`,
+                near(button.height, tokens.height) && near(button.width, tokens.reservedWidth),
                 JSON.stringify({ button, tokens }),
               );
               check(
@@ -3074,7 +3067,7 @@ async function main() {
                   x: read.chevron.x,
                   y: read.chevron.y,
                 });
-                const hovered = await browser.evaluate(CORNER_HOVERED);
+                const hovered = await browser.evaluate(COUNTERPART_HOVERED);
                 check(
                   `${where}: the chevron under the pointer is in the text ink on the hover fill`,
                   hovered.hovered && hovered.ink === want.text && hovered.fill === want.hover,
@@ -3086,13 +3079,13 @@ async function main() {
                   y: 899,
                 });
               }
-              await browser.evaluate(CORNER_DONE);
+              await browser.evaluate(COUNTERPART_DONE);
             }
           }
         }
-        // The widths the button was drawn at, for the room's token (static/styles.css).
-        process.stderr.write(`corner: the button's widths ${[...widths].join(", ")} px\n`);
-        lap("the corner");
+        // The widths the button was drawn at, for the slot's held width (static/styles.css).
+        process.stderr.write(`counterpart: the button's widths ${[...widths].join(", ")} px\n`);
+        lap("the button");
       }
       if (runs("labels")) {
         const github = JSON.parse(fs.readFileSync(LABEL_COLORS, "utf8"));

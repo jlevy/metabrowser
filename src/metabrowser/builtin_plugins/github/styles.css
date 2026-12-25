@@ -18,7 +18,6 @@
   --github-pull-rhythm: 20px;
   /* The column includes the pane gutter on each side. */
   --page-reading-gutter: var(--content-padding-x);
-  /* The box the header's corner is placed in (below). */
   position: relative;
   display: flex;
   flex-direction: column;
@@ -26,8 +25,8 @@
   color: var(--text);
 }
 /* The state and ages sit `--page-title-gap` below the title. The shared page header
-   spaces and centers the remaining lines in a shared row envelope. The top pad aligns
-   the title's first line with the corner control.
+   spaces and centers the remaining lines in a shared row envelope. The top pad is a view
+   header's (`--view-header-padding-top`).
 
    The header's box is decided at first paint: each row is one line in every state and on
    every tab, and the title its own one or two, so the tab bar under it never moves between
@@ -71,7 +70,7 @@
     (
       var(--page-title-font-size) *
       var(--page-title-line-height) -
-      var(--view-header-corner-height)
+      var(--view-header-counterpart-height)
     ) /
     2
   );
@@ -326,12 +325,9 @@
 /* The pull request's state leads the row of its ages (mb-4ydo): the badge, as wide as the
    widest state's (`.github-pull-state-slot`), then when it was opened, updated, merged, or
    closed and Browse code, and at its right end the stack chip's (mb-646g, mb-dwha), which
-   ends the row at the content edge, under the end of the title's number where the title
-   leaves the corner's button no room: nothing comes after it, since the page has no Refresh
-   of its own (mb-ablv). The row keeps the room the title leaves the button: the title's
-   150 px taken from the row too cut the ages to nothing and clipped Browse code at 420 and
-   560 px (Chrome, CI run 45571746432). One line in
-   every state: the badge's box and the ages' line are both 18 px in Chrome 152, the stack's
+   ends the row at the content edge, never before the end of the title's number: nothing
+   comes after it, since the page has no Refresh of its own (mb-ablv). One line in every
+   state: the badge's box and the ages' line are both 18 px in Chrome 152, the stack's
    strut holds the row at a chip's height, and a page with no record yet holds the line with
    no badge. The row positions the stack's menu, which hangs from its end. */
 .github-pull-opened {
@@ -365,7 +361,7 @@
 }
 /* The ages give way first, cut short with an ellipsis, and Browse code after them stays
    whole, down to 420 px with ages of a record's length, measured when View on GitHub stood
-   beside it too, before it moved to the header's corner; below that the ages have no width
+   beside it too, before it moved out of the row; below that the ages have no width
    left and the links are clipped at the row's end. Cut at the row's end, with
    Refresh's slot there, the row drew Browse code "…" from 560 px for an open pull request,
    and lost it from 580 px for a merged one, with every age whole (Chrome 152). */
@@ -379,8 +375,9 @@
   flex: none;
   white-space: pre;
 }
-/* The header's links, but not the button in its corner, a chip that takes a chip's ink,
-   hover, and focus ring; `:where` keeps the exclusion from adding to the specificity. */
+/* The header's links, but not the View on GitHub button after the title, a chip that takes
+   a chip's ink, hover, and focus ring; `:where` keeps the exclusion from adding to the
+   specificity. */
 .github-pull-header a:not(:where(.view-header-end *)),
 .github-pull-card-head a,
 .github-pull-checks a {
@@ -2429,7 +2426,7 @@
 
 /* ── The stack page (stack-page.js; docs/design-system.md, "The Stack Page") ──
    A pull request's page made of the parts a stack has, on the pull request page's own
-   classes: its header's title, corner, row of ages, author's row, branches, labels,
+   classes: its header's title and its button, row of ages, author's row, branches, labels,
    status, size, and Diff summary rows, its tab bar, and its diff's hold. What is here is
    what a pull request's page has no part for: the tally of the members' states, which
    leads the row of ages where a pull request's one badge is; the comma between the

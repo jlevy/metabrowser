@@ -38,13 +38,13 @@ and the chevron’s tooltip say “Link copied” or “Copy failed” for 1.5 s
 empties and the tooltip says its own words again.
 A second copy before the first one’s time ends keeps its confirmation for its own time.
 
-`mount` is what a header’s corner asks the server and keeps: the page’s address encoded
-into one `GET /api/counterpart` per page, asked once for a page the corner already
+`mount` is what a title’s button slot asks the server and keeps: the page’s address
+encoded into one `GET /api/counterpart` per page, asked once for a page the slot already
 shows; the button for an answer with a counterpart, under the provider’s own hook and
-label for another provider; an empty corner for a page with none, an address that is not
+label for another provider; an empty slot for a page with none, an address that is not
 https, a failed request, and a refused one; and the answer for the page asked last, when
 an earlier page’s answer lands after it.
-A new corner for a page answered before, as a repaint or a return draws, shows its last
+A new slot for a page answered before, as a repaint or a return draws, shows its last
 answer before the new one lands, and keeps the button when the answer is the same.
 A page the shell asked for as it started loading (`prefetchCounterpart`) is asked once,
 and its answer, when it lands first, is drawn with the header.
@@ -473,16 +473,16 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2FREADME.md"
       ],
-      "returned": "the button in the corner",
-      "corner": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
+      "returned": "the button in the slot",
+      "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "hook": "data-view-on-github",
       "label": "View on GitHub"
     },
     {
       "step": "the same page again",
       "asked": [],
-      "returned": "the button in the corner",
-      "corner": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
+      "returned": "the button in the slot",
+      "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "hook": "data-view-on-github",
       "label": "View on GitHub"
     },
@@ -492,7 +492,7 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2Fnotes.txt"
       ],
       "returned": null,
-      "corner": "empty",
+      "slot": "empty",
       "hook": null,
       "label": null
     },
@@ -501,15 +501,15 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fpull%2F7%2Ffiles"
       ],
-      "returned": "the button in the corner",
-      "corner": "https://github.com/octo/demo/pull/7/files",
+      "returned": "the button in the slot",
+      "slot": "https://github.com/octo/demo/pull/7/files",
       "hook": "data-view-on-github",
       "label": "View on GitHub"
     },
     {
       "step": "the first answer lands late",
       "returned": null,
-      "corner": "https://github.com/octo/demo/pull/7/files"
+      "slot": "https://github.com/octo/demo/pull/7/files"
     },
     {
       "step": "an answer whose address is not https",
@@ -517,7 +517,7 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2Fhttp.md"
       ],
       "returned": null,
-      "corner": "empty",
+      "slot": "empty",
       "hook": null,
       "label": null
     },
@@ -527,7 +527,7 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2Fscript.md"
       ],
       "returned": null,
-      "corner": "empty",
+      "slot": "empty",
       "hook": null,
       "label": null
     },
@@ -536,8 +536,8 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2FREADME.md"
       ],
-      "returned": "the button in the corner",
-      "corner": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
+      "returned": "the button in the slot",
+      "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "hook": "data-view-on-github",
       "label": "View on GitHub"
     },
@@ -547,7 +547,7 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2Fgone.md"
       ],
       "returned": null,
-      "corner": "empty",
+      "slot": "empty",
       "hook": null,
       "label": null
     },
@@ -556,8 +556,8 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2FREADME.md"
       ],
-      "returned": "the button in the corner",
-      "corner": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
+      "returned": "the button in the slot",
+      "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "hook": "data-view-on-github",
       "label": "View on GitHub"
     },
@@ -567,7 +567,7 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2Frefused.md"
       ],
       "returned": null,
-      "corner": "empty",
+      "slot": "empty",
       "hook": null,
       "label": null
     },
@@ -576,8 +576,8 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2Felsewhere.md"
       ],
-      "returned": "the button in the corner",
-      "corner": "https://gitlab.com/octo/demo/-/blob/0/elsewhere.md",
+      "returned": "the button in the slot",
+      "slot": "https://gitlab.com/octo/demo/-/blob/0/elsewhere.md",
       "hook": "data-view-on-gitlab",
       "label": "View on GitLab"
     },
@@ -587,17 +587,17 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2Fa%20b%23c.md"
       ],
       "returned": null,
-      "corner": "empty",
+      "slot": "empty",
       "hook": null,
       "label": null
     },
     {
-      "step": "a new corner for a page answered before",
+      "step": "a new slot for a page answered before",
       "drawnBeforeTheAnswer": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "asked": [
         "/api/counterpart?page=%2Fview%2FREADME.md"
       ],
-      "corner": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
+      "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "sameButton": true
     },
     {
@@ -606,7 +606,7 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2FREADME.md"
       ],
-      "corner": "https://github.com/octo/demo/blob/89abcdef0123456789abcdef0123456789abcdef/README.md"
+      "slot": "https://github.com/octo/demo/blob/89abcdef0123456789abcdef0123456789abcdef/README.md"
     },
     {
       "step": "a page whose answer came before its header",
@@ -614,7 +614,7 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2Fdocs%2F"
       ],
-      "corner": "https://github.com/octo/demo/tree/0123456789abcdef0123456789abcdef01234567/docs"
+      "slot": "https://github.com/octo/demo/tree/0123456789abcdef0123456789abcdef01234567/docs"
     },
     {
       "step": "a page whose answer is in flight when its header is drawn",
@@ -622,7 +622,7 @@ $ node tests/dom/counterpart-session.js
       "asked": [
         "/api/counterpart?page=%2Fview%2Fsrc%2F"
       ],
-      "corner": "https://github.com/octo/demo/tree/0123456789abcdef0123456789abcdef01234567/src"
+      "slot": "https://github.com/octo/demo/tree/0123456789abcdef0123456789abcdef01234567/src"
     }
   ]
 }

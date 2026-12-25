@@ -78,12 +78,13 @@ to the eager startup path).
 
 ## Shared View-Header Frame and Object List Host
 
-- **View-header frame (`static/view-header.js`):** `renderFrameHtml` and `mountFrame`
-  (exposed to plugins as `mb.mountViewHeaderFrame`) provide the shell-independent
-  `.view-header` frame (optional eyebrow, heading row with icon, title, and metadata
-  line, `.view-header-end` corner slot, and `.tab-bar.view-header-tabs`) so route-backed
-  plugin pages share the exact header anatomy and tokens of files and folders
-  (`shell.view-header-frame` in the [Parity Registry](arch-parity-registry.md)).
+- **View-header frame (`static/view-header.js`):** `mountFrame` (exposed to plugins as
+  `mb.mountViewHeaderFrame`) provides the shell-independent `.view-header` frame
+  (optional eyebrow, heading row with icon and title group, whose title is followed by
+  its `.view-header-end` slot for the View on GitHub button and then the metadata line,
+  and `.tab-bar.view-header-tabs`) so route-backed plugin pages share the exact header
+  anatomy and tokens of files and folders (`shell.view-header-frame` in the
+  [Parity Registry](arch-parity-registry.md)).
 - **Object list host (`static/object-list.js`):** an on-demand ES module (`object-list`
   bundle in `server.py`) exporting `createVariableWindow`, `createListModel`,
   `describeHeaderFallback`, `paintHeaderFallback`, and `mountList`. It provides

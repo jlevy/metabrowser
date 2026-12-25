@@ -703,16 +703,10 @@ async function main() {
     });
   }
 
-  // 6. SDK view-header frame (`renderFrameHtml`, `mountFrame`, and `mb.mountViewHeaderFrame`).
+  // 6. SDK view-header frame (`mountFrame`, reached through `mb.mountViewHeaderFrame`).
   {
     const doc = createMiniDocument();
     const host = doc.createElement("div");
-    const html = sandbox.MetabrowserViewHeader.renderFrameHtml({
-      eyebrowHtml: '<span class="file-header-path">octo/demo</span>',
-      title: "Pull Requests <demo>",
-      lineHtml: '<span class="view-header-item">12 open</span>',
-      counterpart: true,
-    });
     const frame = await sandbox.metabrowser.mountViewHeaderFrame(host, {
       path: "/pulls/open",
       className: "pulls-open",
@@ -724,6 +718,12 @@ async function main() {
     const initialElement = frame.element;
     const initialHadRuled = frame.element.classList.contains("view-header-frame--ruled");
     const initialCounterpart = frame.slots.end.hasAttribute("data-counterpart");
+    // The title's button follows the title in its group, as in every view header
+    // (docs/design-system.md, "View Headers").
+    const run = frame.slots.title.parentNode?.childNodes ?? [];
+    const endFollowsTitle =
+      frame.slots.end.parentNode === frame.slots.title.parentNode &&
+      run.indexOf(frame.slots.end) === run.indexOf(frame.slots.title) + 1;
     const slotsFrozenInitially = Object.isFrozen(frame.slots);
 
     // In-place update mutates slots, path, and className without recreating the header box (A10/A13).
@@ -757,10 +757,9 @@ async function main() {
     frame.dispose();
     steps.push({
       step: "SDK view-header frame renders, updates in place, and disposes cleanly",
-      htmlEscapedTitle: html.includes("Pull Requests &lt;demo&gt;"),
-      htmlHasRuled: html.includes("view-header-frame--ruled"),
       initialHadRuled,
       initialCounterpart,
+      endFollowsTitle,
       slotsFrozenInitially,
       sameElementAfterUpdate,
       tabbedAfterUpdate,

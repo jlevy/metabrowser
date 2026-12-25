@@ -451,10 +451,10 @@ def test_row_text_shares_one_baseline() -> None:
     # sits on the title's baseline as text does (docs/design-system.md, "View Headers"). No
     # flex baseline rule reaches either: an item holding only a pending skeleton, aligned
     # as a flex item, would sit the skeleton's bottom edge on the baseline.
-    # The header's corner (`.view-header-end`) is neither row: a strut of the title's type
-    # and the View on GitHub button, which opts in to the strut's baseline, the title's
-    # first line's (mb-tatf), as a row's text does. tests/dom/view-header-chrome.mjs
-    # measures the button's label and the title on one baseline.
+    # The title's button slot (`.view-header-end`) is neither row: a box in the title's run
+    # that holds the View on GitHub mark and no text, so it has no baseline to set on the
+    # title's and sits on the bottom of the title's line instead (static/styles.css).
+    # tests/dom/view-header-chrome.mjs measures it after the title, at its slot's height.
     for selector, _is_items in rules:
         if selector.startswith(".view-header-end"):
             continue
@@ -3250,7 +3250,7 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert (title_icon["width"], title_icon["height"]) == ("1em", "1lh")
     title_glyph = github[".github-pull-title > .github-pull-state-icon svg"]
     assert (title_glyph["width"], title_glyph["height"]) == ("1em", "1em")
-    # Links take the link token rather than the browser's blue, all but the corner's View on
+    # Links take the link token rather than the browser's blue, all but the title's View on
     # GitHub button, which is a chip and takes a chip's ink (mb-4wqh).
     assert github[".github-pull-header a:not(:where(.view-header-end *))"]["color"] == (
         "var(--link)"

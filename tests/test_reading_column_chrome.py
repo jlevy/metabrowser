@@ -5,7 +5,8 @@ more distraction-free column, with what is already flush right staying there, ra
 than leave the text at the left edge (docs/design-system.md, "Hiding the Navigation
 Pane"). Which way the column glides, and from where a turned slide picks it up, are
 browserless (``cli-ui-nav-collapse.tryscript.md``). Where the column lands, against the
-header, the tabs, and the corner, and its glide in every frame are a browser's, so
+header, its title and the title's View on GitHub button, and the tabs, and its glide in
+every frame are a browser's, so
 ``tests/dom/reading-column-chrome.mjs`` measures them against a live server, with the main
 view's gutter at each window's step (docs/design-system.md, "Main View Gutter"), which it
 measures on the same pages.

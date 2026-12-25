@@ -376,7 +376,7 @@ Its measurements in Chrome and the app’s WebKit are in
 | Opened, updated, commented | `metabrowser.ageLabel` with relative style, exact time in the tooltip | [Age](../../design-system.md#age); condensed navigation uses compact style |
 | File of a review comment | Sans, bold, at the card head’s size | A path is chrome, and in the main view it reads at the body size, as a diff file bar’s does ([Type Scale](../../design-system.md#type-scale)) |
 | Link, including a check’s action off GitHub | `--link`, underline on hover, the focus ring | The link color distinguishes the action from the muted description after it. A link whose content is a chip, the readiness badge’s, is a [clickable chip](../../design-system.md#clickable-and-static-chips) instead and is never underlined |
-| View on GitHub | The [View on GitHub](../../design-system.md#view-on-github) button in the header’s corner, the page’s own counterpart on github.com | One button in one place on every page that has a counterpart, so it is never a link in the metadata |
+| View on GitHub | The [View on GitHub](../../design-system.md#view-on-github) button directly after the title’s number, the page’s own counterpart on github.com | One button in one place on every page that has a counterpart, so it is never a link in the metadata |
 | GitHub action: a check’s action on GitHub | `.github-pull-external-action`: `--muted`, with the leading GitHub mark in the same ink; `--link` on hover and focus | Quiet beside the metadata it follows. A check is GitHub’s by the rule that gives a link the GitHub mark, so its look and its mark agree |
 | Conversation commit hash | `.git-commit-sha` at the row’s size, a link to the commit on GitHub with the leading GitHub mark, in the commit-ID gray at rest, on hover, and on focus; hover underlines it | A [short commit ID](arch-interface-git-history.md#short-commit-ids) is the same gray and the size of the sans beside it wherever it appears, and a commit row is set at `--body-font-size` ([Conversation Timeline](#conversation-timeline)) |
 | Browse code, and a review comment’s file | [Text action](../../design-system.md#control-families): a link, or `.github-pull-text-action` on a button where it first serves the pull request’s head | The look of the Link row in both forms, so moving the pin never looks like something else |
@@ -1202,14 +1202,15 @@ in the main pane rather than a static placeholder.
 The page shares the Pulls tab’s live `createPullsController` and `mb.objects` store
 (falling back to a standalone session on a direct cold load), renders the standard
 `.view-header` frame (`mb.mountViewHeaderFrame`) with live Open / Closed / All
-`.tab-btn` filters and the View on GitHub corner button, and mounts the repository’s
-pull requests as wide rows through `mb.objects.mountList` (`static/object-list.js`).
-Each wide row displays the state icon, title (`mb.titleNodes`), pull request number,
-actor identity (`mb.actorIdentity`), `head → base` merge refs (`mb.mergeRefs`), labels
-(lazily enriched from `GET labels` when uncolored labels appear), updated age
-(`mb.ageLabel`), and reserved trailing slots for `changes` (`mb.changeLineNodes`) and
-`readiness` (`readinessIcon`) facets that fill in place without moving layout or
-replacing avatar DOM nodes ([Object Data Model](arch-object-model.md)).
+`.tab-btn` filters and the View on GitHub button after the title, and mounts the
+repository’s pull requests as wide rows through `mb.objects.mountList`
+(`static/object-list.js`). Each wide row displays the state icon, title
+(`mb.titleNodes`), pull request number, actor identity (`mb.actorIdentity`),
+`head → base` merge refs (`mb.mergeRefs`), labels (lazily enriched from `GET labels`
+when uncolored labels appear), updated age (`mb.ageLabel`), and reserved trailing slots
+for `changes` (`mb.changeLineNodes`) and `readiness` (`readinessIcon`) facets that fill
+in place without moving layout or replacing avatar DOM nodes
+([Object Data Model](arch-object-model.md)).
 
 ## Stacks
 
@@ -1360,7 +1361,7 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   since a stack has no one state, “Stack Overview” in the title’s place, and the number
   in the number’s.
 - **View on GitHub:** kept.
-  The shared button in the header’s corner, from `mountCounterpart`; it opens GitHub’s
+  The shared button after the stack’s number, from `mountCounterpart`; it opens GitHub’s
   page of the whole stack, `stack/<n>`
   ([Where It Appears](../../design-system.md#where-it-appears)), not the top member’s
   pull request.
