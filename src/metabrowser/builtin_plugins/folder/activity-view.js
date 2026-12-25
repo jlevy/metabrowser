@@ -1039,6 +1039,10 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       handleGhActivitySettlement();
       repaint();
     });
+    // When both `github-activity` (e.g. Overview idle preload) and a stale local-only `updates`
+    // snapshot are already `"current"` in `mb.objects`, `subscribe()` will not fire again on
+    // mount or filter switch; run the settlement check synchronously once both handles are bound.
+    handleGhActivitySettlement();
   }
 
   function acquireGhActivity() {
@@ -1053,6 +1057,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     unsubGhActivity();
     ghActivityHandle?.release();
     ghActivityKey = nextKey;
+    lastSeenGhRevision = null;
+    sawGhRefreshing = false;
     ghActivityHandle = mb.objects.projection({ name: "github-activity", params });
     unsubGhActivity = ghActivityHandle.subscribe(() => {
       handleGhActivitySettlement();
@@ -1141,10 +1147,41 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     if (!nextAfter) {
       return;
     }
+    const prevGeneration =
+      typeof rec?.generation === "string" && rec.generation.length > 0 ? rec.generation : null;
+    const prevCount = Array.isArray(rec?.rows) ? rec.rows.length : 0;
     loadingMore = true;
     loadMoreBtn.disabled = true;
     try {
       await handle.refresh({ after: nextAfter });
+      // If a silent background sync shifted the feed generation mid-pagination (`409 updates_stale`),
+      // the projection restarted cleanly at page 1 with a fresh generation and cursor; follow up
+      // once against the fresh cursor so clicking Load more still appends page 2 cleanly.
+      if (!disposed && updatesHandle === handle) {
+        const afterSnap = handle.get();
+        const afterRec =
+          afterSnap && typeof afterSnap === "object"
+            ? /** @type {Record<string, unknown>} */ (afterSnap)
+            : null;
+        const afterGeneration =
+          typeof afterRec?.generation === "string" && afterRec.generation.length > 0
+            ? afterRec.generation
+            : null;
+        const afterCount = Array.isArray(afterRec?.rows) ? afterRec.rows.length : 0;
+        const freshAfter =
+          typeof afterRec?.next_after === "string" && afterRec.next_after.length > 0
+            ? afterRec.next_after
+            : null;
+        if (
+          prevGeneration !== null &&
+          afterGeneration !== null &&
+          afterGeneration !== prevGeneration &&
+          afterCount <= prevCount &&
+          freshAfter !== null
+        ) {
+          await handle.refresh({ after: freshAfter });
+        }
+      }
     } catch {
       // Stale cursors restart cleanly from page 1 inside the projection.
     } finally {

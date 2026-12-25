@@ -425,6 +425,16 @@ $ node tests/dom/activity-session.js
       "concurrentSpecPostAborted": true,
       "stylesheetRetrySucceeded": true,
       "switchedUpdatesKeyRefreshed": true
+    },
+    {
+      "step": "mb-05s5 mount settlement after Overview idle preload and Load more stale-cursor recovery",
+      "updatesBeforeMount": 1,
+      "updatesAfterFirstMount": 2,
+      "rowsAfterFirstMount": 3,
+      "updatesAfterSecondMount": 2,
+      "staleLoadMoreAttempts": 1,
+      "freshPage2Calls": 1,
+      "rowsAfterStaleLoadMore": 4
     }
   ]
 }

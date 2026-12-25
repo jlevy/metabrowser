@@ -328,3 +328,18 @@ def test_activity_flicker_kill_duplicate_updates_race_and_304_etag_polling(
     assert step["concurrentSpecPostAborted"] is True
     assert step["stylesheetRetrySucceeded"] is True
     assert step["switchedUpdatesKeyRefreshed"] is True
+
+
+def test_activity_mount_settlement_after_overview_preload_and_stale_load_more_recovery(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "mb-05s5 mount settlement after Overview idle preload and Load more stale-cursor recovery"
+    ]
+    assert step["updatesBeforeMount"] == 1
+    assert step["updatesAfterFirstMount"] == 2
+    assert step["rowsAfterFirstMount"] == 3
+    assert step["updatesAfterSecondMount"] == 2
+    assert step["staleLoadMoreAttempts"] == 1
+    assert step["freshPage2Calls"] == 1
+    assert step["rowsAfterStaleLoadMore"] == 4
