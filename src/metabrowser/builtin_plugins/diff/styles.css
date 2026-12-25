@@ -259,7 +259,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  min-height: var(--ui-row-height);
+  min-height: var(--section-bar-height);
   gap: 4px;
   padding: 0 6px 0 10px;
   background: var(--sidebar-bg);

@@ -1581,7 +1581,7 @@ in the Metabrowser menu.
 Any image the page does not load, one over `http`, one with no address of its own, and
 every image from the web with that box ticked, is its alt text in a small chip:
 `.mb-image-fallback`, one line of `--ui-small-font-size` in a `--viz-border` box with
-`--radius-tag` corners, an image mark before the text
+`--radius-pill` corners, an image mark before the text
 ([Icon Catalog](design-system-icons.md#ui-chrome-and-actions)), and the address the
 image would have loaded in its tooltip (`data-tip-text`, as every tooltip is).
 Inside a link with a card, as every link in rendered text has, that address is in the
@@ -1713,17 +1713,18 @@ what `.field` owns.
 
 | Use | Height token | Components |
 | --- | --- | --- |
-| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref`), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
-| Standard branch and tag chips | `--tag-height` | Prominent branch chips (`.git-ref-standard`) in the Files-tab branch chooser, pull-request and stack headers, `/pulls` wide rows, and commit headers |
+| Compact inline labels, tags, and references | `--compact-chip-height`, including any border | Compact branch chips and tags (`.git-ref` in commit history, ref-chooser menus, and dense tables), GitHub labels, `Required`, repository topics, ref chooser tags such as “checked out”, `.file-header-badge-compact`, and links to referenced table rows |
+| Standard branch and tag chips | `--badge-height` | Prominent branch chips (`.git-ref-standard`, `--nav-font-size`) in the Files-tab branch chooser trigger, pull-request and stack headers, `/pulls` wide rows, and commit headers |
 | Standard status and pull-request badges | `--badge-height` | `.file-header-badge`, pull-request state, readiness, review, check, requirement, stack tally, and the pull-request stack trigger |
 | Toolbar and filter controls | `--chip-height` | Navigation filters (`.chip`), segmented chips, `View on GitHub` (`.counterpart-group`), removable table filters (`.table-chip`), and `.table-live-pill` |
 
-Compact chips share `--compact-chip-padding-inline`, and standard branch chips share
-`--tag-padding-inline`. Static bordered tags (`.github-pull-label`,
+Compact chips share `--compact-chip-padding-inline`, and standard inverse branch chips
+share the trimmer `--tag-padding-inline`. Static bordered tags (`.github-pull-label`,
 `.github-pull-required`, `.repo-pulse-topic`, and `.source-ref-selector-badge`) use
-square corners (`--radius-chrome`), while clickable chips and `.git-ref` keep
-`--radius-tag` ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered
-chip fits its line inside the shared height.
+square corners (`--radius-chrome`), clickable button-like badges and image chips take
+full pills (`--radius-pill`), and `.git-ref` keeps `--radius-tag`
+([Clickable and Static Chips](#clickable-and-static-chips)). A bordered chip fits its
+line inside the shared height.
 For GitHub labels, set the outer box with `block-size: var(--compact-chip-height)`.
 Center the capital-height band with `text-box: trim-both cap alphabetic` and
 `align-content: center`, the same approach as file-header badges.
@@ -1773,10 +1774,10 @@ is static by having no rule.
 
 - **Semantic corner radius.** Static status badges, non-clickable pull-request labels,
   `Required`, repository topics, and ref-chooser tags stay square (`--radius-chrome`).
-  Clickable internal badges (such as the pull-request Checks readiness link) and the
-  pull-request stack trigger take `--radius-tag`. Branch/ref chips (`.git-ref`) are an
+  Clickable button-like badges (such as the pull-request Checks readiness link), the
+  pull-request stack trigger, clickable table refs, image fallback chips, filter pills,
+  and pill action groups take `--radius-pill`. Branch/ref chips (`.git-ref`) are an
   explicit exception and keep `--radius-tag` everywhere for distinct ref identity.
-  Filter pills and pill action groups keep `--radius-pill`.
 - **The hover ground is one layer over the whole chip**, `--chip-hover-overlay`, which
   darkens a chip’s fill and its ink together in the light theme and lightens both in the
   dark. So it works over any fill, a status tint, a label’s color, every ref chip’s solid

@@ -362,7 +362,7 @@
   padding: 0 var(--compact-chip-padding-inline);
   overflow: hidden;
   border: var(--chip-border) solid var(--border);
-  border-radius: var(--radius-tag);
+  border-radius: var(--radius-pill);
   color: var(--text);
   font-size: var(--ui-small-font-size);
   line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));

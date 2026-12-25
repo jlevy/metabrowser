@@ -146,7 +146,7 @@ const server = http.createServer((req, res) => {
 const PROBE = `(() => {
   const probe = (el) => {
     const m = document.createElement("span");
-    m.style.cssText = "display:inline-block;vertical-align:baseline;width:1cap;height:1ex;";
+    m.style.cssText = "display:inline-block;vertical-align:baseline;width:1cap;height:1ex;margin-inline-end:-1cap;";
     el.append(m);
     const mr = m.getBoundingClientRect();
     m.remove();
@@ -422,13 +422,14 @@ try {
       assert.equal(req.fontSize, "12px", `${label} .github-pull-required font-size`);
       assert.equal(topic.outerH, 16, `${label} .repo-pulse-topic height`);
 
-      // Bordered card and bar headers: centered text, matching baselines, centered avatar.
+      // Bordered card and bar headers: 30px height, centered text, matching baselines, centered avatar.
       for (const [name, h] of [
         ["cardLower", m.headers.cardLower],
         ["cardBadge", m.headers.cardBadge],
         ["guideHead", m.headers.guideHead],
         ["diffBar", m.headers.diffBar],
       ]) {
+        assert.equal(h.outerH, 30, `${label} ${name} height`);
         assert(
           Math.abs(h.capMidErr) <= 0.5,
           `${label} ${name}: capMidErr ${h.capMidErr}px exceeds 0.5px`,
@@ -480,11 +481,11 @@ try {
         `${label} #guide-head leading badge should not have margin-inline-start`,
       );
       assert.equal(m.tiers.refCompact.outerH, 16, `${label} .git-ref compact height`);
-      assert.equal(m.tiers.refStandard.outerH, 18, `${label} .git-ref-standard height`);
+      assert.equal(m.tiers.refStandard.outerH, 20, `${label} .git-ref-standard height`);
       assert.equal(m.tiers.refCompactDesc.outerH, 16, `${label} .git-ref compact descender height`);
       assert.equal(
         m.tiers.refStandardDesc.outerH,
-        18,
+        20,
         `${label} .git-ref-standard descender height`,
       );
       for (const [name, ref] of [
@@ -539,8 +540,8 @@ try {
         m.tiers.checkBadgeWidthDelta <= 0.5,
         `${label} .github-pull-checks badge widths differ by ${m.tiers.checkBadgeWidthDelta}px`,
       );
-      assert.equal(m.tiers.radii.stackTrigger, "3px", `${label} stack trigger radius`);
-      assert.equal(m.tiers.radii.clickableBadge, "3px", `${label} clickable checks badge radius`);
+      assert.equal(m.tiers.radii.stackTrigger, "999px", `${label} stack trigger radius`);
+      assert.equal(m.tiers.radii.clickableBadge, "999px", `${label} clickable checks badge radius`);
       assert.equal(m.tiers.radii.staticOpen, "0px", `${label} static Open badge radius`);
       assert.equal(m.tiers.radii.staticLabel, "0px", `${label} static PR label radius`);
       assert.equal(m.tiers.radii.staticReq, "0px", `${label} static Required tag radius`);
