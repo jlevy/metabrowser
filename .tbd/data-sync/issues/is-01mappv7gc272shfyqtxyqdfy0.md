@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 11
+version: 12
 labels: []
 dependencies: []
 child_order_hints:
@@ -19,10 +19,26 @@ child_order_hints:
   - is-01maq7cchh2kjdgqjwqh8etms6
   - is-01maq9t4gnrqefnx1xsce58xn4
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-25T19:10:59.093Z
+updated_at: 2026-12-25T20:27:45.579Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
 ## Notes
 
 Root cause observed 2026-12-25 in live event log events-20261225T132345Z-p4947-000.jsonl: concurrent newer build wrote catalog schema 9 into shared cache while this branch reads up to schema 8, producing newer_cache across repo_metadata, contributors, pull_list, pull_record, and pull_files. Immediate UI fix implemented on mb-qh1j (Stack #1230 layer 3). Remaining: design spec (mb-3wyd), seamless refetch + multi-version cache isolation (mb-9oao), and full loading-honesty audit (mb-bpx2).
+
+
+Status, 2026-12-25 20:30 UTC.
+
+Merged to main, CI green at b58ec20d4:
+- https://github.com/jlevy/metabrowser/pull/1228 (mb-svt7), https://github.com/jlevy/metabrowser/pull/1229 (mb-1wly), https://github.com/jlevy/metabrowser/pull/1231 (mb-qh1j, one Reset saved data for every view)
+- https://github.com/jlevy/metabrowser/pull/1233 (mb-bpx2, mb-4yq3, mb-erj9, mb-oy3b: loading placeholders only while work is in flight)
+- https://github.com/jlevy/metabrowser/pull/1234 (mb-ozr1: test race that turned main red)
+
+Not merged:
+- https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu): on hold for a technical ruling; see that bead.
+- Cache isolation Phase 1 and the carry-over of older saved data (mb-al2p, mb-ktdy): being tested, no pull request yet; see those beads.
+
+Not started: mb-tqjx, mb-g4x2, mb-f6f6, mb-6f7f, mb-mt16, mb-yy3a, mb-bt1x, mb-2pyo.
+Decisions for the maintainer: mb-h6kq, mb-kju1.
+Lesson: three wrong conclusions in mb-e3uu came from test stubs that answer unlike the server. Claims about behaviour now have to say whether they were seen in a rig, against the real server, or in a real browser.
