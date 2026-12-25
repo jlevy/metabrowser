@@ -5,13 +5,17 @@ title: "Handoff: online/offline graceful handling design review, strictly additi
 kind: task
 status: open
 priority: 1
-version: 1
+version: 3
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1232
+    at: 2026-12-25T13:57:19.348Z
 labels:
   - handoff
 dependencies: []
 parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 created_at: 2026-12-25T13:54:40.340Z
-updated_at: 2026-12-25T13:54:40.340Z
+updated_at: 2026-12-25T13:57:19.760Z
 ---
 # Handoff: Online Performance & Offline Graceful Handling (Review, Plan Spec, Fault-Injection Harness, and Strictly Additive Implementation Stack)
 
@@ -30,8 +34,8 @@ updated_at: 2026-12-25T13:54:40.340Z
 
 ## Git, PR, and Bead State
 
-- **Branch:** `offline_online_graceful_handling` (branched from `main` at `a7c9323e7`, unstacked standalone review PR)
-- **PR:** *(to be filled in immediately after `gh pr create` and CI green)*
+- **Branch:** `offline_online_graceful_handling` (branched from `main` at `a7c9323e70172a95ffc17c890d3b2b04b518f096`, pushed to `origin` at `4f5a1a53dc58f70ae39d3d9e78864201c243eeff`, unstacked standalone review PR)
+- **PR:** #1232 https://github.com/jlevy/metabrowser/pull/1232 (includes 5-step verified `guided-review` block; CI running, updated once green)
 - **Review document:** `docs/project/reviews/review-2026-12-25-offline-online-graceful-handling.md` (indexed in `docs/project/README.md`)
 - **Effort Epic:** `mb-wh0i` (`in_progress`, labels: `Improvement`, `linear`)
 - **Phased Child Beads (under `mb-wh0i`, dependency-ordered):**

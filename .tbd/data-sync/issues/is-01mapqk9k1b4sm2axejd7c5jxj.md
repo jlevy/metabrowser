@@ -5,7 +5,11 @@ title: "Online performance and offline graceful handling: two-plane connectivity
 kind: epic
 status: in_progress
 priority: 1
-version: 12
+version: 13
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1232
+    at: 2026-12-25T13:57:18.940Z
 labels:
   - Improvement
   - linear
@@ -20,7 +24,7 @@ child_order_hints:
   - is-01mapqm2x2eb9hh87xxhy3rj4p
   - is-01mapqpyjn1xp81c4wkverxnzc
 created_at: 2026-12-25T13:52:40.544Z
-updated_at: 2026-12-25T13:56:35.015Z
+updated_at: 2026-12-25T13:57:18.941Z
 extensions:
   linear:
     id: 717bbd0e-6067-4953-a622-52b0492e8cc6
