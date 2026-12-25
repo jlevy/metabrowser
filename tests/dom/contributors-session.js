@@ -819,6 +819,24 @@ async function main() {
       shortCommit,
       identitiesExpanded: true,
     });
+    // Identities are loading only while the detail that lists them is on its way.
+    const identityStatus = (detail, options) =>
+      model.describeContributorProfile(alice, detail, SAMPLE_GH_SNAPSHOT, {
+        shortCommit,
+        identitiesExpanded: true,
+        ...options,
+      }).identities.status;
+    const identitiesStatus = {
+      listed: identityStatus(detailWithIds, {}),
+      detailInFlight: identityStatus(null, { detailLoading: true }),
+      detailIndexing: identityStatus({ ...SAMPLE_GIT_DETAIL, progress: { state: "indexing" } }, {}),
+      detailFailed: identityStatus(null, { detailError: new Error("HTTP 500") }),
+      progressFailed: identityStatus(
+        { ...SAMPLE_GIT_DETAIL, progress: { state: "failed" }, contributor: null },
+        {},
+      ),
+      answeredWithout: identityStatus(SAMPLE_GIT_DETAIL, {}),
+    };
     const botRow = mergedDefault.rows.find((r) => r.isBot);
     const botProfile = model.describeContributorProfile(botRow, null, SAMPLE_GH_SNAPSHOT, {
       shortCommit,
@@ -902,6 +920,7 @@ async function main() {
         identitiesClosedLabel: profileClosed.identities.label,
         identitiesClosedCount: profileClosed.identities.items.length,
         identitiesOpenEmails: profileOpen.identities.items.map((i) => i.email),
+        identitiesStatus,
         areas: profileClosed.areas.items.map((a) => `${a.path}:${a.commits}:${a.sharePct}%`),
         areasTruncated: profileClosed.areas.truncated,
         recentCommits: profileClosed.recentCommits.map((c) => `${c.shortId}:${c.href}`),
@@ -1734,6 +1753,9 @@ async function main() {
           }
           if (u.startsWith("/api/git/contributor?")) {
             detailUrls.push(u);
+            if (u.includes("include_identities=1") && u.includes("git%3A222222222222")) {
+              return makeResponse(500, { error: "identities boom" });
+            }
             return makeResponse(200, {
               ...SAMPLE_GIT_DETAIL,
               contributor: {
@@ -1824,6 +1846,13 @@ async function main() {
       bobToggle.click();
       await new Promise((r) => setTimeout(r, 20));
       await turn();
+      // Bob's identities request failed: the disclosure says so and never keeps a skeleton.
+      const bobIdBody = container.querySelector(".folder-contributors-identities-body");
+      const failedIdentities = {
+        loading: Boolean(bobIdBody?.querySelector(".mb-delayed-loading")),
+        note: bobIdBody?.querySelector(".folder-contributors-note")?.textContent ?? null,
+        items: bobIdBody?.querySelectorAll(".folder-contributors-identity-item").length ?? 0,
+      };
 
       const searchInput = container.querySelector(".folder-contributors-search");
       assert.ok(searchInput, "expected search input");
@@ -1938,6 +1967,7 @@ async function main() {
           fallbackIdentitiesExpanded,
           leakedAliceIdentities,
         },
+        failedIdentities,
         coldPostErrors: {
           http500: a4Notice500,
           http429: a4Notice429,

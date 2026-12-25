@@ -98,6 +98,15 @@ def test_pure_model_merges_multi_email_identities_sorts_searches_and_describes_p
     assert profile["githubProfileUrl"] == "https://github.com/OctoAlice"
     assert profile["identitiesClosedCount"] == 0
     assert profile["identitiesOpenEmails"] == ["alice@work.example", "alice@home.example"]
+    # A skeleton only while the detail listing them is on its way; never beside a failure.
+    assert profile["identitiesStatus"] == {
+        "listed": "ready",
+        "detailInFlight": "loading",
+        "detailIndexing": "loading",
+        "detailFailed": "unavailable",
+        "progressFailed": "unavailable",
+        "answeredWithout": "unavailable",
+    }
     assert profile["areas"] == ["src:5:71%", "docs:2:29%"]
     assert profile["areasTruncated"] is True
     assert profile["recentCommits"][0].startswith("1111111:/commit/")
@@ -210,6 +219,12 @@ def test_review_regressions_pagination_cold_load_deep_link_errors_filter_and_id_
         "fallbackSelected": "gh:AliceGH",
         "fallbackIdentitiesExpanded": "false",
         "leakedAliceIdentities": False,
+    }
+    # A failed identities request leaves the disclosure saying so, with no skeleton.
+    assert step["failedIdentities"] == {
+        "loading": False,
+        "note": "Git author identities are unavailable.",
+        "items": 0,
     }
 
     # A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors surface `githubNotice` with Retry.

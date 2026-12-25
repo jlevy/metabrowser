@@ -234,7 +234,7 @@ function refreshOutcomeSdk() {
  *     count: number,
  *     gitIds: readonly string[],
  *     label: string,
- *     loaded: boolean,
+ *     status: "loading" | "ready" | "unavailable",
  *     items: readonly Readonly<{
  *       contributorId: string,
  *       name: string,
@@ -1699,7 +1699,7 @@ export function describeContributorProfile(
     count: 0,
     gitIds: Object.freeze([]),
     label: "",
-    loaded: false,
+    status: /** @type {const} */ ("unavailable"),
     items: Object.freeze([]),
   });
   const emptyMetrics = Object.freeze({
@@ -1815,11 +1815,19 @@ export function describeContributorProfile(
       ? `${identityCount} ${identityWord} merged via GitHub`
       : `1 ${identityWord} linked via GitHub`;
 
+  // Loading only while the detail that lists them is on its way; a detail that failed or
+  // came back without them leaves the list unavailable, never a skeleton.
   const identities = Object.freeze({
     count: identityCount,
     gitIds: selectedRow.gitIds,
     label: identityLabel,
-    loaded: identityItems.length > 0,
+    status: /** @type {"loading" | "ready" | "unavailable"} */ (
+      identityItems.length > 0
+        ? "ready"
+        : detailIndexing || options.detailLoading === true
+          ? "loading"
+          : "unavailable"
+    ),
     items: Object.freeze(identityItems),
   });
 

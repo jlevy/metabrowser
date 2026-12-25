@@ -151,6 +151,14 @@ $ node tests/dom/contributors-session.js
           "alice@work.example",
           "alice@home.example"
         ],
+        "identitiesStatus": {
+          "listed": "ready",
+          "detailInFlight": "loading",
+          "detailIndexing": "loading",
+          "detailFailed": "unavailable",
+          "progressFailed": "unavailable",
+          "answeredWithout": "unavailable"
+        },
         "areas": [
           "src:5:71%",
           "docs:2:29%"
@@ -318,6 +326,11 @@ $ node tests/dom/contributors-session.js
         "fallbackSelected": "gh:AliceGH",
         "fallbackIdentitiesExpanded": "false",
         "leakedAliceIdentities": false
+      },
+      "failedIdentities": {
+        "loading": false,
+        "note": "Git author identities are unavailable.",
+        "items": 0
       },
       "coldPostErrors": {
         "http500": {
