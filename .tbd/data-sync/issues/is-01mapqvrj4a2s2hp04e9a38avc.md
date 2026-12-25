@@ -5,14 +5,14 @@ title: "Handoff: Complete GitHub Issues & PR Parity stacks (#1205, #1217, #1221)
 kind: task
 status: open
 priority: 0
-version: 1
+version: 2
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels:
   - handoff
 dependencies: []
 parent_id: is-01mamkmd3m7wsbmp0zwep1gmgx
 created_at: 2026-12-25T13:57:18.019Z
-updated_at: 2026-12-25T13:57:18.019Z
+updated_at: 2026-12-25T13:58:31.068Z
 ---
 ## Current State (2026-12-25)
 
@@ -52,3 +52,20 @@ For each PR layer below: checkout its branch, read its bead notes + published Gi
 - Run verification review round 2 on PRs where Blockers/Highs were fixed per `tbd shortcut review-and-merge-prs` (`pr-review-requirements: standard`, `github-merge: autonomous`).
 - Restart live `metab serve .` preview on fixed `#1220` tip and visually verify `/issues`, `/issue/<n>`, `/pulls`, `/pull/<n>/commits` in Chrome.
 - Close all addressed beads + user beads (`mb-374x`, `mb-tqi5`, `mb-ajcn`, `mb-ecqn`, `mb-v2cb`), run `tbd sync`, and merge stacks bottom-up (`#1205` -> `#1217` -> `#1221`) once green `ci-ok`, clean merge-tree, and round-2 review pass!
+
+## Notes
+
+Exact pushed 40-hex SHAs on origin/main 387945585 (2026-12-25):
+- #1200 (FIXED): 438b602b560794cd6ee8aa4546b3717a83444757 stack/issues-p1-1-spec-and-catalog-schema
+- #1201 (FIXED): 23d3a491602227045eb6ec7f03d609b798bd6404 stack/issues-p1-2-catalog-refresh-and-routes
+- #1202 (mb-7sez): f1beb26dd93d3436267e7eb6e074877b5055f5db stack/issues-p1-3-keymap-shell-and-routing
+- #1203 (mb-0a9r + mb-tqi5/mb-ajcn/mb-ecqn/mb-v2cb): afb058e4cfa8d85f7f1d76e10ad3eeffb1ef9942 stack/issues-p1-4-shared-list-ui-and-pulls-parity
+- #1204 (mb-elra): ea71d7b5767a4d13cc2851f0e3bc9c9d87dca7c3 stack/issues-p1-5-search-pulse-and-updates
+- #1212 (mb-20v3 + CI 2000-line golden): fdb0361d3a6abe8a85bfdfea01b4551b9bce8616 stack/issues-p2-1-records-and-timelines
+- #1213 (mb-hph3): f16a85719ade8e249bb44b8ce4af7edce84599f1 stack/issues-p2-2-shared-conversation-and-rail
+- #1214 (mb-ckn0 + USER P0 mb-374x): f54679a43834bd4ac0e13d4a0d0ead578e75e858 stack/issues-p2-3-issue-page-and-pr-detail-parity
+- #1215 (mb-8zx6): b00f422c611102407676dff60c11d548a7df27bc stack/issues-p2-4-cross-links-previews-and-contributors
+- #1216 (mb-nk6p): 4f8bef009f0ea7c86b0c3328536f8be3ac2b81f6 stack/issues-p2-5-url-reduction-cli-and-macos-contract
+- #1218 (mb-0qbs): a78e2fcf7fd5db04d5df5da6cd03d667845171f7 stack/issues-p3-1-pr-commits-backend-and-routing
+- #1219 (mb-3ra3): 90a16c0f47368d31a463e7d1a3efc004d24ed3af stack/issues-p3-2-pr-commits-tab-ui
+- #1220 (mb-xfzx): e27d19b608d623704969f287a960888153773949 stack/issues-p3-3-conversation-commits-and-vocabulary
