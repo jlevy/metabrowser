@@ -5,14 +5,14 @@ title: "Handoff: Complete GitHub Issues & PR Parity stacks (#1205, #1217, #1221)
 kind: task
 status: open
 priority: 0
-version: 3
+version: 4
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels:
   - handoff
 dependencies: []
 parent_id: is-01mamkmd3m7wsbmp0zwep1gmgx
 created_at: 2026-12-25T13:57:18.019Z
-updated_at: 2026-12-25T14:02:16.753Z
+updated_at: 2026-12-25T14:05:14.596Z
 ---
 ## Task
 Finish addressing Round-1 formal review findings and user-reported UI/design-system bugs across the remaining 11 PRs (#1202-#1220) of the 3 GitHub Issues & PR Parity formal stacks (#1205, #1217, #1221), verify live UX + Chrome/golden/CI gates, run Round-2 verification reviews, and land all 3 stacks cleanly to `main`.
@@ -94,16 +94,16 @@ Every PR bead below has complete, self-contained technical notes (`tbd show <id>
 ## Notes
 
 Exact pushed 40-hex SHAs on origin/main 387945585 (2026-12-25):
-- #1200 (FIXED): 438b602b560794cd6ee8aa4546b3717a83444757 stack/issues-p1-1-spec-and-catalog-schema
-- #1201 (FIXED): 23d3a491602227045eb6ec7f03d609b798bd6404 stack/issues-p1-2-catalog-refresh-and-routes
-- #1202 (mb-7sez): f1beb26dd93d3436267e7eb6e074877b5055f5db stack/issues-p1-3-keymap-shell-and-routing
-- #1203 (mb-0a9r + mb-tqi5/mb-ajcn/mb-ecqn/mb-v2cb): afb058e4cfa8d85f7f1d76e10ad3eeffb1ef9942 stack/issues-p1-4-shared-list-ui-and-pulls-parity
-- #1204 (mb-elra): ea71d7b5767a4d13cc2851f0e3bc9c9d87dca7c3 stack/issues-p1-5-search-pulse-and-updates
-- #1212 (mb-20v3 + CI 2000-line golden): fdb0361d3a6abe8a85bfdfea01b4551b9bce8616 stack/issues-p2-1-records-and-timelines
-- #1213 (mb-hph3): f16a85719ade8e249bb44b8ce4af7edce84599f1 stack/issues-p2-2-shared-conversation-and-rail
-- #1214 (mb-ckn0 + USER P0 mb-374x): f54679a43834bd4ac0e13d4a0d0ead578e75e858 stack/issues-p2-3-issue-page-and-pr-detail-parity
-- #1215 (mb-8zx6): b00f422c611102407676dff60c11d548a7df27bc stack/issues-p2-4-cross-links-previews-and-contributors
-- #1216 (mb-nk6p): 4f8bef009f0ea7c86b0c3328536f8be3ac2b81f6 stack/issues-p2-5-url-reduction-cli-and-macos-contract
-- #1218 (mb-0qbs): a78e2fcf7fd5db04d5df5da6cd03d667845171f7 stack/issues-p3-1-pr-commits-backend-and-routing
-- #1219 (mb-3ra3): 90a16c0f47368d31a463e7d1a3efc004d24ed3af stack/issues-p3-2-pr-commits-tab-ui
-- #1220 (mb-xfzx): e27d19b608d623704969f287a960888153773949 stack/issues-p3-3-conversation-commits-and-vocabulary
+- #1200 (FIXED): 984b8385d6f3c2905e0d19b6fb81df632523fbae stack/issues-p1-1-spec-and-catalog-schema
+- #1201 (FIXED): 67d8cb54c7655aa29d552f929b0c3548da22ebc7 stack/issues-p1-2-catalog-refresh-and-routes
+- #1202 (mb-7sez): d69eb294d0a708a6aaeb01cbe077f913ff22d689 stack/issues-p1-3-keymap-shell-and-routing
+- #1203 (mb-0a9r + mb-tqi5/mb-ajcn/mb-ecqn/mb-v2cb): 04b5bd7b0455e033dfbcfcab279b7250d5aa0830 stack/issues-p1-4-shared-list-ui-and-pulls-parity
+- #1204 (mb-elra): 43fae91ec4d7c4217c228e1020043c4c37f67c7a stack/issues-p1-5-search-pulse-and-updates
+- #1212 (mb-20v3 + CI 2000-line golden): 6cf87b106d6c9c7490d2b81907c533c3b43c32b0 stack/issues-p2-1-records-and-timelines
+- #1213 (mb-hph3): d4c3f6aad2396daa10cfb87e60c895172b785abc stack/issues-p2-2-shared-conversation-and-rail
+- #1214 (mb-ckn0 + USER P0 mb-374x): e29c84a4a0eb27ac1dead07dda81d523564c0574 stack/issues-p2-3-issue-page-and-pr-detail-parity
+- #1215 (mb-8zx6): 71351f5f9e9f51445a1133ddd176cba88fb7dc70 stack/issues-p2-4-cross-links-previews-and-contributors
+- #1216 (mb-nk6p): fbc193791eda6aed130355a429d631adf5d1d062 stack/issues-p2-5-url-reduction-cli-and-macos-contract
+- #1218 (mb-0qbs): 28f2ff8f93e937bcc29a6a51654409963ba61cef stack/issues-p3-1-pr-commits-backend-and-routing
+- #1219 (mb-3ra3): c790b5ca5438f75628f42551db061c4c31ab724c stack/issues-p3-2-pr-commits-tab-ui
+- #1220 (mb-xfzx): 92750dec5d8d8cbc7600a408c5d3c7be0cca80d5 stack/issues-p3-3-conversation-commits-and-vocabulary
