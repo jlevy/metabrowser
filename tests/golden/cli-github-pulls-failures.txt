@@ -1497,7 +1497,7 @@ gh api graphql statuses cursor=start
 gh api graphql statuses cursor=statuses-25
 gh api graphql statuses cursor=statuses-50
 gh api graphql statuses cursor=statuses-75
-## A catalog a newer Metabrowser wrote is left as it is and named, before any page is asked for; the command it names clears it, and the list is fetched again.
+## A newer version declared in this build's own store, which no build of its format writes there, is left as it is and named, before any page is asked for; the command it names clears it, and the list is fetched again.
 # metab api /api/plugin/github/pulls-refresh -C https://github.com/octo/demo --data request.json
 exit: 1
 --- stdout ---

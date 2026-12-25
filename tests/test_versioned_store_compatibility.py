@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from metabrowser.cache.compatibility import VERSIONED_STORES, stores_at, versioned_store
+from metabrowser.cache.paths import source_directory, source_pulls_catalog
 
 SRC_ROOT = Path(__file__).resolve().parent.parent / "src" / "metabrowser"
 
@@ -146,17 +147,27 @@ def test_ast_gate_ignores_unrelated_code() -> None:
 
 
 def test_registry_covers_all_four_fail_closed_persisted_stores() -> None:
-    assert {(store.location, store.relative_path) for store in VERSIONED_STORES} == {
+    slug = "octo-demo-0123456789a"
+    in_a_source = {store.id for store in stores_at("cache_source")}
+    assert {
+        (store.location, store.relative_path(None))
+        for store in VERSIONED_STORES
+        if store.id not in in_a_source
+    } == {
         ("config", "config.yml"),
         ("config", "recent-targets.yml"),
         ("cache", "layout.yml"),
-        ("cache_source", "pulls/catalog.sqlite3"),
     }
+    # The one store in a source is the catalog this build writes, wherever its format puts it.
+    (catalog,) = stores_at("cache_source")
+    assert f"{source_directory(slug)}/{catalog.relative_path(slug)}" == source_pulls_catalog(slug)
+    with pytest.raises(ValueError, match="requires a source slug"):
+        catalog.relative_path(None)
     ids = [store.id for store in VERSIONED_STORES]
     assert len(ids) == len(set(ids))
     for store in VERSIONED_STORES:
         assert versioned_store(store.id) is store
-        assert store.remedy.strip()
+        assert store.remedy().strip()
         importlib.import_module(store.owner_module)
     assert [store.id for store in stores_at("config")] == ["config", "recent_targets"]
     assert [store.id for store in stores_at("cache")] == ["layout"]

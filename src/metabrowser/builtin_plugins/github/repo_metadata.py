@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import provider_format, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -145,7 +145,7 @@ _COMMIT_MAX_ATTEMPTS: Final = 4
 RELEASE_NOTES_BLOB_KIND: Final = "release-notes"
 RELEASE_NOTES_OWNER_METADATA: Final = "repo_metadata"
 RELEASE_NOTES_OWNER_RELEASES: Final = "repo_releases"
-REPO_METADATA_SCHEMA_VERSION: Final = 1
+REPO_METADATA_SCHEMA_VERSION: Final = provider_format.REPO_METADATA_SCHEMA_VERSION
 
 _COMMIT_SHA_RE: Final = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _SAFE_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

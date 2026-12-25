@@ -18,23 +18,33 @@ its rows, statuses, operational tables, blob metadata, repository metadata, cont
 tables, and checkpoint stay
 (:func:`_upgrade`), scalar columns and ``pulls_fts`` are backfilled from ``pulls.body``,
 and superseded legacy JSON files beside it are swept post-commit. A catalog this release
-cannot use is
-replaced only once every version it declares has been read (:func:`_declarations`) and
-none is past this release's. One a newer Metabrowser wrote says so: a schema, checkpoint
-schema, or row projection past this release's (:class:`NewerCatalogError`). Several
-builds can share one cache, so a writer leaves it as it is and the refresh says to
-upgrade; replacing it would have the two builds rebuild each other's catalog page by page
-for as long as both run. One whose versions cannot all be read safely is left as it is too
-(:class:`UnknownCatalogError`): nothing says it may go. That is an unsupported SQLite
-journal format; anything named checkpoint, in any letter case, but this release's exact
-table; a checkpoint that is not a JSON object of text, or that gives a version as
-anything but a whole number; and damage or an error where the versions are kept. Only the
-rest, a file that is not SQLite, a schema with objects of its own, or a checkpoint
-outside the model, is :class:`CatalogUnusableError`, and since the catalog is disposable
-a writer replaces it with an empty one under the maintenance :class:`DirLock`, as a
-cached record another schema wrote is fetched again. Readers do neither and answer
-nothing. ``tests/test_github_pull_list.py`` pins the shape each version names, so a
-change to the tables, the checkpoint, or a row fails there until it raises one.
+cannot use is left as it is, unless SQLite cannot read it as a database.
+
+The catalog is in this build's provider store, which the provider format names
+(:func:`~metabrowser.cache.paths.source_pulls_directory`,
+:mod:`~metabrowser.builtin_plugins.github.provider_format`). A build with other tables,
+versions, or models has another file, so what a writer finds here was written by a build
+of the same format, or is damage. Only damage is replaced: a file that is not SQLite, one
+that is empty, and one SQLite finds damaged once its versions were read are
+:class:`CatalogDamagedError`, and since the catalog is disposable a writer replaces it
+with an empty one under the maintenance :class:`DirLock` (:func:`_replacing_damage`), as
+a cached record another schema wrote is fetched again.
+
+Everything else stays where it is until the reader clears the cache. A catalog that
+declares a schema, checkpoint schema, or row projection past this release's says a newer
+Metabrowser wrote it (:class:`NewerCatalogError`). One whose versions cannot all be read
+safely says nothing (:class:`UnknownCatalogError`): an unsupported SQLite journal format;
+anything named checkpoint, in any letter case, but this release's exact table; a
+checkpoint that is not a JSON object of text, or that gives a version as anything but a
+whole number; and damage or an error where the versions are kept. And a database SQLite
+reads whose schema has objects of its own, or whose checkpoint is outside the model, is
+:class:`CatalogUnusableError`, which a writer reports as :class:`UnknownCatalogError`.
+Builds that share a store agree on what is well formed, so a well-formed catalog one of
+them cannot use is a fault to show: replacing it would have two builds rebuild each
+other's catalog page by page for as long as both run, and lose the rows each time.
+Readers replace nothing and answer nothing. ``tests/test_github_pull_list.py`` pins the
+shape each version names, so a change to the tables, the checkpoint, or a row fails there
+until it raises one.
 """
 
 from __future__ import annotations
@@ -424,8 +434,8 @@ _SQLITE_INTERNAL_SCHEMA: Final[frozenset[_SchemaEntry]] = frozenset(
 )
 _SCHEMA_QUERY_LIMIT: Final = len(_SCHEMA) + len(_SQLITE_INTERNAL_SCHEMA) + 1
 
-# Exact filenames of superseded legacy flat/sidecar JSON files directly under
-# ``sources/<slug>/pulls/`` swept post-commit when an earlier catalog upgrades to v5.
+# Exact filenames of superseded legacy flat/sidecar JSON files directly under the
+# catalog's directory, swept post-commit when an earlier catalog upgrades to v5.
 # Never matches ``catalog.sqlite3*``, ``blobs/``, or ``.maintenance.lock``.
 _LEGACY_PULLS_JSON_RE: Final = re.compile(
     r"^(?:"
@@ -441,7 +451,19 @@ _LEGACY_PULLS_JSON_RE: Final = re.compile(
 class CatalogUnusableError(ValueError):
     """The catalog cannot be used, and its versions were read: none is past this release's.
 
-    It alone lets a writer replace the catalog.
+    A writer leaves it as it is, and hears :class:`UnknownCatalogError`, unless it is a
+    :class:`CatalogDamagedError`.
+    """
+
+
+class CatalogDamagedError(CatalogUnusableError):
+    """SQLite cannot read the catalog as a database: it is none, is empty, or is damaged.
+
+    It alone lets a writer replace the catalog. A database SQLite reads is another matter,
+    whatever its shape: a store holds one provider format
+    (:func:`~metabrowser.cache.paths.source_pulls_directory`), so builds that agree on
+    the format agree on what is well formed, and replacing what one of them wrote would
+    start the two rebuilding each other's catalog.
     """
 
 
@@ -622,9 +644,9 @@ def _database(
             ) as connection:
                 yield connection
     except NotSqliteDatabaseError as exc:
-        raise CatalogUnusableError("the catalog is not an SQLite database") from exc
+        raise CatalogDamagedError("the catalog is not an SQLite database") from exc
     except EmptyDatabaseError as exc:
-        raise CatalogUnusableError("the catalog is empty") from exc
+        raise CatalogDamagedError("the catalog is empty") from exc
 
 
 def _read[T](
@@ -649,9 +671,9 @@ def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -
             admit_write=_admit_catalog_write,
         )
     except NotSqliteDatabaseError as exc:
-        raise CatalogUnusableError("the catalog is not an SQLite database") from exc
+        raise CatalogDamagedError("the catalog is not an SQLite database") from exc
     except EmptyDatabaseError as exc:
-        raise CatalogUnusableError("the catalog is empty") from exc
+        raise CatalogDamagedError("the catalog is empty") from exc
 
 
 def _declarations(db: sqlite3.Connection) -> tuple[object, object]:
@@ -948,14 +970,21 @@ def catalog_refusal(home: Path, slug: str) -> CatalogRefusal | None:
     """Why no write may touch the catalog here, or ``None``. Blocking and bounded.
 
     ``newer`` with what a newer Metabrowser's catalog declares, or ``unknown`` with why its
-    versions cannot be read. It reads as :func:`read_catalog` does, creating and changing
-    nothing, so a refresh can stop before it asks GitHub for a page it could not publish.
+    versions cannot be read or why this release cannot use what it read. Only a catalog
+    SQLite cannot read as a database is no refusal: a writer replaces that one
+    (:func:`_replacing_damage`). It reads as :func:`read_catalog` does, creating and
+    changing nothing, so a refresh can stop before it asks GitHub for a page it could not
+    publish.
     """
     try:
         _read(home, slug, lambda db: _state(db, allow_previous=True))
     except NewerCatalogError as exc:
         return "newer", str(exc)
     except UnknownCatalogError as exc:
+        return "unknown", str(exc)
+    except CatalogDamagedError:
+        return None
+    except CatalogUnusableError as exc:
         return "unknown", str(exc)
     except sqlite3.DatabaseError as exc:
         # Opening reads the schema; damage there leaves the versions unread too.
@@ -1899,8 +1928,17 @@ def _empty_catalog() -> bytes:
         return db.serialize()
 
 
+def catalog_shape() -> tuple[tuple[str, str, str, str | None], ...]:
+    """Every ``sqlite_schema`` row of this release's catalog, as admission compares them.
+
+    An input of the provider format's id (:mod:`.provider_format`): two builds whose rows
+    differ keep their catalogs in different stores.
+    """
+    return _SCHEMA
+
+
 def _replace_path(home: Path, slug: str) -> None:
-    """Publish an empty catalog over one that cannot be used, under maintenance DirLock.
+    """Publish an empty catalog over one SQLite cannot read, under maintenance DirLock.
 
     Closes pooled connections and removes sidecars first: SQLite would apply a journal or
     WAL left beside the old file to the new one. The old file is replaced, not written,
@@ -1910,8 +1948,32 @@ def _replace_path(home: Path, slug: str) -> None:
     LOCAL_SQLITE_POOL.replace_database(home, _relative(slug), _empty_catalog)
 
 
-def _replace(repository: ListedRepository) -> None:
-    _replace_path(repository.home, repository.slug)
+def _replacing_damage[T](home: Path, slug: str, label: str, write: Callable[[], T]) -> T:
+    """Run a writer's transaction, replacing the catalog once if SQLite cannot read it.
+
+    A catalog that is no database, is empty, or is damaged (:class:`CatalogDamagedError`)
+    is replaced with an empty one and logged, and *write* runs again. Any other catalog
+    this release cannot use is a database SQLite reads, of a shape or with a checkpoint
+    this format does not have. It is left as it is and the writer hears
+    :class:`UnknownCatalogError`, as for a catalog whose versions cannot be read: only
+    the reader clearing the cache removes it. *label* names the repository in the log.
+    """
+    try:
+        try:
+            return write()
+        except CatalogDamagedError as exc:
+            log.warning(
+                "replacing the pull-request catalog of %s, which SQLite cannot read "
+                "(%s); its list is fetched again",
+                label,
+                failure_line(exc),
+            )
+            _replace_path(home, slug)
+            return write()
+    except CatalogDamagedError:
+        raise
+    except CatalogUnusableError as exc:
+        raise UnknownCatalogError(str(exc)) from exc
 
 
 # ── Operational tables (``pull_ops`` / ``repo_ops``) and ``ProviderBlobStore`` ──
@@ -1949,8 +2011,10 @@ def catalog_write_tx[T](
 
     Verifies that *slug* names a published source, initializes an absent catalog,
     upgrades v1/v3/v4 catalogs in place (sweeping superseded legacy JSON files after
-    ``COMMIT``), replaces an unusable catalog once under maintenance :class:`DirLock`,
-    and leaves newer or unknown catalogs completely untouched.
+    ``COMMIT``), replaces a catalog SQLite cannot read once under maintenance
+    :class:`DirLock` (:func:`_replacing_damage`), and leaves every other catalog this
+    release cannot use completely untouched, raising :class:`NewerCatalogError` or
+    :class:`UnknownCatalogError`.
     """
     source = home / f"sources/{slug}/source.yml"
     if not source.is_file() or source.is_symlink():
@@ -1970,21 +2034,11 @@ def catalog_write_tx[T](
                     raise
                 if not classified:
                     raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
-                raise CatalogUnusableError("the catalog is damaged") from exc
+                raise CatalogDamagedError("the catalog is damaged") from exc
 
         return _write_tx(home, slug, apply)
 
-    try:
-        result, upgraded = run_once()
-    except CatalogUnusableError as exc:
-        log.warning(
-            "replacing the pull-request catalog of %s, which this release cannot use "
-            "(%s); its list is fetched again",
-            source_label or slug,
-            failure_line(exc),
-        )
-        _replace_path(home, slug)
-        result, upgraded = run_once()
+    result, upgraded = _replacing_damage(home, slug, source_label or slug, run_once)
     if upgraded:
         _finish_upgrade(home, slug)
     return result
@@ -2232,7 +2286,7 @@ def update_repo_op[T](
 def catalog_blob_store(
     home: Path, slug: str, *, source_label: str | None = None
 ) -> ProviderBlobStore:
-    """Return a :class:`ProviderBlobStore` backed by ``sources/<slug>/pulls/catalog.sqlite3``."""
+    """Return a :class:`ProviderBlobStore` backed by the catalog of this build's provider store."""
 
     def run_read[T](fn: Callable[[sqlite3.Connection], T]) -> T:
         return _read_v5_strict(home, slug, fn)
@@ -2259,11 +2313,12 @@ def publish_page(
     The caller uses run_lock_section, so a cancelled waiter cannot publish later.
     An account/repository change replaces the disposable catalog in one transaction.
     A catalog an earlier release wrote is upgraded in that transaction, keeping its rows
-    (:func:`_upgrade`). A catalog this release cannot use, once its versions are read and
-    none is newer, is replaced with an empty one first under DirLock, and logged; a
-    publisher that expected a checkpoint is then superseded, and rereads. A newer release's
-    catalog raises :class:`NewerCatalogError`, and one whose versions cannot be read
-    :class:`UnknownCatalogError`; both are left as they are.
+    (:func:`_upgrade`). A catalog SQLite cannot read as a database is replaced with an
+    empty one first under DirLock, and logged (:func:`_replacing_damage`); a publisher
+    that expected a checkpoint is then superseded, and rereads. A newer release's catalog
+    raises :class:`NewerCatalogError`, and one whose versions cannot be read, or that this
+    release cannot use though SQLite reads it, :class:`UnknownCatalogError`; they are left
+    as they are.
     """
     if proposed.source != repository.source:
         raise ValueError("a catalog publication belongs to its source")
@@ -2274,18 +2329,12 @@ def publish_page(
     if not source.is_file() or source.is_symlink():
         raise FileNotFoundError("no source is published under this slug")
     _initialize(repository)
-    try:
-        return _commit(repository, expected, proposed, rows)
-    except CatalogUnusableError as exc:
-        # Only here, once its versions were read and none is newer, is it replaced.
-        log.warning(
-            "replacing the pull-request catalog of %s, which this release cannot use "
-            "(%s); its list is fetched again",
-            repository.source,
-            failure_line(exc),
-        )
-        _replace(repository)
-    return _commit(repository, expected, proposed, rows)
+    return _replacing_damage(
+        repository.home,
+        repository.slug,
+        repository.source,
+        lambda: _commit(repository, expected, proposed, rows),
+    )
 
 
 def write_pull_status(repository: ListedRepository, status: PullStatus) -> bool:
@@ -2312,10 +2361,10 @@ def write_pull_statuses(repository: ListedRepository, statuses: Sequence[PullSta
     The caller uses ``run_lock_section``: the rows commit in one short WAL
     ``BEGIN IMMEDIATE`` transaction, with no network work inside it. A catalog an earlier
     release wrote is upgraded in that transaction, keeping its rows (:func:`_upgrade`). A
-    catalog this release cannot use is replaced with an empty one first, as
+    catalog SQLite cannot read as a database is replaced with an empty one first, as
     :func:`publish_page` replaces it, and a newer release's raises
-    :class:`NewerCatalogError` and one whose versions cannot be read
-    :class:`UnknownCatalogError`, both left as they are. How many of *statuses* are now
+    :class:`NewerCatalogError` and any other this release cannot use
+    :class:`UnknownCatalogError`, all left as they are. How many of *statuses* are now
     the newest kept for their number.
     """
     if len(statuses) > PAGE_SIZE:
@@ -2326,17 +2375,12 @@ def write_pull_statuses(repository: ListedRepository, statuses: Sequence[PullSta
     if not source.is_file() or source.is_symlink():
         raise FileNotFoundError("no source is published under this slug")
     _initialize(repository)
-    try:
-        return _put_statuses(repository, statuses)
-    except CatalogUnusableError as exc:
-        log.warning(
-            "replacing the pull-request catalog of %s, which this release cannot use "
-            "(%s); its list is fetched again",
-            repository.source,
-            failure_line(exc),
-        )
-        _replace(repository)
-    return _put_statuses(repository, statuses)
+    return _replacing_damage(
+        repository.home,
+        repository.slug,
+        repository.source,
+        lambda: _put_statuses(repository, statuses),
+    )
 
 
 def select_pull_status(db: sqlite3.Connection, number: int) -> PullStatus | None:
@@ -2390,7 +2434,7 @@ def _put_statuses(repository: ListedRepository, statuses: Sequence[PullStatus]) 
                 raise
             if not classified:
                 raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
-            raise CatalogUnusableError("the catalog is damaged") from exc
+            raise CatalogDamagedError("the catalog is damaged") from exc
 
     newest, upgraded = _write_tx(repository.home, repository.slug, apply)
     if upgraded:
@@ -2632,7 +2676,7 @@ def _commit(
 ) -> bool:
     """One page's transaction.
 
-    Damage SQLite finds once the versions are read is :class:`CatalogUnusableError`;
+    Damage SQLite finds once the versions are read is :class:`CatalogDamagedError`;
     before, it is :class:`UnknownCatalogError`.
     """
 
@@ -2737,7 +2781,7 @@ def _commit(
                 raise UnknownCatalogError(_DAMAGED_VERSIONS) from exc
             # SQLite's own words stay on the cause, which the writer's log line names
             # (`failure_line`); the message becomes a refresh outcome's.
-            raise CatalogUnusableError("the catalog is damaged") from exc
+            raise CatalogDamagedError("the catalog is damaged") from exc
 
     accepted, upgraded = _write_tx(repository.home, repository.slug, apply)
     if upgraded:

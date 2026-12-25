@@ -68,8 +68,8 @@ flowchart LR
 | Recent targets | `~/.config/metabrowser/recent-targets.yml` | Yes (history) | No (clearing resets menu) | Recorded on interactive opens | One atomic write on interactive opens (`serve_records`) |
 | Structured event log | `~/.local/state/metabrowser/events/` | No | Disposable | Runtime spans | When event logging is enabled |
 | Repository cache records and mirrors | `~/.cache/metabrowser/{sources,repos}/` | No | Yes | Git remote (`origin`) | Never (`test_local_browsing_in_process_never_calls_the_application_cache`) |
-| GitHub SQLite WAL catalog | `sources/<slug>/pulls/catalog.sqlite3` | No | Yes (network) | GitHub GraphQL and REST via `gh` | Never (GitHub checkouts and mirrors only) |
-| GitHub Tier 2 blobs | `sources/<slug>/pulls/blobs/<h[:2]>/<h>.json` | No | Yes (network) | GitHub REST and GraphQL via `gh` | Never |
+| GitHub SQLite WAL catalog | `sources/<slug>/provider/<format-id>/catalog.sqlite3` | No | Yes (network) | GitHub GraphQL and REST via `gh` | Never (GitHub checkouts and mirrors only) |
+| GitHub Tier 2 blobs | `sources/<slug>/provider/<format-id>/blobs/<h[:2]>/<h>.json` | No | Yes (network) | GitHub REST and GraphQL via `gh` | Never |
 | Store diff and change-size banks | `repos/<store-key>/{change-sizes,github-pull-manifests}/` | No | Yes (local Git) | Local bare `repository.git` | Never (mirrors and attached stores only) |
 | Plugin-private caches | `plugins/{softschema,agents,pdf}/` | No | Yes (local files) | Served local files on disk | Only when that plugin opens a matching path |
 | Server RAM caches | Process heap | No | Yes (instant) | Local Git and SQLite | Yes, bounded per process |
@@ -116,15 +116,16 @@ can read or redirect private repository content (see
 │   ├── source.yml                               SoftSchema enforced YAML (RepositorySource/v2)
 │   ├── state.yml                                SoftSchema enforced YAML (RepositorySourceState/v1)
 │   ├── store-alias.yml                          SoftSchema enforced YAML (RepositoryStoreAlias/v1)
-│   └── pulls/                                   GitHub provider WAL database and blobs
-│       ├── catalog.sqlite3                      SQLite WAL database (CATALOG_SCHEMA)
-│       ├── catalog.sqlite3-wal                  WAL write-ahead journal (when active)
-│       ├── catalog.sqlite3-shm                  WAL shared-memory index (when active)
-│       ├── .maintenance.lock/owner.json         Atomic mkdir DirLock (VACUUM, clear, replace)
-│       └── blobs/                               Model 3 content-addressed Tier 2 store
-│           ├── .tmp/<uuid>.tmp                  Step 1 lock-free staging
-│           ├── .trash/                          Grace-period orphan sweep staging
-│           └── <h[0:2]>/<sha256>.json           Sharded immutable private JSON blobs
+│   ├── provider/<format-id>/                    This version's GitHub provider store (one per provider format)
+│   │   ├── catalog.sqlite3                      SQLite WAL database (CATALOG_SCHEMA)
+│   │   ├── catalog.sqlite3-wal                  WAL write-ahead journal (when active)
+│   │   ├── catalog.sqlite3-shm                  WAL shared-memory index (when active)
+│   │   ├── .maintenance.lock/owner.json         Atomic mkdir DirLock (VACUUM, clear, replace)
+│   │   └── blobs/                               Model 3 content-addressed Tier 2 store
+│   │       ├── .tmp/<uuid>.tmp                  Step 1 lock-free staging
+│   │       ├── .trash/                          Grace-period orphan sweep staging
+│   │       └── <h[0:2]>/<sha256>.json           Sharded immutable private JSON blobs
+│   └── pulls/                                   The same data as versions before provider stores keep it (never written)
 ├── repos/<store-key>/                           One per Git object database
 │   ├── repository.git/                          Worktree-free bare Git store (gc.auto=0)
 │   │   ├── refs/remotes/origin/*                Origin branches
@@ -152,7 +153,7 @@ can read or redirect private repository content (see
 | SoftSchema permissive YAML | `config.yml` | Portable-YAML fast reader in `config_file.py` bounded by `CONFIG_MAX_BYTES`, falling back to SoftSchema | User-editable, preserves comments and unknown future keys, and keeps folder opens independent of the cache package. |
 | Plain PyYAML (`BaseLoader`) | `recent-targets.yml` | String-only validation in `recent_targets.py` | Avoids importing SoftSchema or the cache package during local folder startup while keeping the file readable. |
 | SQLite WAL | `catalog.sqlite3`, `plugins/softschema/<hash>.sqlite` | Opened exclusively through `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`); `catalog.sqlite3` adds exact `sqlite_schema` admission pinned by `tests/test_github_pull_list.py` | Sub-millisecond indexed range, author, branch, and FTS5 queries across large pull-request histories, multi-process concurrency without `flock`, and zero-side-effect read-only `GET`. |
-| Content-addressed sharded JSON | `pulls/blobs/<h[:2]>/<h>.json` | Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) with SHA-256 verification and Pydantic decoding on read | Keeps large detail payloads (`pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, `repo_releases`, and `release-notes`) out of SQLite B-tree pages so hot list and search queries stay compact in page cache. |
+| Content-addressed sharded JSON | `provider/<format-id>/blobs/<h[:2]>/<h>.json` | Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`) with SHA-256 verification and Pydantic decoding on read | Keeps large detail payloads (`pull_record`, `pull_files`, `pull_checks`, `pull_core`, `pull_timeline`, `repo_stacks`, `repo_labels`, `repo_releases`, and `release-notes`) out of SQLite B-tree pages so hot list and search queries stay compact in page cache. |
 | Direct atomic JSON and PNG | `change-sizes/`, `github-pull-manifests/`, `agents/`, `pdf/previews/` | Self-validating key and byte bounds (`MAX_BANK_FILE_BYTES` in `git/change_size.py`, `MAX_ENTRY_BYTES` in `builtin_plugins/agents/store.py`, `AREA_MAX_BYTES` and `AREA_MAX_ENTRIES` in `builtin_plugins/pdf/preview_store.py`) | Independent derived caches keyed by immutable content or commit hashes; an unreadable or older-format file is simply a cache miss. |
 | Append-only NDJSON | `events/events-*.jsonl` | Schema version in `event_log.py`, bounded by `MAX_FILE_BYTES`, `MAX_TOTAL_BYTES`, and `MAX_LINE_BYTES` | Low-overhead `O_APPEND` writes across concurrent servers with shared rolling directory bounds. |
 
@@ -161,9 +162,9 @@ can read or redirect private repository content (see
 `sources/` and `repos/` are deliberately separate trees: a **source** represents a
 normalized repository address and its provider metadata, whereas a **repo** represents
 Metabrowser’s own bare Git object database.
-A GitHub repository opened as a local checkout creates a `sources/<slug>/` entry (with
-`pulls/catalog.sqlite3` and `blobs/`) without needing a `repos/<store-key>/` mirror
-until a comparison requests one.
+A GitHub repository opened as a local checkout creates a `sources/<slug>/` entry (with a
+provider store’s `catalog.sqlite3` and `blobs/`) without needing a `repos/<store-key>/`
+mirror until a comparison requests one.
 
 ```mermaid
 erDiagram
@@ -173,7 +174,7 @@ erDiagram
     REPO_STORE ||--o{ CHANGE_SIZE_BANK : "change-sizes/&lt;xx&gt;.json"
     REPO_STORE ||--o{ PULL_MANIFEST : "github-pull-manifests/{pull,stack}-&lt;n&gt;.json"
 
-    SOURCE_DIR ||--o| CATALOG_DB : "pulls/catalog.sqlite3 (WAL)"
+    SOURCE_DIR ||--o{ CATALOG_DB : "provider/&lt;format-id&gt;/catalog.sqlite3 (WAL)"
     CATALOG_DB ||--o| CHECKPOINT : "at most 1 row (id=1)"
     CATALOG_DB ||--o{ PULLS : "number PK"
     PULLS ||--|| PULLS_FTS : "external-content FTS5 (rowid=number)"
@@ -186,6 +187,42 @@ erDiagram
     CATALOG_DB ||--o{ BLOB_META : "(kind, entity_key) PK"
     BLOB_META }o--|| BLOB_FILE : "blob_sha256 -> blobs/&lt;h[:2]&gt;/&lt;h&gt;.json"
 ```
+
+### Provider Stores
+
+A source holds one provider store for each **provider format**, at
+`sources/<slug>/provider/<format-id>/` (`source_pulls_directory` in `cache/paths.py`).
+The format id names every shape a build persists for a repository: the catalog’s tables,
+the versions it declares, the models it validates what it reads against, and the version
+of every payload kept beside it (`format_inputs` in
+`src/metabrowser/builtin_plugins/github/provider_format.py`). It is computed from the
+running code and never committed, so two builds share a store exactly when they agree on
+all of it, and a working tree with an edited schema gets a store of its own.
+
+- **A build opens its own store only.** What another version keeps for the repository is
+  in another directory, so it is never refused as a newer release’s, upgraded, or
+  replaced, and it is no finding of `metab doctor` or `metab cache list`.
+  `tests/test_github_provider_store.py` runs two builds of different formats on one
+  repository at once and compares every other store by inode, modification time, and
+  bytes; `cli-github-pulls-other-stores.txt` shows the same through `metab api`.
+- **A new format starts empty.** A build’s first use of a source reads as a repository
+  first visited, and its data is fetched once.
+  `POST cache-clear` empties the build’s own store and nothing beside it.
+- **`sources/<slug>/pulls/` belongs to the versions before provider stores**, which keep
+  the same data there for every version at once.
+  This version never creates, writes, or removes anything in it
+  (`legacy_pulls_directory`); it goes when the whole source is removed, as another
+  format’s store does.
+- **One spelling.** `PROVIDER_STORES` in `cache/paths.py` is the only place the
+  directory is named, and `tests/test_provider_store_paths.py` fails a module or a test
+  that spells a provider path itself.
+- **Every version is an input.** `tests/test_github_provider_format.py` reads each
+  module of the plugin and fails, naming it, for a version constant or a model’s version
+  field that the id does not cover.
+
+Seeding a new store from an older one, a lease for each format, and collecting the
+stores no installed version uses are planned in
+[cache format isolation and seamless refetch](../specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md).
 
 ### GitHub Provider Database (`catalog.sqlite3`)
 
@@ -374,20 +411,31 @@ Key concurrency invariants from first principles:
 | --- | --- | --- | --- | --- |
 | Tier A | Inherently immutable | Git objects and commits, `commit_attributions(oid)`, content-addressed `blobs/<sha256>.json`, content-keyed inert Markdown renders, PDF previews, `change-sizes` entries | Content hash or commit OID | Never refetched once stored; a format change uses a new key or misses cleanly without migration. |
 | Tier B | Ref-derived or file-derived | `PulseIndexService`, `FileAgesService`, `pull_manifest`, `softschema` collection snapshot | `(location.identity, ref_state)` or file `(path, size, mtime_ns)` | Recomputed incrementally (fast-forward `old_tip..new_tip`) or on a filename-hashed `_FORMAT` bump (`builtin_plugins/softschema/indexer.py`). |
-| Tier C | Mutable remote snapshots | `pulls`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | SQLite relational tables migrate in place across released `CATALOG_SCHEMA` versions to preserve expensive backfills; future versions fail closed (`NewerCatalogError`) so mixed builds never thrash each other; Tier 2 blobs carry their own schema version and refetch on mismatch. |
+| Tier C | Mutable remote snapshots | `pulls`, `pull_status`, `repo_metadata`, `contributor_profiles`, `repo_stacks`, `repo_labels`, `PullRecord` | `If-None-Match` ETag, content-derived `revision`, TTL, and `reader` | Each provider format has a store of its own ([Provider Stores](#provider-stores)), so builds with different shapes never open one catalog and a new format fetches its data once; Tier 2 blobs carry their own schema version and refetch on mismatch. |
 | Tier D | Ephemeral operational state | `pull_ops`, `repo_ops`, `gh_budget` rate holds, `RefreshCoordinator` tasks | Monotonic `observed_at` and `reader` | Decoupled from `checkpoint.revision` so probes and failures never churn list ETags or scroll state. |
 
-### Schema-Bump Policy for `catalog.sqlite3`
+### Schema-Change Policy for the Provider Store
 
-`catalog.sqlite3` is a **disposable network cache** (rebuilt from GitHub via `gh`, not
-from local disk files), so schema migrations exist to protect users’ rate-limit budgets
-and prevent mixed Metabrowser builds from thrashing a shared cache—not to protect
+A provider store is a **disposable network cache** (rebuilt from GitHub via `gh`, not
+from local disk files), so its versioning exists to protect users’ rate-limit budgets
+and to keep different Metabrowser builds from thrashing one cache—not to protect
 irreplaceable user data.
 Accordingly:
 
-- **Preserve live caches:** Every schema version shipped in a release upgrades in place
-  in one transaction without discarding cached pull requests, and future versions fail
-  closed (`NewerCatalogError`).
+- **A changed shape is a new format:** Any change to an input of the format id (a table,
+  an index, a version constant, a validated model, or a payload’s version) gives the
+  build another store ([Provider Stores](#provider-stores)). The stores other versions
+  keep stay as they are, so an upgrade cannot strand the version before it and a
+  downgrade finds its data where it left it.
+- **A new format costs one fetch of each repository:** The new store starts empty, so
+  the first refresh after a change of format fetches the repository’s data again, and
+  until it succeeds the build has nothing saved to show.
+- **Upgrades and refusals inside a store:** `_UPGRADES` in `pull_catalog.py` still
+  brings a catalog of a released `CATALOG_SCHEMA` to the current one in a single
+  transaction, and a newer version still fails closed (`NewerCatalogError`). Both now
+  answer only a version number found in the build’s own store, which no build of its
+  format writes there, and the plan that [Provider Stores](#provider-stores) names
+  reuses the upgrade to seed a new store from an older one.
 - **Avoid superfluous bumps:** Per-repository JSON snapshots that do not require SQL
   indexes or relational joins belong in `repo_ops` (paired with `ProviderBlobStore` when
   oversized) rather than minting a new SQLite table and `CATALOG_SCHEMA` version.
@@ -411,6 +459,9 @@ though they were rules.
   SHA-256 stores stay decoupled.
 - **Hybrid WAL SQLite and Model 3 `ProviderBlobStore`:** Keeps indexed rows hot and tiny
   in SQLite while large detail payloads stay lock-free on disk.
+- **One provider store for each provider format (`provider_format.py`):** Builds that
+  disagree on any persisted shape never open the same file, so none refuses, upgrades,
+  or replaces what another saved.
 - **Host-only browser cookies instead of `localStorage` (`static/app.js`):** Each
   `metab` instance binds an ephemeral localhost port; `localStorage` silos by port,
   whereas host-only cookies carry UI preferences cleanly across every local port.
@@ -421,9 +472,9 @@ though they were rules.
 
 | Area | Current State | Why It Exists | Guidance for Future Work |
 | --- | --- | --- | --- |
-| `sources/<slug>/pulls/` directory name | Holds all GitHub provider data (`catalog.sqlite3` with PRs, repo standing, contributors, and `blobs/`), still named `pulls/`. | Historical: originated when the GitHub plugin cached only pull requests; renaming would require a cache layout bump (`f05`) for cosmetic benefit. | Keep `pulls/` as the physical path unless a real layout migration is needed; treat it as the per-source provider root. |
+| `sources/<slug>/pulls/` directory | Holds the GitHub provider data of every version before provider stores (`catalog.sqlite3` and `blobs/`), all versions in one directory. This version keeps its data in `provider/<format-id>/` and never writes `pulls/`. | Historical: the GitHub plugin once cached only pull requests there, and one directory for every version let a newer build’s catalog stop an older build (`newer_cache`). | Never write there, and never spell its path outside `legacy_pulls_directory`; it stays another version’s until the source is removed. |
 | `repo_metadata` table vs. `repo_ops` KV | `repo_metadata` (`CATALOG_SCHEMA = 7`) has its own SQLite table (`reader PK`) even though `repo_ops` (`CATALOG_SCHEMA = 5`) already stores generic per-repo JSON rows. | Evolutionary: added as a dedicated table before adopting `repo_ops` as the default for single-row per-repo snapshots; intermediate unreleased bumps (`v6`–`v8`) accumulated across feature stacks after `v0.18.0` (`CATALOG_SCHEMA = 5`). | Put new non-relational per-repo snapshots in `repo_ops` and `ProviderBlobStore` instead of adding tables; consolidate unreleased intermediate bumps before cutting a release where practical. |
-| Store-side JSON banks (`github-pull-manifests/`, `change-sizes/`) | Stored as direct atomic JSON files (plus `.epoch` files) under `repos/<store-key>/` rather than in `ProviderBlobStore`. | Partly principled, partly historical: keeping them under `repos/<store-key>/` is principled because diff manifests and commit sizes belong to the Git object database (and intentionally survive `POST /api/plugin/github/cache-clear`); using bespoke JSON files rather than `ProviderBlobStore` predates `ProviderBlobStore`. | Keep as-is unless profiling or cleanup justifies unifying them; document clearly that `cache-clear` removes `sources/<slug>/pulls/` while leaving Git-derived store banks intact. |
+| Store-side JSON banks (`github-pull-manifests/`, `change-sizes/`) | Stored as direct atomic JSON files (plus `.epoch` files) under `repos/<store-key>/` rather than in `ProviderBlobStore`. | Partly principled, partly historical: keeping them under `repos/<store-key>/` is principled because diff manifests and commit sizes belong to the Git object database (and intentionally survive `POST /api/plugin/github/cache-clear`); using bespoke JSON files rather than `ProviderBlobStore` predates `ProviderBlobStore`. | Keep as-is unless profiling or cleanup justifies unifying them; document clearly that `cache-clear` empties the build’s provider store while leaving Git-derived store banks intact. |
 | Single-row SoftSchema SQLite database | `plugins/softschema/<sha256>.sqlite` uses a WAL SQLite database for one row (`WHERE id = 1`). | Pragmatic reuse: running SoftSchema through `LOCAL_SQLITE_POOL` reuses the hardened privacy, WAL, and teardown machinery without maintaining a second large-file atomic store. | Keep as-is; format changes remain zero-migration via filename hashing. |
 | Three YAML reading paths (`config_file.py`, `recent_targets.py`, `cache/contracts.py`) | Core cache records use SoftSchema; `recent-targets.yml` uses PyYAML `BaseLoader`; `config.yml` uses a portable-YAML fast path with SoftSchema fallback. | Principled startup optimization: plain-folder opens cannot import SoftSchema or the cache package, and `/api/cache/layout` stays fast within `CONFIG_MAX_BYTES`. | Reuse one of these three readers; do not introduce a fourth YAML parser. |
 

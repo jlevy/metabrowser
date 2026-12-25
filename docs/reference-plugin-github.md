@@ -606,6 +606,11 @@ echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner
 In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
 
+The command clears what the running version of Metabrowser saved.
+Versions that save this data in different shapes keep it apart, each in a store of its
+own inside the cache, so installing another version neither reads nor clears what this
+one saved, and a version new to a repository fetches its pull requests once.
+
 ## When Something Does Not Open
 
 A clone that fails stops the command with an `Error:` line and exit status 1. So does a
@@ -631,7 +636,7 @@ account’s scopes.
 | `account_changed`, `head_mismatch` | The `gh` account changed, or the pull request kept moving, during the read | **Retry** |
 | `fetch_failed`, `git_failed` | Git failed | **Retry**; for a clone, `--log-level debug` shows Git’s own message |
 | `cache_unwritable` | The cache refused the write | Fix what the message names, or clear the repository’s cache |
-| `newer_cache`, `unknown_cache` | A newer Metabrowser wrote the repository’s list, or its version cannot be read | Upgrade, or clear the repository’s cache |
+| `newer_cache`, `unknown_cache` | The cache’s layout is a newer Metabrowser’s, or what this version saved for the repository cannot be verified | Upgrade for a newer layout; otherwise clear the repository’s cache |
 
 A pull request’s conversation can stand while its **Changes** cannot.
 The record names why in `unavailable.comparison`:

@@ -47,6 +47,12 @@ from metabrowser.builtin_plugins.github.pull_record import (
     MAX_REFRESH_MESSAGE_CHARS,
     PullRefreshStamp,
 )
+from metabrowser.cache.paths import (
+    legacy_pulls_directory,
+    source_directory,
+    source_pulls_catalog,
+    source_pulls_directory,
+)
 from metabrowser.cache.urls import GitSource
 from tests.github_pull_fixture import (
     ANOTHER_READER,
@@ -76,6 +82,13 @@ from tests.golden_harness import (
     run_metab,
 )
 from tests.mode_denials import require_mode_denials
+from tests.provider_store_support import (
+    ANOTHER_FORMAT,
+    Snapshot,
+    hand_store_to,
+    snapshot,
+    store_of_format,
+)
 from tests.required_tools import needs_git
 
 pytestmark = [
@@ -561,12 +574,13 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
         "and nothing of the source or its store; the list is then not cached until a "
         "refresh fetches it again."
     )
-    source = session.home / "sources" / origin_identity(CANONICAL).slug
+    slug = origin_identity(CANONICAL).slug
+    source = session.home / source_directory(slug)
     kept = {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()}
     cleared = session.clear()
     assert cleared.exit_code == 0, cleared.stderr
     assert cleared.payload()["cleared"] > 0
-    assert list((source / "pulls").iterdir()) == []
+    assert list((session.home / source_pulls_directory(slug)).iterdir()) == []
     assert {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()} == kept
     emptied = session.get("?limit=0").payload()
     assert (emptied["state"], emptied["reason"]) == ("absent", "not_cached")
@@ -651,7 +665,8 @@ def test_golden_pull_list_failures(
     assert _after(session.post({"retry": True}))["last_refresh"]["outcome"] == "succeeded"
 
     slug = origin_identity(CANONICAL).slug
-    pulls_directory = session.home / "sources" / slug / "pulls"
+    pulls_directory = session.home / source_pulls_directory(slug)
+    catalog = session.home / source_pulls_catalog(slug)
     command = f"`echo '{{}}' | metab api {CLEAR} -C {CANONICAL} --data -`"
     session.say("A cache that refuses a write says why, and the command that clears it.")
     pulls_directory.chmod(0o500)
@@ -671,13 +686,11 @@ def test_golden_pull_list_failures(
     assert _after(session.post({"retry": True}))["last_refresh"]["outcome"] == "succeeded"
 
     session.say(
-        "A catalog a newer Metabrowser wrote is left as it is and named, before any page "
-        "is asked for; the command it names clears it, and the list is fetched again."
+        "A newer version declared in this build's own store, which no build of its format "
+        "writes there, is left as it is and named, before any page is asked for; the "
+        "command it names clears it, and the list is fetched again."
     )
-    with contextlib.closing(sqlite3.connect(pulls_directory / "catalog.sqlite3")) as db, db:
-        (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
-        newer = json.loads(value) | {"projection_version": CATALOG_PROJECTION + 1}
-        db.execute("UPDATE checkpoint SET value=?", (json.dumps(newer | {"added": None}),))
+    _declare_newer(catalog)
     refused_newer = session.post({"retry": True})
     assert refused_newer.exit_code == 1
     last = _after(refused_newer)["last_refresh"]
@@ -685,7 +698,7 @@ def test_golden_pull_list_failures(
     assert "gh api graphql" not in session.blocks[-1].rsplit("--- gh ---\n", 1)[1]
     cleared = session.clear()
     assert cleared.exit_code == 0 and cleared.payload()["cleared"] > 0
-    assert not (pulls_directory / "catalog.sqlite3").exists()
+    assert not catalog.exists()
     rebuilt = _after(session.post({"retry": True}))
     assert rebuilt["last_refresh"]["outcome"] == "succeeded"
     assert rebuilt["fetched"] == baseline["fetched"]
@@ -694,7 +707,6 @@ def test_golden_pull_list_failures(
         "A catalog whose versions cannot be read, here a checkpoint view instead of this "
         "release's table, is left as it is and named the same way; the command clears it."
     )
-    catalog = pulls_directory / "catalog.sqlite3"
     with contextlib.closing(sqlite3.connect(catalog)) as db, db:
         db.execute("ALTER TABLE checkpoint RENAME TO kept")
         db.execute("CREATE VIEW checkpoint AS SELECT id, value FROM kept")
@@ -932,6 +944,76 @@ def test_golden_pull_list_probe_answers_an_automatic_ask(
     check_golden("cli-github-pulls-probe.txt", rendered)
 
 
+def _declare_newer(catalog: Path) -> None:
+    """Rewrite *catalog*'s checkpoint as a build with a later row projection would."""
+
+    with contextlib.closing(sqlite3.connect(catalog)) as db, db:
+        (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
+        newer = json.loads(value) | {"projection_version": CATALOG_PROJECTION + 1}
+        db.execute("UPDATE checkpoint SET value=?", (json.dumps(newer | {"added": None}),))
+
+
+def _changed(before: Snapshot, after: Snapshot) -> str:
+    """The entries of a store that differ between two snapshots, one to a line, or none."""
+
+    names = sorted(
+        name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
+    )
+    return "\n".join(names) if names else "(none)"
+
+
+def test_golden_pull_list_beside_another_versions_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """What another version keeps for a repository is never this build's to read or change.
+
+    Each build keeps a repository's GitHub data in the store its provider format names, so
+    a catalog another version wrote, newer here than this build reads, is in another
+    directory. This build answers from its own store, fetches into it, and clears it; the
+    other store is compared entry by entry, by inode, modification time, and bytes.
+    """
+
+    session = _Session(tmp_path, monkeypatch, pull_origin)
+    slug = origin_identity(CANONICAL).slug
+    own = session.home / source_pulls_directory(slug)
+    catalog = session.home / source_pulls_catalog(slug)
+    for owner, directory in (
+        ("a release before provider stores", legacy_pulls_directory(slug)),
+        ("a build with another provider format", store_of_format(slug, ANOTHER_FORMAT)),
+    ):
+        fetched = _after(session.post({}, summarize=True))
+        assert fetched["last_refresh"]["outcome"] == "succeeded"
+        _declare_newer(catalog)
+        other = hand_store_to(session.home, slug, directory)
+        theirs = snapshot(other)
+        session.say(
+            f"The list above now stands where {owner} keeps it, with a catalog newer than "
+            "this build reads. This build has a store of its own, so the repository reads "
+            "as one first visited."
+        )
+        first_visit = session.get("?limit=0").payload()
+        assert (first_visit["state"], first_visit["reason"]) == ("absent", "not_cached")
+        assert first_visit["last_refresh"] is None
+        session.say("Its list is fetched into this build's store, and nothing is refused.")
+        again = _after(session.post({"retry": True}, summarize=True))
+        assert again["last_refresh"]["outcome"] == "succeeded"
+        assert again["fetched"] == fetched["fetched"]
+        session.say("Clearing the repository's GitHub cache clears this build's store.")
+        cleared = session.clear()
+        assert cleared.exit_code == 0 and cleared.payload()["cleared"] > 0
+        assert list(own.iterdir()) == []
+        session.say(
+            "The entries of the other store that all of the above wrote, replaced, "
+            "created, or removed:"
+        )
+        session.blocks.append(f"{_changed(theirs, snapshot(other))}\n")
+        assert snapshot(other) == theirs
+
+    rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
+    assert str(tmp_path) not in rendered and str(session.home) not in rendered
+    check_golden("cli-github-pulls-other-stores.txt", rendered)
+
+
 def test_a_long_invalid_version_keeps_the_clear_command_in_the_persisted_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
 ) -> None:
@@ -944,7 +1026,7 @@ def test_a_long_invalid_version_keeps_the_clear_command_in_the_persisted_refusal
 
     session = _Session(tmp_path, monkeypatch, pull_origin)
     assert session.post({}).exit_code == 0
-    catalog = session.home / "sources" / origin_identity(CANONICAL).slug / "pulls/catalog.sqlite3"
+    catalog = session.home / source_pulls_catalog(origin_identity(CANONICAL).slug)
     with contextlib.closing(sqlite3.connect(catalog)) as db, db:
         (value,) = db.execute("SELECT value FROM checkpoint").fetchone()
         invalid = json.loads(value) | {"projection_version": "x" * 1200}

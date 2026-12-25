@@ -6,7 +6,8 @@ enforces via AST scan that every module defining schema versions, format histori
 future/newer format errors is either registered here or listed with a stated reason.
 
 Importing this module performs no I/O and loads no plugin, YAML, Pydantic, or SQLite
-modules; each store's check imports its owner lazily.
+modules; each store's check imports its owner lazily, and so do the path and the remedy
+of a store whose owner alone knows them.
 """
 
 from __future__ import annotations
@@ -33,14 +34,30 @@ class StoreCompatibility:
 
 @dataclass(frozen=True, slots=True)
 class VersionedStore:
-    """Metadata and read-only compatibility check for a fail-closed persisted store."""
+    """Metadata and read-only compatibility check for a fail-closed persisted store.
+
+    *relative_path* gives the store's path below its location, for the source whose slug
+    it is passed when the store is in a source, and *remedy* gives what to do about one
+    this release cannot read. Both are functions, called when a verdict is shown, because
+    a provider's store is named by the running build's format and cleared by the
+    provider's own route, and learning either loads the provider.
+    """
 
     id: str
     location: StoreLocation
-    relative_path: str
+    relative_path: Callable[[str | None], str]
     owner_module: str
-    remedy: str
+    remedy: Callable[[], str]
     check: Callable[[Path, str | None], StoreCompatibility | None]
+
+
+def _always(value: str) -> Callable[..., str]:
+    """A store's path or remedy that is the same whatever is asked."""
+
+    def fixed(*_asked: str | None) -> str:
+        return value
+
+    return fixed
 
 
 def _check_config(directory: Path, _source_slug: str | None) -> StoreCompatibility | None:
@@ -159,13 +176,40 @@ def _check_pull_catalog(home: Path, source_slug: str | None) -> StoreCompatibili
     )
 
 
+def _pull_catalog_path(source_slug: str | None) -> str:
+    """The catalog of this build's provider store, below the source's directory."""
+
+    if source_slug is None:
+        raise ValueError("the pull catalog's path requires a source slug")
+    from metabrowser.cache.paths import source_directory, source_pulls_catalog
+
+    return source_pulls_catalog(source_slug).removeprefix(f"{source_directory(source_slug)}/")
+
+
+def _pull_catalog_remedy() -> str:
+    """Clear this build's store for the repository, and nothing another version keeps.
+
+    ``metab cache clean --source`` is not the remedy: it removes the whole source, and
+    with it what every other version of Metabrowser saved for the repository.
+    """
+
+    from metabrowser.builtin_plugins.github.gh_lists import cache_clear_command
+
+    return (
+        "Open the repository in Metabrowser and choose Reset saved data on its GitHub "
+        f"notice, or run `{cache_clear_command('', checkout=True)}` in a checkout of it. "
+        "Either clears only what this version of Metabrowser saved for the repository, "
+        "and the next refresh fetches it again."
+    )
+
+
 VERSIONED_STORES: Final[tuple[VersionedStore, ...]] = (
     VersionedStore(
         id="config",
         location="config",
-        relative_path="config.yml",
+        relative_path=_always("config.yml"),
         owner_module="metabrowser.cache.layout",
-        remedy=(
+        remedy=_always(
             "Upgrade Metabrowser to a release that reads this configuration format, "
             "or set METABROWSER_CONFIG_DIR to a different private absolute directory. "
             "Keep the newer configuration intact."
@@ -175,9 +219,9 @@ VERSIONED_STORES: Final[tuple[VersionedStore, ...]] = (
     VersionedStore(
         id="recent_targets",
         location="config",
-        relative_path="recent-targets.yml",
+        relative_path=_always("recent-targets.yml"),
         owner_module="metabrowser.recent_targets",
-        remedy=(
+        remedy=_always(
             "Upgrade Metabrowser to a release that reads this recent-targets format, "
             "or set METABROWSER_CONFIG_DIR to a different private absolute directory. "
             "Keep the newer file intact."
@@ -187,9 +231,9 @@ VERSIONED_STORES: Final[tuple[VersionedStore, ...]] = (
     VersionedStore(
         id="layout",
         location="cache",
-        relative_path="layout.yml",
+        relative_path=_always("layout.yml"),
         owner_module="metabrowser.cache.layout",
-        remedy=(
+        remedy=_always(
             "Upgrade Metabrowser to a release that reads this cache format, "
             "or set METABROWSER_CACHE_DIR to a different private absolute directory. "
             "Keep the newer cache intact."
@@ -199,12 +243,9 @@ VERSIONED_STORES: Final[tuple[VersionedStore, ...]] = (
     VersionedStore(
         id="pull_catalog",
         location="cache_source",
-        relative_path="pulls/catalog.sqlite3",
+        relative_path=_pull_catalog_path,
         owner_module="metabrowser.builtin_plugins.github.pull_catalog",
-        remedy=(
-            "Upgrade Metabrowser to read this catalog, or clear the affected source with "
-            "'metab cache clean --source <slug> --apply' and refresh it."
-        ),
+        remedy=_pull_catalog_remedy,
         check=_check_pull_catalog,
     ),
 )

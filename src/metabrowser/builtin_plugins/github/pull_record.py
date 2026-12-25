@@ -7,7 +7,7 @@ checks stand are its operational status, which changes without anyone touching t
 request and is kept apart from the record (:mod:`.pull_status`), so a check that
 finishes gives the record no new revision.
 It lives in the source's Model 3 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
-(``sources/<slug>/pulls/blobs/<h[:2]>/<h>.json`` indexed by ``blob_meta`` in
+(``blobs/<h[:2]>/<h>.json`` in the provider store, indexed by ``blob_meta`` in its
 ``catalog.sqlite3``), staged lock-free and committed via SQLite WAL ``BEGIN IMMEDIATE``
 with zero source-alias lock contention. Pydantic validates it on write and parses it
 on read; a record whose ``schema_version`` is not :data:`PULL_RECORD_SCHEMA` is
@@ -498,7 +498,7 @@ def serialize_pull_record(record: PullRecord) -> bytes:
 
 
 def ensure_pulls_directory(home: Path, slug: str) -> None:
-    """Create or verify the source's ``pulls`` directory, inside a published source only.
+    """Create or verify this build's provider store, inside a published source only.
 
     A source directory is published whole, with its ``source.yml``, by a mirror's
     acquisition or a checkout's first write (:mod:`.checkout`). So a write under a slug no
@@ -549,14 +549,16 @@ def _clear_process_caches(home: Path, slug: str) -> None:
 
 
 def clear_pulls(home: Path, slug: str) -> int:
-    """Remove every entry of the source's ``pulls`` directory; how many. Blocking.
+    """Remove every entry of this build's provider store of the source; how many. Blocking.
 
-    That directory is this plugin's whole cache of the repository: ``catalog.sqlite3``
-    (with its WAL sidecars, statuses, operational tables, and ``blob_meta``) and
-    ``blobs/`` (records, changed-file lists, checks, cores, timelines, stacks, and
-    labels), each fetched again when it is next wanted. The source's own records and its
-    store are the cache's and stay. A slug no source holds has nothing to clear, and
-    nothing is created for it.
+    That directory (:func:`~metabrowser.cache.paths.source_pulls_directory`) is this
+    build's whole cache of the repository: ``catalog.sqlite3`` (with its WAL sidecars,
+    statuses, operational tables, and ``blob_meta``) and ``blobs/`` (records,
+    changed-file lists, checks, cores, timelines, stacks, and labels), each fetched again
+    when it is next wanted. What another version of Metabrowser keeps for the repository
+    is in another directory and stays, as do the source's own records and its Git store,
+    which are the cache's. A slug no source holds has nothing to clear, and nothing is
+    created for it.
 
     It runs under the source's maintenance :class:`DirLock`, closing pooled SQLite
     connections first so no handle pins files or replays an old WAL over a fresh catalog.

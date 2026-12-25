@@ -20,6 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from metabrowser.cache.paths import SOURCES, source_pulls_catalog
+from metabrowser.cache.providers import provider_store_format
 from metabrowser.git.tree_source import GitPath
 from tests.git_pin_harness import git_env
 from tests.github_pull_fixture import CANONICAL, Origin
@@ -107,18 +109,26 @@ def test_golden_images_open_only_from_an_admitted_pair(
     from metabrowser.builtin_plugins.github import pull_catalog
     from metabrowser.builtin_plugins.github.pull_snapshot_cache import PULL_SNAPSHOTS_OP_KIND
 
-    catalogs = sorted((session.home / "sources").glob("*/pulls/catalog.sqlite3"))
-    assert len(catalogs) == 1, catalogs
-    slug = catalogs[0].parent.parent.name
+    listed = sorted(
+        source.name
+        for source in (session.home / SOURCES).iterdir()
+        if (session.home / source_pulls_catalog(source.name)).is_file()
+    )
+    assert len(listed) == 1, listed
+    (slug,) = listed
+    # The catalog's path as the build spells it, without what differs by run or format.
+    catalog = (
+        source_pulls_catalog(slug)
+        .replace(slug, "<SLUG>")
+        .replace(provider_store_format(), "<FORMAT>")
+    )
 
     def _snapshots_body() -> str:
         row = pull_catalog.read_pull_op(session.home, slug, PULL_SNAPSHOTS_OP_KIND, 7)
         assert row is not None
         return row.body
 
-    session.blocks.append(
-        f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
-    )
+    session.blocks.append(f"# {catalog} pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n")
 
     # The pull request gains a commit that adds an image, and a reader's refresh reads it.
     # Its bytes are a few of text, which the route serves by its name's type.
@@ -135,9 +145,7 @@ def test_golden_images_open_only_from_an_admitted_pair(
     assert refreshed.exit_code == 0, refreshed.stderr
     later = run_metab(("api", f"{ROUTE}?number=7", "-C", selected)).payload()["image_route"]
     assert later != first and f"right={head}" in later
-    session.blocks.append(
-        f"# sources/<SLUG>/pulls/catalog.sqlite3 pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n"
-    )
+    session.blocks.append(f"# {catalog} pull_ops(pull_snapshots, 7)\n{_snapshots_body()}\n\n")
     served = session.run("api", f"{later}&side=new&path={_wire('logo.png')}", "-C", selected)
     assert served.exit_code == 0, served.stdout
     assert served.stdout.endswith(f"status: 200\n{_LOGO.decode()}\n"), served.stdout

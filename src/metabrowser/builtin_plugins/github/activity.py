@@ -57,7 +57,7 @@ from pydantic import (
 )
 
 from metabrowser import kpress_adapter
-from metabrowser.builtin_plugins.github import pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import provider_format, pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source, ensure_resolved
 from metabrowser.builtin_plugins.github.contributors import (
@@ -201,7 +201,7 @@ _REPO_ACTIVITY_ROW_MAX_BYTES: Final[int] = 152 * 1024
 # ``repo_metadata`` + ``commit_attributions`` + ``contributor_profiles`` in one RO snapshot
 # with >10x headroom.
 ACTIVITY_READ_OPCODES: Final[int] = 500_000
-REPO_ACTIVITY_SCHEMA_VERSION: Final[int] = 1
+REPO_ACTIVITY_SCHEMA_VERSION: Final = provider_format.REPO_ACTIVITY_SCHEMA_VERSION
 
 _REPO_ACTIVITY_OP_PREFIX: Final = "repo_activity:"
 # Exact exclusive upper bound for B-tree range scan over ``repo_ops(key)`` (':' is 0x3A, ';' is 0x3B).
