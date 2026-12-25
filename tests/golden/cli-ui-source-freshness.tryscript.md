@@ -74,6 +74,23 @@ $ node tests/dom/source-freshness-session.js
 {
   "steps": [
     {
+      "step": "a qualified branch follows a new tip through the ordinary poll",
+      "requests": [
+        "GET /api/source/status If-None-Match: \"s1\""
+      ],
+      "timer": "slow",
+      "reloads": 1,
+      "repaints": 1,
+      "paint": {
+        "label": "Updating to topic…",
+        "tone": "refreshing",
+        "detail": "topic has moved, and this page follows it.",
+        "offer": null,
+        "error": null,
+        "details": null
+      }
+    },
+    {
       "step": "open a stale page",
       "requests": [
         "GET /api/source/status",

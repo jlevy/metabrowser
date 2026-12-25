@@ -689,9 +689,12 @@ check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
    Forward again with the bare brackets.
    Hold Shift on the page and check that hints appear only on the enabled arrows.
    Type a bracket in Find and confirm that the page stays put.
-   Click the title-bar link icon, then paste into a text field and check that it
-   contains the address of `deep.md`. Click the address text to verify that the same URL
-   is selectable and opens in the default browser.
+   Narrow the window until the title bar shortens the address text.
+   Click the link icon and check that it briefly shows a checkmark while the address
+   stays visible as plain text.
+   Paste into a text field and check for the full local URL of `deep.md`. Click the
+   outward arrow beside the link icon and verify that the default browser opens that
+   same URL.
 2. **Find and zoom.** Command-F opens the find bar over the page, typing `deep`
    highlights it, and Command-G moves to the next match.
    Zoom In (Command-=) and Zoom Out (Command-Minus) zoom the page, and Actual Size

@@ -815,17 +815,22 @@ const result = {};
 try {
   await chrome.send("Page.enable");
   await chrome.send("Network.enable");
+  // Exercise an existing global-pin client. The source-qualified client has its own trace.
+  const blockedBase = ["*/static/source-qualified.js*"];
+  await chrome.send("Network.setBlockedURLs", { urls: blockedBase });
   // So a request's initiator carries its script's stack, and names its caller.
   await chrome.send("Runtime.enable");
   await chrome.send("Page.addScriptToEvaluateOnNewDocument", { source: LAYOUT_PROBE });
 
   // Keep the server's button unhydrated for its accessibility-tree read.
-  await chrome.send("Network.setBlockedURLs", { urls: ["*source-ref-selector.js*"] });
+  await chrome.send("Network.setBlockedURLs", {
+    urls: [...blockedBase, "*source-ref-selector.js*"],
+  });
   await chrome.send("Page.navigate", { url: `${server.base}/view/README.md` });
   await chrome.waitFor(`${SELECTOR} !== null && ${ROWS}.length > 0`);
   result.names = { firstPaint: await chooserName() };
   result.names.unhydrated = await chrome.evaluate(`!${MOUNTED}`);
-  await chrome.send("Network.setBlockedURLs", { urls: [] });
+  await chrome.send("Network.setBlockedURLs", { urls: blockedBase });
 
   // 1. The working tree's page.
   result.workingTreeLoadMs = await load("/view/README.md");

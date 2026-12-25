@@ -101,11 +101,12 @@
       setState(state) {
         available.back = state?.back === true;
         available.forward = state?.forward === true;
+        reportInterfaceFont();
       },
     });
     host.MetabrowserNativeNavigation = bridge;
 
-    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean}} message */
+    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "clean" | "system"}} message */
     const post = (message) => {
       if (host.MetabrowserNativeNavigation !== bridge) {
         return false;
@@ -118,6 +119,19 @@
         return false;
       }
     };
+
+    function reportInterfaceFont() {
+      const font = document.documentElement.getAttribute("data-app-font");
+      if (font === "clean" || font === "system") {
+        post({ kind: "interface-font", font });
+      }
+    }
+
+    const fontObserver = new MutationObserver(reportInterfaceFont);
+    fontObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-app-font"],
+    });
 
     /** @param {"back" | "forward"} direction @param {string} key @param {number} order */
     function register(direction, key, order) {
@@ -154,6 +168,7 @@
     post({ kind: "state" });
 
     return () => {
+      fontObserver.disconnect();
       unsubscribe();
       releaseBack();
       releaseForward();
@@ -166,6 +181,52 @@
     };
   }
 
+  // The first paint reads the cookie in the server bootstrap. Once shell tools
+  // are loaded, keep existing windows in step with later preference changes.
+  function followInterfaceFont() {
+    const select = /** @type {HTMLSelectElement | null} */ (
+      document.getElementById("app-font-select")
+    );
+    if (!select) {
+      return () => {};
+    }
+    const host = /** @type {Window & {
+      getStoredInterfaceFont?(): string,
+      applyInterfaceFont?(font: string, persist: boolean): void,
+    }} */ (window);
+    const { getStoredInterfaceFont, applyInterfaceFont } = host;
+    if (!getStoredInterfaceFont || !applyInterfaceFont) {
+      return () => {};
+    }
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const sync = () => {
+      const stored = getStoredInterfaceFont();
+      const selected = Array.from(select?.options ?? []).find((option) => option.value === stored);
+      const font = selected?.value ?? select?.options[0]?.value;
+      if (font && document.documentElement.getAttribute("data-app-font") !== font) {
+        applyInterfaceFont(font, false);
+      }
+    };
+    window.addEventListener("focus", sync, options);
+    window.addEventListener("pageshow", sync, options);
+    window.cookieStore?.addEventListener(
+      "change",
+      (event) => {
+        if (
+          [...event.changed, ...event.deleted].some(
+            (cookie) => cookie.name === "metabrowser.interfaceFont",
+          )
+        ) {
+          sync();
+        }
+      },
+      options,
+    );
+    sync();
+    return () => controller.abort();
+  }
+
   /**
    * @param {{shortcuts: MetabrowserPublicShortcutRegistry, shell: ShellKeymapShell}} options
    */
@@ -175,6 +236,7 @@
     }
     const { shortcuts, shell } = options;
     const releaseNativeHistory = bindNativeHistory(shortcuts);
+    const releaseInterfaceFont = followInterfaceFont();
     /** @type {Map<string, {label: string, order: number, release: () => void, target: MetabrowserPublicShortcutTarget}>} */
     const viewTabs = new Map();
     /** Commands registered only while their control exists: `W`.
@@ -698,6 +760,7 @@
       }
       shortcuts.batch(() => {
         releaseNativeHistory();
+        releaseInterfaceFont();
         for (const key of Array.from(viewTabs.keys())) {
           releaseViewTab(key);
         }

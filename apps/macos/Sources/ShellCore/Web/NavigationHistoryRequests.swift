@@ -21,6 +21,7 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
         case history(Direction, url: String)
         case reveal(Bool, url: String)
         case label(Label)
+        case interfaceFont(Bool, url: String)
     }
 
     private let onRequest: (WKWebView, WKFrameInfo, Request) -> Void
@@ -54,6 +55,9 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
                 return nil
             }
             return .reveal(flag.boolValue, url: url)
+        case "interface-font":
+            guard let font = fields["font"] as? String, font == "clean" || font == "system" else { return nil }
+            return .interfaceFont(font == "system", url: url)
         case "label":
             guard let title = fields["title"] as? String, !title.isEmpty, title.utf8.count <= 512
             else { return nil }

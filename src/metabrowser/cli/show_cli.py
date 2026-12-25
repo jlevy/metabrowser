@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import typer
 
@@ -41,18 +42,22 @@ from metabrowser.view_routes import (
     COMMIT_ROUTE_PREFIX,
     PULL_ROUTE_PREFIX,
     STACK_ROUTE_PREFIX,
+    TREE_ROUTE_PREFIX,
     VIEW_ROUTE_PREFIX,
     PullRoute,
     StackRoute,
+    TreeRoute,
     decode_safe_commit_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
+    decode_tree_route,
     format_commit_href,
     format_inventory_view_href,
     format_pull_href,
     format_pulls_href,
     format_stack_href,
+    format_tree_href,
     parse_pulls_selection,
 )
 
@@ -591,6 +596,9 @@ async def _ashow_prepared(
     commit = None
     pull: PullRoute | None = None
     stack: StackRoute | None = None
+    tree: TreeRoute | None = None
+    tree_address = ""
+    tree_entry = ""
     pull_list = parse_pulls_selection(path)
     native_selection: str | None = None
     git_wire: str | None = None
@@ -607,8 +615,33 @@ async def _ashow_prepared(
         stack = decode_safe_stack_route(_encoded_route(path, display_path))
         if stack is None:
             raise CLIError(f"{display_path} is not a route this grammar accepts")
+    elif path.startswith(TREE_ROUTE_PREFIX):
+        parts = urlsplit(path)
+        tree = decode_tree_route(_encoded_route(parts.path, display_path))
+        if tree is None:
+            raise CLIError(f"{display_path} is not a route this grammar accepts")
+        tree_address = urlunsplit(("", "", format_tree_href(tree), parts.query, parts.fragment))
+        if entries := parse_qs(parts.query, keep_blank_values=True).get("_mb_entry"):
+            if (
+                len(entries) != 1
+                or not tree.path
+                or tree.source.kind == "worktree"
+                or not entries[0]
+            ):
+                raise CLIError(f"{display_path} is not a route this grammar accepts")
+            tree_entry = entries[0]
 
-    if commit is not None:
+    if tree is not None:
+        route, params = "/api/file", {"tree_view": format_tree_href(tree)}
+        if tree_entry:
+            from metabrowser.git.tree_source import GitPath
+
+            params = {
+                "_mb_source": format_tree_href(TreeRoute(tree.source)),
+                "path": f"{GitPath.from_segments(*tree.path).to_wire()}/{tree_entry}",
+            }
+        needs_index = tree.source.kind == "worktree" and not tree.path
+    elif commit is not None:
         revision, inner = commit
         params = {"revision": revision}
         if inner:
@@ -700,7 +733,19 @@ async def _ashow_prepared(
     payload = normalize_payload(payload, ctx)
 
     obj: Reference | None
-    if commit is not None:
+    if tree is not None:
+        shown_route = tree_address
+        identity = payload.get("path", "")
+        if not isinstance(identity, str):
+            raise CLIError(f"{display_path} returned an unexpected path identity")
+        obj = Reference(
+            type="folder" if payload.get("type") == "folder" else "file",
+            id="" if identity in ("", ".") else identity,
+        )
+        kind = str(payload.get("kind", "unknown"))
+        views = payload.get("views")
+        model = _describe_model(payload)
+    elif commit is not None:
         revision, inner = commit
         shown_route = format_commit_href(revision, inner)
         obj = Reference(type="commit", id=_commit_object_id(payload, revision))

@@ -210,9 +210,13 @@ const sdkPath = path.join(repoRoot, "src", "metabrowser", "static", "plugin-sdk.
 vm.runInContext(fs.readFileSync(sdkPath, "utf-8"), sandbox, {
   filename: "plugin-sdk.js",
 });
+const sdkViewsPath = path.join(repoRoot, "src", "metabrowser", "static", "plugin-sdk-views.js");
+vm.runInContext(fs.readFileSync(sdkViewsPath, "utf-8"), sandbox, {
+  filename: "plugin-sdk-views.js",
+});
 
 if (!sandbox.metabrowser || typeof sandbox.metabrowser.fetchKpressRender !== "function") {
-  fail("plugin-sdk.js did not expose metabrowser.fetchKpressRender");
+  fail("plugin-sdk-views.js did not expose metabrowser.fetchKpressRender");
 }
 
 sandbox.metabrowser

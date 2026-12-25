@@ -42,14 +42,20 @@ def test_golden_qualified_checkout_reads(tmp_path: Path, monkeypatch: pytest.Mon
     branch = "/api/file?tree_view=/tree/branch/feature/FEATURE.md"
     revision = f"/api/file?tree_view=/tree/rev/{original}/FEATURE.md"
     before = run_metab(["api", branch, "--root", str(checkout)])
+    show = run_metab(["show", "/tree/branch/feature/FEATURE.md", "--root", str(checkout)])
     git(checkout, "update-ref", "refs/heads/feature", updated)
     after = run_metab(["api", branch, "--root", str(checkout)])
     fixed = run_metab(["api", revision, "--root", str(checkout)])
     check_golden(
         "cli-qualified-checkout-files.txt",
         "\n".join(
-            result.block(f"api '{route}' --root CHECKOUT")
-            for route, result in ((branch, before), (branch, after), (revision, fixed))
+            (
+                show.block("show /tree/branch/feature/FEATURE.md --root CHECKOUT"),
+                *(
+                    result.block(f"api '{route}' --root CHECKOUT")
+                    for route, result in ((branch, before), (branch, after), (revision, fixed))
+                ),
+            )
         ),
     )
 
