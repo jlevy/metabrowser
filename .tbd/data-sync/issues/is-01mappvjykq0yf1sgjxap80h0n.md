@@ -3,9 +3,9 @@ type: is
 id: is-01mappvjykq0yf1sgjxap80h0n
 title: Audit all views so breathing loading skeletons only render while work is actively in flight
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 7
+version: 8
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -18,8 +18,12 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:39:43.698Z
-updated_at: 2026-12-25T14:32:57.586Z
+updated_at: 2026-12-25T18:28:31.262Z
 started_at: 2026-12-25T14:19:18.014Z
+closed_at: 2026-12-25T18:28:31.262Z
+close_reason: Merged to main in https://github.com/jlevy/metabrowser/pull/1233
+resolution: null
+duplicate_of: null
 ---
 Systematically verify describeRepoStanding, repo-pulse-panel, pull-page, pulls-panel, object-list, pulse-view, activity-view, and contributors-view never render breathing loading skeletons on terminal, paused, or format-error states.
 
