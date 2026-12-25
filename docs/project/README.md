@@ -101,6 +101,14 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [Online performance and offline graceful handling](specs/active/plan-2026-12-25-online-offline-graceful-handling.md):
+  approved six-layer plan (`mb-wh0i`; `D1`–`D7` settled) building a three-chokepoint
+  fault-injection harness, fixing verified Blocker/High offline bugs, introducing an
+  app-scoped `ConnectivityCoordinator` with sleep/wake recovery and SSE heartbeat
+  watchdog, adding `GET /api/health` and the Cloud Status popover with MenuMeters
+  telemetry and embedded event-log minibrowser, splitting GitHub REST/GraphQL budgets
+  and trust-safe HTTP caching, and adding macOS `NWPathMonitor`, mirror session restore,
+  and CLI offline continuity
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   plan (`mb-3wyd`; implementation `mb-9oao`, epic `mb-x0ay`) giving each GitHub provider
   format its own directory in a source, named by a format id the build derives from its

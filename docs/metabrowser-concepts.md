@@ -21,10 +21,13 @@ whole repository.
 | A repository opened by GitHub URL | A **mirror**, a bare Git repository in Metabrowser’s cache | Fetches can update available branches and pull-request heads. A selected commit still has fixed content |
 
 Use a commit ID to repeat an inspection after a branch or tag moves.
-A mirror has no working tree of its own.
+A mirror has no working tree of its own, and because its Git objects and pull-request
+catalog live in Metabrowser’s local cache, saved files, history, diffs, and reviews stay
+readable even when you go offline.
 Metabrowser can also inspect a pinned commit from an existing checkout without switching
 branches or clearing local edits.
 See [Browsing Files](reference-files.md), [Browsing History](reference-git-history.md),
+[Stay Fast Online and Graceful Offline](metabrowser-system-design.md#stay-fast-online-and-graceful-offline),
 and [Open Modes](project/architecture/arch-open-modes.md).
 
 ## Addresses and Selections
