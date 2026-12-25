@@ -193,6 +193,15 @@ completion. Keep Linear current as [Linear](docs/dev-workflow.md#linear) describ
 work’s bead sits under its effort epic, the pull request is recorded on that epic, and
 the epic is `in_progress` while the work is open.
 
+Never stop, ask for routine confirmation, or hand off while CI is failing, cancelled, or
+conflicting with `main` on any pull request or stack you own, because unresolved CI
+leaves the user policing mechanical recovery that the agent can finish directly.
+Diagnose the failure, fix or rebase on the owning layer (cascading upstack for stacks),
+push, and watch `ci-ok` to green, advancing through the tbd review-and-merge workflow by
+default; stop only when blocked by a genuine design decision, a missing policy grant, or
+an external failure you cannot resolve.
+See [Pull Requests](docs/dev-workflow.md#pull-requests).
+
 Merge into `main` only when `main` is green and the pull request’s latest `ci-ok`
 passed.
 
