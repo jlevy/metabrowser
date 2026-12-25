@@ -699,25 +699,28 @@ close the class at the mechanism or contract level:
   owner token inside the mechanism or return a typed outcome.
   Callers should not guess what happened by inspecting `undefined` or comparing shared
   mutable fields.
-- **Scope lifetimes and cancellation explicitly.** Separate request-scoped or detached
-  work from process-global mutable counters, never cache request-owned handles or leases
-  across requests, and bind background tasks and timers to an explicit scope or
-  cancellation token torn down on exit.
+- **Scope lifetimes and cancellation explicitly.** Separate request-scoped, detached, or
+  view-scoped work from shared mutable state (such as process-global counters or task
+  maps), never cache request-owned handles or leases across requests, and bind
+  background tasks, timers, and `finally` cleanup to an explicit scope or owner token
+  torn down on exit. Unscoped work outlives its owner and cancels, clobbers, or leaks
+  into a later request or view.
 - **Encode multi-phase ordering in pure state machines with synchronous handoffs.** Keep
   phase and direction invariants (such as gesture tracking, scroll probes, or transient
   UI transitions) in a pure state machine where illegal combinations are
   unrepresentable, and perform order-sensitive dispatch synchronously before yielding to
   competing event handlers.
 
-Finish the post-fix review with three concrete actions:
+Finish the post-fix review with these actions:
 
 1. Audit sibling surfaces that share the same primitive, store, or lifecycle boundary
    for the same interleaving.
 2. Land the structural hardening when it is local and clear, or file a tracked bead
    naming the construction when changing the underlying API belongs in its own focused
    change.
-3. Add any newly discovered race pattern or construction to this list, and delete an
-   item once the underlying mechanism can no longer produce it.
+3. When a race exposes a recurring pattern not yet covered here, add the construction to
+   this list; prune a codebase example once its mechanism can no longer produce that
+   race, and delete a bullet if its rule no longer holds.
 
 ## Python
 
