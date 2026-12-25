@@ -68,6 +68,11 @@ with the browser before setting them up.
   JavaScript interface to your browser or the Mac app, currently in developer preview.
   [Plugins](docs/plugin-quickstart.md) add views for files and directories with web code
   and optional Python data handlers.
+- **Fast online, resilient offline.** While online, Metabrowser fetches and prefetches
+  within rate-limit headroom for instant transitions; when disconnected or on flaky
+  networks, cached local mirrors, Git history, diffs, pull requests, and search stay
+  usable from disk. See
+  [Stay Fast Online and Graceful Offline](docs/metabrowser-system-design.md#stay-fast-online-and-graceful-offline).
 - **CLI for agents.** Run `metab docs` for the installed manuals and `metab open TARGET`
   to show someone a page.
 - **Keyboard navigation.** Use one-key shortcuts for common actions.
