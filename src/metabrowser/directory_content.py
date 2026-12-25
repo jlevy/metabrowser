@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
 from metabrowser.content_errors import ContentUnavailableError
-from metabrowser.source import ContentRef, SourceSession, get_source_session
+from metabrowser.source import (
+    ContentRef,
+    SourceLease,
+    SourceSession,
+    as_git_revision_subject,
+    get_source_session,
+)
 
 PathParts = tuple[bytes, ...]
 
@@ -128,6 +136,55 @@ class DirectoryRef:
         """Encode a relative name in this source's wire format without a lookup."""
         parts = _relative_parts(self.parts, relative)
         return None if parts is None else self._reader.identity(parts)
+
+    @asynccontextmanager
+    async def detached(self) -> AsyncGenerator[DirectoryRef]:
+        """Yield a directory handle that can outlive a request-scoped read's teardown."""
+        if not self._session.request_scoped:
+            yield self
+            return
+        pin = as_git_revision_subject(self._session.subject)
+        if pin is None:
+            detached_session = SourceSession(
+                self._session.subject,
+                self._session.generation,
+                SourceLease(generation=self._session.generation),
+                request_scoped=True,
+            )
+            try:
+                reader = self._session.subject.content.directory_reader()
+                yield DirectoryRef(self.parts, reader, detached_session)
+            finally:
+                detached_session.close()
+            return
+        from metabrowser.git.tree_source import GitRevisionSubject, GitTreeSource
+
+        tree = GitTreeSource(
+            target=pin.tree_source.target,
+            root_tree_oid=pin.tree_oid,
+            max_files=pin.tree_source.max_files,
+        )
+        if pin.tree_source.shared_root_index is not None:
+            tree.share_root_index(pin.tree_source.shared_root_index)
+        detached_subject = GitRevisionSubject(
+            commit_oid=pin.commit_oid,
+            tree_oid=pin.tree_oid,
+            content=tree,
+            store_identity=pin.store_identity,
+            ref=pin.ref,
+        )
+        detached_session = SourceSession(
+            detached_subject,
+            self._session.generation,
+            SourceLease(generation=self._session.generation),
+            request_scoped=True,
+        )
+        try:
+            reader = detached_subject.content.directory_reader()
+            yield DirectoryRef(self.parts, reader, detached_session)
+        finally:
+            detached_session.close()
+            await tree.aclose()
 
     async def _lookup(self, parts: PathParts) -> DirectoryEntry | None:
         self.require_active()

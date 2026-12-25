@@ -121,6 +121,7 @@ class FileAgesService:
         self._answers: OrderedDict[_Key, RevisionAges] = OrderedDict()
         self._cut_at: dict[_Key, float] = {}
         self._jobs: dict[_Key, asyncio.Task[None]] = {}
+        self._qualified_jobs: set[_Key] = set()
         self._failures: OrderedDict[_Key, tuple[float, str]] = OrderedDict()
 
     @staticmethod
@@ -133,7 +134,14 @@ class FileAgesService:
 
         return self._answers.get(self._key(target, commit))
 
-    def request(self, target: RepositoryStoreTarget, commit: str, names: NamesSource) -> AgesStatus:
+    def request(
+        self,
+        target: RepositoryStoreTarget,
+        commit: str,
+        names: NamesSource,
+        *,
+        keep_on_switch: bool = False,
+    ) -> AgesStatus:
         """The answer for *commit*, or the state of getting it. Never waits on Git.
 
         The first request for a commit starts its read as a task on the running loop;
@@ -148,6 +156,8 @@ class FileAgesService:
         if not availability.available:
             return AgesStatus("unavailable", reason=availability.reason, hint=availability.hint)
         key = self._key(target, commit)
+        if keep_on_switch and key in self._jobs:
+            self._qualified_jobs.add(key)
         answer = self._answers.get(key)
         if answer is not None:
             # A cut answer is read again once its window has passed, and served as it is
@@ -161,6 +171,8 @@ class FileAgesService:
                 and not self._failed_recently(key)
             ):
                 self._start(key, target, commit, names)
+                if keep_on_switch:
+                    self._qualified_jobs.add(key)
             self._answers.move_to_end(key)
             return AgesStatus("ready" if answer.complete else "partial", ages=answer)
         if key in self._jobs:
@@ -171,6 +183,8 @@ class FileAgesService:
                 return AgesStatus("failed", reason=failure[1])
             del self._failures[key]
         self._start(key, target, commit, names)
+        if keep_on_switch:
+            self._qualified_jobs.add(key)
         return AgesStatus("dating")
 
     def _failed_recently(self, key: _Key) -> bool:
@@ -194,6 +208,7 @@ class FileAgesService:
             # A read cancelled and asked for again is a newer task under the same key.
             if self._jobs.get(key) is done:
                 del self._jobs[key]
+                self._qualified_jobs.discard(key)
 
         task.add_done_callback(finished)
 
@@ -278,7 +293,10 @@ class FileAgesService:
     def cancel(self, target: RepositoryStoreTarget, commit: str) -> None:
         """Stop *commit*'s read when it is running, as its page goes."""
 
-        task = self._jobs.pop(self._key(target, commit), None)
+        key = self._key(target, commit)
+        if key in self._qualified_jobs:
+            return
+        task = self._jobs.pop(key, None)
         if task is not None:
             task.cancel()
 
