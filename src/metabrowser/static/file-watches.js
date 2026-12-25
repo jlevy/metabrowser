@@ -23,6 +23,10 @@
     return;
   }
 
+  const WATCH_REQUEST_TIMEOUT_MS = 10_000;
+  const WATCH_RETRY_BASE_MS = 1_000;
+  const WATCH_RETRY_MAX_MS = 30_000;
+
   /** @typedef {MetabrowserFileChange} FileChange */
   /** @typedef {MetabrowserFileWatchState} WatchState */
   /** @typedef {MetabrowserFileWatchListener} WatchListener */
@@ -35,6 +39,8 @@
    *   reason: string | null,
    *   asked: number,
    *   sentOn: string | null,
+   *   retryTimer: ReturnType<typeof setTimeout> | null,
+   *   retryAttempt: number,
    * }} Watch
    */
 
@@ -45,11 +51,19 @@
    *   post: (body: Record<string, unknown>) => Promise<WatchAnswer>,
    *   connection?: string | null,
    *   hidden?: boolean,
+   *   setTimeout?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>,
+   *   clearTimeout?: (handle: ReturnType<typeof setTimeout>) => void,
+   *   retryBaseMs?: number,
+   *   retryMaxMs?: number,
    * }} deps
    */
   function createFileWatches(deps) {
     let connection = deps.connection ?? null;
     let hidden = deps.hidden ?? false;
+    const scheduleTimer = deps.setTimeout ?? ((callback, delayMs) => setTimeout(callback, delayMs));
+    const cancelTimer = deps.clearTimeout ?? ((handle) => clearTimeout(handle));
+    const retryBaseMs = deps.retryBaseMs ?? WATCH_RETRY_BASE_MS;
+    const retryMaxMs = deps.retryMaxMs ?? WATCH_RETRY_MAX_MS;
     /** @type {Map<string, Watch>} */
     const watches = new Map();
     // Each path's last request, so an unregistration and the registration after it reach
@@ -57,6 +71,33 @@
     /** @type {Map<string, Promise<unknown>>} */
     const lastRequest = new Map();
     let asks = 0;
+
+    /** @param {Watch} watch */
+    function clearRetry(watch) {
+      if (watch.retryTimer !== null) {
+        cancelTimer(watch.retryTimer);
+        watch.retryTimer = null;
+      }
+    }
+
+    /**
+     * @param {string} path
+     * @param {Watch} watch
+     */
+    function scheduleRetry(path, watch) {
+      clearRetry(watch);
+      if (connection === null || hidden || watches.get(path) !== watch) {
+        return;
+      }
+      const delayMs = Math.min(retryMaxMs, retryBaseMs * 2 ** watch.retryAttempt);
+      watch.retryAttempt += 1;
+      watch.retryTimer = scheduleTimer(() => {
+        watch.retryTimer = null;
+        if (watches.get(path) === watch && connection !== null && !hidden) {
+          register(path, watch);
+        }
+      }, delayMs);
+    }
 
     /**
      * @param {string} path
@@ -130,6 +171,7 @@
      * @param {Watch} watch
      */
     function register(path, watch) {
+      clearRetry(watch);
       // An answer still to come is for a registration this one replaces.
       watch.asked = ++asks;
       if (connection === null || hidden) {
@@ -147,8 +189,9 @@
         (answer) => settle(path, watch, ask, answer),
         () => {
           if (watches.get(path) === watch && watch.asked === ask) {
-            // The next snapshot registers it again.
+            watch.sentOn = null;
             setState(watch, "waiting", "unreachable");
+            scheduleRetry(path, watch);
           }
         },
       );
@@ -166,6 +209,8 @@
       }
       const body = /** @type {{generation?: unknown, code?: unknown} | null} */ (answer.body);
       if (answer.status === 200) {
+        watch.retryAttempt = 0;
+        clearRetry(watch);
         const generation = typeof body?.generation === "string" ? body.generation : null;
         const held = watch.generation;
         watch.generation = generation;
@@ -223,6 +268,8 @@
             reason: null,
             asked: 0,
             sentOn: null,
+            retryTimer: null,
+            retryAttempt: 0,
           };
           watches.set(path, watch);
           register(path, watch);
@@ -232,6 +279,7 @@
           if (!owned.listeners.delete(listener) || owned.listeners.size > 0) {
             return;
           }
+          clearRetry(owned);
           if (watches.get(path) === owned) {
             watches.delete(path);
           }
@@ -249,6 +297,8 @@
       connected(id) {
         connection = id;
         for (const [path, watch] of watches) {
+          clearRetry(watch);
+          watch.retryAttempt = 0;
           // The connection a registration was sent on has ended with its stream.
           watch.sentOn = null;
           register(path, watch);
@@ -267,11 +317,27 @@
         }
         hidden = now;
         for (const [path, watch] of watches) {
+          clearRetry(watch);
           if (hidden) {
             watch.asked = ++asks;
             void unregister(path, watch);
             setState(watch, "waiting", "hidden");
           } else {
+            watch.retryAttempt = 0;
+            register(path, watch);
+          }
+        }
+      },
+
+      /** Resume unreachable watch registrations immediately on browser connectivity return. */
+      online() {
+        if (connection === null || hidden) {
+          return;
+        }
+        for (const [path, watch] of watches) {
+          if (watch.state === "waiting" && watch.reason === "unreachable") {
+            clearRetry(watch);
+            watch.retryAttempt = 0;
             register(path, watch);
           }
         }
@@ -442,19 +508,32 @@
    * @returns {Promise<WatchAnswer>}
    */
   async function post(body) {
-    const response = await fetch("/api/events/watch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    /** @type {unknown} */
-    let answer = null;
-    try {
-      answer = await response.json();
-    } catch {
-      answer = null;
-    }
-    return { status: response.status, body: answer };
+    /** @param {AbortSignal | undefined} signal */
+    const send = async (signal) => {
+      const response = await fetch("/api/events/watch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      });
+      /** @type {unknown} */
+      let answer = null;
+      try {
+        answer = await response.json();
+      } catch {
+        answer = null;
+      }
+      return { status: response.status, body: answer };
+    };
+    const deadline = window.MetabrowserRequestErrors?.withRequestDeadline;
+    const canDeadline =
+      typeof deadline === "function" &&
+      typeof AbortSignal === "function" &&
+      typeof AbortSignal.timeout === "function" &&
+      typeof AbortSignal.any === "function";
+    const timeoutMs =
+      Number(window.METABROWSER_SETTINGS?.STATUS_REQUEST_TIMEOUT_MS) || WATCH_REQUEST_TIMEOUT_MS;
+    return canDeadline ? deadline(send, { timeoutMs }) : send(undefined);
   }
 
   const doc = typeof document === "undefined" ? null : document;
@@ -473,6 +552,9 @@
       doc?.addEventListener("visibilitychange", () =>
         made.hidden(doc.visibilityState === "hidden"),
       );
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("online", () => made.online());
+      }
       shared = made;
     }
     return shared;

@@ -9,6 +9,7 @@ import typer
 from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import (
     attach_global_options,
+    offline_option,
     prepare_command_context,
     validate_open_in,
 )
@@ -61,9 +62,10 @@ def _open_action(
         "--event-log",
         help="Open Metabrowser's own event log directory instead of a path.",
     ),
+    offline: bool = offline_option(),
 ) -> None:
     """Open a folder, file, or GitHub URL in the app or a browser."""
-    context = prepare_command_context(ctx, allow_config_dir=False)
+    context = prepare_command_context(ctx, allow_config_dir=False, offline=offline)
     if open_in == "browser" and app_bundle_id is not None:
         ctx.fail("--app-bundle-id is not valid with --open-in browser, which looks for no app")
     resolved_target, log_dir = resolve_target_or_event_log(

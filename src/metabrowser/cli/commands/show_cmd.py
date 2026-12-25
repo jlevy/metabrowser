@@ -12,6 +12,7 @@ from metabrowser.cli.core.options import (
     DEFAULT_INDEX_TIMEOUT_S,
     attach_global_options,
     is_option_explicit,
+    offline_option,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import (
@@ -86,9 +87,10 @@ def _show_action(
         "--allow-edits",
         help="Publish the mutations capability as enabled.",
     ),
+    offline: bool = offline_option(),
 ) -> None:
     """Show route, kind, views, and model for one selection."""
-    context = prepare_command_context(ctx, use_cache_lease=True)
+    context = prepare_command_context(ctx, use_cache_lease=True, offline=offline)
     explicit_root = is_option_explicit(ctx, "root")
     fmt = context.output_format
 

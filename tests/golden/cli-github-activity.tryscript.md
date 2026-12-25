@@ -1161,7 +1161,7 @@ status: 200
   "next_after": null,
   "complete": false,
   "truncated": false,
-  "generation": "4e7a4b5cf2514338",
+  "generation": "74b840927985a2b0",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -1219,7 +1219,7 @@ api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z
 status: 200
 {
   "is_repo": true,
-  "generation": "817345021c72722b",
+  "generation": "9e7676b95fdb77bf",
   "item": {
     "type": "event",
     "id": "pull-request/41/merged@2026-09-16T12:00:00Z",

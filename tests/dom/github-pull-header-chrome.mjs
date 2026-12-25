@@ -1809,7 +1809,7 @@ const RUN_BADGE = `async (live, width) => {
     return source.slice(at, source.indexOf(end, at) + end.length);
   };
   const flagRunEndedBadge = new Function(
-    take("function flagRunEndedBadge() {", "\\n}\\n") + "\\nreturn flagRunEndedBadge;",
+    take("function flagRunEndedBadge(clean) {", "\\n}\\n") + "\\nreturn flagRunEndedBadge;",
   )();
   if (!window.MetabrowserViewHeader) {
     new Function(await served("view-header.js"))();

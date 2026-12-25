@@ -4128,6 +4128,1197 @@ async function scenarioGithubOfflineResilienceInvariants() {
   };
 }
 
+/** Scenario 11: SSE named heartbeat + silence watchdog + wake recovery + R30 stream/index-progress (`R24`, `R30`). */
+async function scenarioSseWatchdogWakeAndStreamRecovery() {
+  const appSource = fs.readFileSync(resolveProductionPath("static/app.js"), "utf8");
+  const liftDecl = (/** @type {RegExp} */ pattern, /** @type {string} */ label) => {
+    const match = appSource.match(pattern);
+    assert.ok(match, `expected to extract ${label} from app.js`);
+    return match[0];
+  };
+  const liftFn = (/** @type {string} */ name) =>
+    liftDecl(
+      new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"),
+      `function ${name}`,
+    );
+
+  const harness = createConnectivityHarness({ nowMs: Date.parse("2026-12-25T12:00:00Z") });
+  const reqErrCtx = vm.createContext({
+    AbortSignal: harness.AbortSignal,
+    DOMException,
+    window: {},
+  });
+  reqErrCtx.window = reqErrCtx;
+  loadProductionScript("static/request-error.js", reqErrCtx);
+
+  /** @type {string[]} */
+  const sseStates = [];
+  let catalogStarts = 0;
+  let indexProgressFetches = 0;
+  let liveBadge = { className: "file-header-badge badge-live", textContent: "Live" };
+  const ctx = harness.createBrowserContext({
+    console: { warn() {}, error() {}, log() {} },
+    DOMException,
+    CustomEvent: class {
+      /** @param {string} type @param {{detail?: unknown}} [init] */
+      constructor(type, init) {
+        this.type = type;
+        this.detail = init?.detail;
+      }
+    },
+    Map,
+    Math,
+    Number,
+    Object,
+    Promise,
+    Set,
+    String,
+    JSON,
+    encodeURIComponent,
+    document: {
+      get visibilityState() {
+        return harness.document.visibilityState;
+      },
+      addEventListener: harness.document.addEventListener,
+      removeEventListener: harness.document.removeEventListener,
+      querySelector: (/** @type {string} */ sel) =>
+        sel === ".file-header-badge.badge-live" && liveBadge.className.includes("badge-live")
+          ? liveBadge
+          : null,
+      getElementById: () => null,
+    },
+    METABROWSER_SOURCE_KIND: "filesystem",
+    METABROWSER_SETTINGS: {
+      sse_heartbeat_interval_ms: 15_000,
+      STATUS_REQUEST_TIMEOUT_MS: 10_000,
+      INDEX_PROGRESS_POLL_MS: 1_000,
+    },
+    _METABROWSER_SETTINGS: {
+      STATUS_REQUEST_TIMEOUT_MS: 10_000,
+      INDEX_PROGRESS_POLL_MS: 1_000,
+    },
+    MetabrowserRequestErrors: reqErrCtx.MetabrowserRequestErrors,
+    INDEX_PROGRESS_POLL_MS: 1_000,
+    pageConnections: { suspended: () => false, defer() {} },
+    quickFileCatalogFeed: {
+      start() {
+        catalogStarts += 1;
+      },
+      onSentinelSnapshot() {},
+      onCatalogChange() {},
+      onIndexComplete() {},
+      onResync() {},
+    },
+    quickFilePalette: { reconnected() {} },
+    knownFileCatalog: { clear() {} },
+    filterState: null,
+    inventoryChangeHighlightingActive: false,
+    recentEverLoaded: false,
+    recentContinuity: { dirtyActiveRequest() {} },
+    fileNeedsRevalidate: new Set(),
+    recentFilterRefetch: { pending: () => false },
+    recentRecompute: { cancel() {} },
+    treeFilterModel: { observeRecentSentinel() {} },
+    filesPanelUsesRecentSource: () => false,
+    recentViewOwnsCurrentCursor: () => false,
+    recentRepairDescriptor: () => null,
+    _scheduleRecentRecompute() {},
+    scheduleRecentAuthoritativeRefetch() {},
+    notifyFileStoreSubscribers() {},
+    retryUnreachablePreview() {},
+    retryFailedExpandedSubtrees() {},
+    announceUnchangedSnapshot() {},
+    fileStoreApplySnapshot() {},
+    fileStoreApplyChange() {},
+    appendLiveEvents() {},
+    renderIndexProgress() {},
+    shouldRenderIndexProgress: () => false,
+    indexProgressIsActive: (/** @type {any} */ meta) => Boolean(meta && meta.status === "scanning"),
+    ensureTreeTruncationNote() {},
+    announceScanCompletion() {},
+    refreshTreeIfPendingTallies: () => Promise.resolve(),
+  });
+
+  const extracted = [
+    liftDecl(/^let currentPath = null;$/m, "currentPath"),
+    liftDecl(/^let currentLiveStream = null;$/m, "currentLiveStream"),
+    liftDecl(/^const activeFiles = new Map\(\);[^\n]*$/m, "activeFiles"),
+    liftDecl(/^const fileCache = new Map\(\);$/m, "fileCache"),
+    ...[
+      "indexProgressTimer",
+      "indexProgressInFlight",
+      "indexScanActive",
+      "indexProgressLastRendered",
+      "indexProgressCompletionRefreshInFlight",
+      "indexProgressEtag",
+      "indexProgressErrored",
+      "inventoryEventSource",
+      "lastInventorySnapshot",
+      "catalogFeedCanStart",
+      "_esConsecutiveErrors",
+      "_esBackoffMs",
+      "_esReconnectTimer",
+      "_esStableResetTimer",
+      "_esSilenceTimer",
+      "_esLastActivityAt",
+      "_esLifecycleBound",
+      "_ES_MAX_CONSECUTIVE_ERRORS",
+      "_ES_BACKOFF_CAP_MS",
+      "_ES_STABLE_CONNECTION_MS",
+      "_ES_SLEEP_JUMP_MS",
+      "_sseStateListeners",
+    ].map((name) => liftDecl(new RegExp(`^var ${name} = [^\\n]*;$`, "m"), `var ${name}`)),
+    liftDecl(
+      /^if \(typeof window !== "undefined"\) \{\n\s*\/\*\* @type \{Record<string, unknown>\}[\s\S]*?^\}/m,
+      "__mbSubscribeSseState",
+    ),
+    ...[
+      "isGitRevisionSource",
+      "stopIndexProgressPolling",
+      "refreshIndexProgress",
+      "startIndexProgressPolling",
+      "closeLiveStream",
+      "scopedEventSource",
+      "openLiveStream",
+      "flagRunEndedBadge",
+      "notifySseState",
+      "_esSilenceTimeoutMs",
+      "_cancelEsSilenceWatchdog",
+      "_resetEsCircuitBreaker",
+      "_cancelEsStableReset",
+      "_scheduleEsStableReset",
+      "_reconnectInventoryNow",
+      "_noteEsActivity",
+      "_wakeInventoryEventStream",
+      "_bindEsLifecycleListeners",
+      "_scheduleInventoryReconnect",
+      "parkInventoryEventStream",
+      "_createInventoryEventSource",
+      "startInventoryEventStream",
+    ].map(liftFn),
+  ].join("\n\n");
+  vm.runInContext(extracted, ctx, { filename: "app.js:sse-watchdog" });
+
+  const unsubState = ctx.__mbSubscribeSseState((/** @type {string} */ s) => sseStates.push(s));
+
+  harness.onRoute("GET /api/index/progress", () => {
+    indexProgressFetches += 1;
+    return {
+      status: 200,
+      etag: '"idx-done"',
+      body: { status: "done", complete: true, truncated: false, indexed_files: 5 },
+    };
+  });
+
+  // 1. Heartbeats keep silence watchdog alive past 35s threshold.
+  ctx.startInventoryEventStream();
+  const es1 = harness.latestEventSource("/api/events");
+  assert.ok(es1);
+  es1.open();
+  assert.equal(ctx.__mbSseState, "ok");
+  assert.equal(catalogStarts, 1);
+  await harness.advance(15_000);
+  assert.equal(es1.emitHeartbeat(), true);
+  await harness.advance(15_000);
+  assert.equal(es1.emitHeartbeat(), true);
+  await harness.advance(15_000);
+  assert.equal(es1.closed, false, "R24: named heartbeats keep EventSource alive across 45s");
+  assert.equal(harness.eventSourceStats().created, 1);
+
+  // 2. Half-open frozen socket triggers silence watchdog at 2*15s+5s = 35s -> closes & reconnects immediately.
+  es1.freeze();
+  await harness.advance(35_000);
+  assert.equal(es1.closed, true, "R24: silence watchdog closes frozen half-open EventSource");
+  assert.equal(ctx.__mbSseState, "reconnecting");
+  const es2 = harness.latestEventSource("/api/events");
+  assert.ok(es2 && es2 !== es1, "R24: silence watchdog immediately opens replacement EventSource");
+
+  // 3. Pending reconnect backoff is cancelled immediately on window "online" and document "visibilitychange".
+  es2.open();
+  for (let i = 0; i < 5; i += 1) {
+    es2.error();
+  }
+  assert.equal(ctx.__mbSseState, "unreachable");
+  assert.equal(es2.closed, true);
+  assert.deepEqual(harness.timerDelays(), [2000], "backoff timer armed after 5 consecutive errors");
+  harness.transitionNavigatorOnline(true);
+  const es3 = harness.latestEventSource("/api/events");
+  assert.ok(es3 && es3 !== es2, "R24: online event cancels backoff and reconnects immediately");
+
+  es3.open();
+  for (let i = 0; i < 5; i += 1) {
+    es3.error();
+  }
+  assert.equal(es3.closed, true);
+  assert.deepEqual(harness.timerDelays(), [2000]);
+  harness.transitionVisibility("hidden");
+  harness.transitionVisibility("visible");
+  const es4 = harness.latestEventSource("/api/events");
+  assert.ok(es4 && es4 !== es3, "R24: visibilitychange visible cancels backoff immediately");
+
+  // 4. Wall-clock sleep/wake jump > 30s triggers immediate reconnect on wake.
+  es4.open();
+  harness.jumpWallClock(31_000);
+  harness.transitionVisibility("hidden");
+  harness.transitionVisibility("visible");
+  const es5 = harness.latestEventSource("/api/events");
+  assert.ok(es5 && es5 !== es4, "R24: >30s wall-clock sleep jump triggers immediate reconnect");
+
+  // 5. R30(a): failed refreshIndexProgress restarts automatically on SSE onopen.
+  harness.setPlaneA("refused");
+  ctx.startIndexProgressPolling();
+  await harness.settle();
+  assert.equal(ctx.indexProgressErrored, true);
+  assert.equal(ctx.indexProgressTimer, null, "non-timeout error stops progress interval");
+  harness.setPlaneA("ok");
+  const fetchesBeforeOpen = indexProgressFetches;
+  es5.open();
+  await harness.settle();
+  assert.equal(
+    indexProgressFetches,
+    fetchesBeforeOpen + 1,
+    "R30: SSE onopen restarts errored index-progress polling",
+  );
+  assert.equal(ctx.indexProgressErrored, false);
+
+  // 6. R30(b): /api/stream permanent onerror marks Failed (not Run ended); clean closed marks Run ended.
+  vm.runInContext('currentPath = "run.jsonl";', ctx);
+  liveBadge = { className: "file-header-badge badge-live", textContent: "Live" };
+  ctx.openLiveStream("run.jsonl", 0);
+  const liveEs1 = harness.latestEventSource("/api/stream");
+  assert.ok(liveEs1);
+  liveEs1.error({ permanent: true });
+  assert.equal(liveBadge.textContent, "Failed", "R30: /api/stream onerror does not say Run ended");
+  assert.ok(liveBadge.className.includes("badge-failed"));
+
+  liveBadge = { className: "file-header-badge badge-live", textContent: "Live" };
+  ctx.openLiveStream("run.jsonl", 0);
+  const liveEs2 = harness.latestEventSource("/api/stream");
+  assert.ok(liveEs2);
+  liveEs2.emit("closed", {});
+  assert.equal(liveBadge.textContent, "Run ended", "R30: clean closed event says Run ended");
+  assert.ok(liveBadge.className.includes("badge-completed"));
+
+  unsubState();
+  ctx.parkInventoryEventStream();
+  ctx.stopIndexProgressPolling();
+  assert.deepEqual(harness.timerDelays(), []);
+
+  return {
+    name: "sse_watchdog_wake_and_stream_recovery",
+    passed: true,
+    modules: ["static/app.js"],
+    metrics: {
+      reconnects: harness.eventSourceStats().reconnect,
+      sseStatesObserved: sseStates.length,
+      indexProgressRecovered: indexProgressFetches >= 1,
+    },
+  };
+}
+
+/** Helper: load only `static/request-error.js` on *harness* (avoids parsing 10k-line `plugin-sdk-views.js`). */
+function loadRequestErrors(harness) {
+  const ctx = harness.createBrowserContext();
+  loadProductionScript("static/request-error.js", ctx);
+  return ctx;
+}
+
+/** Scenario 12: Tiered `withRequestDeadline` across all 7 R18 sites + `file-watches` retry + `catalog-feed` visibility pause (`R18`). */
+async function scenarioClientDeadlinesAndWatchCatalogRecovery() {
+  const pullFixture = loadPullPageFixture();
+
+  // 1. pull-page.js pump() (`pull-markdown`) + warmGuide() deadlines free MARKDOWN_CONCURRENCY=2 slots.
+  let markdownRendered = 0;
+  {
+    const harness = createConnectivityHarness({ nowMs: Date.parse("2026-12-25T12:00:00Z") });
+    const ctx = loadRequestErrors(harness);
+    const { errors } = await harness.loadOperationalRequests();
+    const pullPage = await loadProductionModule("builtin_plugins/github/pull-page.js");
+
+    const recordWith3Parts = {
+      ...pullFixture.current.body,
+      record: {
+        ...pullFixture.current.body.record,
+        pull: { ...pullFixture.current.body.record.pull, body: "Description text" },
+        issue_comments: [
+          {
+            id: "c1",
+            body: "Comment one",
+            author: { login: "alice" },
+            created_at: "2026-09-17T11:00:00Z",
+          },
+          {
+            id: "c2",
+            body: "Comment two",
+            author: { login: "bob" },
+            created_at: "2026-09-17T11:05:00Z",
+          },
+        ],
+      },
+    };
+    harness.onRoute("GET /api/plugin/github/pull", () => ({
+      status: 200,
+      etag: '"p7-md"',
+      body: recordWith3Parts,
+    }));
+    let mdCalls = 0;
+    harness.onRoute("GET /api/plugin/github/pull-markdown", (req) => {
+      mdCalls += 1;
+      // Hold the first two concurrent requests forever to saturate MARKDOWN_CONCURRENCY = 2.
+      if (mdCalls <= 2) {
+        return { hold: true };
+      }
+      return {
+        status: 200,
+        body: {
+          html: `<p>rendered ${req.search}</p>`,
+          record_revision: recordWith3Parts.record_revision,
+        },
+      };
+    });
+    const unavailableParts = [];
+    const ctrl = pullPage.createPullController(
+      {
+        errors,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        isOnline: () => harness.navigator.onLine,
+        render() {},
+        renderMarkdown() {
+          markdownRendered += 1;
+        },
+        textUnavailable: (/** @type {string} */ part) => unavailableParts.push(part),
+        navigate() {},
+        switchPin: async () => ({ kind: "abandoned" }),
+      },
+      { number: 7, tab: "" },
+    );
+    await ctrl.start();
+    await harness.settle();
+    ctrl.requestMarkdown("body");
+    ctrl.requestMarkdown("issue_comment/c1");
+    ctrl.requestMarkdown("issue_comment/c2");
+    await harness.settle();
+    assert.equal(mdCalls, 2, "R18: first 2 hung pull-markdown calls saturate MARKDOWN_CONCURRENCY");
+    await harness.advance(pullPage.MARKDOWN_REQUEST_TIMEOUT_MS);
+    assert.equal(
+      mdCalls,
+      3,
+      "R18: deadline aborts hung pull-markdown calls and pumps queued 3rd part",
+    );
+    assert.equal(unavailableParts.length, 2, "R18: timed-out parts report textUnavailable");
+    assert.equal(markdownRendered, 1, "R18: 3rd part renders after slots freed");
+    ctrl.dispose();
+
+    // warmGuide deadline cleans up warmingDescriptions when hung.
+    const prevWin = globalThis.window;
+    const prevFetch = globalThis.fetch;
+    const prevAbortSignal = globalThis.AbortSignal;
+    let warmCalls = 0;
+    try {
+      globalThis.AbortSignal = /** @type {any} */ (harness.AbortSignal);
+      globalThis.window = /** @type {any} */ ({
+        MetabrowserRequestErrors: ctx.MetabrowserRequestErrors,
+      });
+      globalThis.fetch = /** @type {any} */ (
+        (url, init) => {
+          if (String(url).includes("pull-markdown")) {
+            warmCalls += 1;
+            if (warmCalls === 1) {
+              return new Promise((_res, rej) => {
+                init?.signal?.addEventListener("abort", () => rej(init.signal.reason), {
+                  once: true,
+                });
+              });
+            }
+            return Promise.resolve({
+              ok: true,
+              json: async () => ({ html: "<p>warmed</p>", record_revision: "w".repeat(64) }),
+            });
+          }
+          return Promise.resolve({
+            ok: true,
+            text: async () =>
+              JSON.stringify({ step: 1, record_revision: "w".repeat(64), references: [] }),
+          });
+        }
+      );
+      const env = {
+        number: 77,
+        source: "warm-src",
+        record_revision: "w".repeat(64),
+        head_moved: false,
+        record: { pull: { body: "Guide\n\n```guided-review\nsteps: []\n```\n" } },
+      };
+      pullPage.warmGuide(/** @type {any} */ (env));
+      await harness.advance(pullPage.MARKDOWN_REQUEST_TIMEOUT_MS);
+      // Slot freed on timeout: second warmGuide starts a fresh fetch and succeeds!
+      pullPage.warmGuide(/** @type {any} */ (env));
+      await harness.settle();
+      assert.equal(warmCalls, 2, "R18: warmGuide timeout releases warmingDescriptions lock");
+    } finally {
+      globalThis.window = prevWin;
+      globalThis.fetch = prevFetch;
+      globalThis.AbortSignal = prevAbortSignal;
+    }
+  }
+
+  // 2. guide-reads.js deadline aborts hung guided-review and clears `flights` map so retry succeeds.
+  let guideRetriesSucceeded = false;
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadRequestErrors(harness);
+    const { createGuideReads, GUIDE_READ_TIMEOUT_MS } = await loadProductionModule(
+      "builtin_plugins/github/guide-reads.js",
+    );
+    const prevAbortSignal = globalThis.AbortSignal;
+    try {
+      globalThis.AbortSignal = /** @type {any} */ (harness.AbortSignal);
+      let calls = 0;
+      const reads = createGuideReads({
+        errors: ctx.MetabrowserRequestErrors,
+        fetch: (_url, signal) => {
+          calls += 1;
+          if (calls === 1) {
+            return new Promise((_res, rej) => {
+              signal.addEventListener("abort", () => rej(signal.reason), { once: true });
+            });
+          }
+          return Promise.resolve({
+            ok: true,
+            text: async () => JSON.stringify({ step: 1, record_revision: "rev-1", references: [] }),
+          });
+        },
+      });
+      let firstError = null;
+      const p1 = reads.read("number=7", 1, "rev-1", false).catch((err) => {
+        firstError = err;
+      });
+      await harness.advance(GUIDE_READ_TIMEOUT_MS);
+      await p1;
+      assert.ok(firstError !== null, "R18: hung guide read rejects on deadline");
+      const second = await reads.read("number=7", 1, "rev-1", false);
+      assert.equal(calls, 2, "R18: flights map cleaned up on timeout so retry starts fresh fetch");
+      assert.equal(/** @type {any} */ (second).step, 1);
+      guideRetriesSucceeded = true;
+    } finally {
+      globalThis.AbortSignal = prevAbortSignal;
+    }
+  }
+
+  // 3. diff/index.js markdownLayer.load propagates deadline AbortSignal into fetchPluginData.
+  let diffSignalPropagated = false;
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadRequestErrors(harness);
+    const prevWin = globalThis.window;
+    const prevAbortSignal = globalThis.AbortSignal;
+    /** @type {Array<{plugin: string, hook: string, signal?: AbortSignal}>} */
+    const diffFetches = [];
+    /** @type {any} */
+    let registeredDiff = null;
+    try {
+      globalThis.AbortSignal = /** @type {any} */ (harness.AbortSignal);
+      globalThis.window = /** @type {any} */ ({
+        METABROWSER_SETTINGS: { BUILD_TAG: "b", STORE_TAG: "s" },
+        MetabrowserRequestErrors: ctx.MetabrowserRequestErrors,
+        metabrowser: {
+          errors: ctx.MetabrowserRequestErrors,
+          plugins: { load: () => Promise.resolve() },
+          registerView(_k, _v, spec) {
+            registeredDiff = spec;
+          },
+          fetchPluginData(plugin, hook, _params, opts) {
+            diffFetches.push({ plugin, hook, signal: opts?.signal });
+            if (diffFetches.length === 1) {
+              return new Promise((_res, rej) => {
+                opts?.signal?.addEventListener("abort", () => rej(opts.signal.reason), {
+                  once: true,
+                });
+              });
+            }
+            return Promise.resolve({ status: "ready", view: "concise", blocks: [] });
+          },
+        },
+      });
+      await loadProductionModule("builtin_plugins/diff/index.js");
+      assert.ok(registeredDiff?.prefetchMarkdown);
+      const comparison = {
+        left: "a",
+        right: "b",
+        base_policy: "merge_base",
+        rendered_route: "/api/plugin/github/pull-rendered-diff?number=7",
+      };
+      const payload = {
+        manifest: {
+          files: [
+            {
+              id: "f1",
+              availability: "ready",
+              old: { entry_type: "file", path: "README.md" },
+              new: { entry_type: "file", path: "README.md" },
+              status: "modified",
+            },
+          ],
+        },
+      };
+      const firstRun = registeredDiff.prefetchMarkdown(
+        comparison,
+        payload,
+        new AbortController().signal,
+      );
+      await harness.advance(15_000);
+      await firstRun;
+      assert.equal(diffFetches.length, 1);
+      assert.ok(
+        diffFetches[0].signal instanceof AbortSignal,
+        "R18: diff load passes deadline signal to fetchPluginData",
+      );
+      assert.equal(diffFetches[0].signal.aborted, true, "R18: hung rendered-diff aborts at 15s");
+      await registeredDiff.prefetchMarkdown(comparison, payload, new AbortController().signal);
+      assert.equal(diffFetches.length, 2, "R18: pending slot freed so subsequent diff load runs");
+      diffSignalPropagated = true;
+    } finally {
+      globalThis.window = prevWin;
+      globalThis.AbortSignal = prevAbortSignal;
+    }
+  }
+
+  // 4. source-freshness.js goWith() POST /api/source/pin deadline + qualified status follow-up signal.
+  let freshnessPinRecovered = false;
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadRequestErrors(harness);
+    loadProductionScript("static/formatters.js", ctx);
+    loadProductionScript("static/source-freshness.js", ctx);
+    let pinCalls = 0;
+    const freshnessRecorded = loadFixture("source-freshness-responses.json");
+    const movedStatus = {
+      ...freshnessRecorded.stale,
+      refreshable: true,
+      refreshing: false,
+      stale: false,
+      follows: true,
+      pin: "b".repeat(40),
+      ref: "refs/remotes/origin/topic",
+      ref_name: "topic",
+      latest: "b".repeat(40),
+      last_error: null,
+    };
+    harness.onRoute("GET /api/source/status", () => ({
+      status: 200,
+      etag: '"st-1"',
+      body: movedStatus,
+    }));
+    harness.onRoute("POST /api/source/refresh", () => ({
+      status: 200,
+      body: { refresh: "fresh", status: movedStatus },
+    }));
+    harness.onRoute("POST /api/source/pin", () => {
+      pinCalls += 1;
+      if (pinCalls === 1) {
+        return { hold: true };
+      }
+      return { status: 200, body: { view_href: "/view/" } };
+    });
+    let reloaded = 0;
+    const ctrl = ctx.MetabrowserSourceFreshness.createController(
+      {
+        operations: ctx.MetabrowserRequestErrors,
+        timeoutMs: 10_000,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        address: () => "/view/",
+        navigate() {},
+        reload() {
+          reloaded += 1;
+        },
+        render() {},
+      },
+      { shown: { pin: "a".repeat(40), ref: "refs/remotes/origin/topic" } },
+    );
+    await ctrl.start();
+    await harness.settle();
+    assert.equal(pinCalls, 1, "follow started POST /api/source/pin");
+    await harness.advance(10_000);
+    // Timeout released the hung follow; pressing Refresh resets following and retries cleanly!
+    await ctrl.requestRefresh();
+    await harness.settle();
+    assert.equal(pinCalls, 2, "R18: timed-out source-freshness pin recovers cleanly on retry");
+    assert.equal(reloaded, 1);
+    ctrl.dispose();
+    freshnessPinRecovered = true;
+
+    // Verify source-freshness.js qualified status follow-up forwards `options.signal`.
+    const freshnessSrc = fs.readFileSync(
+      resolveProductionPath("static/source-freshness.js"),
+      "utf8",
+    );
+    assert.ok(
+      /fetch\(STATUS_ROUTE,\s*\{\s*cache:\s*"no-store",\s*signal:\s*options\.signal/m.test(
+        freshnessSrc,
+      ),
+      "R18: source-freshness qualified follow-up forwards options.signal",
+    );
+  }
+
+  // 5. source-ref-selector.js + plugin-sdk-views.js inline ref menu POST /api/source/pin deadlines.
+  let refPinDeadlinesVerified = false;
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadRequestErrors(harness);
+    loadProductionScript("static/source-ref-selector.js", ctx);
+    // Verify source-ref-selector mount wraps PIN_ROUTE in withRequestDeadline.
+    const refSelSrc = fs.readFileSync(
+      resolveProductionPath("static/source-ref-selector.js"),
+      "utf8",
+    );
+    assert.ok(
+      refSelSrc.includes("route === REFRESH_ROUTE || route === PIN_ROUTE"),
+      "R18: source-ref-selector wraps PIN_ROUTE in withRequestDeadline",
+    );
+
+    // Verify plugin-sdk-views.js visitRef POST /api/source/pin times out and unlocks pin guard.
+    let pinAttempts = 0;
+    let holdReleases = 0;
+    ctx.METABROWSER_SETTINGS = { STATUS_REQUEST_TIMEOUT_MS: 10_000 };
+    ctx.location = { assign() {} };
+    ctx.MetabrowserSourcePinGuard = {
+      hold(/** @type {Promise<boolean>} */ p) {
+        p.then(() => {
+          holdReleases += 1;
+        });
+        return true;
+      },
+    };
+    ctx.fetch = (/** @type {string} */ _url, /** @type {any} */ init) => {
+      pinAttempts += 1;
+      if (pinAttempts === 1) {
+        return new Promise((_res, rej) => {
+          init?.signal?.addEventListener("abort", () => rej(init.signal.reason), { once: true });
+        });
+      }
+      return Promise.resolve({ status: 200 });
+    };
+    // Trigger inline ref menu via metabrowser.refChip click path or inspect menu click.
+    const sdkSrc = fs.readFileSync(resolveProductionPath("static/plugin-sdk-views.js"), "utf8");
+    const visitMatch = sdkSrc.match(
+      /^ {2}async function visitRef\(data, status\) \{[\s\S]*?^ {2}\}/m,
+    );
+    assert.ok(visitMatch);
+    const visitCtx = vm.createContext({
+      global: ctx,
+      AbortSignal: harness.AbortSignal,
+      Number,
+      Boolean,
+      Promise,
+      JSON,
+      refMenuIsSwitching: false,
+    });
+    vm.runInContext(visitMatch[0], visitCtx, { filename: "plugin-sdk-views.js:visitRef" });
+    const statusEl = { textContent: "" };
+    const firstVisit = visitCtx.visitRef({ ref: "refs/heads/main" }, statusEl);
+    await harness.advance(10_000);
+    await firstVisit;
+    assert.equal(
+      visitCtx.refMenuIsSwitching,
+      false,
+      "R18: visitRef timeout unlocks refMenuIsSwitching",
+    );
+    assert.equal(holdReleases, 1, "R18: visitRef timeout releases MetabrowserSourcePinGuard");
+    await visitCtx.visitRef({ ref: "refs/heads/main" }, statusEl);
+    assert.equal(pinAttempts, 2, "R18: second visitRef succeeds after first timed out");
+    refPinDeadlinesVerified = true;
+  }
+
+  // 6. file-watches.js: deadline + bounded exponential retry + hidden cancel + online immediate retry.
+  let fileWatchRecovered = false;
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadRequestErrors(harness);
+    ctx.METABROWSER_SETTINGS = { STATUS_REQUEST_TIMEOUT_MS: 10_000 };
+    ctx.metabrowserEventConnection = "c1";
+    loadProductionScript("static/file-watches.js", ctx);
+
+    let postCalls = 0;
+    const watches = ctx.MetabrowserFileWatches.createFileWatches({
+      connection: "c1",
+      hidden: false,
+      setTimeout: harness.setTimeout,
+      clearTimeout: harness.clearTimeout,
+      post: async () => {
+        postCalls += 1;
+        if (postCalls <= 3) {
+          throw new Error("unreachable");
+        }
+        return { status: 200, body: { generation: "g2" } };
+      },
+    });
+    /** @type {Array<{state: string, reason: string | null}>} */
+    const states = [];
+    const dispose = watches.watch("data.csv", {
+      onChange() {},
+      onState(state, reason) {
+        states.push({ state, reason });
+      },
+    });
+    await harness.settle();
+    assert.equal(postCalls, 1);
+    assert.deepEqual(states.at(-1), { state: "waiting", reason: "unreachable" });
+    assert.deepEqual(harness.timerDelays(), [1000], "R18: 1st watch retry at 1s");
+
+    await harness.advance(1000);
+    assert.equal(postCalls, 2);
+    assert.deepEqual(harness.timerDelays(), [2000], "R18: 2nd watch retry backs off to 2s");
+
+    await harness.advance(2000);
+    assert.equal(postCalls, 3);
+    assert.deepEqual(harness.timerDelays(), [4000], "R18: 3rd watch retry backs off to 4s");
+
+    // Hiding cancels pending retry timer cleanly.
+    watches.hidden(true);
+    assert.deepEqual(harness.timerDelays(), [], "R18: hidden cancels watch retry timer");
+    watches.hidden(false);
+    await harness.settle();
+    assert.equal(postCalls, 4, "R18: showing tab retries watch immediately");
+    assert.equal(states.at(-1)?.state, "live");
+    // Also verify shared post() wraps POST /api/events/watch in withRequestDeadline + online() resumes immediately.
+    watches.online();
+    let deadlineWatchCalls = 0;
+    const prevGlobalFetch = globalThis.fetch;
+    ctx.fetch = (/** @type {string} */ _url, /** @type {any} */ init) => {
+      deadlineWatchCalls += 1;
+      if (deadlineWatchCalls === 1) {
+        return new Promise((_res, rej) => {
+          init?.signal?.addEventListener("abort", () => rej(init.signal.reason), { once: true });
+        });
+      }
+      return Promise.resolve({
+        status: 200,
+        json: async () => ({ generation: "g-live" }),
+      });
+    };
+    const sharedWatches = ctx.MetabrowserFileWatches.shared();
+    const sharedStates = [];
+    const disposeShared = sharedWatches.watch("live.csv", {
+      onChange() {},
+      onState(state, reason) {
+        sharedStates.push({ state, reason });
+      },
+    });
+    await harness.advance(10_000);
+    assert.equal(deadlineWatchCalls, 1, "R18: hung POST /api/events/watch started");
+    assert.deepEqual(
+      sharedStates.at(-1),
+      { state: "waiting", reason: "unreachable" },
+      "R18: hung POST /api/events/watch aborts at 10s deadline",
+    );
+    harness.transitionNavigatorOnline(true);
+    await harness.settle();
+    assert.equal(
+      deadlineWatchCalls,
+      2,
+      "R18: online event retries unreachable file watch immediately",
+    );
+    assert.equal(sharedStates.at(-1)?.state, "live");
+    disposeShared();
+    globalThis.fetch = prevGlobalFetch;
+
+    dispose();
+    assert.deepEqual(harness.timerDelays(), []);
+    fileWatchRecovered = true;
+  }
+
+  // 7. catalog-feed.js: pauses retry when hidden, resumes immediately on visible / online.
+  let catalogFeedPausedHidden = false;
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadRequestErrors(harness);
+    loadProductionScript("static/catalog-feed.js", ctx);
+
+    let catalogCalls = 0;
+    const feed = ctx.MetabrowserCatalogFeed.create({
+      catalog: {
+        beginBulkSnapshot: () => ({
+          cancel() {},
+          enqueueCatalogChange() {},
+          enqueueEventChange() {},
+          step: () => ({ candidateVisits: 0, cancelled: false, done: true, workItems: 1 }),
+        }),
+        beginCatalogChange: () => null,
+        beginEventChange: () => null,
+        applyCatalogChange: () => ({ candidateVisits: 0, changed: true, workItems: 1 }),
+        applyEventChange: () => ({ candidateVisits: 0, changed: true, workItems: 1 }),
+        markComplete() {},
+        markIncomplete() {},
+        markTruncated() {},
+      },
+      fetchImpl: async () => {
+        catalogCalls += 1;
+        if (catalogCalls === 1) {
+          throw new Error("offline");
+        }
+        return /** @type {any} */ ({
+          ok: true,
+          status: 200,
+          headers: new Headers({ etag: '"cat-2"' }),
+          text: async () => JSON.stringify({ complete: true, truncated: false, files: [] }),
+        });
+      },
+      scheduleRetry: harness.setTimeout,
+      cancelRetry: harness.clearTimeout,
+      yieldControl: () => Promise.resolve(),
+    });
+    feed.start();
+    await harness.settle();
+    assert.equal(catalogCalls, 1);
+    assert.deepEqual(harness.timerDelays(), [2000], "R18: visible failure schedules 2s retry");
+
+    // Hide tab -> cancels pending retry timer; advancing 60s sends 0 fetches!
+    harness.transitionVisibility("hidden");
+    assert.deepEqual(harness.timerDelays(), [], "R18: hiding tab pauses catalog-feed retry");
+    await harness.advance(60_000);
+    assert.equal(catalogCalls, 1, "R18: zero catalog retries while hidden");
+
+    // Show tab -> resumes immediately and completes!
+    harness.transitionVisibility("visible");
+    await harness.settle();
+    assert.equal(catalogCalls, 2, "R18: returning visible resumes paused catalog-feed immediately");
+    assert.deepEqual(harness.timerDelays(), []);
+    feed.dispose();
+    catalogFeedPausedHidden = true;
+  }
+
+  return {
+    name: "client_request_deadlines_and_watch_catalog_recovery",
+    passed: true,
+    modules: [
+      "builtin_plugins/github/pull-page.js",
+      "builtin_plugins/github/guide-reads.js",
+      "builtin_plugins/diff/index.js",
+      "static/source-freshness.js",
+      "static/source-ref-selector.js",
+      "static/plugin-sdk-views.js",
+      "static/file-watches.js",
+      "static/catalog-feed.js",
+    ],
+    metrics: {
+      markdownRendered,
+      guideRetriesSucceeded,
+      diffSignalPropagated,
+      freshnessPinRecovered,
+      refPinDeadlinesVerified,
+      fileWatchRecovered,
+      catalogFeedPausedHidden,
+    },
+  };
+}
+
+/** Scenario 13: Centralized projection store connectivity, visibility, deadlines, backoff, and reconnect recovery (`R32`). */
+async function scenarioProjectionStoreConnectivityAndVisibility() {
+  const harness = createConnectivityHarness({
+    nowMs: Date.parse("2026-12-25T12:00:00Z"),
+    onLine: false,
+    planeB: "offline",
+  });
+  const ctx = loadProductionSdkStack(harness);
+  const { createObjectStore, registerPulseProjections } = ctx.MetabrowserObjectStore;
+
+  let gitPulseCalls = 0;
+  let gitPulseIndexing = true;
+  let metaRefreshing = false;
+  let metaPostFailuresRemaining = 0;
+  let metaPollFailuresRemaining = 0;
+
+  harness.onRoute("GET /api/git/pulse", () => {
+    gitPulseCalls += 1;
+    return {
+      status: 200,
+      body: {
+        is_repo: true,
+        generation: "gp-1",
+        progress: { state: gitPulseIndexing ? "indexing" : "ready", commits_scanned: 10 },
+        totals: { commits_default: 10, commits_all: 10 },
+        top_contributors: [],
+      },
+    };
+  });
+  harness.onRoute("GET /api/git/pulse/commits", () => ({
+    status: 200,
+    body: {
+      is_repo: true,
+      generation: "gpc-1",
+      progress: { state: "ready", commits_scanned: 10 },
+      available: true,
+      commits: [],
+    },
+  }));
+  harness.onRoute("GET /api/git/contributors", () => ({
+    status: 200,
+    body: {
+      is_repo: true,
+      generation: "gc-1",
+      progress: { state: "ready", commits_scanned: 10 },
+      rows: [],
+      next_after: null,
+    },
+  }));
+  harness.onRoute("GET /api/git/contributor", () => ({
+    status: 200,
+    body: {
+      is_repo: true,
+      generation: "gct-1",
+      progress: { state: "ready", commits_scanned: 10 },
+      contributor: null,
+      recent_commits: [],
+    },
+  }));
+  harness.onRoute("GET /api/updates", () => ({
+    status: 200,
+    body: { is_repo: true, generation: "u-1", rows: [], sources: [] },
+  }));
+
+  harness.onRoute("GET /api/plugin/github/repo-metadata", () => {
+    if (metaPollFailuresRemaining > 0) {
+      metaPollFailuresRemaining -= 1;
+      return { status: 503, body: { error: "temporary", code: "network_error" } };
+    }
+    return {
+      status: 200,
+      body: {
+        state: metaRefreshing ? "stale" : "absent",
+        reason: "not_cached",
+        refreshing: metaRefreshing,
+        revision: metaRefreshing ? null : "m-1",
+        repository: null,
+        releases: [],
+      },
+    };
+  });
+  harness.onRoute("POST /api/plugin/github/repo-metadata-refresh", () => {
+    if (metaPostFailuresRemaining > 0) {
+      metaPostFailuresRemaining -= 1;
+      return { status: 503, body: { error: "offline", code: "network_error" } };
+    }
+    metaRefreshing = false;
+    return {
+      status: 202,
+      body: {
+        refresh: "started",
+        repo_metadata: {
+          state: "current",
+          refreshing: false,
+          revision: "m-2",
+          repository: { standing: { stars: 42 } },
+          releases: [],
+        },
+      },
+    };
+  });
+
+  harness.onRoute("GET /api/plugin/github/contributors", () => ({
+    status: 200,
+    body: { state: "absent", refreshing: false, profiles: {}, last_refresh: null },
+  }));
+  harness.onRoute("POST /api/plugin/github/contributors-refresh", () => ({
+    status: 202,
+    body: {
+      refresh: "started",
+      contributors: {
+        state: "current",
+        refreshing: false,
+        profiles: { octocat: { login: "octocat" } },
+      },
+    },
+  }));
+
+  harness.onRoute("GET /api/plugin/github/activity", () => ({
+    status: 200,
+    body: { state: "absent", refreshing: false, last_refresh: null, releases: [] },
+  }));
+  harness.onRoute("POST /api/plugin/github/activity-refresh", () => ({
+    status: 202,
+    body: {
+      refresh: "started",
+      activity: { state: "current", refreshing: false, revision: "a-2", releases: [] },
+    },
+  }));
+
+  harness.onRoute("GET /api/plugin/github/releases", () => ({
+    status: 200,
+    body: { state: "absent", backing: "releases", refreshing: false, rows: [], complete: false },
+  }));
+  harness.onRoute("POST /api/plugin/github/releases-refresh", () => ({
+    status: 202,
+    body: {
+      refresh: "started",
+      releases: {
+        state: "current",
+        backing: "releases",
+        refreshing: false,
+        revision: "r-2",
+        rows: [],
+        complete: true,
+      },
+    },
+  }));
+
+  const store = createObjectStore({
+    getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+    isOnline: () => harness.navigator.onLine,
+    isVisible: harness.isVisible,
+  });
+  registerPulseProjections(store, {
+    fetch: harness.fetch,
+    setTimeout: harness.setTimeout,
+    clearTimeout: harness.clearTimeout,
+    maxPolls: 3,
+  });
+
+  // 1. Offline: all 5 local Git/updates projections run at full speed; all 4 GitHub projections send 0 POSTs!
+  const pGitPulse = store.projection({ name: "git-pulse" });
+  const pGitCommits = store.projection({ name: "git-pulse-commits" });
+  const pGitContribs = store.projection({ name: "git-contributors" });
+  const pGitContrib = store.projection({ name: "git-contributor", params: { id: "git:alice" } });
+  const pUpdates = store.projection({ name: "updates" });
+
+  const pMeta = store.projection({ name: "repo-metadata" });
+  const pGhContribs = store.projection({
+    name: "github-contributors",
+    params: { login: "octocat" },
+  });
+  const pGhActivity = store.projection({ name: "github-activity" });
+  const pGhReleases = store.projection({ name: "github-releases" });
+
+  await harness.settle();
+  assert.equal(pGitCommits.freshness(), "current", "R32: git-pulse-commits works offline");
+  assert.equal(pGitContribs.freshness(), "current", "R32: git-contributors works offline");
+  assert.equal(pGitContrib.freshness(), "current", "R32: git-contributor works offline");
+  assert.equal(pUpdates.freshness(), "current", "R32: updates works offline");
+  assert.equal(
+    harness.upstreamCount(),
+    0,
+    "R32: all 4 GitHub projections send zero automatic POSTs while offline",
+  );
+
+  // 2. Visibility pause: git-pulse is polling at 200ms with maxPolls=3. Hide for 30s -> 0 polls & maxPolls preserved!
+  const gitCallsBeforeHide = gitPulseCalls;
+  harness.setVisibilityState("hidden");
+  store.notifyVisibility(false);
+  await harness.advance(30_000);
+  assert.equal(gitPulseCalls, gitCallsBeforeHide, "R32: zero 200ms polls while hidden");
+
+  // Show tab -> polling resumes without having burned maxPolls and settles to ready!
+  gitPulseIndexing = false;
+  harness.setVisibilityState("visible");
+  store.notifyVisibility(true);
+  await harness.advance(200);
+  assert.equal(gitPulseCalls, gitCallsBeforeHide + 1, "R32: visibility return resumes polling");
+  assert.equal(pGitPulse.freshness(), "current");
+
+  // 3. Reconnect online: all 4 GitHub projections automatically trigger POST refresh (none latched offline)!
+  metaPostFailuresRemaining = 1; // Force first POST on repo-metadata to fail 503 to verify non-latching!
+  harness.setPlaneB("online");
+  harness.setNavigatorOnLine(true);
+  store.notifyConnectivity(true);
+  await harness.settle();
+
+  const upstreamAfterFirstOnline = new Set(
+    harness
+      .takeRequests()
+      .filter((r) => r.plane === "planeBUpstream")
+      .map((r) => r.pathname),
+  );
+  for (const route of [
+    "/api/plugin/github/repo-metadata-refresh",
+    "/api/plugin/github/contributors-refresh",
+    "/api/plugin/github/activity-refresh",
+    "/api/plugin/github/releases-refresh",
+  ]) {
+    assert.ok(
+      upstreamAfterFirstOnline.has(route),
+      `R32: online reconnect automatically resumed ${route}`,
+    );
+  }
+
+  // Because repo-metadata's POST failed with 503 (transport error), its latch reset; next connectivity notify retries and succeeds!
+  store.notifyConnectivity(true);
+  await harness.settle();
+  assert.equal(pMeta.get()?.repository?.standing?.stars, 42, "R32: transport error never latches");
+
+  // 4. Poll read failure backoff: exponential backoff (1s -> 2s) on poll errors instead of 250ms hammering, then recovers!
+  pMeta.release();
+  pGitPulse.release();
+  pGitCommits.release();
+  pGitContribs.release();
+  pGitContrib.release();
+  pUpdates.release();
+  pGhContribs.release();
+  pGhActivity.release();
+  pGhReleases.release();
+
+  const backoffStore = createObjectStore({
+    getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+    isOnline: () => true,
+    isVisible: () => true,
+  });
+  registerPulseProjections(backoffStore, {
+    fetch: harness.fetch,
+    setTimeout: harness.setTimeout,
+    clearTimeout: harness.clearTimeout,
+    maxPolls: 10,
+  });
+  metaRefreshing = true;
+  const pBackoff = backoffStore.projection({ name: "repo-metadata" });
+  await harness.settle();
+  assert.deepEqual(harness.timerDelays(), [250]);
+  metaPollFailuresRemaining = 2;
+  await harness.advance(250);
+  assert.deepEqual(harness.timerDelays(), [1000], "R32: 1st poll read failure backs off to 1s");
+  await harness.advance(1000);
+  assert.deepEqual(harness.timerDelays(), [2000], "R32: 2nd poll read failure backs off to 2s");
+  metaRefreshing = false;
+  await harness.advance(2000);
+  assert.equal(pBackoff.freshness(), "current", "R32: poll recovers automatically after backoff");
+  pBackoff.release();
+
+  // 5. fetchWithDeadline bounds hung projection requests at requestTimeoutMs.
+  harness.onRoute("GET /api/git/pulse", () => ({ hold: true }));
+  const hungStore = createObjectStore({
+    getScope: () => ({ revision: "working-tree", repository: null }),
+  });
+  registerPulseProjections(hungStore, {
+    fetch: harness.fetch,
+    setTimeout: harness.setTimeout,
+    clearTimeout: harness.clearTimeout,
+    requestTimeoutMs: 5_000,
+  });
+  const pHung = hungStore.projection({ name: "git-pulse" });
+  await harness.advance(5_000);
+  assert.equal(pHung.freshness(), "error", "R32: hung projection GET times out at deadline");
+  pHung.release();
+
+  assert.deepEqual(harness.timerDelays(), []);
+
+  return {
+    name: "projection_store_connectivity_visibility_and_deadlines",
+    passed: true,
+    modules: ["static/plugin-sdk-views.js"],
+    metrics: {
+      githubProjectionsRecovered: upstreamAfterFirstOnline.size,
+      localProjectionsWorkedOffline: 5,
+      pollBackoffVerified: true,
+      deadlineVerified: true,
+    },
+  };
+}
+
 /** Run every baseline self-test scenario and return a structured report. */
 async function runBaselineScenarios() {
   const started = performance.now();
@@ -4144,6 +5335,9 @@ async function runBaselineScenarios() {
       await scenarioSdkViewsProjections(),
       await scenarioShellOfflineResilienceInvariants(),
       await scenarioGithubOfflineResilienceInvariants(),
+      await scenarioSseWatchdogWakeAndStreamRecovery(),
+      await scenarioClientDeadlinesAndWatchCatalogRecovery(),
+      await scenarioProjectionStoreConnectivityAndVisibility(),
     ];
     const durationMs = Math.round((performance.now() - started) * 100) / 100;
     return {

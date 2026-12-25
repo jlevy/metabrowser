@@ -45,7 +45,7 @@ from typing import Any, Final, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import provider_format, pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import gh_budget, provider_format, pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -1215,7 +1215,25 @@ def last_refresh(
 
 
 def remaining_freshness(stamp: PullRefreshStamp | None) -> float:
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     return snapshot_freshness(stamp, REPO_RELEASES_FRESH_FOR_S)
+
+
+def _shared_hold_stamps(repository: ListedRepository, *, now: datetime) -> list[PullRefreshStamp]:
+    stamps: list[PullRefreshStamp] = []
+    if (
+        persisted := gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now)
+    ) is not None:
+        stamps.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=persisted.reset_at,
+                at=persisted.observed_at,
+            )
+        )
+    return stamps
 
 
 def _rate_hold_from_snapshot(
@@ -1230,10 +1248,13 @@ def _rate_hold_from_snapshot(
         candidates.append(unwritten)
     if snapshot.catalog_rate_hold is not None:
         candidates.append(snapshot.catalog_rate_hold)
+    candidates.extend(_shared_hold_stamps(repository, now=now))
     return _pick_longest_active_hold(candidates, now=now)
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
+    now = pull_list.utc_now()
+
     def query(
         db: sqlite3.Connection, version: int, _state: CatalogState | None
     ) -> PullRefreshStamp | None:
@@ -1243,14 +1264,22 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
             rows,
             home=repository.home,
             source=repository.source,
-            now=pull_list.utc_now(),
+            now=now,
             catalog_stamp=catalog_stamp,
         )
 
+    candidates: list[PullRefreshStamp] = []
     own = catalog_read_snapshot(repository.home, repository.slug, query, default=None)
     if own is not None:
-        return own
-    return rate_hold(repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None))
+        candidates.append(own)
+    else:
+        fallback = rate_hold(
+            repository, _UNWRITTEN.last_refresh(repository.home, repository.source, None)
+        )
+        if fallback is not None:
+            candidates.append(fallback)
+    candidates.extend(_shared_hold_stamps(repository, now=now))
+    return _pick_longest_active_hold(candidates, now=now)
 
 
 def refresh_verdict_from_snapshot(
@@ -1788,6 +1817,8 @@ async def refresh_repo_releases(
         refresh_wanted, repository, retry=retry, speculative=speculative
     ):
         return
+    if gh_budget.connectivity_defer(retry=retry):
+        return
     reader: str | None = None
     try:
         refusal = await asyncio.to_thread(catalog_refusal, repository.home, repository.slug)
@@ -1913,6 +1944,16 @@ async def refresh_repo_releases(
             unavailable="The repository's releases are unavailable",
         )
         note_refresh_outcome(stamp)
+        if stamp.outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
     await record_failure(
         partial(
             publish_repo_releases,
@@ -2174,6 +2215,8 @@ def _freshness_at(stamp: PullRefreshStamp | None, freshness_s: float, *, now: da
     """Seconds remaining at *now* before *stamp* ages past *freshness_s*."""
     if stamp is None:
         return 0.0
+    if gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     age = (now - pull_list.parse_stamp(stamp.at)).total_seconds()
     return max(0.0, min(freshness_s, freshness_s - age))
 
@@ -2280,16 +2323,21 @@ def _read_releases_cache_token(
     except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
         return None
 
+    shared_holds = _shared_hold_stamps(repository, now=now_dt)
     if summary_or_absent is _ABSENT_CATALOG:
         unwritten_hold = (
             unwritten
             if unwritten is not None and pull_list.rate_limit_holds(unwritten, now=now_dt)
             else None
         )
+        absent_candidates = [
+            *([unwritten_hold] if unwritten_hold is not None else []),
+            *shared_holds,
+        ]
         db_part: dict[str, Any] = {
             "absent": True,
             "fresh": _freshness_at(unwritten, REPO_RELEASES_FRESH_FOR_S, now=now_dt) > 0,
-            "hold": _stamp_signature(unwritten_hold),
+            "hold": _stamp_signature(_pick_longest_active_hold(absent_candidates, now=now_dt)),
         }
     else:
         assert isinstance(summary_or_absent, _ReleasesDbProbeSummary)
@@ -2309,6 +2357,9 @@ def _read_releases_cache_token(
             now=now_dt,
             catalog_stamp=summary.catalog_stamp,
         )
+        combined_hold = _pick_longest_active_hold(
+            [*([hold] if hold is not None else []), *shared_holds], now=now_dt
+        )
         blob_entries: list[list[object]] = []
         for entity_key, rev, sha, size, obs_at in summary.blob_rows:
             blob_stat = (
@@ -2321,7 +2372,7 @@ def _read_releases_cache_token(
             **summary.static_part,
             "blobs": blob_entries,
             "fresh": is_fresh,
-            "hold": _stamp_signature(hold),
+            "hold": _stamp_signature(combined_hold),
         }
 
     full = {

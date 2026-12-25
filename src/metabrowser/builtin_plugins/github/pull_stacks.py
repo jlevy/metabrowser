@@ -194,6 +194,8 @@ def last_refresh(repository: ListedRepository, cache: StackCache | None) -> Pull
 def remaining_freshness(stamp: PullRefreshStamp | None) -> float:
     """How long the last refresh still holds off the next automatic one, in seconds."""
 
+    if stamp is not None and gh_budget.network_error_recovered(stamp.outcome, stamp.at):
+        return 0.0
     read = stamp is not None and stamp.outcome == "succeeded"
     # Over the process's own ceiling a full read waits five minutes, as a failure does.
     usual = gh_budget.full_read_interval(FULL_REFRESH_S, now=pull_list.utc_now())
@@ -201,19 +203,49 @@ def remaining_freshness(stamp: PullRefreshStamp | None) -> float:
 
 
 def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
-    return rate_hold(repository, last_refresh(repository, read_stacks(repository)))
+    now = pull_list.utc_now()
+    candidates: list[PullRefreshStamp] = []
+    if (
+        local := rate_hold(repository, last_refresh(repository, read_stacks(repository)))
+    ) is not None:
+        candidates.append(local)
+    if (
+        persisted := gh_budget.read_persisted_rate_hold(repository.home, repository.slug, now=now)
+    ) is not None:
+        candidates.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=persisted.reset_at,
+                at=persisted.observed_at,
+            )
+        )
+    if (in_proc := gh_budget.held_until(now)) is not None:
+        candidates.append(
+            PullRefreshStamp(
+                outcome="rate_limited",
+                message="GitHub's API rate limit is exhausted",
+                reset_at=in_proc,
+                at=utc_stamp(now),
+            )
+        )
+    if not candidates:
+        return None
+    return max(candidates, key=lambda stamp: stamp.reset_at or "")
 
 
 def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool:
     """Whether an ask reads the stacks now. Blocking and bounded; never contacts GitHub.
 
-    A reader's *retry* does unless GitHub's limit holds. An automatic ask does once the
-    last refresh has aged out (:func:`remaining_freshness`), and only while the budget
-    admits it (:func:`.gh_budget.admission`), as other automatic work is admitted; the
-    process's own ceiling slows it rather than stopping it.
+    A reader's *retry* does unless GitHub's limit holds or manual offline mode is active.
+    An automatic ask defers when :class:`~metabrowser.connectivity.ConnectivityCoordinator`
+    holds ``api.github.com`` offline; otherwise it runs once the last refresh has aged out
+    (:func:`remaining_freshness`) and the budget admits it (:func:`.gh_budget.admission`).
     """
 
     if _rate_hold(repository) is not None:
+        return False
+    if gh_budget.connectivity_would_defer(retry=retry):
         return False
     if retry:
         return True
@@ -297,6 +329,8 @@ async def refresh_stacks(
     """Refresh independently, yielding the network slot after each bounded page."""
     if not await asyncio.to_thread(refresh_wanted, repository, retry=retry):
         return
+    if gh_budget.connectivity_defer(retry=retry):
+        return
     previous = await asyncio.to_thread(read_stacks, repository)
     reader: str | None = None
     try:
@@ -355,6 +389,16 @@ async def refresh_stacks(
             subject="optional stack metadata",
             unavailable="Optional stack metadata is unavailable",
         )
+        if stamp.outcome == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                repository.home,
+                repository.slug,
+                resource="core",
+                reset_at=stamp.reset_at,
+                observed_at=stamp.at,
+                unknown_reset=stamp.reset_at is None,
+            )
     await record_failure(
         partial(publish_stacks, repository, previous, None, stamp), repository, stamp, _UNWRITTEN
     )

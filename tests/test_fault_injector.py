@@ -219,15 +219,24 @@ def test_gh_api_and_graphql_cover_all_fault_modes_and_probes(
             assert down_probe is not None and down_probe.reachable is True
             assert down_probe.control is not None and down_probe.control.reachable is True
 
-            # 4. flaky(1) -> 1st fails with connection_reset, auto-returns to online, 2nd succeeds.
+            # 4. flaky(1) -> 1st attempt gets connection_reset, D6 fast-fail retry
+            # recovers within the same gh_api call; flaky(2) exceeds the 1-retry cap.
+            injector.take_calls()
             injector.flaky(1, cause="connection_reset")
+            recovered = await gh.gh_api("repos/octo/demo/pulls/7")
+            assert recovered.status == 200
+            assert injector.mode == "online"
+            flaky_calls = injector.take_calls("gh")
+            assert [call.outcome for call in flaky_calls] == ["injected:connection_reset", "ok"]
+
+            injector.flaky(2, cause="connection_reset")
             with pytest.raises(gh.GhError) as flaky_err:
                 await gh.gh_api("repos/octo/demo/pulls/7")
             assert flaky_err.value.state == "network_error"
             assert flaky_err.value.cause == "connection_reset"
             assert injector.mode == "online"
-            recovered = await gh.gh_api("repos/octo/demo/pulls/7")
-            assert recovered.status == 200
+            recovered_after = await gh.gh_api("repos/octo/demo/pulls/7")
+            assert recovered_after.status == 200
 
             # 5. rate_limited("core") -> populates gh_budget hold & observation; graphql unaffected.
             now = injector.clock.now()
@@ -294,8 +303,13 @@ def test_flaky_countdown_is_atomic_under_concurrent_calls(
             return list(await asyncio.gather(*(attempt() for _ in range(5))))
 
         results = asyncio.run(run())
-        assert results.count("err:connection_reset") == 2
-        assert results.count("ok:200") == 3
+        injected = [
+            call
+            for call in injector.calls
+            if call.tool == "gh" and call.outcome == "injected:connection_reset"
+        ]
+        assert len(injected) == 2
+        assert results.count("ok:200") == 5
         assert injector.mode == "online"
 
 

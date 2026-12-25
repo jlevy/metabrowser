@@ -225,11 +225,15 @@ def test_each_kind_of_work_records_the_lane_it_serves(
             },
         )
 
-        # A page's stacks and its label colors are the page's.
+        # Automatic background stack and label refreshes run in the background lane
+        # (reader retries pass ``retry: true`` for the visible lane).
         _ask(session, STACKS_REFRESH, {})
-        _expect(session, {r"stack": "visible", ACCOUNT: "visible", re.escape(STACKS): "visible"})
+        _expect(
+            session,
+            {r"stack": "background", ACCOUNT: "background", re.escape(STACKS): "background"},
+        )
         _ask(session, LABELS_REFRESH, {})
-        _expect(session, {ACCOUNT: "visible", r"repos/octo/demo/labels\?.*": "visible"})
+        _expect(session, {ACCOUNT: "background", r"repos/octo/demo/labels\?.*": "background"})
 
         # Every lane recorded, and the report's lanes count each call once.
         report = session.report()

@@ -473,11 +473,18 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
         return cached
     if ask.cached_only or record is None or ask.number > _GRAPHQL_MAX_NUMBER:
         return unavailable(ask)
-    if not gh_budget.admission(("graphql",), now=pulls.utc_now()).admitted:
+    now = pulls.utc_now()
+    if (
+        not gh_budget.admission(("graphql",), now=now).admitted
+        or await asyncio.to_thread(gh_budget.read_persisted_rate_hold, home, slug, now=now)
+        is not None
+    ):
         # The page asks for this by itself, once for each revision of the record: automatic
         # work, held as the budget holds any, and asked for again later. The answer says
         # when, and the page asks again then for as long as the budget refuses, where a
         # transient failure is retried once.
+        return unavailable(ask, retryable=True, retry_after_s=HELD_RETRY_S)
+    if gh_budget.connectivity_defer(retry=False):
         return unavailable(ask, retryable=True, retry_after_s=HELD_RETRY_S)
     deadline = asyncio.get_running_loop().time() + TIMEOUT_S
     try:
@@ -514,7 +521,17 @@ async def read_timeline(served: ServedPulls, ask: TimelineRequest, gate: asyncio
         UnreadableItemError,
         ValueError,
         sqlite3.Error,
-    ):
+    ) as exc:
+        if isinstance(exc, GhError) and exc.state == "rate_limited":
+            await asyncio.to_thread(
+                gh_budget.write_persisted_rate_hold,
+                home,
+                slug,
+                resource="graphql",
+                reset_at=exc.reset_at,
+                observed_at=pulls.utc_now(),
+                unknown_reset=exc.reset_at is None,
+            )
         return unavailable(ask)
     finally:
         gate.release()

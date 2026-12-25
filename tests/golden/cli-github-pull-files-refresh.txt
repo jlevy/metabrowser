@@ -1232,6 +1232,7 @@ Error: the refresh ended with github_unavailable
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
+gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
 # metab api '/api/plugin/github/pull-files?number=106&limit=0' -C https://github.com/octo/demo
 exit: 0
 --- stdout ---

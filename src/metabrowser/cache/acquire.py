@@ -131,6 +131,11 @@ from metabrowser.cache.resolve import (
     store_ignores_case,
 )
 from metabrowser.cache.urls import GitSource
+from metabrowser.connectivity import (
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
+)
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
     GIT_ACQUISITION_TIMEOUT_S,
@@ -148,6 +153,7 @@ from metabrowser.home import (
     ensure_private_directory,
     validate_storage_separation,
 )
+from metabrowser.network_cause import NetworkCause, classify
 
 log = logging.getLogger(__name__)
 
@@ -274,6 +280,22 @@ def remote_url_for(source: GitSource) -> str:
     """
 
     return source.normalized
+
+
+def _remote_state_for_cause(cause: NetworkCause | None) -> RemoteFailureState:
+    if cause in {"connect_timeout", "stalled", "no_answer"}:
+        return "timed_out"
+    if cause == "connection_reset":
+        return "connection_interrupted"
+    if cause == "tls_failed":
+        return "tls_failed"
+    if cause == "proxy_auth_required":
+        return "proxy_auth_required"
+    if cause == "server_error":
+        return "server_error"
+    if cause == "rate_limited":
+        return "rate_limited"
+    return "network_unreachable"
 
 
 def _classified(source: GitSource, exc: GitCommandError) -> RemoteAccessError | None:
@@ -480,6 +502,8 @@ async def acquire_into_staging(
             f"{source.transport} Git sources are not acquired yet ({source.normalized})"
         )
     remote_url = remote_url_for(source)
+    coord = current_connectivity()
+    host_port = host_port_from_url(remote_url) if remote_url.startswith("https://") else None
     # Only https has a first-request deadline: curl's stall bound does not cover a TLS
     # handshake that never completes. A local origin keeps the acquisition deadline.
     probe_timeout_s = REMOTE_PROBE_TIMEOUT_S if source.transport == "https" else None
@@ -508,6 +532,8 @@ async def acquire_into_staging(
                 timeout_s=probe_timeout_s,
             )
         except GitTimeoutError as exc:
+            if coord is not None and host_port is not None:
+                coord.record_failure(host_port[0], "connect_timeout")
             if source.transport != "https":
                 raise
             raise RemoteAccessError(
@@ -516,11 +542,17 @@ async def acquire_into_staging(
                 detail=f"no answer within {REMOTE_PROBE_TIMEOUT_S:g} s",
             ) from exc
         except GitCommandError as exc:
+            if coord is not None and host_port is not None:
+                cause = classify(exc.stderr_summary)
+                if cause is not None:
+                    coord.record_failure(host_port[0], cause)
             # ls-remote itself failed: the path is missing, is not a repository, or
             # cannot be read. A readable source without HEAD is refused below.
             raise _classified(source, exc) or RemoteUnavailableError(
                 "the source could not be read as a Git repository; nothing was published"
             ) from exc
+        if coord is not None and host_port is not None:
+            coord.record_success(host_port[0])
         try:
             head_ref, revision = parse_symref_head(observed)
         except OriginHeadError as exc:
@@ -593,6 +625,10 @@ async def acquire_into_staging(
                 on_progress=on_progress,
             )
         except GitCommandError as exc:
+            if coord is not None and host_port is not None:
+                cause = classify(exc.stderr_summary)
+                if cause is not None:
+                    coord.record_failure(host_port[0], cause)
             if _PARTIAL_CLONE_SOURCE.search(exc.stderr_summary):
                 raise PartialCloneSourceError(
                     "the source is a partial clone missing objects; clone it fully first"
@@ -601,6 +637,8 @@ async def acquire_into_staging(
             raise _classified(source, exc) or FetchFailedError(
                 "the fetch into staging failed"
             ) from exc
+        if coord is not None and host_port is not None:
+            coord.record_success(host_port[0])
         _report(on_phase, "validating")
         await _refuse_case_collisions(git_dir, fetched_ref_names(updated))
         try:
@@ -1227,6 +1265,32 @@ async def acquire_source(
     found = await run_lock_section(functools.partial(_find_for_acquisition, source, home))
     if found is not None:
         return await _settled_hit(found, checkout, on_note, inspecting=inspecting)
+    # Cold miss on an https:// source: fail fast BEFORE check_first_clone() or open_cache()
+    # when explicit manual offline mode is active or ConnectivityCoordinator confirms the
+    # host is unreachable (R21). Warm hits above always succeed offline with zero network.
+    if source.transport == "https":
+        if is_manual_offline():
+            raise RemoteAccessError(
+                "network_unreachable",
+                source.normalized,
+                detail="offline mode is active",
+            )
+        coord = current_connectivity()
+        remote_url = remote_url_for(source)
+        host_port = host_port_from_url(remote_url) if remote_url.startswith("https://") else None
+        if coord is not None and host_port is not None:
+            status = await coord.ensure_reachable(host_port[0], host_port[1], honor_all_proxy=True)
+            if status.state in {"offline", "manual_offline"}:
+                detail = (
+                    "offline mode is active"
+                    if status.state == "manual_offline"
+                    else "origin is unreachable"
+                )
+                raise RemoteAccessError(
+                    _remote_state_for_cause(status.cause),
+                    source.normalized,
+                    detail=detail,
+                )
     lender = await _lender_for_miss(
         source, checkout, on_note, allow_clone_fallback=allow_clone_fallback
     )

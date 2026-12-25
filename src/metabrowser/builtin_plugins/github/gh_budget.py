@@ -81,6 +81,8 @@ requests by branch are complete only once it has.
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import threading
 from collections.abc import Generator, Iterable, Mapping
@@ -88,7 +90,20 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Final, Literal, TypedDict
+
+from metabrowser.cache.paths import source_directory, source_pulls_directory
+from metabrowser.connectivity import current_connectivity, is_manual_offline
+from metabrowser.home import (
+    PrivateStorageError,
+    ensure_private_directory,
+    read_private_file_bounded,
+    write_private_file_atomic,
+)
+from metabrowser.network_cause import GITHUB_API_HOST
+
+log = logging.getLogger(__name__)
 
 # A reserve for the reader and the account's other clients, not a measure of Metabrowser's
 # own use. Below it only a reader's own action and a change found on the pull request on
@@ -138,6 +153,10 @@ _MAX_RESOURCES: Final = 8
 _RESOURCE: Final = re.compile(r"[a-z_]{1,32}")
 _COUNT: Final = re.compile(r"[0-9]{1,9}")
 _EPOCH: Final = re.compile(r"[0-9]{1,12}")
+# Shared persisted rate-limit hold file inside each source's ``pulls/`` directory so holds
+# (including unknown-reset holds) survive restarts and bridge sibling GitHub surfaces.
+RATE_HOLD_FILENAME: Final = "rate-hold.json"
+_MAX_RATE_HOLD_BYTES: Final = 4096
 
 type AdmissionReason = Literal["below_floor", "rate_hold", "self_ceiling"]
 # Which of this process's counts work is charged to (:func:`current_budget`): a reader's
@@ -185,6 +204,22 @@ class Admission:
     until: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PersistedRateHold:
+    """Shared GitHub rate-limit hold persisted under ``sources/<slug>/pulls/rate-hold.json``."""
+
+    resource: str
+    reset_at: str
+    observed_at: str
+    unknown_reset: bool = False
+
+    def active_at(self, now: datetime) -> bool:
+        try:
+            return now < _parse(self.reset_at)
+        except ValueError:
+            return False
+
+
 _OBSERVED: dict[str, RateObservation] = {}
 _held_until: str | None = None
 _account: str | None = None
@@ -194,9 +229,9 @@ _SPENT: dict[int, int] = {}
 _SPECULATIVE_SPENT: dict[int, int] = {}
 # The part of that the cores walk spent, counted in all three, which only reports it.
 _WALK_SPENT: dict[int, int] = {}
-# The event loop counts and worker threads read (``refresh_wanted`` of the list, stacks,
-# labels, and files asks :func:`admission` in one), so both hold this, and a reader sums a
-# copy: a bucket added during an iteration would raise ``RuntimeError``.
+# Tier 5 leaf lock protecting ALL reads and mutations of ``_OBSERVED``, ``_held_until``,
+# ``_account``, ``_SPENT``, ``_SPECULATIVE_SPENT``, and ``_WALK_SPENT`` across the event
+# loop and ``asyncio.to_thread`` workers. NEVER held across I/O or ``await``.
 _SPENT_LOCK: Final = threading.Lock()
 # Whether the work running in this context is a reader's own action. A task started
 # inside :func:`readers_own` inherits it, as the refresh job a reader's click starts does.
@@ -207,6 +242,12 @@ _SPECULATIVE: ContextVar[bool] = ContextVar("metabrowser_gh_speculative", defaul
 _WALK: ContextVar[bool] = ContextVar("metabrowser_gh_walk", default=False)
 
 
+def _forget_spending_locked() -> None:
+    _SPENT.clear()
+    _SPECULATIVE_SPENT.clear()
+    _WALK_SPENT.clear()
+
+
 def note_account(login: str) -> None:
     """Keep the budget for *login*, the active account an account check just named.
 
@@ -214,11 +255,12 @@ def note_account(login: str) -> None:
     """
 
     global _account, _held_until
-    if _account is not None and login != _account:
-        _OBSERVED.clear()
-        _forget_spending()
-        _held_until = None
-    _account = login
+    with _SPENT_LOCK:
+        if _account is not None and login != _account:
+            _OBSERVED.clear()
+            _forget_spending_locked()
+            _held_until = None
+        _account = login
 
 
 def observe(headers: Mapping[str, str], *, resource: str) -> None:
@@ -242,9 +284,11 @@ def observe(headers: Mapping[str, str], *, resource: str) -> None:
         reset_at = _stamp(datetime.fromtimestamp(int(reset), tz=UTC))
     except (OverflowError, OSError, ValueError):
         return
-    if named not in _OBSERVED and len(_OBSERVED) >= _MAX_RESOURCES:
-        return
-    _OBSERVED[named] = RateObservation(named, int(limit), int(remaining), reset_at)
+    entry = RateObservation(named, int(limit), int(remaining), reset_at)
+    with _SPENT_LOCK:
+        if named not in _OBSERVED and len(_OBSERVED) >= _MAX_RESOURCES:
+            return
+        _OBSERVED[named] = entry
 
 
 def hold(reset_at: str | None, *, now: datetime) -> None:
@@ -256,22 +300,27 @@ def hold(reset_at: str | None, *, now: datetime) -> None:
         _parse(deadline)
     except ValueError:
         deadline = _stamp(now + timedelta(seconds=UNKNOWN_RESET_HOLD_S))
-    if _held_until is None or deadline > _held_until:
-        _held_until = deadline
+    with _SPENT_LOCK:
+        if _held_until is None or deadline > _held_until:
+            _held_until = deadline
 
 
 def held_until(now: datetime) -> str | None:
     """When the hold lifts, or ``None`` when none applies at *now*."""
 
-    return _held_until if _held_until is not None and now < _parse(_held_until) else None
+    with _SPENT_LOCK:
+        held = _held_until
+    return held if held is not None and now < _parse(held) else None
 
 
 def observations(now: datetime) -> dict[str, ObservationWire]:
     """Each resource's budget as last observed, leaving out those past their reset."""
 
+    with _SPENT_LOCK:
+        snapshot = sorted(_OBSERVED.items())
     return {
         name: ObservationWire(limit=seen.limit, remaining=seen.remaining, reset_at=seen.reset_at)
-        for name, seen in sorted(_OBSERVED.items())
+        for name, seen in snapshot
         if now < _parse(seen.reset_at)
     }
 
@@ -366,11 +415,14 @@ def spent(cost: int, *, now: datetime) -> None:
             count[minute] = count.get(minute, 0) + cost
 
 
+def _hour_locked(count: dict[int, int], minute: int) -> int:
+    return sum(cost for each, cost in count.items() if minute - _SPEND_BUCKETS < each <= minute)
+
+
 def _hour(count: dict[int, int], now: datetime) -> int:
     minute = _minute(now)
     with _SPENT_LOCK:
-        buckets = tuple(count.items())
-    return sum(cost for each, cost in buckets if minute - _SPEND_BUCKETS < each <= minute)
+        return _hour_locked(count, minute)
 
 
 def automatic_spent(now: datetime) -> int:
@@ -423,22 +475,26 @@ def admission(
     walk leaves the prefetch (:func:`.pull_prefetch.reserved`).
     """
 
-    held = held_until(now)
-    if held is not None:
+    resource_names = tuple(resources)
+    minute = _minute(now)
+    with _SPENT_LOCK:
+        held = _held_until
+        observed = tuple(_OBSERVED.get(name) for name in resource_names)
+        auto_spent = _hour_locked(_SPENT, minute) if ceiling else 0
+        spec_spent = _hour_locked(_SPECULATIVE_SPENT, minute) if (ceiling and speculative) else 0
+    if held is not None and now < _parse(held):
         return Admission(False, "rate_hold", held)
     # Work below the floor of several resources waits for the last of them to reset.
     resets = [
         seen.reset_at
-        for name in resources
-        if (seen := _OBSERVED.get(name)) is not None
-        and now < _parse(seen.reset_at)
-        and seen.remaining <= floor * seen.limit
+        for seen in observed
+        if seen is not None and now < _parse(seen.reset_at) and seen.remaining <= floor * seen.limit
     ]
     if resets:
         return Admission(False, "below_floor", max(resets))
     if ceiling and (
-        over_ceiling(now)
-        or (speculative and speculative_spent(now) + max(0, reserved) >= SPECULATIVE_CORE_PER_HOUR)
+        auto_spent >= AUTOMATIC_CORE_PER_HOUR
+        or (speculative and spec_spent + max(0, reserved) >= SPECULATIVE_CORE_PER_HOUR)
     ):
         return Admission(False, "self_ceiling")
     return Admission(True)
@@ -448,10 +504,213 @@ def forget() -> None:
     """Drop every observation and hold, as a new process starts with none; for tests."""
 
     global _account, _held_until
-    _OBSERVED.clear()
-    _forget_spending()
-    _held_until = None
-    _account = None
+    with _SPENT_LOCK:
+        _OBSERVED.clear()
+        _forget_spending_locked()
+        _held_until = None
+        _account = None
+
+
+# ── Shared persisted rate-limit hold ──────────────────────────────────────────
+
+
+def _rate_hold_relative_path(source_slug: str) -> str:
+    return f"{source_pulls_directory(source_slug)}/{RATE_HOLD_FILENAME}"
+
+
+def _read_raw_persisted_rate_hold(home: Path, source_slug: str) -> PersistedRateHold | None:
+    try:
+        relative = _rate_hold_relative_path(source_slug)
+        raw = read_private_file_bounded(
+            home, relative, max_bytes=_MAX_RATE_HOLD_BYTES, shared="refuse"
+        )
+    except (FileNotFoundError, PrivateStorageError, OSError, ValueError):
+        return None
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    resource = payload.get("resource")
+    reset_at = payload.get("reset_at")
+    observed_at = payload.get("observed_at")
+    unknown_reset = payload.get("unknown_reset", False)
+    if (
+        not isinstance(resource, str)
+        or not _RESOURCE.fullmatch(resource)
+        or not isinstance(reset_at, str)
+        or not isinstance(observed_at, str)
+        or type(unknown_reset) is not bool
+    ):
+        return None
+    try:
+        _parse(reset_at)
+        _parse(observed_at)
+    except ValueError:
+        return None
+    return PersistedRateHold(
+        resource=resource,
+        reset_at=reset_at,
+        observed_at=observed_at,
+        unknown_reset=unknown_reset,
+    )
+
+
+def read_persisted_rate_hold(
+    home: Path,
+    source_slug: str,
+    *,
+    now: datetime | None = None,
+) -> PersistedRateHold | None:
+    """Read the shared persisted rate-limit hold for *source_slug*, or ``None``.
+
+    Strictly read-only with zero filesystem side effects. When *now* is supplied, an
+    expired hold (``now >= reset_at``) returns ``None``.
+    """
+
+    found = _read_raw_persisted_rate_hold(home, source_slug)
+    if found is None:
+        return None
+    if now is not None and not found.active_at(now):
+        return None
+    return found
+
+
+def write_persisted_rate_hold(
+    home: Path,
+    source_slug: str,
+    *,
+    resource: str,
+    reset_at: str | None,
+    observed_at: datetime | str,
+    unknown_reset: bool | None = None,
+) -> PersistedRateHold | None:
+    """Atomically persist a shared rate-limit hold inside ``sources/<slug>/pulls/rate-hold.json``.
+
+    Never shortens an existing active hold, synthesizes a bounded :data:`UNKNOWN_RESET_HOLD_S`
+    deadline when GitHub omitted ``reset_at`` (so secondary/unknown-reset holds survive
+    restarts too), uses private ``0600`` atomic replacement, and returns ``None`` cleanly
+    without crashing when the source directory does not exist or the cache is read-only.
+    """
+
+    try:
+        if isinstance(observed_at, datetime):
+            observed_dt = observed_at.astimezone(UTC)
+            observed_str = _stamp(observed_dt)
+        else:
+            observed_dt = _parse(observed_at)
+            observed_str = observed_at
+    except ValueError:
+        observed_dt = datetime.now(UTC)
+        observed_str = _stamp(observed_dt)
+
+    is_unknown = (reset_at is None) if unknown_reset is None else bool(unknown_reset)
+    deadline: str | None = None
+    if reset_at is not None:
+        try:
+            _parse(reset_at)
+            deadline = reset_at
+        except ValueError:
+            deadline = None
+            is_unknown = True
+    if deadline is None:
+        is_unknown = True
+        deadline = _stamp(observed_dt + timedelta(seconds=UNKNOWN_RESET_HOLD_S))
+
+    clean_resource = resource if _RESOURCE.fullmatch(resource) else "all"
+
+    try:
+        source_dir = home / source_directory(source_slug)
+        if not source_dir.is_dir():
+            return None
+        existing = _read_raw_persisted_rate_hold(home, source_slug)
+        if (
+            existing is not None
+            and existing.active_at(observed_dt)
+            and existing.reset_at >= deadline
+        ):
+            return existing
+        entry = PersistedRateHold(
+            resource=clean_resource,
+            reset_at=deadline,
+            observed_at=observed_str,
+            unknown_reset=is_unknown,
+        )
+        ensure_private_directory(home, source_pulls_directory(source_slug))
+        body = json.dumps(
+            {
+                "resource": entry.resource,
+                "reset_at": entry.reset_at,
+                "observed_at": entry.observed_at,
+                "unknown_reset": entry.unknown_reset,
+            },
+            separators=(",", ":"),
+        ).encode("utf-8")
+        write_private_file_atomic(home, _rate_hold_relative_path(source_slug), body, replace=True)
+        return entry
+    except (PrivateStorageError, OSError, ValueError) as exc:
+        log.debug("could not persist shared rate-limit hold: %s", exc)
+        return None
+
+
+# ── Connectivity coordinator pull-model helpers ───────────────────────────────
+
+
+def connectivity_would_defer(*, retry: bool = False) -> bool:
+    """Non-mutating check of whether outbound GitHub API work would defer right now.
+
+    Used by pure scheduling predicates (``refresh_wanted``, ``scan_due``) so calling them
+    in both a route handler and its background job never double-consumes a half-open
+    canary slot. Explicit manual offline mode always defers, even when *retry* is true.
+    """
+
+    if is_manual_offline():
+        return True
+    coord = current_connectivity()
+    if coord is None:
+        return False
+    host = coord.host_state(GITHUB_API_HOST)
+    if host.state == "manual_offline":
+        return True
+    if retry:
+        return False
+    if host.state == "offline":
+        return host.next_probe_at is not None and coord.now_epoch() < host.next_probe_at
+    return False
+
+
+def connectivity_defer(*, retry: bool = False) -> bool:
+    """Consult :class:`~metabrowser.connectivity.ConnectivityCoordinator` before outbound work.
+
+    Claims the single half-open canary slot when an offline backoff expires so concurrent
+    sibling jobs defer instead of stampeding.
+    """
+
+    if is_manual_offline():
+        return True
+    coord = current_connectivity()
+    if coord is None:
+        return False
+    return coord.should_defer(GITHUB_API_HOST, retry=retry) is not None
+
+
+def network_error_recovered(outcome: str, at: str) -> bool:
+    """Whether a ``network_error`` stamp written at *at* predates connectivity recovery."""
+
+    if outcome != "network_error":
+        return False
+    coord = current_connectivity()
+    if coord is None:
+        return False
+    coord.check_wake()
+    recovered = coord.recovered_at
+    if recovered is None:
+        return False
+    try:
+        return _parse(at) < recovered
+    except ValueError:
+        return False
 
 
 __all__ = [
@@ -459,28 +718,35 @@ __all__ = [
     "BACKGROUND_FLOOR",
     "BUDGETS",
     "CEILING_FULL_READ_S",
+    "RATE_HOLD_FILENAME",
     "SPECULATIVE_CORE_PER_HOUR",
     "UNKNOWN_RESET_HOLD_S",
     "Admission",
     "AdmissionReason",
     "Budget",
     "ObservationWire",
+    "PersistedRateHold",
     "RateObservation",
     "admission",
     "automatic_spent",
+    "connectivity_defer",
+    "connectivity_would_defer",
     "current_budget",
     "forget",
     "full_read_interval",
     "held_until",
     "hold",
+    "network_error_recovered",
     "note_account",
     "observations",
     "observe",
     "over_ceiling",
+    "read_persisted_rate_hold",
     "readers_own",
     "speculative",
     "speculating",
     "speculative_spent",
     "spent",
     "walk_spent",
+    "write_persisted_rate_hold",
 ]

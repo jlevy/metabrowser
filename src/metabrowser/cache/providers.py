@@ -38,8 +38,8 @@ if TYPE_CHECKING:
     from metabrowser.repository_context import RepositoryContext
     from metabrowser.updates.registry import UpdateSource
 
-type PullRequestFetch = Literal["if_missing", "always"]
-"""When opening a pull request may fetch: only without a usable record, or always."""
+type PullRequestFetch = Literal["if_missing", "always", "never"]
+"""When opening a pull request may fetch: only without a usable record, always, or never (cache-only)."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,6 +11,7 @@ from metabrowser.cli.core.help import MetabCommand
 from metabrowser.cli.core.options import (
     DEFAULT_INDEX_TIMEOUT_S,
     attach_global_options,
+    offline_option,
     prepare_command_context,
 )
 from metabrowser.cli.core.target import (
@@ -78,9 +79,12 @@ def _check_action(
         "--allow-edits",
         help="Publish the mutations capability as enabled.",
     ),
+    offline: bool = offline_option(),
 ) -> None:
     """Run the in-process navigation API smoke check without a browser."""
-    context = prepare_command_context(ctx, allow_format=False, use_cache_lease=True)
+    context = prepare_command_context(
+        ctx, allow_format=False, use_cache_lease=True, offline=offline
+    )
     resolved_target, _log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="check"
     )

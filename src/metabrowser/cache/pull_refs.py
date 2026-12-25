@@ -26,10 +26,11 @@ own boundary first (:func:`~metabrowser.cache.lender.own_boundary`).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -55,6 +56,7 @@ from metabrowser.cache.locks import (
 from metabrowser.cache.origin import (
     BRANCH_MIRROR_PREFIX,
     REMOTE_PROBE_TIMEOUT_S,
+    RemoteFailureState,
     classify_remote_failure,
     fetched_refs,
     ls_remote_head_args,
@@ -73,6 +75,11 @@ from metabrowser.cache.update import (
     remove_interrupted_fetch_leftovers,
     restore_mirror_refs,
 )
+from metabrowser.connectivity import (
+    current_connectivity,
+    host_port_from_url,
+    is_manual_offline,
+)
 from metabrowser.git.process import (
     ACQUISITION_POLICY,
     GIT_ACQUISITION_TIMEOUT_S,
@@ -88,6 +95,7 @@ from metabrowser.git.process import (
 from metabrowser.git.shallow import merge_base_answer
 from metabrowser.git.wire import is_full_revision
 from metabrowser.home import PrivateStorageError
+from metabrowser.network_cause import NetworkCause, classify
 
 if TYPE_CHECKING:
     from metabrowser.cache.acquire import PublishedSource
@@ -137,17 +145,30 @@ class RefCaseCollisionError(Exception):
         self.unrestored = unrestored
 
 
+type SlotFactory = Callable[[], contextlib.AbstractAsyncContextManager[object]]
+
+
 class PullRefError(Exception):
     """Git could not fetch or read a pull request's commits; ``state`` says why.
 
-    The message names no path and carries none of Git's own text.
+    The message names no path and carries none of Git's own text. ``remote_state`` and
+    ``cause`` preserve the specific remote classification (``tls_failed``,
+    ``proxy_auth_required``, ``rate_limited``, ``server_error``, ``timed_out``, etc.)
+    rather than collapsing them into generic ``network_error`` (R31).
     """
 
     def __init__(
-        self, state: PullFetchFailure | Literal["no_merge_base", "base_uncertain"], message: str
+        self,
+        state: PullFetchFailure | Literal["no_merge_base", "base_uncertain"],
+        message: str,
+        *,
+        remote_state: RemoteFailureState | None = None,
+        cause: NetworkCause | None = None,
     ) -> None:
         super().__init__(message)
         self.state = state
+        self.remote_state: RemoteFailureState | None = remote_state
+        self.cause: NetworkCause | None = cause
 
 
 class BaseUncertainError(PullRefError):
@@ -202,25 +223,58 @@ def _release(lock: CacheLock) -> None:
     lock.release()
 
 
-async def _take_fetch_lock(published: PublishedSource) -> CacheLock:
-    """The store's fetch side lock, tried again while another refresh holds it.
+def _remote_state_for_cause(cause: NetworkCause | None) -> RemoteFailureState:
+    if cause in {"connect_timeout", "stalled", "no_answer"}:
+        return "timed_out"
+    if cause == "connection_reset":
+        return "connection_interrupted"
+    if cause == "tls_failed":
+        return "tls_failed"
+    if cause == "proxy_auth_required":
+        return "proxy_auth_required"
+    if cause == "server_error":
+        return "server_error"
+    if cause == "rate_limited":
+        return "rate_limited"
+    return "network_unreachable"
 
-    The lock is never waited on in a thread: each try is without blocking, and between
-    tries this coroutine sleeps. Raises :class:`LockBusyError` after
-    :data:`FETCH_LOCK_WAIT_S`.
+
+async def try_claim_fetch_lock(published: PublishedSource) -> CacheLock:
+    """Single non-blocking attempt to claim the store's fetch side lock (Tier 4).
+
+    Raises :class:`LockBusyError` immediately if another process holds the lock.
     """
 
-    waited = 0.0
+    return await run_lock_section(
+        functools.partial(_claim_fetch_lock, published, lock_order()), release=_release
+    )
+
+
+def _probe_fetch_lock(published: PublishedSource, owner: LockOrder) -> CacheLock:
+    require_store_lease(published.home)
+    return store_fetch_lock(published.home, published.store_key, order=owner)
+
+
+async def wait_for_fetch_lock_idle(published: PublishedSource, deadline: float) -> None:
+    """Wait, holding no network slot or fetch lock, until the store's fetch lock is free (R10).
+
+    Polls non-blockingly every :data:`FETCH_LOCK_RETRY_S` until the lock is free or
+    *deadline* (monotonic) expires, in which case :class:`LockBusyError` is raised.
+    """
+
     while True:
         try:
-            return await run_lock_section(
-                functools.partial(_claim_fetch_lock, published, lock_order()), release=_release
+            lock = await run_lock_section(
+                functools.partial(_probe_fetch_lock, published, lock_order()), release=_release
             )
         except LockBusyError:
-            if waited >= FETCH_LOCK_WAIT_S:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise
-        await asyncio.sleep(FETCH_LOCK_RETRY_S)
-        waited += FETCH_LOCK_RETRY_S
+            await asyncio.sleep(min(FETCH_LOCK_RETRY_S, remaining))
+            continue
+        lock.release()
+        return
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +290,7 @@ async def fetch_into_store(
     deepen: int | None = None,
     timeout_s: float | None = None,
     exact: _ExactFetch | None = None,
+    slot_factory: SlotFactory | None = None,
 ) -> str | None:
     """``git fetch --atomic`` *specs* from the source's origin into its published store.
 
@@ -246,6 +301,16 @@ async def fetch_into_store(
     is removed first. The origin is named by the URL its source was acquired from, with
     that URL's arguments: the protocol allowlist, the stall bound, and for github.com the
     ``gh`` credential helper. ``--atomic`` writes every ref or none, after the objects.
+
+    *slot_factory*, when provided, supplies the Tier 3 ``NetworkSlots`` context manager.
+    Cross-process flock waits (:func:`wait_for_fetch_lock_idle`) run OUTSIDE
+    *slot_factory*, and Tier 4 :func:`try_claim_fetch_lock` runs non-blockingly INSIDE
+    *slot_factory*, preserving strict Tier 3 -> Tier 4 lock order without holding a
+    network slot while sleeping on a busy external flock (D3, R10).
+
+    For ``https://`` origins, consults :class:`~metabrowser.connectivity.ConnectivityCoordinator`
+    (when bound) or manual offline mode before spawning Git so dead/blackholed hosts fail
+    within <= 3 s instead of libcurl's 300 s connect timeout (A3).
 
     Into an overlay store, the store's dangling refs are swept and the fetch negotiates
     from the checkout's remote-tracking tips (:func:`prepare_overlay_fetch`), so it brings
@@ -259,72 +324,134 @@ async def fetch_into_store(
     """
 
     require_no_hierarchy_locks("a pull request's fetch")
+    if exact is not None and await has_commit(published, exact.oid):
+        return exact.oid
     # Through the acquisition module, so the Git floor and the origin URL have one seam
     # each for every command that fetches into a store.
     await asyncio.to_thread(acquire.require_acquisition_git)
     remote_url = acquire.remote_url_for(published.source)
-    lock = await _take_fetch_lock(published)
-    try:
-        if exact is not None and await has_commit(published, exact.oid):
-            return exact.oid
-        # To the end even when cancelled: the lock is released on the way out.
-        removed = await finish_despite_cancel(
-            asyncio.to_thread(remove_interrupted_fetch_leftovers, published.git_dir)
+    make_slot = slot_factory if slot_factory is not None else contextlib.nullcontext
+    deadline = time.monotonic() + FETCH_LOCK_WAIT_S
+    while True:
+        if slot_factory is not None:
+            await wait_for_fetch_lock_idle(published, deadline)
+        async with make_slot():
+            try:
+                lock = await try_claim_fetch_lock(published)
+            except LockBusyError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                if slot_factory is None:
+                    await asyncio.sleep(min(FETCH_LOCK_RETRY_S, remaining))
+                # Release NetworkSlots before sleeping and retrying.
+                continue
+            try:
+                return await _fetch_under_lock(
+                    published,
+                    specs,
+                    remote_url=remote_url,
+                    lock=lock,
+                    deepen=deepen,
+                    timeout_s=timeout_s,
+                    exact=exact,
+                )
+            finally:
+                lock.release()
+
+
+async def _fetch_under_lock(
+    published: PublishedSource,
+    specs: list[str],
+    *,
+    remote_url: str,
+    lock: CacheLock,
+    deepen: int | None,
+    timeout_s: float | None,
+    exact: _ExactFetch | None,
+) -> str | None:
+    if exact is not None and await has_commit(published, exact.oid):
+        return exact.oid
+    # Validate the lender without mutating the store first.
+    lender = await asyncio.to_thread(read_store_lender, published.home, published.store_key)
+    if lender is not None:
+        problem = await asyncio.to_thread(lender_problem, lender)
+        if problem is not None:
+            raise LenderGoneError(problem)
+    # Pre-connect reachability gate for https:// origins: fail fast in <= 3 s instead of
+    # hanging on libcurl's 300 s connect timeout (A3), and honor explicit manual offline.
+    coord = current_connectivity()
+    host_port = host_port_from_url(remote_url) if remote_url.startswith("https://") else None
+    if remote_url.startswith("https://"):
+        if is_manual_offline():
+            raise PullRefError(
+                "network_error",
+                "offline mode is active; network fetch was skipped",
+                remote_state="network_unreachable",
+                cause="network_unreachable",
+            )
+        if coord is not None and host_port is not None:
+            status = await coord.ensure_reachable(host_port[0], host_port[1], honor_all_proxy=True)
+            if status.state in {"offline", "manual_offline"}:
+                raise PullRefError(
+                    "network_error",
+                    "Git could not reach the origin",
+                    remote_state=_remote_state_for_cause(status.cause),
+                    cause=status.cause,
+                )
+    # To the end even when cancelled: the lock is released on the way out.
+    removed = await finish_despite_cancel(
+        asyncio.to_thread(remove_interrupted_fetch_leftovers, published.git_dir)
+    )
+    if removed:
+        log.debug("removed files an interrupted fetch left in a store: %s", removed)
+    target = _target(published)
+    if remote_url.startswith("https://") and (deepen is not None or lender is not None):
+        probe_timeout_s = (
+            min(timeout_s, REMOTE_PROBE_TIMEOUT_S)
+            if timeout_s is not None
+            else REMOTE_PROBE_TIMEOUT_S
         )
-        if removed:
-            log.debug("removed files an interrupted fetch left in a store: %s", removed)
-        target = _target(published)
-        # Validate the lender without mutating the store first, then confirm an https
-        # origin is reachable before sweeping dangling refs or severing a shallow link.
-        lender = await asyncio.to_thread(read_store_lender, published.home, published.store_key)
-        if lender is not None:
-            problem = await asyncio.to_thread(lender_problem, lender)
-            if problem is not None:
-                raise LenderGoneError(problem)
-        if remote_url.startswith("https://") and (deepen is not None or lender is not None):
-            probe_timeout_s = (
-                min(timeout_s, REMOTE_PROBE_TIMEOUT_S)
-                if timeout_s is not None
-                else REMOTE_PROBE_TIMEOUT_S
-            )
-            await run_git(
-                ls_remote_head_args(remote_url),
-                target=target,
-                policy=ACQUISITION_POLICY,
-                timeout_s=probe_timeout_s,
-            )
-        overlay = await _overlay_preparation(published, target, lock)
-        if deepen is not None:
-            await finish_despite_cancel(asyncio.to_thread(own_boundary, published.git_dir))
-        # On a case-insensitive filesystem the base branch can fold into a branch whose
-        # name differs only in case; the mirror update's check and restore apply.
-        before = await mirror_refs(target) if await store_ignores_case(target) else None
-        written = await run_git(
-            [
-                *origin_git_args(remote_url),
-                *overlay.config,
-                "fetch",
-                "--atomic",
-                "--porcelain",
-                "--no-tags",
-                "--no-write-fetch-head",
-                *overlay.tips,
-                *([f"--deepen={deepen}"] if deepen is not None else []),
-                remote_url,
-                *specs,
-            ],
+        await run_git(
+            ls_remote_head_args(remote_url),
             target=target,
             policy=ACQUISITION_POLICY,
-            pass_fds=(lock.descriptor,),
-            timeout_s=timeout_s,
+            timeout_s=probe_timeout_s,
         )
-        if before is not None:
-            # Checked and undone to the end even when cancelled: the lock is released
-            # on the way out, and a fold must not stay in the store.
-            await finish_despite_cancel(_undo_a_fold(target, before, written, lock.descriptor))
-        return await ref_commit(published, exact.ref) if exact is not None and exact.ref else None
-    finally:
-        lock.release()
+        if coord is not None and host_port is not None:
+            coord.record_success(host_port[0])
+    overlay = await _overlay_preparation(published, target, lock)
+    if deepen is not None:
+        await finish_despite_cancel(asyncio.to_thread(own_boundary, published.git_dir))
+    # On a case-insensitive filesystem the base branch can fold into a branch whose
+    # name differs only in case; the mirror update's check and restore apply.
+    before = await mirror_refs(target) if await store_ignores_case(target) else None
+    written = await run_git(
+        [
+            *origin_git_args(remote_url),
+            *overlay.config,
+            "fetch",
+            "--atomic",
+            "--porcelain",
+            "--no-tags",
+            "--no-write-fetch-head",
+            *overlay.tips,
+            *([f"--deepen={deepen}"] if deepen is not None else []),
+            remote_url,
+            *specs,
+        ],
+        target=target,
+        policy=ACQUISITION_POLICY,
+        pass_fds=(lock.descriptor,),
+        timeout_s=timeout_s,
+    )
+    if coord is not None and host_port is not None:
+        coord.record_success(host_port[0])
+    if before is not None:
+        # Checked and undone to the end even when cancelled: the lock is released
+        # on the way out, and a fold must not stay in the store.
+        await finish_despite_cancel(_undo_a_fold(target, before, written, lock.descriptor))
+    return await ref_commit(published, exact.ref) if exact is not None and exact.ref else None
 
 
 async def _overlay_preparation(
@@ -380,13 +507,32 @@ async def _fetch(
     deepen: int | None = None,
     timeout_s: float | None = None,
     exact: _ExactFetch | None = None,
+    slot_factory: SlotFactory | None = None,
 ) -> str | None:
     """:func:`fetch_into_store`, with Git's failure as a typed :class:`PullRefError`."""
 
+    remote_url = acquire.remote_url_for(published.source)
+    coord = current_connectivity()
+    host_port = host_port_from_url(remote_url) if remote_url.startswith("https://") else None
     try:
+        if slot_factory is not None:
+            return await fetch_into_store(
+                published,
+                specs,
+                deepen=deepen,
+                timeout_s=timeout_s,
+                exact=exact,
+                slot_factory=slot_factory,
+            )
         return await fetch_into_store(
-            published, specs, deepen=deepen, timeout_s=timeout_s, exact=exact
+            published,
+            specs,
+            deepen=deepen,
+            timeout_s=timeout_s,
+            exact=exact,
         )
+    except PullRefError:
+        raise
     except LenderGoneError as exc:
         raise PullRefError("lender_missing", str(exc)) from exc
     except RecordError as exc:
@@ -406,20 +552,38 @@ async def _fetch(
         # it must be, or the disk refused. The mirror update reports the same.
         raise PullRefError("fetch_failed", "the store's fetch lock could not be taken") from exc
     except GitTimeoutError as exc:
-        raise PullRefError("network_error", "Git did not finish the fetch in time") from exc
+        if coord is not None and host_port is not None:
+            coord.record_failure(host_port[0], "stalled")
+        raise PullRefError(
+            "network_error",
+            "Git did not finish the fetch in time",
+            remote_state="timed_out",
+            cause="stalled",
+        ) from exc
     except GitCommandError as exc:
         # Only https: a file:// failure's text names local paths, which could match.
-        state = None
+        state: RemoteFailureState | None = None
+        cause: NetworkCause | None = None
         if published.source.transport == "https":
+            cause = classify(exc.stderr_summary)
             state = classify_remote_failure(exc.stderr_summary)
+            if coord is not None and host_port is not None and cause is not None:
+                coord.record_failure(host_port[0], cause)
         if state == "not_found_or_private":
             raise PullRefError(
                 "not_found_or_private",
                 "the origin has no such pull request, or the repository is private and "
                 "could not be read",
+                remote_state=state,
+                cause=cause,
             ) from exc
         if state is not None:
-            raise PullRefError("network_error", "Git could not reach the origin") from exc
+            raise PullRefError(
+                "network_error",
+                "Git could not reach the origin",
+                remote_state=state,
+                cause=cause,
+            ) from exc
         raise PullRefError("fetch_failed", "Git could not fetch the pull request") from exc
 
 
@@ -497,6 +661,7 @@ async def fetch_pull_head(
     *,
     base_branch: str | None = None,
     expected_head: str | None = None,
+    slot_factory: SlotFactory | None = None,
 ) -> str | None:
     """Fetch ``refs/pull/<n>/head`` (and *base_branch*, if valid) and return the head.
 
@@ -513,13 +678,19 @@ async def fetch_pull_head(
     if base_branch is not None and await base_branch_usable(published, base_branch):
         specs.append(f"+refs/heads/{base_branch}:{BRANCH_MIRROR_PREFIX}{base_branch}")
     if expected_head is not None:
-        return await _fetch(published, specs, exact=_ExactFetch(expected_head, ref))
-    await _fetch(published, specs)
+        return await _fetch(
+            published, specs, exact=_ExactFetch(expected_head, ref), slot_factory=slot_factory
+        )
+    await _fetch(published, specs, slot_factory=slot_factory)
     return await ref_commit(published, ref)
 
 
 async def fetch_pull_heads(
-    published: PublishedSource, numbers: Sequence[int], *, base_branches: Sequence[str] = ()
+    published: PublishedSource,
+    numbers: Sequence[int],
+    *,
+    base_branches: Sequence[str] = (),
+    slot_factory: SlotFactory | None = None,
 ) -> None:
     """Fetch every ``refs/pull/<n>/head`` of *numbers*, and each usable base branch, at once.
 
@@ -537,7 +708,7 @@ async def fetch_pull_heads(
         if await base_branch_usable(published, branch):
             specs.append(f"+refs/heads/{branch}:{BRANCH_MIRROR_PREFIX}{branch}")
     if specs:
-        await _fetch(published, specs)
+        await _fetch(published, specs, slot_factory=slot_factory)
 
 
 async def branch_endpoints(
@@ -559,7 +730,9 @@ async def branch_endpoints(
     return await _endpoints_from(published, head, base_commit, "base_branch")
 
 
-async def fetch_commit(published: PublishedSource, oid: str) -> None:
+async def fetch_commit(
+    published: PublishedSource, oid: str, *, slot_factory: SlotFactory | None = None
+) -> None:
     """Fetch one commit by ID, which the origin may still serve without any ref naming it.
 
     A commit the store has, checked again under the fetch lock, is not fetched.
@@ -567,16 +740,25 @@ async def fetch_commit(published: PublishedSource, oid: str) -> None:
 
     if not is_full_revision(oid):
         raise ValueError("not a full commit ID")
-    await _fetch(published, [oid], exact=_ExactFetch(oid))
+    await _fetch(published, [oid], exact=_ExactFetch(oid), slot_factory=slot_factory)
 
 
 async def fetch_objects(
-    published: PublishedSource, oids: tuple[str, ...], *, timeout_s: float
+    published: PublishedSource,
+    oids: tuple[str, ...],
+    *,
+    timeout_s: float,
+    slot_factory: SlotFactory | None = None,
 ) -> None:
     """Fetch explicitly observed full object IDs, without changing a branch or PR ref."""
     if not oids or not all(is_full_revision(oid) for oid in oids):
         raise ValueError("not full object IDs")
-    await _fetch(published, list(dict.fromkeys(oids)), timeout_s=timeout_s)
+    await _fetch(
+        published,
+        list(dict.fromkeys(oids)),
+        timeout_s=timeout_s,
+        slot_factory=slot_factory,
+    )
 
 
 async def comparison_endpoints(
@@ -655,6 +837,7 @@ async def deepen_until_certain(
     head: str,
     base_branch: str | None,
     uncertain: BaseUncertainError,
+    slot_factory: SlotFactory | None = None,
 ) -> PullEndpoints:
     """Fetch more history into the store until the merge base can be believed.
 
@@ -677,7 +860,13 @@ async def deepen_until_certain(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        await _fetch(published, [f"+{ref}:{ref}", base_spec], deepen=depth, timeout_s=remaining)
+        await _fetch(
+            published,
+            [f"+{ref}:{ref}", base_spec],
+            deepen=depth,
+            timeout_s=remaining,
+            slot_factory=slot_factory,
+        )
         try:
             return await _endpoints_from(
                 published, head, uncertain.base_commit, uncertain.base_from
@@ -696,6 +885,7 @@ __all__ = [
     "PullFetchFailure",
     "PullRefError",
     "RefCaseCollisionError",
+    "SlotFactory",
     "base_branch_usable",
     "branch_endpoints",
     "comparison_endpoints",
@@ -709,4 +899,6 @@ __all__ = [
     "has_commit",
     "pull_head_ref",
     "ref_commit",
+    "try_claim_fetch_lock",
+    "wait_for_fetch_lock_idle",
 ]
