@@ -786,6 +786,68 @@ async function main() {
       SAMPLE_GH_SNAPSHOT,
     );
 
+    // What GitHub has said of each row's account, and what the tab says while it has not.
+    // Pull request counts alone make a snapshot `stale`, with no identity in it.
+    const countsOnly = {
+      ...SAMPLE_GH_SNAPSHOT,
+      state: "stale",
+      freshness: "stale",
+      last_refresh: null,
+      attributions_by_oid: {},
+      attributions_by_git_id: {},
+      profiles: {},
+    };
+    const ceiling = { reason: "self_ceiling", retry_at: null };
+    const identityCase = (snapshot, options = {}) => {
+      const described = model.describeContributorsView(
+        SAMPLE_GIT_ENV,
+        snapshot,
+        { includeBots: true },
+        { isGithub: true, ...options },
+      );
+      return {
+        rows: described.rows.map((r) => `${r.name}: ${r.identity}`),
+        onTheirWay: described.identitiesPending,
+        notice: described.githubNotice.show
+          ? `${described.githubNotice.message} [${described.githubNotice.actionLabel}]`
+          : null,
+      };
+    };
+    const unknownBob = model
+      .describeContributorsView(SAMPLE_GIT_ENV, countsOnly, {}, { isGithub: true })
+      .rows.find((r) => r.id === "git:bbbbbbbbbbbb");
+    const identities = {
+      answered: identityCase(SAMPLE_GH_SNAPSHOT),
+      answeredWhileAsking: identityCase(SAMPLE_GH_SNAPSHOT, { githubInFlight: true }),
+      notAsked: identityCase(countsOnly),
+      beingAsked: identityCase(countsOnly, { githubInFlight: true }),
+      heldWithNoneShown: identityCase({ ...countsOnly, hold: ceiling }),
+      heldWithSomeShown: identityCase({ ...SAMPLE_GH_SNAPSHOT, hold: ceiling }),
+      failedWithNoneShown: identityCase({
+        ...countsOnly,
+        hold: { reason: "backoff", retry_at: "2024-12-09T00:01:00Z" },
+        last_refresh: {
+          outcome: "github_unavailable",
+          message: "GitHub answered HTTP 500",
+          reset_at: null,
+          at: "2024-12-09T00:00:00Z",
+        },
+      }),
+      notOnGitHub: model
+        .describeContributorsView(SAMPLE_GIT_ENV, null, { includeBots: true }, { isGithub: false })
+        .rows.map((r) => `${r.name}: ${r.identity}`),
+      profileLabel: {
+        unlinked: model.describeContributorProfile(
+          mergedDefault.rows.find((r) => r.id === "git:bbbbbbbbbbbb"),
+          null,
+          SAMPLE_GH_SNAPSHOT,
+          {},
+        ).identities.label,
+        unknown: model.describeContributorProfile(unknownBob, null, countsOnly, {}).identities
+          .label,
+      },
+    };
+
     const detailWithIds = {
       ...SAMPLE_GIT_DETAIL,
       contributor: {
@@ -887,7 +949,7 @@ async function main() {
         shareLabel: r.shareLabel,
         gitIds: [...r.gitIds],
         emailsCount: r.emailsCount,
-        unlinked: r.unlinked,
+        identity: r.identity,
         isBot: r.isBot,
         sparklineCounts: [...r.sparklineCounts],
       })),
@@ -911,6 +973,7 @@ async function main() {
         sampleOids: [...targets.sampleOids],
         logins: [...targets.logins],
       },
+      identities,
       profile: {
         id: profileClosed.id,
         avatarUrlLarge: profileClosed.avatarUrlLarge,

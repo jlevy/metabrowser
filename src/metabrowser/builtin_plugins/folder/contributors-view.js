@@ -518,9 +518,18 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   summaryStrip.className = "folder-contributors-summary-strip";
   const summaryHeading = doc.createElement("h2");
   summaryHeading.className = "section-heading folder-contributors-heading";
+  // The tab's status slot, at the far end of the heading's line, where a mark's arrival
+  // moves nothing: one mark while GitHub is being asked whose accounts the rows are.
+  const summaryHead = doc.createElement("div");
+  summaryHead.className = "folder-contributors-summary-head";
+  const identityStatus = doc.createElement("span");
+  identityStatus.className = "folder-contributors-identity-status";
+  const identityMark = mb.createLoadingProgress("updating", "Loading GitHub accounts", doc);
+  let identityMarkShown = false;
+  summaryHead.append(summaryHeading, identityStatus);
   const summaryStats = doc.createElement("span");
   summaryStats.className = "folder-contributors-summary-stats";
-  summaryStrip.append(summaryHeading, summaryStats);
+  summaryStrip.append(summaryHead, summaryStats);
 
   const timelineBody = doc.createElement("div");
   timelineBody.className = "folder-contributors-timeline-body";
@@ -781,13 +790,14 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         targetedGhHandle = null;
         targetedGhLogin = "";
       }
-      // If unlinked on GitHub with a valid sample OID not yet queried or covered by the
-      // speculative batch, trigger one targeted lookup once no GitHub fetch is in flight.
+      // If GitHub has not answered for a row with a valid sample OID not yet queried or
+      // covered by the speculative batch, trigger one targeted lookup once no GitHub fetch
+      // is in flight.
       if (
         isGithub &&
         ghHandle &&
         !pinStale &&
-        selectedRow?.unlinked &&
+        selectedRow?.identity === "unknown" &&
         selectedRow.sampleCommitOid &&
         !batchedEnrichOids.has(selectedRow.sampleCommitOid) &&
         !attemptedUnlinkedOids.has(selectedRow.sampleCommitOid)
@@ -882,6 +892,20 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       logins: [...targets.logins],
       retry: true,
     });
+  }
+
+  /**
+   * Mount the status slot's mark while identities are on their way, and keep the one node
+   * from answer to answer so it keeps its quiet period.
+   *
+   * @param {boolean} pending
+   */
+  function paintIdentityStatus(pending) {
+    if (pending === identityMarkShown) {
+      return;
+    }
+    identityMarkShown = pending;
+    identityStatus.replaceChildren(...(pending ? [identityMark] : []));
   }
 
   /** @param {import("./contributors-model.js").ContributorsViewDescription["freshness"]} freshness */
@@ -1080,7 +1104,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       const metaSig = JSON.stringify({
         login: row.login,
         isBot: row.isBot,
-        unlinked: row.unlinked,
+        identity: row.identity,
         commits: row.commits,
         coauthoredCommits: row.coauthoredCommits,
         shareLabel: row.shareLabel,
@@ -1103,7 +1127,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         if (row.isBot) {
           const botBadge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
           loginNodes.push(botBadge);
-        } else if (desc.isGithub && row.unlinked) {
+        } else if (desc.isGithub && row.identity === "unlinked") {
           const unlinkedBadge = mb.statusBadge("Unlinked", {
             className: "folder-contributors-badge",
             doc,
@@ -1268,7 +1292,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     const headSig = JSON.stringify({
       login: profile.login,
       isBot: profile.isBot,
-      unlinked: profile.unlinked,
+      identity: profile.identity,
       githubProfileUrl: profile.githubProfileUrl,
     });
     if (headSig !== lastProfileHeadSig) {
@@ -1284,7 +1308,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (profile.isBot) {
         const badge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
-      } else if (isGithub && profile.unlinked) {
+      } else if (isGithub && profile.identity === "unlinked") {
         const badge = mb.statusBadge("Unlinked", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
       }
@@ -1796,6 +1820,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         formatInteger: mb.formatInteger,
         gitError,
         ghError,
+        // Read after the ask above, so the paint that sent it already says it is on its way.
+        githubInFlight: ghHandle !== null && mb.refreshWork(ghHandle, ghSnap).state === "in_flight",
         pinStale,
       },
     );
@@ -1807,6 +1833,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
     paintFreshness(desc.freshness);
     paintGitHubNotice(desc.githubNotice, rawRows);
+    paintIdentityStatus(desc.identitiesPending);
 
     if (desc.status === "loading") {
       layoutEl.hidden = true;

@@ -114,6 +114,14 @@ function refreshOutcomeSdk() {
  *   tooltip: string,
  * }>} TimelineBucketView
  *
+ * What GitHub has said of a contributor's account. `linked` has a login. `unlinked` is
+ * GitHub's own answer that it has the contributor's sample commit and links its author to
+ * no account (`null` under the commit in `attributions_by_oid`). `unknown` is everything
+ * else: not asked yet, being asked, held, failed, or a commit GitHub does not have. Only
+ * `unlinked` is drawn as "Unlinked"; an unknown identity says nothing.
+ *
+ * @typedef {"linked" | "unlinked" | "unknown"} ContributorIdentity
+ *
  * @typedef {Readonly<{
  *   rank: number,
  *   id: string,
@@ -124,7 +132,7 @@ function refreshOutcomeSdk() {
  *   avatarUrl: string | null,
  *   avatarUrlLarge: string | null,
  *   isBot: boolean,
- *   unlinked: boolean,
+ *   identity: ContributorIdentity,
  *   commits: number,
  *   coauthoredCommits: number,
  *   share: number,
@@ -175,6 +183,7 @@ function refreshOutcomeSdk() {
  *     refreshing: boolean,
  *   }>,
  *   githubNotice: import("./github-notice.js").GitHubNotice,
+ *   identitiesPending: boolean,
  *   summary: Readonly<{
  *     contributorsTotal: number,
  *     contributorsMatching: number,
@@ -217,7 +226,7 @@ function refreshOutcomeSdk() {
  *   name: string,
  *   login: string | null,
  *   isBot: boolean,
- *   unlinked: boolean,
+ *   identity: ContributorIdentity,
  *   avatarUrl: string | null,
  *   avatarUrlLarge: string | null,
  *   githubProfileUrl: string | null,
@@ -826,6 +835,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
    *   isBot: boolean,
    *   rawEmailsSum: number,
    *   sampleCommitOids: string[],
+   *   confirmedUnlinked: boolean,
    *   sparklineCounts: number[],
    * }} MutableGroup
    */
@@ -905,6 +915,8 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         isBot: Boolean(profile?.isBot),
         rawEmailsSum: 0,
         sampleCommitOids: [],
+        // A group with no login is one Git row, so its one sample commit answers for it.
+        confirmedUnlinked: sampleOid !== null && attributionsByOid.get(sampleOid) === null,
         sparklineCounts: new Array(targetLen).fill(0),
       };
       groups.set(groupKey, group);
@@ -1031,7 +1043,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         avatarUrl,
         avatarUrlLarge,
         isBot,
-        unlinked: !login,
+        identity: login ? "linked" : group.confirmedUnlinked ? "unlinked" : "unknown",
         commits: group.commits,
         coauthoredCommits: group.coauthoredCommits,
         share,
@@ -1233,10 +1245,13 @@ export function capDetailGitIds(gitIds, maxIds = MAX_CONTRIBUTOR_DETAIL_IDS) {
  *   formatInteger?: (n: number) => string,
  *   gitError?: unknown,
  *   ghError?: unknown,
+ *   githubInFlight?: boolean,
  *   pinStale?: boolean,
  *   updatedAt?: string | null,
  *   nowMs?: number,
- * }} [options] `nowMs` is the clock a held attempt's time is said on.
+ * }} [options] `githubInFlight` is the GitHub contributors handle's `mb.refreshWork`
+ *   verdict (`in_flight`), the only reason to say identities are on their way; `nowMs` is
+ *   the clock a held attempt's time is said on.
  * @returns {ContributorsViewDescription}
  */
 export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, options = {}) {
@@ -1278,13 +1293,25 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
   const ghHasData = ghState === "current" || ghState === "stale";
 
   /** @type {ContributorsViewDescription["githubNotice"]} */
-  let githubNotice = Object.freeze({
+  const noNotice = Object.freeze({
     show: false,
     severity: null,
     message: null,
     actionLabel: null,
   });
-  if (isGithub && options.pinStale !== true) {
+  /**
+   * The notice for a tab whose GitHub data is missing, as Pulse and Activity say theirs: a
+   * failure and its remedy, else the reason an automatic ask is held, with Retry. A tab
+   * that shows GitHub's data says nothing of a paused update, and a failure of the saved
+   * data itself is said whatever is shown.
+   *
+   * @param {boolean} dataMissing
+   * @returns {ContributorsViewDescription["githubNotice"]}
+   */
+  const noticeWhen = (dataMissing) => {
+    if (!isGithub || options.pinStale === true) {
+      return noNotice;
+    }
     const sdk = refreshOutcomeSdk();
     const lastPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghOutcome) : null;
     const reasonPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghReason) : null;
@@ -1299,8 +1326,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         ? /** @type {{reset_at?: unknown}} */ (gh.last_refresh)
         : null;
     const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
-    if (policy?.noticeVisible && (!ghHasData || isCacheFailure)) {
-      githubNotice = Object.freeze({
+    if (policy?.noticeVisible && (dataMissing || isCacheFailure)) {
+      return Object.freeze({
         show: true,
         severity: policy.severity,
         message:
@@ -1313,13 +1340,14 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
               ),
         ...noticeOffer(policy.action),
       });
-    } else if (!ghHasData && options.ghError) {
+    }
+    if (dataMissing && options.ghError) {
       const errObj =
         typeof options.ghError === "object" && options.ghError !== null
           ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
           : null;
       const isRateLimited = errObj?.status === 429 || errObj?.code === "too_many";
-      githubNotice = Object.freeze({
+      return Object.freeze({
         show: true,
         severity: isRateLimited ? "warning" : "error",
         message: isRateLimited
@@ -1329,15 +1357,16 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       });
     }
     const hold = sdk.refreshWork(null, gh).hold;
-    if (!githubNotice.show && !ghHasData && hold !== null) {
-      githubNotice = Object.freeze({
+    if (dataMissing && hold !== null) {
+      return Object.freeze({
         show: true,
         severity: "warning",
         message: sdk.refreshHoldText(hold, options.nowMs),
         ...noticeOffer("retry"),
       });
     }
-  }
+    return noNotice;
+  };
 
   const ghUpdatedAt =
     typeof ghLast?.at === "string" && ghLast.at
@@ -1414,7 +1443,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
           : null,
       truncated: false,
       freshness,
-      githubNotice,
+      githubNotice: noticeWhen(!ghHasData),
+      identitiesPending: false,
       summary: emptySummary,
       axis: emptyAxis,
       timeline: Object.freeze([]),
@@ -1552,6 +1582,25 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       )
     : unfilteredMerged;
 
+  // Whether the tab shows GitHub's word on any contributor, over every loaded row and
+  // whatever a search hides, and whether any row is still to be asked about: one with a
+  // commit to ask with and no answer. A snapshot can be `stale` on pull request counts
+  // alone, so its state does not say whether an identity is on screen.
+  let identitiesShown = false;
+  let identitiesWanted = false;
+  for (const row of unfilteredMerged) {
+    if (row.identity !== "unknown") {
+      identitiesShown = true;
+    } else if (row.sampleCommitOid !== null) {
+      identitiesWanted = true;
+    }
+  }
+  const githubNotice = noticeWhen(!ghHasData || (identitiesWanted && !identitiesShown));
+  // The mark for identities on their way: only while GitHub is being asked, and never
+  // beside a notice, which already says what the tab is waiting for.
+  const identitiesPending =
+    isGithub && options.githubInFlight === true && identitiesWanted && !githubNotice.show;
+
   const mergedDelta = Math.max(0, rawRows.length - unfilteredMerged.length);
   const contributorsTotal = Math.max(unfilteredMerged.length, contributorsTotalRaw - mergedDelta);
   const contributorsActive30dDeduped =
@@ -1648,6 +1697,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     truncated: progress?.truncated === true || git.truncated === true,
     freshness,
     githubNotice,
+    identitiesPending,
     summary,
     axis,
     timeline: Object.freeze(timeline),
@@ -1731,7 +1781,7 @@ export function describeContributorProfile(
       name: "",
       login: null,
       isBot: false,
-      unlinked: true,
+      identity: "unknown",
       avatarUrl: null,
       avatarUrlLarge: null,
       githubProfileUrl: null,
@@ -1810,11 +1860,14 @@ export function describeContributorProfile(
     1,
   );
   const identityWord = identityCount === 1 ? "Git author identity" : "Git author identities";
-  const identityLabel = selectedRow.unlinked
-    ? `${identityCount} unlinked ${identityWord}`
-    : identityCount > 1
-      ? `${identityCount} ${identityWord} merged via GitHub`
-      : `1 ${identityWord} linked via GitHub`;
+  const identityLabel =
+    selectedRow.identity === "unlinked"
+      ? `${identityCount} unlinked ${identityWord}`
+      : selectedRow.identity === "unknown"
+        ? `${identityCount} ${identityWord}`
+        : identityCount > 1
+          ? `${identityCount} ${identityWord} merged via GitHub`
+          : `1 ${identityWord} linked via GitHub`;
 
   // Loading only while the detail that lists them is on its way; a detail that failed or
   // came back without them leaves the list unavailable, never a skeleton.
@@ -2008,7 +2061,7 @@ export function describeContributorProfile(
     name,
     login,
     isBot,
-    unlinked: selectedRow.unlinked,
+    identity: selectedRow.identity,
     avatarUrl,
     avatarUrlLarge,
     githubProfileUrl,

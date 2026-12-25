@@ -70,11 +70,12 @@ def test_pure_model_merges_multi_email_identities_sorts_searches_and_describes_p
     assert alice["coauthored"] == 3
     assert alice["gitIds"] == ["git:aaaaaaaaaaaa", "git:cccccccccccc"]
     assert alice["emailsCount"] == 2
-    assert alice["unlinked"] is False
+    assert alice["identity"] == "linked"
     assert alice["sparklineCounts"] == [3, 0, 2, 2]
 
+    # GitHub answered for Bob's commit and linked its author to no account.
     bob = merged[1]
-    assert bob["unlinked"] is True
+    assert bob["identity"] == "unlinked"
     assert bob["login"] is None
 
     assert step["noBotsIds"] == ["gh:OctoAlice", "git:bbbbbbbbbbbb"]
@@ -312,3 +313,39 @@ def test_contributors_flicker_kill_preserves_loading_node(
     ]
     assert step["recreatedLoading"] == 0
     assert step["stylesheetRetrySucceeded"] is True
+
+
+def test_a_row_is_unlinked_only_on_githubs_own_answer(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    identities = steps[
+        "pure model: multi-email GitHub merge, sorts, search, enrichment targets, profile, Overview merge"
+    ]["identities"]
+    assert identities["answered"]["rows"] == [
+        "Alice Octocat: linked",
+        "Bob Local: unlinked",
+        "Dependabot: linked",
+    ]
+    # Not asked, being asked, held, failed, or no GitHub at all: nothing is known.
+    for case in ("notAsked", "beingAsked", "heldWithNoneShown", "failedWithNoneShown"):
+        assert all(row.endswith(": unknown") for row in identities[case]["rows"]), case
+    assert all(row.endswith(": unknown") for row in identities["notOnGitHub"])
+    assert "unlinked" in identities["profileLabel"]["unlinked"]
+    assert "unlinked" not in identities["profileLabel"]["unknown"]
+
+    # The mark is for an answer on its way: GitHub being asked about a row that lacks one.
+    cases = [name for name, case in identities.items() if isinstance(case, dict) and "rows" in case]
+    assert [name for name in cases if identities[name]["onTheirWay"]] == ["beingAsked"]
+
+    # A hold or a failure is said while no account is on screen, and not over one.
+    assert {name: identities[name]["notice"] is not None for name in cases} == {
+        "answered": False,
+        "answeredWhileAsking": False,
+        "notAsked": False,
+        "beingAsked": False,
+        "heldWithNoneShown": True,
+        "heldWithSomeShown": False,
+        "failedWithNoneShown": True,
+    }
+    for case in ("heldWithNoneShown", "failedWithNoneShown"):
+        assert identities[case]["notice"].endswith("[Retry]"), case

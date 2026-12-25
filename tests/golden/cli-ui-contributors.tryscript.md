@@ -41,7 +41,7 @@ $ node tests/dom/contributors-session.js
             "git:cccccccccccc"
           ],
           "emailsCount": 2,
-          "unlinked": false,
+          "identity": "linked",
           "isBot": false,
           "sparklineCounts": [
             3,
@@ -62,7 +62,7 @@ $ node tests/dom/contributors-session.js
             "git:bbbbbbbbbbbb"
           ],
           "emailsCount": 1,
-          "unlinked": true,
+          "identity": "unlinked",
           "isBot": false,
           "sparklineCounts": [
             1,
@@ -83,7 +83,7 @@ $ node tests/dom/contributors-session.js
             "git:dddddddddddd"
           ],
           "emailsCount": 1,
-          "unlinked": false,
+          "identity": "linked",
           "isBot": true,
           "sparklineCounts": [
             0,
@@ -128,6 +128,85 @@ $ node tests/dom/contributors-session.js
         "logins": [
           "dependabot[bot]"
         ]
+      },
+      "identities": {
+        "answered": {
+          "rows": [
+            "Alice Octocat: linked",
+            "Bob Local: unlinked",
+            "Dependabot: linked"
+          ],
+          "onTheirWay": false,
+          "notice": null
+        },
+        "answeredWhileAsking": {
+          "rows": [
+            "Alice Octocat: linked",
+            "Bob Local: unlinked",
+            "Dependabot: linked"
+          ],
+          "onTheirWay": false,
+          "notice": null
+        },
+        "notAsked": {
+          "rows": [
+            "Alice Work: unknown",
+            "Bob Local: unknown",
+            "dependabot[bot]: unknown",
+            "Alice Personal: unknown"
+          ],
+          "onTheirWay": false,
+          "notice": null
+        },
+        "beingAsked": {
+          "rows": [
+            "Alice Work: unknown",
+            "Bob Local: unknown",
+            "dependabot[bot]: unknown",
+            "Alice Personal: unknown"
+          ],
+          "onTheirWay": true,
+          "notice": null
+        },
+        "heldWithNoneShown": {
+          "rows": [
+            "Alice Work: unknown",
+            "Bob Local: unknown",
+            "dependabot[bot]: unknown",
+            "Alice Personal: unknown"
+          ],
+          "onTheirWay": false,
+          "notice": "Background GitHub updates are paused for this hour. [Retry]"
+        },
+        "heldWithSomeShown": {
+          "rows": [
+            "Alice Octocat: linked",
+            "Bob Local: unlinked",
+            "Dependabot: linked"
+          ],
+          "onTheirWay": false,
+          "notice": null
+        },
+        "failedWithNoneShown": {
+          "rows": [
+            "Alice Work: unknown",
+            "Bob Local: unknown",
+            "dependabot[bot]: unknown",
+            "Alice Personal: unknown"
+          ],
+          "onTheirWay": false,
+          "notice": "GitHub is temporarily unavailable. [Retry]"
+        },
+        "notOnGitHub": [
+          "Alice Work: unknown",
+          "Bob Local: unknown",
+          "dependabot[bot]: unknown",
+          "Alice Personal: unknown"
+        ],
+        "profileLabel": {
+          "unlinked": "1 unlinked Git author identity",
+          "unknown": "1 Git author identity"
+        }
       },
       "profile": {
         "id": "gh:OctoAlice",

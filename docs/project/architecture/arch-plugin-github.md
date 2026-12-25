@@ -1229,6 +1229,10 @@ read-only caches.
   a contributor never waits behind background batches.
   The server never reads that choice off a body’s shape: a view’s automatic batch can
   hold one login and no commit, and it waits for every hold an automatic ask waits for.
+- **Unlinked is GitHub’s answer, never the lack of one.** A row reads **Unlinked** only
+  where `attributions_by_oid` holds null under its sample commit.
+  A row with no key there is `unknown` (`ContributorIdentity`): not asked yet, being
+  asked, held, failed, or a commit GitHub does not have, and it says nothing.
 
 ## Repository Activity and Release Notes
 
@@ -1360,10 +1364,13 @@ null when nothing names it.
   Under a hold the header standing paints nothing, and the Pulse panel, Activity, and
   Contributors say why with `refreshHoldText`, which words a rate limit as
   `rateLimitText` does.
-  Both take the envelope’s stamp and say its time as the reader’s clock does
-  (`nextAttemptTime`), so no surface formats it or prints the ISO string.
-  `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold, and
-  only an automatic one: the server alone judges a reader’s own ask, a contributor’s
+  The Contributors tab’s GitHub data is its rows’ accounts, and its snapshot is `stale`
+  on pull request counts alone, so it counts that data missing, and says a hold or a
+  failure with Retry, while rows wait for an answer and none shows one
+  (`describeContributorsView`). Both take the envelope’s stamp and say its time as the
+  reader’s clock does (`nextAttemptTime`), so no surface formats it or prints the ISO
+  string. `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold,
+  and only an automatic one: the server alone judges a reader’s own ask, a contributor’s
   targeted lookup among them.
 - **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
   `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source

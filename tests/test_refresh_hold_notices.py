@@ -91,3 +91,19 @@ def test_a_notice_says_the_time_on_the_callers_clock(notices: dict[str, Any]) ->
 def test_no_notice_prints_a_raw_stamp(notices: dict[str, Any]) -> None:
     for row in notices["matrix"]:
         assert notices["retryAt"] not in str(row["message"]), row
+
+
+def test_contributor_rows_with_no_account_answered_are_missing_data(
+    notices: dict[str, Any],
+) -> None:
+    """The Contributors tab's data is its rows' accounts, whatever else the snapshot holds."""
+
+    rows = notices["contributorRows"]
+    assert {(row["reason"], row["identities"]) for row in rows} == {
+        (reason, shown) for reason in notices["reasons"] for shown in ("none", "some")
+    }
+    for row in rows:
+        assert row["show"] is (row["identities"] == "none"), row
+        if row["show"] and row["reason"] != "backoff":
+            # A backoff follows a failed ask, whose sentence comes first.
+            assert row["message"] == row["holdText"], row
