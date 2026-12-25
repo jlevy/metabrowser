@@ -3067,6 +3067,366 @@ async function main() {
     });
   }
 
+  // ── Step 8: mb-05s5 mount settlement after Overview idle preload & Load more stale-cursor retry ──
+  {
+    const waitForCondition = async (predicate, label, timeoutMs = 5000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate()) {
+        if (Date.now() >= deadline) {
+          throw new Error(`Timed out waiting for ${label}`);
+        }
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      await turn();
+    };
+    const prevCtx = sandbox.METABROWSER_REPOSITORY_CONTEXT;
+    const prevPin = sandbox.METABROWSER_SOURCE_PIN;
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = {
+      repository: "github.com/octo/demo",
+      host: "github.com",
+      owner: "octo",
+      name: "demo",
+      default_branch: "main",
+    };
+    sandbox.METABROWSER_SOURCE_PIN = null;
+
+    let mountUpdatesCalls = 0;
+    let window7dUpdatesCalls = 0;
+    let ghPreloaded = false;
+    const mountFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/updates")) {
+        if (u.includes("window=7d")) {
+          window7dUpdatesCalls += 1;
+          return makeResponse(200, {
+            ...sampleUpdatesPage1({ generation: "upd-7d-ready", next_after: null }),
+            sources: [
+              { id: "commits", state: "ready", covers_since: null, reason: null },
+              { id: "github-activity", state: "ready", covers_since: null, reason: null },
+            ],
+          });
+        }
+        mountUpdatesCalls += 1;
+        if (!ghPreloaded) {
+          // Overview cached a local-Git-only snapshot before github-activity finished.
+          return makeResponse(200, {
+            ...sampleUpdatesPage1({
+              generation: "upd-pre-gh",
+              rows: [sampleUpdatesPage1().rows[0]],
+              next_after: null,
+            }),
+            sources: [
+              { id: "commits", state: "ready", covers_since: null, reason: null },
+              { id: "github-activity", state: "pending", covers_since: null, reason: "not_cached" },
+            ],
+          });
+        }
+        return makeResponse(200, {
+          ...sampleUpdatesPage1({ generation: "upd-post-gh", next_after: null }),
+          sources: [
+            { id: "commits", state: "ready", covers_since: null, reason: null },
+            { id: "github-activity", state: "ready", covers_since: null, reason: null },
+          ],
+        });
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        if (u.includes("window=7d")) {
+          return makeResponse(
+            200,
+            sampleGhActivity({ state: "current", refreshing: false, revision: "rev-7d-distinct" }),
+          );
+        }
+        ghPreloaded = true;
+        return makeResponse(
+          200,
+          sampleGhActivity({ state: "current", refreshing: false, revision: "rev-preloaded-05s5" }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 8 mount fetch ${method} ${u}`);
+    };
+
+    const mountStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-05s5-1", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(mountStore, {
+      fetch: mountFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+
+    // Simulate Overview: acquire `updates` first (local-only, github-activity: pending),
+    // then settle idle-preloaded `github-activity` to `current` BEFORE Activity mounts.
+    const overviewUpdates = mountStore.projection({
+      name: "updates",
+      params: { window: "30d", scope: "default" },
+    });
+    await waitForCondition(() => overviewUpdates.freshness() === "current", "overview updates");
+    const idleGh = mountStore.projection(
+      { name: "github-activity", params: { window: "30d" } },
+      { speculative: true },
+    );
+    await waitForCondition(() => idleGh.freshness() === "current", "idle github-activity");
+    const updatesBeforeMount = mountUpdatesCalls;
+
+    // Mount Activity while both projections are already `"current"` and idle.
+    const actDoc = createMiniDocument();
+    const actContainer = actDoc.createElement("div");
+    const actHandle = await activityView.renderActivityView(
+      actContainer,
+      { path: "" },
+      { ...mb, objects: mountStore, filterControls: fc },
+      { fetch: mountFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await waitForCondition(
+      () =>
+        mountUpdatesCalls >= updatesBeforeMount + 1 &&
+        actContainer.querySelectorAll(".mb-object-item").length >= 3,
+      "mb-05s5 mount refreshes stale updates when github-activity is already current",
+    );
+    const updatesAfterFirstMount = mountUpdatesCalls;
+    const rowsAfterFirstMount = actContainer.querySelectorAll(".mb-object-item").length;
+    actHandle.dispose();
+
+    // Second mount after `updates` already has `github-activity: ready` must NOT re-fetch.
+    const actContainer2 = actDoc.createElement("div");
+    const actHandle2 = await activityView.renderActivityView(
+      actContainer2,
+      { path: "" },
+      { ...mb, objects: mountStore, filterControls: fc },
+      { fetch: mountFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await turn();
+    const updatesAfterSecondMount = mountUpdatesCalls;
+
+    // A2: Switching time windows to `7d` (different github-activity revision, already ready updates)
+    // resets per-window revision tracking and must NOT fire a duplicate 7d `/api/updates` fetch.
+    const window7dChip = actContainer2
+      .querySelectorAll("button")
+      .find((b) => b.dataset?.chipValue === "7d");
+    assert.ok(window7dChip, "expected 7d time window chip for A2 check");
+    window7dChip.click();
+    await waitForCondition(() => window7dUpdatesCalls >= 1, "7d updates initial load");
+    await turn();
+    actHandle2.dispose();
+    overviewUpdates.release();
+    idleGh.release();
+
+    // Load more stale-cursor recovery: clicking Load more on a stale generation restarts
+    // page 1 inside the projection and automatically follows up once for page 2.
+    let staleLoadMoreAttempts = 0;
+    let freshPage2Calls = 0;
+    const lmFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/updates")) {
+        if (u.includes("after=cursor-gen-1")) {
+          staleLoadMoreAttempts += 1;
+          return makeResponse(409, { code: "updates_stale", error: "Cursor expired." });
+        }
+        if (u.includes("after=cursor-gen-2")) {
+          freshPage2Calls += 1;
+          return makeResponse(200, sampleUpdatesPage2({ generation: "upd-lm-2" }));
+        }
+        if (staleLoadMoreAttempts === 0) {
+          return makeResponse(
+            200,
+            sampleUpdatesPage1({ generation: "upd-lm-1", next_after: "cursor-gen-1" }),
+          );
+        }
+        return makeResponse(
+          200,
+          sampleUpdatesPage1({ generation: "upd-lm-2", next_after: "cursor-gen-2" }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        return makeResponse(
+          200,
+          sampleGhActivity({ state: "current", refreshing: false, revision: "rev-lm-1" }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 8 load-more fetch ${method} ${u}`);
+    };
+    const lmStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-05s5-2", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(lmStore, {
+      fetch: lmFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+    const lmDoc = createMiniDocument();
+    const lmContainer = lmDoc.createElement("div");
+    const lmHandle = await activityView.renderActivityView(
+      lmContainer,
+      { path: "" },
+      { ...mb, objects: lmStore, filterControls: fc },
+      { fetch: lmFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await waitForCondition(
+      () => lmContainer.querySelectorAll(".mb-object-item").length === 3,
+      "initial load-more page 1",
+    );
+    const lmBtn = lmContainer.querySelector(".folder-activity-load-more");
+    assert.ok(lmBtn, "expected Load more button for stale-cursor recovery");
+    lmBtn.click();
+    await waitForCondition(
+      () => freshPage2Calls === 1 && lmContainer.querySelectorAll(".mb-object-item").length === 4,
+      "Load more recovers from 409 updates_stale and appends page 2 in one click",
+    );
+    const rowsAfterStaleLoadMore = lmContainer.querySelectorAll(".mb-object-item").length;
+    lmHandle.dispose();
+
+    // A1+A2: A bare refresh superseding an in-flight Load more must NOT be mistaken for a
+    // `409 updates_stale` restart or trigger a spurious page 2 fetch on the new generation.
+    let releaseSupersededPage2 = null;
+    let spuriousPage2AfterSupersede = 0;
+    let supPage1Calls = 0;
+    const supFetch = async (url, init = {}) => {
+      const u = String(url);
+      const method = init.method ?? "GET";
+      if (u.startsWith("/api/updates")) {
+        if (u.includes("after=sup-cur-1")) {
+          await new Promise((resolve) => {
+            releaseSupersededPage2 = resolve;
+          });
+          return makeResponse(200, sampleUpdatesPage2({ generation: "upd-sup-1" }));
+        }
+        if (u.includes("after=sup-cur-2")) {
+          spuriousPage2AfterSupersede += 1;
+          return makeResponse(200, sampleUpdatesPage2({ generation: "upd-sup-2" }));
+        }
+        supPage1Calls += 1;
+        if (supPage1Calls === 1) {
+          return makeResponse(
+            200,
+            sampleUpdatesPage1({ generation: "upd-sup-1", next_after: "sup-cur-1" }),
+          );
+        }
+        return makeResponse(
+          200,
+          sampleUpdatesPage1({ generation: "upd-sup-2", next_after: "sup-cur-2" }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/activity") && method === "GET") {
+        return makeResponse(
+          200,
+          sampleGhActivity({ state: "current", refreshing: false, revision: "rev-sup-1" }),
+        );
+      }
+      if (u.startsWith("/api/plugin/github/contributors")) {
+        return makeResponse(200, {
+          state: "current",
+          reason: null,
+          freshness: "current",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_git_id: {},
+          attributions_by_oid: {},
+          profiles: {},
+          pulls_by_login: {},
+          pulls_limited: false,
+          recent_pulls: [],
+        });
+      }
+      throw new Error(`Unexpected Step 8 supersede fetch ${method} ${u}`);
+    };
+    const supStore = attachRealMountList(
+      storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-05s5-3", repository: "github.com/octo/demo" }),
+      }),
+    );
+    storeApi.registerPulseProjections(supStore, {
+      fetch: supFetch,
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+      maxPolls: 10,
+    });
+    const supDoc = createMiniDocument();
+    const supContainer = supDoc.createElement("div");
+    const supHandle = await activityView.renderActivityView(
+      supContainer,
+      { path: "" },
+      { ...mb, objects: supStore, filterControls: fc },
+      { fetch: supFetch, nowMs: NOW_MS, useUtcDaySections: true },
+    );
+    await waitForCondition(
+      () => supContainer.querySelectorAll(".mb-object-item").length === 3,
+      "superseded load-more initial page 1",
+    );
+    const supBtn = supContainer.querySelector(".folder-activity-load-more");
+    assert.ok(supBtn, "expected Load more button for supersede check");
+    supBtn.click();
+    await waitForCondition(
+      () => typeof releaseSupersededPage2 === "function",
+      "load more in flight",
+    );
+    // Bare refresh supersedes the in-flight Load more and lands generation `upd-sup-2` on page 1.
+    const supProj = supStore.projection({
+      name: "updates",
+      params: { window: "30d", scope: "default" },
+    });
+    await supProj.refresh();
+    supProj.release();
+    // Now resolve the old superseded page 2 fetch (without abort-throwing).
+    releaseSupersededPage2();
+    await turn();
+    await turn();
+    supHandle.dispose();
+
+    sandbox.METABROWSER_REPOSITORY_CONTEXT = prevCtx;
+    sandbox.METABROWSER_SOURCE_PIN = prevPin;
+
+    steps.push({
+      step: "mb-05s5 mount settlement after Overview idle preload and Load more stale-cursor recovery",
+      updatesBeforeMount,
+      updatesAfterFirstMount,
+      rowsAfterFirstMount,
+      updatesAfterSecondMount,
+      window7dUpdatesCalls,
+      staleLoadMoreAttempts,
+      freshPage2Calls,
+      rowsAfterStaleLoadMore,
+      spuriousPage2AfterSupersede,
+    });
+  }
+
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);
 }
 
