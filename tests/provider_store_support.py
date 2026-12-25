@@ -171,6 +171,58 @@ def owned_by_another_process(
     assert log.stat().st_size > 32 and Path(f"{database}-shm").exists()
 
 
+_WRITER = """
+import json, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+assert db.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+db.execute("PRAGMA cache_size=1")
+db.execute("BEGIN IMMEDIATE")
+for sql, values in json.loads(sys.argv[2]):
+    db.execute(sql, values)
+db.execute("CREATE TABLE never_committed (filler)")
+db.execute(
+    "WITH RECURSIVE counted(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counted WHERE n < 400) "
+    "INSERT INTO never_committed SELECT randomblob(4000) FROM counted"
+)
+print("ready", flush=True)
+sys.stdin.readline()
+"""
+
+
+@contextlib.contextmanager
+def left_in_the_middle_of_a_write(
+    database: Path, statements: Sequence[tuple[str, Sequence[object]]]
+) -> Generator[None]:
+    """Another process runs *statements* on *database* in a transaction it never commits.
+
+    It keeps the database with a rollback journal, as the releases before write-ahead
+    logs kept their catalogs, and writes more than its cache holds, so pages of the
+    transaction are in the main file and what they were is in the journal. Inside the
+    block that process is alive, and holds the database for writing. On the way out it
+    is killed, as by a crash or a power cut: the journal stays, and the main file holds
+    changes nobody committed until some process that may write rolls them back.
+    """
+
+    journal = Path(f"{database}-journal")
+    writer = subprocess.Popen(
+        [sys.executable, "-c", _WRITER, str(database), json.dumps(statements)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert writer.stdout is not None
+        ready = writer.stdout.readline().strip()
+        assert ready == "ready", writer.communicate(timeout=10)
+        assert any(journal.read_bytes()[:28]), "no page of the transaction reached the main file"
+        yield
+    finally:
+        writer.kill()
+        writer.communicate(timeout=10)
+    assert any(journal.read_bytes()[:28])
+
+
 def changed(before: Snapshot, after: Snapshot) -> list[str]:
     """The entries that differ between two snapshots of a store, by name."""
 

@@ -152,10 +152,13 @@ class OversizedUnrecoveredWalError(OSError):
 
 
 class UnownedLogError(OSError):
-    """The database's log holds frames that no connection can read where it stands.
+    """The database's log or journal holds what no connection can read where it stands.
 
-    No live connection holds the log, or this process may not join the one that does. A
-    read then goes through a private copy; a caller that asked for none hears this.
+    A write-ahead log with frames that no live connection holds, or that this process
+    may not join the holder of: a read then goes through a private copy, and a caller
+    that asked for none hears this. Or a rollback journal whose writer died inside its
+    transaction: only a connection that may write rolls it back, so a caller that asked
+    for no private copy hears this too, and every other read waits as for a writer.
     """
 
 
@@ -638,43 +641,50 @@ def _observe_cold_under_private_directory(
     with private_directory(home, directory, shared="refuse") as entries:
         home_info = os.lstat(home)
         home_id = (home_info.st_dev, home_info.st_ino)
-        main_fd = entries.open(name, flags)
-        try:
-            main_stat = os.fstat(main_fd)
-            header = os.pread(main_fd, sqlite_access.HEADER_BYTES, 0)
-        finally:
-            os.close(main_fd)
-
         journal: sqlite_access.FileState | None = None
         journal_live = False
+        journal_unowned = False
         wal: sqlite_access.FileState | None = None
         wal_header = b""
         shm: sqlite_access.FileState | None = None
         shm_in_use = False
 
-        # Inspect sidecars under the same single ancestor walk.
-        for suffix in _SIDECARS:
-            try:
-                side_fd = entries.open(name + suffix, flags)
-            except FileNotFoundError:
-                continue
-            try:
-                side_stat = os.fstat(side_fd)
-                side_state = sqlite_access.FileState.of(side_stat)
-                if suffix == "-journal":
-                    journal = side_state
-                    if side_stat.st_size > 0:
-                        journal_live = any(os.pread(side_fd, sqlite_access.JOURNAL_HEADER_BYTES, 0))
-                elif suffix == "-wal":
-                    wal = side_state
-                    if side_stat.st_size > 0:
-                        wal_header = os.pread(side_fd, sqlite_access.WAL_HEADER_BYTES, 0)
-                elif suffix == "-shm":
-                    shm = side_state
-                    if wal is not None and wal.size > sqlite_access.WAL_HEADER_BYTES:
-                        shm_in_use = sqlite_access._index_in_use(side_fd)  # pyright: ignore[reportPrivateUsage]
-            finally:
-                os.close(side_fd)
+        main_fd = entries.open(name, flags)
+        try:
+            main_stat = os.fstat(main_fd)
+            header = os.pread(main_fd, sqlite_access.HEADER_BYTES, 0)
+
+            # Inspect sidecars under the same single ancestor walk.
+            for suffix in _SIDECARS:
+                try:
+                    side_fd = entries.open(name + suffix, flags)
+                except FileNotFoundError:
+                    continue
+                try:
+                    side_stat = os.fstat(side_fd)
+                    side_state = sqlite_access.FileState.of(side_stat)
+                    if suffix == "-journal":
+                        journal = side_state
+                        if side_stat.st_size > 0:
+                            journal_live = any(
+                                os.pread(side_fd, sqlite_access.JOURNAL_HEADER_BYTES, 0)
+                            )
+                    elif suffix == "-wal":
+                        wal = side_state
+                        if side_stat.st_size > 0:
+                            wal_header = os.pread(side_fd, sqlite_access.WAL_HEADER_BYTES, 0)
+                    elif suffix == "-shm":
+                        shm = side_state
+                        if wal is not None and wal.size > sqlite_access.WAL_HEADER_BYTES:
+                            shm_in_use = sqlite_access._index_in_use(side_fd)  # pyright: ignore[reportPrivateUsage]
+                finally:
+                    os.close(side_fd)
+            if journal_live and (wal is None or wal.size <= sqlite_access.WAL_HEADER_BYTES):
+                # Asked after the journal was seen: a writer that began since holds its
+                # lock before it writes a journal, so one that is alive is seen here.
+                journal_unowned = not sqlite_access._held_for_writing(main_fd)  # pyright: ignore[reportPrivateUsage]
+        finally:
+            os.close(main_fd)
 
     obs = sqlite_access.Observation(
         path=db_path,
@@ -687,6 +697,7 @@ def _observe_cold_under_private_directory(
         shm=shm,
         shm_in_use=shm_in_use,
         observed_ns=time.time_ns(),
+        journal_unowned=journal_unowned,
     )
     return home_id, obs
 
@@ -877,6 +888,85 @@ def _copy_private_file(
             os.close(target_fd)
     finally:
         os.close(source_fd)
+
+
+def _names_another_file(home: Path, relative: str, seen: sqlite_access.FileState) -> bool:
+    """Whether the rollback journal at *relative*, which was *seen*, names a super-journal.
+
+    A journal that does ends with SQLite's journal magic. Rolling it back looks for
+    that other file by the path the journal gives, wherever the journal lies, and may
+    delete it. A journal that cannot be read as the file seen counts as one.
+    """
+    try:
+        fd = open_private_file(home, relative, os.O_RDONLY | os.O_CLOEXEC, shared="refuse")
+    except OSError:
+        return True
+    try:
+        if not seen.same_content(sqlite_access.FileState.of(os.fstat(fd))):
+            return True
+        magic = sqlite_access.JOURNAL_MAGIC
+        return os.pread(fd, len(magic), max(0, seen.size - len(magic))) == magic
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def _copy_with_journal(
+    home: Path,
+    relative_path: str,
+    target_relative: str,
+    obs: sqlite_access.Observation,
+    *,
+    max_bytes: int,
+) -> None:
+    """Copy a database and the rollback journal its writer died with, as *obs* saw them.
+
+    The main file may hold pages of the transaction that never committed, and the
+    journal holds what those pages were: SQLite writes a page's old content to the
+    journal, and makes it durable, before it changes the page. So the two files, as
+    they stood at one moment, roll back to what was last committed, in the copy as
+    where they lie. They stood so when nothing wrote either of them while they were
+    copied, which is held three ways:
+
+    - no process holds a write lock on the main file, before the copy and after it: the
+      one writer is dead, and a process that came to roll the journal back would hold
+      one (``journal_unowned``);
+    - both files are the same files, sizes, and times afterward, and neither was written
+      within :data:`~metabrowser.sqlite_access.RACY_MTIME_SECONDS` of the first look,
+      inside which a write need not move a file's time;
+    - the journal goes after the main file, so that even a writer nobody saw leaves the
+      old content of every page it changed in what was copied.
+
+    A journal that names a super-journal is left alone (:func:`_names_another_file`),
+    since rolling it back reaches outside the copy. Each of these that does not hold is
+    a read to make again, which ends as :class:`ReadRaceError` when it never does.
+    """
+    journal = obs.journal
+    if journal is None or not obs.journal_unowned:
+        raise _RetryableReadError("rollback journal is live")
+    window_ns = int(sqlite_access.RACY_MTIME_SECONDS * 1e9)
+    if any(
+        -window_ns < obs.observed_ns - state.mtime_ns < window_ns for state in (obs.main, journal)
+    ):
+        raise _RetryableReadError("the database was written a moment ago")
+    if _names_another_file(home, relative_path + "-journal", journal):
+        raise _RetryableReadError("the journal names a file outside the copy")
+    if obs.main.size + journal.size > max_bytes:
+        raise CopyTooLargeError(errno.EFBIG, "the database is larger than its copy may be")
+    _copy_private_file(home, relative_path, target_relative, obs.main, create=False)
+    _copy_private_file(
+        home, relative_path + "-journal", target_relative + "-journal", journal, create=True
+    )
+    _, after = _observe_cold_under_private_directory(home, relative_path, write=False)
+    if (
+        not after.journal_unowned
+        or not obs.main.same_content(after.main)
+        or not journal.same_content(after.journal)
+        or after.header != obs.header
+        or after.wal != obs.wal
+    ):
+        raise _RetryableReadError("the database changed while its files were copied")
 
 
 def _is_busy_error(exc: sqlite3.Error) -> bool:
@@ -1735,8 +1825,14 @@ class LocalSqlitePool:
             _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
             _validate_header(obs.header, write=False, inspect_header=inspect_header)
 
-            # Wait briefly if a rollback journal is live.
+            # Wait briefly if a rollback journal is live. One whose writer died is rolled
+            # back only by a connection that may write, which no read here is: a caller
+            # that copies the database itself hears that, and any other waits.
             if obs.journal_live:
+                if obs.journal_unowned and not private_copy:
+                    raise UnownedLogError(
+                        errno.EAGAIN, "the database's journal cannot be read where it stands"
+                    )
                 raise _RetryableReadError("rollback journal is live")
 
             # Case 2: Rollback database or quiescent WAL (no -wal or -wal <= WAL_HEADER_BYTES).
@@ -1981,11 +2077,14 @@ class LocalSqlitePool:
           and what it raised stopped the copy before a page moved. SQLite's backup then
           copied that transaction's pages, which runs none of the source's SQL.
         - ``"files"``: the source's log holds frames no connection can read in place
-          (case 4). The main file and then its log were copied as files, to the target
-          and to the log's name beside it, and the copy counts only if the source was
-          the same after it as before, as for a private copy. *admit* has not seen it.
+          (case 4), or its writer died and left a rollback journal. The main file and
+          then the log or journal were copied as files, to the target and to that
+          sidecar's name beside it, and the copy counts only if the source was the same
+          after it as before, as for a private copy. *admit* has not seen it.
 
-        Either way the caller opens the target next, which recovers a log beside it.
+        Either way the caller opens the target next, with a connection that may write,
+        which recovers a log beside it or rolls a journal back: the copy then holds what
+        the source's owner last committed, as its next start would have left the source.
         This is :meth:`read_connection`'s private copy made where the caller keeps it:
         bounded by *max_bytes*, since it is made once and not for every request, on the
         disk the copy stays on and not in the temporary folder, and never copied twice.
@@ -2094,7 +2193,10 @@ class LocalSqlitePool:
         try:
             _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
             _validate_header(obs.header, write=False, inspect_header=inspect_header)
-            if obs.journal_live or obs.wal is None or not obs.wal_has_frames:
+            if obs.journal_live:
+                _copy_with_journal(home, relative_path, target_relative, obs, max_bytes=max_bytes)
+                return
+            if obs.wal is None or not obs.wal_has_frames:
                 raise _RetryableReadError("the database no longer has a log to copy")
             if obs.main.size + obs.wal.size > max_bytes:
                 raise CopyTooLargeError(errno.EFBIG, "the database is larger than its copy may be")

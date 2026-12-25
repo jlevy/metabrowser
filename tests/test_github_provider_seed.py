@@ -127,6 +127,7 @@ from tests.provider_store_support import (
     built_apart,
     changed,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    left_in_the_middle_of_a_write,
     owned_by_another_process,
     snapshot,
     store_of_format,
@@ -404,6 +405,35 @@ def test_a_store_left_with_its_log_is_carried_with_what_the_log_holds(
     with contextlib.closing(sqlite3.connect(own / "catalog.sqlite3")) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert not [name for name in _entries(own) if "staged" in name]
+    assert changed(theirs, snapshot(earlier)) == []
+
+
+@pytest.mark.parametrize("owner", OWNERS)
+def test_a_store_left_in_the_middle_of_a_write_is_carried_as_it_was_last_committed(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, owner: str
+) -> None:
+    """A writer that died in a transaction leaves a journal, and pages nobody committed.
+
+    The releases before write-ahead logs kept the catalog so, and rolled the journal
+    back at their next start, where it lay. This build never writes there, so it rolls
+    back its own copy: the list is the one last committed, and the earlier store keeps
+    every byte, its journal among them, for the version that owns it.
+    """
+
+    earlier = built_apart(repository, OWNERS[owner], _filled([1, 2]))
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+    with left_in_the_middle_of_a_write(earlier / "catalog.sqlite3", [("DELETE FROM pulls", [])]):
+        pass
+    theirs = snapshot(earlier)
+    assert "catalog.sqlite3-journal" in theirs
+
+    assert _numbers(repository) == [1, 2]
+    assert _read_payload(repository, 1) == ("ok", _payload(1))
+    LOCAL_SQLITE_POOL.close_all()
+    own = _own(repository)
+    with contextlib.closing(sqlite3.connect(own / "catalog.sqlite3")) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert not [name for name in _entries(own) if "staged" in name or "journal" in name]
     assert changed(theirs, snapshot(earlier)) == []
 
 

@@ -54,6 +54,7 @@ from tests.github_pull_fixture import (
 from tests.provider_store_support import (
     changed,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    left_in_the_middle_of_a_write,
     owned_by_another_process,
     snapshot,
 )
@@ -1070,6 +1071,147 @@ def test_copy_database_says_a_failure_to_write_the_copy_is_not_the_sources(
         with pytest.raises(CopyTargetError):
             LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)
         assert set(changed(before, snapshot(home / "theirs"))) <= {"data.sqlite3-shm"}
+
+
+_NEVER_COMMITTED = [("DELETE FROM made", []), ("INSERT INTO made VALUES (?)", [100])]
+
+
+@pytest.fixture
+def settled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files written a moment ago count as settled, so a test need not wait a second."""
+
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_gives_what_was_last_committed_when_the_writer_died_in_a_write(
+    theirs: tuple[Path, str, str],
+) -> None:
+    """A journal nobody will ever finish is rolled back in the copy, never where it lies.
+
+    The main file holds pages of a transaction that did not commit, and no read of it
+    in place is a moment of the database. Its owner's next start would roll the journal
+    back; the copy does the same to itself, and the source keeps every byte, the
+    journal among them, for that owner.
+    """
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    before = snapshot(home / "theirs")
+    assert "data.sqlite3-journal" in before
+    assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22) == "files"
+    assert _made(home / target) == [0, 1, 2]
+    assert not Path(f"{home / target}-journal").exists()
+    assert changed(before, snapshot(home / "theirs")) == []
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_takes_nothing_from_under_a_writer_that_is_alive(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A journal with a live writer is that writer's: the copy waits, and is then not made."""
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        before = snapshot(home / "theirs")
+        with pytest.raises(ReadRaceError):
+            LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22)
+        assert changed(before, snapshot(home / "theirs")) == []
+    assert (home / target).stat().st_size == 0
+    assert not Path(f"{home / target}-journal").exists()
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_waits_out_the_moment_a_file_time_cannot_tell_writes_apart(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Files that could have been written since they were looked at are not a moment yet.
+
+    A write inside the time a file's clock cannot divide leaves the file's time as it
+    was, so a pair written that recently is not known to be unchanged across its copy.
+    """
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 3600.0)
+    with pytest.raises(ReadRaceError):
+        LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22)
+    assert (home / target).stat().st_size == 0
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+    assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22) == "files"
+    assert _made(home / target) == [0, 1, 2]
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_makes_the_copy_again_when_a_journal_changed_under_it(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A journal that is not the one first seen was written meanwhile: that copy is not kept."""
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    copy = local_sqlite._copy_private_file  # pyright: ignore[reportPrivateUsage]
+    journal = Path(f"{home / relative}-journal")
+    copies: list[str] = []
+
+    def touched_once(home: Path, source: str, *args: Any, **kwargs: Any) -> None:
+        copy(home, source, *args, **kwargs)
+        copies.append(source)
+        if copies == [relative, f"{relative}-journal"]:
+            os.utime(journal, ns=(0, journal.stat().st_mtime_ns - 5_000_000_000))
+
+    monkeypatch.setattr(local_sqlite, "_copy_private_file", touched_once)
+    assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22) == "files"
+    assert len(copies) == 4
+    assert _made(home / target) == [0, 1, 2]
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_leaves_alone_a_journal_that_names_another_file(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rolling such a journal back reaches for a file outside the copy, so it is not copied."""
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    with open(f"{home / relative}-journal", "ab") as journal:
+        journal.write(sqlite_access.JOURNAL_MAGIC)
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+    with pytest.raises(ReadRaceError):
+        LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22)
+    assert (home / target).stat().st_size == 0
+    assert not Path(f"{home / target}-journal").exists()
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_a_read_that_may_not_copy_says_the_journal_is_unowned(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a caller that copies the database hears it; every other read waits as for a writer."""
+
+    home, relative, _target = theirs
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+
+    def count(db: sqlite3.Connection) -> int:
+        return db.execute("SELECT count(*) FROM made").fetchone()[0]
+
+    with (
+        left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED),
+        pytest.raises(ReadRaceError),
+    ):
+        LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
+    before = _fingerprint(home)
+    with pytest.raises(UnownedLogError):
+        LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
+    with pytest.raises(ReadRaceError):
+        LOCAL_SQLITE_POOL.read(home, relative, count)
+    assert _fingerprint(home) == before
 
 
 @pytest.mark.usefixtures("leases_released")
