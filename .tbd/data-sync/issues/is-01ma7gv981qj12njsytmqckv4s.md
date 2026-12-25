@@ -5,7 +5,7 @@ title: "Phase 1: Unified Issues/PR WAL catalog, faceted filtering/sorting, Issue
 kind: feature
 status: in_progress
 priority: 1
-version: 20
+version: 22
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -28,14 +28,20 @@ child_order_hints:
   - is-01mapq0532adz9qcpd6fb2yjbd
   - is-01mapq05n8760f3yqwbdh43pr9
   - is-01mapq0679xq2tdn1xc4xjvmja
+  - is-01mapqtydt0ww45y1k5ya5t021
 hold: null
 hold_until: null
 created_at: 2026-12-19T16:06:05.823Z
-updated_at: 2026-12-25T13:42:14.504Z
+updated_at: 2026-12-25T13:56:56.521Z
 started_at: 2026-12-24T18:05:54.704Z
 ---
 Implement Phase 4 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): issue_checkpoint, issues, issues_fts, and issue_refresh_stamps tables in catalog.sqlite3, Issues (I) main tab beside Pulls (applying OD-8: sqlite/fsqlite Info -> D, folder Files -> L), /issues list on mb.objects.mountList, offline Quick Search (#N + FTS5), and updates issues source.
 
 ## Notes
 
-Formal GitHub Stack #1205 submitted (base: stack/pulse-p3-7-2-flicker-kill-and-idle-prefetch): P1.1 PR #1200, P1.2 PR #1201, P1.3 PR #1202, P1.4 PR #1203, P1.5 PR #1204. All 5 layers passed Lefthook pre-push gate.
+Stack #1205 (Phase 1: PRs #1200-#1204), rebased on origin/main 387945585 (#1226+#1224). All 15 formal GitHub reviews published.
+- #1200 (438b602b5): FIXED & pushed (mb-x7m2 closed). Dispositions posted.
+- #1201 (dcca9efb0): FIXED & pushed (mb-mxzp closed; C6 deferred to new bead). Dispositions posted.
+- #1202 (97abf2a77): Review A open -> mb-7sez.
+- #1203 (de3fd01d3): Reviews A-D + user beads mb-tqi5, mb-ajcn, mb-ecqn, mb-v2cb open -> mb-0a9r.
+- #1204 (9e62c2d0d): Reviews A, C open -> mb-elra.
