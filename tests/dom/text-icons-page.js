@@ -143,8 +143,9 @@ window.__textIconProbe = () => {
     slot: rect(element.parentElement),
     ink: getComputedStyle(element).color,
     usesCenteredLift:
-      !element.closest("#standalone,.link-destination-icon,.github-pull-badge-glyph") &&
-      !(element.matches("svg.category-icon") && !element.closest(".tree-section-heading")),
+      !element.closest(
+        "#standalone,.link-destination-icon,.github-pull-badge-glyph,.github-pull-stack-trigger > .github-pull-stack-icon",
+      ) && !(element.matches("svg.category-icon") && !element.closest(".tree-section-heading")),
   }));
   const pairs = pairedSamples.map(({ name, size, row, prose }) => {
     const nav = row.querySelector("svg");

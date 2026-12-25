@@ -2339,9 +2339,10 @@ async function checkRows(page) {
   const list = container.querySelector(".github-pull-checks");
   assert.ok(list, "the Checks tab lists its checks");
   const rows = list.children.map((row) => {
-    const [badge, space, name, ...rest] = row.children;
+    const [badge, said] = row.children;
     assert.ok(badge.classes.has("file-header-badge"), "a row leads with its status badge");
-    assert.equal(space, " ");
+    assert.ok(said.classes.has("github-pull-check-said"), "details sit in the aligned column");
+    const [name, ...rest] = said.children;
     assert.equal(name.tag, "span");
     assert.equal(name.getAttribute("class"), null, "the name is plain text, not a link");
     const link = rest.find((node) => node.tag === "a") ?? null;
@@ -2524,7 +2525,7 @@ async function mergeStatusSection(page) {
   const toCheck = checksRow.children[1].children.find((node) => node.tag === "a");
   assert.equal(toCheck.getAttribute("aria-label"), "View check: docs");
   const listed = pane.querySelector(".github-pull-checks").children;
-  const running = listed.find((row) => row.children[2].textContent === "docs");
+  const running = listed.find((row) => row.children[1].children[0].textContent === "docs");
   assert.equal(running.getAttribute("tabindex"), "-1", "the row the link names takes focus");
   const moves = [];
   running.scrollIntoView = (options) => moves.push(`scrolled ${options.block}`);
@@ -2642,7 +2643,7 @@ async function checkLinkByPlace(page) {
   });
   const { container, handle } = await mountOn(page, body, "checks", () => "now");
   const listed = container.querySelector(".github-pull-checks").children;
-  const named = listed.filter((row) => row.children[2].textContent === "docs");
+  const named = listed.filter((row) => row.children[1].children[0].textContent === "docs");
   assert.equal(named.length, 2, "two checks named docs, the failing one first");
   const [failing, waitedFor] = named;
   assert.ok(listed.indexOf(failing) < listed.indexOf(waitedFor));

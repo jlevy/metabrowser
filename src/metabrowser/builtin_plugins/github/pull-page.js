@@ -8449,13 +8449,14 @@ export function mountPullPage(container, ctx, mb) {
       checkRows = summary.items.map((item) =>
         h("li", {}, [
           checkBadge(item),
-          " ",
-          h("span", {}, [item.name]),
-          // A rule on the base branch requires it: the compact outlined tag, muted, after the
-          // name it qualifies (docs/design-system.md, "Chip Sizes").
-          item.required ? h("span", { class: "github-pull-required" }, ["Required"]) : null,
-          item.action === null ? null : checkLink(item.action),
-          item.detail ? h("span", { class: "github-pull-quiet" }, [item.detail]) : null,
+          h("span", { class: "github-pull-check-said" }, [
+            h("span", {}, [item.name]),
+            // A rule on the base branch requires it: the compact outlined tag, muted, after the
+            // name it qualifies (docs/design-system.md, "Chip Sizes").
+            item.required ? h("span", { class: "github-pull-required" }, ["Required"]) : null,
+            item.action === null ? null : checkLink(item.action),
+            item.detail ? h("span", { class: "github-pull-quiet" }, [item.detail]) : null,
+          ]),
         ]),
       );
       if (checkRows.length > 0) {

@@ -360,6 +360,9 @@
 }
 
 .metabrowser-diff-host .diff-file-kind {
+  display: inline-block;
+  text-align: center;
+  min-width: var(--tree-icon-slot);
   font-weight: var(--weight-bold);
   flex: none;
   text-box: trim-both cap alphabetic;
