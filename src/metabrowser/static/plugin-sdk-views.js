@@ -4534,10 +4534,10 @@
   const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
   // The least a projection's revalidation waits, and its first wait when the time its value
   // names is not ahead: an answer that still names a hold already due, or a read that
-  // failed. A hold's `retry_at` has second precision (`utc_stamp`), so a server can hold a
-  // second past the time it names, and longer by as much as its clock runs behind the
-  // browser's (`metab remote`); two seconds covers the stamp, and as the floor of every wait
-  // it bounds a server that keeps naming near times to one read per two seconds.
+  // failed. The server lifts a hold within 10 ms of its `retry_at` (measured), but a browser
+  // whose clock runs ahead of the server's (`metab remote`) reads too early and is refused:
+  // 30 ms ahead was enough in Chromium, and one or two waits of two seconds cleared clocks up
+  // to 3 s apart. As the floor of every wait it also bounds how often a server can be read.
   const REVALIDATION_RETRY_MS = 2000;
   // Each wait for a time that is still not ahead doubles, to this. The hold's sentence names
   // a minute ("Next attempt after 5:04 PM"), so a lift seen within a minute keeps it true to
