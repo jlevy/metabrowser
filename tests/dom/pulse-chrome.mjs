@@ -543,6 +543,30 @@ try {
     `document.querySelector(".folder-pulse-release-notes article.kpress-inert")?.textContent?.replace(/\\s+/g, " ").trim() ?? ""`,
   );
   assert.ok(releaseNotesText.includes("Pulse tab"));
+  const releaseNotesTypography = await d.evaluate(`(() => {
+    const host = document.querySelector(".folder-pulse-release-notes");
+    const prose = host?.querySelector(".kpress-prose");
+    const item = prose?.querySelector("li, p");
+    const h2 = prose?.querySelector("h2");
+    const probe = document.createElement("span");
+    probe.style.fontFamily = "var(--prose-sans-font)";
+    document.body.append(probe);
+    const expectedSans = getComputedStyle(probe).fontFamily;
+    probe.remove();
+    return {
+      proseFont: document.documentElement.dataset.proseFont ?? null,
+      hasChromeProse: host?.classList.contains("chrome-prose") ?? false,
+      expectedSans,
+      itemFamily: item ? getComputedStyle(item).fontFamily : null,
+      h2Family: h2 ? getComputedStyle(h2).fontFamily : null,
+      h2Style: h2 ? getComputedStyle(h2).fontStyle : null,
+    };
+  })()`);
+  assert.equal(releaseNotesTypography.proseFont, "serif");
+  assert.equal(releaseNotesTypography.hasChromeProse, true);
+  assert.equal(releaseNotesTypography.itemFamily, releaseNotesTypography.expectedSans);
+  assert.equal(releaseNotesTypography.h2Family, releaseNotesTypography.expectedSans);
+  assert.equal(releaseNotesTypography.h2Style, "normal");
   await d.evaluate(
     `document.querySelector(".folder-pulse-releases .folder-pulse-section-toggle").click()`,
   );

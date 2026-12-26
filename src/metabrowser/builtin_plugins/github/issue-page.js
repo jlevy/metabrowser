@@ -1276,7 +1276,9 @@ export function mountIssuePage(container, ctx, mb) {
       nextSlots.set(part, reused);
       return reused;
     }
-    const slot = h("div", { class: "github-pull-text", "data-part": part });
+    // Every issue description and comment is chrome prose, so it reads in sans even under
+    // the serif reading font (docs/design-system.md, "Serif Is for Documents").
+    const slot = h("div", { class: "github-pull-text chrome-prose", "data-part": part });
     if (rawText.trim() === "") {
       slot.append(
         h("p", { class: "github-pull-quiet" }, [
@@ -1290,7 +1292,7 @@ export function mountIssuePage(container, ctx, mb) {
         textSlots.set(part, slot);
         paintMarkdownPart(part, kept, rawText);
       } else {
-        slot.append(h("pre", { class: "github-pull-plain" }, [rawText]));
+        slot.append(h("div", { class: "github-pull-plain" }, [rawText]));
         nextSlots.set(part, slot);
         textSlots.set(part, slot);
         controller.requestMarkdown(part);

@@ -1936,11 +1936,16 @@ async function main() {
     notesToggles[1].click();
     await new Promise((r) => setTimeout(r, 20));
     await turn();
-    const releaseNotesArticle0 = viewContainer
-      .querySelectorAll(".folder-pulse-release-notes")[0]
-      ?.querySelector("article.kpress-inert");
-    const releaseNotesText1 =
-      viewContainer.querySelectorAll(".folder-pulse-release-notes")[1]?.textContent.trim() ?? "";
+    const releaseNotesHosts = viewContainer.querySelectorAll(".folder-pulse-release-notes");
+    assert.ok(releaseNotesHosts.length >= 2, "expected release notes containers");
+    for (const host of releaseNotesHosts) {
+      assert.ok(
+        host.classList.contains("chrome-prose"),
+        "release notes container must carry .chrome-prose so it renders in sans",
+      );
+    }
+    const releaseNotesArticle0 = releaseNotesHosts[0]?.querySelector("article.kpress-inert");
+    const releaseNotesText1 = releaseNotesHosts[1]?.textContent.trim() ?? "";
 
     // Band 3 standalone `mb.refChip(..., { menu: "inline" })` opens `.git-ref-menu` via
     // `plugin-sdk-views.js` delegation and posts `POST /api/source/pin` under `MetabrowserSourcePinGuard.hold`.

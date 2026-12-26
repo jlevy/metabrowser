@@ -3951,9 +3951,43 @@ _DOCUMENT_FACES = {
 # Every element that holds chrome prose, by the file that builds it.
 _CHROME_PROSE_BUILDERS = {
     "static/git-panel.js": 1,  # a commit's body
+    "builtin_plugins/folder/pulse-view.js": 1,  # notesHost: GitHub release notes
     "builtin_plugins/github/pull-page.js": 1,  # textBlock: a pull request's every text
+    "builtin_plugins/github/issue-page.js": 1,  # makeTextSlot: an issue's description and comments
     "builtin_plugins/github/guided-review.js": 1,  # proseHost: a guide step's title and note
 }
+# Every file that mounts a KPress or md-body document surface allowed to read in the
+# reader's serif reading font. Any new KPress/md-body surface outside this small set is
+# chrome prose and must carry `.chrome-prose`.
+_DOCUMENT_PROSE_HOSTS = frozenset(
+    {
+        "builtin_plugins/diff/diff-markdown.js",  # Markdown file in a PR's Docs / Changes diff
+        "builtin_plugins/markdown/inert-render.js",  # untrusted Markdown Document view
+        "builtin_plugins/markdown/manifest.toml",  # Document view & Overview README container
+        "builtin_plugins/markdown/rendered.js",  # trusted Markdown Document view & README
+    }
+)
+# Files that construct a `.kpress-prose` element only to hand it to a chrome-prose builder
+# in `_CHROME_PROSE_BUILDERS` (never mounting `metabrowser-kpress-host` or `kpress-inert`
+# on their own).
+_DELEGATED_CHROME_PROSE_BUILDERS = frozenset(
+    {
+        "builtin_plugins/github/stack-page.js",  # loadDrawProse -> guided-review.js:proseHost
+    }
+)
+# Shared KPress infrastructure that defines or queries the host classes without mounting a
+# prose surface of its own.
+_KPRESS_INFRASTRUCTURE = frozenset(
+    {
+        "static/app.js",  # `.closest(".metabrowser-kpress-host")` link/viewport guards
+        "static/inert-html.js",  # defines `kpressProse`
+        "builtin_plugins/markdown/render-refusal.js",  # removes `metabrowser-kpress-host`
+    }
+)
+_PROSE_HOST_MARKERS = re.compile(
+    r"\b(?:kpressProse|kpress-prose|kpress-inert|metabrowser-kpress-host|md-body)\b"
+)
+_DIRECT_KPRESS_HOST = re.compile(r"\b(?:kpress-inert|metabrowser-kpress-host|md-body)\b")
 
 
 def test_serif_is_only_for_documents() -> None:
@@ -4024,11 +4058,48 @@ def test_serif_is_only_for_documents() -> None:
     }
     for selector, declarations in upright:
         assert declarations == {"font-style": "normal"}, selector
+    js_files = sorted(
+        path
+        for root in (STATIC, REPO_ROOT / BUILTIN_PLUGINS)
+        for path in root.rglob("*.js")
+        if "vendor" not in path.relative_to(source).parts
+    )
+    toml_files = sorted((REPO_ROOT / BUILTIN_PLUGINS).rglob("*.toml"))
     builders = {
         path.relative_to(source).as_posix(): path.read_text(encoding="utf-8").count("chrome-prose")
-        for path in sorted([*STATIC.glob("*.js"), *(REPO_ROOT / BUILTIN_PLUGINS).glob("*/*.js")])
+        for path in js_files
     }
     assert {name: count for name, count in builders.items() if count} == _CHROME_PROSE_BUILDERS
+    # Exhaustive surface classification: every JS or manifest file that mounts KPress prose
+    # or `md-body` must be explicitly classified as a repository document host, a
+    # `.chrome-prose` builder, a delegated prose builder, or shared KPress infrastructure.
+    # Otherwise a new chrome-prose surface (such as an issue comment or release note) can
+    # mount KPress without `.chrome-prose` and silently inherit serif.
+    prose_surfaces = {
+        path.relative_to(source).as_posix()
+        for path in [*js_files, *toml_files]
+        if _PROSE_HOST_MARKERS.search(path.read_text(encoding="utf-8"))
+    }
+    buckets = (
+        set(_CHROME_PROSE_BUILDERS),
+        _DOCUMENT_PROSE_HOSTS,
+        _DELEGATED_CHROME_PROSE_BUILDERS,
+        _KPRESS_INFRASTRUCTURE,
+    )
+    classified = set().union(*buckets)
+    assert sum(len(bucket) for bucket in buckets) == len(classified), (
+        "Prose-host classification buckets must be disjoint"
+    )
+    assert prose_surfaces == classified, (
+        "Every KPress / md-body host must be classified as a document host or carry "
+        f"`.chrome-prose`: unclassified={sorted(prose_surfaces - classified)}, "
+        f"stale={sorted(classified - prose_surfaces)}"
+    )
+    for rel in sorted(_DELEGATED_CHROME_PROSE_BUILDERS):
+        text = (source / rel).read_text(encoding="utf-8")
+        assert _DIRECT_KPRESS_HOST.search(text) is None, (
+            f"{rel} mounts KPress directly and must carry `.chrome-prose` itself"
+        )
     assert dict(_rules_of(styles))['html[data-prose-font="sans"]']["--doc-char-advance"] == (
         "var(--sans-char-advance)"
     )

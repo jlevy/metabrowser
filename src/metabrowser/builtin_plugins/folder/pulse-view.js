@@ -1629,7 +1629,9 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
         const notesHost = doc.createElement("div");
         notesHost.id = `${instanceId}-release-notes-${++releaseNotesIdSequence}`;
-        notesHost.className = "folder-pulse-release-notes";
+        // GitHub release notes are chrome prose, so they read in sans even under the serif
+        // reading font (docs/design-system.md, "Serif Is for Documents").
+        notesHost.className = "folder-pulse-release-notes chrome-prose";
         notesHost.hidden = true;
 
         li.append(row, notesHost);

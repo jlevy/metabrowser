@@ -521,6 +521,17 @@ async function runDomMountChecks(issuePage, sdkMb) {
   assert.match(commentCard.textContent, /edited/);
   assert.match(commentCard.textContent, /This comment was hidden as outdated\./);
 
+  // Every issue description and comment text slot carries `.chrome-prose` so it reads in
+  // sans even when the serif reading-font setting is active (docs/design-system.md).
+  const textSlots = container.querySelectorAll(".github-pull-text");
+  assert.ok(textSlots.length >= 2, "expected issue description and comment text slots");
+  for (const textSlot of textSlots) {
+    assert.ok(
+      textSlot.classList.contains("chrome-prose"),
+      `issue text slot ${textSlot.dataset.part} must carry .chrome-prose`,
+    );
+  }
+
   // Capture body card, rail node, and narrow disclosure before 304 poll.
   const bodyEl = container.querySelector(".github-pull-body");
   const railSlotEl = container.querySelector(".github-rail-slot");
