@@ -134,8 +134,11 @@ _READ_RETRY_BUDGET_S: Final = 1.5
 # same day on 4 CPUs at a load of 2.4 to 2.8 with a store of 60.3 MiB, near the most a
 # private copy is made of: one read alone took 42 ms; of 64 begun at once the last was
 # answered after 2.7 s; of 128, after 5.0 s, and 1 to 4 gave up; of 160, 122 were
-# answered and 38 gave up. A read that gives up says the database is in use, which its
-# caller must not take for a database that holds nothing.
+# answered and 38 gave up. A read that gives up says the database is in use, and nothing
+# of what it holds. Not every caller keeps the two apart. The GitHub catalog's reads do
+# only in a wait of their own (``catalog_wait``): those of an answer about a list, and
+# those of a job deciding what to ask GitHub. Most of its reads made alone answer as for
+# a catalog with nothing saved.
 COLD_READ_TURN_WAIT_S: Final = BUSY_TIMEOUT_MS / 1000.0
 # The oldest SQLite on which reading an unowned log where it stands was measured
 # (2026-12-25, and on 3.55.0; `tests/test_local_sqlite_wal.py` holds what was seen). Asked
