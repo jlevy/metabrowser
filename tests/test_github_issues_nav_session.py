@@ -32,9 +32,10 @@ from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
 )
 from tests.github_pull_fixture import CANONICAL, FETCHED_AT, seed_issue_catalog
 from tests.golden_harness import run_metab
-from tests.provider_store_support import built_apart
-from tests.test_github_provider_seed import (
-    _another_thread_at,  # pyright: ignore[reportPrivateUsage]
+from tests.provider_store_support import built_apart, owned_by_another_process
+from tests.test_github_provider_seed import (  # pyright: ignore[reportPrivateUsage]
+    _ONE_MORE_ROW,
+    _another_thread_at,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -290,23 +291,34 @@ def without_issues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ListedRep
 ISSUES_TAB = 'data-tab="issues"'
 
 
+@pytest.mark.parametrize("by", ["another thread", "another process"])
 def test_no_page_waits_for_a_catalog_in_use_to_draw_its_issues_tab(
-    without_issues: ListedRepository, monkeypatch: pytest.MonkeyPatch
+    without_issues: ListedRepository, monkeypatch: pytest.MonkeyPatch, by: str
 ) -> None:
-    """While another thread is at the catalog, every page is drawn at once, with the tab.
+    """While the catalog is in use, every page is drawn at once, with the tab.
 
-    The cache says this repository has no Issues, and the page cannot know it. So it
-    draws the tab, which it can take away, and leaves out none that may be there.
+    In use by another thread at it, or by its owner holding the lock that every read of
+    another process takes first. The cache says this repository has no Issues, and the
+    page cannot know it. So it draws the tab, which it can take away, and leaves out
+    none that may be there.
     """
 
+    catalog = source_pulls_catalog(without_issues.slug)
+    in_use = (
+        _another_thread_at(without_issues, catalog)
+        if by == "another thread"
+        else owned_by_another_process(
+            without_issues.home / catalog, [_ONE_MORE_ROW], reads_held_off=True
+        )
+    )
     monkeypatch.setattr(server, "ISSUES_TAB_WAIT_S", 60)
     with TestClient(server.app) as client:
         assert ISSUES_TAB not in client.get("/view/").text
-        with _another_thread_at(without_issues, source_pulls_catalog(without_issues.slug)):
+        with in_use:
             asked = time.monotonic()
             for page in ("/view/", "/pulls", "/pull/7", "/issues", "/issue/7"):
                 assert ISSUES_TAB in client.get(page).text, page
-            # A read made alone waits five seconds for its turn.
+            # A read made alone waits five seconds, for its turn or for the owner.
             assert time.monotonic() - asked < 4
         assert ISSUES_TAB not in client.get("/view/").text
 

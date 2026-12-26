@@ -58,8 +58,10 @@ from tests.github_pull_fixture import FETCHED_AT, READER
 from tests.provider_store_support import (
     built_apart,
     leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    owned_by_another_process,
 )
 from tests.test_github_provider_seed import (  # pyright: ignore[reportPrivateUsage]
+    _ONE_MORE_ROW,
     SLUG,
     _another_thread_at,
     _AnotherThread,
@@ -160,6 +162,43 @@ def test_a_list_in_use_is_a_503_that_names_its_cause_and_starts_nothing(
         _says_in_use(ask(routes))
     assert started == []
     assert ask(routes).status_code in (200, 202)
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda routes: routes.get(PULLS),
+        lambda routes: routes.get(ISSUES),
+        lambda routes: routes.post(PULLS_REFRESH, json={"retry": True}),
+        lambda routes: routes.post(ISSUES_REFRESH, json={"retry": True}),
+    ],
+    ids=["pulls", "issues", "pulls Retry", "issues Retry"],
+)
+def test_a_list_another_process_keeps_from_being_read_is_in_use_when_its_wait_ends(
+    repository: ListedRepository,
+    routes: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    ask: Callable[[TestClient], Any],
+) -> None:
+    """SQLite's own wait for another process's lock is part of the answer's wait.
+
+    The catalog's owner holds the lock that every read of another process takes first.
+    A read waits for it until the answer's wait ends, and no longer, so the page hears
+    that the data is in use before it gives up. A connection that waited SQLite's own
+    busy timeout whatever was left would answer five seconds after each try began.
+    """
+
+    started = _jobs(monkeypatch)
+    monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", 1.0)
+    catalog = repository.home / source_pulls_catalog(SLUG)
+    with owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True):
+        asked = time.monotonic()
+        answer = ask(routes)
+        took = time.monotonic() - asked
+    _says_in_use(answer)
+    assert started == []
+    # It waited for the owner to let go, and the margin is for a loaded machine.
+    assert catalog_wait.ANSWER_WAIT_S / 2 < took < catalog_wait.ANSWER_WAIT_S + 2.5
 
 
 @pytest.mark.parametrize("of", _LISTS)

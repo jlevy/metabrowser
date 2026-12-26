@@ -1050,6 +1050,17 @@ def _is_notadb_error(exc: sqlite3.Error) -> bool:
     return (getattr(exc, "sqlite_errorcode", 0) & 0xFF) == sqlite3.SQLITE_NOTADB
 
 
+def _busy_wait_s(until: float | None) -> float:
+    """How long a read's connection waits for another process's lock.
+
+    What is left until *until*, a time of the monotonic clock, and
+    :data:`BUSY_TIMEOUT_MS` at most or with none given. A connection opened once *until*
+    has passed waits for no lock, and reads only what it can read at once.
+    """
+    most = BUSY_TIMEOUT_MS / 1000.0
+    return most if until is None else max(0.0, min(most, until - time.monotonic()))
+
+
 def _configure_read_connection(
     connection: sqlite3.Connection,
     *,
@@ -1057,11 +1068,12 @@ def _configure_read_connection(
     deadline: float | None,
     value_max_bytes: int,
     cache_kib: int,
+    busy_s: float = BUSY_TIMEOUT_MS / 1000.0,
 ) -> None:
     sqlite_access.bound_work(connection, opcodes=read_opcodes, deadline=deadline)
     sqlite_access.apply_settings(connection, value_max_bytes=value_max_bytes, cache_kib=cache_kib)
     connection.execute("PRAGMA query_only = ON")
-    connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    connection.execute(f"PRAGMA busy_timeout = {int(busy_s * 1000)}")
     connection.execute("PRAGMA temp_store = MEMORY")
 
 
@@ -1829,7 +1841,9 @@ class LocalSqlitePool:
         turn until *turn_until*, a time of the monotonic clock, or for
         :data:`COLD_READ_TURN_WAIT_S` when none is given, and then raises
         :class:`ReadTurnError`: for a caller that has a wait of its own to keep to, as
-        one that waits as long for a lock on the same store.
+        one that waits as long for a lock on the same store. Its connection waits for
+        another process's lock until then too, and :data:`BUSY_TIMEOUT_MS` at most
+        (:func:`_busy_wait_s`), so a try begun inside that wait ends with it.
         """
         # Try Case 1 first when a slot already exists with an active pooled connection.
         while True:
@@ -2024,11 +2038,12 @@ class LocalSqlitePool:
             # Case 3: Live dirty WAL (-wal has frames AND -shm exists with live SHM_DMS_BYTE holder).
             if obs.shm is not None and obs.shm_in_use:
                 case3_conn: sqlite3.Connection | None = None
+                busy_s = _busy_wait_s(turn_until)
                 try:
                     case3_conn = sqlite3.connect(
                         obs.path.as_uri() + "?mode=ro",
                         uri=True,
-                        timeout=BUSY_TIMEOUT_MS / 1000.0,
+                        timeout=busy_s,
                         isolation_level=None,
                         cached_statements=_CACHED_STATEMENTS,
                     )
@@ -2043,6 +2058,7 @@ class LocalSqlitePool:
                         deadline=deadline,
                         value_max_bytes=value_max_bytes,
                         cache_kib=cache_kib,
+                        busy_s=busy_s,
                     )
                     # Probe schema/shm accessibility before yielding so EACCES/EROFS/SQLITE_READONLY
                     # on `-shm` mapping falls through cleanly to Case 4.
@@ -2079,11 +2095,12 @@ class LocalSqlitePool:
                 and sqlite_access.library_version() >= UNOWNED_LOG_IN_PLACE_MIN_LIBRARY
             ):
                 standing: sqlite3.Connection | None = None
+                busy_s = _busy_wait_s(turn_until)
                 try:
                     standing = sqlite3.connect(
                         obs.path.as_uri() + "?mode=ro&readonly_shm=1",
                         uri=True,
-                        timeout=BUSY_TIMEOUT_MS / 1000.0,
+                        timeout=busy_s,
                         isolation_level=None,
                         cached_statements=_CACHED_STATEMENTS,
                     )
@@ -2093,6 +2110,7 @@ class LocalSqlitePool:
                         deadline=deadline,
                         value_max_bytes=value_max_bytes,
                         cache_kib=cache_kib,
+                        busy_s=busy_s,
                     )
                     standing.execute("BEGIN")
                     standing.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()

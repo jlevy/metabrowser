@@ -517,8 +517,8 @@ def _of_candidate[T](
 
     A candidate that cannot be read as its files stand (:class:`CandidateBusyError`) is
     tried again: at once by a write, which settles the birth (*settle*), and by the next
-    call for a read. Each try has already waited out SQLite's busy timeout or the read's
-    retries. When its files are the same after :data:`SEED_ATTEMPTS` failures, nobody
+    call for a read. Each try has already waited out SQLite's busy timeout, or what was
+    left of the wait its read is in, or the read's retries. When its files are the same after :data:`SEED_ATTEMPTS` failures, nobody
     is getting on with a write of them: it has no owner, or one that is stalled, and a
     server frozen inside a transaction was given up on so in review. This build cannot
     tell the two apart and waits for neither, so the candidate is refused as it stands,
