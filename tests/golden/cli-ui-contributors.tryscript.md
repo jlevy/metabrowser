@@ -770,6 +770,7 @@ $ node tests/dom/contributors-session.js identities
           "when": "Fae pushes, and the reader refreshes the page",
           "inView": true,
           "asked": [
+            "+2.50s the reader refreshes the page",
             "+2.50s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
             "+2.50s POST {\"logins\":[\"octo-alice\"],\"retry\":true,\"selected\":true} -> started",
             "+2.75s GET contributors -> current, a job is running (7 times, the last at +4.25s)",
@@ -817,6 +818,7 @@ $ node tests/dom/contributors-session.js identities
           "inView": true,
           "asked": [
             "+2.50s (another page) POST {\"logins\":[\"octo-alice\"],\"retry\":true,\"selected\":true} -> started",
+            "+2.50s the reader refreshes the page",
             "+2.50s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
             "+2.50s POST {\"logins\":[\"octo-alice\"],\"retry\":true,\"selected\":true} -> joined",
             "+2.75s GET contributors -> current, a job is running (7 times, the last at +4.25s)",

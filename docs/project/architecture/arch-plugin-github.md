@@ -1284,7 +1284,14 @@ read-only caches.
   with a failed job asks again when that job’s backoff lifts; nothing is sent while a
   job runs or a hold stands.
   A hold is noticed while it stands, so the backoff a reader’s failed Retry or Refresh
-  leaves is not missed, and those asks of the reader’s leave the standing ask as it is.
+  leaves is not missed.
+  A reader’s Retry is an ask of its own and leaves the standing ask as it is.
+  So is a Refresh, which names only the first rows a batch holds
+  (`CONTRIBUTORS_ENRICH_BATCH_SIZE`): once the tab’s Refresh is answered, the standing
+  question is put again where it names a row the Refresh could not (`refreshForReader`),
+  so a contributor past the first batch whose commit GitHub lacked is asked about again
+  and not left until the tab next comes into view.
+  A Refresh that failed forgets nothing, and Overview’s Refresh names every row it has.
   How an ask ended is what the projection says of that run (`refreshRun`,
   [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
   taken, a request that failed or was aborted with nothing in its place stays asked for
