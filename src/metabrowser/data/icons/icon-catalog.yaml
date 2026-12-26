@@ -2248,10 +2248,11 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: eager
-    meaning: 'From one to the other: a rename, a mode or type change, and a merge’s
-      source and target'
+    meaning: 'From one to the other: a rename, a mode or type change, a title rename,
+      and a merge’s source and target'
     defined_in:
     - builtin_plugins/diff/diff-model.js
+    - builtin_plugins/github/conversation-view.js
     - static/git-panel.js
     - static/plugin-sdk-views.js
     ink: The text’s
@@ -2481,6 +2482,102 @@ icon_catalog:
     - builtin_plugins/table/table-view.js
     ink: The link’s
     size: The link’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 👍
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `+1` thumbs-up reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 👎
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `-1` thumbs-down reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 😄
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `laugh` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 🎉
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `hooray` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 😕
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `confused` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ❤
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `heart` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 🚀
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `rocket` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: 👀
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: GitHub `eyes` reaction pill on an issue, pull request, or comment
+    defined_in:
+    - builtin_plugins/github/github-ui.js
+    ink: The text’s
+    size: The text’s
     usages:
     - ui-chrome-and-actions
     render_mode: text

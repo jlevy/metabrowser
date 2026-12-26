@@ -475,7 +475,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `↑` | Text | The parent folder, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
-| `→` | Text | From one to the other: a rename, a mode or type change, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
+| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
 | `→` | Text | An agent log’s tool call, going out, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
 | `←` | Text | An agent log’s tool result, coming back, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
@@ -492,6 +492,14 @@ The title carries the meaning; the symbol only marks the tab.
 | `ACTIVITY_REMOVE_GLYPH`, Lucide `x` | Plugin | Removes an Activity tab’s active contributor filter, at the end of its chip | `builtin_plugins/folder/activity-view.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `LIST_CLEAR_GLYPH`, Lucide `x` | Plugin | Clears a GitHub issues or pull requests list’s search query, at the end of its input | `builtin_plugins/github/github-list-chrome.js` | `--muted`, `--text` on hover | `--toggle-chevron-size` |
 | `←` | Text | Return to the parent table or table catalog | `builtin_plugins/table/table-view.js` | The link’s | The link’s |
+| `👍` | Text | GitHub `+1` thumbs-up reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `👎` | Text | GitHub `-1` thumbs-down reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `😄` | Text | GitHub `laugh` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `🎉` | Text | GitHub `hooray` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `😕` | Text | GitHub `confused` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `❤` | Text | GitHub `heart` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `🚀` | Text | GitHub `rocket` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
+| `👀` | Text | GitHub `eyes` reaction pill on an issue, pull request, or comment | `builtin_plugins/github/github-ui.js` | The text’s | The text’s |
 
 <!-- END GENERATED ICON TABLE: ui-chrome-and-actions -->
 
