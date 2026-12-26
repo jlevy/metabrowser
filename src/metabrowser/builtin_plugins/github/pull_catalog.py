@@ -2574,8 +2574,9 @@ def _candidate_busy(exc: sqlite3.Error | OSError) -> provider_seed.CarryDeferred
     The candidate's owner is writing it or holds it locked, a journal lies beside it
     that cannot be rolled back in a copy, or its files cannot be opened or read: each is
     :class:`~.provider_seed.CandidateBusyError`, which counts against the candidate while
-    its files stay as they are. Three are conditions of this process and count against
-    nothing. No memory is ``None``, for the caller to raise as it is. No room is a plain
+    its files stay as they are, unless the read's wait was over when it came. Three are
+    conditions of this process and count against nothing. No memory is ``None``, for
+    the caller to raise as it is. No room is a plain
     :class:`~.provider_seed.CarryDeferredError`. A read that waited its time for another
     thread of this process to be done with the candidate
     (:class:`~metabrowser.cache.local_sqlite.ReadTurnError`) is a

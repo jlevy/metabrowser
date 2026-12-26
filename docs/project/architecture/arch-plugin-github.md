@@ -771,7 +771,8 @@ holds a row these models refuse, is passed over and never touched, and the build
 as for a repository first visited and fetches its own list
 (`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). One that
 cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same files each time, is
-passed over too, so no earlier store keeps this build out of its own for good.
+passed over too, so no earlier store keeps this build out of its own for good; a try
+that ended only with the wait it was in, as one late in an answer, does not count.
 While the store cannot be born, in a cache that cannot be written, on a disk with no
 room for the copy, or while another process holds the store’s lock, a read answers from
 the best earlier catalog where it stands and writes nothing (`stand_in`), a page that

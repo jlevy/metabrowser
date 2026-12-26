@@ -98,7 +98,9 @@ into when the reason has passed, and the write that asked fails with that reason
   process stopped inside a transaction is: the two look the same from outside. Either
   way it is given up on as it stands and the next best is carried: waiting longer
   would fail every write to this build's store, after the refresh that made it had
-  already asked GitHub, for as long as those files lay there.
+  already asked GitHub, for as long as those files lay there. A failure that came
+  only as the wait it was in ended, as a look late in an answer meets, is not one of
+  them: that wait, and not the owner, ended it.
 
 Until the store is born, **a read answers from the best earlier store where it stands**
 (:func:`stand_in`): the version before showed what it had saved from that same catalog,
@@ -248,6 +250,9 @@ _REMEMBERED_MAX: Final = 256
 # How far a file's time may fall behind the clock that stamps a fetch: the coarsest
 # clock a filesystem keeps times by, FAT's two seconds.
 _FILE_TIME_SLACK_NS: Final = 2_000_000_000
+# How long before its wait ends a try that the wait cut short can fail: Python gives
+# SQLite its wait for a lock in whole milliseconds and drops the rest.
+_WAIT_ROUNDING_S: Final = 0.001
 # The most a birth record is read as; one is a line.
 _BIRTH_MAX_BYTES: Final = 4096
 _STAMP: Final = "%Y-%m-%dT%H:%M:%SZ"
@@ -285,7 +290,8 @@ class CandidateBusyError(CarryWaitsError):
     on with its write changes its files, so a candidate whose files are the same after
     :data:`SEED_ATTEMPTS` such failures has no owner or a stalled one, and is given up
     on as it stands either way (:func:`_of_candidate`): waiting longer would keep every
-    write from this build's store for as long as those files stay.
+    write from this build's store for as long as those files stay. A failure that came
+    only as the wait it was in ended counts for nothing.
     """
 
 
@@ -511,26 +517,40 @@ def _strike(home: Path, candidate: Candidate, signature: _Signature) -> int:
 
 
 def _of_candidate[T](
-    home: Path, candidate: Candidate, act: Callable[[], T], *, settle: bool
+    home: Path,
+    candidate: Candidate,
+    act: Callable[[float], T],
+    *,
+    until: float,
+    settle: bool,
 ) -> T | None:
     """What *act* finds of *candidate*, or ``None`` once the candidate is given up on.
 
-    A candidate that cannot be read as its files stand (:class:`CandidateBusyError`) is
+    *act* is given *until*, the time of the monotonic clock its waits end at. A
+    candidate that cannot be read as its files stand (:class:`CandidateBusyError`) is
     tried again: at once by a write, which settles the birth (*settle*), and by the next
-    call for a read. Each try has already waited out SQLite's busy timeout, or what was
-    left of the wait its read is in, or the read's retries. When its files are the same
-    after :data:`SEED_ATTEMPTS` failures, nobody is getting on with a write of them: it
-    has no owner, or one that is stalled, and a server frozen inside a transaction was
-    given up on so in review. This build cannot tell the two apart and waits for
-    neither, so the candidate is refused as it stands, to be looked at again only when
-    its files change. Until then the failure is raised, for the caller to defer on.
+    call for a read. A try that fails with time left before *until* waited out SQLite's
+    whole busy timeout or the read's retries, or failed at once. When its files are the
+    same after :data:`SEED_ATTEMPTS` such failures, nobody is getting on with a write of
+    them: it has no owner, or one that is stalled, and a server frozen inside a
+    transaction was given up on so in review. This build cannot tell the two apart and
+    waits for neither, so the candidate is refused as it stands, to be looked at again
+    only when its files change. Until then the failure is raised, for the caller to
+    defer on.
+
+    A try that fails only as *until* comes was cut short by the wait it is in, as a look
+    late in an answer or behind another thread's is, and the owner may have let go a
+    moment later. It says nothing of the candidate, so it counts for nothing and is
+    raised as it is.
     """
 
     busy: CandidateBusyError | None = None
     for _ in range(SEED_ATTEMPTS if settle else 1):
         try:
-            return act()
+            return act(until)
         except CandidateBusyError as exc:
+            if time.monotonic() > until - _WAIT_ROUNDING_S:
+                raise
             busy = exc
             signature = _signature(home, candidate)
             if _strike(home, candidate, signature) >= SEED_ATTEMPTS:
@@ -666,7 +686,8 @@ def _looked(
         seen = _of_candidate(
             home,
             candidate,
-            lambda candidate=candidate: look(home, candidate.catalog, until),
+            lambda by, candidate=candidate: look(home, candidate.catalog, by),
+            until=until,
             settle=settle,
         )
         if isinstance(seen, Unread):
@@ -894,7 +915,8 @@ def ensure_born(
                 seen = _of_candidate(
                     home,
                     candidate,
-                    lambda: stage(home, candidate, staged, staging_until),
+                    lambda by: stage(home, candidate, staged, by),
+                    until=staging_until,
                     settle=creating,
                 )
                 if seen is None or _is_cleared(seen.fetched_at, cleared):

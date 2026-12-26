@@ -1252,6 +1252,70 @@ def test_a_store_that_cannot_be_read_and_never_changes_is_given_up_on(
         assert changed(before, snapshot(store)) == []
 
 
+# How a store's owner that holds reads off is met: with less time left in an answer
+# than SQLite waits for its lock, at once or once another thread had the turn at the
+# store for most of the answer's wait, or by reads made alone, which have more.
+_MET_WITH: dict[str, tuple[float | None, float]] = {
+    "late in answers": (0.1, 0.0),
+    "behind another thread, in answers": (1.0, 0.8),
+    "by reads made alone": (None, 0.0),
+}
+
+
+@pytest.mark.parametrize("at", ["looking at it", "copying it"])
+@pytest.mark.parametrize("asked", _MET_WITH)
+def test_only_a_try_that_had_its_whole_wait_counts_against_an_earlier_store(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, at: str, asked: str
+) -> None:
+    """A try that its answer's wait cut short says nothing of the store it was at.
+
+    The earlier store's owner holds off every read another process makes. A try with
+    less time left in its answer than SQLite waits for that lock stops waiting when the
+    answer's time is over, and the owner may let go a moment later. However often that
+    happens, the store is in use and not given up on, and once its owner is gone its
+    list is carried. A read made alone waits SQLite's whole time on each try, and a
+    store whose files stay the same through as many such tries as the bound allows is
+    given up on.
+    """
+
+    answer_s, behind_s = _MET_WITH[asked]
+    built_apart(repository, LEGACY, _filled([1, 2]))
+    if at == "copying it":
+        # As for a store left with its log, which is copied and never read in place.
+        monkeypatch.setattr(pull_catalog, "_look_at_candidate", lambda *_args: provider_seed.UNREAD)
+    # SQLite's wait for the lock, the pool's retries and the time between looks, cut so
+    # that the test is short.
+    monkeypatch.setattr(local_sqlite, "BUSY_TIMEOUT_MS", 300)
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.5)
+    monkeypatch.setattr(provider_seed, "SEED_RETRY_AFTER_S", 0.0)
+    enter = local_sqlite.LocalSqlitePool._enter_ephemeral_read  # pyright: ignore[reportPrivateUsage]
+
+    def behind_another_thread(
+        pool: local_sqlite.LocalSqlitePool, home: Path, relative: str, until: float | None = None
+    ) -> Any:
+        # The other thread is done with the store that long into the answer's wait.
+        if relative == legacy_pulls_catalog(SLUG) and catalog_wait.ends_at() is not None:
+            time.sleep(max(0.0, min(behind_s, (until or 0.0) - time.monotonic())))
+        return enter(pool, home, relative, until)
+
+    late = answer_s is not None
+    if answer_s is not None:
+        monkeypatch.setattr(catalog_wait, "ANSWER_WAIT_S", answer_s)
+    if behind_s:
+        monkeypatch.setattr(
+            local_sqlite.LocalSqlitePool, "_enter_ephemeral_read", behind_another_thread
+        )
+    catalog = repository.home / legacy_pulls_catalog(SLUG)
+    with owned_by_another_process(catalog, [_ONE_MORE_ROW], reads_held_off=True):
+        for _ in range(provider_seed.SEED_ATTEMPTS + 1):
+            if late:
+                with pytest.raises(catalog_wait.CatalogBusyError):
+                    _envelope(repository)
+            else:
+                assert _numbers(repository) is None
+    assert _numbers(repository) == ([1, 2, 99] if late else None)
+
+
 def test_a_store_the_carry_gave_up_on_no_longer_answers_reads(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
