@@ -1524,8 +1524,6 @@ export function mountIssuePage(container, ctx, mb) {
     const railInput = {
       kind: "issue",
       assignees: issue.assignees,
-      labels: issue.labels,
-      knownLabels: model.knownLabels,
       issueType: issue.issueType,
       milestone: issue.milestone,
       parentIssue: issue.parentIssue,
@@ -1536,10 +1534,7 @@ export function mountIssuePage(container, ctx, mb) {
       locked: issue.locked,
       activeLockReason: issue.activeLockReason,
     };
-    const railKey = JSON.stringify({
-      ...railInput,
-      knownLabels: [...model.knownLabels.entries()],
-    });
+    const railKey = JSON.stringify(railInput);
     if (railCache.key !== railKey) {
       railCache = {
         key: railKey,

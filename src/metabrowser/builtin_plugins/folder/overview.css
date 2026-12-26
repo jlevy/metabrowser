@@ -189,6 +189,13 @@
     }
   }
 
+  /* Hide empty `.file-type-summary-share` containers when the legend is hidden
+     (`state === "zero-bytes"`) so `.file-type-summary-body`'s grid never leaves an empty
+     row-gap band (Review A1). */
+  .file-overview-body .file-type-summary-share:has(> .file-type-summary-legend[hidden]) {
+    display: none;
+  }
+
   @container kpress-doc (width >= 70rem) {
     .folder-overview-host {
       --folder-overview-column-inset: 2.5rem;
@@ -302,8 +309,10 @@
        KPress's `.kpress-toc` padding (`1.2rem` start, `0.7rem` end; pinned in
        tests/test_kpress_dependency_contract.py), so a README's contents and this legend
        read as one column: each swatch sits on the line of the contents' entry marks, and
-       each share ends where the entries do. */
-    .file-overview-body .file-type-summary-share {
+       each share ends where the entries do. Scoped strictly to visible legends so a hidden
+       legend (`state === "zero-bytes"`) never places `.file-type-summary-share` into column 2
+       of `.file-type-summary-body`'s own grid (Review A1). */
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share {
       grid-column: 2;
       grid-row: 1 / span 10;
       align-self: start;
@@ -315,16 +324,19 @@
     /* Each type's name starts where a level-1 entry's text does: past KPress's 2px entry
        mark (`.kpress-toc a`) and its 0.75rem level-1 inset (`.kpress-toc-level-1 > a`),
        less the swatch before it. In rem, so it holds at any root font size. */
-    .file-overview-body .file-type-summary-legend-item {
+    .file-overview-body:has(
+        .file-type-summary-legend:not([hidden])
+      ) .file-type-summary-legend-item {
       gap: calc(2px + 0.75rem - var(--mb-distribution-track-height));
     }
 
-    .file-overview-body .file-type-summary-legend {
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-legend {
       flex-direction: column;
       flex-wrap: nowrap;
     }
 
-    .file-overview-body .file-type-summary-legend-percent {
+    .file-overview-body:has(.file-type-summary-legend:not([hidden]))
+      .file-type-summary-legend-percent {
       margin-inline-start: auto;
     }
   }

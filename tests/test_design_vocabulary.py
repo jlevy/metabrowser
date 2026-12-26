@@ -5981,7 +5981,6 @@ def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
     fade-in animation, no `.content-body` grid row stretch on `.github-pull`, and
     compact heading-proximate KPress table rhythm (mb-wkd4)."""
 
-    styles = (STATIC / "styles.css").read_text(encoding="utf-8")
     root: dict[str, str] = {}
     for selector, decls in _rules_of(STATIC / "styles.css"):
         if selector == ":root":
@@ -6007,15 +6006,30 @@ def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
             f".companion-rail-heading {prop}={rail_heading.get(prop)}"
         )
 
-    # Wide-band docked TOC must not replay a custom chrome-reveal-fade-in animation.
-    wide_toc_block = styles[styles.index("@container kpress-doc (width >= 70rem)") :][:500]
-    assert "chrome-reveal-fade-in" not in wide_toc_block
+    # Wide-band docked TOC must not replay a custom chrome-reveal-fade-in animation (Review A3).
+    toc_rules = [
+        (selector, decls)
+        for selector, decls in _rules_of(STATIC / "styles.css")
+        if ".metabrowser-kpress-host" in selector and ".kpress-toc" in selector
+    ]
+    assert toc_rules, "expected .metabrowser-kpress-host .kpress-toc rules in styles.css"
+    for selector, decls in toc_rules:
+        assert "chrome-reveal-fade-in" not in decls.get("animation", ""), (
+            f"TOC rule {selector} must not replay chrome-reveal-fade-in"
+        )
+        assert "chrome-reveal-fade-in" not in decls.get("animation-name", ""), (
+            f"TOC rule {selector} must not replay chrome-reveal-fade-in"
+        )
 
-    # File Overview's legend rail stays in flow (no position: absolute overlap with README TOC).
+    # File Overview's legend rail stays in flow (no position: absolute overlap with README TOC)
+    # and is scoped strictly to visible legends so hidden legends never split the details grid.
     overview_rules = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "folder" / "overview.css"))
-    legend_share = overview_rules[".file-overview-body .file-type-summary-share"]
+    legend_share = overview_rules[
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share"
+    ]
     assert legend_share.get("position") != "absolute"
     assert legend_share.get("grid-column") == "2"
+    assert ".file-overview-body .file-type-summary-share" not in overview_rules
 
     # GitHub metadata rail uses shared companion-rail primitives, zero bespoke headings,
     # zero per-section horizontal dividers, zero 68rem local queries, and never turns

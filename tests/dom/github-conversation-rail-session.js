@@ -819,6 +819,14 @@ async function main() {
   const narrowSummary = issueRailEl.querySelector(".github-rail-narrow-summary");
   const sectionsContainer = issueRailEl.querySelector(".github-rail-sections");
   assert.equal(narrowSummary?.getAttribute("aria-controls"), sectionsContainer?.getAttribute("id"));
+  // Narrow summaryBits include projects, relationships, and lock cues (Review A8)
+  const cuesOnly = rail.describeMetadataRail({
+    kind: "issue",
+    projects: [{ title: "Roadmap" }],
+    parentIssue: { number: 1, title: "Epic", state: "open" },
+    locked: true,
+  });
+  assert.deepEqual(cuesOnly.summaryBits, ["1 project", "1 relationship", "Locked"]);
 
   process.stdout.write(
     `${JSON.stringify(

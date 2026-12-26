@@ -30,6 +30,7 @@ if (!Number.isFinite(DOC_MAX_CHARS) || DOC_MAX_CHARS <= 0) {
 const PAGE = `<!doctype html><html style="--doc-max-chars: ${DOC_MAX_CHARS}"><head><meta charset="utf-8"><title>companion rails</title>
 <link rel="stylesheet" href="/static/styles.css">
 <link rel="stylesheet" href="/builtin_plugins/github/styles.css">
+<link rel="stylesheet" href="/builtin_plugins/folder/file_type_summary.css">
 <link rel="stylesheet" href="/builtin_plugins/folder/overview.css">
 <link rel="stylesheet" href="/builtin_plugins/folder/pulse.css">
 <link rel="stylesheet" href="/builtin_plugins/markdown/markdown.css">
@@ -102,6 +103,8 @@ const RUN = `async () => {
     host.setAttribute("data-active-view", "true");
     const sticky = document.createElement("div");
     sticky.className = "github-sticky-slot";
+    sticky.innerHTML =
+      '<div class="github-sticky-header" hidden><span class="github-sticky-icon">●</span><span class="github-sticky-title">Sample pull request</span><span class="github-sticky-number">#1</span></div>';
     const header = document.createElement("div");
     header.className = "github-pull-header page-header page-reading-column";
     header.innerHTML = '<h1 class="page-heading">Sample pull request</h1>';
@@ -127,7 +130,12 @@ const RUN = `async () => {
         kind: "pull",
         reviewers: [{ login: "bob", state: "APPROVED" }],
         assignees: [{ login: "alice" }],
-        milestone: { title: "v1.0", open_issues: 1, closed_issues: 4 },
+        projects: [{ title: "Companion Rail Harmonization Roadmap Tracking Project" }],
+        milestone: {
+          title: "Q4 2026 Companion Rail Milestone Release",
+          open_issues: 1,
+          closed_issues: 4,
+        },
         development: [{ number: 42, title: "Linked issue", state: "open" }],
         participants: [{ login: "alice" }, { login: "bob" }],
       },
@@ -204,6 +212,13 @@ const RUN = `async () => {
   const headerAlignLeft =
     shortPr.header.querySelector(".page-heading").getBoundingClientRect().left -
     centered.firstCardLeft;
+  const stickyHeaderEl = shortPr.host.querySelector(".github-sticky-header");
+  stickyHeaderEl.hidden = false;
+  await waitFrames();
+  const stickyAlignLeft =
+    shortPr.host.querySelector(".github-sticky-icon").getBoundingClientRect().left -
+    centered.firstCardLeft;
+  stickyHeaderEl.hidden = true;
 
   // 2b. Issue page (.github-issue-page with .github-detail-shell > .github-detail-layout)
   const issueHost = document.createElement("div");
@@ -254,7 +269,7 @@ const RUN = `async () => {
   app.removeAttribute("data-nav-collapsed");
   pane.replaceChildren(shortPr.host);
 
-  // 3. Narrow pane (< 70rem, 900px) disclosure placement, calm ground, and expanded wrapping grid
+  // 3. Narrow pane (< 70rem): 900px disclosure placement + 320px/420px overflow truncation (A2)
   pane.style.flex = "0 0 900px";
   pane.style.width = "900px";
   pane.style.maxWidth = "900px";
@@ -264,6 +279,44 @@ const RUN = `async () => {
   disclosure.open = true;
   await waitFrames();
   const narrowOpen = measurePr(shortPr);
+  disclosure.open = false;
+
+  pane.style.flex = "0 0 320px";
+  pane.style.width = "320px";
+  pane.style.maxWidth = "320px";
+  await waitFrames();
+  const summaryEl320 = shortPr.rail.querySelector(".github-rail-narrow-summary");
+  const narrow320 = {
+    paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+    summaryRight: summaryEl320.getBoundingClientRect().right,
+    paneContentRight: pane.getBoundingClientRect().left + pane.clientWidth,
+  };
+  pane.style.flex = "";
+  pane.style.width = "";
+  pane.style.maxWidth = "";
+
+  // 3b. Wide 72rem PR with wide --doc-max-chars (140) and long milestone/project titles (A4, A5)
+  document.documentElement.style.setProperty("--doc-max-chars", "140");
+  pane.style.flex = "0 0 72rem";
+  pane.style.width = "72rem";
+  pane.style.maxWidth = "72rem";
+  await waitFrames();
+  const pr72HeaderRect = shortPr.header.getBoundingClientRect();
+  const pr72CardRect = shortPr.body.firstElementChild.getBoundingClientRect();
+  const pr72TabRect = shortPr.tabCol.getBoundingClientRect();
+  const pr72RailSlot = shortPr.railSlot;
+  const pr72ProjectTitle = shortPr.rail.querySelector(".github-rail-item-title");
+  const prWide140 = {
+    paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+    headerContentRight:
+      pr72HeaderRect.right - parseFloat(getComputedStyle(shortPr.header).paddingRight),
+    tabBarRight: pr72TabRect.right,
+    cardRight: pr72CardRect.right,
+    railLeft: pr72RailSlot.getBoundingClientRect().left,
+    railOverflowPx: pr72RailSlot.scrollWidth - pr72RailSlot.clientWidth,
+    projectTitleWhiteSpace: getComputedStyle(pr72ProjectTitle).whiteSpace,
+  };
+  document.documentElement.style.setProperty("--doc-max-chars", String(${DOC_MAX_CHARS}));
   pane.style.flex = "";
   pane.style.width = "";
   pane.style.maxWidth = "";
@@ -322,6 +375,33 @@ const RUN = `async () => {
     legendBottom: legendShareRect.bottom,
     readmeTop: readmePanelRect.top,
   };
+
+  // 5b. Wide Overview with [hidden] legend (state === "zero-bytes", Review A1): Details keeps
+  // full body width and zero dead implicit row-gap void above the next block.
+  const zeroHost = document.createElement("div");
+  zeroHost.className = "content-body folder-overview-host";
+  zeroHost.setAttribute("data-active-view", "true");
+  zeroHost.innerHTML =
+    '<div class="folder-overview-stack">' +
+    '<section class="folder-overview-panel folder-overview-panel-surface">' +
+    '<div class="folder-overview-panel-body file-overview-body">' +
+    '<div class="file-overview-breakdown"><div class="file-type-summary"><div class="file-type-summary-body">' +
+    '<div class="file-type-summary-share"><div class="file-type-summary-legend" hidden></div></div>' +
+    '<div class="file-type-summary-details" style="height:24px">Details</div>' +
+    "</div></div></div>" +
+    '<div id="after-summary" style="height:24px">After</div>' +
+    "</div></section></div>";
+  pane.replaceChildren(zeroHost);
+  await waitFrames();
+  const zeroBodyRect = zeroHost.querySelector(".file-overview-body").getBoundingClientRect();
+  const zeroDetailsRect = zeroHost.querySelector(".file-type-summary-details").getBoundingClientRect();
+  const zeroAfterRect = zeroHost.querySelector("#after-summary").getBoundingClientRect();
+  const overviewHiddenLegend = {
+    bodyWidth: zeroBodyRect.width,
+    detailsWidth: zeroDetailsRect.width,
+    detailsToAfterGap: zeroAfterRect.top - zeroDetailsRect.bottom,
+  };
+
   document.documentElement.style.setProperty("--doc-max-chars", String(${DOC_MAX_CHARS}));
   pane.style.flex = "";
   pane.style.width = "";
@@ -331,12 +411,15 @@ const RUN = `async () => {
     rem,
     wideShort,
     wideLong,
-    centered: { leftMargin, rightMargin, headerAlignLeft },
+    centered: { leftMargin, rightMargin, headerAlignLeft, stickyAlignLeft },
     issueCentered,
     narrowClosed,
     narrowOpen,
+    narrow320,
+    prWide140,
     tocAnimationName,
     overview72,
+    overviewHiddenLegend,
   };
 }`;
 
@@ -404,10 +487,11 @@ try {
     JSON.stringify(m.wideShort),
   );
   check(
-    "collapsed-nav wide PR centers reading column + companion rail symmetrically via --reading-unit",
+    "collapsed-nav wide PR centers reading column + companion rail + sticky bar symmetrically via --reading-unit",
     near(m.centered.leftMargin, m.centered.rightMargin, 1.0) &&
       m.centered.leftMargin > 40 &&
-      near(m.centered.headerAlignLeft, 0, 1.0),
+      near(m.centered.headerAlignLeft, 0, 1.0) &&
+      near(m.centered.stickyAlignLeft, 0, 1.0),
     JSON.stringify(m.centered),
   );
   check(
@@ -435,6 +519,22 @@ try {
       m.narrowOpen.sectionsDisplay === "grid",
     JSON.stringify({ closed: m.narrowClosed, open: m.narrowOpen }),
   );
+  check(
+    "narrow 320px PR disclosure truncates long summary bits with zero horizontal pane overflow (A2)",
+    m.narrow320.paneOverflowPx <= 0 &&
+      m.narrow320.summaryRight <= m.narrow320.paneContentRight + 1.0,
+    JSON.stringify(m.narrow320),
+  );
+  check(
+    "wide 72rem PR at 140 chars caps header and tab bar to cardRight and truncates long milestone/project titles inside rail (A4, A5)",
+    m.prWide140.paneOverflowPx <= 0 &&
+      m.prWide140.headerContentRight <= m.prWide140.cardRight + 1.0 &&
+      m.prWide140.tabBarRight <= m.prWide140.cardRight + 1.0 &&
+      near(m.prWide140.railLeft - m.prWide140.cardRight, 3 * m.rem, 1.5) &&
+      m.prWide140.railOverflowPx <= 1 &&
+      m.prWide140.projectTitleWhiteSpace === "nowrap",
+    JSON.stringify(m.prWide140),
+  );
 
   // 4. Wide Document TOC has no fade-in animation (mb-a631)
   check(
@@ -450,6 +550,12 @@ try {
       near(m.overview72.pulseRailLeft, m.overview72.legendRailLeft, 1.0) &&
       m.overview72.legendBottom <= m.overview72.readmeTop + 1.0,
     JSON.stringify(m.overview72),
+  );
+  check(
+    "wide Overview with [hidden] legend keeps full Details width and zero dead vertical row-gap void (A1)",
+    near(m.overviewHiddenLegend.detailsWidth, m.overviewHiddenLegend.bodyWidth, 1.5) &&
+      m.overviewHiddenLegend.detailsToAfterGap <= 20,
+    JSON.stringify(m.overviewHiddenLegend),
   );
 } finally {
   await chrome?.close();

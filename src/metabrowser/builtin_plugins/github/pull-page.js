@@ -1166,8 +1166,6 @@ export function describePullMetadata(envelope, projection = null) {
       reviewers: [...reviewerMap.values()],
       requestedTeams,
       assignees,
-      labels: list(pull.labels),
-      knownLabels: known,
       milestone,
       development: projection?.closingIssues ?? [],
       participants,
@@ -7658,10 +7656,7 @@ export function mountPullPage(container, ctx, mb) {
       railCache = { key: "", node: null };
       return;
     }
-    const key = JSON.stringify({
-      ...meta.rail,
-      knownLabels: [...(meta.rail.knownLabels?.entries() ?? [])],
-    });
+    const key = JSON.stringify(meta.rail);
     if (railCache.key !== key) {
       railCache = {
         key,

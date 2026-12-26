@@ -63,8 +63,6 @@ function railEntityLink(kind, entity) {
  *   reviewers?: RailReviewer[],
  *   requestedTeams?: RailTeam[],
  *   assignees?: RailActor[],
- *   labels?: unknown[],
- *   knownLabels?: ReadonlyMap<string, import("./github-ui.js").RepositoryLabel>,
  *   issueType?: RailIssueType | null,
  *   projects?: RailProject[],
  *   milestone?: RailMilestone | null,
@@ -205,11 +203,23 @@ export function describeMetadataRail(input) {
   if (input.kind === "issue" && issueType) {
     summaryBits.push(issueType.name);
   }
+  if (projects.length > 0) {
+    summaryBits.push(`${projects.length} ${projects.length === 1 ? "project" : "projects"}`);
+  }
   if (milestone) {
     summaryBits.push(milestone.title);
   }
+  const relationshipCount = input.kind === "issue" ? (parentIssue !== null ? 1 : 0) + subTotal : 0;
+  if (relationshipCount > 0) {
+    summaryBits.push(
+      `${relationshipCount} ${relationshipCount === 1 ? "relationship" : "relationships"}`,
+    );
+  }
   if (development.length > 0) {
     summaryBits.push(`${development.length} linked`);
+  }
+  if (locked) {
+    summaryBits.push("Locked");
   }
   if (summaryBits.length === 0 && shownParticipantCount > 0) {
     summaryBits.push(
@@ -508,7 +518,6 @@ export function renderMetadataRail(input, deps) {
   if (described.summaryBits.length > 0) {
     summaryParts.push(
       h("span", { class: "heading-tally github-rail-narrow-summary-bits" }, [
-        " ",
         h("span", { class: "heading-tally-dot", "aria-hidden": "true" }, ["·"]),
         ` ${described.summaryBits.join(" · ")}`,
       ]),

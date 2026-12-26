@@ -218,10 +218,14 @@ def _kpress_values(css: str, selector: str, prop: str) -> list[str]:
     """Each value KPress gives *prop* in a rule that lists exactly *selector*."""
 
     uncommented = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+
+    def _norm(raw: str) -> str:
+        return re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", " ".join(raw.split())))
+
     return [
         value.strip()
         for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", uncommented)
-        if selector in (one.strip() for one in selectors.split(","))
+        if _norm(selector) in (_norm(one) for one in selectors.split(","))
         for value in re.findall(rf"(?:^|;)\s*{re.escape(prop)}\s*:\s*([^;]+)", declarations)
     ]
 
@@ -318,8 +322,13 @@ def test_file_overviews_legend_rail_copies_the_kpress_toc_inset() -> None:
         encoding="utf-8"
     )
     pulse = (SOURCE_DIR / "builtin_plugins" / "folder" / "pulse.css").read_text(encoding="utf-8")
-    rail = ".file-overview-body .file-type-summary-share"
-    item = ".file-overview-body .file-type-summary-legend-item"
+    rail = (
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share"
+    )
+    item = (
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden]))"
+        " .file-type-summary-legend-item"
+    )
     assert _kpress_values(overview, rail, "padding-inline") == [
         "var(--companion-rail-padding-start) var(--companion-rail-padding-end)"
     ]
