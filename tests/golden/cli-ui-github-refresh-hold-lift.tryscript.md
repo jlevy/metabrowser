@@ -718,9 +718,12 @@ A page whose clock runs well ahead finds each hold’s time passed already as it
 the hold.
 No job starts inside a backoff even so: the server refuses each ask made there,
 and a contributor’s own page, whose lookup it would let through, sends none while it
-names any hold.
-A backoff that lifts while no surface holds the projection arms no timer,
-and the surface that takes it next reads and asks as itself.
+names any hold. A hold is its reason and its time.
+When another page’s Retry fails too before the backoff lifts, the server names the
+backoff again at a later time, and the page whose clock runs ahead asks once for it,
+which the server holds, and again when the server names none.
+A backoff that lifts while no surface holds the projection arms no timer, and the
+surface that takes it next reads and asks as itself.
 
 ```console
 $ node tests/dom/github-refresh-hold-lift-session.js failed-jobs
@@ -1579,6 +1582,114 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-jobs
       ],
       "refusedAt": [],
       "reads": 62
+    },
+    {
+      "story": "a backoff named again at a later time is another hold",
+      "name": "repo-metadata",
+      "failed": [
+        "15:00:00 GET /api/plugin/github/repo-metadata",
+        "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/repo-metadata"
+      ],
+      "untilTheRetry": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "sinceTheRetry": [
+        "15:01:02 GET /api/plugin/github/repo-metadata",
+        "15:01:02 POST /api/plugin/github/repo-metadata-refresh {} -> not_due",
+        "15:02:02 GET /api/plugin/github/repo-metadata",
+        "15:03:02 GET /api/plugin/github/repo-metadata",
+        "15:04:02 GET /api/plugin/github/repo-metadata",
+        "15:04:02 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+        "15:04:02 GET /api/plugin/github/repo-metadata"
+      ]
+    },
+    {
+      "story": "a backoff named again at a later time is another hold",
+      "name": "github-activity",
+      "failed": [
+        "15:00:00 GET /api/plugin/github/activity",
+        "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/activity"
+      ],
+      "untilTheRetry": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "sinceTheRetry": [
+        "15:01:02 GET /api/plugin/github/activity",
+        "15:01:02 POST /api/plugin/github/activity-refresh {} -> not_due",
+        "15:02:02 GET /api/plugin/github/activity",
+        "15:03:02 GET /api/plugin/github/activity",
+        "15:04:02 GET /api/plugin/github/activity",
+        "15:04:02 POST /api/plugin/github/activity-refresh {} -> started",
+        "15:04:02 GET /api/plugin/github/activity"
+      ]
+    },
+    {
+      "story": "a backoff named again at a later time is another hold",
+      "name": "github-releases",
+      "failed": [
+        "15:00:00 GET /api/plugin/github/releases",
+        "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
+        "15:00:00 GET /api/plugin/github/releases"
+      ],
+      "untilTheRetry": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "sinceTheRetry": [
+        "15:01:02 GET /api/plugin/github/releases",
+        "15:01:02 POST /api/plugin/github/releases-refresh {} -> not_due",
+        "15:02:02 GET /api/plugin/github/releases",
+        "15:03:02 GET /api/plugin/github/releases",
+        "15:04:02 GET /api/plugin/github/releases",
+        "15:04:02 POST /api/plugin/github/releases-refresh {} -> started",
+        "15:04:02 GET /api/plugin/github/releases"
+      ]
+    },
+    {
+      "story": "a backoff named again at a later time is another hold",
+      "name": "github-contributors",
+      "failed": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+        "15:00:00 GET /api/plugin/github/contributors"
+      ],
+      "untilTheRetry": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "sinceTheRetry": [
+        "15:01:02 GET /api/plugin/github/contributors",
+        "15:01:02 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> not_due",
+        "15:02:02 GET /api/plugin/github/contributors",
+        "15:03:02 GET /api/plugin/github/contributors",
+        "15:04:02 GET /api/plugin/github/contributors",
+        "15:04:02 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+        "15:04:02 GET /api/plugin/github/contributors"
+      ]
     },
     {
       "story": "a backoff that lifted with no surface holding it is asked at when one takes it",

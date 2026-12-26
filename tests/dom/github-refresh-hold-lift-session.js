@@ -572,6 +572,35 @@ async function failedJobs() {
     )),
   );
 
+  // 13c. Another page's Retry starts a job that fails too, before the backoff the first
+  // failure left has lifted: the server names the backoff again, at a later time, with no
+  // lift between, as a second failure does. The page's clock runs ten minutes ahead and
+  // has passed both times as it reads them. A hold is its reason and its time, so the later
+  // backoff is another hold than the answer named, and it is asked at once, as any hold
+  // the page's clock has passed is: the server's clock judges it, and holds the ask. The
+  // page asks again only when the server names none.
+  for (const name of NAMES) {
+    const world = createWorld();
+    world.server.lagMs = 10 * 60_000;
+    world.server.jobsFail = true;
+    const handle = world.store.projection({ name });
+    await settle();
+    const failed = world.look(handle).asked;
+    await world.clock.moveTo(T0 + 60_000);
+    const untilTheRetry = tally(world.look(handle).asked);
+    await world.retryElsewhere(name);
+    world.server.jobsFail = false;
+    await world.clock.moveTo(T0 + 6 * 60_000);
+    stories.push({
+      story: "a backoff named again at a later time is another hold",
+      name,
+      failed,
+      untilTheRetry,
+      sinceTheRetry: world.look(handle).asked,
+    });
+    handle.release();
+  }
+
   // 14. A backoff that lifts while no surface holds the projection has no timer. The
   // surface that takes it next reads first, and asks as the page it is.
   {

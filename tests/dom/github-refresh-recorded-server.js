@@ -192,6 +192,8 @@ const response = (status, body) => ({
  * `releasesPartial` they are the first of them only, from the repository's metadata.
  *
  * `openRepository` shows another repository, whose saved data is all due.
+ * `retryElsewhere` presses Retry on another page of the same server, another tab or
+ * `metab`: the server judges it as a reader's ask, and the log leaves it out.
  *
  * A world made with *deadlines* gives each request the deadline its source asks for on
  * the session's clock, so a story passes it by moving the clock, and `deadlines` holds the
@@ -488,6 +490,14 @@ function createWorld({ deadlines = false } = {}) {
     refreshed.clear();
     store.setScope({ repository });
   };
+  const retryElsewhere = async (name) => {
+    const mark = log.length;
+    await fetch(`${ROUTES[name].route}-refresh`, {
+      method: "POST",
+      body: JSON.stringify({ retry: true }),
+    });
+    log.splice(mark);
+  };
   const hide = () => {
     page.visible = false;
     store.notifyVisibility(false);
@@ -516,6 +526,7 @@ function createWorld({ deadlines = false } = {}) {
     watch,
     connection,
     openRepository,
+    retryElsewhere,
     hide,
     show,
     log,

@@ -463,6 +463,24 @@ def test_a_page_whose_clock_runs_ahead_starts_no_job_inside_a_backoff(
         assert len(entry["refusedAt"]) <= len(started), entry
 
 
+def test_a_backoff_named_again_at_a_later_time_is_another_hold(
+    failed_jobs: dict[str, Any],
+) -> None:
+    stories = _stories(failed_jobs, "a backoff named again at a later time is another hold")
+    assert {entry["name"] for entry in stories} == set(NAMES)
+    for entry in stories:
+        assert _answers(entry["failed"]) == ["started"], entry
+        # The page's clock has passed the backoff, which the server goes on naming: it is
+        # read again and not asked through.
+        until = entry["untilTheRetry"]
+        assert until["reads"] > 2 and until["asks"] == 0, entry
+        # The same reason at a later time is another hold: the first read that names it asks
+        # at once, and the server holds that ask. The next is when it names none.
+        read, ask, *_ = since = entry["sinceTheRetry"]
+        assert _method(read) == "GET" and ask.split(" ")[0] == read.split(" ")[0], entry
+        assert _answers(since) == ["not_due", "started"], entry
+
+
 def test_a_backoff_that_lifted_unheld_is_asked_at_by_the_surface_that_takes_it(
     failed_jobs: dict[str, Any],
 ) -> None:
