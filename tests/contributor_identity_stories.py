@@ -31,6 +31,8 @@ _PAGE_POST: Final = re.compile(
 )
 _READ: Final = re.compile(r"^\+[\d.]+s GET contributors -> (?P<said>[^(]*)")
 _LOST_READ: Final = re.compile(rf"^\+(?P<at>[\d.]+)s GET contributors (?:{_LOST})$")
+# The hold a read names, with the time it names where it names one.
+_HOLD: Final = re.compile(r"held \(\w+\)(?: until \+[\d.]+s)?")
 _GITHUB: Final = re.compile(
     r"^\+[\d.]+s GitHub is asked about (?P<targets>\[.*\]) and answers(?P<failed> HTTP 500)?$"
 )
@@ -125,6 +127,60 @@ def assert_one_answer_never_repeats_its_ask(story: Story) -> None:
             assert post.targets not in judged, (scene["when"], post)
             if post.fate in ("started", "not_due"):
                 judged.add(post.targets)
+
+
+def assert_a_question_is_put_once_until_something_changes(story: Story) -> None:
+    """A view's standing question is put once, and again only when something has changed.
+
+    What changes it: the server naming another hold than it did when the question was
+    put, which is how a failed job's backoff comes and goes; a view coming into view,
+    which asks afresh as the reader's page; a job the ask joined, whose end the source
+    waits for before sending it again; and a reader's own ask that overtook it while its
+    job ran, so that its own answer was never taken. A request that failed is none of
+    these, and neither is a reader's Refresh or Retry that it did not meet.
+
+    A question is what is asked about and from which share, so the ask of a view in front
+    and the same ask from a view kept behind another tab are two. Scenes tell a view
+    coming into view only from one scene to the next.
+    """
+
+    put: dict[str, str | None] = {}
+    running: str | None = None
+    named: str | None = None
+    in_view = story[0]["inView"]
+    for scene in story:
+        if scene["inView"] is not in_view:
+            in_view = scene["inView"]
+            put.clear()
+        for line in scene["asked"]:
+            if _LOST_READ.match(line) is not None:
+                # A read nothing judged names no hold, and ends no job.
+                continue
+            read = _READ.match(line)
+            if read is not None:
+                hold = _HOLD.search(line)
+                named = None if hold is None else hold.group()
+                put = {question: under for question, under in put.items() if under == named}
+                if "a job is running" not in read["said"]:
+                    running = None
+                continue
+            match = _PAGE_POST.match(line)
+            if match is None or match["fate"] == "on its way":
+                # An ask on its way has a later line for how it ended.
+                continue
+            body = json.loads(match["body"])
+            if _readers_own(body):
+                if running is not None:
+                    put.pop(running, None)
+                    running = None
+                continue
+            question = json.dumps(body, sort_keys=True)
+            assert question not in put, (scene["when"], line)
+            if match["verdict"] == "joined" or match["fate"] is not None:
+                continue
+            put[question] = named
+            if match["verdict"] == "started":
+                running = question
 
 
 def waits_for_github(story: Story) -> list[bool]:

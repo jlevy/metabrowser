@@ -31,6 +31,7 @@ from tests.contributor_identity_stories import (
     UNJUDGED,
     PagePost,
     Story,
+    assert_a_question_is_put_once_until_something_changes,
     assert_asks_follow_the_view,
     assert_nothing_is_asked_under_a_hold,
     assert_one_answer_never_repeats_its_ask,
@@ -468,6 +469,29 @@ THREE_ASKERS = (
     "an hour on a profile is stale: the tab asks for that one account as a batch, "
     "which is no reader's choice"
 )
+# The one story whose reader leaves the tab and comes back within a scene, which is what
+# lets a question be put again there; its own test holds what coming back asks.
+COMES_BACK = "a commit not pushed yet is asked about once, and again when the reader comes back"
+
+
+def test_a_hold_that_came_and_went_since_a_request_failed_is_not_missed(
+    stories: dict[str, Story],
+) -> None:
+    stopped, retried, lifted = stories[
+        "the tab's ask gets no answer, then Retry's job fails: "
+        "the tab asks again when that backoff lifts"
+    ]
+    sent, lost = page_posts(stopped)
+    assert (sent.fate, lost.fate) == ("on its way", "no answer")
+    (retry,) = page_posts(retried)
+    assert retry.body.get("retry") is True
+    assert github_answers(retried) == [(retry.body["sample_oids"], False)]
+    # The snapshot names no hold again, as it did when the request failed. The backoff
+    # between the two is what makes the question due, though no ask of the tab's met it.
+    again = page_posts(lifted)[0]
+    assert (again.targets, again.fate) == (lost.targets, "started")
+    assert "retry" not in again.body
+    assert _identities(lifted) == ["Alice @octo-alice", "Bob [Unlinked]"]
 
 
 def test_stories_ask_as_the_view_says_and_never_under_a_hold_or_twice(
@@ -478,6 +502,8 @@ def test_stories_ask_as_the_view_says_and_never_under_a_hold_or_twice(
         if name != THREE_ASKERS:
             assert_asks_follow_the_view(story)
             assert_one_answer_never_repeats_its_ask(story)
+        if name not in (THREE_ASKERS, COMES_BACK):
+            assert_a_question_is_put_once_until_something_changes(story)
     hidden, opened = stories[
         "behind another tab the ask is speculative, and in view it is the reader's page asking"
     ]
@@ -609,6 +635,7 @@ def test_neither_view_asks_again_when_its_request_fails(failures: dict[str, Stor
         # Each view's question is its own, and is put once however its request ends.
         assert asked and set(asked.values()) == {1}, (name, asked)
         assert len(asked) <= 2, (name, asked)
+        assert_a_question_is_put_once_until_something_changes(story)
         # The view in front asks as the reader's page and the other speculatively.
         for scene in story:
             for post in page_posts(scene):

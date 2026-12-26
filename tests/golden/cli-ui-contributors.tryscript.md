@@ -820,7 +820,6 @@ $ node tests/dom/contributors-session.js identities
             "+4.50s GitHub is asked about [\"octo-alice\"] and answers",
             "+4.50s GitHub is asked about [\"b0b0000\",\"fae0000\"] and answers",
             "+4.50s GET contributors -> current",
-            "+4.50s POST {\"sample_oids\":[\"fae0000\"]} -> not_due",
             "+4.50s GET contributors?login=octo-alice&recent_limit=10 -> current"
           ],
           "rows": [
@@ -1235,6 +1234,64 @@ $ node tests/dom/contributors-session.js identities
           ],
           "identitiesOnTheirWay": false,
           "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+        }
+      ]
+    },
+    {
+      "story": "the tab's ask gets no answer, then Retry's job fails: the tab asks again when that backoff lifts",
+      "scenes": [
+        {
+          "when": "the server stops as the tab asks",
+          "inView": true,
+          "asked": [
+            "+0.00s GET contributors -> stale",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} is on its way",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} gets no answer"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+        },
+        {
+          "when": "the server is back and GitHub is not: the reader presses Retry",
+          "inView": true,
+          "asked": [
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
+            "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
+            "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers HTTP 500",
+            "+2.00s GET contributors -> stale, held (backoff) until +62.00s"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": "GitHub is temporarily unavailable. [Retry]"
+        },
+        {
+          "when": "the backoff lifts",
+          "inView": true,
+          "asked": [
+            "+62.00s GET contributors -> stale",
+            "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started",
+            "+62.25s GET contributors -> stale, a job is running (7 times, the last at +63.75s)",
+            "+64.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers",
+            "+64.00s GET contributors -> current",
+            "+64.00s POST {\"sample_oids\":[\"fae0000\"]} -> not_due",
+            "+64.00s GET contributors?login=octo-alice&recent_limit=10 -> current"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob [Unlinked]",
+            "Fae"
+          ],
+          "identitiesOnTheirWay": false,
+          "notice": null
         }
       ]
     },

@@ -609,7 +609,11 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const identityAsk = ghHandle
     ? createIdentityAsk(ghHandle, mb, { revisit: () => repaint() })
     : null;
-  /** Forget which rows GitHub was asked about, so the next paint asks for every one again. */
+  /**
+   * Forget which rows GitHub was asked about, so the next paint asks for every one again.
+   * Only what the server's answers cannot show calls for it: the tab coming into view,
+   * and saved data being reset.
+   */
   const forgetEnrichment = () => identityAsk?.forget();
   // A reset of saved GitHub data drops every profile it was told, so the rows are asked
   // about again once the restarted projection answers.
@@ -851,9 +855,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     paintNotice(notice, ghHandle === null ? null : refreshFromNotice);
   }
 
-  /** Fetch again for the rows shown now, forgetting which of them were already asked for. */
+  /**
+   * Fetch again for the rows shown now, as the reader's own ask. Like the page's Refresh,
+   * it leaves the tab's standing ask as it is: that ask notices by itself the hold a
+   * reader's failed job leaves, and is put again when the hold lifts.
+   */
   function refreshFromNotice() {
-    forgetEnrichment();
     const targets = collectEnrichmentTargets(noticeRows, null, { firstId: selectedId });
     return ghHandle?.refresh({
       sample_oids: [...targets.sampleOids],
@@ -2021,7 +2028,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (disposed) {
         return false;
       }
-      forgetEnrichment();
       /** @type {Promise<unknown>[]} */
       const jobs = [];
       if (baseDirHandle) {

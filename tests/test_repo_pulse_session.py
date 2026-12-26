@@ -18,6 +18,7 @@ import pytest
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.repo_metadata import RepoMetadataEnvelope
 from tests.contributor_identity_stories import (
+    assert_a_question_is_put_once_until_something_changes,
     assert_asks_follow_the_view,
     assert_nothing_is_asked_under_a_hold,
     assert_one_answer_never_repeats_its_ask,
@@ -675,6 +676,7 @@ def test_overview_asks_whose_accounts_its_top_contributors_are() -> None:
         assert_asks_follow_the_view(story)
         assert_nothing_is_asked_under_a_hold(story)
         assert_one_answer_never_repeats_its_ask(story)
+        assert_a_question_is_put_once_until_something_changes(story)
 
     opened, answered = stories["in view, Overview asks as the reader's page"]
     assert [post.fate for post in page_posts(opened)] == ["started"]
@@ -688,6 +690,20 @@ def test_overview_asks_whose_accounts_its_top_contributors_are() -> None:
     assert page_posts(waiting) == []
     again = page_posts(lifted)[0]
     assert (again.targets, again.fate) == (first.targets, "started")
+    assert lifted["rows"] == answered["rows"]
+
+    # A request that fails stays asked, and a hold that comes and goes after it is noticed.
+    stopped, refreshed, lifted = stories[
+        "Overview's ask gets no answer, then the reader's Refresh fails at GitHub: "
+        "Overview asks again when that backoff lifts"
+    ]
+    lost = page_posts(stopped)[-1]
+    assert lost.fate == "no answer"
+    (retry,) = page_posts(refreshed)
+    assert retry.body.get("retry") is True
+    assert github_answers(refreshed) == [(retry.body["sample_oids"], False)]
+    again = page_posts(lifted)[0]
+    assert (again.targets, again.fate) == (lost.targets, "started")
     assert lifted["rows"] == answered["rows"]
 
     hidden, shown = stories[

@@ -599,6 +599,34 @@ async function runIdentityStories(session) {
     },
   );
 
+  {
+    /** @type {() => void} */
+    let arrive = () => {};
+    await tell(
+      "the tab's ask gets no answer, then Retry's job fails: the tab asks again when that backoff lifts",
+      [
+        {},
+        (server) => {
+          arrive = server.delayNextPost();
+        },
+      ],
+      async (tab, scenes) => {
+        tab.server.lost = "no answer";
+        arrive();
+        await settle();
+        scenes.push(tab.look("the server stops as the tab asks"));
+        tab.server.lost = null;
+        tab.server.githubDown = true;
+        await tab.press();
+        await tab.clock.advance(2500);
+        scenes.push(tab.look("the server is back and GitHub is not: the reader presses Retry"));
+        tab.server.githubDown = false;
+        await tab.clock.moveTo(T0 + 2000 + FRESHNESS_WINDOW_MS + 3500);
+        scenes.push(tab.look("the backoff lifts"));
+      },
+    );
+  }
+
   await tell(
     "a server whose clock is behind: nothing is asked until its own hold lifts",
     [

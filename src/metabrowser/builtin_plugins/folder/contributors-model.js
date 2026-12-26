@@ -680,16 +680,21 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * one question is asked once for each hold its answers name:
  *
  * - Nothing is sent while GitHub is being asked or the snapshot's hold stands.
- * - A question is sent when it is new, or when the snapshot names another hold than the
- *   last answer to it did: the backoff a failed job left has lifted, or a held ask is free
- *   to go. Asking used to spend the question whatever the answer, so a view answered with
- *   a failure never asked again (mb-fonb). The answer to one POST still never starts the
- *   next, whatever either clock says, because the same answer names the same hold.
+ * - A question is sent when it is new, or when the snapshot has named another hold than
+ *   the last answer to it did: the backoff a failed job left has lifted, or a held ask is
+ *   free to go. Asking used to spend the question whatever the answer, so a view answered
+ *   with a failure never asked again (mb-fonb). The answer to one POST still never starts
+ *   the next, whatever either clock says, because the same answer names the same hold.
+ * - A hold is noticed on every paint, while it stands too. One that came and went between
+ *   two asks, as the backoff of a reader's failed Retry does, would otherwise leave the
+ *   snapshot naming what it named when the question was last put, and the view silent.
  * - An ask that ended with no answer of its own, superseded by a reader's Retry or
  *   aborted with its projection, was never judged: it is forgotten, and `revisit` lets the
  *   view ask again.
  * - A request that failed stays asked for the hold it was sent under, so a server that
  *   cannot answer is not asked in a loop; the view's notice offers Retry.
+ * - A reader's Retry or Refresh is an ask of its own, and leaves this one as it is. What
+ *   it changes shows in the snapshot: rows that lack something else, or another hold.
  *
  * How an ask ended is what the projection says of that run (`refreshRun`), never what the
  * handle shows when the ask settles: the projection's other subscribers are told first,
@@ -698,8 +703,9 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * The tab in view asks as a visible page. A view kept behind another tab asks
  * speculatively, from the share kept for work nobody is looking at (`gh_budget.py`), which
  * is refused without a word when that share is spent: `forget` when the view comes into
- * view asks again as the page the reader is looking at. The server alone knows which
- * targets a job took, so nothing here records them.
+ * view asks again as the page the reader is looking at. `forget` is for what no answer
+ * shows, which is that and a reset of saved data. The server alone knows which targets a
+ * job took, so nothing here records them.
  *
  * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error" | "refreshRun">} handle
  * @param {Pick<MetabrowserPublicSdk, "refreshWork" | "autoRefreshHeld">} sdk
@@ -725,6 +731,11 @@ export function createIdentityAsk(handle, sdk, options) {
       if (!snapshot || (targets.sampleOids.length === 0 && targets.logins.length === 0)) {
         return;
       }
+      const hold = holdNamed(snapshot);
+      if (last?.answered && last.hold !== hold) {
+        // Another hold than the answer named: the question is due once nothing holds it.
+        last = null;
+      }
       if (
         sdk.refreshWork(handle, snapshot).state === "in_flight" ||
         sdk.autoRefreshHeld(snapshot)
@@ -734,8 +745,7 @@ export function createIdentityAsk(handle, sdk, options) {
       // The question is what is asked about, in any order: choosing another of the same
       // rows asks nothing new.
       const question = JSON.stringify([[...targets.sampleOids].sort(), [...targets.logins].sort()]);
-      const hold = holdNamed(snapshot);
-      if (last !== null && last.question === question && (!last.answered || last.hold === hold)) {
+      if (last !== null && last.question === question) {
         return;
       }
       const mine = { question, hold, answered: false };

@@ -444,6 +444,11 @@ async function overviewIdentityStories(sandbox, pulseMod) {
       clock,
       server,
       show,
+      /** The page's own Refresh, as the shell calls it on the view in front. */
+      async refresh() {
+        void panelHandle.refresh();
+        await settle();
+      },
       look: (when) => ({
         when,
         inView: idSandbox.MetabrowserViewState.isActive(tabContent),
@@ -499,6 +504,48 @@ async function overviewIdentityStories(sandbox, pulseMod) {
       scenes.push(overview.look("the backoff lifts"));
     },
   );
+
+  await tell(
+    "a reader's Refresh is the ask: Overview puts no question of its own after it",
+    [{}],
+    async (overview, scenes) => {
+      await overview.clock.advance(2500);
+      scenes.push(overview.look("GitHub has answered"));
+      await overview.refresh();
+      await overview.clock.advance(2500);
+      scenes.push(overview.look("the reader refreshes the page"));
+    },
+  );
+
+  {
+    /** @type {() => void} */
+    let arrive = () => {};
+    await tell(
+      "Overview's ask gets no answer, then the reader's Refresh fails at GitHub: Overview asks again when that backoff lifts",
+      [
+        {},
+        (server) => {
+          arrive = server.delayNextPost();
+        },
+      ],
+      async (overview, scenes) => {
+        overview.server.lost = "no answer";
+        arrive();
+        await settle();
+        scenes.push(overview.look("the server stops as Overview asks"));
+        overview.server.lost = null;
+        overview.server.githubDown = true;
+        await overview.refresh();
+        await overview.clock.advance(2500);
+        scenes.push(
+          overview.look("the server is back and GitHub is not: the reader refreshes the page"),
+        );
+        overview.server.githubDown = false;
+        await overview.clock.moveTo(T0 + 2000 + FRESHNESS_WINDOW_MS + 3500);
+        scenes.push(overview.look("the backoff lifts"));
+      },
+    );
+  }
 
   await tell(
     "behind another tab Overview asks speculatively, and in view as the reader's page",

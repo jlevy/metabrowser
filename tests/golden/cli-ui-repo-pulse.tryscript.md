@@ -1347,6 +1347,94 @@ $ node tests/dom/repo-pulse-session.js identities
       ]
     },
     {
+      "story": "a reader's Refresh is the ask: Overview puts no question of its own after it",
+      "scenes": [
+        {
+          "when": "GitHub has answered",
+          "inView": true,
+          "asked": [
+            "+0.00s GET contributors -> stale",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started",
+            "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
+            "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers",
+            "+2.00s GET contributors -> current",
+            "+2.00s POST {\"sample_oids\":[\"fae0000\"]} -> not_due"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "the reader refreshes the page",
+          "inView": true,
+          "asked": [
+            "+2.50s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
+            "+2.75s GET contributors -> current, a job is running (7 times, the last at +4.25s)",
+            "+4.50s GitHub is asked about [\"b0b0000\",\"fae0000\"] and answers",
+            "+4.50s GET contributors -> current"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob",
+            "Fae"
+          ]
+        }
+      ]
+    },
+    {
+      "story": "Overview's ask gets no answer, then the reader's Refresh fails at GitHub: Overview asks again when that backoff lifts",
+      "scenes": [
+        {
+          "when": "the server stops as Overview asks",
+          "inView": true,
+          "asked": [
+            "+0.00s GET contributors -> stale",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} is on its way",
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} gets no answer"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "the server is back and GitHub is not: the reader refreshes the page",
+          "inView": true,
+          "asked": [
+            "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
+            "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
+            "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers HTTP 500",
+            "+2.00s GET contributors -> stale, held (backoff) until +62.00s"
+          ],
+          "rows": [
+            "Alice",
+            "Bob",
+            "Fae"
+          ]
+        },
+        {
+          "when": "the backoff lifts",
+          "inView": true,
+          "asked": [
+            "+62.00s GET contributors -> stale",
+            "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"]} -> started",
+            "+62.25s GET contributors -> stale, a job is running (7 times, the last at +63.75s)",
+            "+64.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers",
+            "+64.00s GET contributors -> current",
+            "+64.00s POST {\"sample_oids\":[\"fae0000\"]} -> not_due"
+          ],
+          "rows": [
+            "Alice @octo-alice",
+            "Bob",
+            "Fae"
+          ]
+        }
+      ]
+    },
+    {
       "story": "behind another tab Overview asks speculatively, and in view as the reader's page",
       "scenes": [
         {

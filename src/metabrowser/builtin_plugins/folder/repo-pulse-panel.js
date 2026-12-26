@@ -1926,7 +1926,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   let identityAsk = null;
   // Whether Overview is the tab in view, which decides how the rows are asked about: a
   // panel kept behind another tab asks from the share for work nobody is looking at. The
-  // active-view subscription below says so; a host that reports nothing shows the panel.
+  // active-view subscription below says so at once, before anything is asked, and says of
+  // a tab the shell never marked as the one in front that it is not in view. This first
+  // value only keeps that first report from counting as coming into view.
   let inView = true;
   if (isGithub) {
     void import("./contributors-model.js")
@@ -3063,7 +3065,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       repaint();
     },
     async refresh() {
-      identityAsk?.forget();
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
       if (commitBarsHandle) {

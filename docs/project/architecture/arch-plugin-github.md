@@ -1238,6 +1238,8 @@ read-only caches.
   answer to it did, so the answer to one POST never starts the next, and a view answered
   with a failed job asks again when that job’s backoff lifts; nothing is sent while a
   job runs or a hold stands.
+  A hold is noticed while it stands, so the backoff a reader’s failed Retry or Refresh
+  leaves is not missed, and those asks of the reader’s leave the standing ask as it is.
   How an ask ended is what the projection says of that run (`refreshRun`,
   [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
   taken, a request that failed stays asked for the hold it was sent under, and only an
