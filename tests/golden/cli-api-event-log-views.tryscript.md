@@ -199,7 +199,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -318,7 +319,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -461,7 +463,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -585,7 +588,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -761,7 +765,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -925,7 +930,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1125,7 +1131,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1448,7 +1455,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1523,7 +1531,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1634,7 +1643,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1732,7 +1742,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",
@@ -1856,7 +1867,7 @@ $ metab api '/api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.
 api: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs
 status: 400
 {
-  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe; not jobs",
+  "error": "kind must be among request, job, subprocess, browser, lifecycle, loop, probe, connectivity; not jobs",
   "code": "invalid_query"
 }
 Error: /api/plugin/event-log/kinds?path=events-20261119T220000Z-p7007-000.jsonl&kind=jobs returned HTTP 400

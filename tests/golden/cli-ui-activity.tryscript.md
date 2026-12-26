@@ -150,6 +150,18 @@ $ node tests/dom/activity-session.js
         "showNotice": false
       },
       "rateLimitedNotice": {
+        "show": false,
+        "severity": null,
+        "message": null,
+        "actionLabel": null
+      },
+      "rateLimitedHealth": {
+        "level": "degraded",
+        "summary": "GitHub rate limit reached.",
+        "resetAt": null,
+        "refreshing": false
+      },
+      "rateLimitedEmptyNotice": {
         "show": true,
         "severity": "warning",
         "message": "GitHub rate limit reached.",

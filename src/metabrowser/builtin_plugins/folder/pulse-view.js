@@ -17,7 +17,13 @@
 // `.view-header-end[data-counterpart]` to `view: "pulse"` while active, preserves avatar `<img>`
 // nodes across repaints, and wires into the shell's single navigation Refresh (`refresh()`).
 
-import { createGitHubNoticePainter, retryWith } from "./github-notice.js";
+import {
+  createFolderHealthReporter,
+  createGitHubNoticePainter,
+  describeFolderGitHubState,
+  pickWorstFolderHealth,
+  retryWith,
+} from "./github-notice.js";
 import {
   createPreservedActorState,
   exactTimestampTip,
@@ -712,6 +718,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
    */
   const releaseDomCache = new Map();
 
+  const healthReporter = createFolderHealthReporter(mb, "folder.pulse");
   const paintNotice = createGitHubNoticePainter(
     noticeSlot,
     "notice folder-pulse-notice",
@@ -2351,6 +2358,32 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     paintFreshness(desc.freshness);
     paintNotice(desc.githubNotice, retryWith(ghActivityHandle));
 
+    if (desc.status === "not_repo") {
+      healthReporter.update(null, { isGithub: false });
+    } else {
+      const relObj =
+        releasesSnap && typeof releasesSnap === "object"
+          ? /** @type {Record<string, unknown>} */ (releasesSnap)
+          : null;
+      const releasesError = releasesHandle
+        ? (releasesHandle.error() ?? (releasesHandle.freshness() === "error" ? true : null))
+        : null;
+      const releasesHealth = isGithub
+        ? describeFolderGitHubState(relObj, {
+            isGithub,
+            pinStale,
+            hasLocalData: true,
+            hasCachedData: relObj?.state === "current" || relObj?.state === "stale",
+            error: releasesError,
+            fallbackText: "Could not load GitHub releases.",
+          }).health
+        : null;
+      healthReporter.update(pickWorstFolderHealth(desc.githubHealth, releasesHealth), {
+        isGithub,
+        refreshing: desc.freshness.refreshing || desc.releases.refreshing,
+      });
+    }
+
     if (desc.status === "loading") {
       contentEl.hidden = true;
       if (lastStatusSig !== "loading") {
@@ -2544,6 +2577,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       return;
     }
     disposed = true;
+    healthReporter.dispose();
     lastStatusSig = "";
     clearTimeout(readyTimer);
     refsController?.abort();

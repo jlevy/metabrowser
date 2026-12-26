@@ -1911,6 +1911,7 @@ async function main() {
     globalThis.fetch = mockFetch;
     let seenCollection = null;
     let seenRenderEmpty = null;
+    const registeredHealth = new Map();
     const statusMb = {
       ...sandbox.metabrowser,
       // The page's one reset, asking through this story's fetch.
@@ -1926,6 +1927,14 @@ async function main() {
       }),
       objects: {
         ...sandbox.metabrowser.objects,
+        registerHealthProvider(partId, fn) {
+          registeredHealth.set(partId, fn);
+          return () => {
+            if (registeredHealth.get(partId) === fn) {
+              registeredHealth.delete(partId);
+            }
+          };
+        },
         mountList: async (_host, opts) => {
           seenCollection = opts.collection;
           seenRenderEmpty = opts.renderEmpty;
@@ -1943,12 +1952,18 @@ async function main() {
       await settle(20);
       const statusHost = collectByClass(container, "github-pulls-page-status")[0];
       const advisory = collectByClass(container, "github-pulls-advisory")[0];
-      const detailsBtn = collectByClass(container, "operational-status-details-toggle")[0];
+      const detailsBtns = collectByClass(container, "operational-status-details-toggle");
       const statusText = collectByClass(container, "mb-refreshing-muted")[0];
       const buttons = collectByClass(container, "btn");
       const resetBtn = buttons.find((btn) => btn.textContent === "Reset saved data");
       assert(statusHost && !statusHost.hidden, "/pulls shows operational status host on failure");
-      assert(detailsBtn && !detailsBtn.hidden, "/pulls shows Details toggle on failure");
+      assert.equal(detailsBtns.length, 0, "/pulls never renders inline Details toggle");
+      assert(registeredHealth.has("github-pulls"), "/pulls registers github-pulls health provider");
+      assert.equal(
+        registeredHealth.get("github-pulls")().level,
+        "degraded",
+        "/pulls health provider reports degraded on newer_cache",
+      );
       assert(resetBtn && !resetBtn.hidden, "/pulls shows Reset saved data on newer_cache");
       assert.notEqual(
         seenCollection?.freshness(),
@@ -1991,6 +2006,7 @@ async function main() {
       assert(refreshCall, "/pulls triggers fresh fetch after 200 cache-clear");
     } finally {
       handle?.dispose();
+      assert.equal(registeredHealth.size, 0, "/pulls unregisters health provider on dispose");
       globalThis.fetch = prevFetch;
       globalThis.document = prevDoc;
     }

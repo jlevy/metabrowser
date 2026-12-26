@@ -627,6 +627,18 @@ const REFRESH_FAILURES = Object.freeze({
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
 const REFRESH_PROGRESS = "Refreshing…";
+/**
+ * Ambient connectivity and rate-limit outcomes: when a cached pull request is already
+ * displayed, these surface through the Cloud Status health provider rather than injecting
+ * an inline error banner into the header.
+ */
+export const AMBIENT_CONNECTIVITY_OUTCOMES = new Set([
+  "offline",
+  "network_error",
+  "rate_limited",
+  "github_unavailable",
+  "timeout",
+]);
 
 /**
  * A review's state, said by a chip after its heading where the verb does not say it
@@ -831,6 +843,7 @@ const TRUNCATED = Object.freeze({
  *   canFetchComparison: boolean,
  *   freshness: string | null,
  *   failure: string | null,
+ *   failureOutcome?: string | null,
  *   failureAt?: string | null,
  *   failureHelp?: "install" | "update",
  *   failureAction?: "reset_data",
@@ -2017,6 +2030,7 @@ export function describePull(envelope, page) {
     // Held, not failed: the time named is the one the page next asks at. It begins and
     // lifts by itself and asks nothing of the reader, so it keeps the row to one line.
     model.failureHold = true;
+    model.failureOutcome = "rate_limited";
     model.failure = rateLimitText(
       Number.isFinite(heldUntil) ? new Date(heldUntil).toISOString() : null,
       page.nowMs,
@@ -2024,7 +2038,7 @@ export function describePull(envelope, page) {
   } else if (last !== null && last.outcome !== "succeeded" && !envelope.refreshing) {
     // The pull request shown stays, so the sentence says only what went wrong.
     model.failure = refreshFailureText(last.outcome, REFRESH_FAILURES, REFRESH_FAILED);
-    // When it ended, which the failure's Details reads the event log around (mb-9zp5).
+    model.failureOutcome = last.outcome;
     model.failureAt = last.at ?? null;
     const help = setupHelp(last.outcome);
     if (help !== undefined) {
@@ -2233,6 +2247,87 @@ export function describePull(envelope, page) {
     record.unavailable?.comparison === "no_store" &&
     (envelope.preparing_comparison === true || (diffTab(page.tab) && model.changesPending));
   return model;
+}
+
+/**
+ * Project a pull request page's model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-pull", ...)`. Pure.
+ *
+ * @param {PullModel | null} model
+ * @param {PullEnvelope | null} [envelope]
+ * @param {boolean} [online]
+ */
+export function describePullHealth(model, envelope = null, online = true) {
+  if (model === null || model.status === "loading") {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: envelope?.fetched_at ?? null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.status === "absent" && model.message === ABSENCE.not_github) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const lastOkAt = envelope?.fetched_at ?? envelope?.record?.fetched_at ?? null;
+  const resetAt = envelope?.last_refresh?.reset_at ?? null;
+  if (!online) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("offline"),
+      summary: model.failure ?? "Offline.",
+      last_ok_at: lastOkAt,
+      refreshing: false,
+      reset_at: resetAt,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.failure !== null) {
+    const level =
+      model.failureOutcome === "network_error" || model.failureOutcome === "timeout"
+        ? "offline"
+        : "degraded";
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ (level),
+      summary: model.failure,
+      last_ok_at: lastOkAt,
+      refreshing: model.refreshing,
+      reset_at: resetAt,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.message !== null && (model.status === "unavailable" || model.retryRead === true)) {
+    return Object.freeze({
+      id: "github-pull",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("degraded"),
+      summary: model.message,
+      last_ok_at: lastOkAt,
+      refreshing: model.refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  return Object.freeze({
+    id: "github-pull",
+    level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+    summary: "",
+    last_ok_at: lastOkAt,
+    refreshing: model.refreshing,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
 }
 
 /**
@@ -4241,6 +4336,7 @@ export function createPullController(deps, options) {
     requestRefresh,
     resetSavedData,
     refreshDetail,
+    health: () => describePullHealth(model(), envelope, online()),
     requestComparison,
     browseCode,
     requestMarkdown,
@@ -5608,28 +5704,8 @@ export function mountPullPage(container, ctx, mb) {
   // (docs/design-system.md, "Change Size Line"): "2 commits · 36 files changed · 1.8 MB
   // compressed (6.2 MB raw diff)". It is there whenever the summary's row is, holding the
   // same pending placeholder while the summary waits, so neither row moves the tabs
-  // (`sizeRow`).
-  // A wait for the summary still running at the event log's late threshold says so in the
-  // placeholder's place, with Details (mb-9zp5): a placeholder that only pulsed left the
-  // reader no way to tell slow from stuck, nor anyone a record of it. A line tall, as the
-  // placeholder is, so it moves nothing.
-  const summaryLateText = h("span", { class: "github-pull-summary-late-text" });
-  const summaryLate = h("span", { class: "github-pull-summary-late", role: "status" }, [
-    summaryLateText,
-  ]);
-  let summaryLateShown = false;
-  // The Details a failure or a late wait offers: the event log's records for it, read when
-  // the reader asks (static/event-reports.js, showDetails), as the header's last row while
-  // open. One panel, for the control that opened it last.
-  const detailsId = `github-pull-details-${number}`;
-  const detailsPanel = h("div", {
-    class: "event-log-details github-pull-details",
-    id: detailsId,
-    role: "region",
-    "aria-label": "Event log details",
-  });
-  /** @type {{button: HTMLElement, reading: AbortController} | null} */
-  let detailsOpen = null;
+  // (`sizeRow`). Slow summary waits report into `/api/event-log` and surface in the Cloud
+  // Status popover rather than injecting an inline late banner.
   header.append(stateRow);
   // The status line: what the page has to say beyond the note, a failure and its remedy, a
   // message, and the offers, one of the header's metadata lines, a line tall as the author's
@@ -7308,9 +7384,14 @@ export function mountPullPage(container, ctx, mb) {
         children.push(openedRow, stateRow, branchesRow, labelsRow);
       }
     }
+    // Tier 1: when a cached pull request is already visible, ambient connectivity failures
+    // surface through Cloud Status (`github-pull` health provider) rather than an inline banner.
+    const ambientCachedFailure =
+      pull !== null &&
+      model.failure !== null &&
+      model.failureHold !== true &&
+      AMBIENT_CONNECTIVITY_OUTCOMES.has(model.failureOutcome ?? "");
     status.dataset.status = model.status;
-    // A failure is the one text the row lets wrap: it carries its remedy.
-    statusLine.failed(status, model.failure !== null && model.failureHold !== true);
     // The author's row can end in a progress or connectivity note. A rate limit's hold
     // begins and lifts by itself and asks nothing of the reader, so it
     // changes no row: on the status line it added one, moving the tab bar 27 px as it began
@@ -7331,7 +7412,10 @@ export function mountPullPage(container, ctx, mb) {
           ? model.message
           : null;
     const message = noteRow && pull === null && noteText !== null ? null : model.message;
-    const failure = hold !== null && noteText === hold ? null : model.failure;
+    const failure =
+      ambientCachedFailure || (hold !== null && noteText === hold) ? null : model.failure;
+    // A failure is the one text the row lets wrap: it carries its remedy.
+    statusLine.failed(status, failure !== null && model.failureHold !== true);
     // A hold is cut short with its text as a tooltip where it cannot be whole, rather than
     // leave the line as an age does, so the page always says why nothing refreshes (B3 of
     // review B on #506).
@@ -7351,13 +7435,13 @@ export function mountPullPage(container, ctx, mb) {
       authorPending.remove();
     }
     paintRefreshing(model);
-    const failureHelp = model.failureHelp;
+    const failureHelp = ambientCachedFailure ? undefined : model.failureHelp;
     // Offers end the status line, so a message or failure changing its width moves nothing
     // after it: the freshness text before them once moved an offer by 100 px.
     /** @type {Element[]} */
     const ending = [];
     // What the status row's sentence asks of the reader, first among its offers (mb-ablv):
-    // Retry after a refresh that failed or was refused (`refreshFailed`), and Fetch, before a
+    // Retry after an actionable refresh failure (`refreshFailed`), and Fetch, before a
     // record, after the word that the pull request has not been fetched. The Pulls tab's
     // Refresh does the same and refreshes the list too; this one is beside the sentence that
     // names its cause, so a reader with the navigation pane hidden, where the Pulls tab's keys
@@ -7366,7 +7450,7 @@ export function mountPullPage(container, ctx, mb) {
       model.retryRead ||
       (pull === null
         ? (failure !== null && model.failureHold !== true) || message !== null
-        : model.refreshFailed);
+        : model.refreshFailed && !ambientCachedFailure);
     const resetData = !model.retryRead && model.failureAction === "reset_data";
     const remedyLabel = resetData
       ? savedDataCopy().label
@@ -7432,29 +7516,42 @@ export function mountPullPage(container, ctx, mb) {
     const end = headerPart("status end", null, () => statusLine.end());
     const agesRow = children.includes(openedRow);
     placeChildren(end, ending);
+    const resetFailed = message === savedDataCopy().failed;
     /** @type {Element[]} */
-    const statusText = [
-      ...(message === null
-        ? []
-        : [headerPart("message", message, () => statusLine.message(message))]),
-      ...(failure === null
-        ? []
-        : [headerPart("failure", failure, () => statusLine.failure(failure))]),
-      // What the event log holds of the failure: its cause, the address, and the timings
-      // (mb-9zp5). Not for a rate limit's hold, which is not a failure.
-      ...(failure === null || model.failureHold === true
-        ? []
-        : [headerPart("failure details", failure, () => detailsToggle("failure", failureQuery))]),
-      ...(failureHelp === undefined
-        ? []
-        : [
-            headerPart("failure help", failureHelp, () =>
-              outside(mb, "https://cli.github.com/", "", [
-                failureHelp === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
-              ]),
-            ),
+    const statusText = [];
+    if (pull === null) {
+      // Tier 2 unfetched/empty state: one unified calm sentence, never stacked spans or inline Details.
+      const unified = resetFailed
+        ? message
+        : resetData && failure !== null
+          ? failure
+          : message !== null && failure !== null
+            ? `${message} ${failure}`
+            : (failure ?? message);
+      if (unified !== null) {
+        statusText.push(
+          failure !== null || resetFailed
+            ? headerPart("failure", unified, () => statusLine.failure(unified))
+            : headerPart("message", unified, () => statusLine.message(unified)),
+        );
+      }
+    } else {
+      if (message !== null) {
+        statusText.push(headerPart("message", message, () => statusLine.message(message)));
+      }
+      if (failure !== null) {
+        statusText.push(headerPart("failure", failure, () => statusLine.failure(failure)));
+      }
+    }
+    if (failureHelp !== undefined) {
+      statusText.push(
+        headerPart("failure help", failureHelp, () =>
+          outside(mb, "https://cli.github.com/", "", [
+            failureHelp === "install" ? "Install GitHub CLI" : "Update GitHub CLI",
           ]),
-    ];
+        ),
+      );
+    }
     placeChildren(status, [...statusText, end]);
     // The line is there only while it has something to say, from what this paint put on it:
     // the note says the rest. With no row of ages it holds the page’s message, so it is
@@ -7465,14 +7562,7 @@ export function mountPullPage(container, ctx, mb) {
       children.push(sizeRow, summaryRow);
     }
     paintSummaryWait(model);
-    if (detailsOpen !== null) {
-      children.push(detailsPanel);
-    }
     placeChildren(header, children);
-    // A control that is gone, as a failure's when a refresh succeeds, closes its panel.
-    if (detailsOpen !== null && !detailsOpen.button.isConnected) {
-      closeDetails();
-    }
     followCounterpart();
     if (model.pull !== null) {
       const pull = model.pull;
@@ -7552,7 +7642,7 @@ export function mountPullPage(container, ctx, mb) {
         });
       }
     }
-    const said = [model.message, model.failure].filter(Boolean).join(" ");
+    const said = [message, failure].filter(Boolean).join(" ");
     // Said again only when it changes: a live region announces each change of its text.
     if (live.textContent !== said) {
       live.textContent = said;
@@ -8772,43 +8862,21 @@ export function mountPullPage(container, ctx, mb) {
   let refreshWait = null;
 
   /**
-   * The Diff summary's row holds its placeholder, or the line that says it is late: the
-   * reader is waiting, and the event log hears of it if the wait runs late. It ends when
+   * The Diff summary's row holds its placeholder while the reader is waiting; the event log
+   * hears of it if the wait runs late (surfacing in the Cloud Status popover). It ends when
    * the row holds anything else: the summary (`ok`), nothing after a read that drew none
    * (`failed`), or the brief line or nothing because nothing is coming (`cancelled`).
    */
   function noteSummaryWait() {
     const held = summaryRow.firstChild;
-    const waiting = held === summaryPending || held === summaryLate;
+    const waiting = held === summaryPending;
     if (waiting && summaryWait === null && !listening.signal.aborted) {
-      summaryWait = reportedWait("githubPull:diffSummary", {
-        onLate: (ms) => {
-          summaryLateShown = true;
-          summaryLateText.textContent = `The summary of changes has not arrived after ${Math.round(ms / 1000)} s.`;
-          if (summaryLate.childNodes.length === 1) {
-            summaryLate.append(
-              " ",
-              detailsToggle("summary details", () => ({
-                client: mb.eventReports?.page ?? null,
-                since: null,
-                until: null,
-              })),
-            );
-          }
-          if (summaryRow.firstChild === summaryPending) {
-            summaryRow.replaceChildren(summaryLate);
-          }
-        },
-      });
+      summaryWait = reportedWait("githubPull:diffSummary");
     } else if (!waiting && summaryWait !== null) {
       summaryWait.end(
         summaryShown.handle !== null ? "ok" : summaryFailed !== "" ? "failed" : "cancelled",
       );
       summaryWait = null;
-      summaryLateShown = false;
-      if (detailsOpen !== null && !detailsOpen.button.isConnected) {
-        closeDetails();
-      }
     }
   }
 
@@ -8825,88 +8893,6 @@ export function mountPullPage(container, ctx, mb) {
       refreshWait.end(model.failure !== null && model.failureHold !== true ? "failed" : "ok");
       refreshWait = null;
     }
-  }
-
-  /**
-   * The records behind the failure shown: the failures in the window before the refresh
-   * ended, to a minute after it, for the records written as it ended (its job's end, and the
-   * probe that explains it), and this page's own.
-   *
-   * @returns {MetabrowserEventDetailsQuery}
-   */
-  function failureQuery() {
-    return mb.failureDetailsQuery(shown?.failureAt ?? null);
-  }
-
-  /**
-   * A text action that opens the Details panel on *query*'s records, and closes it.
-   *
-   * @param {string} name
-   * @param {() => MetabrowserEventDetailsQuery} query
-   */
-  function detailsToggle(name, query) {
-    const button = h(
-      "button",
-      {
-        type: "button",
-        class: "github-pull-text-action github-pull-details-toggle",
-        "aria-expanded": "false",
-        "aria-controls": detailsId,
-        "data-details": name,
-      },
-      ["Details"],
-    );
-    button.addEventListener("click", () => {
-      const opening = detailsOpen?.button !== button;
-      closeDetails();
-      if (opening) {
-        openDetails(button, query);
-      }
-    });
-    return button;
-  }
-
-  function closeDetails() {
-    if (detailsOpen === null) {
-      return;
-    }
-    detailsOpen.reading.abort();
-    detailsOpen.button.setAttribute("aria-expanded", "false");
-    detailsOpen = null;
-    detailsPanel.remove();
-  }
-
-  /**
-   * @param {HTMLElement} button
-   * @param {() => MetabrowserEventDetailsQuery} query
-   */
-  function openDetails(button, query) {
-    const reading = new AbortController();
-    detailsOpen = { button, reading };
-    button.setAttribute("aria-expanded", "true");
-    detailsPanel.replaceChildren(mb.createLoadingProgress("missing", "Reading the event log"));
-    header.append(detailsPanel);
-    loadEventReports()
-      .then(() => {
-        if (reading.signal.aborted) {
-          return;
-        }
-        const reports = mb.eventReports;
-        if (reports === undefined) {
-          detailsPanel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log is not available here."]),
-          );
-          return;
-        }
-        return reports.showDetails(detailsPanel, query(), { signal: reading.signal });
-      })
-      .catch(() => {
-        if (!reading.signal.aborted) {
-          detailsPanel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log could not be read."]),
-          );
-        }
-      });
   }
 
   /**
@@ -8935,14 +8921,13 @@ export function mountPullPage(container, ctx, mb) {
     // The cached list's line for the head the page knows takes the placeholder's place, and
     // stays when the wait ends with no summary; another head's is never shown.
     const brief = briefFor(model);
-    const holds = brief ?? (waits ? (summaryLateShown ? summaryLate : summaryPending) : null);
+    const holds = brief ?? (waits ? summaryPending : null);
     if (holds !== null) {
       if (summaryRow.firstChild !== holds || summaryRow.childNodes.length !== 1) {
         summaryRow.replaceChildren(holds);
       }
     } else {
       summaryPending.remove();
-      summaryLate.remove();
       briefShown.node?.remove();
     }
     paintSize(model);
@@ -10961,6 +10946,8 @@ export function mountPullPage(container, ctx, mb) {
       sourceRoutes: window.METABROWSER_SOURCE_ROUTES === true,
     },
   );
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-pull", () => controller.health()) ?? (() => {});
   document.addEventListener(
     "visibilitychange",
     () => {
@@ -11099,7 +11086,7 @@ export function mountPullPage(container, ctx, mb) {
     summaryWait = null;
     refreshWait?.end("never_completed");
     refreshWait = null;
-    closeDetails();
+    releaseHealth();
     stacks.dispose();
     for (const menu of stackMenus.values()) {
       menu.dispose();

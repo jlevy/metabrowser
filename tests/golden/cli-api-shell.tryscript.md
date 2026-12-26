@@ -510,6 +510,38 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/event-log/view/errors",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/event-log/view/kinds",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/event-log/view/slowest",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/event-log/view/timeline",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/events",
       "methods": [
         "GET",
@@ -614,6 +646,14 @@ status: 200
     },
     {
       "path": "/api/git/summary",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/health",
       "methods": [
         "GET",
         "HEAD"
@@ -1479,7 +1519,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 136
+  "count": 141
 }
 ? 0
 ```

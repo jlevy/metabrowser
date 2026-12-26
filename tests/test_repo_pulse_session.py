@@ -118,10 +118,11 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     assert github["recentKinds"][0] == "pull:/pull/41"
     assert "release:/view/#pulse-releases" in github["recentKinds"]
     assert step["failureNotice"] == {
-        "showNotice": True,
-        "severity": "error",
-        "actionLabel": "Retry",
-        "noticeText": "Could not reach GitHub.",
+        "showNotice": False,
+        "level": "offline",
+        "summary": "Could not reach GitHub.",
+        "withoutLocalShow": True,
+        "withoutLocalAction": "Retry",
     }
     assert github["homepage"]["url"].startswith("https://")
     assert step["signedOutNotice"] is False

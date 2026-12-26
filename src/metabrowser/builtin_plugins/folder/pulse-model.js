@@ -2,7 +2,7 @@
 // Standalone Releases, and Two-Column Branches and Tags) plus shared pure helpers reused
 // by `activity-model.js`.
 
-import { noticeOffer } from "./github-notice.js";
+import { describeFolderGitHubState, refreshOutcomeSdk } from "./github-notice.js";
 import {
   deduplicateContributorTotals,
   normalizeActorWithLookup,
@@ -58,14 +58,7 @@ export const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
-export function refreshOutcomeSdk() {
-  const sdk = globalThis.window?.metabrowser;
-  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
-    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
-  }
-  return sdk;
-}
+export { refreshOutcomeSdk };
 
 /**
  * @typedef {"24h" | "7d" | "30d" | "90d" | "1y" | "all"} PulseWindow
@@ -172,6 +165,7 @@ export function refreshOutcomeSdk() {
  *     refreshing: boolean,
  *   }>,
  *   githubNotice: GitHubActivityNotice,
+ *   githubHealth: import("./github-notice.js").FolderGitHubHealth | null,
  *   summary: Readonly<{
  *     commits: Readonly<{
  *       total: number,
@@ -437,6 +431,34 @@ export function formatPulseFragment(options = {}) {
 }
 
 /**
+ * Shared GitHub activity notice and Cloud Status health derivation via the Two-Tier Error UX
+ * Grammar (`describeFolderGitHubState`). Never reads `last_refresh.message` into reader UI;
+ * cache-compatibility failures stay inline even when stale or local data renders.
+ *
+ * @param {Record<string, unknown> | null} ghAct
+ * @param {{
+ *   isGithub: boolean,
+ *   pinStale?: boolean,
+ *   hasLocalData?: boolean,
+ *   ghError?: unknown,
+ *   fallbackText?: string,
+ *   nowMs?: number,
+ * }} options `nowMs` is the clock a held attempt's time is said on.
+ * @returns {import("./github-notice.js").FolderGitHubState}
+ */
+export function describeGitHubActivityState(ghAct, options) {
+  return describeFolderGitHubState(ghAct, {
+    isGithub: options.isGithub,
+    pinStale: options.pinStale === true,
+    hasLocalData: options.hasLocalData === true,
+    hasCachedData: ghAct?.state === "current" || ghAct?.state === "stale",
+    error: options.ghError,
+    fallbackText: options.fallbackText ?? "Could not load GitHub activity; showing local Git data.",
+    nowMs: options.nowMs,
+  });
+}
+
+/**
  * Shared GitHub activity notice derivation from `window.metabrowser.REFRESH_OUTCOME_POLICIES`.
  * Never reads `last_refresh.message` into reader UI; cache-compatibility failures surface even
  * when stale data is present so they cannot go silent.
@@ -444,7 +466,8 @@ export function formatPulseFragment(options = {}) {
  * @param {Record<string, unknown> | null} ghAct
  * @param {{
  *   isGithub: boolean,
- *   pinStale: boolean,
+ *   pinStale?: boolean,
+ *   hasLocalData?: boolean,
  *   ghError?: unknown,
  *   fallbackText?: string,
  *   nowMs?: number,
@@ -452,77 +475,7 @@ export function formatPulseFragment(options = {}) {
  * @returns {GitHubActivityNotice}
  */
 export function describeGitHubActivityNotice(ghAct, options) {
-  const fallback =
-    options.fallbackText ?? "Could not load GitHub activity; showing local Git data.";
-  const ghReason = typeof ghAct?.reason === "string" ? ghAct.reason : "";
-  const ghLast =
-    ghAct?.last_refresh && typeof ghAct.last_refresh === "object"
-      ? /** @type {Record<string, unknown>} */ (ghAct.last_refresh)
-      : null;
-  const ghOutcome = typeof ghLast?.outcome === "string" ? ghLast.outcome : "";
-  const ghHasData = ghAct?.state === "current" || ghAct?.state === "stale";
-  let showNotice = false;
-  /** @type {"warning" | "error" | null} */
-  let noticeSeverity = null;
-  /** @type {string | null} */
-  let noticeMessage = null;
-  let offer = noticeOffer(null);
-
-  if (options.isGithub && !options.pinStale) {
-    const sdk = refreshOutcomeSdk();
-    const lastPolicy =
-      ghAct && ghAct.refreshing !== true ? sdk.refreshOutcomePolicy(ghOutcome) : null;
-    const reasonPolicy =
-      ghAct && ghAct.refreshing !== true ? sdk.refreshOutcomePolicy(ghReason) : null;
-    const failureKind = lastPolicy !== null ? ghOutcome : reasonPolicy !== null ? ghReason : "";
-    const policy = lastPolicy ?? reasonPolicy;
-    const isCacheFailure =
-      failureKind === "newer_cache" ||
-      failureKind === "unknown_cache" ||
-      failureKind === "cache_unwritable";
-    const resetAt = typeof ghLast?.reset_at === "string" ? ghLast.reset_at : null;
-    if (policy?.noticeVisible && (!ghHasData || isCacheFailure)) {
-      showNotice = true;
-      noticeSeverity = policy.severity;
-      noticeMessage =
-        failureKind === "rate_limited"
-          ? sdk.rateLimitText(resetAt, options.nowMs)
-          : sdk.refreshFailureText(failureKind, {}, fallback);
-      offer = noticeOffer(policy.action);
-    } else if (!ghHasData && options.ghError) {
-      const errObj =
-        typeof options.ghError === "object" && options.ghError !== null
-          ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
-          : null;
-      const errStatus = errObj && "status" in errObj ? Number(errObj.status) : 0;
-      if (errStatus === 429 || errObj?.code === "too_many") {
-        showNotice = true;
-        noticeSeverity = "warning";
-        noticeMessage = sdk.rateLimitText(null);
-        offer = noticeOffer("retry");
-      } else if (errStatus !== 409) {
-        showNotice = true;
-        noticeSeverity = "error";
-        noticeMessage = fallback;
-        offer = noticeOffer("retry");
-      }
-    }
-    // With nothing to show and nothing failed, an ask the server would refuse says why;
-    // a reader's own Retry asks past every hold but a rate limit.
-    const hold = sdk.refreshWork(null, ghAct).hold;
-    if (!showNotice && !ghHasData && hold !== null) {
-      showNotice = true;
-      noticeSeverity = "warning";
-      noticeMessage = sdk.refreshHoldText(hold, options.nowMs);
-      offer = noticeOffer("retry");
-    }
-  }
-  return Object.freeze({
-    show: showNotice,
-    severity: noticeSeverity,
-    message: noticeMessage,
-    ...offer,
-  });
+  return describeGitHubActivityState(ghAct, options).notice;
 }
 
 /**
@@ -714,13 +667,16 @@ export function describePulseView(
     refreshing: ghAct?.refreshing === true,
   });
 
-  const githubNotice = describeGitHubActivityNotice(ghAct, {
+  const earlyGhState = describeGitHubActivityState(ghAct, {
     isGithub,
     pinStale,
+    hasLocalData: false,
     ghError: options.ghError,
     fallbackText: "Could not load GitHub pulse data; showing local Git metrics.",
     nowMs: options.nowMs,
   });
+  const earlyGithubNotice = earlyGhState.notice;
+  const earlyGithubHealth = earlyGhState.health;
 
   const defaultBranch =
     typeof pulse?.default_branch === "string" && pulse.default_branch.trim()
@@ -841,7 +797,8 @@ export function describePulseView(
       shallowSince: null,
       truncated: false,
       freshness,
-      githubNotice,
+      githubNotice: earlyGithubNotice,
+      githubHealth: earlyGithubHealth,
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
@@ -862,7 +819,8 @@ export function describePulseView(
       shallowSince,
       truncated,
       freshness,
-      githubNotice,
+      githubNotice: earlyGithubNotice,
+      githubHealth: earlyGithubHealth,
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
@@ -883,7 +841,8 @@ export function describePulseView(
       shallowSince,
       truncated,
       freshness,
-      githubNotice,
+      githubNotice: earlyGithubNotice,
+      githubHealth: earlyGithubHealth,
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
@@ -904,7 +863,8 @@ export function describePulseView(
       shallowSince,
       truncated,
       freshness,
-      githubNotice,
+      githubNotice: earlyGithubNotice,
+      githubHealth: earlyGithubHealth,
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
@@ -925,7 +885,8 @@ export function describePulseView(
       shallowSince,
       truncated,
       freshness,
-      githubNotice,
+      githubNotice: earlyGithubNotice,
+      githubHealth: earlyGithubHealth,
       summary: emptySummary,
       releases: emptyReleases,
       branches: emptyBranches,
@@ -1623,6 +1584,18 @@ export function describePulseView(
     tagItems.length === 0 &&
     releaseItems.length === 0;
 
+  const hasLocalData =
+    !isIndexing &&
+    (commitsDefault > 0 || commitsAll > 0 || branchItems.length > 0 || tagItems.length > 0);
+  const readyGhState = describeGitHubActivityState(ghAct, {
+    isGithub,
+    pinStale,
+    hasLocalData,
+    ghError: options.ghError,
+    fallbackText: "Could not load GitHub pulse data; showing local Git metrics.",
+    nowMs: options.nowMs,
+  });
+
   return Object.freeze({
     status: isEmptyRepo ? "empty" : "ready",
     errorMessage: null,
@@ -1635,7 +1608,8 @@ export function describePulseView(
     shallowSince,
     truncated,
     freshness,
-    githubNotice,
+    githubNotice: readyGhState.notice,
+    githubHealth: readyGhState.health,
     summary: Object.freeze({
       commits: Object.freeze({
         total: commitsWindow,

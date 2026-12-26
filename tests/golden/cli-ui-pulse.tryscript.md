@@ -127,6 +127,15 @@ $ node tests/dom/pulse-session.js
         "actionLabel": "Retry",
         "actionKind": "retry"
       },
+      "tier1RateLimitedOverLocal": {
+        "showNotice": false,
+        "health": {
+          "level": "degraded",
+          "summary": "GitHub rate limit reached.",
+          "resetAt": null,
+          "refreshing": false
+        }
+      },
       "newerCacheNotice": {
         "show": true,
         "severity": "error",

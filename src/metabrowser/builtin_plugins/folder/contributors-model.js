@@ -6,7 +6,7 @@
 // (`GET /api/plugin/github/contributors`), never leaking raw personal emails outside the
 // explicit merged-identities disclosure (`include_identities=1`).
 
-import { noticeOffer } from "./github-notice.js";
+import { describeFolderGitHubState } from "./github-notice.js";
 import {
   buildResponsiveAxisTicks,
   describeBucketUnit,
@@ -58,15 +58,6 @@ const UTC_MONTHS = Object.freeze([
   "Nov",
   "Dec",
 ]);
-
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
-function refreshOutcomeSdk() {
-  const sdk = globalThis.window?.metabrowser;
-  if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
-    throw new Error("window.metabrowser refresh-outcome helpers are not loaded");
-  }
-  return sdk;
-}
 
 /**
  * @typedef {"all" | "1y" | "90d" | "30d"} ContributorWindow
@@ -192,6 +183,7 @@ function refreshOutcomeSdk() {
  *     refreshing: boolean,
  *   }>,
  *   githubNotice: import("./github-notice.js").GitHubNotice,
+ *   githubHealth: import("./github-notice.js").FolderGitHubHealth | null,
  *   identitiesPending: boolean,
  *   summary: Readonly<{
  *     contributorsTotal: number,
@@ -1465,89 +1457,46 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       : null;
 
   const ghState = typeof gh?.state === "string" ? gh.state : "absent";
-  const ghReason = typeof gh?.reason === "string" ? gh.reason : "";
   const ghLast =
     gh?.last_refresh && typeof gh.last_refresh === "object"
       ? /** @type {Record<string, unknown>} */ (gh.last_refresh)
       : null;
-  const ghOutcome = typeof ghLast?.outcome === "string" ? ghLast.outcome : "";
   const ghHasData = ghState === "current" || ghState === "stale";
 
-  /** @type {ContributorsViewDescription["githubNotice"]} */
-  const noNotice = Object.freeze({
-    show: false,
-    severity: null,
-    message: null,
-    actionLabel: null,
-  });
+  const progress =
+    git?.progress && typeof git.progress === "object"
+      ? /** @type {Record<string, unknown>} */ (git.progress)
+      : null;
+  const progressState = typeof progress?.state === "string" ? progress.state : "";
+  const rawRows = Array.isArray(options.accumulatedRows)
+    ? options.accumulatedRows
+    : Array.isArray(git?.rows)
+      ? git.rows
+      : [];
+  const hasLocalData = Boolean(
+    git &&
+      git.is_repo !== false &&
+      progressState !== "indexing" &&
+      progressState !== "failed" &&
+      rawRows.length > 0,
+  );
+
   /**
-   * The notice for a tab whose GitHub data is missing, as Pulse and Activity say theirs: a
-   * failure and its remedy, else the reason an automatic ask is held, with Retry. A tab
-   * that shows GitHub's data says nothing of a paused update, and a failure of the saved
-   * data itself is said whatever is shown.
+   * Evaluate the GitHub notice and Cloud Status health for a given data-missing state.
    *
    * @param {boolean} dataMissing
-   * @returns {ContributorsViewDescription["githubNotice"]}
    */
-  const noticeWhen = (dataMissing) => {
-    if (!isGithub || options.pinStale === true) {
-      return noNotice;
-    }
-    const sdk = refreshOutcomeSdk();
-    const lastPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghOutcome) : null;
-    const reasonPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghReason) : null;
-    const failureKind = lastPolicy !== null ? ghOutcome : reasonPolicy !== null ? ghReason : "";
-    const policy = lastPolicy ?? reasonPolicy;
-    const isCacheFailure =
-      failureKind === "newer_cache" ||
-      failureKind === "unknown_cache" ||
-      failureKind === "cache_unwritable";
-    const lastRefresh =
-      gh?.last_refresh && typeof gh.last_refresh === "object"
-        ? /** @type {{reset_at?: unknown}} */ (gh.last_refresh)
-        : null;
-    const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
-    if (policy?.noticeVisible && (dataMissing || isCacheFailure)) {
-      return Object.freeze({
-        show: true,
-        severity: policy.severity,
-        message:
-          failureKind === "rate_limited"
-            ? sdk.rateLimitText(resetAt, options.nowMs)
-            : sdk.refreshFailureText(
-                failureKind,
-                {},
-                "Could not load GitHub contributor profiles; showing local Git data.",
-              ),
-        ...noticeOffer(policy.action),
-      });
-    }
-    if (dataMissing && options.ghError) {
-      const errObj =
-        typeof options.ghError === "object" && options.ghError !== null
-          ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
-          : null;
-      const isRateLimited = errObj?.status === 429 || errObj?.code === "too_many";
-      return Object.freeze({
-        show: true,
-        severity: isRateLimited ? "warning" : "error",
-        message: isRateLimited
-          ? sdk.rateLimitText(null)
-          : "Could not load GitHub contributor profiles; showing local Git data.",
-        ...noticeOffer("retry"),
-      });
-    }
-    const hold = sdk.refreshWork(null, gh).hold;
-    if (dataMissing && hold !== null) {
-      return Object.freeze({
-        show: true,
-        severity: "warning",
-        message: sdk.refreshHoldText(hold, options.nowMs),
-        ...noticeOffer("retry"),
-      });
-    }
-    return noNotice;
-  };
+  const evaluateGitHub = (dataMissing) =>
+    describeFolderGitHubState(gh, {
+      isGithub,
+      pinStale: options.pinStale === true,
+      hasLocalData,
+      hasCachedData: !dataMissing,
+      error: options.ghError,
+      fallbackText: "Could not load GitHub contributor profiles; showing local Git data.",
+      nowMs: options.nowMs,
+    });
+  const shellGitHub = evaluateGitHub(!ghHasData);
 
   const ghUpdatedAt =
     typeof ghLast?.at === "string" && ghLast.at
@@ -1624,7 +1573,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
           : null,
       truncated: false,
       freshness,
-      githubNotice: noticeWhen(!ghHasData),
+      githubNotice: shellGitHub.notice,
+      githubHealth: shellGitHub.health,
       identitiesPending: false,
       summary: emptySummary,
       axis: emptyAxis,
@@ -1638,12 +1588,6 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
   if (git && git.is_repo === false) {
     return shellResult("not_repo", null, false);
   }
-
-  const progress =
-    git?.progress && typeof git.progress === "object"
-      ? /** @type {Record<string, unknown>} */ (git.progress)
-      : null;
-  const progressState = typeof progress?.state === "string" ? progress.state : "";
 
   if ((!git || progressState === "indexing") && options.pinStale === true) {
     return shellResult(
@@ -1738,12 +1682,6 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     timeline.push(Object.freeze({ start, end, commits, authors, heightPct, tooltip }));
   }
 
-  const rawRows = Array.isArray(options.accumulatedRows)
-    ? options.accumulatedRows
-    : Array.isArray(git.rows)
-      ? git.rows
-      : [];
-
   const isClientFiltered = options.clientFilterQuery === true && Boolean(q.trim());
   const unfilteredMerged = mergeGitAndGitHubContributors(rawRows, gh, {
     totalWindowCommits: commitsWindow,
@@ -1776,7 +1714,9 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       identitiesWanted = true;
     }
   }
-  const githubNotice = noticeWhen(!ghHasData || (identitiesWanted && !identitiesShown));
+  const mergedGitHub = evaluateGitHub(!ghHasData || (identitiesWanted && !identitiesShown));
+  const githubNotice = mergedGitHub.notice;
+  const githubHealth = mergedGitHub.health;
   // The mark for identities on their way: only while GitHub is being asked, and never
   // beside a notice, which already says what the tab is waiting for.
   const identitiesPending =
@@ -1878,6 +1818,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     truncated: progress?.truncated === true || git.truncated === true,
     freshness,
     githubNotice,
+    githubHealth,
     identitiesPending,
     summary,
     axis,

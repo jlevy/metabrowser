@@ -999,6 +999,25 @@ async function main() {
       },
       { isGithub: true },
     );
+    // Tier 1: ambient GitHub rate_limited over healthy local Git Pulse suppresses the inline
+    // banner and reports degraded health for the Cloud Status popover.
+    const tier1RateLimitedPulseDesc = pulseModel.describePulseView(
+      samplePulse(),
+      {
+        state: "absent",
+        reason: "rate_limited",
+        refreshing: false,
+        last_refresh: {
+          outcome: "rate_limited",
+          at: "2026-12-20T15:55:00Z",
+          message: "GitHub API rate limit reached.",
+        },
+      },
+      null,
+      null,
+      { window: "30d", scope: "default" },
+      { isGithub: true },
+    );
 
     // Saved data a newer Metabrowser wrote: the notice offers the page's one reset over the
     // activity the record still holds.
@@ -1103,6 +1122,10 @@ async function main() {
         showNotice: localNonGithubDesc.githubNotice.show,
       },
       rateLimitedNotice,
+      tier1RateLimitedOverLocal: {
+        showNotice: tier1RateLimitedPulseDesc.githubNotice.show,
+        health: tier1RateLimitedPulseDesc.githubHealth,
+      },
       newerCacheNotice,
     });
   }
@@ -1815,11 +1838,23 @@ async function main() {
       metadataPollIntervalMs: 5,
     });
 
+    const healthProviders = new Map();
+    const liveObjects = {
+      ...liveStore,
+      registerHealthProvider(partId, fn) {
+        healthProviders.set(partId, fn);
+        return () => {
+          if (healthProviders.get(partId) === fn) {
+            healthProviders.delete(partId);
+          }
+        };
+      },
+    };
     const counterpartCalls = [];
     let notifyActive = null;
     const liveMb = {
       ...mb,
-      objects: liveStore,
+      objects: liveObjects,
       filterControls: fc,
       sanitizeHtml: (html) => String(html),
       viewState: {
@@ -2121,9 +2156,19 @@ async function main() {
     const clearedBranchesQuery =
       ghGetsAfterEmptyBranches[ghGetsAfterEmptyBranches.length - 1] ?? null;
 
+    assert.equal(
+      healthProviders.get("folder.pulse")?.()?.level,
+      "online",
+      "mounted Pulse view on GitHub root should register folder.pulse health provider",
+    );
     notifyActive?.(false);
     notifyActive?.(true);
     handle.dispose();
+    assert.equal(
+      healthProviders.has("folder.pulse"),
+      false,
+      "disposing Pulse view must unregister folder.pulse health provider",
+    );
     const listenersAdded = windowAddCount - addBefore;
     const listenersLeaked = listenersAdded - (windowRemoveCount - removeBefore);
 
@@ -2291,14 +2336,27 @@ async function main() {
       getScope: () => ({ revision: "rev-local-1", repository: "" }),
     });
     storeApi.registerPulseProjections(localStore, { fetch: localFetch });
+    const localHealthProviders = new Map();
+    const localObjects = {
+      ...localStore,
+      registerHealthProvider(partId, fn) {
+        localHealthProviders.set(partId, fn);
+        return () => localHealthProviders.delete(partId);
+      },
+    };
     const localContainer = doc.createElement("div");
-    const localMb = { ...mb, objects: localStore, filterControls: fc };
+    const localMb = { ...mb, objects: localObjects, filterControls: fc };
     const localHandle = await pulseView.renderPulseView(localContainer, { path: "" }, localMb, {
       fetch: localFetch,
     });
     await localHandle.ready;
     await new Promise((r) => setTimeout(r, 20));
     await turn();
+    assert.equal(
+      localHealthProviders.size,
+      0,
+      "local-only Pulse view must not register remote health providers",
+    );
     const localOnly = {
       githubCalls: localRequests.filter((u) => u.includes("/api/plugin/github/")).length,
       updatesCalls: localRequests.filter((u) => u.includes("/api/updates")).length,

@@ -679,6 +679,8 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
     ? objects.registerRefreshPart("page", () => controller.refresh())
     : () => {};
   const releaseTooltip = registerRefreshTooltip("page", () => controller.refreshDetail());
+  const releaseHealth =
+    objects?.registerHealthProvider?.("github-pulls", () => controller.health()) ?? (() => {});
 
   void controller.start({ shown: true });
 
@@ -689,6 +691,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
         return;
       }
       disposed = true;
+      releaseHealth();
       releaseTooltip();
       releaseRefresh();
       listening.abort();
@@ -839,7 +842,7 @@ const registeredStores = new WeakSet();
  */
 export function registerPullRequestObjects(mb) {
   const objects = mb.objects;
-  if (!objects || registeredStores.has(objects)) {
+  if (!objects || typeof objects.registerType !== "function" || registeredStores.has(objects)) {
     return;
   }
   registeredStores.add(objects);

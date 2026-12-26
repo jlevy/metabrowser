@@ -68,11 +68,13 @@ function createPaintStories({
         details: { at: "2026-09-17T12:00:00Z" },
       };
       first.update(failed);
-      const [message, retry, _link, detailsToggle] = first.element.childNodes;
+      const [message, retry, _link, pendingSlot] = first.element.childNodes;
       assert(host.childNodes.length === 1, "one operational status owns the host");
       assert(message.getAttribute("role") === "status", "held rows use a polite status");
-      assert(!detailsToggle.hidden, "failure operational status shows Details");
-      assert(detailsToggle.getAttribute("aria-expanded") === "false", "Details starts collapsed");
+      assert(
+        first.element.childNodes.length === 4 && pendingSlot.hidden,
+        "operational status renders only message, retry, link, and pending (no inline Details)",
+      );
       retry.focus();
       retry.listeners.get("click")();
       assert(presses === 1, "Retry invokes exactly the supplied operation");
@@ -268,7 +270,21 @@ function createPaintStories({
     }
     try {
       const ages = require("./sdk-ref-fixture.js").ageHelpers(document, () => now);
+      const sandboxObjects = require("./sdk-sandbox.js").createSdkSandbox().metabrowser.objects;
+      const healthProviders = new Map();
       const mb = {
+        objects: {
+          ...sandboxObjects,
+          mountList: undefined,
+          registerHealthProvider(id, fn) {
+            healthProviders.set(id, fn);
+            return () => {
+              if (healthProviders.get(id) === fn) {
+                healthProviders.delete(id);
+              }
+            };
+          },
+        },
         eventReports: {
           failure(subject, detail) {
             browserFailures.push({ subject, detail });
@@ -979,16 +995,43 @@ function createPaintStories({
       timers.delete(due[0]);
       due[1].callback();
       await settle();
-      const outage = {
+      // First verify Tier 1: ambient network_error over cached rows suppresses the inline
+      // operational banner and reports offline through registerHealthProvider("github-pulls").
+      const ambientOutage = {
         ...first.body,
         last_refresh: {
           ...recorded["failed network_error"].body.last_refresh,
           at: new Date(now - 61_000).toISOString(),
         },
       };
-      await answer({ status: 200, etag: null, body: outage });
-      assert(answers[0].init.method === "POST", "watch starts a passive retry");
-      const retryMessage = "Could not reach GitHub. Showing the pull requests last loaded.";
+      await answer({ status: 200, etag: null, body: ambientOutage });
+      assert(answers[0].init.method === "POST", "watch starts a passive retry on ambient outage");
+      assert(
+        operationalHost.hidden && connection.hidden,
+        "ambient network_error over cached rows suppresses the inline operational banner",
+      );
+      assert(healthProviders.has("github-pulls"), "pulls panel registers github-pulls health");
+      const ambientHealth = healthProviders.get("github-pulls")();
+      assert(
+        ambientHealth.level === "offline" && ambientHealth.summary === "Could not reach GitHub.",
+        `unexpected ambient health: ${JSON.stringify(ambientHealth)}`,
+      );
+      // Now transition to an actionable non-network failure (`gh_failed`) over cached rows,
+      // which remains visible on the operational status bar without any inline Details button.
+      const outage = {
+        ...first.body,
+        last_refresh: {
+          ...recorded["failed gh_failed"].body.last_refresh,
+          at: new Date(now - 61_000).toISOString(),
+        },
+      };
+      await answer({
+        status: 202,
+        etag: null,
+        body: { pulls: { ...outage, refreshing: true, rows: [] } },
+      });
+      const retryMessage =
+        "GitHub CLI could not complete the request. Showing the pull requests last loaded.";
       const assertRetry = () => {
         assert(message.textContent === retryMessage, "the outage text stays visible");
         assert(live[0].textContent === "", "only the shared status announces the outage");
@@ -1007,12 +1050,6 @@ function createPaintStories({
       const askedDuringRetry = answers.length;
       await lent.get("pulls")();
       assert(answers.length === askedDuringRetry, "the list's refresh waits for the retry");
-      await answer({
-        status: 202,
-        etag: null,
-        body: { pulls: { ...outage, refreshing: true, rows: [] } },
-      });
-      assertRetry();
       story["a passive retry over cached rows breathes the announced outage, with no spinner"] =
         retryMessage;
       assert(browserFailures.length === 0, "semantic failures belong to the backend job event");

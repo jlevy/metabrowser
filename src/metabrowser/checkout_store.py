@@ -58,6 +58,7 @@ import weakref
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict
 
@@ -617,6 +618,53 @@ class CheckoutStore:
             # Tried again now, with why the last try failed still said.
             refreshing=failed is not None and self.acquiring(),
         )
+
+    def health_snapshot(self) -> dict[str, Any] | None:
+        """In-memory snapshot for ``GET /api/health``, including pre-adoption state.
+
+        Surfaces ``acquiring``, ``absent`` (with ``reason`` and ``next_retry_at``), and
+        ``ready`` (delegating to the adopted :attr:`session`) with zero disk I/O.
+        """
+
+        origin_state = self.state()
+        if origin_state is None:
+            return None
+        session = self.session
+        if session is not None:
+            return {
+                "state": "ready",
+                "reason": None,
+                "next_retry_at": None,
+                "last_fetch_at": origin_state["last_fetch_at"],
+                "last_outcome": origin_state["last_outcome"],
+                "refreshing": origin_state["refreshing"],
+                "consecutive_failures": session.consecutive_failures,
+                "last_probe_outcome": session.last_probe_outcome,
+                "last_probe_cause": session.last_probe_cause,
+                "last_probe_at": session.last_probe_at,
+            }
+        next_retry_at: str | None = None
+        if self._failed_at is not None:
+            try:
+                remaining = self.retry_due_in()
+            except RuntimeError:
+                remaining = None
+            if remaining is not None:
+                next_retry_at = datetime.fromtimestamp(
+                    self._wall_time() + remaining, tz=UTC
+                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {
+            "state": origin_state["state"],
+            "reason": origin_state["reason"],
+            "next_retry_at": next_retry_at,
+            "last_fetch_at": None,
+            "last_outcome": None,
+            "refreshing": origin_state["refreshing"],
+            "consecutive_failures": self._failures,
+            "last_probe_outcome": None,
+            "last_probe_cause": None,
+            "last_probe_at": None,
+        }
 
     # ── Opening and acquiring ───────────────────────────────────
 

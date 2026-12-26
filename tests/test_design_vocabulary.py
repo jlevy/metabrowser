@@ -2213,7 +2213,6 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "server.py": ('class="icon-btn root-details-trigger disclosure-toggle"',),
     "charts.js": ('class="tally-node disclosure-toggle"',),
     "filter-controls.js": ('class="chip chip-menu-trigger disclosure-toggle"',),
-    "source-freshness.js": ('"btn source-freshness-details-toggle disclosure-toggle"',),
     "source-ref-selector.js": (
         '"icon-btn source-ref-selector-button source-ref-selector-toggle disclosure-toggle"',
     ),
@@ -2300,6 +2299,7 @@ _NOT_TOGGLES: dict[str, str] = {
     "search-palette.js": "the search field is a combobox, and its text stays editable",
     "shell-keymap.js": "reads which filter dropdown is open, for its rows' letters",
     "nav-collapse.js": "reflects aria-expanded on the chevron server.py writes and app.js draws",
+    "health-status.js": "reflects aria-expanded on the Cloud Status trigger server.py writes",
     "table/table-view.js": "the Columns button and a header's menu button open dialogs, not disclosures",
 }
 # Each chevron and `summary` a source builds, in source order, with the builder whose

@@ -1097,18 +1097,28 @@ async function main() {
       { isGithub: false, formatInteger: mb.formatInteger },
     );
 
+    const rateLimitedGh = {
+      state: "absent",
+      reason: "rate_limited",
+      refreshing: false,
+      last_refresh: {
+        outcome: "rate_limited",
+        at: "2026-12-20T15:55:00Z",
+        message: "GitHub API rate limit reached.",
+      },
+    };
+    // Tier 1: healthy local Git feed rows already render -> suppress ambient rate-limit banner
+    // inline and report degraded health to Cloud Status.
     const rateLimitedDesc = activityModel.describeActivityView(
       sampleUpdatesPage1(),
-      {
-        state: "absent",
-        reason: "rate_limited",
-        refreshing: false,
-        last_refresh: {
-          outcome: "rate_limited",
-          at: "2026-12-20T15:55:00Z",
-          message: "GitHub API rate limit reached.",
-        },
-      },
+      rateLimitedGh,
+      { window: "30d", scope: "default", kindGroup: "all", actorFilter: null },
+      { isGithub: true },
+    );
+    // Tier 2: empty feed (zero rows to show) -> preserve honest inline notice with Retry.
+    const rateLimitedEmptyDesc = activityModel.describeActivityView(
+      sampleUpdatesPage1({ rows: [] }),
+      rateLimitedGh,
       { window: "30d", scope: "default", kindGroup: "all", actorFilter: null },
       { isGithub: true },
     );
@@ -1200,6 +1210,8 @@ async function main() {
         showNotice: localNonGithubDesc.githubNotice.show,
       },
       rateLimitedNotice: rateLimitedDesc.githubNotice,
+      rateLimitedHealth: rateLimitedDesc.githubHealth,
+      rateLimitedEmptyNotice: rateLimitedEmptyDesc.githubNotice,
       newerCacheNotice: newerCacheDesc.githubNotice,
       heldGithubActivity: {
         coverageSummary: heldDesc.feed.coverageSummary,
@@ -1539,9 +1551,21 @@ async function main() {
     const counterpartCalls = [];
     const navOpens = [];
     let notifyActive = null;
+    const healthProviders = new Map();
+    const liveObjects = {
+      ...liveStore,
+      registerHealthProvider(partId, fn) {
+        healthProviders.set(partId, fn);
+        return () => {
+          if (healthProviders.get(partId) === fn) {
+            healthProviders.delete(partId);
+          }
+        };
+      },
+    };
     const liveMb = {
       ...mb,
-      objects: liveStore,
+      objects: liveObjects,
       filterControls: fc,
       sanitizeHtml: (html) => String(html),
       navigation: {
@@ -1668,9 +1692,19 @@ async function main() {
     const actorChipText = actorChipEl?.textContent.trim() ?? null;
     const actorFilteredRequest = apiRequests.some((r) => r.includes("actor=gh%3AOctoAlice"));
 
+    assert.equal(
+      healthProviders.get("folder.activity")?.()?.level,
+      "online",
+      "mounted Activity view on GitHub root should register folder.activity health provider",
+    );
     notifyActive?.(false);
     notifyActive?.(true);
     handle.dispose();
+    assert.equal(
+      healthProviders.has("folder.activity"),
+      false,
+      "disposing Activity view must unregister folder.activity health provider",
+    );
     const listenersAdded = windowAddCount - addBefore;
     const listenersLeaked = listenersAdded - (windowRemoveCount - removeBefore);
 
@@ -1703,8 +1737,16 @@ async function main() {
       }),
     );
     storeApi.registerPulseProjections(localStore, { fetch: localFetch });
+    const localHealthProviders = new Map();
+    const localObjects = {
+      ...localStore,
+      registerHealthProvider(partId, fn) {
+        localHealthProviders.set(partId, fn);
+        return () => localHealthProviders.delete(partId);
+      },
+    };
     const localContainer = doc.createElement("div");
-    const localMb = { ...mb, objects: localStore, filterControls: fc };
+    const localMb = { ...mb, objects: localObjects, filterControls: fc };
     const localHandle = await activityView.renderActivityView(
       localContainer,
       { path: "" },
@@ -1718,6 +1760,11 @@ async function main() {
     await localHandle.ready;
     await new Promise((r) => setTimeout(r, 20));
     await turn();
+    assert.equal(
+      localHealthProviders.size,
+      0,
+      "local-only Activity view must not register remote health providers",
+    );
     const localOnly = {
       githubCalls: localRequests.filter((u) => u.includes("/api/plugin/github/")).length,
       pulseCalls: localRequests.filter((u) => u.includes("/api/git/pulse")).length,
