@@ -1181,7 +1181,8 @@ export function describePullMetadata(envelope, projection = null) {
       requestedTeams,
       assignees,
       milestone,
-      development: projection?.closingIssues ?? [],
+      development:
+        projection === null || projection.state === "unavailable" ? null : projection.closingIssues,
       participants,
       locked: pull.locked === true,
       activeLockReason:

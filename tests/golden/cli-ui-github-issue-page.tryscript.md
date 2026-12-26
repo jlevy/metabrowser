@@ -77,6 +77,33 @@ $ node tests/dom/github-issue-page-session.js
     "development:1",
     "participants:2"
   ],
+  "links": [
+    {
+      "page": "issue",
+      "when": "what is linked was not read",
+      "says": "Not fetched yet"
+    },
+    {
+      "page": "issue",
+      "when": "nothing is linked",
+      "says": null
+    },
+    {
+      "page": "pull",
+      "when": "its timeline was not read",
+      "says": "Not fetched yet"
+    },
+    {
+      "page": "pull",
+      "when": "its timeline could not be read",
+      "says": "Not fetched yet"
+    },
+    {
+      "page": "pull",
+      "when": "nothing is linked",
+      "says": null
+    }
+  ],
   "prDescriptionEditedAt": "2026-12-24T11:10:00Z",
   "prComment201EditedAt": "2026-12-24T11:40:00Z",
   "prReview10Minimized": true,

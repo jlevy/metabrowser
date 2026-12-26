@@ -45,6 +45,7 @@ const SAMPLE_ENVELOPE = {
     fetched_at: "2026-12-24T11:55:00Z",
     reader: "alice",
     etags: {},
+    enriched: true,
     issue: {
       number: 42,
       title: "Add full GitHub Issues browsing",
@@ -370,6 +371,51 @@ async function pressRemedies(issuePage, mb) {
   return pressed;
 }
 
+/** What an issue's rail says is linked, before a read has brought that and after one has. */
+async function linksOfIssues(issuePage, mb) {
+  const said = [];
+  for (const enriched of [false, true]) {
+    const envelope = structuredClone(SAMPLE_ENVELOPE);
+    envelope.record.enriched = enriched;
+    envelope.record.issue.linked_prs = [];
+    globalThis.fetch = async () => ({
+      status: 200,
+      headers: { get: () => null },
+      json: async () => envelope,
+    });
+    const container = new MiniNode("div");
+    const handle = issuePage.mountIssuePage(container, { number: 42 }, mb);
+    await handle.ready;
+    const section = container
+      .querySelectorAll(".github-rail-section")
+      .find((node) => node.textContent.startsWith("Development"));
+    said.push({
+      page: "issue",
+      when: enriched ? "nothing is linked" : "what is linked was not read",
+      says: section?.querySelector(".github-rail-note").textContent ?? null,
+    });
+    handle.dispose();
+  }
+  return said;
+}
+
+/** What a pull request's rail says is linked, which its timeline brings. */
+function linksOfPulls(pullPage, rail, envelope, projection) {
+  const timelines = {
+    "its timeline was not read": null,
+    "its timeline could not be read": { ...projection, state: "unavailable", closingIssues: [] },
+    "nothing is linked": { ...projection, closingIssues: [] },
+  };
+  return Object.entries(timelines).map(([when, timeline]) => ({
+    page: "pull",
+    when,
+    says:
+      rail
+        .describeMetadataRail(pullPage.describePullMetadata(envelope, timeline).rail)
+        .sections.find((section) => section.id === "development")?.note ?? null,
+  }));
+}
+
 async function runDomMountChecks(issuePage, sdkMb) {
   let diagramCreated = 0;
   let diagramDisposed = 0;
@@ -636,6 +682,7 @@ async function runDomMountChecks(issuePage, sdkMb) {
     preservedDomOn304: true,
     diagramsBalanced: diagramCreated === diagramDisposed && diagramCreated > 0,
     remedies: await pressRemedies(issuePage, mb),
+    links: await linksOfIssues(issuePage, mb),
   };
 }
 
@@ -1061,38 +1108,36 @@ async function main() {
     },
     RECORD_REV,
   );
-  const prMeta = pullPage.describePullMetadata(
-    {
-      repository_labels: SAMPLE_ENVELOPE.repository_labels,
-      record: {
-        pull: {
-          author: "alice",
-          author_association: "owner",
-          author_is_bot: false,
-          labels: [{ name: "parity" }],
-          assignees: [{ login: "alice" }],
-          requested_reviewers: [{ login: "carol" }],
-          requested_teams: [{ slug: "core", name: "Core Team" }],
-          milestone: { title: "v1.0", open_issues: 1, closed_issues: 4 },
-          reactions: [{ content: "+1", count: 3 }],
-          participants: [{ login: "alice" }, { login: "bob" }],
-          locked: false,
-          active_lock_reason: null,
-        },
-        reviews: [{ id: 10, author: "bob", state: "APPROVED" }],
-        issue_comments: [
-          {
-            id: 201,
-            author: "bob",
-            author_association: "member",
-            reactions: [{ content: "rocket", count: 1 }],
-          },
-        ],
-        review_comments: [{ id: 900, author: "bob" }],
+  const prEnvelope = {
+    repository_labels: SAMPLE_ENVELOPE.repository_labels,
+    record: {
+      pull: {
+        author: "alice",
+        author_association: "owner",
+        author_is_bot: false,
+        labels: [{ name: "parity" }],
+        assignees: [{ login: "alice" }],
+        requested_reviewers: [{ login: "carol" }],
+        requested_teams: [{ slug: "core", name: "Core Team" }],
+        milestone: { title: "v1.0", open_issues: 1, closed_issues: 4 },
+        reactions: [{ content: "+1", count: 3 }],
+        participants: [{ login: "alice" }, { login: "bob" }],
+        locked: false,
+        active_lock_reason: null,
       },
+      reviews: [{ id: 10, author: "bob", state: "APPROVED" }],
+      issue_comments: [
+        {
+          id: 201,
+          author: "bob",
+          author_association: "member",
+          reactions: [{ content: "rocket", count: 1 }],
+        },
+      ],
+      review_comments: [{ id: 900, author: "bob" }],
     },
-    prProjection,
-  );
+  };
+  const prMeta = pullPage.describePullMetadata(prEnvelope, prProjection);
   assert.ok(prMeta);
   assert.equal(prMeta.cardMeta.get("review/10")?.isMinimized, true);
   assert.equal(prMeta.cardMeta.get("review/10")?.minimizedReason, "RESOLVED");
@@ -1100,7 +1145,7 @@ async function main() {
 
   // 6. DOM mount checks: rail container width, cold catalog seed, 304 memoization, diagram disposal.
   conv.sharedRenderedTextCache.clear();
-  const domMount = await runDomMountChecks(issuePage, sdkMb);
+  const { links, ...domMount } = await runDomMountChecks(issuePage, sdkMb);
 
   process.stdout.write(
     `${JSON.stringify(
@@ -1119,6 +1164,7 @@ async function main() {
         requestLog: requests.map((r) => `${r.method} ${r.route}`),
         prefetchPayloads,
         prRailSections: prRailSummary.sections.map((s) => `${s.id}:${s.count}`),
+        links: [...links, ...linksOfPulls(pullPage, rail, prEnvelope, prProjection)],
         prDescriptionEditedAt: prMeta.description.editedAt,
         prComment201EditedAt: prMeta.cardMeta.get("comment/201")?.editedAt ?? null,
         prReview10Minimized: prMeta.cardMeta.get("review/10")?.isMinimized ?? false,

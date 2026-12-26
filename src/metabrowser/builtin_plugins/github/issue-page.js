@@ -202,7 +202,7 @@ let repositoryLinksAnswer;
  *     parentIssue: {number: number, title: string, state: string, state_reason?: string | null, repository?: string | null, href?: string | null} | null,
  *     subIssues: Array<{number: number, title: string, state: string, state_reason?: string | null, repository?: string | null, href?: string | null}>,
  *     subIssuesSummary: {total: number, completed: number} | null,
- *     linkedPrs: Array<{number: number, title: string, state: string, repository?: string | null, href?: string | null}>,
+ *     linkedPrs: Array<{number: number, title: string, state: string, repository?: string | null, href?: string | null}> | null,
  *     participants: Array<{login: string, avatar_url: string | null, is_bot?: boolean}>,
  *     htmlUrl: string,
  *   },
@@ -451,15 +451,19 @@ export function describeIssue(envelope, page) {
       .filter((item) => item && typeof item.number === "number")
       .map((item) => subIssueLink(item)),
     subIssuesSummary: subTotal > 0 ? { total: subTotal, completed: subCompleted } : null,
-    linkedPrs: arr(raw.linked_prs)
-      .filter((item) => item && typeof item.number === "number")
-      .map((item) => ({
-        number: item.number,
-        title: str(item.title),
-        state: str(item.state) || "open",
-        repository: typeof item.repository === "string" ? item.repository : null,
-        href: str(item.href) || (item.repository ? null : `/pull/${item.number}`),
-      })),
+    // They come with the read that enriches a record, so one without it does not know them.
+    linkedPrs:
+      record.enriched === true
+        ? arr(raw.linked_prs)
+            .filter((item) => item && typeof item.number === "number")
+            .map((item) => ({
+              number: item.number,
+              title: str(item.title),
+              state: str(item.state) || "open",
+              repository: typeof item.repository === "string" ? item.repository : null,
+              href: str(item.href) || (item.repository ? null : `/pull/${item.number}`),
+            }))
+        : null,
     participants: arr(raw.participants)
       .filter((p) => p && typeof p.login === "string")
       .map((p) => ({

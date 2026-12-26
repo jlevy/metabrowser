@@ -1101,6 +1101,11 @@ instead of being dropped, and upgrades replace them atomically when pagination l
 completes; it asks for no patch or Git object, and the page triggers refreshes only
 while online after the selected Conversation paints and any metadata refresh settles.
 
+What is linked under Development comes from the timeline for a pull request, and for an
+issue from the read that enriches its record.
+Until that read is in, `describeMetadataRail` keeps the section and says the links are
+not fetched; with none it leaves the section out, as it does every empty one.
+
 ## Native Stacks
 
 `pull_stacks.py` keeps one optional `ProviderBlobStore` blob (`kind = 'repo_stacks'`)
