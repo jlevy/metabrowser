@@ -2782,7 +2782,7 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (8, "1f43fe86107be0c6"),
+        "tables, CATALOG_SCHEMA": (9, "ac52cbedf8ff3d86"),
         "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
         "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
     }

@@ -814,7 +814,7 @@ status: 200
 {
   "release_id": "RE_kwDOdemo0002",
   "tag_name": "v1.2.0",
-  "revision": "2aab55f01b0224fb02475c9a0b278fe122390ecf82a2f3fc207627c4e08e0301",
+  "revision": "2dad851070f1d3ae7552112bfada6aa1804c5ad482c029b843ceef74740535bb",
   "truncated": false,
   "html": "\n<div><div><h2>Highlights</h2>\n<ul>\n<li>Added <strong>activity</strong> feed and <em>release notes</em>.</li>\n</ul></div></div>",
   "assets": {
@@ -1151,7 +1151,7 @@ status: 200
   "next_after": null,
   "complete": true,
   "truncated": false,
-  "generation": "be92027887439b38",
+  "generation": "74f19dd564f006fa",
   "is_repo": true,
   "window": "30d",
   "scope": "default",
@@ -1203,7 +1203,7 @@ api: /api/updates/item?type=event&id=pull-request/41/merged@2026-09-16T12:00:00Z
 status: 200
 {
   "is_repo": true,
-  "generation": "20c21334290a548f",
+  "generation": "f75612d1fcbb3c1c",
   "item": {
     "type": "event",
     "id": "pull-request/41/merged@2026-09-16T12:00:00Z",

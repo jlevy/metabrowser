@@ -81,7 +81,7 @@ PAYLOAD_VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
 # this is not the digest of what it reads and prints the one that is. A model that
 # changes shape therefore moves the id, and two branches that change one differently get
 # two ids. ``tests/golden/github-provider-shapes.txt`` shows the shapes this names.
-PROVIDER_SHAPES: Final = "1df523225e3ce9b1be02efe07e97fd3ea983d66508a254d5f9e72b99142872de"
+PROVIDER_SHAPES: Final = "e6563e3aaade81f423649d7fb98022bd018c41f7df29873ba5ff1ade53ee1030"
 
 # How much of the fingerprint an id shows, in hexadecimal digits: 48 bits. An id only has
 # to tell apart the formats that ever share one cache, and among a thousand of those a

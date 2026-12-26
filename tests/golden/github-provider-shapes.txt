@@ -3,7 +3,7 @@ tests/test_github_provider_shapes.py reads them. The digest is PROVIDER_SHAPES i
 src/metabrowser/builtin_plugins/github/provider_format.py, an input of the
 provider format's id: a store is shared only by builds with these shapes.
 
-shapes 1df523225e3ce9b1be02efe07e97fd3ea983d66508a254d5f9e72b99142872de
+shapes e6563e3aaade81f423649d7fb98022bd018c41f7df29873ba5ff1ade53ee1030
 
 Kept, each with every model it holds:
 
@@ -110,6 +110,21 @@ metabrowser.objects.common.Actor
   is_bot: bool = False
   login: str | none = None
   name: str
+
+metabrowser.objects.common.IssueTypeSummary
+  config extra='forbid'
+  color: str {pattern='^[a-z][a-z0-9_-]{0,31}$'} | none = None
+  description: (str | none) {max_length=512} = None
+  name: str {max_length=128, min_length=1}
+
+metabrowser.objects.common.MilestoneSummary
+  config extra='forbid'
+  closed_issues: (int | none) {ge=0} = None
+  due_on: str {pattern='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'; AfterValidator _validate_utc_timestamp} | none = None
+  number: int {ge=1}
+  open_issues: (int | none) {ge=0} = None
+  state: literal['open', 'closed']
+  title: str {max_length=256, min_length=1}
 
 provider_seed.StoreBirth
   config extra='forbid'
@@ -649,13 +664,17 @@ repo_metadata.RepositoryStanding
   default_branch_head_oid: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none = None
   description: str | none = None
   forks: int {ge=0}
+  has_issues_enabled: bool {strict=True} = True
   homepage_url: str | none = None
   is_archived: bool {strict=True}
   is_fork: bool {strict=True}
   is_private: bool {strict=True}
   is_template: bool {strict=True}
+  issue_types: tuple[metabrowser.objects.common.IssueTypeSummary, ...] {max_length=20} = ()
   latest_release: repo_metadata.ReleaseSummary | none = None
   license: repo_metadata.RepositoryLicense | none = None
+  milestones: tuple[metabrowser.objects.common.MilestoneSummary, ...] {max_length=20} = ()
+  milestones_total: int {ge=0} = 0
   open_issues: int {ge=0}
   open_pull_requests: int {ge=0}
   parent: repo_metadata.RepositoryParent | none = None

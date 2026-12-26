@@ -71,6 +71,21 @@ type ObjectType = Literal[
 ]
 type ViewShape = Literal["nav-row", "wide-row", "card", "page"]
 type PullRequestState = Literal["open", "draft", "merged", "closed"]
+type IssueState = Literal["open", "closed"]
+type IssueStateReason = Literal["completed", "not_planned", "reopened", "duplicate"]
+type IssueDisplayState = Literal["open", "completed", "not_planned"]
+type ReviewDecision = Literal["approved", "changes_requested", "review_required"]
+type AuthorAssociation = Literal[
+    "owner",
+    "member",
+    "collaborator",
+    "contributor",
+    "first_timer",
+    "first_time_contributor",
+    "mannequin",
+    "none",
+]
+type ReactionContent = Literal["+1", "-1", "laugh", "hooray", "confused", "heart", "rocket", "eyes"]
 
 _TOKEN_PATTERN: Final = r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
 _UTC_TIMESTAMP_PATTERN: Final = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
@@ -78,8 +93,12 @@ _COMMIT_SHA_PATTERN: Final = r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$"
 # Matches GitHub logins (`pull_record.Login`) and verified local Git author hashes.
 _CONTRIBUTOR_ID_PATTERN: Final = r"^(?:gh:[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}|git:[0-9a-f]{8,64})$"
 _LABEL_COLOR_PATTERN: Final = r"^[0-9a-f]{6}$"
+# GitHub GraphQL `IssueTypeColor` enum values normalized to lowercase tokens (e.g. "yellow").
+_ISSUE_TYPE_COLOR_PATTERN: Final = r"^[a-z][a-z0-9_-]{0,31}$"
 _UTC_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 _KNOWN_PR_STATES: Final[frozenset[str]] = frozenset(get_args(PullRequestState.__value__))
+_KNOWN_ISSUE_STATES: Final[frozenset[str]] = frozenset(get_args(IssueState.__value__))
+_KNOWN_ISSUE_STATE_REASONS: Final[frozenset[str]] = frozenset(get_args(IssueStateReason.__value__))
 
 
 def parse_utc_timestamp(value: str) -> datetime:
@@ -142,6 +161,7 @@ type UtcTimestamp = Annotated[
 type CommitSha = Annotated[str, StringConstraints(pattern=_COMMIT_SHA_PATTERN)]
 type ContributorId = Annotated[str, StringConstraints(pattern=_CONTRIBUTOR_ID_PATTERN)]
 type LabelColor = Annotated[str, StringConstraints(pattern=_LABEL_COLOR_PATTERN)]
+type IssueTypeColor = Annotated[str, StringConstraints(pattern=_ISSUE_TYPE_COLOR_PATTERN)]
 
 
 def derive_pull_request_state(
@@ -169,6 +189,33 @@ def derive_pull_request_state(
     if normalized == "open":
         return "draft" if draft else "open"
     return "closed"
+
+
+def derive_issue_display_state(
+    *,
+    state: str,
+    state_reason: str | None = None,
+) -> IssueDisplayState:
+    """Derive Metabrowser's three-valued visual issue state.
+
+    Matches GitHub issue badges: ``open`` stays ``open``; closed issues with reason
+    ``not_planned`` or ``duplicate`` render as ``not_planned``; all other closed issues
+    (``completed``, ``reopened``, or omitted reason) render as ``completed``.
+    """
+
+    normalized = state.lower()
+    if normalized not in _KNOWN_ISSUE_STATES:
+        raise ValueError(f"unknown issue state: {state!r}")
+    reason: str | None = None
+    if state_reason is not None and state_reason.strip():
+        reason = state_reason.strip().lower()
+        if reason not in _KNOWN_ISSUE_STATE_REASONS:
+            raise ValueError(f"unknown issue state reason: {state_reason!r}")
+    if normalized == "open":
+        return "open"
+    if reason in ("not_planned", "duplicate"):
+        return "not_planned"
+    return "completed"
 
 
 class _Model(BaseModel):
@@ -336,6 +383,69 @@ class Label(_Model):
     name: str = Field(min_length=1)
     color: LabelColor | None = None
     description: str | None = None
+
+
+class MilestoneSummary(_Model):
+    """Normalized milestone summary shared by repository metadata, lists, and detail rails."""
+
+    number: int = Field(ge=1)
+    title: str = Field(min_length=1, max_length=256)
+    state: Literal["open", "closed"]
+    due_on: UtcTimestamp | None = None
+    open_issues: int | None = Field(default=None, ge=0)
+    closed_issues: int | None = Field(default=None, ge=0)
+
+
+class IssueTypeSummary(_Model):
+    """Normalized GitHub issue type summary (e.g. ``Bug``, ``Feature``, ``Task``)."""
+
+    name: str = Field(min_length=1, max_length=128)
+    color: IssueTypeColor | None = None
+    description: str | None = Field(default=None, max_length=512)
+
+
+class SubIssuesSummary(_Model):
+    """Sub-issue completion counts carried on issue summaries and records."""
+
+    total: int = Field(ge=0)
+    completed: int = Field(ge=0)
+    percent_completed: int = Field(ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _completed_within_total(self) -> SubIssuesSummary:
+        if self.completed > self.total:
+            raise ValueError("completed cannot exceed total")
+        return self
+
+
+class ReactionGroup(_Model):
+    """Non-empty count for one of GitHub's eight standard reactions."""
+
+    content: ReactionContent
+    count: int = Field(ge=1)
+
+
+class LinkedEntityRef(_Model):
+    """Compact cross-reference to a pull request or issue (Development / Relationships)."""
+
+    type: Literal["pull-request", "issue"]
+    number: int = Field(ge=1)
+    title: str
+    state: str
+    state_reason: IssueStateReason | None = None
+    href: str = Field(min_length=1)
+    repository: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_state_by_type(self) -> LinkedEntityRef:
+        if self.type == "pull-request":
+            if self.state not in _KNOWN_PR_STATES:
+                raise ValueError(f"unknown pull-request state: {self.state!r}")
+            if self.state_reason is not None:
+                raise ValueError("state_reason applies only to issues")
+        elif self.state not in _KNOWN_ISSUE_STATES:
+            raise ValueError(f"unknown issue state: {self.state!r}")
+        return self
 
 
 class ObjectHeader(_Model):

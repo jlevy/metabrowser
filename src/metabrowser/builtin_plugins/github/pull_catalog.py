@@ -17,7 +17,7 @@ any catalog row, checkpoint, or generation.
 This build's store is born from the one an earlier version kept
 (:mod:`~metabrowser.builtin_plugins.github.provider_seed`). A private copy of that
 version's catalog, at a version :data:`_UPGRADES` names and with exactly its schema, is
-brought to this one inside the copy (:func:`_stage_candidate`,
+brought to this one (WAL ``CATALOG_SCHEMA = 9``) inside the copy (:func:`_stage_candidate`,
 :func:`_prepare_candidate`, :func:`_upgrade`), so its
 rows, statuses, operational tables, repository metadata, contributor tables, and
 checkpoint come with it, scalar columns and ``pulls_fts`` are backfilled from
@@ -147,9 +147,14 @@ log = logging.getLogger(__name__)
 # metadata and recent release summaries scoped by ``reader``; 8 added
 # ``commit_attributions`` (with ``commit_attributions_reader_login``) and
 # ``contributor_profiles``, strictly decoupled from ``checkpoint.revision``, to persist
-# per-reader GitHub commit-to-login unification and contributor user profiles. Earlier
-# catalogs (1, 3, 4, 5, 6, and 7) are brought to 8 in place (:data:`_UPGRADES`).
-CATALOG_SCHEMA = 8
+# per-reader GitHub commit-to-login unification and contributor user profiles; 9 added
+# the GitHub Issues catalog (``issues`` with 7 secondary indexes, trigger-free external-
+# content ``issues_fts`` + 4 shadow tables, and ``issue_ops``, all decoupled from PR
+# ``checkpoint.revision``) plus symmetric filter/sort scalar columns and 4 secondary
+# indexes on ``pulls`` (``created_at``, ``comments_count``, ``reactions_count``,
+# ``milestone``, ``review_decision``, ``labels_text``, ``assignees_text``). Earlier
+# catalogs (1, 3, 4, 5, 6, 7, and 8) are brought to 9 in place (:data:`_UPGRADES`).
+CATALOG_SCHEMA = 9
 # Version 2 separates each tab's activity cursor from the creation-order backfill.
 CHECKPOINT_SCHEMA = 2
 # 2 added each row's head commit, which a cached record and file list are checked against.
@@ -367,7 +372,6 @@ _FTS_SHADOW_TABLES: Final[tuple[_SchemaEntry, ...]] = (
         "CREATE TABLE 'pulls_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID",
     ),
 )
-_FTS_SHADOW_NAMES: Final[frozenset[str]] = frozenset(name for _, name, _, _ in _FTS_SHADOW_TABLES)
 _SCHEMA_V6: Final[tuple[_SchemaEntry, ...]] = (
     _SCHEMA_V1[0],
     _PULLS_TABLE_V6,
@@ -433,7 +437,215 @@ _CONTRIBUTORS_TABLES: Final[tuple[_SchemaEntry, ...]] = (
     ),
     ("index", "sqlite_autoindex_contributor_profiles_1", "contributor_profiles", None),
 )
-_SCHEMA: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V7 + _CONTRIBUTORS_TABLES
+_SCHEMA_V8: Final[tuple[_SchemaEntry, ...]] = _SCHEMA_V7 + _CONTRIBUTORS_TABLES
+_PULLS_TABLE_V9: Final[_SchemaEntry] = (
+    "table",
+    "pulls",
+    "pulls",
+    "CREATE TABLE pulls("
+    "number INTEGER PRIMARY KEY, "
+    "state TEXT NOT NULL, "
+    "updated_at TEXT NOT NULL, "
+    "body TEXT NOT NULL, "
+    "title TEXT NOT NULL DEFAULT '', "
+    "author TEXT NOT NULL DEFAULT '', "
+    "head_repository TEXT NOT NULL DEFAULT '', "
+    "head_ref TEXT NOT NULL DEFAULT '', "
+    "draft INTEGER NOT NULL DEFAULT 0, "
+    "merged_at TEXT, "
+    "created_at TEXT NOT NULL DEFAULT '', "
+    "comments_count INTEGER NOT NULL DEFAULT 0, "
+    "reactions_count INTEGER NOT NULL DEFAULT 0, "
+    "milestone TEXT NOT NULL DEFAULT '', "
+    "review_decision TEXT NOT NULL DEFAULT '', "
+    "labels_text TEXT NOT NULL DEFAULT '', "
+    "assignees_text TEXT NOT NULL DEFAULT '')",
+)
+_PULLS_V9_INDEXES: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "index",
+        "pulls_created_number",
+        "pulls",
+        "CREATE INDEX pulls_created_number ON pulls(created_at DESC, number DESC)",
+    ),
+    (
+        "index",
+        "pulls_state_created_number",
+        "pulls",
+        "CREATE INDEX pulls_state_created_number ON pulls(state, created_at DESC, number DESC)",
+    ),
+    (
+        "index",
+        "pulls_comments_number",
+        "pulls",
+        "CREATE INDEX pulls_comments_number ON pulls(comments_count DESC, number DESC)",
+    ),
+    (
+        "index",
+        "pulls_reactions_number",
+        "pulls",
+        "CREATE INDEX pulls_reactions_number ON pulls(reactions_count DESC, number DESC)",
+    ),
+    (
+        "index",
+        "pulls_state_milestone",
+        "pulls",
+        "CREATE INDEX pulls_state_milestone ON pulls(state, milestone COLLATE NOCASE)",
+    ),
+    (
+        "index",
+        "pulls_state_review",
+        "pulls",
+        "CREATE INDEX pulls_state_review ON pulls(state, review_decision)",
+    ),
+)
+_ISSUES_TABLES: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "table",
+        "issues",
+        "issues",
+        "CREATE TABLE issues("
+        "number INTEGER PRIMARY KEY, "
+        "state TEXT NOT NULL, "
+        "state_reason TEXT, "
+        "updated_at TEXT NOT NULL, "
+        "created_at TEXT NOT NULL, "
+        "closed_at TEXT, "
+        "comments_count INTEGER NOT NULL DEFAULT 0, "
+        "reactions_count INTEGER NOT NULL DEFAULT 0, "
+        "author TEXT NOT NULL DEFAULT '', "
+        "milestone TEXT NOT NULL DEFAULT '', "
+        "issue_type TEXT NOT NULL DEFAULT '', "
+        "labels_text TEXT NOT NULL DEFAULT '', "
+        "assignees_text TEXT NOT NULL DEFAULT '', "
+        "locked INTEGER NOT NULL DEFAULT 0, "
+        "pinned INTEGER NOT NULL DEFAULT 0, "
+        "title TEXT NOT NULL DEFAULT '', "
+        "body TEXT NOT NULL)",
+    ),
+    (
+        "index",
+        "issues_updated_number",
+        "issues",
+        "CREATE INDEX issues_updated_number ON issues(updated_at DESC, number DESC)",
+    ),
+    (
+        "index",
+        "issues_state_updated_number",
+        "issues",
+        "CREATE INDEX issues_state_updated_number ON issues(state, updated_at DESC, number DESC)",
+    ),
+    (
+        "index",
+        "issues_created_number",
+        "issues",
+        "CREATE INDEX issues_created_number ON issues(created_at DESC, number DESC)",
+    ),
+    (
+        "index",
+        "issues_state_created_number",
+        "issues",
+        "CREATE INDEX issues_state_created_number ON issues(state, created_at DESC, number DESC)",
+    ),
+    (
+        "index",
+        "issues_comments_number",
+        "issues",
+        "CREATE INDEX issues_comments_number ON issues(comments_count DESC, number DESC)",
+    ),
+    (
+        "index",
+        "issues_reactions_number",
+        "issues",
+        "CREATE INDEX issues_reactions_number ON issues(reactions_count DESC, number DESC)",
+    ),
+    (
+        "index",
+        "issues_author_number",
+        "issues",
+        "CREATE INDEX issues_author_number ON issues(author COLLATE NOCASE, number DESC)",
+    ),
+    (
+        "index",
+        "issues_state_milestone",
+        "issues",
+        "CREATE INDEX issues_state_milestone ON issues(state, milestone COLLATE NOCASE)",
+    ),
+    (
+        "index",
+        "issues_state_type",
+        "issues",
+        "CREATE INDEX issues_state_type ON issues(state, issue_type COLLATE NOCASE)",
+    ),
+    (
+        "table",
+        "issue_ops",
+        "issue_ops",
+        "CREATE TABLE issue_ops("
+        "kind TEXT NOT NULL, "
+        "number INTEGER NOT NULL, "
+        "version INTEGER NOT NULL DEFAULT 1, "
+        "updated_at TEXT NOT NULL, "
+        "body TEXT NOT NULL, "
+        "PRIMARY KEY(kind, number))",
+    ),
+    ("index", "sqlite_autoindex_issue_ops_1", "issue_ops", None),
+)
+_ISSUES_FTS_TABLE: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "table",
+        "issues_fts",
+        "issues_fts",
+        "CREATE VIRTUAL TABLE issues_fts USING fts5("
+        "title, author, labels_text, milestone, issue_type, "
+        "content='issues', content_rowid='number', tokenize='unicode61')",
+    ),
+)
+_ISSUES_FTS_SHADOW_TABLES: Final[tuple[_SchemaEntry, ...]] = (
+    (
+        "table",
+        "issues_fts_data",
+        "issues_fts_data",
+        "CREATE TABLE 'issues_fts_data'(id INTEGER PRIMARY KEY, block BLOB)",
+    ),
+    (
+        "table",
+        "issues_fts_idx",
+        "issues_fts_idx",
+        "CREATE TABLE 'issues_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID",
+    ),
+    (
+        "table",
+        "issues_fts_docsize",
+        "issues_fts_docsize",
+        "CREATE TABLE 'issues_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)",
+    ),
+    (
+        "table",
+        "issues_fts_config",
+        "issues_fts_config",
+        "CREATE TABLE 'issues_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID",
+    ),
+)
+_FTS_SHADOW_NAMES: Final[frozenset[str]] = frozenset(
+    name for _, name, _, _ in (*_FTS_SHADOW_TABLES, *_ISSUES_FTS_SHADOW_TABLES)
+)
+_SCHEMA: Final[tuple[_SchemaEntry, ...]] = (
+    _SCHEMA_V1[0],
+    _PULLS_TABLE_V9,
+    *_ACTIVITY_INDEXES,
+    *_PHASE3_INDEXES,
+    *_PULLS_V9_INDEXES,
+    *_FTS_TABLE,
+    *_FTS_SHADOW_TABLES,
+    *_STATUS_TABLE,
+    *_PHASE2_SCHEMA,
+    *_REPO_METADATA_TABLE,
+    *_CONTRIBUTORS_TABLES,
+    *_ISSUES_TABLES,
+    *_ISSUES_FTS_TABLE,
+    *_ISSUES_FTS_SHADOW_TABLES,
+)
 _EXPECTED_SCHEMAS: Final[dict[int, frozenset[_SchemaEntry]]] = {
     1: frozenset(_SCHEMA_V1),
     3: frozenset(_SCHEMA_V4),
@@ -441,6 +653,7 @@ _EXPECTED_SCHEMAS: Final[dict[int, frozenset[_SchemaEntry]]] = {
     5: frozenset(_SCHEMA_V5),
     6: frozenset(_SCHEMA_V6),
     7: frozenset(_SCHEMA_V7),
+    8: frozenset(_SCHEMA_V8),
     CATALOG_SCHEMA: frozenset(_SCHEMA),
 }
 # SQLite's own internal query-planner statistics table created by ``PRAGMA optimize`` on
@@ -899,7 +1112,7 @@ def _state(db: sqlite3.Connection, *, allow_previous: bool = False) -> CatalogSt
         why = _DAMAGED_VERSIONS if _damaged(exc) else f"its versions could not be read: {exc}"
         raise UnknownCatalogError(why) from exc
     if version != CATALOG_SCHEMA and not (
-        version in (3, 4, 5, 6, 7) or (allow_previous and version in _UPGRADES)
+        version in (3, 4, 5, 6, 7, 8) or (allow_previous and version in _UPGRADES)
     ):
         raise CatalogUnusableError("unknown catalog schema")
     user_schema = frozenset(schema) - _SQLITE_INTERNAL_SCHEMA
@@ -958,18 +1171,65 @@ _PHASE3_UPGRADE_STATEMENTS: Final[tuple[str, ...]] = (
     "INSERT INTO pulls_fts(pulls_fts) VALUES('rebuild')",
 )
 
+# In-place upgrade statements from any v6–v8 ``pulls`` layout to v9: add the seven
+# symmetric filter/sort scalar columns on ``pulls`` (producing byte-identical
+# ``sqlite_schema.sql`` to :data:`_PULLS_TABLE_V9`), backfill them from existing
+# ``pulls.body`` JSON without Python UDFs, create the four new ``pulls`` sort indexes,
+# and create the GitHub Issues catalog tables (``issues``, 7 secondary indexes,
+# ``issue_ops``, and trigger-free external-content ``issues_fts``).
+_V9_UPGRADE_STATEMENTS: Final[tuple[str, ...]] = (
+    "ALTER TABLE pulls ADD COLUMN created_at TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE pulls ADD COLUMN comments_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE pulls ADD COLUMN reactions_count INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE pulls ADD COLUMN milestone TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE pulls ADD COLUMN review_decision TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE pulls ADD COLUMN labels_text TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE pulls ADD COLUMN assignees_text TEXT NOT NULL DEFAULT ''",
+    "UPDATE pulls SET "
+    "created_at = CASE WHEN json_valid(body) THEN COALESCE(CAST(json_extract(body, '$.created_at') AS TEXT), '') ELSE '' END, "
+    "comments_count = CASE WHEN json_valid(body) AND typeof(json_extract(body, '$.comments_count')) = 'integer' "
+    "AND json_extract(body, '$.comments_count') >= 0 THEN json_extract(body, '$.comments_count') ELSE 0 END, "
+    "reactions_count = CASE WHEN json_valid(body) AND typeof(json_extract(body, '$.reactions_count')) = 'integer' "
+    "AND json_extract(body, '$.reactions_count') >= 0 THEN json_extract(body, '$.reactions_count') ELSE 0 END, "
+    "milestone = CASE WHEN json_valid(body) AND json_type(body, '$.milestone') = 'object' "
+    "THEN COALESCE(CAST(json_extract(body, '$.milestone.title') AS TEXT), '') "
+    "WHEN json_valid(body) AND json_type(body, '$.milestone') = 'text' "
+    "THEN json_extract(body, '$.milestone') ELSE '' END, "
+    "review_decision = CASE WHEN json_valid(body) AND json_type(body, '$.review_decision') = 'text' "
+    "THEN lower(json_extract(body, '$.review_decision')) ELSE '' END, "
+    "labels_text = CASE WHEN json_valid(body) AND json_type(body, '$.labels') = 'array' THEN COALESCE(("
+    "SELECT char(10) || group_concat(lbl, char(10)) || char(10) FROM ("
+    "SELECT DISTINCT lower(trim(CASE "
+    "WHEN json_each.type = 'text' THEN json_each.value "
+    "WHEN json_each.type = 'object' THEN COALESCE(CAST(json_extract(json_each.value, '$.name') AS TEXT), '') "
+    "ELSE '' END)) AS lbl "
+    "FROM json_each(pulls.body, '$.labels') WHERE lbl <> '' ORDER BY lbl"
+    ")), '') ELSE '' END, "
+    "assignees_text = CASE WHEN json_valid(body) AND json_type(body, '$.assignees') = 'array' THEN COALESCE(("
+    "SELECT char(10) || group_concat(asn, char(10)) || char(10) FROM ("
+    "SELECT DISTINCT lower(trim(CASE "
+    "WHEN json_each.type = 'text' THEN json_each.value "
+    "WHEN json_each.type = 'object' THEN COALESCE(CAST(json_extract(json_each.value, '$.login') AS TEXT), '') "
+    "ELSE '' END)) AS asn "
+    "FROM json_each(pulls.body, '$.assignees') WHERE asn <> '' ORDER BY asn"
+    ")), '') ELSE '' END",
+    *_ddl(_PULLS_V9_INDEXES + _ISSUES_TABLES + _ISSUES_FTS_TABLE),
+)
+
 # The schema each earlier version declares that is brought to this one in place, and the
 # statements that do: 1 ordered by creation and had no ``pull_status``, so its creation
 # index gives way to the activity indexes, ``pull_status``, the v5 operational/blob
 # tables, the v6 scalar columns, indexes, and ``pulls_fts``, the v7 ``repo_metadata``
-# table, and the v8 contributor tables; 3 (rollback) and 4 (WAL) add v5/v6/v7/v8 while
-# advancing to WAL mode + ``user_version = 8``; 5 preserves ``checkpoint``, ``pulls``,
-# ``pull_status``, ``pull_ops``, ``repo_ops``, and ``blob_meta`` while adding v6 + v7 +
-# v8; 6 preserves all v6 tables, indexes, and ``pulls_fts`` while adding ``repo_metadata``
-# and the v8 contributor tables; 7 preserves all v7 tables including ``repo_metadata``
-# while adding ``commit_attributions`` and ``contributor_profiles``. A catalog an earlier
-# release wrote keeps its rows, statuses, operational rows, blob metadata, repository
-# metadata, and checkpoint, and its list is not read again.
+# table, the v8 contributor tables, and the v9 issues catalog and ``pulls`` sort/filter
+# columns; 3 (rollback) and 4 (WAL) add v5/v6/v7/v8/v9 while advancing to WAL mode +
+# ``user_version = 9``; 5 preserves ``checkpoint``, ``pulls``, ``pull_status``,
+# ``pull_ops``, ``repo_ops``, and ``blob_meta`` while adding v6 + v7 + v8 + v9; 6
+# preserves all v6 tables, indexes, and ``pulls_fts`` while adding v7 + v8 + v9; 7
+# preserves all v7 tables including ``repo_metadata`` while adding v8 + v9; 8 preserves
+# all v8 tables including contributor tables while adding the v9 issues catalog and
+# ``pulls`` scalar/index extensions. A catalog an earlier release wrote keeps its rows,
+# statuses, operational rows, blob metadata, repository metadata, contributor tables, and
+# checkpoint, and its list is not read again.
 _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
     1: (
         frozenset(_SCHEMA_V1),
@@ -979,6 +1239,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_V9_UPGRADE_STATEMENTS,
         ),
     ),
     3: (
@@ -988,6 +1249,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_V9_UPGRADE_STATEMENTS,
         ),
     ),
     4: (
@@ -997,6 +1259,7 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_V9_UPGRADE_STATEMENTS,
         ),
     ),
     5: (
@@ -1005,15 +1268,24 @@ _UPGRADES: Final[dict[int, tuple[frozenset[_SchemaEntry], tuple[str, ...]]]] = {
             *_PHASE3_UPGRADE_STATEMENTS,
             *_ddl(_REPO_METADATA_TABLE),
             *_ddl(_CONTRIBUTORS_TABLES),
+            *_V9_UPGRADE_STATEMENTS,
         ),
     ),
     6: (
         frozenset(_SCHEMA_V6),
-        (*_ddl(_REPO_METADATA_TABLE), *_ddl(_CONTRIBUTORS_TABLES)),
+        (
+            *_ddl(_REPO_METADATA_TABLE),
+            *_ddl(_CONTRIBUTORS_TABLES),
+            *_V9_UPGRADE_STATEMENTS,
+        ),
     ),
     7: (
         frozenset(_SCHEMA_V7),
-        _ddl(_CONTRIBUTORS_TABLES),
+        (*_ddl(_CONTRIBUTORS_TABLES), *_V9_UPGRADE_STATEMENTS),
+    ),
+    8: (
+        frozenset(_SCHEMA_V8),
+        _V9_UPGRADE_STATEMENTS,
     ),
 }
 
@@ -1042,6 +1314,7 @@ def _upgrade(db: sqlite3.Connection) -> bool:
         return False
     for statement in statements:
         db.execute(statement)
+    _backfill_v9_sentinels(db)
     db.execute(f"PRAGMA main.user_version={CATALOG_SCHEMA}")
     if version == 1:
         upgraded_state = _state(db, allow_previous=True)
@@ -1284,7 +1557,7 @@ def bear_store(repository: ListedRepository) -> None:
 
 
 def upgrade_catalog(repository: ListedRepository) -> bool:
-    """Prepare an existing v1/v3/v4/v5/v6/v7 cache locally. Return whether the current schema is ready.
+    """Prepare an existing v1/v3/v4/v5/v6/v7/v8 cache locally. Return whether the current schema is ready.
 
     It asks about this build's own catalog, which the upgrade then writes, and never
     about an earlier store a read would answer from.
@@ -2713,6 +2986,42 @@ def catalog_read_v7[T](
         return default
 
 
+def _read_v9_strict[T](
+    home: Path, slug: str, fn: Callable[[sqlite3.Connection], T], *, read_opcodes: int = 100_000
+) -> T:
+    """Run *fn* read-only on a v9+ catalog; raise ``FileNotFoundError`` if absent or ``< v9``."""
+
+    def query(db: sqlite3.Connection) -> T:
+        db.execute("BEGIN")
+        _state(db, allow_previous=True)
+        version = db.execute("PRAGMA main.user_version").fetchone()[0]
+        if type(version) is not int or version < 9:
+            raise FileNotFoundError("the catalog has not upgraded to issues tables yet")
+        return fn(db)
+
+    return _read(home, slug, query, read_opcodes=read_opcodes)
+
+
+def catalog_read_v9[T](
+    home: Path,
+    slug: str,
+    fn: Callable[[sqlite3.Connection], T],
+    *,
+    default: T,
+    strict: bool = False,
+    read_opcodes: int = 100_000,
+) -> T:
+    """Run *fn* read-only on v9 tables with zero disk mutations; return *default* if absent."""
+    try:
+        return _read_v9_strict(home, slug, fn, read_opcodes=read_opcodes)
+    except FileNotFoundError:
+        return default
+    except (PrivateStorageError, OSError, sqlite3.Error, ValueError):
+        if strict:
+            raise
+        return default
+
+
 def catalog_read_snapshot[T](
     home: Path,
     slug: str,
@@ -2821,6 +3130,80 @@ def update_pull_op[T](
         if new_body is None:
             return held, value
         return upsert_pull_op(db, kind, number, new_body), value
+
+    return catalog_write_tx(home, slug, apply, source_label=source_label)
+
+
+def select_issue_op(db: sqlite3.Connection, kind: str, number: int) -> OpRow | None:
+    """Read one ``issue_ops`` row inside an open transaction."""
+    row = db.execute(
+        "SELECT version, updated_at, body FROM issue_ops WHERE kind = ? AND number = ?",
+        (kind, number),
+    ).fetchone()
+    return _row_to_op(row)
+
+
+def upsert_issue_op(
+    db: sqlite3.Connection, kind: str, number: int, body: str, *, updated_at: str | None = None
+) -> OpRow:
+    """Upsert one ``issue_ops`` row inside ``BEGIN IMMEDIATE``, incrementing ``version``."""
+    stamp = _op_updated_at() if updated_at is None else updated_at
+    row = db.execute(
+        "INSERT INTO issue_ops(kind, number, version, updated_at, body) VALUES(?, ?, 1, ?, ?) "
+        "ON CONFLICT(kind, number) DO UPDATE SET "
+        "version = issue_ops.version + 1, updated_at = excluded.updated_at, body = excluded.body "
+        "RETURNING version, updated_at, body",
+        (kind, number, stamp, body),
+    ).fetchone()
+    return OpRow(version=int(row[0]), updated_at=str(row[1]), body=str(row[2]))
+
+
+def read_issue_op(
+    home: Path, slug: str, kind: str, number: int, *, strict: bool = False
+) -> OpRow | None:
+    """Read one ``issue_ops`` row with zero filesystem side effects."""
+    return catalog_read_v9(
+        home, slug, lambda db: select_issue_op(db, kind, number), default=None, strict=strict
+    )
+
+
+def read_issue_op_stamp(home: Path, slug: str, kind: str, number: int) -> OpStamp | None:
+    """Read ``(version, updated_at)`` of one ``issue_ops`` row without transferring its body."""
+
+    def query(db: sqlite3.Connection) -> OpStamp | None:
+        row = db.execute(
+            "SELECT version, updated_at FROM issue_ops WHERE kind = ? AND number = ?",
+            (kind, number),
+        ).fetchone()
+        if row is None or type(row[0]) is not int or not isinstance(row[1], str):
+            return None
+        return (row[0], row[1])
+
+    return catalog_read_v9(home, slug, query, default=None)
+
+
+def write_issue_op(home: Path, slug: str, kind: str, number: int, body: str) -> OpRow:
+    """Unconditionally upsert one ``issue_ops`` row without touching ``checkpoint``."""
+    return catalog_write_tx(home, slug, lambda db: upsert_issue_op(db, kind, number, body))
+
+
+def update_issue_op[T](
+    home: Path,
+    slug: str,
+    kind: str,
+    number: int,
+    fn: Callable[[sqlite3.Connection, OpRow | None], tuple[str | None, T]],
+    *,
+    source_label: str | None = None,
+) -> tuple[OpRow | None, T]:
+    """Run an atomic read-modify-write on ``issue_ops(kind, number)`` without touching ``checkpoint``."""
+
+    def apply(db: sqlite3.Connection) -> tuple[OpRow | None, T]:
+        held = select_issue_op(db, kind, number)
+        new_body, value = fn(db, held)
+        if new_body is None:
+            return held, value
+        return upsert_issue_op(db, kind, number, new_body), value
 
     return catalog_write_tx(home, slug, apply, source_label=source_label)
 
@@ -3115,7 +3498,72 @@ def catalog_statuses(home: Path, slug: str, numbers: tuple[int, ...]) -> Catalog
         return CatalogStatuses(None, {}, {})
 
 
-def _row_scalars(row: PullListRow) -> tuple[str, str, str, str, int, str | None]:
+def encode_sentinel_terms(terms: Sequence[str]) -> str:
+    """Encode exact-match filter tokens as ``\\n<sorted lower terms>\\n`` (or ``''``).
+
+    Wrapping each token in ``\\n`` sentinels guarantees ``INSTR(col, '\\nbug\\n') > 0``
+    matches label ``"bug"`` without ever false-matching ``"debug"``. Embedded line
+    breaks are collapsed to spaces so one token can never split into two sentinels.
+    """
+    cleaned: set[str] = set()
+    for term in terms:
+        if not term:
+            continue
+        normalized = term.replace("\r", " ").replace("\n", " ").strip().lower()
+        if normalized:
+            cleaned.add(normalized)
+    if not cleaned:
+        return ""
+    return "\n" + "\n".join(sorted(cleaned)) + "\n"
+
+
+def _backfill_v9_sentinels(db: sqlite3.Connection) -> None:
+    """Backfill ``pulls.labels_text`` and ``pulls.assignees_text`` with Python Unicode folding.
+
+    SQLite's built-in ``lower()`` folds only ASCII ``A-Z`` and subquery ``ORDER BY`` is not
+    guaranteed into ``group_concat``. Recomputing sentinels via :func:`encode_sentinel_terms`
+    in the upgrade transaction guarantees upgraded rows match freshly written v9 rows
+    byte-for-byte for Unicode labels and assignees.
+    """
+    updates: list[tuple[str, str, int]] = []
+    for number, body in db.execute("SELECT number, body FROM pulls").fetchall():
+        if not isinstance(number, int) or not isinstance(body, str):
+            continue
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        raw_labels = parsed.get("labels")
+        label_terms: list[str] = []
+        if isinstance(raw_labels, list):
+            for entry in raw_labels:
+                if isinstance(entry, str):
+                    label_terms.append(entry)
+                elif isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                    label_terms.append(entry["name"])
+        raw_assignees = parsed.get("assignees")
+        assignee_terms: list[str] = []
+        if isinstance(raw_assignees, list):
+            for entry in raw_assignees:
+                if isinstance(entry, str):
+                    assignee_terms.append(entry)
+                elif isinstance(entry, dict) and isinstance(entry.get("login"), str):
+                    assignee_terms.append(entry["login"])
+        updates.append(
+            (encode_sentinel_terms(label_terms), encode_sentinel_terms(assignee_terms), number)
+        )
+    if updates:
+        db.executemany(
+            "UPDATE pulls SET labels_text = ?, assignees_text = ? WHERE number = ?",
+            updates,
+        )
+
+
+def _row_scalars(
+    row: PullListRow,
+) -> tuple[str, str, str, str, int, str | None, str, int, int, str, str, str, str]:
     """Extract indexed scalar columns persisted beside ``pulls.body``."""
     return (
         row.title,
@@ -3124,6 +3572,13 @@ def _row_scalars(row: PullListRow) -> tuple[str, str, str, str, int, str | None]
         row.head_ref,
         int(row.draft),
         row.merged_at,
+        row.created_at,
+        0,
+        0,
+        "",
+        "",
+        encode_sentinel_terms(row.labels),
+        "",
     )
 
 
@@ -3333,15 +3788,34 @@ def _commit(
                             changed.add(name)
                     old_fts = None
                 counts[row.state] += 1
-                title, author, head_repository, head_ref, draft, merged_at = _row_scalars(row)
+                (
+                    title,
+                    author,
+                    head_repository,
+                    head_ref,
+                    draft,
+                    merged_at,
+                    created_at,
+                    comments_count,
+                    reactions_count,
+                    milestone,
+                    review_decision,
+                    labels_text,
+                    assignees_text,
+                ) = _row_scalars(row)
                 db.execute(
                     "INSERT INTO pulls("
-                    "number,state,updated_at,body,title,author,head_repository,head_ref,draft,merged_at"
-                    ") VALUES(?,?,?,?,?,?,?,?,?,?) "
+                    "number,state,updated_at,body,title,author,head_repository,head_ref,draft,merged_at,"
+                    "created_at,comments_count,reactions_count,milestone,review_decision,labels_text,assignees_text"
+                    ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(number) DO UPDATE SET "
                     "state=excluded.state,updated_at=excluded.updated_at,body=excluded.body,"
                     "title=excluded.title,author=excluded.author,head_repository=excluded.head_repository,"
-                    "head_ref=excluded.head_ref,draft=excluded.draft,merged_at=excluded.merged_at",
+                    "head_ref=excluded.head_ref,draft=excluded.draft,merged_at=excluded.merged_at,"
+                    "created_at=excluded.created_at,comments_count=excluded.comments_count,"
+                    "reactions_count=excluded.reactions_count,milestone=excluded.milestone,"
+                    "review_decision=excluded.review_decision,labels_text=excluded.labels_text,"
+                    "assignees_text=excluded.assignees_text",
                     (
                         row.number,
                         row.state,
@@ -3353,6 +3827,13 @@ def _commit(
                         head_ref,
                         draft,
                         merged_at,
+                        created_at,
+                        comments_count,
+                        reactions_count,
+                        milestone,
+                        review_decision,
+                        labels_text,
+                        assignees_text,
                     ),
                 )
                 _sync_pulls_fts_row(db, row.number, old_fts, (title, author, head_ref))
