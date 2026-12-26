@@ -1605,6 +1605,29 @@ def test_a_read_is_one_moment_whatever_else_its_process_looks_at_meanwhile(
     assert answers == {"first": [0, 1, 2], "second": [0, 1, 2, 100]}
 
 
+@pytest.mark.usefixtures("leases_released")
+def test_a_read_its_owner_holds_off_gives_up_saying_what_held_it_up(
+    theirs: tuple[Path, str, str],
+) -> None:
+    """A read that gave up keeps what stopped its last try, as its cause and in its words.
+
+    The owner holds the lock that every read of another process takes first, and changes
+    nothing. So the error, and the log line made of it, names that lock and not a change,
+    and SQLite's own error is still in its chain.
+    """
+
+    home, relative, _target = theirs
+    with owned_by_another_process(home / relative, _ONE_MORE, reads_held_off=True):
+        with pytest.raises(ReadRaceError) as gave_up:
+            LOCAL_SQLITE_POOL.read(home, relative, _made_in, turn_until=time.monotonic())
+    last = gave_up.value.__cause__
+    assert isinstance(last, local_sqlite._RetryableReadError)  # pyright: ignore[reportPrivateUsage]
+    assert str(gave_up.value).endswith(str(last))
+    busy = last.__cause__
+    assert isinstance(busy, sqlite3.OperationalError)
+    assert busy.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+
+
 @pytest.mark.parametrize("second", _LOOKS)
 @pytest.mark.usefixtures("leases_released")
 def test_a_look_that_cannot_have_its_turn_says_the_database_is_in_use(

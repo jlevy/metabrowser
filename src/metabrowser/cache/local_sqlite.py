@@ -223,9 +223,10 @@ class DirLockTimeoutError(TimeoutError):
 
 
 class ReadRaceError(sqlite3.OperationalError):
-    """A lock-free read met a writer's changes on every try until its retry budget ended.
+    """A read met a writer's changes or locks on every try until its retry budget ended.
 
     It says the database's owner is writing, and nothing about what the database holds.
+    What stopped the last try is its cause, and ends its message.
     """
 
 
@@ -264,9 +265,9 @@ def _run_retried[T](attempt: Callable[[], T], *, deadline: float | None = None) 
     while True:
         try:
             return attempt()
-        except _RetryableReadError:
+        except _RetryableReadError as exc:
             if time.monotonic() >= retry_deadline:
-                raise ReadRaceError("database changed during read") from None
+                raise ReadRaceError(f"the database stayed busy or kept changing: {exc}") from exc
             _sleep_cancelable(min(wait, max(0.0, retry_deadline - time.monotonic())))
             wait = min(wait * 2, sqlite_access.RETRY_MAX_SECONDS)
 
