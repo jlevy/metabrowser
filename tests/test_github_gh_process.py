@@ -71,7 +71,8 @@ def _production_queries() -> list[str]:
     ]
     cores = [pull_cores._batch_query(count) for count in (1, 2, 25)]  # pyright: ignore[reportPrivateUsage]
     timeline = pull_timeline._QUERY  # pyright: ignore[reportPrivateUsage]
-    return [timeline, pulls._CORE_QUERY, *lists, *cores]  # pyright: ignore[reportPrivateUsage]
+    timeline_cont = pull_timeline._CONTINUATION_QUERY  # pyright: ignore[reportPrivateUsage]
+    return [timeline, timeline_cont, pulls._CORE_QUERY, *lists, *cores]  # pyright: ignore[reportPrivateUsage]
 
 
 def test_every_query_the_plugin_sends_is_admitted() -> None:

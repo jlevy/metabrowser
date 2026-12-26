@@ -23,7 +23,7 @@ status: 200
   "stack": 70,
   "carrier": 10,
   "carrier_url": "https://github.com/octo/demo/pull/10",
-  "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+  "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
   "state": "ready",
   "comparison": {
     "merge_base": "<base>",
@@ -248,7 +248,7 @@ status: 200
   "stack": 70,
   "carrier": 10,
   "carrier_url": "https://github.com/octo/demo/pull/10",
-  "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+  "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
   "state": "ready",
   "comparison": {
     "merge_base": "<base>",
@@ -448,7 +448,7 @@ status: 200
   "stack": 70,
   "carrier": 10,
   "carrier_url": "https://github.com/octo/demo/pull/10",
-  "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+  "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
   "state": "step_not_found"
 }
 --- stderr ---
@@ -462,7 +462,7 @@ status: 200
 {
   "number": 10,
   "fetched_at": "2026-09-17T12:00:00Z",
-  "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+  "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
   "part": "body",
   "html": "\n<div><div><p>Not ready.</p></div></div>",
   "assets": {
@@ -632,7 +632,7 @@ status: 200
   "stack": 73,
   "carrier": 8,
   "carrier_url": "https://github.com/octo/demo/pull/8",
-  "record_revision": "f4e61e54ea6acf066c241e6ffb434eadd7188c3de9848c1d4dc3ed3166ba4b25",
+  "record_revision": "87e28400bda53f98697c3712561bc4cae5d977c98630c9fce2be3fdb20d3f672",
   "state": "stale",
   "stale": {
     "guide": {
@@ -890,7 +890,7 @@ status: 200
   "stack": 70,
   "carrier": 10,
   "carrier_url": "https://github.com/octo/demo/pull/10",
-  "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+  "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
   "state": "ready",
   "comparison": {
     "merge_base": "<base>",
@@ -1077,7 +1077,7 @@ status: 200
   "stack": 70,
   "carrier": 10,
   "carrier_url": "https://github.com/octo/demo/pull/10",
-  "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+  "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
   "state": "stack_moved"
 }
 --- stderr ---
@@ -1103,7 +1103,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4",
+    "record_revision": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -1119,7 +1119,7 @@ status: 202
     "size_route": "/api/plugin/github/pull-size?number=10&left=<topic>&right=<draft_head>&store=<STORE>",
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 10,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -1156,6 +1156,22 @@ status: 202
         ],
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -1277,7 +1293,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "1df47b5d9e740f6661b862bba5b5dd1800cf45808fa1d70962db322b9563a9f4",
+  "record_revision": "ced654f4ac44e8d19b3934c365cfd4b02778f60abb02e369cab2a609837347c1",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1293,7 +1309,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=10&left=<topic>&right=<draft_head>&store=<STORE>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1330,6 +1346,22 @@ status: 200
       ],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -1397,7 +1429,7 @@ status: 200
   "stack": 70,
   "carrier": 10,
   "carrier_url": "https://github.com/octo/demo/pull/10",
-  "record_revision": "1df47b5d9e740f6661b862bba5b5dd1800cf45808fa1d70962db322b9563a9f4",
+  "record_revision": "ced654f4ac44e8d19b3934c365cfd4b02778f60abb02e369cab2a609837347c1",
   "state": "stack_moved"
 }
 --- stderr ---
@@ -1750,7 +1782,7 @@ status: 200
   "stack": 74,
   "carrier": 7,
   "carrier_url": "https://github.com/octo/demo/pull/7",
-  "record_revision": "f704a54a7f7540c879d8976e123b50e4a04323c03bd76a38e993e6c912d84672",
+  "record_revision": "c1a0a925e95961473e8e5f5130c5f88c515394be56057c9537c274512e0833e1",
   "state": "invalid",
   "message": "Use one stack-review block in the pull request description."
 }

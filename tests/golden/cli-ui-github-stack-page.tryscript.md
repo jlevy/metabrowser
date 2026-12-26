@@ -989,7 +989,7 @@ $ node tests/dom/github-stack-page-session.js
       "route": "/api/plugin/github/pull-refresh",
       "body": {
         "number": 10,
-        "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+        "held": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43"
       }
     },
     {
@@ -1001,7 +1001,7 @@ $ node tests/dom/github-stack-page-session.js
       "route": "/api/plugin/github/pull-refresh",
       "body": {
         "number": 10,
-        "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+        "held": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43"
       }
     },
     {
@@ -1013,7 +1013,7 @@ $ node tests/dom/github-stack-page-session.js
       "route": "/api/plugin/github/pull-refresh",
       "body": {
         "number": 10,
-        "held": "161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4"
+        "held": "e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43"
       }
     }
   ],

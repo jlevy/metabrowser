@@ -3,7 +3,7 @@ tests/test_github_provider_shapes.py reads them. The digest is PROVIDER_SHAPES i
 src/metabrowser/builtin_plugins/github/provider_format.py, an input of the
 provider format's id: a store is shared only by builds with these shapes.
 
-shapes 9588cd6754e8c67c28271b6afe0eace0fabba4d458867d299e95fcef951dacae
+shapes 79c50213f396aa41be765ebf39655bd3cae2123f0218adf69822bf64f06ffe08
 
 Kept, each with every model it holds:
 
@@ -12,6 +12,8 @@ Kept, each with every model it holds:
   contributors._ContributorsRefreshOp: the outcome of a contributors refresh
   issue_catalog.IssueCatalogState: the issues catalog's checkpoint
   issue_list.IssueListRow: an issue's row in the list
+  issue_record.IssueRecord: an issue's record, a payload
+  issue_timeline._StoredIssueTimeline: an issue's timeline, a payload
   provider_seed.StoreBirth: the record that a store was reset, format.json
   pull_catalog.CatalogRefreshTiming: how long a list refresh took
   pull_catalog.CatalogState: the catalog's checkpoint
@@ -157,6 +159,101 @@ issue_list.IssueListRow
   title: str {max_length=1024}
   updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
 
+issue_record.IssueDetail
+  config extra='forbid'
+  active_lock_reason: str {max_length=1024} | none = None
+  assignees: tuple[pull_record.ActorSummary, ...] = ()
+  author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] = 'none'
+  author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
+  body: str
+  body_truncated: bool
+  closed_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  closed_by: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  closed_by_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  comments_count: int {ge=0} = 0
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  html_url: str {AfterValidator _require_github_https_url}
+  issue_type: metabrowser.objects.common.IssueTypeSummary | none = None
+  labels: tuple[pull_record.PullLabel, ...] {max_length=100; BeforeValidator bare_labels} = ()
+  last_edited_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  linked_prs: tuple[metabrowser.objects.common.LinkedEntityRef, ...] {max_length=20} = ()
+  locked: bool = False
+  milestone: metabrowser.objects.common.MilestoneSummary | none = None
+  number: int {ge=1}
+  parent_issue: issue_record.SubIssueItem | none = None
+  participants: tuple[pull_record.ActorSummary, ...] = ()
+  pinned: bool = False
+  reactions: tuple[metabrowser.objects.common.ReactionGroup, ...] = ()
+  state: literal['open', 'closed']
+  state_reason: literal['completed', 'not_planned', 'reopened', 'duplicate'] | none = None
+  sub_issues: tuple[issue_record.SubIssueItem, ...] {max_length=50} = ()
+  sub_issues_completed: int {ge=0} = 0
+  sub_issues_total: int {ge=0} = 0
+  title: str
+  updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  checked after by _validate_linked_prs on linked_prs
+
+issue_record.IssueRecord
+  config extra='forbid'
+  comments: tuple[issue_record.IssueRecordComment, ...] {max_length=1000}
+  enriched: bool = False
+  etags: dict[str {max_length=512}, str {max_length=300}] {max_length=64}
+  fetched_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  issue: issue_record.IssueDetail
+  number: int {ge=1}
+  projection_version: int {ge=0, le=1} = 0
+  reader: str {pattern='^gh:[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'}
+  schema_version: int
+  source: str {max_length=4096, pattern='^https://'}
+  truncated: issue_record.IssueTruncation
+
+issue_record.IssueRecordComment
+  config extra='forbid'
+  author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] = 'none'
+  author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
+  body: str
+  body_truncated: bool
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  html_url: str {AfterValidator _require_github_https_url} | none = None
+  id: int
+  is_minimized: bool = False
+  last_edited_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  minimized_reason: str {max_length=1024} | none = None
+  reactions: tuple[metabrowser.objects.common.ReactionGroup, ...] = ()
+  updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+
+issue_record.IssueTruncation
+  config extra='forbid'
+  comments: bool
+  text: bool
+
+issue_record.SubIssueItem
+  config extra='forbid'
+  html_url: str {AfterValidator _require_github_https_url} | none = None
+  number: int {ge=1}
+  state: literal['open', 'closed']
+  state_reason: literal['completed', 'not_planned', 'reopened', 'duplicate'] | none = None
+  title: str
+
+issue_timeline._IssueTimeline
+  config extra='forbid', strict=True
+  comment_meta: dict[str, timeline_events.CommentEnrichment] {left out of what is written when its exclude_if says so} = (made when absent)
+  description_edited_at: (str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none) {left out of what is written when its exclude_if says so} = None
+  events: tuple[(timeline_events.TimelineCommitEvent | timeline_events.TimelineDiscussionEvent | timeline_events.TimelineLifecycleEvent | timeline_events.TimelineLabelEvent | timeline_events.TimelineAssignEvent | timeline_events.TimelineMilestoneEvent | timeline_events.TimelineRenameEvent | timeline_events.TimelineRefEvent | timeline_events.TimelineReviewRequestEvent | timeline_events.TimelineCrossRefEvent | timeline_events.TimelineCommitRefEvent | timeline_events.TimelineIssueTypeEvent | timeline_events.TimelineSubIssueEvent) {told apart by kind}, ...] {max_length=200} = ()
+  record_revision: str {pattern='^[0-9a-f]{64}$'}
+  retry_after_s: (int | none) {ge=1, le=3600; left out of what is written when its exclude_if says so} = None
+  retryable: (literal[True] | none) {left out of what is written when its exclude_if says so} = None
+  state: literal['complete', 'partial', 'unavailable']
+
+issue_timeline._StoredIssueTimeline
+  config extra='forbid', strict=True
+  discussion_revision: str {pattern='^[0-9a-f]{64}$'}
+  timeline: issue_timeline._IssueTimeline
+
 metabrowser.objects.common.Actor
   config extra='forbid'
   avatar_url: str | none = None
@@ -177,6 +274,17 @@ metabrowser.objects.common.Label
   description: str | none = None
   name: str {min_length=1}
 
+metabrowser.objects.common.LinkedEntityRef
+  config extra='forbid'
+  href: str {min_length=1}
+  number: int {ge=1}
+  repository: str | none = None
+  state: str
+  state_reason: literal['completed', 'not_planned', 'reopened', 'duplicate'] | none = None
+  title: str
+  type: literal['pull-request', 'issue']
+  checked after by _validate_state_by_type
+
 metabrowser.objects.common.MilestoneSummary
   config extra='forbid'
   closed_issues: (int | none) {ge=0} = None
@@ -185,6 +293,11 @@ metabrowser.objects.common.MilestoneSummary
   open_issues: (int | none) {ge=0} = None
   state: literal['open', 'closed']
   title: str {max_length=256, min_length=1}
+
+metabrowser.objects.common.ReactionGroup
+  config extra='forbid'
+  content: literal['+1', '-1', 'laugh', 'hooray', 'confused', 'heart', 'rocket', 'eyes']
+  count: int {ge=1}
 
 metabrowser.objects.common.SubIssuesSummary
   config extra='forbid'
@@ -351,6 +464,12 @@ pull_list.PullListRow
   updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   checked before by _coerce_legacy_labels on labels
 
+pull_record.ActorSummary
+  config extra='forbid'
+  avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  is_bot: bool = False
+  login: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'}
+
 pull_record.Comparison
   config extra='forbid'
   base: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'}
@@ -361,11 +480,15 @@ pull_record.Comparison
 pull_record.IssueComment
   config extra='forbid'
   author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] = 'none'
   author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
   body: str
   body_truncated: bool
   created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  html_url: str {AfterValidator _require_github_https_url} | none = None
   id: int
+  reactions: tuple[metabrowser.objects.common.ReactionGroup, ...] = ()
   updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
 
 pull_record.PullLabel
@@ -381,7 +504,7 @@ pull_record.PullRecord
   fetched_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   issue_comments: tuple[pull_record.IssueComment, ...] {max_length=1000}
   number: int {ge=1}
-  projection_version: int {ge=0, le=2} = 0
+  projection_version: int {ge=0, le=3} = 0
   pull: pull_record.PullRequest
   reader: str {pattern='^gh:[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'}
   review_comments: tuple[pull_record.ReviewComment, ...] {max_length=1000}
@@ -395,7 +518,7 @@ pull_record.PullRefreshStamp
   config extra='forbid'
   at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   message: str {max_length=1000} | none = None
-  outcome: literal['succeeded'] | literal['object_corrupt', 'commits_unavailable', 'comparison_too_large', 'gh_missing', 'gh_stack_missing', 'gh_too_old', 'not_logged_in', 'rate_limited', 'not_found_or_private', 'network_error', 'github_unavailable', 'gh_failed', 'account_changed', 'head_mismatch', 'fetch_failed', 'refreshing_elsewhere', 'lender_missing', 'git_failed', 'record_too_large', 'cache_unwritable', 'newer_cache', 'unknown_cache', 'not_github'] | literal['unreadable']
+  outcome: literal['succeeded'] | literal['object_corrupt', 'commits_unavailable', 'comparison_too_large', 'gh_missing', 'gh_stack_missing', 'gh_too_old', 'not_logged_in', 'rate_limited', 'not_found_or_private', 'is_pull_request', 'network_error', 'github_unavailable', 'gh_failed', 'account_changed', 'head_mismatch', 'fetch_failed', 'refreshing_elsewhere', 'lender_missing', 'git_failed', 'record_too_large', 'cache_unwritable', 'newer_cache', 'unknown_cache', 'not_github'] | literal['unreadable']
   reader: str {pattern='^gh:[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'} | none = None
   reset_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
   checked after by _a_real_moment on reset_at, at
@@ -409,8 +532,12 @@ pull_record.PullRefreshTiming
 
 pull_record.PullRequest
   config extra='forbid'
+  active_lock_reason: str {max_length=1024} | none = None
+  assignees: tuple[pull_record.ActorSummary, ...] = ()
   author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] = 'none'
   author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
   base: pull_record.PullSide
   body: str
   body_truncated: bool
@@ -421,12 +548,18 @@ pull_record.PullRequest
   head: pull_record.PullSide
   html_url: str {max_length=4096, pattern='^https://'}
   labels: tuple[pull_record.PullLabel, ...] {max_length=100; BeforeValidator bare_labels}
+  locked: bool = False
   merge_commit_sha: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none
   merged: bool
   merged_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none
   merged_by: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
   merged_by_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  milestone: metabrowser.objects.common.MilestoneSummary | none = None
   number: int {ge=1}
+  participants: tuple[pull_record.ActorSummary, ...] = ()
+  reactions: tuple[metabrowser.objects.common.ReactionGroup, ...] = ()
+  requested_reviewers: tuple[pull_record.ActorSummary, ...] = ()
+  requested_teams: tuple[pull_record.TeamSummary, ...] = ()
   state: literal['open', 'closed']
   title: str
   updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
@@ -440,10 +573,13 @@ pull_record.PullSide
 pull_record.Review
   config extra='forbid'
   author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] = 'none'
   author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
   body: str
   body_truncated: bool
   commit_id: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none
+  html_url: str {AfterValidator _require_github_https_url} | none = None
   id: int
   state: str {max_length=1024}
   submitted_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none
@@ -451,13 +587,16 @@ pull_record.Review
 pull_record.ReviewComment
   config extra='forbid'
   author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] = 'none'
   author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
   body: str
   body_truncated: bool
   commit_id: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'}
   created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   diff_hunk: str
   diff_hunk_truncated: bool
+  html_url: str {AfterValidator _require_github_https_url} | none = None
   id: int
   in_reply_to: int | none
   line: int | none
@@ -465,10 +604,16 @@ pull_record.ReviewComment
   original_line: int | none
   original_start_line: int | none
   path: str {max_length=4096}
+  reactions: tuple[metabrowser.objects.common.ReactionGroup, ...] = ()
   review_id: int | none
   side: literal['LEFT', 'RIGHT'] | none
   start_line: int | none
   updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+
+pull_record.TeamSummary
+  config extra='forbid'
+  name: str {max_length=1024}
+  slug: str {max_length=1024}
 
 pull_record.Truncation
   config extra='forbid'
@@ -626,24 +771,12 @@ pull_status_store.StatusOutcome
   config extra='forbid'
   at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   message: str {max_length=1000} | none = None
-  outcome: literal['succeeded'] | literal['object_corrupt', 'commits_unavailable', 'comparison_too_large', 'gh_missing', 'gh_stack_missing', 'gh_too_old', 'not_logged_in', 'rate_limited', 'not_found_or_private', 'network_error', 'github_unavailable', 'gh_failed', 'account_changed', 'head_mismatch', 'fetch_failed', 'refreshing_elsewhere', 'lender_missing', 'git_failed', 'record_too_large', 'cache_unwritable', 'newer_cache', 'unknown_cache', 'not_github'] | literal['unreadable']
+  outcome: literal['succeeded'] | literal['object_corrupt', 'commits_unavailable', 'comparison_too_large', 'gh_missing', 'gh_stack_missing', 'gh_too_old', 'not_logged_in', 'rate_limited', 'not_found_or_private', 'is_pull_request', 'network_error', 'github_unavailable', 'gh_failed', 'account_changed', 'head_mismatch', 'fetch_failed', 'refreshing_elsewhere', 'lender_missing', 'git_failed', 'record_too_large', 'cache_unwritable', 'newer_cache', 'unknown_cache', 'not_github'] | literal['unreadable']
   reader: str {pattern='^gh:[A-Za-z0-9][A-Za-z0-9_-]{0,99}$'} | none = None
   reset_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
   started_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   checked after by _a_real_moment on reset_at, at
   checked after by _a_real_start on started_at
-
-pull_timeline._Commit
-  config extra='forbid', strict=True
-  committed_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none
-  kind: literal['commit'] = 'commit'
-  oid: str {pattern='^[0-9a-f]{40}$'}
-  subject: str {max_length=240}
-
-pull_timeline._Discussion
-  config extra='forbid', strict=True
-  id: str {pattern='^[1-9][0-9]{0,19}$'}
-  kind: literal['comment', 'review']
 
 pull_timeline._StoredTimeline
   config extra='forbid', strict=True
@@ -652,11 +785,17 @@ pull_timeline._StoredTimeline
 
 pull_timeline._Timeline
   config extra='forbid', strict=True
-  events: tuple[(pull_timeline._Commit | pull_timeline._Discussion) {told apart by kind}, ...] {max_length=200} = ()
+  closing_issues: tuple[metabrowser.objects.common.LinkedEntityRef, ...] {left out of what is written when its exclude_if says so} = ()
+  comment_meta: dict[str, timeline_events.CommentEnrichment] {left out of what is written when its exclude_if says so} = (made when absent)
+  description_edited_at: (str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none) {left out of what is written when its exclude_if says so} = None
+  description_reactions: tuple[metabrowser.objects.common.ReactionGroup, ...] {left out of what is written when its exclude_if says so} = ()
+  events: tuple[(timeline_events.TimelineCommitEvent | timeline_events.TimelineDiscussionEvent | timeline_events.TimelineLifecycleEvent | timeline_events.TimelineLabelEvent | timeline_events.TimelineAssignEvent | timeline_events.TimelineMilestoneEvent | timeline_events.TimelineRenameEvent | timeline_events.TimelineRefEvent | timeline_events.TimelineReviewRequestEvent | timeline_events.TimelineCrossRefEvent | timeline_events.TimelineCommitRefEvent | timeline_events.TimelineIssueTypeEvent | timeline_events.TimelineSubIssueEvent) {told apart by kind}, ...] {max_length=200} = ()
   record_revision: str {pattern='^[0-9a-f]{64}$'}
   retry_after_s: (int | none) {ge=1, le=3600; left out of what is written when its exclude_if says so} = None
   retryable: (literal[True] | none) {left out of what is written when its exclude_if says so} = None
+  review_threads: tuple[timeline_events.ReviewThreadState, ...] {left out of what is written when its exclude_if says so} = ()
   state: literal['complete', 'partial', 'unavailable']
+  checked after by _validate_closing_issues on closing_issues
 
 refresh_metrics.GitHubAnswers
   config extra='forbid', strict=True
@@ -758,3 +897,162 @@ repo_metadata.RepositoryStanding
   topics: tuple[str, ...] {max_length=20} = ()
   visibility: literal['public', 'private', 'internal']
   watchers: int {ge=0}
+
+timeline_events.CommentEnrichment
+  config extra='forbid', strict=True
+  is_minimized: bool {left out of what is written when its exclude_if says so} = False
+  last_edited_at: (str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none) {left out of what is written when its exclude_if says so} = None
+  minimized_reason: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+
+timeline_events.ReviewThreadState
+  config extra='forbid', strict=True
+  is_outdated: bool = False
+  is_resolved: bool
+  resolved_by: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  resolved_by_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  root_comment_id: str {pattern='^[1-9][0-9]{0,19}$'}
+
+timeline_events.TimelineAssignEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  assignee: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  assignee_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['assigned', 'unassigned']
+
+timeline_events.TimelineCommitEvent
+  config extra='forbid', strict=True
+  author: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  author_avatar_url: (str | none) {BeforeValidator avatar_url; left out of what is written when its exclude_if says so} = None
+  committed_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none
+  kind: literal['commit'] = 'commit'
+  oid: str {pattern='^[0-9a-f]{40}$'}
+  status_state: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  subject: str {max_length=240}
+
+timeline_events.TimelineCommitRefEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  commit_message: str {max_length=1024} = ''
+  commit_oid: str {pattern='^[0-9a-f]{40}$'}
+  commit_repository: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  commit_url: (str {AfterValidator _require_github_https_url} | none) {left out of what is written when its exclude_if says so} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['referenced'] = 'referenced'
+
+timeline_events.TimelineCrossRefEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['cross_referenced', 'connected', 'disconnected']
+  source_kind: literal['pull', 'issue']
+  source_number: int {ge=1}
+  source_repository: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  source_state: str {max_length=1024}
+  source_state_reason: (literal['completed', 'not_planned', 'reopened', 'duplicate'] | none) {left out of what is written when its exclude_if says so} = None
+  source_title: str {max_length=1024}
+  source_url: (str {AfterValidator _require_github_https_url} | none) {left out of what is written when its exclude_if says so} = None
+  will_close_target: bool {left out of what is written when its exclude_if says so} = False
+
+timeline_events.TimelineDiscussionEvent
+  config extra='forbid', strict=True
+  id: str {pattern='^[1-9][0-9]{0,19}$'}
+  kind: literal['comment', 'review']
+
+timeline_events.TimelineIssueTypeEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  issue_type_name: str {max_length=1024}
+  kind: literal['issue_type_added', 'issue_type_changed', 'issue_type_removed']
+  prev_issue_type_name: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+
+timeline_events.TimelineLabelEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['labeled', 'unlabeled']
+  label: pull_record.PullLabel
+
+timeline_events.TimelineLifecycleEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  closer_number: (int | none) {left out of what is written when its exclude_if says so} = None
+  closer_repository: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  closer_title: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  closer_url: (str {AfterValidator _require_github_https_url} | none) {left out of what is written when its exclude_if says so} = None
+  commit_oid: (str {pattern='^[0-9a-f]{40}$'} | none) {left out of what is written when its exclude_if says so} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['closed', 'reopened', 'merged', 'convert_to_draft', 'ready_for_review', 'locked', 'unlocked', 'pinned', 'unpinned', 'auto_merge_enabled', 'auto_merge_disabled']
+  lock_reason: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  merge_ref_name: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  state_reason: (literal['completed', 'not_planned', 'reopened', 'duplicate'] | none) {left out of what is written when its exclude_if says so} = None
+
+timeline_events.TimelineMilestoneEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['milestoned', 'demilestoned']
+  milestone_title: str {max_length=1024}
+
+timeline_events.TimelineRefEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  after_oid: (str {pattern='^[0-9a-f]{40}$'} | none) {left out of what is written when its exclude_if says so} = None
+  before_oid: (str {pattern='^[0-9a-f]{40}$'} | none) {left out of what is written when its exclude_if says so} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  current_ref_name: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['base_ref_changed', 'head_ref_force_pushed', 'head_ref_deleted']
+  previous_ref_name: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  ref_name: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+
+timeline_events.TimelineRenameEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  current_title: str {max_length=1024}
+  id: str {max_length=128, min_length=1}
+  kind: literal['renamed'] = 'renamed'
+  previous_title: str {max_length=1024}
+
+timeline_events.TimelineReviewRequestEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  dismissal_message: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['review_requested', 'review_request_removed', 'review_dismissed']
+  requested_reviewer: (str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none) {left out of what is written when its exclude_if says so} = None
+  requested_reviewer_avatar_url: (str | none) {BeforeValidator avatar_url; left out of what is written when its exclude_if says so} = None
+  requested_team: (str {max_length=1024} | none) {left out of what is written when its exclude_if says so} = None
+
+timeline_events.TimelineSubIssueEvent
+  config extra='forbid', strict=True
+  actor: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  actor_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  id: str {max_length=128, min_length=1}
+  kind: literal['sub_issue_added', 'sub_issue_removed', 'parent_issue_added', 'parent_issue_removed']
+  subject_number: int {ge=1}
+  subject_state: str {max_length=1024}
+  subject_state_reason: (literal['completed', 'not_planned', 'reopened', 'duplicate'] | none) {left out of what is written when its exclude_if says so} = None
+  subject_title: str {max_length=1024}
+  subject_url: (str {AfterValidator _require_github_https_url} | none) {left out of what is written when its exclude_if says so} = None

@@ -850,10 +850,49 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/issue",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue-markdown",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issue-timeline",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/issues",
       "methods": [
         "GET",
         "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issues-prefetch",
+      "methods": [
+        "GET",
+        "HEAD",
+        "POST"
       ],
       "kind": "api"
     },
@@ -1402,7 +1441,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 126
+  "count": 131
 }
 ? 0
 ```
@@ -1603,270 +1642,7 @@ status: 200
         "entry_point": false,
         "loading": "resource"
       },
-      {
-        "id": "fonts/pt-serif-latin-700-normal.woff2",
-        "kind": "package",
-        "path": "fonts/pt-serif-latin-700-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "bf23a7a4eebedbb8",
-        "output_path": "fonts/pt-serif-latin-700-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/pt-serif-latin-700-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/pt-serif-latin-400-italic.woff2",
-        "kind": "package",
-        "path": "fonts/pt-serif-latin-400-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "cb373bde18855c82",
-        "output_path": "fonts/pt-serif-latin-400-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/pt-serif-latin-400-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/pt-serif-latin-700-italic.woff2",
-        "kind": "package",
-        "path": "fonts/pt-serif-latin-700-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "3cb3cfab3c562cbb",
-        "output_path": "fonts/pt-serif-latin-700-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/pt-serif-latin-700-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/source-sans-3-latin-wght-normal.woff2",
-        "kind": "package",
-        "path": "fonts/source-sans-3-latin-wght-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "7a19a7027e125257",
-        "output_path": "fonts/source-sans-3-latin-wght-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/source-sans-3-latin-wght-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/source-sans-3-latin-wght-italic.woff2",
-        "kind": "package",
-        "path": "fonts/source-sans-3-latin-wght-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "9a15dafc2c2b2414",
-        "output_path": "fonts/source-sans-3-latin-wght-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/source-sans-3-latin-wght-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-quotes.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-quotes.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "c1b4e25238045596",
-        "output_path": "fonts/kpress-quotes.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-quotes.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-370-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-370-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "f41033bac2496b3b",
-        "output_path": "fonts/kpress-print-sans-latin-370-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-370-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-400-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-400-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "a957bd8de97e31da",
-        "output_path": "fonts/kpress-print-sans-latin-400-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-400-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-410-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-410-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "bf059edc7dd4843b",
-        "output_path": "fonts/kpress-print-sans-latin-410-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-410-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-550-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-550-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "050256481eaa7d24",
-        "output_path": "fonts/kpress-print-sans-latin-550-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-550-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-600-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-600-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "900df4999e4dc354",
-        "output_path": "fonts/kpress-print-sans-latin-600-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-600-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-650-normal.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-650-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "8cd1aee8d860fe72",
-        "output_path": "fonts/kpress-print-sans-latin-650-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-650-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-370-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-370-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "4d839c9d54c57ab0",
-        "output_path": "fonts/kpress-print-sans-latin-370-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-370-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-400-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-400-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "bd1f2a046978c67d",
-        "output_path": "fonts/kpress-print-sans-latin-400-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-400-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-410-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-410-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "298817be3c07f0d3",
-        "output_path": "fonts/kpress-print-sans-latin-410-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-410-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-550-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-550-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "05c33c4d0b64b915",
-        "output_path": "fonts/kpress-print-sans-latin-550-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-550-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-600-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-600-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "90ee17afac862425",
-        "output_path": "fonts/kpress-print-sans-latin-600-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-600-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/kpress-print-sans-latin-650-italic.woff2",
-        "kind": "package",
-        "path": "fonts/kpress-print-sans-latin-650-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "ff519fb1358fa12a",
-        "output_path": "fonts/kpress-print-sans-latin-650-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/kpress-print-sans-latin-650-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "0ecd530d8bdc55cc",
-        "output_path": "fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-400-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "5b01f48d9a28b265",
-        "output_path": "fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-700-normal.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "079d54b75f6d5822",
-        "output_path": "fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-400-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      },
-      {
-        "id": "fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "kind": "package",
-        "path": "fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "mode": "hosted",
-        "media_type": "font/woff2",
-        "content_hash": "4665ca22f8e64518",
-        "output_path": "fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "public_url": "/kpress-static/@d5d8f1b526343e97/v0.3.12/fonts/planetaire-mono-text-latin-700-italic.woff2",
-        "entry_point": false,
-        "loading": "resource"
-      }
+...
     ],
     "import_map": {}
   },

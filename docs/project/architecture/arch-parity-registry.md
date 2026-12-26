@@ -93,6 +93,11 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/github/pulls-refresh` | covered | `api` | `cli-github-pulls.tryscript.md`, `cli-github-pulls-refresh.txt`, `cli-github-pulls-failures.txt`, `cli-github-pulls-backfill.txt`, `cli-github-pulls-probe.txt`, `cli-github-pull-statuses.txt`, `cli-github-pulls-other-stores.txt`, `cli-github-pulls-carried.txt`, `cli-github-pulls-read-where-kept.txt` |
 | `/api/plugin/github/issues` | covered | `api` | `cli-github-issues.tryscript.md` |
 | `/api/plugin/github/issues-refresh` | covered | `api --data` | `cli-github-issues.tryscript.md` |
+| `/api/plugin/github/issue` | covered | `api` | `cli-github-issue.tryscript.md` |
+| `/api/plugin/github/issue-refresh` | covered | `api --data` | `cli-github-issue.tryscript.md` |
+| `/api/plugin/github/issue-markdown` | covered | `api` | `cli-github-issue.tryscript.md` |
+| `/api/plugin/github/issue-timeline` | covered | `api --data` | `cli-github-issue.tryscript.md` |
+| `/api/plugin/github/issues-prefetch` | covered | `api` | `cli-github-issue.tryscript.md` |
 | `/api/plugin/github/pull-cores-prepare` | covered | `api` | `cli-github-pulls-refresh.txt` |
 | `/api/plugin/github/stacks` | covered | `api` | `cli-github-stacks.txt` |
 | `/api/plugin/github/stacks-refresh` | covered | `api` | `cli-github-stacks.txt` |

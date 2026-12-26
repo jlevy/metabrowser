@@ -801,7 +801,7 @@ def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> Non
     assert result["setupStates"] == 3
     assert result["views"] == 3
     assert result["surfaces"] == 5
-    assert result["matrixOutcomes"] == 24
+    assert result["matrixOutcomes"] == 25
     assert result["staleCacheOutcomesChecked"] == 3
 
 

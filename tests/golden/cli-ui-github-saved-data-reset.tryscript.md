@@ -99,7 +99,7 @@ $ node tests/dom/github-saved-data-reset-session.js
         "aborted POST /api/plugin/github/activity-refresh {\"retry\":true}",
         "POST /api/plugin/github/activity-refresh {\"retry\":true}",
         "POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octo\"]}",
-        "POST /api/plugin/github/pull-refresh {\"number\":10,\"held\":\"161cdf3eeeedf69a8203fbc796617cc789a010845c45b4a08d405766b45885d4\"}",
+        "POST /api/plugin/github/pull-refresh {\"number\":10,\"held\":\"e1fbc8735e19907cdb74ecfd6ec86b9532a7ecbd625160daaa06f77d18779e43\"}",
         "GET /api/plugin/github/releases",
         "POST /api/plugin/github/releases-refresh {}"
       ],

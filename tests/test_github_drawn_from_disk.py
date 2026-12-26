@@ -50,7 +50,7 @@ import pytest
 from metabrowser import http_caching
 from metabrowser.builtin_plugins.diff import sidekick as diff_sidekick
 from metabrowser.builtin_plugins.diff.comparison_cache import ComparisonCache
-from metabrowser.builtin_plugins.github import pull_list, pull_stack, pulls
+from metabrowser.builtin_plugins.github import issues, pull_list, pull_stack, pulls
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.pull_list_refresh import refresh_pull_list
 from metabrowser.cache.urls import GitSource
@@ -212,10 +212,15 @@ class Built:
     core_body: str | None
     # The combined comparison's address, as the lone stack's page answer names it.
     stack_comparison_route: str
+    issue_revision: str
 
     @property
     def timeline_request(self) -> Path:
         return self.root / "timeline-request.json"
+
+    @property
+    def issue_timeline_request(self) -> Path:
+        return self.root / "issue-timeline-request.json"
 
 
 def answer(result: Invocation) -> Any:
@@ -296,6 +301,7 @@ def _console(patch: pytest.MonkeyPatch, root: Path) -> None:
     patch.setenv("TZ", "UTC")
     patch.setattr(pull_list, "utc_now", lambda: FETCHED_AT)
     patch.setattr(pulls, "utc_now", lambda: FETCHED_AT)
+    patch.setattr(issues, "utc_now", lambda: FETCHED_AT)
 
 
 def _online(patch: pytest.MonkeyPatch, root: Path, origin: Origin, answers: dict[str, Any]) -> None:
@@ -375,6 +381,10 @@ def _build(root: Path, origin: Origin) -> Built:
         _post(root, f"{ROUTES}/activity-refresh", {})
         _post(root, f"{ROUTES}/releases-refresh", {})
         _post(root, f"{ROUTES}/issues-refresh", {})
+        _post(root, f"{ROUTES}/issue-refresh", {"number": 101, "retry": True})
+        issue_env = run_metab(["api", f"{ROUTES}/issue?number=101", "-C", CANONICAL]).payload()
+        issue_tl_ask = {"number": 101, "record_revision": issue_env["record_revision"]}
+        assert answer(_post(root, f"{ROUTES}/issue-timeline", issue_tl_ask))["state"] == "complete"
         envelope = run_metab(["api", f"{ROUTES}/pull?number=7", "-C", CANONICAL]).payload()
         timeline = "graphql:timeline:7:start"
         api[timeline] = ok(timeline, {"data": _timeline_page(origin, envelope["record"])})
@@ -402,8 +412,10 @@ def _build(root: Path, origin: Origin) -> Built:
         size_route=envelope["size_route"],
         core_body=entry.get("body"),
         stack_comparison_route=lone["comparison"]["route"],
+        issue_revision=issue_env["record_revision"],
     )
     built.timeline_request.write_text(json.dumps(ask), encoding="utf-8")
+    built.issue_timeline_request.write_text(json.dumps(issue_tl_ask), encoding="utf-8")
     return built
 
 
@@ -476,6 +488,8 @@ class Drawn:
         query = self.query(built)
         if self.route == "pull-timeline":
             return ["api", f"{ROUTES}/{self.route}", "--data", str(built.timeline_request)]
+        if self.route == "issue-timeline":
+            return ["api", f"{ROUTES}/{self.route}", "--data", str(built.issue_timeline_request)]
         return ["api", query if query.startswith("/") else f"{ROUTES}/{self.route}?{query}"]
 
 
@@ -509,6 +523,28 @@ def _issues(_built: Built, result: Invocation) -> None:
     assert first["issue_type"]["name"] == "Feature"
     assert first["sub_issues"] == {"total": 5, "completed": 2, "percent_completed": 40}
     assert listed["facets"]["authors"] and listed["facets"]["labels"]
+
+
+def _issue_record(built: Built, result: Invocation) -> None:
+    envelope = answer(result)
+    assert envelope["record_revision"] == built.issue_revision
+    issue = envelope["record"]["issue"]
+    assert issue["number"] == 101 and issue["issue_type"]["name"] == "Feature"
+    assert issue["linked_prs"][0]["number"] == 7
+    assert len(envelope["record"]["comments"]) == 1
+
+
+def _issue_markdown(built: Built, result: Invocation) -> None:
+    rendered = answer(result)
+    assert (rendered["record_revision"], rendered["part"]) == (built.issue_revision, "body")
+    assert "Issues" in rendered["html"]
+
+
+def _issue_timeline(built: Built, result: Invocation) -> None:
+    timeline = answer(result)
+    assert (timeline["record_revision"], timeline["state"]) == (built.issue_revision, "complete")
+    kinds = [event["kind"] for event in timeline["events"]]
+    assert kinds == ["labeled", "comment", "cross_referenced"]
 
 
 def _search(_built: Built, result: Invocation) -> None:
@@ -736,6 +772,27 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
         _fixed("state=open"),
         _issues,
     ),
+    Drawn(
+        "Issue record: header, comments, relationships",
+        "Issue page",
+        "issue",
+        _fixed("number=101"),
+        _issue_record,
+    ),
+    Drawn(
+        "Issue description Markdown",
+        "Issue page",
+        "issue-markdown",
+        _fixed("number=101&part=body"),
+        _issue_markdown,
+    ),
+    Drawn(
+        "Issue conversation timeline",
+        "Issue page",
+        "issue-timeline",
+        _fixed(""),
+        _issue_timeline,
+    ),
     Drawn("Quick Search completion", "shell", "pulls", _fixed("q=7"), _search),
     Drawn(
         "Row change line",
@@ -877,6 +934,8 @@ JOBS: Final[dict[str, str]] = {
     "pull-cores-prepare": "starts a batch of cores, one GraphQL read",
     "pulls-refresh": "starts the catalog's scan, and the scan of every open pull request's status",
     "issues-refresh": "starts the Issues catalog's scan and bounded closed-issue backfill",
+    "issue-refresh": "starts one issue's conditional REST and GraphQL enrichment refresh",
+    "issues-prefetch": "reports or replaces the background issue prefetch lane's queue, from memory",
     "pull-files-refresh": "starts a changed-files list's refresh",
     "stacks-refresh": "starts the stack snapshot's read",
     "labels-refresh": "starts the label set's read",

@@ -500,7 +500,7 @@ $ node tests/dom/github-pull-page-session.js
     {
       "step": "the reader stayed: the page asks for a refresh by itself",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "timer": "fast",
       "paints": 0,
@@ -688,7 +688,7 @@ $ node tests/dom/github-pull-page-session.js
     {
       "step": "the reader stayed: it asks",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "timer": "fast",
       "paints": 0,
@@ -922,7 +922,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "a page left open asks for its refresh",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "timer": "fast",
       "paints": 0,
@@ -968,7 +968,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "it asks for the next refresh at once",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "fast",
       "paints": 0,
@@ -979,7 +979,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "a current page asks once the reader stays, and a probe answers",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "slow",
       "paints": 0,
@@ -989,7 +989,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "its interval later it asks again, and the probe vouches",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "slow",
       "paints": 0,
@@ -1009,7 +1009,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "a probe ask the server does not answer is reported",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "slow",
       "paints": 1,
@@ -1028,7 +1028,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "the next probe ask that answers clears it",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "slow",
       "paints": 1,
@@ -1047,7 +1047,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "an answer slower than the interval is followed by a short gap",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "slow",
       "paints": 0,
@@ -1065,7 +1065,7 @@ $ node tests/dom/github-pull-page-second-session.js
       "step": "shown again past its interval it asks at once, and a probe that found a change refreshes",
       "requests": [
         "GET /api/plugin/github/pull?number=7 (If-None-Match)",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"d415e0662857f8412fe6c1fb46a6134711a2acf91a68be14be86901e6130510f\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a023e600d4df4befccade2813d14ed7247cd435bc2d0b8d3b339c0c0d21636d1\"}"
       ],
       "timer": "fast",
       "paints": 1,
@@ -1085,7 +1085,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "a stale page asks once, and its refresh is not due",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":8,\"held\":\"be661cdd190c7d2665ed14d96f20d2059d0ff58522a15e34924d7ba4d2271701\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":8,\"held\":\"7698a2ec189685483f350a0e4ff81ecf348ac702867b89588d52dcbfb201a644\"}"
       ],
       "timer": "slow",
       "paints": 1,
@@ -1139,7 +1139,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "that ask is sent with no wait, and is not due",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":8,\"held\":\"be661cdd190c7d2665ed14d96f20d2059d0ff58522a15e34924d7ba4d2271701\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":8,\"held\":\"7698a2ec189685483f350a0e4ff81ecf348ac702867b89588d52dcbfb201a644\"}"
       ],
       "timer": "slow",
       "paints": 1,
@@ -1178,7 +1178,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "a stale page asks for its refresh",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "timer": "fast",
       "paints": 0,
@@ -1223,7 +1223,7 @@ $ node tests/dom/github-pull-page-second-session.js
     {
       "step": "and sends that ask with no wait",
       "requests": [
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "timer": "fast",
       "paints": 1,
