@@ -463,8 +463,11 @@ Key concurrency invariants from first principles:
   its locks, and is refused at once (`NestedUseError`).
 - **A database goes with its own log only:** SQLite finds a write-ahead log by the
   database’s name and applies whatever log is there, another database’s included.
-  A name is therefore cleared of an earlier log before a database is published at it,
-  and a clear removes the catalog before its log.
+  So a database’s name goes before its log, in a clear and where a database is
+  published in place of another (`_publish_in_place`), and once the name has gone no
+  new connection can make a log there.
+  An earlier log is removed from a name just before a database is published at it, and
+  the publication replaces nothing that has come there meanwhile.
   SQLite looks for the log only at a connection’s first use, so every connection the
   pool opens by name, unless it is `immutable` and looks for none, is first used inside
   `_first_use` (`cache/local_sqlite.py`), which looks at the name before and after.

@@ -2970,9 +2970,9 @@ def catalog_shape() -> tuple[tuple[str, str, str, str | None], ...]:
 def _replace_path(home: Path, slug: str) -> None:
     """Publish an empty catalog over one SQLite cannot read, under maintenance DirLock.
 
-    Closes pooled connections and removes sidecars first: SQLite would apply a journal or
-    WAL left beside the old file to the new one. The old file is replaced, not written,
-    so none of its SQL runs.
+    Closes pooled connections, and removes the old file and then its sidecars before the
+    new file takes the name: SQLite would apply a journal or WAL left beside the old file
+    to the new one. The old file is removed, not written, so none of its SQL runs.
     """
     _WARM_OVERLAY.clear_source(home, slug)
     LOCAL_SQLITE_POOL.replace_database(home, _relative(slug), _empty_catalog)

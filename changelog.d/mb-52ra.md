@@ -8,6 +8,8 @@
   Only data fetched from GitHub is kept there, and it is fetched again.
   A server now closes a database only once none of its threads is using it, and a reset
   removes the database before anything else.
+  Saved data that could not be read is replaced the same way, so another Metabrowser
+  that opens it just then no longer damages the empty data that takes its place.
 
 - **Reset saved data** no longer waits without end for a page of the same server that is
   still reading the saved data.

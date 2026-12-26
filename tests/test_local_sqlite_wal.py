@@ -1230,6 +1230,90 @@ def test_a_database_published_at_a_name_takes_nothing_of_a_log_left_there(
     assert _made(home / relative) == list(range(9))
 
 
+# Another process that, once told to, opens a database by the name it is given (a URI),
+# writes row 999 to it in a log, says whether it could, and keeps it open until told again.
+_OPENS_BY_THE_NAME = """
+import os, sqlite3, sys
+os.umask(0o077)
+sys.stdin.readline()
+try:
+    db = sqlite3.connect(sys.argv[1], uri=True, isolation_level=None, timeout=5)
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("CREATE TABLE IF NOT EXISTS made (n INTEGER PRIMARY KEY)")
+    db.execute("INSERT INTO made VALUES (999)")
+    print("written", flush=True)
+except sqlite3.Error:
+    print("refused", flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.mark.parametrize(
+    "opens", ["as the pool's writer opens one", "as plain SQLite does, making one if none"]
+)
+@pytest.mark.parametrize(
+    "publishes", ["ensure_initialized", "replace_database"], ids=["an empty file", "a database"]
+)
+@pytest.mark.usefixtures("leases_released")
+def test_what_is_published_in_place_of_a_file_has_no_log_made_beside_that_file(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, publishes: str, opens: str
+) -> None:
+    """The name goes before its log, so nothing that opens the file meanwhile makes a log.
+
+    Another process opens the file at the name just as its log has gone, writes, and
+    stays open. By then the name is free: opened as the pool opens a database there is
+    nothing to open, and plain SQLite makes a database of its own, which the publication
+    leaves as it is. Before 2026-12-26 the log went while the file still had the name,
+    the other process made a new log for it, and the database published next was read
+    with that log: "database disk image is malformed", while the other was open and after.
+    """
+
+    home, relative, _ = theirs
+    database = home / relative
+    if publishes == "ensure_initialized":
+        database.write_bytes(b"")
+    uri = database.as_uri() + ("?mode=rw" if opens.startswith("as the pool's") else "")
+    other = subprocess.Popen(
+        [sys.executable, "-c", _OPENS_BY_THE_NAME, uri],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert other.stdin is not None and other.stdout is not None
+    told: list[str] = []
+    remove = type(LOCAL_SQLITE_POOL)._remove_sidecars  # pyright: ignore[reportPrivateUsage]
+
+    def then_another_opens(target: Path) -> None:
+        remove(target)
+        assert other.stdin is not None and other.stdout is not None
+        other.stdin.write("open\n")
+        other.stdin.flush()
+        told.append(other.stdout.readline().strip())
+
+    try:
+        with monkeypatch.context() as watched:
+            watched.setattr(
+                type(LOCAL_SQLITE_POOL), "_remove_sidecars", staticmethod(then_another_opens)
+            )
+            _PUBLISHES[publishes](home, relative)
+        found = [999] if told == ["written"] else list(range(9))
+        assert told == (["refused"] if opens.startswith("as the pool's") else ["written"])
+        assert _whole_rows(database) == found
+    finally:
+        other.communicate("close\n", timeout=10)
+    assert _whole_rows(database) == found
+    assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == found
+
+
+def _whole_rows(database: Path) -> list[int]:
+    """The rows of the database at *database*, once SQLite has found it whole."""
+
+    with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        return [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
+
+
 # Another process that puts a database of its own at a name, and goes on using it: it
 # removes what is there, as a clear does, and writes *rows* rows, of which all but the
 # last few are written back out of its log.

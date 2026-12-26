@@ -86,7 +86,6 @@ from metabrowser.home import (
     open_private_file,
     private_directory,
     rename_without_replacing,
-    write_private_file_atomic,
 )
 from metabrowser.storage_lease import (
     CacheUseScope,
@@ -1838,8 +1837,7 @@ class LocalSqlitePool:
             except FileNotFoundError:
                 pass
             self.close_database(home, relative_path)
-            self._remove_sidecars(target)
-            write_private_file_atomic(home, relative_path, build_bytes())
+            self._publish_in_place(home, relative_path, build_bytes())
 
     def initialize_from(
         self,
@@ -1875,7 +1873,7 @@ class LocalSqlitePool:
             try:
                 os.lstat(target)
             except FileNotFoundError:
-                self._remove_sidecars(target)
+                pass
             else:
                 return False
             staged_name = f".{name}.{secrets.token_hex(8)}{_STAGED_SUFFIX}"
@@ -1899,6 +1897,7 @@ class LocalSqlitePool:
                 finally:
                     os.close(fd)
                 self.close_database(home, relative_path)
+                self._remove_sidecars(target)
                 try:
                     rename_without_replacing(staged, target)
                 except FileExistsError:
@@ -1913,23 +1912,65 @@ class LocalSqlitePool:
 
     @staticmethod
     def _remove_sidecars(target: Path) -> None:
-        """Remove the log or journal a database that is gone, or is going, left at *target*.
+        """Remove the log or journal a database that is gone left at *target*.
 
         SQLite applies one it finds beside a database to that database, whichever one it
         was written for. A database removed while another process had it open leaves its
         log, as does one whose remover was killed after the file and before the log, and
         a new database published beside that log is damaged by the first connection to
-        it. The caller holds the maintenance lock and publishes next. No connection makes
-        another log here meanwhile: SQLite makes one only while the database's own name
-        is there.
+        it. The caller holds the maintenance lock, no database has the name, and the
+        caller publishes one there next.
         """
         for suffix in _SIDECARS:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(f"{target}{suffix}")
 
+    def _publish_in_place(self, home: Path, relative_path: str, data: bytes) -> None:
+        """Publish *data* as the database at *relative_path*, in place of what is there.
+
+        The caller holds the maintenance lock and has closed this process's connections.
+        The new file is written whole beside the name first. Then the name goes, then any
+        log or journal at it (:meth:`_remove_sidecars`), and then the new file takes the
+        name, without replacing what has come there meanwhile. A connection opens a log by
+        the database's name, and once the name is gone no new one opens the database: one
+        that opens by the name in the pool's way finds nothing, and one that makes a
+        database there keeps it, whole. Before 2026-12-26 the log went while the earlier
+        database still had the name, another process that opened it then made a new log,
+        and the database published next was read with that log ("database disk image is
+        malformed"). A call killed once the name went leaves no database there, and the
+        next to publish there removes what is left, the staged file among it, first.
+        """
+        directory, _, name = relative_path.rpartition("/")
+        parent = home / directory if directory else home
+        target = home / relative_path
+        self._remove_staged(parent, name)
+        staged_name = f".{name}.{secrets.token_hex(8)}{_STAGED_SUFFIX}"
+        staged_relative = f"{directory}/{staged_name}" if directory else staged_name
+        staged = home / staged_relative
+        fd = open_private_file(
+            home, staged_relative, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+        )
+        try:
+            try:
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view) :]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(target)
+            self._remove_sidecars(target)
+            with contextlib.suppress(FileExistsError):
+                rename_without_replacing(staged, target)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(staged)
+        sync_directory(parent)
+
     @staticmethod
     def _remove_staged(parent: Path, name: str) -> None:
-        """Remove every file :meth:`initialize_from` stages for *name* in *parent*.
+        """Remove every file this pool stages for *name* in *parent* to publish it there.
 
         Through the directory's descriptor and by name, so a link is removed and never
         followed, and nothing but those names is touched. The caller holds the lock.
@@ -1958,13 +1999,16 @@ class LocalSqlitePool:
         *,
         lock_name: str = MAINTENANCE_LOCK_NAME,
     ) -> None:
-        """Replace an unusable database atomically under DirLock after closing pooled handles."""
+        """Replace an unusable database under DirLock after closing pooled handles.
+
+        The old file and its log go before the new file is published
+        (:meth:`_publish_in_place`), so a reader finds the old database, none, or the new.
+        """
         directory, _, _ = relative_path.rpartition("/")
         lock_parent = home / directory if directory else home
         with DirLock(lock_parent, lock_name):
             self.close_database(home, relative_path)
-            self._remove_sidecars(home / relative_path)
-            write_private_file_atomic(home, relative_path, build_bytes())
+            self._publish_in_place(home, relative_path, build_bytes())
 
     def vacuum(
         self,
