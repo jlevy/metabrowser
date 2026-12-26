@@ -70,6 +70,7 @@ from tests.github_pull_fixture import (
     install_fake_gh,
     list_item,
     logged_gh_calls,
+    make_projection_2_catalog,
     ok,
     pull_bodies,
     scenario,
@@ -1067,6 +1068,129 @@ def test_golden_pull_list_carried_from_an_earlier_versions_store(
     rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
     assert str(tmp_path) not in rendered and str(session.home) not in rendered
     check_golden("cli-github-pulls-carried.txt", rendered)
+
+
+def _query_summary(result: Invocation) -> str:
+    """What a list answered a query with: how many match, which, and what it cannot say."""
+
+    envelope = result.payload()
+    header = result.stdout[: result.stdout.index("{")]
+    named = ("state", "complete", "total", "fetched", "matched", "unknown", "next_after")
+    summary = {name: envelope[name] for name in named if name in envelope}
+    summary["rows"] = [row["number"] for row in envelope["rows"]]
+    if "facets" in envelope:
+        facets = envelope["facets"]
+        summary["facets"] = facets | {"labels": [label["name"] for label in facets["labels"]]}
+    return header + json.dumps(summary) + "\n"
+
+
+def _facet_nulls(envelope: dict[str, Any]) -> list[str]:
+    """The facets an answer says are not known."""
+
+    return sorted(name for name, listed in envelope["facets"].items() if listed is None)
+
+
+def test_golden_pull_list_filters_over_the_rows_an_earlier_version_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pull_origin: Origin
+) -> None:
+    """A filter on what the saved rows do not hold is not known, which is not a count of none.
+
+    The version that saved this list kept no milestone, assignee, review decision, or
+    comment and reaction count of a pull request. The list it left is whole, and so says
+    ``complete`` and answers every query of what it holds. A query of what it does not
+    names those parameters in ``unknown`` and gives no count, until the next refresh that
+    reaches GitHub has read the list again, two pages here, which it does once.
+    """
+
+    session = _Session(tmp_path, monkeypatch, pull_origin)
+    identity = origin_identity(CANONICAL)
+    online = scenario(session.origin)
+    bug = {"name": "bug", "color": "d73a4a", "description": None}
+    planned = {"number": 3, "title": "v1.3", "state": "open"}
+    maintainer = {"login": "maintainer", "avatar_url": None}
+    items = [
+        generated_item(number)
+        | {"comments": number % 7}
+        | ({"labels": [bug]} if number % 30 == 0 else {})
+        | ({"milestone": planned} if number % 40 == 0 else {})
+        | ({"assignees": [maintainer]} if number % 50 == 0 else {})
+        for number in range(1, 121)
+    ]
+    connected = {**online, "api": {**online["api"], **catalog_entries(items)}}
+    session.answer(connected)
+    fetched = _after(session.post({}, summarize=True))
+    assert (fetched["last_refresh"]["outcome"], fetched["fetched"]) == ("succeeded", 120)
+
+    make_projection_2_catalog(
+        pull_list.ListedRepository(home=session.home, slug=identity.slug, owner="octo", repo="demo")
+    )
+    hand_store_to(session.home, identity.slug, legacy_pulls_directory(identity.slug))
+    session.say(
+        "The list above now stands where an earlier version kept it, in that version's "
+        "rows: they hold no milestone, assignee, review decision, or count of comments or "
+        "reactions. This build has never opened the repository. GitHub cannot be reached."
+    )
+    session.advance(3600)
+    session.answer(
+        _with(connected, api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1})
+    )
+
+    session.say(
+        "The list is whole, and answers every query of what its rows hold. Its assignee "
+        "and milestone facets are null: not known, where an empty list would say none."
+    )
+    whole = session.get("?limit=2", project=_query_summary).payload()
+    assert (whole["complete"], whole["matched"], _facet_nulls(whole)) == (
+        True,
+        120,
+        ["assignees", "milestones"],
+    )
+    labelled = session.get("?label=bug&limit=2", project=_query_summary).payload()
+    assert (labelled["matched"], "unknown" in labelled) == (4, False)
+
+    session.say(
+        "A filter on a milestone has no answer from these rows, for a title or for none, and "
+        "says so. The list is no less whole for it."
+    )
+    titled = session.get("?milestone=v1.3&limit=2").payload()
+    assert (titled["matched"], titled["unknown"], titled["rows"]) == (None, ["milestone"], [])
+    assert titled["complete"] is True
+    untitled = session.get("?milestone=none&limit=2", project=_query_summary).payload()
+    assert (untitled["matched"], untitled["unknown"]) == (None, ["milestone"])
+    session.say("Each parameter the rows cannot answer is named, an order among them.")
+    several = session.get(
+        "?assignee=maintainer&label=bug&review=approved&sort=comments&limit=2",
+        project=_query_summary,
+    ).payload()
+    assert several["unknown"] == ["assignee", "review", "sort"]
+
+    session.say("A refresh cannot reach GitHub, so those filters stay unknown.")
+    refused = session.post({"retry": True}, summarize=True)
+    assert refused.exit_code == 1
+    still = session.get("?milestone=v1.3&limit=2", project=_query_summary).payload()
+    assert (still["matched"], still["unknown"]) == (None, ["milestone"])
+
+    session.say(
+        "GitHub answers again. The refresh reads what changed, and then the whole list "
+        "again, and every filter is answered."
+    )
+    session.answer(connected)
+    session.advance(61)
+    assert _after(session.post({"retry": True}, summarize=True))["complete"] is True
+    known = session.get("?milestone=v1.3&limit=2", project=_query_summary).payload()
+    assert (known["matched"], "unknown" in known, _facet_nulls(known)) == (3, False, [])
+    assert (
+        session.get("?milestone=none&limit=0", project=_query_summary).payload()["matched"] == 117
+    )
+
+    session.say("It is read again once: the next refresh reads only what changed.")
+    session.advance(61)
+    again = session.post({"retry": True}, summarize=True)
+    assert again.exit_code == 0 and "state=all" not in session.blocks[-1]
+
+    rendered = label_home(session.labels.apply("".join(session.blocks)), session.home)
+    assert str(tmp_path) not in rendered and str(session.home) not in rendered
+    check_golden("cli-github-pulls-earlier-rows.txt", rendered)
 
 
 @contextlib.contextmanager

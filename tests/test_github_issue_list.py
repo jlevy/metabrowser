@@ -28,6 +28,7 @@ from metabrowser.builtin_plugins.github import (
 from metabrowser.builtin_plugins.github.catalog_query import (
     CatalogFilterQuery,
     CatalogQueryError,
+    CatalogQueryResult,
     StaleCursorError,
     decode_cursor,
     parse_catalog_query,
@@ -495,7 +496,7 @@ def test_keyset_pagination_cut_at_every_row_equals_unpaged_order_on_issues_and_p
     seed_catalog(repository, pulls_items, fetched_at=STAMP)
     full_pq = CatalogFilterQuery(entity="pull", state="all", sort=sort_field, order=order, limit=50)
     _, full_pres = query_pulls_catalog(repository.home, repository.slug, repository.source, full_pq)
-    assert full_pres is not None
+    assert isinstance(full_pres, CatalogQueryResult)
     expected_pr_numbers = [row["number"] for row in full_pres.rows]
     assert len(expected_pr_numbers) == 9
 
@@ -508,7 +509,7 @@ def test_keyset_pagination_cut_at_every_row_equals_unpaged_order_on_issues_and_p
         _, step_pres = query_pulls_catalog(
             repository.home, repository.slug, repository.source, step_pq
         )
-        assert step_pres is not None
+        assert isinstance(step_pres, CatalogQueryResult)
         paged_pr_numbers.extend(row["number"] for row in step_pres.rows)
         if step_pres.next_after is None:
             break
@@ -581,7 +582,7 @@ def test_catalog_query_filters_sentinel_labels_substates_and_facets(
     def run_pull(**kwargs: Any) -> list[int]:
         q = CatalogFilterQuery(entity="pull", sort="updated", **kwargs)
         _, res = query_pulls_catalog(repository.home, repository.slug, repository.source, q)
-        assert res is not None
+        assert isinstance(res, CatalogQueryResult)
         return [r["number"] for r in res.rows]
 
     assert run_pull(state="open", substate="draft") == [1]

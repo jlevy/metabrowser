@@ -16,12 +16,13 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import pytest
 
 from metabrowser import event_log, event_log_views
 from metabrowser.builtin_plugins.github import (
+    catalog_query,
     gh,
     gh_budget,
     gh_lists,
@@ -101,7 +102,9 @@ from tests.github_pull_fixture import (
     account,
     catalog_entries,
     generated_item,
+    head_item,
     install_fake_gh,
+    make_projection_2_catalog,
     make_released_catalog,
     make_v3_catalog,
     next_link,
@@ -2885,12 +2888,21 @@ def test_fake_graphql_respects_repository_identity(
         assert caught.value.state == "not_found_or_private"
 
 
-def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
+def test_a_whole_list_of_an_earlier_projection_is_read_again_and_stays_whole(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The backfill reads such a list again from its first page, once, and resumes.
+
+    Through that pass the list is whole, as it was: no pull request is missing, so the
+    route says ``complete`` and a reader's own scan has nothing to start for. What the
+    pass has not reached is told by ``rows_projection``, which is this build's only after
+    the last page.
+    """
+
     items = [generated_item(n) for n in range(1, 251)]
     _seed(repository, items)
-    # An actual pre-avatar cache has neither the checkpoint field nor the row field.
+    # An actual pre-avatar cache has neither the checkpoint field nor the row field. A
+    # reader's scan that completed its list left the backfill's cursor where it stood.
     with sqlite3.connect(_path(repository)) as db:
         checkpoint = json.loads(db.execute("SELECT value FROM checkpoint").fetchone()[0])
         del checkpoint["projection_version"]
@@ -2904,6 +2916,7 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
             db.execute("UPDATE pulls SET body=? WHERE number=?", (json.dumps(value), number))
     old = read_catalog(repository.home, repository.slug)
     assert old is not None and old.projection_version == 0 and old.done["all"]
+    assert old.rows_projection == 0 and old.backfill_from is None
     write_list_refresh(
         repository.home,
         repository.slug,
@@ -2922,7 +2935,8 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
     envelope = pull_list_envelope(view, ListWindow("all"))
     assert envelope["complete"] and envelope["catalog_fetched"] == 250
     assert envelope["rows"][0]["actor"]["avatar_url"] is None
-    assert not refresh_wanted(view, RefreshRequest("all", 500))
+    # The pass is due as any backfill page is: background work the next ask starts.
+    assert refresh_wanted(view, RefreshRequest("all", 500)) == "backfill"
     assert calls == [] and _fingerprint(repository.home) == before
     real = pull_list_refresh._read_page
 
@@ -2943,16 +2957,18 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
             await task
 
     asyncio.run(interrupt())
+    # From the first page, not from the cursor that stood.
+    assert calls == ["graphql:updated:start", "graphql:all:start"]
     partial = read_catalog(repository.home, repository.slug)
-    assert partial is not None and partial.projection_version == CATALOG_PROJECTION
-    assert not partial.done["all"] and partial.backfill_cursor == "all-100"
+    assert partial is not None and partial.done["all"] and partial.backfill_cursor == "all-100"
+    assert partial.rows_projection == 0 and partial.backfill_due
     assert partial.cached == old.cached and partial.totals == old.totals
     assert partial.epoch == old.epoch and partial.watermark == old.watermark
     assert partial.cursors["open"] == old.cursors["open"]
     assert partial.covered["open"] == old.covered["open"]
     assert partial.fetched_at == old.fetched_at
     envelope = pull_list_envelope(view, ListWindow("all"))
-    assert not envelope["complete"] and envelope["catalog_fetched"] == 250
+    assert envelope["complete"] and envelope["catalog_fetched"] == 250
     assert (
         envelope["rows"][0]["actor"]["avatar_url"]
         == "https://avatars.githubusercontent.com/u/123?s=40"
@@ -2964,14 +2980,16 @@ def test_old_projection_enriches_once_and_resumes_without_losing_offline_rows(
     final = asyncio.run(refresh_pull_list(repository, "all"))
     assert calls == ["graphql:all:all-100", "graphql:all:all-200"]
     assert final.done["all"] and final.cached == old.cached
+    assert final.rows_projection == CATALOG_PROJECTION and not final.backfill_due
     oldest = catalog_row(repository.home, repository.slug, 1)
     assert oldest is not None and oldest.author_avatar_url is not None
+    assert not refresh_wanted(view, RefreshRequest("all", 500))
     calls.clear()
     asyncio.run(refresh_pull_list(repository, "all", retry=True))
     assert calls == ["graphql:updated:start"]
 
 
-def test_projection_reset_loser_keeps_the_winners_resume_cursor(
+def test_a_job_that_loses_that_passs_first_page_goes_on_from_the_winners_cursor(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     items = [generated_item(n) for n in range(1, 151)]
@@ -2990,17 +3008,18 @@ def test_projection_reset_loser_keeps_the_winners_resume_cursor(
         nonlocal attempted
         if not attempted and previous is not None and previous.projection_version == 0:
             attempted = True
-            winner = proposed.model_copy(update={"backfill_cursor": "all-100"})
-            assert await real(repo, previous, winner, ())
+            # Another process's job read the same first page and wrote it first.
+            assert await real(repo, previous, proposed, rows)
         return await real(repo, previous, proposed, rows)
 
     monkeypatch.setattr(pull_list_refresh, "_publish", competing)
     final = asyncio.run(refresh_pull_list(repository, "all"))
-    assert attempted and calls == ["graphql:all:all-100"]
+    assert attempted and calls == ["graphql:all:start", "graphql:all:all-100"]
     assert final.done["all"] and final.cached == old.cached and final.epoch == old.epoch
+    assert final.rows_projection == CATALOG_PROJECTION
 
 
-def test_projection_reset_preserves_an_active_delta_checkpoint_before_network(
+def test_a_delta_scan_under_way_is_resumed_before_that_pass_and_the_checkpoint_stands(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     old = _seed(repository, [generated_item(7)])
@@ -3033,21 +3052,283 @@ def test_projection_reset_preserves_an_active_delta_checkpoint_before_network(
             await task
 
     asyncio.run(exercise())
-    current = read_catalog(repository.home, repository.slug)
-    assert current is not None and current.projection_version == CATALOG_PROJECTION
-    for key in (
-        "reader",
-        "source",
-        "repository_id",
-        "epoch",
-        "fetched_at",
-        "count_at",
-        "watermark",
-        "delta_cursor",
-        "delta_watermark",
-        "delta_started",
-        "cached",
-        "totals",
-    ):
-        assert getattr(current, key) == getattr(old, key), key
-    assert not current.done["all"] and calls == []
+    # Nothing is written to say a pass is due: the checkpoint that was read says so.
+    assert read_catalog(repository.home, repository.slug) == old and calls == []
+
+
+def _backfill_pages(monkeypatch: pytest.MonkeyPatch, repository: ListedRepository) -> list[Any]:
+    """Each backfill page as it is asked: the cursor, and the checkpoint that stood then."""
+
+    real = pull_list_refresh._read_page
+    asked: list[Any] = []
+
+    async def recorded(*args: Any, **kwargs: Any) -> Any:
+        if kwargs["backfill"]:
+            asked.append((args[2], read_catalog(repository.home, repository.slug)))
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(pull_list_refresh, "_read_page", recorded)
+    return asked
+
+
+def test_a_list_an_earlier_projection_left_part_way_is_completed_then_read_again(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its backfill reads on from where it stood, so the list is whole as soon as it can be.
+
+    What that backfill read before its cursor is an earlier projection's, which only a
+    pass from the first page reaches, so completing the list claims no more than that.
+    """
+
+    items = [generated_item(n) for n in range(1, 251)]
+    old = _seed(repository, items)
+    part_way = old.model_copy(
+        update={
+            "projection_version": 2,
+            "done": {"all": False, "open": True, "closed": True},
+            "backfill_cursor": "all-100",
+        }
+    )
+    assert publish_page(repository, old, part_way, ())
+    _provider(monkeypatch, items)
+    asked = _backfill_pages(monkeypatch, repository)
+    final = asyncio.run(refresh_pull_list(repository, "all"))
+    assert [cursor for cursor, _ in asked] == ["all-100", "all-200", None, "all-100", "all-200"]
+    whole = asked[2][1]
+    assert whole.done["all"] and whole.rows_projection == 2 and whole.backfill_due
+    assert final.done["all"] and final.rows_projection == CATALOG_PROJECTION
+    assert not final.backfill_due
+
+
+def test_a_pass_whose_cursor_github_rejects_begins_again_and_is_not_taken_for_ended(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A whole list keeps a backfill cursor only while it is being read again.
+
+    So clearing a rejected cursor alone would say the pass had ended, with the rows it
+    never reached still an earlier projection's.
+    """
+
+    items = [generated_item(n) for n in range(1, 251)]
+    old = _seed(repository, items)
+    assert publish_page(repository, old, old.model_copy(update={"backfill_cursor": "expired"}), ())
+    under_way = read_catalog(repository.home, repository.slug)
+    assert under_way is not None and under_way.done["all"]
+    assert under_way.rows_projection == 0 and under_way.backfill_due
+    _provider(monkeypatch, items)
+    asked = _backfill_pages(monkeypatch, repository)
+    recorded = pull_list_refresh._read_page
+
+    async def rejecting(*args: Any, **kwargs: Any) -> Any:
+        if args[2] == "expired":
+            asked.append((args[2], None))
+            raise GhCursorError("the cursor is invalid")
+        return await recorded(*args, **kwargs)
+
+    monkeypatch.setattr(pull_list_refresh, "_read_page", rejecting)
+    final = asyncio.run(refresh_pull_list(repository, "all"))
+    assert [cursor for cursor, _ in asked] == ["expired", None, "all-100", "all-200"]
+    begun_again = asked[1][1]
+    assert begun_again.done["all"] and begun_again.backfill_cursor is None
+    assert begun_again.rows_projection == 0 and begun_again.backfill_due
+    assert final.rows_projection == CATALOG_PROJECTION and final.backfill_cursor is None
+
+
+def test_a_readers_scan_that_completes_the_list_ends_its_backfill(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [generated_item(n) for n in range(1, 151)]
+    old = _seed(repository, items)
+    # The backfill stands part way, and the reader's scan of every state has read nothing.
+    part_way = old.model_copy(
+        update={
+            "done": dict.fromkeys(("all", "open", "closed"), False),
+            "covered": dict.fromkeys(("all", "open", "closed"), 0),
+            "backfill_cursor": "all-100",
+        }
+    )
+    assert publish_page(repository, old, part_way, ())
+    _provider(monkeypatch, items)
+    asked = _backfill_pages(monkeypatch, repository)
+    final = asyncio.run(refresh_pull_list(repository, "all", target=500))
+    assert asked == [] and final.done["all"] and final.backfill_cursor is None
+    assert final.rows_projection == CATALOG_PROJECTION and not final.backfill_due
+
+
+def _filterable_items() -> list[dict[str, Any]]:
+    """Pull requests that differ in each thing a list query filters or orders by."""
+
+    def assignee(login: str) -> dict[str, Any]:
+        return {"login": login, "avatar_url": "https://avatars.githubusercontent.com/u/9?v=4"}
+
+    def milestone(number: int, title: str) -> dict[str, Any]:
+        return {"number": number, "title": title, "state": "open"}
+
+    bug = {"name": "bug", "color": "d73a4a", "description": "Something isn't working"}
+    ui = {"name": "ui", "color": "0e8a16", "description": None}
+    ada = {"login": "ada", "avatar_url": None}
+    return [
+        head_item(1, "fix/parser", "Fix the parser crash")
+        | {
+            "labels": [bug],
+            "assignees": [assignee("maintainer")],
+            "milestone": milestone(3, "v1.3"),
+            "review_decision": "APPROVED",
+            "comments": 5,
+            "updated_at": "2026-09-17T11:59:00Z",
+        },
+        head_item(2, "feat/tabs", "Add tabs to the panel", draft=True)
+        | {
+            "user": ada,
+            "labels": [bug, ui],
+            "milestone": milestone(4, "v2.0"),
+            "review_decision": "REVIEW_REQUIRED",
+            "comments": 4,
+            "reactions_count": 7,
+        },
+        head_item(3, "feat/sort", "Sort the panel rows")
+        | {
+            "assignees": [assignee("maintainer"), assignee("reviewer")],
+            "review_decision": "CHANGES_REQUESTED",
+            "comments": 9,
+            "reactions_count": 1,
+        },
+        head_item(4, "fix/tabs", "Fix a crash in tabs", state="closed", merged=True)
+        | {
+            "labels": [ui],
+            "assignees": [assignee("reviewer")],
+            "milestone": milestone(3, "v1.3"),
+            "review_decision": "APPROVED",
+            "comments": 2,
+            "reactions_count": 3,
+        },
+        head_item(5, "chore/notes", "Tidy the notes", state="closed"),
+        head_item(6, "fix/order", "Fix the row order")
+        | {
+            "user": ada,
+            "labels": [bug],
+            "milestone": milestone(3, "v1.3"),
+            "comments": 1,
+            "reactions_count": 2,
+        },
+    ]
+
+
+# One query at least for each parameter that selects or orders rows, with an answer the
+# rows above make worth checking: no query here matches nothing, or everything, by chance.
+_LIST_QUERIES: Final[tuple[dict[str, str], ...]] = (
+    {"state": "all"},
+    {"state": "open"},
+    {"state": "closed"},
+    {"state": "open", "substate": "draft"},
+    {"state": "open", "substate": "ready"},
+    {"state": "closed", "substate": "merged"},
+    {"state": "closed", "substate": "unmerged"},
+    {"state": "all", "author": "ada"},
+    {"state": "all", "label": "bug"},
+    {"state": "all", "label": "ui", "author": "ada"},
+    {"state": "all", "q": "crash", "mode": "window"},
+    {"state": "all", "sort": "created"},
+    {"state": "all", "sort": "created", "order": "asc"},
+    {"state": "all", "sort": "updated", "order": "asc"},
+    {"state": "all", "sort": "updated", "limit": "2"},
+    {"state": "all", "assignee": "maintainer"},
+    {"state": "all", "assignee": "none"},
+    {"state": "all", "milestone": "v1.3"},
+    {"state": "open", "milestone": "none"},
+    {"state": "all", "review": "approved"},
+    {"state": "open", "review": "review_required"},
+    {"state": "all", "review": "changes_requested"},
+    {"state": "all", "sort": "comments"},
+    {"state": "all", "sort": "comments", "order": "asc"},
+    {"state": "all", "sort": "reactions"},
+    {"state": "all", "label": "bug", "milestone": "v1.3"},
+    {"state": "all", "author": "ada", "sort": "comments"},
+    {"state": "all", "assignee": "reviewer", "review": "approved", "sort": "reactions"},
+)
+
+
+def _list_answers(repository: ListedRepository) -> list[dict[str, Any]]:
+    view = ListView(repository, None, False)
+    answers: list[dict[str, Any]] = []
+    for params in _LIST_QUERIES:
+        query = catalog_query.parse_catalog_query("pull", params)
+        window = ListWindow(query.state, limit=query.limit, filter_query=query)
+        answers.append(dict(pull_list_envelope(view, window)))
+    return answers
+
+
+def _list_answer(envelope: dict[str, Any]) -> tuple[list[int], int | None, bool]:
+    """Which rows a query answered with, in their order, how many matched, and if more follow."""
+
+    numbers = [row["number"] for row in envelope["rows"]]
+    return numbers, envelope["matched"], envelope["next_after"] is not None
+
+
+def _facet_names(facet: Any) -> list[str] | None:
+    if facet is None:
+        return None
+    return [item["name"] if isinstance(item, dict) else item for item in facet]
+
+
+def test_rows_of_an_earlier_projection_answer_as_the_list_read_again_does_or_say_unknown(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before its list is read again, an upgraded catalog never answers what it cannot know.
+
+    Every query either answers as it will once the list is read again, or names the
+    parameters it cannot answer and gives no count and no rows, which is not a count of
+    none. It says so only where the earlier rows would mislead: the same catalog read
+    without that check answers those queries differently from the list read again, and
+    no others. The list itself is whole throughout.
+
+    Which parameters those are is not restated here. A parameter or an order added to
+    the grammar needs a query above, and this then judges it from the rows.
+    """
+
+    # All but the cursor a page continues after, and the lookup of one number.
+    asked = {key for params in _LIST_QUERIES for key in params}
+    assert asked == catalog_query._PULL_PARAMS - {"after", "at"}
+    assert {params.get("sort", "updated") for params in _LIST_QUERIES} == catalog_query._SORT_FIELDS
+
+    items = _filterable_items()
+    _seed(repository, items)
+    make_projection_2_catalog(repository)
+    assert pull_catalog.upgrade_catalog(repository)
+    earlier = read_catalog(repository.home, repository.slug)
+    assert earlier is not None and earlier.rows_projection == 2 and earlier.done["all"]
+    stale = _list_answers(repository)
+    with monkeypatch.context() as unchecked:
+        unchecked.setattr(catalog_query, "unanswered", lambda query, projection: ())
+        unchecked.setattr(catalog_query, "_known_facets", lambda facets, projection: facets)
+        naive = _list_answers(repository)
+
+    _provider(monkeypatch, items)
+    final = asyncio.run(refresh_pull_list(repository, "all"))
+    assert final.rows_projection == CATALOG_PROJECTION
+    fresh = _list_answers(repository)
+
+    said_unknown: set[str] = set()
+    for params, was, unchecked_answer, now in zip(_LIST_QUERIES, stale, naive, fresh, strict=True):
+        assert "unknown" not in now and now["matched"] is not None, params
+        misleads = _list_answer(unchecked_answer) != _list_answer(now)
+        if "unknown" in was:
+            assert misleads, f"{params} is answerable from the earlier rows"
+            assert set(was["unknown"]) <= set(params), params
+            assert _list_answer(was) == ([], None, False), params
+            said_unknown.update(was["unknown"])
+        else:
+            assert not misleads and _list_answer(was) == _list_answer(now), params
+        # No pull request is missing, whatever the query: the list's own facts stand.
+        for key in ("complete", "total", "repository_total", "filter_totals", "fetched"):
+            assert was[key] == now[key], (params, key)
+        assert was["complete"] is True, params
+        for name in ("authors", "labels", "assignees", "milestones"):
+            told, kept = _facet_names(was["facets"][name]), _facet_names(now["facets"][name])
+            if _facet_names(unchecked_answer["facets"][name]) == kept:
+                assert told == kept, (params, name)
+            else:
+                assert told is None, (params, name)
+    # The rows above do tell the two apart: some queries are unknown, and some facets.
+    assert said_unknown and stale[0]["facets"]["assignees"] is None
+    assert fresh[0]["facets"]["assignees"]
