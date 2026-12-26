@@ -749,11 +749,13 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * - A hold is noticed on every paint, while it stands too. One that came and went between
  *   two asks, as the backoff of a reader's failed Retry does, would otherwise leave the
  *   snapshot naming what it named when the question was last put, and the view silent.
- * - An ask that ended with no answer of its own, superseded by a reader's Retry or
- *   aborted with its projection, was never judged: it is forgotten, and `revisit` lets the
- *   view ask again.
+ * - An ask another run overtook, as a reader's Retry does, was never judged: it is
+ *   forgotten, and `revisit` lets the view ask again once what overtook it has landed.
  * - A request that failed stays asked for the hold it was sent under, so a server that
- *   cannot answer is not asked in a loop; the view's notice offers Retry.
+ *   cannot answer is not asked in a loop; the view's notice offers Retry. So does one
+ *   that was aborted with nothing in its place, or sent through a released handle: no
+ *   run is on its way whose answer could differ, and forgetting it would ask at once,
+ *   and again as each ask ended the same way (mb-euc2).
  * - A reader's Retry or Refresh is an ask of its own, and leaves this one as it is. What
  *   it changes shows in the snapshot: rows that lack something else, or another hold.
  *
@@ -826,12 +828,17 @@ export function createIdentityAsk(handle, sdk, options) {
             options.revisit();
             return;
           }
-          // An answer names its own hold. A request that failed names none, and stays
-          // asked for the hold it was sent under.
+          // An answer names its own hold. A request that failed or was aborted names
+          // none, and stays asked for the hold it was sent under.
           if (run.ended === "applied") {
             mine.hold = holdNamed(run.snapshot);
           }
           mine.answered = true;
+        })
+        // `refreshRun` never rejects, so this is the view's own repaint failing in
+        // `revisit`: said here, where nothing else would hear of it.
+        .catch((error) => {
+          console.error("contributors identity ask: the view could not be revisited", error);
         });
     },
     /** Forget what was asked, so the next `want` asks whatever its rows lack. */

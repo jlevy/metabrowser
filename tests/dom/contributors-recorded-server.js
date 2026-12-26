@@ -188,9 +188,11 @@ function createContributorsServer(clock, github, options = {}) {
     /**
      * What becomes of a request on its way to the server: null for nothing; "no answer"
      * when the server is stopped; "HTTP 500" when something in front of it answers in
-     * its place, as a proxy does, since the server itself never answers these routes so.
+     * its place, as a proxy does, since the server itself never answers these routes so;
+     * "aborted" when it is given up with an `AbortError` that nothing in the page asked
+     * for and no other request follows, as a deadline that aborts does to a request.
      *
-     * @type {null | "no answer" | "HTTP 500"}
+     * @type {null | "no answer" | "HTTP 500" | "aborted"}
      */
     lost: null,
   };
@@ -472,6 +474,10 @@ function createContributorsServer(clock, github, options = {}) {
     if (server.lost === "no answer") {
       note(`${asked} gets no answer`);
       throw new TypeError("Failed to fetch");
+    }
+    if (server.lost === "aborted") {
+      note(`${asked} is aborted`);
+      throw new DOMException("The operation was aborted.", "AbortError");
     }
     if (server.lost === "HTTP 500") {
       note(`${asked} -> HTTP 500`);

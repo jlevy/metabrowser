@@ -54,9 +54,9 @@ const see = (world, handle) => {
 
 /**
  * How a press on *handle* ends, as the projection tells whoever asked (`refreshRun`):
- * `applied`, `superseded`, or `failed` with the name of the error the run took. A view
- * decides its next ask by this, and puts a superseded one again. Read when a story looks,
- * since a press may never end.
+ * `applied`, `superseded`, `aborted`, or `failed` with the name of the error the run
+ * took. A view decides its next ask by this. Read when a story looks, since a press may
+ * never end.
  */
 const pressOn = (handle, options) => {
   let ended = "not yet";

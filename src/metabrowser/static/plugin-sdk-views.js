@@ -4941,15 +4941,20 @@
     /** @type {Map<string, ActiveProjection>} */
     const activeProjections = new Map();
     /**
-     * How each run ended, under the promise `runProjection` answers it with, for the
-     * caller `refreshRun` tells. Only the run's own settling writes its entry, so what it
-     * says of the run stays true whatever the projection does next.
+     * Whether each run was still its projection's own when it settled, under the promise
+     * `runProjection` answers it with. `refreshRun` tells a caller how the run ended from
+     * that and from how the promise settled, and from nothing a handler writes on its way:
+     * whatever throws while the projection takes an answer or a failure, the end told is
+     * the one the run had. Only the run sets its entry, so it stays true whatever the
+     * projection does next.
      *
-     * @type {WeakMap<Promise<unknown>, {run: MetabrowserRefreshRun}>}
+     * @type {WeakMap<Promise<unknown>, {own: boolean}>}
      */
-    const runEnds = new WeakMap();
+    const runStates = new WeakMap();
     /** @type {MetabrowserRefreshRun} */
     const RUN_SUPERSEDED = Object.freeze({ ended: "superseded" });
+    /** @type {MetabrowserRefreshRun} */
+    const RUN_ABORTED = Object.freeze({ ended: "aborted" });
     /**
      * Idle (`refs === 0`) projection keys ordered least-recently-idled first for bounded LRU
      * eviction with `source.dispose?.()`.
@@ -5877,8 +5882,9 @@
           proj.inFlightOptionsKey = null;
         }
       };
-      // Superseded until the projection takes this run's answer or its failure.
-      const end = { run: RUN_SUPERSEDED };
+      // The projection's own once it takes this run's answer or its failure: until then,
+      // and for good if it has moved past the run by then, the run is superseded.
+      const state = { own: false };
 
       task = Promise.resolve()
         .then(() => {
@@ -5897,8 +5903,8 @@
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
               return undefined;
             }
+            state.own = true;
             clearFlight();
-            end.run = Object.freeze({ ended: "applied", snapshot: result });
             applyProjectionSnapshot(proj, result);
             return result;
           },
@@ -5906,6 +5912,7 @@
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
               throw error;
             }
+            state.own = true;
             clearFlight();
             // The value it keeps is still due when it was, and a revalidation that failed is
             // tried again after its wait: a superseded run's timer is gone.
@@ -5918,13 +5925,12 @@
             }
             proj.error = error;
             proj.freshness = proj.value !== undefined ? "stale" : "error";
-            end.run = Object.freeze({ ended: "failed", error });
             notifyProjection(proj);
             throw error;
           },
         )
         .finally(clearFlight);
-      runEnds.set(task, end);
+      runStates.set(task, state);
       // Record the active flight BEFORE notifying subscribers so re-entrant `refresh()` calls
       // coalesce or supersede cleanly instead of racing ahead of this run.
       proj.inFlight = task;
@@ -6099,16 +6105,31 @@
          * handle there took the other's request for the end of their own and asked in
          * turn without end.
          *
+         * A run the projection had moved past is `superseded`, whatever became of its
+         * request: what overtook it is on its way or has landed, and the caller looks
+         * again. A run that was the projection's own is `applied` with the answer, or
+         * `failed` with the error that ended it. One whose request was aborted with
+         * nothing in its place is `aborted`, as is an ask through a released handle, which
+         * runs nothing: the caller that asks again at once for either asks in a loop.
+         *
          * @param {unknown} [options]
          * @returns {Promise<MetabrowserRefreshRun>}
          */
         refreshRun(options) {
           if (released) {
-            return Promise.resolve(RUN_SUPERSEDED);
+            return Promise.resolve(RUN_ABORTED);
           }
           const task = runProjection(retained, true, options);
-          const told = () => runEnds.get(task)?.run ?? RUN_SUPERSEDED;
-          return task.then(told, told);
+          const own = () => runStates.get(task)?.own === true;
+          return task.then(
+            (snapshot) => (own() ? Object.freeze({ ended: "applied", snapshot }) : RUN_SUPERSEDED),
+            (error) => {
+              if (!own()) {
+                return RUN_SUPERSEDED;
+              }
+              return isAbortError(error) ? RUN_ABORTED : Object.freeze({ ended: "failed", error });
+            },
+          );
         },
         /** @param {() => void} listener */
         subscribe(listener) {

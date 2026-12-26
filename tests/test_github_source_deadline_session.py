@@ -161,8 +161,8 @@ def test_a_press_never_answered_ends_as_a_failure_and_the_next_press_is_sent(
         ((_at, method, path),) = _sent(entry["sent"]["asked"])
         assert method == "POST" and '"retry":true' in entry["sent"]["asked"][0], entry
         assert entry["before"]["pressEnded"] == "not yet", entry
-        # The projection tells its asker the run failed. Told `superseded`, as it tells an
-        # abort, a view would put its ask again at every deadline.
+        # The projection tells its asker the run failed, and shows the failure. An abort
+        # leaves no error on it, so a deadline that aborted would end with nothing said.
         assert entry["at"]["pressEnded"] == "failed: TimeoutError", entry
         again = entry["retried"]["asked"][0]
         assert _sent([again])[0][1:] == (method, path) and again.endswith("-> started"), entry

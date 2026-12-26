@@ -21,8 +21,9 @@ Scene = dict[str, Any]
 Story = list[Scene]
 
 # How a request ends that the contributors routes never judged: the server is stopped,
-# something in front of it answers in its place, or the route raised.
-_LOST: Final = r"gets (?P<lost>no answer)|-> (?P<refused>HTTP 500|plugin_error)"
+# something in front of it answers in its place, the route raised, or the request was
+# aborted with nothing in its place.
+_LOST: Final = r"gets (?P<lost>no answer)|-> (?P<refused>HTTP 500|plugin_error)|is (?P<cut>aborted)"
 _PAGE_POST: Final = re.compile(
     r"^\+[\d.]+s POST (?P<body>\{.*\}) "
     r"(?:-> (?P<verdict>started|joined|not_due)"
@@ -37,9 +38,9 @@ _GITHUB: Final = re.compile(
     r"^\+[\d.]+s GitHub is asked about (?P<targets>\[.*\]) and answers(?P<failed> HTTP 500)?$"
 )
 
-Unjudged = Literal["no answer", "HTTP 500", "plugin_error"]
+Unjudged = Literal["no answer", "HTTP 500", "plugin_error", "aborted"]
 Fate = Literal["started", "joined", "not_due", "on its way", "abandoned", Unjudged]
-UNJUDGED: Final[tuple[Unjudged, ...]] = ("no answer", "HTTP 500", "plugin_error")
+UNJUDGED: Final[tuple[Unjudged, ...]] = ("no answer", "HTTP 500", "plugin_error", "aborted")
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ def page_posts(scene: Scene) -> list[PagePost]:
         match = _PAGE_POST.match(line)
         if match is None:
             continue
-        fate = match["verdict"] or match["lost"] or match["refused"]
+        fate = match["verdict"] or match["lost"] or match["refused"] or match["cut"]
         if fate is None:
             fate = "abandoned" if "abandoned" in match["fate"] else "on its way"
         posts.append(PagePost(json.loads(match["body"]), fate))  # type: ignore[arg-type]

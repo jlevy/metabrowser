@@ -108,6 +108,7 @@ const REPOSITORY_CONTEXT = {
  * @typedef {{
  *   assert: typeof import("node:assert/strict"),
  *   createMiniDocument: () => any,
+ *   model: {createIdentityAsk: Function},
  *   viewMod: {renderContributorsView: Function},
  *   pulseMod: {mountRepoPulsePanel: Function},
  *   gitEnv: Record<string, unknown>,
@@ -718,24 +719,26 @@ async function runFailureStories(session) {
     },
   );
 
-  for (const lost of /** @type {const} */ (["no answer", "HTTP 500"])) {
-    await tell(
-      lost === "no answer"
-        ? "no server answers when a hold lifts: each view asks once, then the page only reads"
-        : "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads",
-      [bothViews, underAHold],
-      async (page, scenes) => {
-        scenes.push(page.look("the page opens under a hold"));
-        page.server.lost = lost;
-        await page.clock.moveTo(HOLD_LIFTS + 1000);
-        scenes.push(page.look("the hold's time comes"));
-        await page.clock.advance(30_000);
-        scenes.push(page.look("half a minute later"));
-        page.server.lost = null;
-        await page.clock.advance(35_000);
-        scenes.push(page.look("requests are answered again"));
-      },
-    );
+  const WHEN_A_HOLD_LIFTS = /** @type {const} */ ({
+    "no answer":
+      "no server answers when a hold lifts: each view asks once, then the page only reads",
+    "HTTP 500":
+      "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads",
+    aborted:
+      "requests are aborted when a hold lifts: each view asks once, then the page only reads",
+  });
+  for (const lost of /** @type {const} */ (["no answer", "HTTP 500", "aborted"])) {
+    await tell(WHEN_A_HOLD_LIFTS[lost], [bothViews, underAHold], async (page, scenes) => {
+      scenes.push(page.look("the page opens under a hold"));
+      page.server.lost = lost;
+      await page.clock.moveTo(HOLD_LIFTS + 1000);
+      scenes.push(page.look("the hold's time comes"));
+      await page.clock.advance(30_000);
+      scenes.push(page.look("half a minute later"));
+      page.server.lost = null;
+      await page.clock.advance(35_000);
+      scenes.push(page.look("requests are answered again"));
+    });
   }
 
   await tell(
@@ -757,7 +760,80 @@ async function runFailureStories(session) {
     },
   );
 
-  return { stories };
+  return { stories, aViewThatCannotRepaint: await tellAViewThatCannotRepaint(session) };
+}
+
+/**
+ * The production ask (`createIdentityAsk`) of a view whose repaint throws, on the
+ * production store and source: a reader's Retry overtakes the ask, so the view is
+ * revisited, and what it throws there is said once and left with no one else to catch.
+ * Without that the rejection is nobody's, which ends this session as it would report an
+ * error on a page.
+ *
+ * @param {StorySession} session
+ */
+async function tellAViewThatCannotRepaint({ createMiniDocument, model }) {
+  const clock = createRecordedClock();
+  const sandbox = createSdkSandbox({ document: createMiniDocument(), Date: clock.Date });
+  const server = createContributorsServer(clock, knownToGitHub());
+  const storeApi = sandbox.MetabrowserObjectStore;
+  const store = storeApi.createObjectStore({
+    getScope: () => ({ revision: "rev-identities", repository: "github.com/octo/demo" }),
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    isVisible: () => true,
+    whenVisible: () => () => {},
+  });
+  storeApi.registerPulseProjections(store, {
+    fetch: async (url, init = {}) => {
+      const answer = await server.fetch(url, init);
+      if (answer === null) {
+        throw server.fail(new Error(`Unexpected request ${String(url)}`));
+      }
+      return answer;
+    },
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  });
+  const handle = store.projection({ name: "github-contributors" });
+  await settle();
+  /** @type {string[]} */
+  const said = [];
+  const consoleError = console.error;
+  console.error = (...args) => {
+    said.push(args.map((arg) => (arg instanceof Error ? arg.message : String(arg))).join(": "));
+  };
+  let revisits = 0;
+  try {
+    const ask = model.createIdentityAsk(handle, sandbox.metabrowser, {
+      revisit() {
+        revisits += 1;
+        throw new Error("the view cannot repaint");
+      },
+    });
+    const targets = { sampleOids: [ALICE, BOB], logins: [] };
+    const arrive = server.delayNextPost();
+    ask.want(targets, { inView: true });
+    await settle();
+    // The reader's Retry overtakes the view's ask before it arrives.
+    void handle.refresh({ sample_oids: [ALICE, BOB], retry: true }).catch(() => {});
+    arrive();
+    await settle();
+    const overtaken = server.asked();
+    await clock.advance(2500);
+    server.asked();
+    // The overtaken ask was forgotten all the same: the same question, put by the view's
+    // next paint, is sent.
+    ask.want(targets, { inView: true });
+    await settle();
+    const putAgain = server.asked();
+    return { overtaken, revisits, said, putAgain };
+  } finally {
+    console.error = consoleError;
+    handle.release();
+  }
 }
 
 module.exports = { runFailureStories, runIdentityStories };

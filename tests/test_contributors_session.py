@@ -606,15 +606,21 @@ def test_a_commit_github_lacks_is_asked_about_once_until_a_reader_looks_again(
 
 
 @pytest.fixture(scope="module")
-def failures() -> dict[str, Story]:
+def failures_record() -> dict[str, Any]:
+    """The session's ``failures`` part, as it prints it."""
+
+    return run_session(SESSION.name, "failures")
+
+
+@pytest.fixture(scope="module")
+def failures(failures_record: dict[str, Any]) -> dict[str, Story]:
     """What Overview's panel and the tab ask, on the page's one projection, when requests fail.
 
     The recorded server fails the session when a page asks without end, so a view that
     takes a failed request for its cue to ask again fails every test that reads this.
     """
 
-    record = run_session(SESSION.name, "failures")
-    return {story["story"]: story["scenes"] for story in record["stories"]}
+    return {story["story"]: story["scenes"] for story in failures_record["stories"]}
 
 
 def _unjudged(*scenes: dict[str, Any]) -> list[PagePost]:
@@ -668,7 +674,14 @@ def test_a_hold_that_lifts_with_no_server_is_asked_about_once_by_each_view(
     proxied = failures[
         "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads"
     ]
-    for story in (gone, proxied):
+    # Aborted with nothing in its place, which no request of the page is today: the
+    # projection calls that end `aborted`, not `superseded`, and a view leaves its question
+    # asked. Taken for an ask another had overtaken, each view put it again as it heard,
+    # without end (mb-euc2).
+    aborted = failures[
+        "requests are aborted when a hold lifts: each view asks once, then the page only reads"
+    ]
+    for story in (gone, proxied, aborted):
         _opened, lifted, waiting, answered = story
         assert len(_unjudged(lifted)) == 2 and len(lost_reads(lifted)) == 1
         # While nothing answers, the page only reads, and waits longer before each read.
@@ -679,10 +692,10 @@ def test_a_hold_that_lifts_with_no_server_is_asked_about_once_by_each_view(
         # A read that is answered names no hold, so the views ask again.
         assert [post.fate for post in page_posts(answered)] == ["started", "started"]
     # A request that fails is a request that fails, whatever it met on its way.
-    how = re.compile(r" (?:gets no answer|-> HTTP 500)$")
-    assert [[how.sub(" fails", line) for line in scene["asked"]] for scene in gone] == [
-        [how.sub(" fails", line) for line in scene["asked"]] for scene in proxied
-    ]
+    how = re.compile(r" (?:gets no answer|-> HTTP 500|is aborted)$")
+    told = [[how.sub(" fails", line) for line in scene["asked"]] for scene in gone]
+    for story in (proxied, aborted):
+        assert [[how.sub(" fails", line) for line in scene["asked"]] for scene in story] == told
 
 
 def test_routes_that_raise_are_asked_once_by_each_view(failures: dict[str, Story]) -> None:
@@ -691,3 +704,23 @@ def test_routes_that_raise_are_asked_once_by_each_view(failures: dict[str, Story
     ]
     assert [post.fate for post in _unjudged(opened)] == ["plugin_error", "plugin_error"]
     assert later["asked"] == []
+
+
+def test_a_view_that_cannot_repaint_is_told_of_once_and_its_ask_forgotten(
+    failures_record: dict[str, Any],
+) -> None:
+    told = failures_record["aViewThatCannotRepaint"]
+    # A reader's Retry overtook the view's ask, so the view was revisited, once.
+    assert [line.split(" ", 1)[1] for line in told["overtaken"][1:]] == [
+        'POST {"sample_oids":["a11ce00","b0b0000"]} is on its way',
+        'POST {"sample_oids":["a11ce00","b0b0000"],"retry":true} -> started',
+        'POST {"sample_oids":["a11ce00","b0b0000"]} is abandoned before it arrives',
+    ]
+    assert told["revisits"] == 1
+    # What its repaint threw is said, once, where it would otherwise be nobody's: a
+    # rejection nothing handles ends the session before it prints anything.
+    (said,) = told["said"]
+    assert said.endswith("the view cannot repaint")
+    # The ask is forgotten whatever the view did, so its question can be put again.
+    (again,) = told["putAgain"]
+    assert again.endswith('POST {"sample_oids":["a11ce00","b0b0000"]} -> not_due')

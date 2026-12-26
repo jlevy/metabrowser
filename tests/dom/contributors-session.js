@@ -758,6 +758,7 @@ async function main() {
     const told = await tell({
       assert,
       createMiniDocument,
+      model,
       viewMod,
       pulseMod,
       gitEnv: SAMPLE_GIT_ENV,

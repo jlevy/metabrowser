@@ -1287,9 +1287,9 @@ read-only caches.
   leaves is not missed, and those asks of the reader’s leave the standing ask as it is.
   How an ask ended is what the projection says of that run (`refreshRun`,
   [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
-  taken, a request that failed stays asked for the hold it was sent under, and only an
-  ask another overtook is forgotten and put again.
-  The handle’s state at that moment cannot say, because both surfaces hold one
+  taken, a request that failed or was aborted with nothing in its place stays asked for
+  the hold it was sent under, and only an ask another overtook is forgotten and put
+  again. The handle’s state at that moment cannot say, because both surfaces hold one
   projection and its subscribers are told before the asker is: read there, each view’s
   failed request looked like the other’s ask on its way, and the two sent theirs again
   without end. The view in view asks as the reader’s page; one kept behind another tab
@@ -1481,10 +1481,10 @@ null when nothing names it.
   surface says a failure with Retry in place of work on its way, and what follows is
   what follows a refused connection, nothing by itself and a read that was due retried
   at the store’s widening interval.
-  The deadline rejects with a `TimeoutError`, which the store takes for a failure, so
-  the run ends `failed` and a view’s ask given up there stays asked
-  ([Contributors](#contributors)); an abort ends a run `superseded`, and a view would
-  put that ask again at every deadline.
+  The deadline rejects with a `TimeoutError`, which the store takes for a failure and
+  shows as one: the run ends `failed`, and a view’s ask given up there stays asked
+  ([Contributors](#contributors)). An abort leaves no error on the projection, so a
+  deadline that aborted would end with nothing said on the page.
   A surface that goes still ends its request at once.
   Neither answer waits for GitHub, so the bound is what the server can take to read the
   store: the comment beside the constant says which waits, and

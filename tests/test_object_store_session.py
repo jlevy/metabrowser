@@ -270,7 +270,6 @@ def test_refresh_run_tells_each_caller_how_its_own_run_ended(
     for name in (
         "another ask overtakes it, and its answer comes late",
         "another ask overtakes it, and its request fails late",
-        "its request is aborted",
         "a restart overtakes it",
         "an invalidation overtakes it",
     ):
@@ -278,11 +277,29 @@ def test_refresh_run_tells_each_caller_how_its_own_run_ended(
         assert stories[name]["ended"] == "superseded", name
     overtaking = stories["the ask that overtook it"]
     assert (overtaking["ended"], overtaking["snapshot"]) == ("applied", {"answer": "overtaking"})
-    assert stories["its request is aborted"]["whenTold"]["error"] is None
+
+    # A request aborted with nothing in its place is not superseded: no run is on its way
+    # for the caller to look at, so one that asked again as it heard would ask without end.
+    aborted = stories["its request is aborted"]
+    assert set(aborted) == {"ended", "whenTold"}
+    assert aborted["ended"] == "aborted"
+    assert (aborted["whenTold"]["freshness"], aborted["whenTold"]["error"]) == ("stale", None)
 
     # Callers that share a run hear the same of it, and `refresh()` rejects as it did.
     assert shared["requests"] == 1
     assert shared["first"] == shared["joined"]
     assert (shared["first"]["ended"], shared["first"]["error"]) == ("failed", "no answer")
     assert shared["refresh"] == "rejected: no answer"
-    assert stories["its handle was released"] == {"ended": "superseded", "requests": 0}
+    # A released handle runs nothing, and nothing is on its way for it either.
+    assert stories["its handle was released"] == {"ended": "aborted", "requests": 0}
+
+    # The end told is how the run's own promise settled, so `refreshRun` and `refresh()`
+    # agree whatever a source's hook throws while the projection takes the answer or the
+    # failure. Written by those handlers on their way, an answer that could not be seeded
+    # was told `applied`, and a failure the source could not date, `superseded`.
+    unseeded = stories["its answer arrives, and the source cannot seed from it"]
+    assert (unseeded["ended"], unseeded["error"]) == ("failed", "nothing to seed from")
+    assert unseeded["refresh"] == "rejected: nothing to seed from"
+    undated = stories["its request fails, and the source cannot say when to read again"]
+    assert (undated["ended"], undated["error"]) == ("failed", "no time to give")
+    assert undated["refresh"] == "rejected: no time to give"

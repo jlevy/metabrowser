@@ -69,14 +69,20 @@ to the eager startup path).
 - **How a refresh ended:** a projection handle’s `refreshRun(options)` starts the
   refresh that `refresh(options)` does and resolves, never rejecting, to how that run
   ended (`MetabrowserRefreshRun` in `static/types.d.ts`): `applied` with the answer the
-  projection took, `failed` with the error it took, or `superseded` when it took
-  neither, because another refresh, a restart, an invalidation, or the handle’s release
-  overtook the run or its request was aborted.
-  Only the run writes its end, and a caller that joined it hears the same.
+  projection took; `failed` with the error that ended a run still the projection’s own;
+  `superseded` when the projection had moved past the run, to another refresh, a
+  restart, an invalidation, or its disposal; and `aborted` when the run’s request was
+  aborted with nothing in its place, or the handle had been released before it asked.
+  The end is read from how the run’s own promise settled and whether the projection was
+  still at that run, so nothing a source’s hook throws on the way tells another end, and
+  a caller that joined the run hears the same.
   A caller decides its next step from that, not from the handle’s state when its promise
   settles: the projection’s subscribers are told first, and one of them may have started
   another run by then
-  ([a view asks for what its rows lack](arch-plugin-github.md#contributors)).
+  ([a view asks for what its rows lack](arch-plugin-github.md#contributors)). After
+  `superseded` it looks at what overtook the run.
+  After `aborted` nothing is on its way, so a caller that asked again as it heard would
+  ask without end.
 - **Scope isolation:** `setScope({ revision?, repository? })`, `scope()`, and
   `invalidateScope(targetScope)` drop `"revision"`, `"repository"`, or `"root"` entries,
   in-flight ensures, collections, and projections when the served revision pin or
