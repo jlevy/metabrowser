@@ -133,6 +133,37 @@ pin: 89e0fadf1d6368c47b9363ff7df0cd26b48d67df (commit)
 pull_request: 7 (not opened: pull request 7 of https://github.com/octo/demo: gh exited 1 without an HTTP response (gh_failed))
 --- stderr ---
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
+# metab fetch https://github.com/octo/demo/pulls
+exit: 0
+--- stdout ---
+acquired: https://github.com/octo/demo
+slug: github-com-octo-demo-9vhngza0oa1
+store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
+revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
+--- stderr ---
+using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
+# metab fetch https://github.com/octo/demo/issues
+exit: 0
+--- stdout ---
+acquired: https://github.com/octo/demo
+slug: github-com-octo-demo-9vhngza0oa1
+store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
+revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
+--- stderr ---
+using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
+# metab fetch 'https://github.com/octo/demo/issues/42#issuecomment-99'
+exit: 0
+--- stdout ---
+acquired: https://github.com/octo/demo
+slug: github-com-octo-demo-9vhngza0oa1
+store: sha256:65157fba6c20ff9076eace172457003c29579e62f37f276de021d59f37cb9ab4
+revision: 523f476bbcbde731f18dec9d6875df8fe8db13f3
+selection: issue
+pin: 523f476bbcbde731f18dec9d6875df8fe8db13f3 (default branch topic)
+issue: 42
+comment: issuecomment-99
+--- stderr ---
+using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 # metab fetch https://raw.githubusercontent.com/octo/demo/refs/heads/release/v1/docs/v1.md
 exit: 0
 --- stdout ---

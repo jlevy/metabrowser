@@ -29,6 +29,7 @@ before: >-
   OID2=$(git -C checkout rev-list --reverse HEAD | sed -n '2p') &&
   printf '{"sample_oids":["%s","%s"],"logins":["maintainer","deleted-ghost","dependabot[bot]","octo-org"]}\n' "$OID1" "$OID2" > refresh.json &&
   printf '{"sample_oids":["%s","%s"],"logins":["octocat","maintainer","deleted-ghost","dependabot[bot]","octo-org"]}\n' "$OID1" "$OID2" > refresh-fresh.json &&
+  printf '{"sample_oids":["cccccccccccccccccccccccccccccccccccccccc"]}\n' > refresh-unpushed.json &&
   uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
   --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../github_pull_fixture.py" . --contributors-fake-gh
 ---
@@ -60,13 +61,17 @@ status: 200
   "reader": null,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "attributions_by_oid": {},
   "attributions_by_git_id": {},
   "profiles": {},
   "pulls_by_login": {},
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -97,13 +102,17 @@ status: 200
   "reader": null,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "attributions_by_oid": {},
   "attributions_by_git_id": {},
   "profiles": {},
   "pulls_by_login": {},
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -129,6 +138,7 @@ status: 202
     "reader": "gh:octo-reader",
     "revision": "7b6fe991d33b3172e256715bf9279c9c3d623871b5a9a9ee582310db4a91573c",
     "refreshing": true,
+    "hold": null,
     "last_refresh": null,
     "attributions_by_oid": {},
     "attributions_by_git_id": {},
@@ -143,7 +153,10 @@ status: 202
       }
     },
     "pulls_limited": false,
-    "recent_pulls": []
+    "recent_pulls": [],
+    "issues_by_login": {},
+    "issues_limited": false,
+    "recent_issues": []
   },
   "status_route": "/api/plugin/github/contributors"
 }
@@ -157,6 +170,7 @@ status: 200
   "reader": "gh:octo-reader",
   "revision": "6e4849a6c1987268fb4ef917f529a9611f4a10174c28cd31b9782865494f5fb7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -216,7 +230,10 @@ status: 200
     }
   },
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -235,6 +252,7 @@ status: 200
   "reader": "gh:octo-reader",
   "revision": "6e4849a6c1987268fb4ef917f529a9611f4a10174c28cd31b9782865494f5fb7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -294,7 +312,10 @@ status: 200
     }
   },
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -313,6 +334,7 @@ status: 200
   "reader": "gh:octo-reader",
   "revision": "8d7be99dc929992d0db6e0c267bb29615e36a8d531af27ef9818859ceee52f40",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
@@ -375,7 +397,10 @@ status: 200
       "merged_at": "2026-09-12T14:00:00Z",
       "readiness": null
     }
-  ]
+  ],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```
@@ -396,6 +421,7 @@ status: 200
     "reader": "gh:octo-reader",
     "revision": "6e4849a6c1987268fb4ef917f529a9611f4a10174c28cd31b9782865494f5fb7",
     "refreshing": false,
+    "hold": null,
     "last_refresh": {
       "outcome": "succeeded",
       "message": null,
@@ -455,10 +481,47 @@ status: 200
       }
     },
     "pulls_limited": false,
-    "recent_pulls": []
+    "recent_pulls": [],
+    "issues_by_login": {},
+    "issues_limited": false,
+    "recent_issues": []
   },
   "status_route": "/api/plugin/github/contributors"
 }
+? 0
+```
+
+## Test: a commit GitHub does not have is asked for once, then remembered
+
+GitHub answers `null` for a commit it does not have, as it does for one not pushed yet.
+The first ask starts a job that spends one query on it.
+The second, inside `ABSENT_COMMIT_FRESH_FOR_S`, answers `not_due` with no `gh` on
+`PATH`, and the envelope still has no key for the commit: `null` there means GitHub
+knows the commit and links its author to no account.
+
+```console
+$ PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data refresh-unpushed.json > unpushed-first.json
+? 0
+```
+
+```console
+$ grep '"refresh"' unpushed-first.json
+  "refresh": "started",
+? 0
+```
+
+```console
+$ metab api /api/plugin/github/contributors-refresh -C checkout --cache-dir home --config-dir config --data refresh-unpushed.json > unpushed-again.json
+? 0
+```
+
+```console
+$ sed -n '/"refresh"/p;/"attributions_by_oid"/,/}/p' unpushed-again.json
+  "refresh": "not_due",
+    "attributions_by_oid": {
+      "56ebaaca2e3628fae22d6d1f654757243341b3e7": "octocat",
+      "84f21876b8ec5638ec2c486c9716b4362b5315a5": null
+    },
 ? 0
 ```
 
@@ -487,13 +550,17 @@ status: 200
   "reader": null,
   "revision": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
   "attributions_by_oid": {},
   "attributions_by_git_id": {},
   "profiles": {},
   "pulls_by_login": {},
   "pulls_limited": false,
-  "recent_pulls": []
+  "recent_pulls": [],
+  "issues_by_login": {},
+  "issues_limited": false,
+  "recent_issues": []
 }
 ? 0
 ```

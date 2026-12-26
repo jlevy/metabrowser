@@ -67,6 +67,7 @@ RESERVED_SHELL_KEYS: Final[Mapping[str, ReservedKey]] = MappingProxyType(
     {
         "f": ReservedKey("Files tab"),
         "p": ReservedKey("Pulls tab"),
+        "i": ReservedKey("Issues tab"),
         "h": ReservedKey("Commits tab"),
         "t": ReservedKey("Quick Search"),
         "j": ReservedKey("next row"),

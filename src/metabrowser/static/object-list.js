@@ -748,7 +748,8 @@ function readSkeletonDelayMs(element) {
 export function mountList(container, options) {
   const doc = container.ownerDocument;
   const shape = options.shape ?? "wide-row";
-  const density = options.density === "compact" ? "compact" : "default";
+  /** @type {"default" | "compact"} */
+  let density = options.density === "compact" ? "compact" : "default";
   const windowed = options.windowed !== false && density !== "compact";
   const activation = options.activation === "move" ? "move" : "enter";
   const limit =
@@ -1798,6 +1799,21 @@ export function mountList(container, options) {
         }
       }
       syncRowMarks();
+    },
+    /** @param {"default" | "compact"} nextDensity */
+    setDensity(nextDensity) {
+      const normalized = nextDensity === "compact" ? "compact" : "default";
+      if (normalized === density || disposed) {
+        return;
+      }
+      density = normalized;
+      root.classList.toggle("mb-object-list--compact", density === "compact");
+      for (const record of mountedRows.values()) {
+        record.item.classList.toggle("mb-object-item--compact", density === "compact");
+        record.link.classList.toggle("mb-object-row--compact", density === "compact");
+        patchRowRecord(record, record.object, record.position);
+      }
+      syncData();
     },
     /** Trigger a manual refresh sync (e.g., after container resize). */
     sync: syncData,

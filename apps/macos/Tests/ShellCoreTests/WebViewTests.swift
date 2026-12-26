@@ -379,7 +379,7 @@ import Testing
     }
 
     /// A button scrolled out of sight, or of no size, leaves the popover pointing at the web
-    /// view's top right corner, where the button sits.
+    /// view's top right corner.
     @Test func aButtonOutOfSightPointsAtTheTopRightCorner() {
         let gone = CGRect(x: 880, y: -100, width: 100, height: 24)
         #expect(WebPopoverLayout.anchor(gone, viewportWidth: 1000, in: bounds, flipped: true)

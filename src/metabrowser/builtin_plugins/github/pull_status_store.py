@@ -9,8 +9,9 @@ as a Tier 2 blob through :class:`~metabrowser.cache.provider_blobs.ProviderBlobS
 one SQLite WAL ``BEGIN IMMEDIATE`` transaction. How the latest read ended lives in
 ``pull_ops`` (``kind = 'status_refresh'``, :class:`StatusOutcome`), and what the probes
 of the head's checks last saw lives in ``pull_ops`` (``kind = 'check_probes'``,
-:class:`CheckProbes`). All four live under ``sources/<slug>/pulls/``, so clearing the
-cache clears them (:func:`~.pull_record.clear_pulls`), and none of them touches
+:class:`CheckProbes`). All four live in the source's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_directory`), so clearing the cache clears
+them (:func:`~.pull_record.clear_pulls`), and none of them touches
 ``checkpoint.revision`` or acquires any source-alias lock.
 """
 

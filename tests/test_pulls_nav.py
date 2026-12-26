@@ -220,16 +220,26 @@ def test_a_mirror_of_github_draws_the_tab_and_puts_it_in_front_at_its_addresses(
     try:
         with TestClient(app) as client:
             elsewhere = client.get("/view/").text
-            # A pin is a repository, so Commits is drawn at first paint, after Pulls.
-            assert _tabs(elsewhere) == {"files": True, "git": False, "pulls": False}
-            assert list(_tabs(elsewhere)) == ["files", "pulls", "git"]
+            # A pin is a repository, so Commits is drawn at first paint, after Pulls and Issues.
+            assert _tabs(elsewhere) == {
+                "files": True,
+                "git": False,
+                "pulls": False,
+                "issues": False,
+            }
+            assert list(_tabs(elsewhere)) == ["files", "pulls", "issues", "git"]
             # Fetched with the shell's tools, after the first tree: no startup script.
             assert "/static/pulls-nav.js" in _shell_tools(elsewhere)
             assert "/static/pulls-nav.js" not in _startup_scripts(elsewhere)
             assert '<div id="tab-pulls" data-tab-content="pulls" style="display: none"></div>' in (
                 elsewhere
             )
-            assert _toolbars(elsewhere) == {"files": True, "git": False, "pulls": False}
+            assert _toolbars(elsewhere) == {
+                "files": True,
+                "git": False,
+                "pulls": False,
+                "issues": False,
+            }
 
             for route in (
                 "/pull/7",
@@ -239,11 +249,21 @@ def test_a_mirror_of_github_draws_the_tab_and_puts_it_in_front_at_its_addresses(
                 "/pulls?state=closed",
             ):
                 html = client.get(route).text
-                assert _tabs(html) == {"files": False, "git": False, "pulls": True}, route
+                assert _tabs(html) == {
+                    "files": False,
+                    "git": False,
+                    "pulls": True,
+                    "issues": False,
+                }, route
                 # The Files tree is behind the Pulls tab from first paint, and the toolbar
                 # slot holds the Pulls toolbar in its filters' place, never empty.
                 assert 'id="tab-files" data-tab-content="files" style="display: none"' in html
-                assert _toolbars(html) == {"files": False, "git": False, "pulls": True}, route
+                assert _toolbars(html) == {
+                    "files": False,
+                    "git": False,
+                    "pulls": True,
+                    "issues": False,
+                }, route
                 # Directly under the Pulls toolbar, and outside the scroller, the empty band
                 # the list's count fills (pulls-panel.js), which shows
                 # only while that toolbar does.
@@ -362,7 +382,7 @@ def test_pulls_stays_available_while_a_checkout_shows_a_pin(
         assert pin == pull_origin["topic"] and pin != head
         headers = {PIN_HEADER: pin}
         shell = client.get("/view/").text
-        assert _tabs(shell) == {"files": True, "pulls": False, "git": False}
+        assert _tabs(shell) == {"files": True, "pulls": False, "issues": False, "git": False}
         assert _tabs(client.get("/pulls").text)["pulls"] is True
         assert "/static/pulls-nav.js" in _shell_tools(shell)
         context = re.search(r"window\.METABROWSER_REPOSITORY_CONTEXT=(\{.*?\});</script>", shell)

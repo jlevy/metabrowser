@@ -24,9 +24,14 @@ directly. It enforces five invariants by construction:
 4. **Four-case read-only and zero-side-effect GET WAL matrix.** Active pooled databases
    reuse the pooled read connection; quiescent WAL files open ``?mode=ro&immutable=1`` with
    pre/post validation; live external dirty WALs open ``?mode=ro`` (falling through on
-   read-only permissions); crashed or unwritable dirty WALs read from a bounded private
+   read-only permissions); unowned or unwritable dirty WALs read from a bounded private
    ``0700`` ``$TMPDIR`` copy (reusing :func:`metabrowser.sqlite_access._private_copy` and
-   :data:`metabrowser.sqlite_access.COPY_MAX_BYTES`).
+   :data:`metabrowser.sqlite_access.COPY_MAX_BYTES`). A stopped server leaves such a log
+   behind, so this is the ordinary state of a database nobody has open. A caller that
+   keeps the copy (:meth:`LocalSqlitePool.copy_database`) has it made where it will
+   stay, bounded by what that caller allows. A caller that reads another owner's
+   database and must write nothing beside it can ask for such a log to be read where it
+   stands (*in_place* of :meth:`LocalSqlitePool.read_connection`).
 5. **Deterministic teardown.** Pooled connections run ``PRAGMA optimize`` on clean write
    close and close automatically on :func:`metabrowser.storage_lease.cache_use_scope` exit,
    ``clear_pulls``, observed inode replacement, and between tests; forked children detach
@@ -43,6 +48,7 @@ import json
 import logging
 import os
 import random
+import re
 import secrets
 import shutil
 import socket
@@ -60,11 +66,14 @@ from typing import Any, Final, Literal
 
 from metabrowser import sqlite_access
 from metabrowser.cache import locks as cache_locks
+from metabrowser.cache.atomic import sync_directory
 from metabrowser.home import (
     PRIVATE_DIRECTORY_MODE,
     PRIVATE_FILE_MODE,
     PrivateStorageError,
+    open_private_file,
     private_directory,
+    rename_without_replacing,
     write_private_file_atomic,
 )
 from metabrowser.storage_lease import (
@@ -99,6 +108,13 @@ _CANCELABLE_BUSY_SLICE_MS: Final = 50
 # Only waited when a cold immutable read observes a fresh mtime within this window.
 _RACY_MTIME_S: Final = 0.02
 _READ_RETRY_BUDGET_S: Final = 1.5
+# The oldest SQLite on which reading an unowned log where it stands was measured
+# (2026-12-25, and on 3.55.0; `tests/test_local_sqlite_wal.py` holds what was seen). Asked
+# to open a log's index read-only (`readonly_shm=1`), SQLite since 3.22.0 does not
+# believe an index no live connection vouches for, and reads the log through one it
+# builds in its own memory. A library older than 3.22.0 believes that file as it lies,
+# and one older than what was measured takes the private copy.
+UNOWNED_LOG_IN_PLACE_MIN_LIBRARY: Final = (3, 45, 1)
 # Disable CPython's per-connection LRU statement cache (matching sqlite_access._connection).
 # On free-threaded Python (3.14t, PEP 703 biased refcounting), a pooled connection with
 # check_same_thread=False prepares statements on worker threads; closing it from another
@@ -108,9 +124,16 @@ _READ_RETRY_BUDGET_S: Final = 1.5
 # is ~1.3 us/query (10,000 point lookups: 24.2 ms vs 11.5 ms).
 _CACHED_STATEMENTS: Final = 0
 _SIDECARS: Final = sqlite_access.SIDECAR_SUFFIXES
+# What ends the name of a database :meth:`LocalSqlitePool.initialize_from` is building.
+_STAGED_SUFFIX: Final = ".staged"
 
 # Coarse maintenance DirLock defaults (VACUUM, clear_pulls, < 3.51.3 passive checkpoint).
 MAINTENANCE_LOCK_NAME: Final = ".maintenance.lock"
+# How long an acquirer waits for the lock unless it says otherwise. The page's deadline
+# for a clear, ``SAVED_DATA_CLEAR_TIMEOUT_MS`` in ``static/plugin-sdk-views.js``, is kept
+# above it (``tests/test_github_saved_data_deadline.py``), so a clear that waited the
+# whole of it for a slow holder still answers the page.
+DIR_LOCK_TIMEOUT_S: Final = 30.0
 DIR_LOCK_STALE_S: Final = 30.0
 DIR_LOCK_HEARTBEAT_S: Final = 5.0
 DIR_LOCK_ORPHAN_GRACE_S: Final = 2.0
@@ -137,8 +160,38 @@ class OversizedUnrecoveredWalError(OSError):
     """An unrecovered dirty WAL plus main file exceeds COPY_MAX_BYTES for a read-only copy."""
 
 
+class UnownedLogError(OSError):
+    """The database's log or journal holds what no connection can read where it stands.
+
+    A write-ahead log with frames that no live connection holds, or that this process
+    may not join the holder of: a read then goes through a private copy, and a caller
+    that asked for none hears this. Or a rollback journal whose writer died inside its
+    transaction: only a connection that may write rolls it back, so a caller that asked
+    for no private copy hears this too, and every other read waits as for a writer.
+    """
+
+
+class CopyTooLargeError(OSError):
+    """The database is larger than the caller of a copy lets the copy be."""
+
+
+class CopyTargetError(OSError):
+    """Writing a copy failed where the copy is kept, or may have.
+
+    It says nothing about the database being copied. ``errno`` is the failure's own
+    where it has one, as for no room on the disk.
+    """
+
+
 class DirLockTimeoutError(TimeoutError):
     """Acquiring a maintenance DirLock exceeded its timeout."""
+
+
+class ReadRaceError(sqlite3.OperationalError):
+    """A lock-free read met a writer's changes on every try until its retry budget ended.
+
+    It says the database's owner is writing, and nothing about what the database holds.
+    """
 
 
 class _RetryableReadError(Exception):
@@ -152,15 +205,24 @@ def run_retried_read[T](
     deadline: float | None = None,
 ) -> T:
     """Run *fn* on a connection from *open_connection*, retrying lock-free validation races."""
+
+    def attempt() -> T:
+        with open_connection() as conn:
+            return fn(conn)
+
+    return _run_retried(attempt, deadline=deadline)
+
+
+def _run_retried[T](attempt: Callable[[], T], *, deadline: float | None = None) -> T:
+    """Run *attempt* until it meets no change to the files it read without a lock."""
     retry_deadline = deadline if deadline is not None else time.monotonic() + _READ_RETRY_BUDGET_S
     wait = sqlite_access.RETRY_FIRST_SECONDS
     while True:
         try:
-            with open_connection() as conn:
-                return fn(conn)
+            return attempt()
         except _RetryableReadError:
             if time.monotonic() >= retry_deadline:
-                raise sqlite3.OperationalError("database changed during read") from None
+                raise ReadRaceError("database changed during read") from None
             _sleep_cancelable(min(wait, max(0.0, retry_deadline - time.monotonic())))
             wait = min(wait * 2, sqlite_access.RETRY_MAX_SECONDS)
 
@@ -278,7 +340,7 @@ class DirLock:
         parent: Path,
         name: str = MAINTENANCE_LOCK_NAME,
         *,
-        timeout_s: float = 30.0,
+        timeout_s: float = DIR_LOCK_TIMEOUT_S,
         stale_s: float = DIR_LOCK_STALE_S,
         heartbeat_s: float = DIR_LOCK_HEARTBEAT_S,
         orphan_grace_s: float = DIR_LOCK_ORPHAN_GRACE_S,
@@ -588,43 +650,50 @@ def _observe_cold_under_private_directory(
     with private_directory(home, directory, shared="refuse") as entries:
         home_info = os.lstat(home)
         home_id = (home_info.st_dev, home_info.st_ino)
-        main_fd = entries.open(name, flags)
-        try:
-            main_stat = os.fstat(main_fd)
-            header = os.pread(main_fd, sqlite_access.HEADER_BYTES, 0)
-        finally:
-            os.close(main_fd)
-
         journal: sqlite_access.FileState | None = None
         journal_live = False
+        journal_unowned = False
         wal: sqlite_access.FileState | None = None
         wal_header = b""
         shm: sqlite_access.FileState | None = None
         shm_in_use = False
 
-        # Inspect sidecars under the same single ancestor walk.
-        for suffix in _SIDECARS:
-            try:
-                side_fd = entries.open(name + suffix, flags)
-            except FileNotFoundError:
-                continue
-            try:
-                side_stat = os.fstat(side_fd)
-                side_state = sqlite_access.FileState.of(side_stat)
-                if suffix == "-journal":
-                    journal = side_state
-                    if side_stat.st_size > 0:
-                        journal_live = any(os.pread(side_fd, sqlite_access.JOURNAL_HEADER_BYTES, 0))
-                elif suffix == "-wal":
-                    wal = side_state
-                    if side_stat.st_size > 0:
-                        wal_header = os.pread(side_fd, sqlite_access.WAL_HEADER_BYTES, 0)
-                elif suffix == "-shm":
-                    shm = side_state
-                    if wal is not None and wal.size > sqlite_access.WAL_HEADER_BYTES:
-                        shm_in_use = sqlite_access._index_in_use(side_fd)  # pyright: ignore[reportPrivateUsage]
-            finally:
-                os.close(side_fd)
+        main_fd = entries.open(name, flags)
+        try:
+            main_stat = os.fstat(main_fd)
+            header = os.pread(main_fd, sqlite_access.HEADER_BYTES, 0)
+
+            # Inspect sidecars under the same single ancestor walk.
+            for suffix in _SIDECARS:
+                try:
+                    side_fd = entries.open(name + suffix, flags)
+                except FileNotFoundError:
+                    continue
+                try:
+                    side_stat = os.fstat(side_fd)
+                    side_state = sqlite_access.FileState.of(side_stat)
+                    if suffix == "-journal":
+                        journal = side_state
+                        if side_stat.st_size > 0:
+                            journal_live = any(
+                                os.pread(side_fd, sqlite_access.JOURNAL_HEADER_BYTES, 0)
+                            )
+                    elif suffix == "-wal":
+                        wal = side_state
+                        if side_stat.st_size > 0:
+                            wal_header = os.pread(side_fd, sqlite_access.WAL_HEADER_BYTES, 0)
+                    elif suffix == "-shm":
+                        shm = side_state
+                        if wal is not None and wal.size > sqlite_access.WAL_HEADER_BYTES:
+                            shm_in_use = sqlite_access._index_in_use(side_fd)  # pyright: ignore[reportPrivateUsage]
+                finally:
+                    os.close(side_fd)
+            if journal_live and (wal is None or wal.size <= sqlite_access.WAL_HEADER_BYTES):
+                # Asked after the journal was seen: a writer that began since holds its
+                # lock before it writes a journal, so one that is alive is seen here.
+                journal_unowned = not sqlite_access._held_for_writing(main_fd)  # pyright: ignore[reportPrivateUsage]
+        finally:
+            os.close(main_fd)
 
     obs = sqlite_access.Observation(
         path=db_path,
@@ -637,6 +706,7 @@ def _observe_cold_under_private_directory(
         shm=shm,
         shm_in_use=shm_in_use,
         observed_ns=time.time_ns(),
+        journal_unowned=journal_unowned,
     )
     return home_id, obs
 
@@ -733,6 +803,179 @@ def _validate_header(
         raise EmptyDatabaseError("the database file is empty")
     if header and inspect_header is not None:
         inspect_header(header)
+
+
+def _primary_code(exc: sqlite3.Error) -> int:
+    return getattr(exc, "sqlite_errorcode", 0) & 0xFF
+
+
+# What a failed backup reports that only reading its source can cause. The target is a
+# file nothing else has open, emptied before the backup: no other connection holds a
+# lock on it, it has no page to be damaged, and none of it is read.
+_SOURCE_ONLY_PRIMARY_CODES: Final = frozenset(
+    {
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+        sqlite3.SQLITE_CORRUPT,
+        sqlite3.SQLITE_NOTADB,
+    }
+)
+_SOURCE_ONLY_CODES: Final = frozenset({sqlite3.SQLITE_IOERR_READ, sqlite3.SQLITE_IOERR_SHORT_READ})
+
+
+def _backup_failed_at_source(exc: sqlite3.Error) -> bool:
+    """Whether a failed backup says its source could not be read, and nothing of the copy."""
+    return (
+        _primary_code(exc) in _SOURCE_ONLY_PRIMARY_CODES
+        or getattr(exc, "sqlite_errorcode", 0) in _SOURCE_ONLY_CODES
+    )
+
+
+def _copy_failed(exc: OSError) -> CopyTargetError:
+    """*exc*, met while a copy was written, as the copy's failure, in the system's words.
+
+    Only the error's number is kept: its own text can name the file, which below a home
+    can be a private repository's slug.
+    """
+    code = exc.errno if exc.errno is not None else errno.EIO
+    return CopyTargetError(code, os.strerror(code))
+
+
+# How much of a file one read of a copy takes.
+_COPY_CHUNK_BYTES: Final = 1024 * 1024
+
+
+def _copy_private_file(
+    home: Path,
+    source_relative: str,
+    target_relative: str,
+    seen: sqlite_access.FileState,
+    *,
+    create: bool,
+) -> None:
+    """Copy the owner-only file at *source_relative*, which was *seen*, to *target_relative*.
+
+    The source is opened as any private file another owner keeps: only read, and refused
+    if it is shared. It must still be the file that was seen, and must not outgrow what
+    was seen of it. The target is an existing private file, or with *create* a new one.
+    A failure of the target is :class:`CopyTargetError`; one of the source, or a source
+    that is no longer the file seen, is a read to make again.
+    """
+    try:
+        source_fd = open_private_file(
+            home, source_relative, os.O_RDONLY | os.O_CLOEXEC, shared="refuse"
+        )
+    except OSError as exc:
+        raise _RetryableReadError("a file of the database could not be opened") from exc
+    try:
+        if not seen.same_content(sqlite_access.FileState.of(os.fstat(source_fd))):
+            raise _RetryableReadError("a file of the database changed before it was copied")
+        flags = os.O_WRONLY | os.O_CLOEXEC | (os.O_CREAT | os.O_EXCL if create else os.O_TRUNC)
+        try:
+            target_fd = open_private_file(home, target_relative, flags)
+        except PrivateStorageError as exc:
+            raise CopyTargetError(errno.EACCES, str(exc)) from exc
+        except OSError as exc:
+            raise _copy_failed(exc) from exc
+        try:
+            left = seen.size
+            while left > 0:
+                try:
+                    chunk = os.read(source_fd, min(_COPY_CHUNK_BYTES, left))
+                except OSError as exc:
+                    raise _RetryableReadError("a file of the database could not be read") from exc
+                if not chunk:
+                    raise _RetryableReadError("a file of the database shrank while it was copied")
+                left -= len(chunk)
+                try:
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[os.write(target_fd, view) :]
+                except OSError as exc:
+                    raise _copy_failed(exc) from exc
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
+
+
+def _names_another_file(home: Path, relative: str, seen: sqlite_access.FileState) -> bool:
+    """Whether the rollback journal at *relative*, which was *seen*, names a super-journal.
+
+    A journal that does ends with SQLite's journal magic. Rolling it back looks for
+    that other file by the path the journal gives, wherever the journal lies, and may
+    delete it. A journal that cannot be read as the file seen counts as one.
+    """
+    try:
+        fd = open_private_file(home, relative, os.O_RDONLY | os.O_CLOEXEC, shared="refuse")
+    except OSError:
+        return True
+    try:
+        if not seen.same_content(sqlite_access.FileState.of(os.fstat(fd))):
+            return True
+        magic = sqlite_access.JOURNAL_MAGIC
+        return os.pread(fd, len(magic), max(0, seen.size - len(magic))) == magic
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def _copy_with_journal(
+    home: Path,
+    relative_path: str,
+    target_relative: str,
+    obs: sqlite_access.Observation,
+    *,
+    max_bytes: int,
+) -> None:
+    """Copy a database and the rollback journal its writer died with, as *obs* saw them.
+
+    The main file may hold pages of the transaction that never committed, and the
+    journal holds what those pages were: SQLite writes a page's old content to the
+    journal, and makes it durable, before it changes the page. So the two files, as
+    they stood at one moment, roll back to what was last committed, in the copy as
+    where they lie. They stood so when nothing wrote either of them while they were
+    copied, which is held three ways:
+
+    - no process holds a write lock on the main file, before the copy and after it: the
+      one writer is dead, and a process that came to roll the journal back would hold
+      one (``journal_unowned``);
+    - both files are the same files, sizes, and times afterward, and neither was written
+      within :data:`~metabrowser.sqlite_access.RACY_MTIME_SECONDS` of the first look,
+      inside which a write need not move a file's time;
+    - the journal goes after the main file, so that even a writer nobody saw leaves the
+      old content of every page it changed in what was copied.
+
+    A journal that names a super-journal is left alone (:func:`_names_another_file`),
+    since rolling it back reaches outside the copy. Each of these that does not hold is
+    a read to make again, which ends as :class:`ReadRaceError` when it never does.
+    """
+    journal = obs.journal
+    if journal is None or not obs.journal_unowned:
+        raise _RetryableReadError("rollback journal is live")
+    window_ns = int(sqlite_access.RACY_MTIME_SECONDS * 1e9)
+    if any(
+        -window_ns < obs.observed_ns - state.mtime_ns < window_ns for state in (obs.main, journal)
+    ):
+        raise _RetryableReadError("the database was written a moment ago")
+    if _names_another_file(home, relative_path + "-journal", journal):
+        raise _RetryableReadError("the journal names a file outside the copy")
+    if obs.main.size + journal.size > max_bytes:
+        raise CopyTooLargeError(errno.EFBIG, "the database is larger than its copy may be")
+    _copy_private_file(home, relative_path, target_relative, obs.main, create=False)
+    _copy_private_file(
+        home, relative_path + "-journal", target_relative + "-journal", journal, create=True
+    )
+    _, after = _observe_cold_under_private_directory(home, relative_path, write=False)
+    if (
+        not after.journal_unowned
+        or not obs.main.same_content(after.main)
+        or not journal.same_content(after.journal)
+        or after.header != obs.header
+        or after.wal != obs.wal
+    ):
+        raise _RetryableReadError("the database changed while its files were copied")
 
 
 def _is_busy_error(exc: sqlite3.Error) -> bool:
@@ -1080,6 +1323,99 @@ class LocalSqlitePool:
             self.close_database(home, relative_path)
             write_private_file_atomic(home, relative_path, build_bytes())
 
+    def initialize_from(
+        self,
+        home: Path,
+        relative_path: str,
+        build: Callable[[str], bool],
+        *,
+        lock_name: str = MAINTENANCE_LOCK_NAME,
+        timeout_s: float = DIR_LOCK_TIMEOUT_S,
+    ) -> bool:
+        """Publish the database *build* makes, unless one is there. Whether it did.
+
+        :meth:`ensure_initialized` for a database too large to hold as bytes: under the
+        same lock, and only while *relative_path* names nothing, *build* is given the
+        path, relative to *home*, of an empty owner-only file beside the target that
+        nothing else uses. It writes a whole database there, closes every connection to
+        it, and returns whether it did. That file is then flushed and renamed to
+        *relative_path* without replacing, and the directory is flushed. So a reader
+        finds no database or a whole one, and a database another process published
+        first is never replaced. A file left with a journal or a log beside it is not the
+        whole database, and is not published.
+
+        The directory must exist. A file a crashed call left under such a name, with any
+        journal or log of it, is removed before *build* runs, and this call's own when it
+        does not publish: the lock is held, so no live call owns one. Raises
+        :class:`DirLockTimeoutError` after *timeout_s* without the lock.
+        """
+        directory, _, name = relative_path.rpartition("/")
+        parent = home / directory if directory else home
+        target = home / relative_path
+        with DirLock(parent, lock_name, timeout_s=timeout_s):
+            self._remove_staged(parent, name)
+            try:
+                os.lstat(target)
+            except FileNotFoundError:
+                pass
+            else:
+                return False
+            staged_name = f".{name}.{secrets.token_hex(8)}{_STAGED_SUFFIX}"
+            staged_relative = f"{directory}/{staged_name}" if directory else staged_name
+            staged = home / staged_relative
+            published = False
+            try:
+                os.close(
+                    open_private_file(
+                        home, staged_relative, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
+                    )
+                )
+                if not build(staged_relative):
+                    return False
+                self.close_database(home, staged_relative)
+                if any(os.path.lexists(f"{staged}{suffix}") for suffix in _SIDECARS):
+                    return False
+                fd = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                self.close_database(home, relative_path)
+                try:
+                    rename_without_replacing(staged, target)
+                except FileExistsError:
+                    return False
+                published = True
+            finally:
+                if not published:
+                    self.close_database(home, staged_relative)
+                    self._remove_staged(parent, name)
+            sync_directory(parent)
+            return True
+
+    @staticmethod
+    def _remove_staged(parent: Path, name: str) -> None:
+        """Remove every file :meth:`initialize_from` stages for *name* in *parent*.
+
+        Through the directory's descriptor and by name, so a link is removed and never
+        followed, and nothing but those names is touched. The caller holds the lock.
+        """
+        staged = re.compile(
+            rf"\.{re.escape(name)}\.[0-9a-f]{{16}}{re.escape(_STAGED_SUFFIX)}(?:-journal|-wal|-shm)?"
+        )
+        try:
+            fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        try:
+            with os.scandir(fd) as listed:
+                names = [entry.name for entry in listed if staged.fullmatch(entry.name)]
+            for found in names:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(found, dir_fd=fd)
+        finally:
+            os.close(fd)
+
     def replace_database(
         self,
         home: Path,
@@ -1293,6 +1629,8 @@ class LocalSqlitePool:
         cache_kib: int = DEFAULT_CACHE_KIB,
         inspect_header: Callable[[bytes], None] | None = None,
         deadline: float | None = None,
+        private_copy: bool = True,
+        in_place: bool = False,
     ) -> T:
         """Execute *fn* on a read-only connection, retrying lock-free validation races."""
         return run_retried_read(
@@ -1304,6 +1642,8 @@ class LocalSqlitePool:
                 cache_kib=cache_kib,
                 inspect_header=inspect_header,
                 deadline=deadline,
+                private_copy=private_copy,
+                in_place=in_place,
             ),
             fn,
             deadline=deadline,
@@ -1320,6 +1660,8 @@ class LocalSqlitePool:
         cache_kib: int = DEFAULT_CACHE_KIB,
         inspect_header: Callable[[bytes], None] | None = None,
         deadline: float | None = None,
+        private_copy: bool = True,
+        in_place: bool = False,
     ) -> Generator[sqlite3.Connection]:
         """Yield a read-only connection following the four-case read-only WAL matrix.
 
@@ -1329,9 +1671,18 @@ class LocalSqlitePool:
           pre/post validation (zero files created, works on ``chmod 500`` / ``ST_RDONLY``).
         - **Case 3 (Live external dirty WAL):** opens ``?mode=ro`` directly, falling
           through to Case 4 on read-only permission errors.
-        - **Case 4 (Crashed or unwritable dirty WAL):** reads from a bounded private
+        - **Case 4 (Unowned or unwritable dirty WAL):** reads from a bounded private
           ``0700`` ``$TMPDIR`` copy (raising :class:`OversizedUnrecoveredWalError` if over
-          ``COPY_MAX_BYTES``).
+          ``COPY_MAX_BYTES``). With *private_copy* false it raises
+          :class:`UnownedLogError` and copies nothing: for a caller that reads only where
+          the database stands, and copies it elsewhere when it cannot
+          (:meth:`copy_database`). With *in_place* the log is first read where it
+          stands, through an index of it that SQLite builds in its own memory, which
+          writes and creates nothing beside the database and has no bound on its size;
+          the copy is made only where that cannot be done. That is for a caller that
+          reads another owner's database, as the one thread of its process that is at
+          it: closing any other descriptor of the files would drop the lock that
+          keeps an arriving writer's checkpoint from under the read.
         """
         # Try Case 1 first when a slot already exists with an active pooled connection.
         while True:
@@ -1447,6 +1798,8 @@ class LocalSqlitePool:
             cache_kib=cache_kib,
             inspect_header=inspect_header,
             deadline=deadline,
+            private_copy=private_copy,
+            in_place=in_place,
         ) as conn:
             yield conn
 
@@ -1461,6 +1814,8 @@ class LocalSqlitePool:
         cache_kib: int,
         inspect_header: Callable[[bytes], None] | None,
         deadline: float | None,
+        private_copy: bool,
+        in_place: bool,
     ) -> Generator[sqlite3.Connection]:
         """Run cold ``0 -> 1`` read-only admission and open under Case 2, Case 3, or Case 4."""
         # First observe cold while checking whether a slot exists (and registering an
@@ -1479,6 +1834,8 @@ class LocalSqlitePool:
                     cache_kib=cache_kib,
                     inspect_header=inspect_header,
                     deadline=deadline,
+                    private_copy=private_copy,
+                    in_place=in_place,
                 ) as conn:
                     yield conn
                 return
@@ -1489,8 +1846,14 @@ class LocalSqlitePool:
             _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
             _validate_header(obs.header, write=False, inspect_header=inspect_header)
 
-            # Wait briefly if a rollback journal is live.
+            # Wait briefly if a rollback journal is live. One whose writer died is rolled
+            # back only by a connection that may write, which no read here is: a caller
+            # that copies the database itself hears that, and any other waits.
             if obs.journal_live:
+                if obs.journal_unowned and not private_copy:
+                    raise UnownedLogError(
+                        errno.EAGAIN, "the database's journal cannot be read where it stands"
+                    )
                 raise _RetryableReadError("rollback journal is live")
 
             # Case 2: Rollback database or quiescent WAL (no -wal or -wal <= WAL_HEADER_BYTES).
@@ -1552,7 +1915,58 @@ class LocalSqlitePool:
                         _close_reader_cleanly(case3_conn)
                     return
 
-            # Case 4: Crashed or unwritable dirty WAL -> bounded private 0700 $TMPDIR copy.
+            # Case 4 where the database stands, for a caller that asked. `readonly_shm=1`
+            # has SQLite open the log's index read-only; with no live connection to vouch
+            # for that file it does not map it, and reads the log into an index in its own
+            # memory for each read. An index file has to exist, whatever it holds. Where
+            # there is none, on an older library, and wherever the open fails, the read
+            # goes on to the copy below.
+            if (
+                in_place
+                and obs.shm is not None
+                and sqlite_access.library_version() >= UNOWNED_LOG_IN_PLACE_MIN_LIBRARY
+            ):
+                standing: sqlite3.Connection | None = None
+                try:
+                    standing = sqlite3.connect(
+                        obs.path.as_uri() + "?mode=ro&readonly_shm=1",
+                        uri=True,
+                        timeout=BUSY_TIMEOUT_MS / 1000.0,
+                        isolation_level=None,
+                        cached_statements=_CACHED_STATEMENTS,
+                    )
+                    _configure_read_connection(
+                        standing,
+                        read_opcodes=read_opcodes,
+                        deadline=deadline,
+                        value_max_bytes=value_max_bytes,
+                        cache_kib=cache_kib,
+                    )
+                    standing.execute("BEGIN")
+                    standing.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
+                    standing.execute("ROLLBACK")
+                    current = os.lstat(obs.path)
+                    if (current.st_dev, current.st_ino) != (obs.main.dev, obs.main.ino):
+                        raise OSError(errno.ESTALE, "the database changed while it was opened")
+                except (sqlite3.Error, OSError) as exc:
+                    # The copy below is this read's answer, as before; why it was needed
+                    # is worth a line to whoever asks why a read took one.
+                    log.debug("a log nobody owns was not read where it stands: %r", exc)
+                    if standing is not None:
+                        _close_reader_cleanly(standing)
+                        standing = None
+                if standing is not None:
+                    try:
+                        yield standing
+                    finally:
+                        _close_reader_cleanly(standing)
+                    return
+
+            # Case 4: Unowned or unwritable dirty WAL -> bounded private 0700 $TMPDIR copy.
+            if not private_copy:
+                raise UnownedLogError(
+                    errno.EAGAIN, "the database's log cannot be read where it stands"
+                )
             with self._open_private_copy(
                 obs,
                 read_opcodes=read_opcodes,
@@ -1702,6 +2116,167 @@ class LocalSqlitePool:
                 yield conn
             finally:
                 _close_reader_cleanly(conn)
+
+    # ── A copy the caller keeps ─────────────────────────────────────────────────
+
+    def copy_database(
+        self,
+        home: Path,
+        relative_path: str,
+        target_relative: str,
+        *,
+        max_bytes: int,
+        admit: Callable[[sqlite3.Connection], object] | None = None,
+        read_opcodes: int = DEFAULT_READ_OPCODES,
+        value_max_bytes: int = sqlite_access.VALUE_MAX_BYTES,
+        cache_kib: int = DEFAULT_CACHE_KIB,
+        inspect_header: Callable[[bytes], None] | None = None,
+    ) -> Literal["pages", "files"]:
+        """Leave in *target_relative* a copy of the database at *relative_path*, as of one moment.
+
+        For a database this process does not own and must not write beside. The source
+        is only read, as :meth:`read_connection` reads it, and nothing is created in its
+        directory. *target_relative* names an existing owner-only file that nothing else
+        uses, as :meth:`initialize_from` gives its builder; what it holds, and any
+        journal or log beside it, is replaced. Returns how the copy was made:
+
+        - ``"pages"``: a connection read the source where it stands (cases 1 to 3 of
+          :meth:`read_connection`). *admit* looked at it inside the read transaction,
+          and what it raised stopped the copy before a page moved. SQLite's backup then
+          copied that transaction's pages, which runs none of the source's SQL.
+        - ``"files"``: the source's log holds frames no connection can read in place
+          (case 4), or its writer died and left a rollback journal. The main file and
+          then the log or journal were copied as files, to the target and to that
+          sidecar's name beside it, and the copy counts only if the source was the same
+          after it as before, as for a private copy. *admit* has not seen it.
+
+        Either way the caller opens the target next, with a connection that may write,
+        which recovers a log beside it or rolls a journal back: the copy then holds what
+        the source's owner last committed, as its next start would have left the source.
+        This is :meth:`read_connection`'s private copy made where the caller keeps it:
+        bounded by *max_bytes*, since it is made once and not for every request, on the
+        disk the copy stays on and not in the temporary folder, and never copied twice.
+
+        A failure says whose it is. :class:`CopyTargetError` is one of writing the copy,
+        or one that may have been, and says nothing about the source. Every other error
+        is of reading the source: :class:`CopyTooLargeError` for one past *max_bytes*,
+        :class:`ReadRaceError` when it kept changing under the copy or its files could
+        not be read, and whatever *admit* or opening it raises.
+        """
+        target = home / target_relative
+
+        def clear() -> None:
+            # An earlier try may have left a log or a journal beside the target, and
+            # SQLite would apply it to whatever the target holds next.
+            try:
+                os.truncate(target, 0)
+                for suffix in _SIDECARS:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(f"{target}{suffix}")
+            except OSError as exc:
+                raise _copy_failed(exc) from exc
+
+        def copy_pages(db: sqlite3.Connection) -> None:
+            db.execute("BEGIN")
+            try:
+                if admit is not None:
+                    admit(db)
+                page_size: int = db.execute("PRAGMA main.page_size").fetchone()[0]
+                page_count: int = db.execute("PRAGMA main.page_count").fetchone()[0]
+                if page_size * page_count > max_bytes:
+                    raise CopyTooLargeError(
+                        errno.EFBIG, "the database is larger than its copy may be"
+                    )
+                clear()
+                try:
+                    copied = sqlite3.connect(
+                        target, isolation_level=None, cached_statements=_CACHED_STATEMENTS
+                    )
+                except sqlite3.Error as exc:
+                    raise CopyTargetError(errno.EIO, "the copy could not be opened") from exc
+                with contextlib.closing(copied):
+                    try:
+                        db.backup(copied)
+                    except sqlite3.Error as exc:
+                        if _backup_failed_at_source(exc):
+                            raise
+                        raise CopyTargetError(
+                            errno.ENOSPC
+                            if _primary_code(exc) == sqlite3.SQLITE_FULL
+                            else errno.EIO,
+                            "the copy could not be written",
+                        ) from exc
+            finally:
+                if db.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        db.execute("ROLLBACK")
+
+        def attempt() -> Literal["pages", "files"]:
+            try:
+                with self.read_connection(
+                    home,
+                    relative_path,
+                    read_opcodes=read_opcodes,
+                    value_max_bytes=value_max_bytes,
+                    cache_kib=cache_kib,
+                    inspect_header=inspect_header,
+                    private_copy=False,
+                ) as db:
+                    copy_pages(db)
+            except UnownedLogError:
+                clear()
+                self._copy_files(
+                    home,
+                    relative_path,
+                    target_relative,
+                    max_bytes=max_bytes,
+                    inspect_header=inspect_header,
+                )
+                return "files"
+            return "pages"
+
+        return _run_retried(attempt)
+
+    def _copy_files(
+        self,
+        home: Path,
+        relative_path: str,
+        target_relative: str,
+        *,
+        max_bytes: int,
+        inspect_header: Callable[[bytes], None] | None,
+    ) -> None:
+        """:meth:`copy_database` for a database whose log no connection reads in place.
+
+        Its own look at the source, under its own guard against a writer of this
+        process: the main file goes first, as in a private copy, because a checkpoint
+        during the copy moves only pages the log still holds, so the pair is consistent
+        unless the log restarts, which the look after the copy sees.
+        """
+        slot = self._enter_ephemeral_read(home, relative_path)
+        if slot is None:
+            # This process opened the database meanwhile, or the home is gone: the next
+            # try reads it in place, or says what is missing.
+            raise _RetryableReadError("the database is open in this process")
+        try:
+            _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
+            _validate_header(obs.header, write=False, inspect_header=inspect_header)
+            if obs.journal_live:
+                _copy_with_journal(home, relative_path, target_relative, obs, max_bytes=max_bytes)
+                return
+            if obs.wal is None or not obs.wal_has_frames:
+                raise _RetryableReadError("the database no longer has a log to copy")
+            if obs.main.size + obs.wal.size > max_bytes:
+                raise CopyTooLargeError(errno.EFBIG, "the database is larger than its copy may be")
+            _copy_private_file(home, relative_path, target_relative, obs.main, create=False)
+            _copy_private_file(
+                home, relative_path + "-wal", target_relative + "-wal", obs.wal, create=True
+            )
+            after = _reobserve_fast(obs.path)
+            if after is None or not obs.unchanged(after):
+                raise _RetryableReadError("the database changed while its files were copied")
+        finally:
+            self._leave_ephemeral_read(slot)
 
     # ── Write path: pooled WAL writer, BEGIN IMMEDIATE, jittered retry ──────────
 
@@ -2107,18 +2682,24 @@ __all__ = [
     "DIR_LOCK_HEARTBEAT_S",
     "DIR_LOCK_ORPHAN_GRACE_S",
     "DIR_LOCK_STALE_S",
+    "DIR_LOCK_TIMEOUT_S",
     "LOCAL_SQLITE_POOL",
     "MAINTENANCE_LOCK_NAME",
+    "UNOWNED_LOG_IN_PLACE_MIN_LIBRARY",
     "WAL_AUTOCHECKPOINT_PAGES",
     "WAL_FALLBACK_CHECKPOINT_BYTES",
     "WRITE_RETRY_BUDGET_S",
     "WRITE_RETRY_MAX_S",
     "WRITE_RETRY_MIN_S",
+    "CopyTargetError",
+    "CopyTooLargeError",
     "DirLock",
     "DirLockTimeoutError",
     "EmptyDatabaseError",
     "LocalSqlitePool",
     "NotSqliteDatabaseError",
     "OversizedUnrecoveredWalError",
+    "ReadRaceError",
+    "UnownedLogError",
     "run_retried_read",
 ]

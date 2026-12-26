@@ -25,6 +25,7 @@ from metabrowser.builtin_plugins.github.urls import (
     activity_url,
     contributors_url,
     file_anchor,
+    issues_url,
     pulls_url,
     pulse_url,
     repository_url,
@@ -122,7 +123,7 @@ def test_a_request_without_a_page_is_refused(tmp_path: Path, query: dict[str, st
         "/view",
         "/tree/branch/topic/%2E%2E/README.md",
         "/pull/0",
-        "/pull/7/commits",
+        "/pull/7/commits/nope",
         # A stack's files are its header's Diff summary: it has no Files tab.
         "/stack/7/files",
         "/commit/6df6ba6",
@@ -482,9 +483,9 @@ def test_the_root_disclosure_reuses_the_shared_link_menu_rows() -> None:
     assert "window.metabrowser.externalLinkMenuItems(" in initializer
 
 
-def test_the_button_is_one_menu_button_and_the_corner_follows_the_page() -> None:
+def test_the_button_is_one_menu_button_and_the_slot_follows_the_page() -> None:
     """``tests/dom/counterpart-session.js`` over the production SDK: the app's hooks, the
-    menu's keyboard and pointer, Copy Link and its status line, and what a corner asks the
+    menu's keyboard and pointer, Copy Link and its status line, and what a slot asks the
     server and keeps."""
 
     told = run_session("counterpart-session.js")
@@ -555,21 +556,40 @@ def test_the_button_is_one_menu_button_and_the_corner_follows_the_page() -> None
     assert (closes["focus into a frame"], closes["focus to nothing"]) == ("closed", "open")
     mount = {step["step"]: step for step in told["mount"]}
     assert mount["the same page again"]["asked"] == []
-    assert mount["a page with none"]["corner"] == "empty"
-    assert mount["the first answer lands late"]["corner"].endswith("/pull/7/files")
-    assert mount["an answer whose address is a script"]["corner"] == "empty"
+    assert mount["a page with none"]["slot"] == "empty"
+    assert mount["the first answer lands late"]["slot"].endswith("/pull/7/files")
+    assert mount["an answer whose address is a script"]["slot"] == "empty"
     assert mount["another provider's answer"]["hook"] == "data-view-on-gitlab"
     assert mount["a page with a space and a hash"]["asked"] == [
         "/api/counterpart?page=%2Fview%2Fa%20b%23c.md"
     ]
     # A page answered before comes with its header (review A4 on #595), and is asked again.
-    redrawn = mount["a new corner for a page answered before"]
-    assert redrawn["drawnBeforeTheAnswer"] == redrawn["corner"] and redrawn["sameButton"]
+    redrawn = mount["a new slot for a page answered before"]
+    assert redrawn["drawnBeforeTheAnswer"] == redrawn["slot"] and redrawn["sameButton"]
     assert len(redrawn["asked"]) == 1
     changed = mount["a page whose answer changed since"]
-    assert changed["drawnBeforeTheAnswer"] != changed["corner"]
+    assert changed["drawnBeforeTheAnswer"] != changed["slot"]
     # A page asked for as it starts loading is asked once, and its answer, once in hand,
     # comes with the header.
     came = mount["a page whose answer came before its header"]
-    assert came["drawnBeforeTheAnswer"] == came["corner"] and len(came["asked"]) == 1
+    assert came["drawnBeforeTheAnswer"] == came["slot"] and len(came["asked"]) == 1
     assert len(mount["a page whose answer is in flight when its header is drawn"]["asked"]) == 1
+
+
+def test_issues_list_counterpart_maps_to_github_issues() -> None:
+    assert issues_url(CANONICAL) == f"{CANONICAL}/issues"
+    assert issues_url("https://example.com/octo/demo") is None
+    host = counterpart_host_for(
+        RepositoryContext(
+            host="github.com",
+            owner="octo",
+            name="demo",
+            revision=COMMIT,
+            branch="main",
+            branch_on_origin=True,
+            served_prefix="",
+        )
+    )
+    assert host is not None
+    provider, clone_url = host
+    assert provider.issues_url(clone_url) == f"{CANONICAL}/issues"

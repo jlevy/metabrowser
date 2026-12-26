@@ -611,6 +611,7 @@ def test_both_stack_routes_name_a_members_labels_by_one_rule() -> None:
     # member's record and its list row disagree, as after a label change neither marks.
     from metabrowser.builtin_plugins.github.pull_list import PullListRow
     from metabrowser.builtin_plugins.github.pull_stacks_route import member_identity
+    from metabrowser.objects.common import Label
 
     def label(name: str) -> Any:
         return SimpleNamespace(name=name, color="ededed", description=None)
@@ -644,7 +645,7 @@ def test_both_stack_routes_name_a_members_labels_by_one_rule() -> None:
             base_ref="topic",
             head_ref="work",
             head_repository="octo/demo",
-            labels=labels,
+            labels=tuple(Label(name=name) for name in labels),
         )
 
     # The stacks route reads a record only for a member the list does not hold.

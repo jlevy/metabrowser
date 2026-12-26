@@ -115,6 +115,7 @@
    *   onOpen?: () => void,
    *   openFile: (path: string) => OpenOutcome | Promise<OpenOutcome>,
    *   openPull?: (number: number) => OpenOutcome | Promise<OpenOutcome>,
+   *   openIssue?: (number: number) => OpenOutcome | Promise<OpenOutcome>,
    *   overlay: Window["MetabrowserOverlay"],
    *   resolveFocusFallback?: (previous: HTMLElement | null) => HTMLElement | null,
    *   shortcuts: ReturnType<Window["MetabrowserKeyboardShortcuts"]["create"]>,
@@ -141,6 +142,7 @@
         ? Math.floor(options.maxRows)
         : DEFAULT_MAX_ROWS;
     const includesPulls = typeof options.openPull === "function";
+    const includesIssues = typeof options.openIssue === "function";
     paletteSerial += 1;
     const idPrefix = `metabrowser-quick-search-${paletteSerial}`;
 
@@ -151,7 +153,11 @@
     input.setAttribute("role", "combobox");
     input.setAttribute(
       "aria-label",
-      includesPulls ? "Find a file or pull request" : "Find a known file",
+      includesPulls && includesIssues
+        ? "Find a file, pull request, or issue"
+        : includesPulls
+          ? "Find a file or pull request"
+          : "Find a known file",
     );
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", `${idPrefix}-results`);
@@ -160,7 +166,11 @@
     input.setAttribute("spellcheck", "false");
     input.setAttribute(
       "placeholder",
-      includesPulls ? "Search files or PRs. Type # for recent PRs." : "Type a file name or path",
+      includesPulls && includesIssues
+        ? "Search files, PRs, or issues. Type # for recent PRs and issues."
+        : includesPulls
+          ? "Search files or PRs. Type # for recent PRs."
+          : "Type a file name or path",
     );
 
     const listbox = hostDocument.createElement("div");
@@ -371,9 +381,12 @@
           : snapshot.truncated
             ? " Some files are not indexed."
             : " Scanning continues.";
-        status.textContent = includesPulls
-          ? `Search includes ${scope} and the pull requests already loaded.${coverage}`
-          : `Search includes ${scope}.${coverage}`;
+        status.textContent =
+          includesPulls && includesIssues
+            ? `Search includes ${scope}, pull requests, and issues already loaded.${coverage}`
+            : includesPulls
+              ? `Search includes ${scope} and the pull requests already loaded.${coverage}`
+              : `Search includes ${scope}.${coverage}`;
         return;
       }
       // Results of this query already shown are never covered by progress: a mixed search
@@ -541,6 +554,37 @@
       option.append(text);
     }
 
+    /** @param {HTMLElement} option @param {Extract<PaletteResult, {kind: "issue"}>} result */
+    function appendIssueResult(option, result) {
+      option.classList.add("search-palette-option-pull");
+      const number = `#${result.number}`;
+      const state =
+        result.state === "not_planned"
+          ? "Not planned"
+          : result.state === "completed"
+            ? "Completed"
+            : "Open";
+      option.setAttribute("aria-label", `${result.label}, issue ${number}, ${state}`);
+
+      const text = hostDocument.createElement("span");
+      text.className = "search-palette-option-text";
+      const label = hostDocument.createElement("span");
+      label.className = "search-palette-label";
+      label.append(
+        ...window.MetabrowserFormatters.titleNodes(hostDocument, result.label, (part, start) =>
+          highlightedNodes(hostDocument, part, result.matchRanges, start),
+        ),
+      );
+      const description = hostDocument.createElement("span");
+      description.className = "search-palette-description";
+      const identifier = hostDocument.createElement("span");
+      identifier.className = "search-palette-pull-number";
+      identifier.textContent = number;
+      description.append(identifier, hostDocument.createTextNode(` · Issue · ${state}`));
+      text.append(label, description);
+      option.append(text);
+    }
+
     function renderResults() {
       listbox.replaceChildren();
       for (let index = 0; index < results.length; index += 1) {
@@ -552,6 +596,8 @@
         option.setAttribute("aria-selected", "false");
         if (result.kind === "pull") {
           appendPullResult(option, result);
+        } else if (result.kind === "issue") {
+          appendIssueResult(option, result);
         } else {
           appendFileResult(option, result);
         }
@@ -690,13 +736,18 @@
         outcome =
           result.kind === "file"
             ? await options.openFile(result.path)
-            : ((await options.openPull?.(result.number)) ?? { status: "cancelled" });
+            : result.kind === "issue"
+              ? ((await options.openIssue?.(result.number)) ?? { status: "cancelled" })
+              : ((await options.openPull?.(result.number)) ?? { status: "cancelled" });
       } catch (error) {
         console.warn("Quick Search open failed", error);
         const failure = options.describeOpenFailure(error);
         outcome =
-          result.kind === "pull" && failure.status === "error"
-            ? { status: "error", message: "Could not open this pull request. Try again." }
+          (result.kind === "pull" || result.kind === "issue") && failure.status === "error"
+            ? {
+                status: "error",
+                message: `Could not open this ${result.kind === "issue" ? "issue" : "pull request"}. Try again.`,
+              }
             : failure;
       }
       if (disposed || actionId !== actionSerial || overlay.hidden) {
@@ -711,7 +762,8 @@
         return;
       }
       if (outcome.status === "not-found") {
-        const kind = result.kind === "file" ? "file" : "pull request";
+        const kind =
+          result.kind === "file" ? "file" : result.kind === "issue" ? "issue" : "pull request";
         actionStatus = outcome.message || `That ${kind} is no longer available.`;
         try {
           if (result.kind === "file") {

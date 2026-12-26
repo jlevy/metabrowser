@@ -84,6 +84,7 @@ status: 200
   "truncated": false,
   "limit": 2,
   "next_after": 105,
+  "matched": 100,
   "rows": [
     {
       "type": "pull-request",
@@ -113,7 +114,13 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -143,9 +150,36 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -188,6 +222,7 @@ status: 200
   "truncated": false,
   "limit": 2,
   "next_after": 103,
+  "matched": 102,
   "rows": [
     {
       "type": "pull-request",
@@ -217,7 +252,13 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -247,9 +288,36 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -297,6 +365,7 @@ status: 200
   "truncated": false,
   "limit": 4,
   "next_after": null,
+  "matched": 100,
   "rows": [
     {
       "type": "pull-request",
@@ -326,7 +395,13 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -356,7 +431,13 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -386,7 +467,13 @@ status: 200
         "sha": "7a7d6596e515735d244dc1d942463c95851e139c",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -419,12 +506,39 @@ status: 200
       "labels": [
         {
           "name": "enhancement",
-          "color": null,
-          "description": null
+          "color": "2700af",
+          "description": "A label's description is its chip's tooltip"
         }
-      ]
+      ],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -467,6 +581,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": []
 }
 ? 0
@@ -510,6 +625,7 @@ status: 200
   "truncated": false,
   "limit": 2,
   "next_after": 5,
+  "matched": 100,
   "rows": [
     {
       "type": "pull-request",
@@ -539,7 +655,13 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -569,9 +691,36 @@ status: 200
         "sha": "0000000000000000000000000000000000000000",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -614,6 +763,7 @@ status: 200
   "truncated": false,
   "limit": 100,
   "next_after": null,
+  "matched": 2,
   "rows": [
     {
       "type": "pull-request",
@@ -640,10 +790,16 @@ status: 200
       "labels": [
         {
           "name": "invalid",
-          "color": null,
+          "color": "e4e669",
           "description": null
         }
-      ]
+      ],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     },
     {
       "type": "pull-request",
@@ -673,9 +829,36 @@ status: 200
         "sha": "8ae27617c9c475851b67ee69433d008836d112ba",
         "repository": "octo/demo"
       },
-      "labels": []
+      "labels": [],
+      "assignees": [],
+      "milestone": null,
+      "comments_count": 0,
+      "reactions_count": 0,
+      "review_decision": null,
+      "author_association": "contributor"
     }
-  ]
+  ],
+  "facets": {
+    "authors": [
+      "contributor",
+      "maintainer",
+      "forker"
+    ],
+    "labels": [
+      {
+        "name": "enhancement",
+        "color": "2700af",
+        "description": "A label's description is its chip's tooltip"
+      },
+      {
+        "name": "invalid",
+        "color": "e4e669",
+        "description": null
+      }
+    ],
+    "assignees": [],
+    "milestones": []
+  }
 }
 ? 0
 ```
@@ -749,6 +932,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 0,
   "rows": []
 }
 ? 0
@@ -1123,6 +1307,7 @@ status: 202
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",
@@ -1163,6 +1348,7 @@ status: 200
   "truncated": false,
   "limit": 0,
   "next_after": null,
+  "matched": 100,
   "rows": []
 }
 Error: the refresh ended with gh_failed
@@ -1212,6 +1398,7 @@ status: 200
     "truncated": false,
     "limit": 0,
     "next_after": null,
+    "matched": 100,
     "rows": []
   },
   "status_route": "/api/plugin/github/pulls?state=open&limit=0",

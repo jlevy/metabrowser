@@ -25,6 +25,7 @@ from metabrowser.builtin_plugins.github.pull_stacks import read_stacks, refresh_
 from metabrowser.builtin_plugins.github.pull_stacks_route import StackView, stack_envelope
 from metabrowser.builtin_plugins.github.served_pull import FULL_REFRESH_S
 from metabrowser.cache.locks import run_lock_section
+from metabrowser.cache.paths import source_pulls_catalog, source_pulls_directory
 from metabrowser.server import app
 from tests.cache_home_fixture import FixtureSource, _stage_and_publish_source, build_empty_home
 from tests.github_pull_fixture import (
@@ -232,7 +233,7 @@ def test_stack_titles_never_cross_catalog_identity(
     state = seed_catalog(repository, [generated_item(7)])
     value = "gh:someone-else" if changed == "reader" else "https://github.com/other/repo"
     altered = state.model_copy(update={changed: value})
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    path = repository.home / source_pulls_catalog(repository.slug)
     with sqlite3.connect(path) as db:
         db.execute("UPDATE checkpoint SET value=? WHERE id=1", (altered.model_dump_json(),))
     assert envelope(repository)["stacks"][0]["titles"] == [None]
@@ -596,7 +597,7 @@ def test_cancelled_publication_lock_waiter_never_writes_later(
     old = read_stacks(repository)
     assert old is not None
     entered, release = threading.Event(), threading.Event()
-    catalog_path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    catalog_path = repository.home / source_pulls_catalog(repository.slug)
 
     def hold() -> None:
         with contextlib.closing(sqlite3.connect(catalog_path, isolation_level=None)) as db:
@@ -634,7 +635,7 @@ def test_unwritable_cache_keeps_snapshot_and_process_backoff(
     require_mode_denials()
     provider(monkeypatch, [response([native(1)])])
     asyncio.run(refresh_stacks(repository))
-    directory = repository.home / f"sources/{repository.slug}/pulls"
+    directory = repository.home / source_pulls_directory(repository.slug)
     directory.chmod(0o500)
     try:
         provider(monkeypatch, [response([native(2)])])

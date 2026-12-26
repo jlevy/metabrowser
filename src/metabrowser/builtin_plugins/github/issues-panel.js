@@ -1,0 +1,1408 @@
+// The Issues sidebar tab panel (`mountIssuesPanel`) and shared Issues list controller
+// (`createIssuesController`).
+//
+// Reads strictly offline from `GET /api/plugin/github/issues` and requests updates through
+// `POST /api/plugin/github/issues-refresh`. Publishes canonical `issue` object summaries into
+// `mb.objects`, shares live state with `/issues` (`issues-page.js`), defers hidden startup
+// refresh until `metabrowser:overview-primary-settled`, and calls `issuesNav.onIssuesDisabled()`
+// immediately if GitHub reports `has_issues_enabled === false`.
+
+import { savedDataCopy } from "./copy.js";
+import {
+  defaultListQuery,
+  describeListEmptyState,
+  formatListQueryParams,
+  hasActiveListFilters,
+  renderCommentCount,
+} from "./github-list-chrome.js";
+import { displayIssueState, issueStateIcon, noteListedIssues } from "./issue-state.js";
+import { browserRequests } from "./operational-requests.js";
+import { avatarUrl, isPlainClick } from "./pull-page.js";
+import {
+  describeOperationalStatus,
+  pullsRequest,
+  refreshFailure,
+  repositoryName,
+} from "./pulls-panel.js";
+
+export const ISSUES_API_ROUTE = "/api/plugin/github/issues";
+export const ISSUES_REFRESH_ROUTE = "/api/plugin/github/issues-refresh";
+const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
+export const ISSUES_PREFETCH_ROUTE = "/api/plugin/github/issues-prefetch";
+export const ISSUE_PREFETCH_TOP_ROWS = 5;
+export const MAX_ISSUE_PREFETCH_NUMBERS = 16;
+const WINDOW_ROWS = 100;
+const MAX_POLL_WINDOW_ROWS = 1000;
+const POLL_INTERVAL_MS = 1_500;
+const PREFETCH_DEBOUNCE_MS = 150;
+const HIDDEN_START_FALLBACK_MS = 2_000;
+const AGE_RETELL_MS = 60_000;
+const ISSUE_FILTER_GROUP = "issues-filter";
+const ISSUE_LISTS = /** @type {const} */ (["open", "closed", "all"]);
+const ISSUE_LIST_LABELS = Object.freeze({ open: "Open", closed: "Closed", all: "All" });
+
+/**
+ * @typedef {{
+ *   controller: ReturnType<typeof createIssuesController>,
+ *   ensureStarted: () => void,
+ * }} ActiveIssuesSession
+ */
+
+/** @type {ActiveIssuesSession | null} */
+let activeIssuesPanel = null;
+/** @type {Set<(session: ActiveIssuesSession | null) => void>} */
+const panelSubscribers = new Set();
+
+export function getActiveIssuesPanel() {
+  return activeIssuesPanel;
+}
+
+/** @param {(session: ActiveIssuesSession | null) => void} listener */
+export function subscribeActiveIssuesPanel(listener) {
+  panelSubscribers.add(listener);
+  return () => {
+    panelSubscribers.delete(listener);
+  };
+}
+
+/** @param {ActiveIssuesSession | null} next */
+function setActiveIssuesPanel(next) {
+  activeIssuesPanel = next;
+  for (const listener of [...panelSubscribers]) {
+    try {
+      listener(next);
+    } catch (error) {
+      console.error("issues panel subscriber error", error);
+    }
+  }
+}
+
+/**
+ * Stateful, DOM-free Issues list controller shared by `issues-panel.js` and `issues-page.js`.
+ *
+ * @param {{
+ *   objects?: MetabrowserObjectsApi | null,
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe"> | null,
+ *   request: (method: "GET" | "POST", route: string, options?: {etag?: string | null, body?: unknown, signal?: AbortSignal}) => Promise<{status: number, etag: string | null, body: any}>,
+ *   schedule: (fn: () => void, delayMs: number) => unknown,
+ *   cancel: (handle: unknown) => void,
+ *   formatInteger?: (value: number) => string,
+ *   onFilterChanged?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
+ *   onIssuesDisabled?: () => void,
+ * }} deps
+ * @param {{query?: Partial<import("./github-list-chrome.js").ListQueryState>}} [initial]
+ */
+export function createIssuesController(deps, initial = {}) {
+  const baseQuery = defaultListQuery("issue");
+  /** @type {import("./github-list-chrome.js").ListQueryState} */
+  let query = {
+    ...baseQuery,
+    ...(initial.query ?? {}),
+    labels: [...(initial.query?.labels ?? [])],
+  };
+
+  /** @type {Record<string, any>[]} */
+  let rows = [];
+  /** @type {readonly Record<string, any>[]} */
+  let rowsSnapshot = Object.freeze([]);
+  /** @type {Map<number, Record<string, any>>} */
+  const objectsByNumber = new Map();
+  /** @type {import("./github-list-chrome.js").ListFacets} */
+  let facets = {};
+  /** @type {Record<string, number> | null} */
+  let filterTotals = null;
+  /** @type {string | null} */
+  let source = null;
+  /** @type {string | null} */
+  let etag = null;
+  /** @type {string | null} */
+  let nextAfter = null;
+  /** @type {"absent" | "pending" | "current" | "stale"} */
+  let listState = "pending";
+  /** @type {string | null} */
+  let reason = null;
+  let hasIssuesEnabled = true;
+  let refreshing = false;
+  let loadingMore = false;
+  let backfillCapped = false;
+  let complete = false;
+  let matched = 0;
+  let catalogFetched = 0;
+  /** @type {number | null} */
+  let total = null;
+  /** @type {number | null} */
+  let repositoryTotal = null;
+  /** @type {Record<string, any> | null} */
+  let lastRefresh = null;
+  /** @type {string | null} */
+  let resetError = null;
+  /** @type {MetabrowserRefreshTooltipTiming | null} */
+  let refreshTiming = null;
+  /** @type {string | null} */
+  let generation = null;
+  let started = false;
+  let shown = false;
+  let disposed = false;
+  let surfaces = 0;
+  let readGeneration = 0;
+  /** @type {unknown} */
+  let pollTimer = null;
+  /** @type {unknown} */
+  let prefetchTimer = null;
+  /** @type {string | null} */
+  let lastPrefetchKey = null;
+  /** @type {string | null} */
+  let prefetchedGeneration = null;
+  /** @type {AbortController | null} */
+  let activeReadAbort = null;
+  /** @type {AbortController | null} */
+  let activeMoreAbort = null;
+  /** @type {Set<() => void>} */
+  const listeners = new Set();
+
+  function clearPrefetch() {
+    if (prefetchTimer !== null) {
+      deps.cancel(prefetchTimer);
+      prefetchTimer = null;
+    }
+  }
+
+  /**
+   * Queue visible-first speculative prefetch (`POST /api/plugin/github/issues-prefetch`)
+   * bounded to `MAX_ISSUE_PREFETCH_NUMBERS` distinct issue numbers and deduplicated per scan.
+   *
+   * @param {ReadonlyArray<number>} numbers
+   * @param {{changed?: boolean, immediate?: boolean}} [opts]
+   */
+  function prefetchVisible(numbers, opts = {}) {
+    if (disposed || !hasIssuesEnabled || reason === "not_github" || (!shown && surfaces === 0)) {
+      return;
+    }
+    /** @type {number[]} */
+    const records = [];
+    /** @type {Set<number>} */
+    const seen = new Set();
+    for (const num of numbers) {
+      if (
+        typeof num === "number" &&
+        Number.isSafeInteger(num) &&
+        num >= 1 &&
+        !seen.has(num) &&
+        records.length < MAX_ISSUE_PREFETCH_NUMBERS
+      ) {
+        seen.add(num);
+        records.push(num);
+      }
+    }
+    const generationChanged = generation !== null && generation !== prefetchedGeneration;
+    const changed = opts.changed === true || generationChanged;
+    if (records.length === 0 && !changed) {
+      return;
+    }
+    const key = JSON.stringify([source, generation, records]);
+    if (key === lastPrefetchKey && !changed) {
+      return;
+    }
+    const dispatch = () => {
+      prefetchTimer = null;
+      if (disposed || !hasIssuesEnabled || reason === "not_github" || (!shown && surfaces === 0)) {
+        return;
+      }
+      if (key === lastPrefetchKey && !changed) {
+        return;
+      }
+      lastPrefetchKey = key;
+      if (generation !== null) {
+        prefetchedGeneration = generation;
+      }
+      void deps
+        .request("POST", ISSUES_PREFETCH_ROUTE, {
+          body: { records, changed },
+        })
+        .catch(() => {
+          // Speculative prefetch failures never disrupt visible list UX.
+        });
+    };
+    clearPrefetch();
+    if (opts.immediate) {
+      dispatch();
+    } else {
+      prefetchTimer = deps.schedule(dispatch, PREFETCH_DEBOUNCE_MS);
+    }
+  }
+
+  function notify() {
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("issues controller subscriber error", error);
+      }
+    }
+  }
+
+  function clearPoll() {
+    if (pollTimer !== null) {
+      deps.cancel(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function schedulePoll() {
+    clearPoll();
+    if (disposed || !refreshing || (surfaces === 0 && !shown)) {
+      return;
+    }
+    pollTimer = deps.schedule(() => {
+      pollTimer = null;
+      void readWindow({ keepEtag: true, fromPoll: true });
+    }, POLL_INTERVAL_MS);
+  }
+
+  /** @param {Record<string, any>} body @param {{append?: boolean}} [opts] */
+  function applyEnvelope(body, opts = {}) {
+    resetError = null;
+    if (typeof body.source === "string") {
+      source = body.source;
+    }
+    if (body.has_issues_enabled === false) {
+      hasIssuesEnabled = false;
+      rows = [];
+      rowsSnapshot = Object.freeze([]);
+      objectsByNumber.clear();
+      nextAfter = null;
+      refreshing = false;
+      clearPoll();
+      notify();
+      deps.onIssuesDisabled?.();
+      return;
+    }
+    hasIssuesEnabled = body.has_issues_enabled !== false;
+    if (
+      body.state === "absent" ||
+      body.state === "pending" ||
+      body.state === "current" ||
+      body.state === "stale"
+    ) {
+      listState = body.state;
+    }
+    reason = typeof body.reason === "string" ? body.reason : null;
+    refreshing = body.refreshing === true;
+    backfillCapped = body.backfill_capped === true;
+    complete = body.complete === true;
+    matched = typeof body.matched === "number" ? body.matched : 0;
+    catalogFetched = typeof body.catalog_fetched === "number" ? body.catalog_fetched : 0;
+    total = typeof body.total === "number" ? body.total : null;
+    repositoryTotal = typeof body.repository_total === "number" ? body.repository_total : null;
+    if (body.filter_totals && typeof body.filter_totals === "object") {
+      filterTotals = body.filter_totals;
+    }
+    if (body.facets && typeof body.facets === "object") {
+      facets = body.facets;
+    }
+    if (typeof body.generation === "string") {
+      generation = body.generation;
+    }
+    lastRefresh =
+      body.last_refresh && typeof body.last_refresh === "object" ? body.last_refresh : null;
+    refreshTiming =
+      body.refresh_timing &&
+      typeof body.refresh_timing === "object" &&
+      typeof body.refresh_timing.finished_at === "string"
+        ? /** @type {MetabrowserRefreshTooltipTiming} */ (body.refresh_timing)
+        : null;
+    nextAfter = typeof body.next_after === "string" ? body.next_after : null;
+
+    const incoming = Array.isArray(body.rows) ? body.rows : [];
+    if (opts.append) {
+      for (const row of incoming) {
+        if (typeof row?.number === "number" && !objectsByNumber.has(row.number)) {
+          rows.push(row);
+          objectsByNumber.set(row.number, row);
+        }
+      }
+    } else {
+      rows = [...incoming];
+      objectsByNumber.clear();
+      for (const row of incoming) {
+        if (typeof row?.number === "number") {
+          objectsByNumber.set(row.number, row);
+        }
+      }
+    }
+    rowsSnapshot = Object.freeze([...rows]);
+    if (source !== null && incoming.length > 0) {
+      noteListedIssues(
+        source,
+        query.state,
+        incoming.map((row) => ({
+          number: row.number,
+          state: displayIssueState(row),
+          updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+          title: typeof row.title === "string" ? row.title : undefined,
+        })),
+        { append: opts.append === true || hasActiveListFilters("issue", query) },
+      );
+    }
+    if (deps.objects && incoming.length > 0) {
+      const feedName = `issues:${query.state}`;
+      for (const raw of incoming) {
+        if (raw && typeof raw === "object" && raw.type === "issue" && typeof raw.id === "string") {
+          try {
+            deps.objects.put(/** @type {MetabrowserObjectRecord} */ (raw), {
+              feed: feedName,
+              ...(generation !== null ? { generation } : {}),
+            });
+          } catch {
+            // Skip malformed rows without disrupting the list.
+          }
+        }
+      }
+    }
+    if (refreshing) {
+      schedulePoll();
+    } else {
+      clearPoll();
+    }
+    notify();
+  }
+
+  /** @param {{keepEtag?: boolean, autoRefresh?: boolean, fromPoll?: boolean}} [opts] */
+  async function readWindow(opts = {}) {
+    if (disposed) {
+      return;
+    }
+    const mine = ++readGeneration;
+    activeReadAbort?.abort();
+    activeMoreAbort?.abort();
+    activeMoreAbort = null;
+    if (loadingMore) {
+      loadingMore = false;
+    }
+    const controller = new AbortController();
+    activeReadAbort = controller;
+    const limit = opts.fromPoll
+      ? Math.min(MAX_POLL_WINDOW_ROWS, Math.max(WINDOW_ROWS, rows.length))
+      : WINDOW_ROWS;
+    const params = formatListQueryParams("issue", query, { limit });
+    const route = `${ISSUES_API_ROUTE}?${params.toString()}`;
+    try {
+      const res = await deps.request("GET", route, {
+        etag: opts.keepEtag ? etag : null,
+        signal: controller.signal,
+      });
+      if (disposed || mine !== readGeneration) {
+        return;
+      }
+      if (res.status === 304) {
+        if (refreshing) {
+          schedulePoll();
+        }
+        return;
+      }
+      if (res.status === 200 && res.body && typeof res.body === "object") {
+        etag = res.etag;
+        applyEnvelope(res.body, { append: false });
+        if (
+          opts.autoRefresh &&
+          hasIssuesEnabled &&
+          reason !== "not_github" &&
+          (listState === "absent" || listState === "stale") &&
+          !refreshing
+        ) {
+          void requestRefresh({ background: !shown });
+        }
+      } else if (listState === "pending") {
+        listState = "absent";
+        notify();
+      }
+    } catch {
+      if (!disposed && mine === readGeneration) {
+        if (listState === "pending") {
+          listState = "absent";
+        }
+        notify();
+      }
+    }
+  }
+
+  /** @param {{retry?: boolean, background?: boolean}} [opts] */
+  async function requestRefresh(opts = {}) {
+    if (disposed || !hasIssuesEnabled || reason === "not_github") {
+      return;
+    }
+    resetError = null;
+    try {
+      const res = await deps.request("POST", ISSUES_REFRESH_ROUTE, {
+        body: {
+          state: query.state,
+          retry: opts.retry === true,
+          background: opts.background === true,
+          lane: opts.background === true ? "attended" : "visible",
+        },
+      });
+      if (disposed) {
+        return;
+      }
+      if ((res.status === 202 || res.status === 200) && res.body?.issues) {
+        refreshing = res.body.issues.refreshing === true || res.body.refresh === "started";
+        if (res.body.issues.has_issues_enabled === false) {
+          applyEnvelope(res.body.issues);
+          return;
+        }
+        notify();
+        if (refreshing) {
+          schedulePoll();
+        } else {
+          void readWindow({ keepEtag: false });
+        }
+      }
+    } catch {
+      if (!disposed) {
+        notify();
+      }
+    }
+  }
+
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    clearPoll();
+    activeReadAbort?.abort();
+    activeReadAbort = null;
+    activeMoreAbort?.abort();
+    activeMoreAbort = null;
+    etag = null;
+    nextAfter = null;
+    rows = [];
+    rowsSnapshot = Object.freeze([]);
+    objectsByNumber.clear();
+    facets = {};
+    filterTotals = null;
+    lastRefresh = null;
+    resetError = null;
+    reason = null;
+    listState = "pending";
+    loadingMore = false;
+    if (shown || surfaces > 0) {
+      void requestRefresh({ retry: true, background: false });
+    } else {
+      notify();
+    }
+  }
+
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
+
+  async function resetSavedData() {
+    if (disposed || reason === "not_github") {
+      return;
+    }
+    resetError = null;
+    if (deps.savedData) {
+      let cleared = false;
+      try {
+        cleared = await deps.savedData.reset();
+      } catch {
+        cleared = false;
+      }
+      if (!disposed && !cleared) {
+        resetError = savedDataCopy().failed;
+        notify();
+      }
+      return;
+    }
+    let cleared = false;
+    try {
+      const res = await deps.request("POST", CACHE_CLEAR_ROUTE, { body: {} });
+      cleared = res.status >= 200 && res.status < 300;
+    } catch {
+      cleared = false;
+    }
+    if (!disposed) {
+      if (!cleared) {
+        resetError = savedDataCopy().failed;
+        notify();
+        return;
+      }
+      savedDataCleared();
+    }
+  }
+
+  /** @param {{staleRetried?: boolean}} [opts] */
+  async function reachedEnd(opts = {}) {
+    if (disposed || loadingMore || nextAfter === null) {
+      return;
+    }
+    const mine = readGeneration;
+    activeMoreAbort?.abort();
+    const moreAbort = new AbortController();
+    activeMoreAbort = moreAbort;
+    loadingMore = true;
+    notify();
+    const params = formatListQueryParams("issue", query, {
+      limit: WINDOW_ROWS,
+      after: nextAfter,
+    });
+    const route = `${ISSUES_API_ROUTE}?${params.toString()}`;
+    let reloadStale = false;
+    try {
+      const res = await deps.request("GET", route, { signal: moreAbort.signal });
+      if (disposed || mine !== readGeneration) {
+        return;
+      }
+      if (
+        res.status === 409 &&
+        res.body &&
+        typeof res.body === "object" &&
+        res.body.code === "catalog_stale"
+      ) {
+        nextAfter = null;
+        etag = null;
+        reloadStale = opts.staleRetried !== true;
+      } else if (res.status === 200 && res.body && typeof res.body === "object") {
+        applyEnvelope(res.body, { append: true });
+      }
+    } catch {
+      // Leave nextAfter intact so clicking Load more retries cleanly.
+    } finally {
+      if (activeMoreAbort === moreAbort) {
+        activeMoreAbort = null;
+      }
+      if (!disposed && mine === readGeneration) {
+        loadingMore = false;
+        notify();
+        if (reloadStale) {
+          void readWindow({ keepEtag: false });
+        }
+      }
+    }
+  }
+
+  /** @param {Partial<import("./github-list-chrome.js").ListQueryState>} patch @param {{fromAddress?: boolean}} [opts] */
+  function setQuery(patch, opts = {}) {
+    const prevQuery = query;
+    const prevState = query.state;
+    const next = {
+      ...query,
+      ...patch,
+      labels: patch.labels !== undefined ? [...patch.labels] : [...query.labels],
+    };
+    // Clear substate when switching out of the state tab that owns it.
+    if (next.state !== prevState && patch.substate === undefined) {
+      next.substate = null;
+    }
+    if (JSON.stringify(next) === JSON.stringify(query)) {
+      return;
+    }
+    const serverQueryChanged =
+      formatListQueryParams("issue", prevQuery, { limit: WINDOW_ROWS }).toString() !==
+      formatListQueryParams("issue", next, { limit: WINDOW_ROWS }).toString();
+    query = next;
+    if (!serverQueryChanged) {
+      notify();
+      return;
+    }
+    etag = null;
+    nextAfter = null;
+    if (!opts.fromAddress && next.state !== prevState) {
+      deps.onFilterChanged?.(next.state);
+    }
+    void readWindow({ keepEtag: false });
+  }
+
+  /** @param {import("./github-list-chrome.js").ListStateFilter} state @param {{fromAddress?: boolean}} [opts] */
+  function setFilter(state, opts = {}) {
+    setQuery({ state }, opts);
+  }
+
+  function start(opts = { shown: false }) {
+    shown = opts.shown === true;
+    if (started || disposed) {
+      return;
+    }
+    started = true;
+    void readWindow({ keepEtag: false, autoRefresh: true });
+  }
+
+  /** @param {boolean} nextShown */
+  function setShown(nextShown) {
+    shown = nextShown === true;
+    if (shown && !started) {
+      start({ shown: true });
+    } else if (shown && refreshing) {
+      schedulePoll();
+    } else if (!shown && surfaces === 0) {
+      clearPoll();
+    }
+  }
+
+  function model() {
+    const hasFilters = hasActiveListFilters("issue", query);
+    const empty = describeListEmptyState("issue", {
+      state: query.state,
+      hasIssuesEnabled,
+      hasFilters,
+      reason,
+    });
+    const formattedCount =
+      typeof deps.formatInteger === "function"
+        ? deps.formatInteger(catalogFetched)
+        : String(catalogFetched);
+    const advisory =
+      backfillCapped && query.state !== "open"
+        ? `Showing the most recent ${formattedCount} issues. Older closed issues open directly by #number.`
+        : null;
+    const failed = lastRefresh
+      ? refreshFailure(
+          /** @type {any} */ ({
+            last_refresh: lastRefresh,
+            refreshing,
+          }),
+          { includeWhileRefreshing: true },
+        )
+      : null;
+    const connection = failed
+      ? {
+          state: /** @type {"paused" | "unavailable"} */ (
+            failed.outcome === "rate_limited" ? "paused" : "unavailable"
+          ),
+          text: resetError ?? failed.text,
+          help: failed.help,
+          action: failed.action,
+          canRefresh: failed.action === "retry" || failed.action === "reset_data",
+          ...(refreshing
+            ? { refreshing: /** @type {const} */ (true), retrying: /** @type {const} */ (true) }
+            : {}),
+          failureAt: failed.at,
+        }
+      : null;
+    const operation = describeOperationalStatus(connection, rows.length > 0);
+    return {
+      query: { ...query, labels: [...query.labels] },
+      state: listState,
+      reason,
+      source,
+      hasIssuesEnabled,
+      refreshing,
+      loadingMore,
+      canLoadMore: nextAfter !== null && !loadingMore,
+      backfillCapped,
+      complete,
+      matched,
+      total,
+      repositoryTotal,
+      catalogFetched,
+      filterTotals,
+      facets,
+      rows: rowsSnapshot,
+      empty,
+      advisory,
+      connection,
+      operation,
+      refreshTiming,
+    };
+  }
+
+  return Object.freeze({
+    start,
+    setShown,
+    setQuery,
+    setFilter,
+    refresh: () => requestRefresh({ retry: true, background: false }),
+    resetSavedData,
+    prefetchVisible,
+    reachedEnd,
+    model,
+    rows: () => rowsSnapshot,
+    object: (/** @type {number} */ number) => objectsByNumber.get(number) ?? null,
+    source: () => source,
+    query: () => ({ ...query, labels: [...query.labels] }),
+    subscribe(/** @type {() => void} */ listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    attachSurface() {
+      surfaces += 1;
+      if (!started) {
+        start({ shown: true });
+      } else if (refreshing) {
+        schedulePoll();
+      }
+      return () => {
+        surfaces = Math.max(0, surfaces - 1);
+        if (surfaces === 0 && !shown) {
+          clearPoll();
+        }
+      };
+    },
+    dispose() {
+      disposed = true;
+      unsubscribeSavedData();
+      clearPoll();
+      clearPrefetch();
+      activeReadAbort?.abort();
+      activeReadAbort = null;
+      activeMoreAbort?.abort();
+      activeMoreAbort = null;
+      listeners.clear();
+    },
+  });
+}
+
+/**
+ * Mount the Issues sidebar tab panel (`issuesNav` host supplied by `static/issues-nav.js`).
+ *
+ * @param {HTMLElement} container
+ * @param {{issuesNav: NonNullable<MetabrowserPublicRenderContext["issuesNav"]>}} ctx
+ * @param {MetabrowserPublicSdk} mb
+ */
+export function mountIssuesPanel(container, ctx, mb) {
+  const host = ctx.issuesNav;
+  const doc = container.ownerDocument;
+  const listening = new AbortController();
+  const { signal } = listening;
+  let disposed = false;
+  let panelShown = host.shown === true;
+  /** @type {number | null} */
+  let currentIssueNumber = host.current ?? null;
+  let focusedIndex = 0;
+
+  const listEl = doc.createElement("ul");
+  listEl.className = "github-issues-list";
+  listEl.setAttribute("role", "listbox");
+  listEl.setAttribute("aria-label", "Issues");
+  const emptyEl = doc.createElement("p");
+  emptyEl.className = "github-pulls-empty";
+  emptyEl.hidden = true;
+  const footEl = doc.createElement("div");
+  footEl.className = "github-pulls-panel-foot";
+  const loadMoreBtn = doc.createElement("button");
+  loadMoreBtn.type = "button";
+  loadMoreBtn.className = "btn github-pulls-load-more";
+  loadMoreBtn.textContent = "Load more";
+  loadMoreBtn.hidden = true;
+  footEl.append(loadMoreBtn);
+  container.classList.add("github-issues");
+  container.replaceChildren(listEl, emptyEl, footEl);
+
+  const controller = createIssuesController(
+    {
+      objects: mb.objects ?? null,
+      savedData: mb.savedGitHubData ?? null,
+      request: (method, route, options) =>
+        browserRequests.readMetadata(
+          (s) =>
+            pullsRequest(mb.perf, method, route, {
+              ...options,
+              signal: options?.signal ?? s,
+            }),
+          signal,
+        ),
+      schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
+      cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      formatInteger: (value) =>
+        typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),
+      onFilterChanged: (state) => host.filterChanged(state),
+      onIssuesDisabled: () => host.onIssuesDisabled(),
+    },
+    {
+      query: {
+        state: host.filter === "closed" || host.filter === "all" ? host.filter : "open",
+      },
+    },
+  );
+
+  loadMoreBtn.addEventListener("click", () => {
+    void controller.reachedEnd();
+  });
+
+  // Toolbar filter chip group (`Show [Open] [Closed] [All]`), matching `pulls-panel.js`.
+  const controls = mb.filterControls;
+  /** @type {HTMLElement | null} */
+  let filtersEl = null;
+  /** @type {(() => void) | null} */
+  let unbindFilters = null;
+  /** @type {Array<{chip: HTMLButtonElement, value: "open" | "closed" | "all", tally: HTMLElement}>} */
+  let filterTallies = [];
+  if (
+    host.toolbar &&
+    controls &&
+    typeof controls.groupHtml === "function" &&
+    typeof controls.bind === "function"
+  ) {
+    filtersEl = doc.createElement("div");
+    filtersEl.className = "github-pulls-filters nav-toolbar-row";
+    filtersEl.innerHTML = controls.groupHtml({
+      key: ISSUE_FILTER_GROUP,
+      select: "one",
+      layout: "joined",
+      label: "Show",
+      options: ISSUE_LISTS.map((value) => ({ value, label: ISSUE_LIST_LABELS[value] })),
+      value: controller.query().state,
+    });
+    filterTallies = [...filtersEl.querySelectorAll("button")].flatMap((button) => {
+      const chip = /** @type {HTMLButtonElement} */ (button);
+      const value = chip.dataset?.chipValue;
+      if (value !== "open" && value !== "closed" && value !== "all") {
+        return [];
+      }
+      const tally = doc.createElement("span");
+      tally.className = "count";
+      tally.setAttribute("aria-hidden", "true");
+      chip.append(" ", tally);
+      return [{ chip, value, tally }];
+    });
+    unbindFilters = controls.bind(filtersEl, {
+      onChange(key, value) {
+        if (
+          key === ISSUE_FILTER_GROUP &&
+          (value === "open" || value === "closed" || value === "all")
+        ) {
+          controller.setFilter(value);
+        }
+      },
+    });
+    host.toolbar.replaceChildren(filtersEl);
+  }
+
+  // Metadata band: mount `.nav-metadata` line inside `#nav-metadata-issues` (matching
+  // `pulls-panel.js`'s `.github-pulls-status.nav-metadata`), never raw text on the band.
+  const statusEl = doc.createElement("p");
+  statusEl.className = "github-issues-status nav-metadata";
+  if (host.metadata) {
+    host.metadata.replaceChildren(statusEl);
+  } else {
+    container.prepend(statusEl);
+  }
+
+  const operationalStatus =
+    host.operationalStatus && typeof mb.mountOperationalStatus === "function"
+      ? mb.mountOperationalStatus(host.operationalStatus, {
+          scope: "github.issues",
+          activate: () => {
+            if (controller.model().connection?.action === "reset_data") {
+              void controller.resetSavedData();
+            } else {
+              void controller.refresh();
+            }
+          },
+          restoreFocus() {
+            listEl.focus?.({ preventScroll: true });
+          },
+        })
+      : null;
+
+  const releaseRefresh = host.refreshParts?.provide("issues", () => controller.refresh()) ?? null;
+  const releaseTip =
+    host.refreshParts?.provideTooltip?.("issues", () => controller.model().refreshTiming) ?? null;
+
+  /**
+   * @typedef {{
+   *   item: HTMLElement,
+   *   link: HTMLAnchorElement,
+   *   sig: string,
+   *   ageEl: HTMLElement | null,
+   *   ageEpoch: number | null,
+   * }} PaintedIssueRow
+   */
+  /** @type {Map<number, PaintedIssueRow>} */
+  const painted = new Map();
+  /** @type {number[]} */
+  let paintedOrder = [];
+
+  /** @param {number} number */
+  function openIssueRow(number) {
+    const hasIssueView =
+      typeof mb.getRegisteredView === "function"
+        ? mb.getRegisteredView("issue", "issue") !== null
+        : true;
+    if (!hasIssueView) {
+      const repo = repositoryName(controller.source());
+      if (repo !== null && typeof window !== "undefined" && typeof window.open === "function") {
+        window.open(`https://github.com/${repo}/issues/${number}`, "_blank", "noopener,noreferrer");
+        return;
+      }
+    }
+    host.open({ number });
+  }
+
+  /** @param {Record<string, any>} row */
+  function rowSignature(row) {
+    return JSON.stringify([
+      row.number,
+      row.title ?? "",
+      displayIssueState(row),
+      row.actor?.name ?? row.actor?.login ?? "",
+      row.actor?.avatar_url ?? "",
+      row.comments_count ?? 0,
+      row.state === "closed" && row.closed_at ? row.closed_at : (row.created_at ?? ""),
+    ]);
+  }
+
+  /** @param {Record<string, any>} row */
+  function buildPaintedRow(row) {
+    const item = doc.createElement("li");
+    item.className = "github-issues-entry";
+    item.setAttribute("role", "none");
+
+    const link = doc.createElement("a");
+    link.className = "github-issues-row";
+    link.href = `/issue/${row.number}`;
+    link.setAttribute("role", "option");
+    link.dataset.issueNumber = String(row.number);
+    link.tabIndex = -1;
+    link.addEventListener("click", (event) => {
+      if (!isPlainClick(event)) {
+        return;
+      }
+      event.preventDefault();
+      const idx = paintedOrder.indexOf(row.number);
+      if (idx >= 0) {
+        focusedIndex = idx;
+      }
+      openIssueRow(row.number);
+    });
+    item.append(link);
+    const rec = { item, link, sig: "", ageEl: null, ageEpoch: null };
+    paintRowContents(rec, row);
+    return rec;
+  }
+
+  /** @param {PaintedIssueRow} rec @param {Record<string, any>} row */
+  function paintRowContents(rec, row) {
+    const sig = rowSignature(row);
+    if (rec.sig === sig) {
+      return;
+    }
+    rec.sig = sig;
+    const top = doc.createElement("div");
+    top.className = "github-issues-row-top";
+    top.append(issueStateIcon(displayIssueState(row), { named: true }));
+
+    const titleSpan = doc.createElement("span");
+    titleSpan.className = "github-issues-row-title";
+    if (typeof mb.titleNodes === "function") {
+      titleSpan.append(...mb.titleNodes(row.title ?? ""));
+    } else {
+      titleSpan.textContent = row.title ?? "";
+    }
+    top.append(titleSpan);
+
+    const meta = doc.createElement("div");
+    meta.className = "github-issues-row-meta";
+    const numEl = doc.createElement("span");
+    numEl.className = "github-issue-row-number";
+    numEl.textContent = `#${row.number}`;
+    meta.append(numEl);
+
+    const authorName = row.actor?.name || row.actor?.login || "ghost";
+    if (typeof mb.actorIdentity === "function") {
+      meta.append(mb.actorIdentity(authorName, { avatar: avatarUrl(row.actor?.avatar_url) }));
+    } else {
+      const who = doc.createElement("span");
+      who.textContent = authorName;
+      meta.append(who);
+    }
+
+    const commentsEl = doc.createElement("span");
+    commentsEl.className = "github-comment-count";
+    renderCommentCount(commentsEl, row.comments_count ?? 0, doc, mb);
+    if (!commentsEl.hidden) {
+      meta.append(commentsEl);
+    }
+
+    const stamp = row.state === "closed" && row.closed_at ? row.closed_at : row.created_at;
+    const epoch = stamp ? Date.parse(stamp) / 1000 : Number.NaN;
+    if (Number.isFinite(epoch) && typeof mb.ageLabel === "function") {
+      const age = mb.ageLabel(epoch);
+      age.className = `${age.className} github-issues-row-age`.trim();
+      meta.append(age);
+      rec.ageEl = age;
+      rec.ageEpoch = epoch;
+    } else {
+      rec.ageEl = null;
+      rec.ageEpoch = null;
+    }
+
+    rec.link.replaceChildren(top, meta);
+  }
+
+  function syncSelectionMarks() {
+    for (let i = 0; i < paintedOrder.length; i += 1) {
+      const num = paintedOrder[i];
+      const rec = painted.get(num);
+      if (!rec) {
+        continue;
+      }
+      const isCurrent = currentIssueNumber === num;
+      rec.link.classList.toggle("selected", isCurrent);
+      rec.link.setAttribute("aria-selected", isCurrent ? "true" : "false");
+      rec.link.tabIndex = i === focusedIndex ? 0 : -1;
+    }
+  }
+
+  function retellVisibleAges() {
+    if (disposed || !panelShown || typeof mb.retellAge !== "function") {
+      return;
+    }
+    for (const rec of painted.values()) {
+      if (rec.ageEl !== null && rec.ageEpoch !== null) {
+        mb.retellAge(rec.ageEl, rec.ageEpoch);
+      }
+    }
+  }
+
+  /** @param {ReturnType<ReturnType<typeof createIssuesController>["model"]>} model */
+  function renderStatusLine(model) {
+    const totalCount = model.total ?? model.matched;
+    const fmt = (/** @type {number} */ value) =>
+      typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value);
+
+    if (model.reason === "not_github") {
+      statusEl.replaceChildren();
+      statusEl.hidden = true;
+      return;
+    }
+    statusEl.hidden = false;
+    const repoTotal =
+      model.filterTotals?.all ??
+      model.repositoryTotal ??
+      (model.state === "pending" && model.rows.length === 0 ? null : totalCount);
+    if (repoTotal === null) {
+      // Keep the count's one-line height while loading; operational status never enters this band.
+      statusEl.replaceChildren("\u00a0");
+      return;
+    }
+    const subset = model.query.state === "closed" ? "closed" : "open";
+    const subsetTotal =
+      model.filterTotals?.[subset] ?? (model.query.state === subset ? totalCount : null);
+    /** @type {Array<{number: string} | {separator: string, spoken?: string} | string>} */
+    const leadParts = [{ number: fmt(repoTotal) }, repoTotal === 1 ? " issue" : " issues"];
+    /** @type {Array<{number: string} | {separator: string, spoken?: string} | string> | null} */
+    const scopeParts =
+      subsetTotal === null
+        ? null
+        : [{ separator: " · ", spoken: "," }, { number: fmt(subsetTotal) }, ` ${subset}`];
+    const line = doc.createElement("span");
+    line.className = "github-pulls-total-line";
+    const lead = doc.createElement("span");
+    lead.className = "github-pulls-total-lead";
+    if (typeof mb.countPartsNodes === "function") {
+      lead.append(...mb.countPartsNodes(leadParts));
+    } else {
+      lead.textContent = leadParts
+        .map((part) =>
+          typeof part === "string" ? part : "number" in part ? part.number : part.separator,
+        )
+        .join("");
+    }
+    line.append(lead);
+    if (scopeParts !== null) {
+      const scope = doc.createElement("span");
+      scope.className = "github-pulls-total-scope";
+      if (typeof mb.countPartsNodes === "function") {
+        scope.append(...mb.countPartsNodes(scopeParts));
+      } else {
+        scope.textContent = scopeParts
+          .map((part) =>
+            typeof part === "string" ? part : "number" in part ? part.number : part.separator,
+          )
+          .join("");
+      }
+      line.append(scope);
+    }
+    statusEl.replaceChildren(line);
+  }
+
+  function renderPanel() {
+    if (disposed) {
+      return;
+    }
+    const model = controller.model();
+    const fmt = (/** @type {number} */ value) =>
+      typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value);
+
+    for (const { chip, value, tally } of filterTallies) {
+      const active = model.query.state === value;
+      chip.classList.toggle("active", active);
+      chip.setAttribute("aria-checked", String(active));
+      chip.tabIndex = active ? 0 : -1;
+      const count = model.filterTotals?.[value];
+      if (typeof count === "number") {
+        tally.textContent = fmt(count);
+        tally.classList.remove("tally-pending");
+      } else if (model.refreshing || model.state === "pending") {
+        tally.textContent = "";
+        tally.classList.add("tally-pending");
+      } else {
+        tally.textContent = "";
+        tally.classList.remove("tally-pending");
+      }
+    }
+
+    operationalStatus?.update(panelShown ? model.operation : null);
+    renderStatusLine(model);
+
+    if (model.rows.length === 0) {
+      painted.clear();
+      paintedOrder = [];
+      listEl.replaceChildren();
+      listEl.hidden = true;
+      if (model.operation !== null && !model.empty.canClearFilters) {
+        emptyEl.hidden = true;
+        emptyEl.textContent = "";
+      } else {
+        emptyEl.hidden = false;
+        emptyEl.textContent =
+          model.state === "pending" || model.refreshing ? "Fetching issues…" : model.empty.text;
+      }
+      loadMoreBtn.hidden = true;
+      return;
+    }
+
+    listEl.hidden = false;
+    emptyEl.hidden = true;
+
+    if (focusedIndex >= model.rows.length) {
+      focusedIndex = Math.max(0, model.rows.length - 1);
+    }
+
+    const nextNumbers = new Set();
+    /** @type {number[]} */
+    const nextOrder = [];
+    for (const row of model.rows) {
+      if (typeof row.number !== "number" || nextNumbers.has(row.number)) {
+        continue;
+      }
+      nextNumbers.add(row.number);
+      nextOrder.push(row.number);
+      const existing = painted.get(row.number);
+      if (existing) {
+        paintRowContents(existing, row);
+      } else {
+        painted.set(row.number, buildPaintedRow(row));
+      }
+    }
+    for (const num of [...painted.keys()]) {
+      if (!nextNumbers.has(num)) {
+        painted.get(num)?.item.remove();
+        painted.delete(num);
+      }
+    }
+    const orderChanged =
+      nextOrder.length !== paintedOrder.length ||
+      nextOrder.some((num, idx) => paintedOrder[idx] !== num);
+    if (orderChanged) {
+      paintedOrder = nextOrder;
+      for (let i = 0; i < paintedOrder.length; i += 1) {
+        const rec = painted.get(paintedOrder[i]);
+        if (!rec) {
+          continue;
+        }
+        const currentAt = listEl.childNodes[i];
+        if (currentAt !== rec.item) {
+          if (currentAt) {
+            listEl.insertBefore(rec.item, currentAt);
+          } else {
+            listEl.appendChild(rec.item);
+          }
+        }
+      }
+    }
+    syncSelectionMarks();
+    loadMoreBtn.hidden = !model.canLoadMore;
+    loadMoreBtn.disabled = model.loadingMore;
+    if (panelShown && model.rows.length > 0) {
+      queuePanelPrefetch(model.rows);
+    }
+  }
+
+  /**
+   * Pick visible/nearby issue numbers first (current neighbors + top open rows) and hand
+   * them to the debounced `issues-prefetch` lane.
+   *
+   * @param {ReadonlyArray<Record<string, any>>} rows
+   */
+  function queuePanelPrefetch(rows) {
+    /** @type {number[]} */
+    const ordered = [];
+    if (currentIssueNumber !== null) {
+      const idx = rows.findIndex((r) => r.number === currentIssueNumber);
+      if (idx >= 0) {
+        if (idx + 1 < rows.length && typeof rows[idx + 1]?.number === "number") {
+          ordered.push(rows[idx + 1].number);
+        }
+        if (idx - 1 >= 0 && typeof rows[idx - 1]?.number === "number") {
+          ordered.push(rows[idx - 1].number);
+        }
+      }
+    }
+    const visibleEls = listEl.querySelectorAll(".github-issues-row");
+    const rootRect =
+      typeof host.scrollRoot?.getBoundingClientRect === "function"
+        ? host.scrollRoot.getBoundingClientRect()
+        : null;
+    if (rootRect && rootRect.height > 0) {
+      for (const node of visibleEls) {
+        if (typeof node.getBoundingClientRect !== "function") {
+          continue;
+        }
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom >= rootRect.top && rect.top <= rootRect.bottom) {
+          const num = Number(node.getAttribute("data-issue-number"));
+          if (Number.isSafeInteger(num) && num >= 1) {
+            ordered.push(num);
+          }
+        }
+      }
+    }
+    for (const row of rows.slice(0, ISSUE_PREFETCH_TOP_ROWS)) {
+      if (typeof row?.number === "number") {
+        ordered.push(row.number);
+      }
+    }
+    controller.prefetchVisible(ordered);
+  }
+
+  if (host.scrollRoot && typeof host.scrollRoot.addEventListener === "function") {
+    host.scrollRoot.addEventListener(
+      "scroll",
+      () => {
+        if (panelShown && !disposed) {
+          const rows = controller.rows();
+          if (rows.length > 0) {
+            queuePanelPrefetch(rows);
+          }
+        }
+      },
+      { passive: true, signal },
+    );
+  }
+
+  const unsub = controller.subscribe(renderPanel);
+
+  /** Defer hidden startup until Overview's primary fetch settles (bounded fallback). */
+  let startScheduled = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let deferredStartTimer = null;
+  function ensureStarted() {
+    if (startScheduled || disposed) {
+      return;
+    }
+    startScheduled = true;
+    if (deferredStartTimer !== null) {
+      clearTimeout(deferredStartTimer);
+      deferredStartTimer = null;
+    }
+    controller.start({ shown: panelShown });
+  }
+
+  if (panelShown) {
+    ensureStarted();
+  } else {
+    window.addEventListener("metabrowser:overview-primary-settled", ensureStarted, {
+      once: true,
+      signal,
+    });
+    deferredStartTimer = setTimeout(ensureStarted, HIDDEN_START_FALLBACK_MS);
+  }
+
+  const session = { controller, ensureStarted };
+  setActiveIssuesPanel(session);
+  renderPanel();
+
+  const ageTimer = window.setInterval(retellVisibleAges, AGE_RETELL_MS);
+
+  /** @param {number} nextIdx */
+  function focusIndex(nextIdx) {
+    if (paintedOrder.length === 0) {
+      return false;
+    }
+    const clamped = Math.max(0, Math.min(paintedOrder.length - 1, nextIdx));
+    focusedIndex = clamped;
+    syncSelectionMarks();
+    const target = painted.get(paintedOrder[clamped])?.link;
+    if (target) {
+      target.focus();
+      return true;
+    }
+    return false;
+  }
+
+  return Object.freeze({
+    /** @param {boolean} shown */
+    setShown(shown) {
+      panelShown = shown === true;
+      if (panelShown) {
+        ensureStarted();
+        retellVisibleAges();
+      }
+      controller.setShown(panelShown);
+      operationalStatus?.update(panelShown ? controller.model().operation : null);
+      if (panelShown) {
+        const rows = controller.rows();
+        if (rows.length > 0) {
+          queuePanelPrefetch(rows);
+        }
+      }
+    },
+    /** @param {number | null} number */
+    setCurrent(number) {
+      if (currentIssueNumber === number) {
+        return;
+      }
+      currentIssueNumber = number;
+      syncSelectionMarks();
+    },
+    /** @param {string} state */
+    setFilter(state) {
+      if (state === "open" || state === "closed" || state === "all") {
+        controller.setFilter(state, { fromAddress: true });
+      }
+    },
+    /** @param {-1 | 1} delta */
+    move(delta) {
+      return focusIndex(focusedIndex + delta);
+    },
+    /** @param {"first" | "last"} end */
+    edge(end) {
+      return focusIndex(end === "first" ? 0 : paintedOrder.length - 1);
+    },
+    activateRow() {
+      const chosenNum = paintedOrder[focusedIndex];
+      if (typeof chosenNum === "number") {
+        openIssueRow(chosenNum);
+        return true;
+      }
+      return false;
+    },
+    released() {},
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      listening.abort();
+      window.clearInterval(ageTimer);
+      if (deferredStartTimer !== null) {
+        clearTimeout(deferredStartTimer);
+        deferredStartTimer = null;
+      }
+      unbindFilters?.();
+      unbindFilters = null;
+      unsub();
+      releaseRefresh?.();
+      releaseTip?.();
+      operationalStatus?.dispose();
+      painted.clear();
+      paintedOrder = [];
+      if (activeIssuesPanel === session) {
+        setActiveIssuesPanel(null);
+      }
+      controller.dispose();
+    },
+  });
+}

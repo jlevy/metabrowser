@@ -764,8 +764,8 @@ $ node tests/dom/key-reveal-session.js
       "help": ["anywhere","main-tabs","controls","numbered","navigation","menus","quick-file","help"]
     }
   ],
-  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","j","k","p","t","u"],
-  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder"]
+  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","i","j","k","p","t","u"],
+  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","i main-tabs.issues: Open Issues","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder"]
 }
 ? 0
 ```
@@ -1320,8 +1320,8 @@ $ node tests/dom/key-reveal-session.js gestures
       "sameAsBefore": true
     }
   ],
-  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","j","k","p","t","u"],
-  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder"]
+  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","f","h","i","j","k","p","t","u"],
+  "shellCommands": ["0 shell.home: Home","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","i main-tabs.issues: Open Issues","j tree.next: Next item","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder"]
 }
 ? 0
 ```
@@ -1946,8 +1946,8 @@ $ node tests/dom/key-reveal-session.js tabs
       ]
     }
   ],
-  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","control-n","control-p","f","h","j","k","p","t","u","w"],
-  "shellCommands": ["0 shell.home: Home","control-n pulls.stack.top: Next in stack","control-p pulls.stack.base: Previous in stack","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","j pulls.files.next: Next changed file","j pulls.next: Next pull request","j tree.next: Next item","k pulls.files.previous: Previous changed file","k pulls.previous: Previous pull request","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder","w source.switch-ref: Branch or tag"]
+  "shellKeys": ["0","1","2","3","4","5","6","7","8","9","control-n","control-p","f","h","i","j","k","p","t","u","w"],
+  "shellCommands": ["0 shell.home: Home","control-n pulls.stack.top: Next in stack","control-p pulls.stack.base: Previous in stack","f main-tabs.files: Open Files","h main-tabs.git: Open Commits","i main-tabs.issues: Open Issues","j pulls.files.next: Next changed file","j pulls.next: Next pull request","j tree.next: Next item","k pulls.files.previous: Previous changed file","k pulls.previous: Previous pull request","k tree.previous: Previous item","p main-tabs.pulls: Open Pulls","t quick-file.open: Quick Search","u header.parent: Parent folder","w source.switch-ref: Branch or tag"]
 }
 ? 0
 ```

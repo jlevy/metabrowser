@@ -1051,10 +1051,14 @@ def test_plugins_list_table_width_no_trailing_spaces_color_and_verbose() -> None
     assert all(len(line) <= 88 for line in verbose.stdout.splitlines())
 
 
-def test_yaml_error_refusal_stream_and_mutation_paths(tmp_path: Path) -> None:
+def test_yaml_error_refusal_stream_and_mutation_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import re
 
     import yaml
+
+    from metabrowser.cli import doctor
 
     ansi_re = re.compile(r"\x1b\[[0-9;]*m")
     folder = tmp_path / "repo"
@@ -1113,6 +1117,8 @@ def test_yaml_error_refusal_stream_and_mutation_paths(tmp_path: Path) -> None:
     broken_plugin = broken_dir / "bad"
     broken_plugin.mkdir(parents=True)
     (broken_plugin / "manifest.toml").write_text('[plugin]\nname = "bad"\nsdk_version = "0.9"\n')
+    # The free space is measured afresh by each run and moves as other tests write.
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: 90_600_000_000)
     doc_json = _invoke(["doctor", "--plugins-dir", str(broken_dir), "--json"], env=doctor_env)
     doc_yaml = _invoke(["doctor", "--plugins-dir", str(broken_dir), "--yaml"], env=doctor_env)
     assert doc_json.exit_code == 1 and doc_yaml.exit_code == 1

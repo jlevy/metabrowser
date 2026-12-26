@@ -66,24 +66,86 @@ to the eager startup path).
   `registerProjection(name, factory)` / `projection(ref)` expose ref-counted singleton
   aggregate projections with stale-while-revalidate caching, scope invalidation, and
   bounded idle LRU eviction.
+- **How a refresh ended:** a projection handle’s `refreshRun(options)` starts the
+  refresh that `refresh(options)` does and resolves, never rejecting, to how that run
+  ended (`MetabrowserRefreshRun` in `static/types.d.ts`): `applied` with the answer the
+  projection took; `failed` with the error that ended a run still the projection’s own;
+  `superseded` when the projection had moved past the run, to another refresh, a
+  restart, an invalidation, or its disposal; and `aborted` when the run’s request was
+  aborted with nothing in its place, or the handle had been released before it asked.
+  The end is read from how the run’s own promise settled and whether the projection was
+  still at that run, so nothing a source’s hook throws on the way tells another end, and
+  a caller that joined the run hears the same.
+  A caller decides its next step from that, not from the handle’s state when its promise
+  settles: the projection’s subscribers are told first, and one of them may have started
+  another run by then
+  ([a view asks for what its rows lack](arch-plugin-github.md#contributors)). After
+  `superseded` it looks at what overtook the run.
+  After `aborted` nothing is on its way, so a caller that asked again as it heard would
+  ask without end.
 - **Scope isolation:** `setScope({ revision?, repository? })`, `scope()`, and
   `invalidateScope(targetScope)` drop `"revision"`, `"repository"`, or `"root"` entries,
   in-flight ensures, collections, and projections when the served revision pin or
   repository changes; `static/plugin-sdk-views.js` listens for `metabrowser:pin-changed`
   events to invalidate revision-scoped state automatically.
+- **Restarting projections:** `restartProjections(names)` asks every live projection of
+  those names afresh after the server discarded what their sources read: one a surface
+  holds runs its explicit `refresh()` past the run on its way, whose answer is dropped,
+  and keeps its value until the refresh answers; one no surface holds is disposed, so
+  the next acquire reads with a new source.
+  Work a source reports with `controls.track` belongs to the run that started it, as
+  that run’s answer does (`trackedWork`): the restart drops its count, so a request the
+  source’s cancel does not reach never holds the restarted projection at `refreshing`,
+  and its late answer releases nothing the new run counts.
+  The reset of saved GitHub data
+  ([Clearing the Cache](arch-plugin-github.md#clearing-the-cache)) is its caller.
 - **View registry and refresh integration:** `registerType`,
   `registerView(type, shape, renderer)`, `getView`, `registerRefreshPart`,
   `prefetchList`, and `mountList` connect registered renderers to the shared list host
   and navigation Refresh button.
 
+### Revalidation
+
+A source can say when what it holds is due to be read again: `revalidateAt(snapshot)`
+answers a time in milliseconds, `Infinity` for only when a surface next takes it, or
+null for never. The GitHub sources answer when an envelope’s hold lifts
+([Refresh Holds](arch-plugin-github.md#refresh-holds)).
+
+- **One timer per projection.** Each value a projection takes, and each read that fails,
+  arms its one revalidation (`armRevalidation`) at that time, while a surface holds it.
+  Release to idle and disposal clear it, and it belongs to the epoch it was armed in, so
+  a restart, invalidation, or superseding refresh leaves it nothing to do.
+- **Never sooner than a floor.** A time less than `REVALIDATION_RETRY_MS` ahead, as an
+  answer that still names a hold already due or a failed read leaves, is read again
+  after a wait that doubles each time to `REVALIDATION_RETRY_MAX_MS`, and an answer that
+  names no time or one ahead starts it over.
+  A server whose clock is behind the browser’s is read until it lets the ask through,
+  and one that keeps naming a near time cannot read the projection in a loop.
+- **Behind what it shows.** The read it starts joins one on its way and keeps the
+  freshness shown until it lands, so a surface does not flash to loading.
+- **As eagerly as its holders.** What a source asks of its own accord, at a lift as on a
+  first read, is speculative only when every surface holding the projection then took it
+  so (`controls.speculative()`), however eager one that has since left was.
+- **Only on a shown page.** A revalidation due while the page is hidden waits until it
+  is shown (`whenVisible`).
+- **On take.** A surface that takes a projection whose value names a revalidation time,
+  past or future, reads it first, in place of `onResume` and `onAcquire`, and its source
+  decides what to ask once the answer lands.
+
+`createObjectStore`’s `now`, `setTimeout`, `clearTimeout`, `isVisible`, and
+`whenVisible` are what it runs on, so `tests/dom/github-refresh-hold-lift-session.js`
+(`cli-ui-github-refresh-hold-lift.tryscript.md`,
+`tests/test_github_refresh_hold_lift_session.py`) drives it on a recorded clock.
+
 ## Shared View-Header Frame and Object List Host
 
-- **View-header frame (`static/view-header.js`):** `renderFrameHtml` and `mountFrame`
-  (exposed to plugins as `mb.mountViewHeaderFrame`) provide the shell-independent
-  `.view-header` frame (optional eyebrow, heading row with icon, title, and metadata
-  line, `.view-header-end` corner slot, and `.tab-bar.view-header-tabs`) so route-backed
-  plugin pages share the exact header anatomy and tokens of files and folders
-  (`shell.view-header-frame` in the [Parity Registry](arch-parity-registry.md)).
+- **View-header frame (`static/view-header.js`):** `mountFrame` (exposed to plugins as
+  `mb.mountViewHeaderFrame`) provides the shell-independent `.view-header` frame
+  (optional eyebrow, heading row with icon and title group, whose title is followed by
+  its `.view-header-end` slot for the View on GitHub button and then the metadata line,
+  and `.tab-bar.view-header-tabs`) so route-backed plugin pages share the exact header
+  anatomy and tokens of files and folders (`shell.view-header-frame` in the
+  [Parity Registry](arch-parity-registry.md)).
 - **Object list host (`static/object-list.js`):** an on-demand ES module (`object-list`
   bundle in `server.py`) exporting `createVariableWindow`, `createListModel`,
   `describeHeaderFallback`, `paintHeaderFallback`, and `mountList`. It provides
@@ -112,9 +174,15 @@ SQLite catalog schema (`CATALOG_SCHEMA` in `builtin_plugins/github/pull_catalog.
 - **Wide-row `/pulls` page:** `builtin_plugins/github/pulls-page.js` registers the
   `pull-request` type, `wide-row` renderer, and `pulls` collection source, mounting
   `/pulls` with `mb.mountViewHeaderFrame`, live Open / Closed / All filter tabs,
-  `mb.mountCounterpart`, and `mb.objects.mountList`
-  (`tests/dom/github-pulls-page-session.js`, `cli-ui-github-pulls-page.tryscript.md`,
-  `tests/test_github_pulls_page_chrome.py`).
+  `mb.mountCounterpart`, the shared faceted toolbar (`github-list-chrome.js`), and
+  `mb.objects.mountList` (`tests/dom/github-pulls-page-session.js`,
+  `cli-ui-github-pulls-page.tryscript.md`, `tests/test_github_pulls_page_chrome.py`).
+- **Wide-row `/issues` page and Issues sidebar:**
+  `builtin_plugins/github/issues-page.js` and `issues-panel.js` register the `issue`
+  type, `wide-row` renderer, and `issues` collection source backed by WAL
+  `CATALOG_SCHEMA = 9` (`issues`, `issues_fts`, `issue_checkpoint`, `issue_ops`),
+  sharing `github-list-chrome.js` with `/pulls`
+  (`tests/dom/github-issues-page-session.js`, `cli-ui-github-issues-page.tryscript.md`).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

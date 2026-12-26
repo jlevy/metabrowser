@@ -87,7 +87,7 @@ from metabrowser.diff.structured_projection import (
     structured_format,
     unavailable_structured_diff,
 )
-from metabrowser.git.process import GitError, GitLocation, RepositoryStoreTarget
+from metabrowser.git.process import GitError, GitLocation, RepositoryStoreTarget, empty_tree_oid
 from metabrowser.git.tree_source import (
     GitBlobTooLargeError,
     GitPath,
@@ -478,7 +478,12 @@ async def _project(
     with phase("read"):
         comparison = await listed()
     resolved, manifest = comparison.resolved, comparison.manifest
-    if resolved.left.id != snapshot.base or resolved.right.id != snapshot.head:
+    expected_left = (
+        None
+        if resolved.left.id is None and snapshot.base == empty_tree_oid(published.object_format)
+        else snapshot.base
+    )
+    if resolved.left.id != expected_left or resolved.right.id != snapshot.head:
         return _fallback()
     change = next((entry for entry in manifest.files if entry.id == file_id), None)
     rendered = None if change is None else rendered_format(change)
@@ -572,8 +577,13 @@ async def _project(
 
 
 async def pull_rendered_diff_handler(request: Request) -> Response:
+    from metabrowser.builtin_plugins.diff.sidekick import (
+        comparison_cache_key,
+        shared_comparison_manifest,
+    )
     from metabrowser.builtin_plugins.github.pull_manifest import shared_pull_manifest
     from metabrowser.builtin_plugins.github.pull_stack import combined
+    from metabrowser.http_caching import store_tag
 
     params = request.query_params
     try:
@@ -625,7 +635,28 @@ async def pull_rendered_diff_handler(request: Request) -> Response:
         shared_pull_manifest, published, number, base, head
     )
     named = str(number)
-    if scope == "stack":
+    if admission == "commit":
+        # Single-commit rendered diffs resolve strictly in memory via shared_comparison_manifest
+        # so they never overwrite PR #n's full-comparison manifest (`pull-<n>.json`) on disk.
+        commit_target = RepositoryStoreTarget(published.git_dir, published.object_format)
+        commit_location = GitLocation.revision(commit_target, head)
+        commit_intent: dict[str, Any] = {"revision": head}
+        commit_key = comparison_cache_key(
+            commit_location, commit_intent, store_tag(published.git_dir)
+        )
+        assert commit_key is not None
+        named = f"commit-{number}-{head}"
+
+        async def commit_manifest() -> ResolvedManifest:
+            async def load_commit() -> ResolvedManifest:
+                diff_source = GitDiffSource(commit_location)
+                resolved = await diff_source.resolve(commit_intent)
+                return ResolvedManifest(resolved, await diff_source.manifest(resolved))
+
+            return await shared_comparison_manifest(commit_key, load_commit)
+
+        listed = commit_manifest
+    elif scope == "stack":
         # The stack's own manifest, restricted to its layers' files, whose digest names it:
         # a pull request keeps the key, and so the rendered namespace, it had. Admission
         # found the pair current or retained; a retained one is the most recent with these

@@ -502,10 +502,11 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     for name, link, status in (
         ("repository", "https://github.com/Octo/Demo.git", 0),
         ("pull-request", "https://github.com/octo/demo/pull/12/files", 0),
+        ("issue", "https://github.com/octo/demo/issues/42", 0),
         ("commit", "https://github.com/octo/demo/commit/523f476b", 0),
         ("tree", "https://github.com/octo/demo/tree/main/docs", 0),
         ("file", "https://raw.githubusercontent.com/octo/demo/main/README.md?token=dropped", 0),
-        ("refused", "https://github.com/octo/demo/issues/1", 3),
+        ("refused", "https://github.com/octo/demo/actions", 3),
     ):
         blocks.append(run(f"present-dry-run/{name}", {"link": link}, status=status))
     # Whether the cache holds a repository: none, one page, and a cursor to the next.

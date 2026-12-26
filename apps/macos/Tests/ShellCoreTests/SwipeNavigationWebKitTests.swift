@@ -191,18 +191,44 @@ private final class NavigationPulseTarget: NSObject {
         #expect(received == [.back, .forward])
     }
 
-    @Test func swipeIndicatorIsNonHitTestingAndMirrorsForRTL() {
+    @Test func swipeIndicatorIsNonHitTestingMirrorsForRTLAndRespondsToWindowAppearance() async throws {
+        await runAppKitEventLoop()
+        let host = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        defer { host.close() }
+        let content = try #require(host.contentView)
+
         let indicator = SwipeIndicatorView()
         let webFrame = NSRect(x: 0, y: 0, width: 640, height: 480)
         let state = SwipeIndicatorState(direction: .back, progress: 1.0, armed: true, isVisible: true)
 
+        host.appearance = NSAppearance(named: .aqua)
+        content.addSubview(indicator)
         indicator.userInterfaceLayoutDirection = .leftToRight
+        indicator.update(SwipeIndicatorState(direction: .back, progress: 0.2, armed: false, isVisible: true), in: webFrame)
+        #expect(indicator.currentPalette.tint.alpha >= 0.15 && indicator.currentPalette.tint.red < 0.2)
+
         indicator.update(state, in: webFrame)
         #expect(!indicator.isHidden)
         #expect(indicator.frame.minX == SwipeIndicatorLayout.edgeInset)
         #expect(indicator.layer?.cornerRadius == SwipeIndicatorLayout.cornerRadius)
         #expect(indicator.layer?.cornerCurve == .continuous)
         #expect(indicator.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        let lightArmed = indicator.currentPalette
+
+        // Changing host window appearance triggers `viewDidChangeEffectiveAppearance()` automatically
+        // without calling `update()` again.
+        host.appearance = NSAppearance(named: .darkAqua)
+        #expect(indicator.currentPalette.shadowOpacity > lightArmed.shadowOpacity)
+
+        // System color notification and detach/reattach keep observer lifecycle clean.
+        NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+        indicator.removeFromSuperview()
+        host.appearance = NSAppearance(named: .aqua)
+        content.addSubview(indicator)
+        #expect(indicator.currentPalette == lightArmed)
 
         indicator.userInterfaceLayoutDirection = .rightToLeft
         indicator.relayout(in: webFrame)
@@ -546,6 +572,33 @@ private final class NavigationPulseTarget: NSObject {
                 withFrame: bar.openInBrowser.addressLabel.bounds, in: bar.openInBrowser.addressLabel)
             #expect(expansion.isEmpty, "URL \(url) falsely truncated inside NavigationURLButton")
         }
+
+        // Truncated URLs align toward the trailing arrow and stay paired with `copy` in both LTR and RTL.
+        bar.update(
+            FolderNavigationState(
+                url: URL(string: "http://127.0.0.1:8457/tree/branch/main/docs/very-long-file-name-for-truncation.md")!,
+                back: true, forward: true))
+        bar.userInterfaceLayoutDirection = .leftToRight
+        bar.openInBrowser.userInterfaceLayoutDirection = .leftToRight
+        bar.needsLayout = true
+        bar.openInBrowser.needsLayout = true
+        bar.layoutSubtreeIfNeeded()
+        #expect(bar.copy.frame.maxX == bar.openInBrowser.frame.minX)
+        #expect(bar.openInBrowser.addressLabel.alignment == .right)
+        #expect(bar.openInBrowser.arrowView.frame.minX == bar.openInBrowser.addressLabel.frame.maxX)
+
+        bar.userInterfaceLayoutDirection = .rightToLeft
+        bar.openInBrowser.userInterfaceLayoutDirection = .rightToLeft
+        bar.needsLayout = true
+        bar.openInBrowser.needsLayout = true
+        bar.layoutSubtreeIfNeeded()
+        #expect(bar.copy.frame.minX == bar.openInBrowser.frame.maxX)
+        #expect(bar.openInBrowser.addressLabel.alignment == .left)
+        #expect(bar.openInBrowser.addressLabel.frame.minX == bar.openInBrowser.arrowView.frame.maxX)
+        bar.userInterfaceLayoutDirection = .leftToRight
+        bar.openInBrowser.userInterfaceLayoutDirection = .leftToRight
+        bar.needsLayout = true
+        bar.openInBrowser.needsLayout = true
 
         // A7: Narrow window falling back to compactPath hugs the compact path tightly without an empty gap.
         host.setContentSize(NSSize(width: 440, height: 120))

@@ -134,13 +134,14 @@ address("/view/#activity&actor=git%3Aabc");
 show("served root activity view strips internal query fragment");
 
 const pull = new Element();
-pull.parentElement = { parentElement: new Element({ class: "pull-request-host" }) };
+let pullHost = new Element({ class: "pull-request-host" });
+pull.closest = () => pullHost;
 pull.children.set(".github-pull-title-text", new Element({}, "  Refine\n navigation  "));
 pull.children.set(".github-pull-number", new Element({}, "#23"));
 const state = new Element({ "data-state": "draft" });
 pull.children.set(".github-pull-state-icon", state);
 address("/pull/23/files/src/index.md");
-commit(":scope > .github-pull > .page-header > .github-pull-title", pull);
+commit(":scope > .github-pull > .page-header .github-pull-title", pull);
 show("PR commits with its draft icon and changed file");
 address("/pull/23/conversation");
 show("another tab uses the same PR heading");
@@ -149,10 +150,10 @@ show("traversal to an equal URL reports the new entry");
 address("/pull/23/conversation");
 show("redundant address notification is silent");
 
-pull.parentElement.parentElement = new Element({ class: "pull-stack-host" });
+pullHost = new Element({ class: "pull-stack-host" });
 pull.children.get(".github-pull-title-text").textContent = "Stack Overview";
 address("/stack/23/guided");
-commit(":scope > .github-pull > .page-header > .github-pull-title", pull);
+commit(":scope > .github-pull > .page-header .github-pull-title", pull);
 show("stack overview and selected view");
 
 const revision = "abc1234567890";

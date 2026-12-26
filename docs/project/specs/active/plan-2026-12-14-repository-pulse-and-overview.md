@@ -1454,6 +1454,9 @@ bump beyond `8` and zero eager startup bytes:
 
 ### Phase 4: Issues Catalog, `Issues` Main Tab, and `/issues` List Page (`mb-07ky`)
 
+> Detailed specification and GitHub.com PR/Issues parity design live in
+> [GitHub Issues Browsing and Pull Request Parity](plan-2026-12-24-github-issues-and-pr-parity.md).
+
 Delivers fast, offline-cached GitHub Issue listing, filtering, search, and navigation
 beside `Pulls` by reusing the unified WAL catalog (advancing `catalog.sqlite3` from
 `CATALOG_SCHEMA = 8` to `CATALOG_SCHEMA = 9`), hybrid blob cache, and list-host

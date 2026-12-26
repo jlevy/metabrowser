@@ -100,7 +100,7 @@ _HEADERS: Final = {
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
-type Admission = Literal["current", "retained", "refused", "unknown"]
+type Admission = Literal["current", "retained", "commit", "refused", "unknown"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,6 +324,30 @@ async def admitted_pair(
         allowed, pair = await _stack_admission(request, published, snapshot, reader)
     else:
         allowed = await asyncio.to_thread(_admission, published, snapshot, reader)
+        if allowed == "refused":
+            # Also admit first-parent pairs of commits inside PR #n's comparison so
+            # `/pull/<n>/commits/<sha>` gets full rendered Markdown diffs and images.
+            record = await asyncio.to_thread(
+                read_pull_record, published.home, published.slug, snapshot.number
+            )
+            if (
+                isinstance(record, PullRecord)
+                and record.comparison is not None
+                and record.source.casefold() == published.source.normalized.casefold()
+                and (reader is None or reader == record.reader)
+            ):
+                from metabrowser.builtin_plugins.github.pull_commits import (
+                    commit_first_parent_in_pull_comparison,
+                )
+
+                if await commit_first_parent_in_pull_comparison(
+                    published.git_dir,
+                    base=record.comparison.base,
+                    head=record.comparison.head,
+                    left=snapshot.base,
+                    right=snapshot.head,
+                ):
+                    allowed = "commit"
     # The source and reader the decision was made for must still be the server's.
     if host.pulls.published is not published or host.pulls.observed_reader != reader:
         return None, "refused", None

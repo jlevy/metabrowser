@@ -7,7 +7,9 @@ const repoRoot = path.resolve(__dirname, "../..");
 let fetchCalls = 0;
 const sandbox = {
   AbortController,
+  AbortSignal,
   MessageChannel,
+  URLSearchParams,
   clearTimeout,
   fetch() {
     fetchCalls += 1;
@@ -688,6 +690,92 @@ async function main() {
     gitBatch.results.map((result) => [result.path, result.label, result.description]),
     [["g1-ZG9jcw/g1-bm90ZS50eHQ", "note.txt", "docs"]],
   );
+
+  // Unified `#` Quick Search issue provider: offline GET mode=quick, state projection, and disabled short-circuit.
+  {
+    const seenIssueUrls = [];
+    const issueProvider = sandbox.MetabrowserSearch.createIssueProvider({
+      async fetch(url) {
+        seenIssueUrls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              has_issues_enabled: true,
+              complete: true,
+              limited: false,
+              refreshing: false,
+              truncated: false,
+              rows: [
+                { number: 101, title: "feat: add Issues tab", state: "open", state_reason: null },
+                {
+                  number: 99,
+                  title: "chore: old task",
+                  state: "closed",
+                  state_reason: "not_planned",
+                },
+              ],
+            };
+          },
+        };
+      },
+    });
+    const issueController = sandbox.MetabrowserSearch.createController({ maxResults: 10 });
+    issueController.registerProvider(issueProvider);
+    const found = await issueController.search({
+      match: "fuzzy",
+      query: "#101",
+      target: "all",
+    });
+    equal(
+      "issue provider returns normalized issue results from mode=quick",
+      found.results.map((r) => [r.kind, r.number, r.state]),
+      [
+        ["issue", 101, "open"],
+        ["issue", 99, "not_planned"],
+      ],
+    );
+    check(
+      "issue provider queries offline mode=quick endpoint",
+      seenIssueUrls.some(
+        (u) => u.includes("/api/plugin/github/issues?") && u.includes("mode=quick"),
+      ),
+    );
+    issueController.dispose();
+
+    let disabledCalls = 0;
+    const disabledProvider = sandbox.MetabrowserSearch.createIssueProvider({
+      async fetch() {
+        disabledCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              has_issues_enabled: false,
+              complete: true,
+              limited: false,
+              refreshing: false,
+              truncated: false,
+              rows: [],
+            };
+          },
+        };
+      },
+    });
+    const firstDisabled = await disabledProvider.search(
+      { match: "fuzzy", query: "bug", target: "all" },
+      { requestId: 30 },
+      new AbortController().signal,
+    );
+    equal("disabled issues returns empty batch", firstDisabled.results, []);
+    check(
+      "disabled issues stops supporting subsequent searches",
+      disabledProvider.supports({ match: "fuzzy", query: "bug", target: "all" }) === false &&
+        disabledCalls === 1,
+    );
+  }
 
   if (failures.length > 0) {
     process.stderr.write(`${failures.join("\n")}\n`);

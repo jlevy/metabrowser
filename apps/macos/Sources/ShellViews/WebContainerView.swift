@@ -91,12 +91,17 @@ public final class WebContainerView: NSView, NSTextFinderBarContainer {
 /// the rounded-square silhouette of the title-bar Back and Forward buttons.
 public final class SwipeIndicatorView: NSView {
     private let backdrop = NSVisualEffectView()
+    private let tintView = NSView()
     private let iconView = NSImageView()
     private let backSymbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 18, weight: .semibold))
     private let forwardSymbol = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 18, weight: .semibold))
+    private var systemColorsObserver: NSObjectProtocol?
+    private var appliedArmed: Bool?
     public private(set) var state: SwipeIndicatorState?
+    public private(set) var currentPalette: SwipeIndicatorPalette = SwipeIndicatorPalette.resolve(
+        isDark: false, armed: false, accent: SwipeIndicatorColor(red: 0.5, green: 0.5, blue: 0.5))
 
     public init() {
         super.init(frame: NSRect(x: 0, y: 0, width: SwipeIndicatorLayout.diameter, height: SwipeIndicatorLayout.diameter))
@@ -105,8 +110,8 @@ public final class SwipeIndicatorView: NSView {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.16
-        layer?.shadowRadius = 8
+        layer?.shadowOpacity = 0.24
+        layer?.shadowRadius = 9
         layer?.shadowOffset = CGSize(width: 0, height: -2)
         setAccessibilityElement(false)
 
@@ -117,10 +122,15 @@ public final class SwipeIndicatorView: NSView {
         backdrop.layer?.cornerRadius = SwipeIndicatorLayout.cornerRadius
         backdrop.layer?.cornerCurve = .continuous
         backdrop.layer?.masksToBounds = true
-        backdrop.layer?.borderWidth = 0.5
+        backdrop.layer?.borderWidth = 1.0
         backdrop.autoresizingMask = [.width, .height]
         backdrop.frame = bounds
         addSubview(backdrop)
+
+        tintView.wantsLayer = true
+        tintView.autoresizingMask = [.width, .height]
+        tintView.frame = bounds
+        backdrop.addSubview(tintView)
 
         iconView.imageAlignment = .alignCenter
         iconView.imageScaling = .scaleNone
@@ -138,6 +148,29 @@ public final class SwipeIndicatorView: NSView {
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let systemColorsObserver {
+            NotificationCenter.default.removeObserver(systemColorsObserver)
+            self.systemColorsObserver = nil
+        }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let systemColorsObserver {
+            NotificationCenter.default.removeObserver(systemColorsObserver)
+            self.systemColorsObserver = nil
+        }
+        guard window != nil else { return }
+        systemColorsObserver = NotificationCenter.default.addObserver(
+            forName: NSColor.systemColorsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyAppearance() }
+        }
+        applyAppearance()
+    }
+
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyAppearance()
@@ -151,7 +184,9 @@ public final class SwipeIndicatorView: NSView {
             return
         }
         iconView.image = next.direction == .back ? backSymbol : forwardSymbol
-        applyAppearance()
+        if appliedArmed != next.armed {
+            applyAppearance()
+        }
         relayout(in: webFrame)
         isHidden = false
     }
@@ -167,11 +202,30 @@ public final class SwipeIndicatorView: NSView {
     }
 
     private func applyAppearance() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let armed = state?.armed == true
-        iconView.contentTintColor = armed ? .controlAccentColor : .secondaryLabelColor
-        backdrop.layer?.borderColor = (armed
-            ? NSColor.controlAccentColor.withAlphaComponent(0.45)
-            : NSColor.separatorColor).cgColor
+        var accent = SwipeIndicatorColor(red: 0.5, green: 0.5, blue: 0.5)
+        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            if let srgb = NSColor.controlAccentColor.usingColorSpace(.sRGB) {
+                accent = SwipeIndicatorColor(
+                    red: Double(srgb.redComponent),
+                    green: Double(srgb.greenComponent),
+                    blue: Double(srgb.blueComponent),
+                    alpha: Double(srgb.alphaComponent))
+            }
+        }
+        let palette = SwipeIndicatorPalette.resolve(isDark: dark, armed: armed, accent: accent)
+        appliedArmed = armed
+        currentPalette = palette
+        tintView.layer?.backgroundColor = Self.nsColor(palette.tint).cgColor
+        backdrop.layer?.borderWidth = palette.borderWidth
+        backdrop.layer?.borderColor = Self.nsColor(palette.border).cgColor
+        iconView.contentTintColor = Self.nsColor(palette.icon)
+        layer?.shadowOpacity = palette.shadowOpacity
+    }
+
+    private static func nsColor(_ color: SwipeIndicatorColor) -> NSColor {
+        NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha)
     }
 }
 

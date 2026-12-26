@@ -108,10 +108,12 @@ from metabrowser.view_routes import (
     TreeRoute,
     TreeSource,
     decode_safe_commit_route,
+    decode_safe_issue_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
     decode_tree_route,
+    parse_issues_selection,
     parse_pulls_selection,
 )
 
@@ -164,7 +166,18 @@ REASONS: Final[tuple[CounterpartReason, ...]] = (
 )
 
 type PageKind = Literal[
-    "file", "folder", "root", "pull", "pull_file", "commit", "commit_file", "pulls", "stack"
+    "file",
+    "folder",
+    "root",
+    "pull",
+    "pull_commit",
+    "pull_file",
+    "commit",
+    "commit_file",
+    "pulls",
+    "issues",
+    "issue",
+    "stack",
 ]
 
 
@@ -201,16 +214,20 @@ PAGES: Final[dict[PageKind, PageCounterpart]] = {
         ("uncommitted", "untracked", "ignored", "missing", "not_on_origin"),
     ),
     "pull": PageCounterpart(
-        "/pull/<n>, /pull/<n>/conversation, /pull/<n>/files, /pull/<n>/guided, /pull/<n>/checks",
-        "pull/<n>, pull/<n>, pull/<n>/files, pull/<n>, pull/<n>/checks",
+        "/pull/<n>, /pull/<n>/conversation, /pull/<n>/commits, /pull/<n>/files, "
+        "/pull/<n>/guided, /pull/<n>/checks",
+        "pull/<n>, pull/<n>, pull/<n>/commits, pull/<n>/files, pull/<n>, pull/<n>/checks",
         (),
     ),
+    "pull_commit": PageCounterpart("/pull/<n>/commits/<sha>", "pull/<n>/commits/<sha>", ()),
     "pull_file": PageCounterpart("/pull/<n>/files/<path>", "pull/<n>/files#diff-<hash>", ()),
     "commit": PageCounterpart("/commit/<sha>", "commit/<sha>", ("not_on_origin",)),
     "commit_file": PageCounterpart(
         "/commit/<sha>/<path>", "commit/<sha>#diff-<hash>", ("not_on_origin",)
     ),
     "pulls": PageCounterpart("/pulls", "pulls", ()),
+    "issues": PageCounterpart("/issues", "issues", ()),
+    "issue": PageCounterpart("/issue/<n>", "issues/<n>", ()),
     # GitHub's page of a native stack draws every member's changes together, as the stack's
     # page does on each of its tabs and at each file of its Changes.
     "stack": PageCounterpart(
@@ -262,7 +279,18 @@ class _Page:
     ``inside_file`` marks a pin's address of an entry inside a container file.
     """
 
-    kind: Literal["view", "pull", "pull_file", "commit", "commit_file", "pulls", "stack"]
+    kind: Literal[
+        "view",
+        "pull",
+        "pull_commit",
+        "pull_file",
+        "commit",
+        "commit_file",
+        "pulls",
+        "issues",
+        "issue",
+        "stack",
+    ]
     path: tuple[bytes, ...] = ()
     logical: str = ""
     inside_file: bool = False
@@ -344,13 +372,13 @@ async def page_counterpart(
         selection = await _selection(parsed, repository, host)
         if isinstance(selection, str):
             return _none(page, selection)
-        # The list of pull requests and a native stack are the pages no selection names.
+        # A native stack is the one page no RepositorySelection names.
         if selection is not None:
             url = host.web_url(clone_url, selection)
         elif parsed.kind == "stack":
             url = host.stack_url(clone_url, parsed.number)
         else:
-            url = host.pulls_url(clone_url)
+            url = None
     if url is None:
         return _none(page, "no_repository")
     return CounterpartAnswer(
@@ -379,15 +407,22 @@ def _parse(
         return _Page("view", path=tree.path, logical=logical, source=tree.source)
     if parse_pulls_selection(page) is not False:
         return _Page("pulls")
+    if parse_issues_selection(page) is not False:
+        return _Page("issues")
     try:
         raw = page.encode("utf-8")
     except UnicodeEncodeError:
         return None
     pull = decode_safe_pull_route(raw)
     if pull is not None:
+        if pull.tab == "commits" and pull.file:
+            return _Page("pull_commit", number=pull.number, commit=pull.file)
         if pull.file:
             return _Page("pull_file", path=(pull.file.encode("utf-8"),), number=pull.number)
         return _Page("pull", number=pull.number, tab=pull.tab)
+    issue_number = decode_safe_issue_route(raw)
+    if issue_number is not None:
+        return _Page("issue", number=issue_number)
     stack = decode_safe_stack_route(raw)
     if stack is not None:
         return _Page("stack", number=stack.number)
@@ -466,14 +501,26 @@ async def _selection(
     from metabrowser.cache.urls import RepositorySelection
 
     match page.kind:
-        case "pulls" | "stack":
+        case "stack":
             return None
+        case "pulls":
+            return RepositorySelection(kind="folder", view="pulls")
+        case "issues":
+            return RepositorySelection(kind="folder", view="issues")
+        case "issue":
+            return RepositorySelection(kind="issue", issue=page.number)
         case "pull":
             # GitHub has no Docs tab: its documents are among the files it changes.
             return RepositorySelection(
                 kind="pull-request",
                 pull_request=page.number,
                 pull_tab="files" if page.tab == "docs" else page.tab,
+            )
+        case "pull_commit":
+            return RepositorySelection(
+                kind="commit",
+                commit=page.commit,
+                pull_request=page.number,
             )
         case "pull_file":
             return RepositorySelection(

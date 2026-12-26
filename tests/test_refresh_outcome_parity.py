@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -23,6 +24,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     REFRESH_OUTCOMES,
     PullRefreshStamp,
 )
+from metabrowser.builtin_plugins.github.repository_snapshot import HoldReason
 from tests.required_tools import require_node
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -43,12 +45,12 @@ FORBIDDEN_LOCAL_SETS = (
 )
 
 
-def _load_js_policies() -> dict[str, dict[str, object]]:
+def _load_js_policies(table: str = "REFRESH_OUTCOME_POLICIES") -> dict[str, dict[str, object]]:
     require_node()
     script = (
         f"const {{ createSdkSandbox }} = require({json.dumps(str(SANDBOX))});\n"
         "const s = createSdkSandbox();\n"
-        "process.stdout.write(JSON.stringify(s.metabrowser.REFRESH_OUTCOME_POLICIES));\n"
+        f"process.stdout.write(JSON.stringify(s.metabrowser.{table}));\n"
     )
     result = subprocess.run(
         ["node", "-e", script],
@@ -64,6 +66,16 @@ def _load_js_policies() -> dict[str, dict[str, object]]:
 def test_python_and_js_refresh_failure_outcomes_match_exactly() -> None:
     js_policies = _load_js_policies()
     assert set(js_policies) == set(REFRESH_FAILURE_OUTCOMES)
+
+
+def test_every_hold_an_envelope_can_name_has_reader_copy() -> None:
+    """A rate limit says ``rateLimitText``; every other reason its own fixed sentence."""
+
+    texts = _load_js_policies("REFRESH_HOLD_TEXT")
+    assert set(texts) | {"rate_limit"} == set(get_args(HoldReason.__value__))
+    for reason, text in texts.items():
+        assert isinstance(text, str) and text.strip(), reason
+        assert "cache" not in text.lower(), reason
 
 
 def test_js_refresh_outcome_policies_have_complete_non_optional_shape() -> None:

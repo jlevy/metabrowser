@@ -65,7 +65,7 @@ show: notes/fsqlite.json
 route: /view/notes/fsqlite.json
 object: file notes/fsqlite.json
 kind: sqlite-store
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: text envelope; size=125 content_bytes=125 content_truncated=False
 ? 0
 ```
@@ -273,7 +273,7 @@ show: notes/fsqlite.json/notes
 route: /view/notes/fsqlite.json/notes
 object: file notes/fsqlite.json/notes
 kind: sqlite-store
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=notes/fsqlite.json inner=notes
 ? 0
 ```

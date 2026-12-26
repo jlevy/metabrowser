@@ -421,6 +421,57 @@ try {
   const light = await d.evaluate(MEASURE_CONTRIBUTORS);
   assert.ok(light, "failed to measure Contributors view in light theme");
 
+  // The status slot's mark for GitHub accounts on their way is out of the flow: mounting
+  // it moves nothing, and it sits at the far end of the heading's line.
+  const markPaint = await d.evaluate(`(() => {
+    const head = document.querySelector(".folder-contributors-summary-head");
+    const slot = head?.querySelector(".folder-contributors-identity-status");
+    const heading = head?.querySelector(".folder-contributors-heading");
+    if (!head || !slot || !heading || slot.children.length > 0) return null;
+    const probes = [
+      ".folder-contributors-heading",
+      ".folder-contributors-summary-stats",
+      ".folder-contributors-timeline-body",
+      ".folder-contributors-row",
+      ".folder-contributors-profile",
+    ];
+    const rects = () => probes.map((selector) => {
+      const r = document.querySelector(selector).getBoundingClientRect();
+      return [r.left, r.top, r.width, r.height];
+    });
+    const before = rects();
+    const mark = window.metabrowser.createLoadingProgress("updating", "Loading GitHub accounts");
+    slot.append(mark);
+    const after = rects();
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const measured = { before, after, mark: box(mark), heading: box(heading), head: box(head) };
+    mark.remove();
+    return measured;
+  })()`);
+  assert.ok(markPaint, "the Contributors heading must carry an empty identity status slot");
+  assert.deepEqual(
+    markPaint.after,
+    markPaint.before,
+    "mounting the identity status mark must move nothing",
+  );
+  assert.ok(
+    markPaint.mark.right - markPaint.mark.left > 0 &&
+      markPaint.mark.bottom - markPaint.mark.top > 0,
+    `the identity status mark must take up room: ${JSON.stringify(markPaint.mark)}`,
+  );
+  assert.ok(
+    Math.abs(markPaint.mark.right - markPaint.head.right) <= TOLERANCE_PX,
+    `the identity status mark must sit at the far end of the heading's line: ${JSON.stringify(markPaint)}`,
+  );
+  assert.ok(
+    markPaint.mark.top >= markPaint.heading.top - TOLERANCE_PX &&
+      markPaint.mark.bottom <= markPaint.heading.bottom + TOLERANCE_PX,
+    `the identity status mark must stay on the heading's line: ${JSON.stringify(markPaint)}`,
+  );
+
   // Verify shared X-axis alignment (<= 0.5px), profile metadata, areas, commits, PRs, zero overflow.
   assert.ok(light.bucketCount >= 2, `expected >= 2 timeline buckets, got ${light.bucketCount}`);
   assert.ok(

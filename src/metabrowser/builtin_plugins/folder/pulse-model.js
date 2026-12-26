@@ -2,6 +2,7 @@
 // Standalone Releases, and Two-Column Branches and Tags) plus shared pure helpers reused
 // by `activity-model.js`.
 
+import { noticeOffer } from "./github-notice.js";
 import {
   deduplicateContributorTotals,
   normalizeActorWithLookup,
@@ -57,7 +58,7 @@ export const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
 export function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -75,12 +76,7 @@ export function refreshOutcomeSdk() {
  *   section: "releases" | "refs" | null,
  * }>} ParsedPulseFragment
  *
- * @typedef {Readonly<{
- *   show: boolean,
- *   severity: "warning" | "error" | null,
- *   message: string | null,
- *   actionLabel: "Fetch" | "Retry" | null,
- * }>} GitHubActivityNotice
+ * @typedef {import("./github-notice.js").GitHubNotice} GitHubActivityNotice
  *
  * @typedef {Readonly<{
  *   start: string,
@@ -451,7 +447,8 @@ export function formatPulseFragment(options = {}) {
  *   pinStale: boolean,
  *   ghError?: unknown,
  *   fallbackText?: string,
- * }} options
+ *   nowMs?: number,
+ * }} options `nowMs` is the clock a held attempt's time is said on.
  * @returns {GitHubActivityNotice}
  */
 export function describeGitHubActivityNotice(ghAct, options) {
@@ -469,8 +466,7 @@ export function describeGitHubActivityNotice(ghAct, options) {
   let noticeSeverity = null;
   /** @type {string | null} */
   let noticeMessage = null;
-  /** @type {"Fetch" | "Retry" | null} */
-  let noticeAction = null;
+  let offer = noticeOffer(null);
 
   if (options.isGithub && !options.pinStale) {
     const sdk = refreshOutcomeSdk();
@@ -490,9 +486,9 @@ export function describeGitHubActivityNotice(ghAct, options) {
       noticeSeverity = policy.severity;
       noticeMessage =
         failureKind === "rate_limited"
-          ? sdk.rateLimitText(resetAt)
+          ? sdk.rateLimitText(resetAt, options.nowMs)
           : sdk.refreshFailureText(failureKind, {}, fallback);
-      noticeAction = policy.action === "retry" ? "Retry" : null;
+      offer = noticeOffer(policy.action);
     } else if (!ghHasData && options.ghError) {
       const errObj =
         typeof options.ghError === "object" && options.ghError !== null
@@ -503,20 +499,29 @@ export function describeGitHubActivityNotice(ghAct, options) {
         showNotice = true;
         noticeSeverity = "warning";
         noticeMessage = sdk.rateLimitText(null);
-        noticeAction = "Retry";
+        offer = noticeOffer("retry");
       } else if (errStatus !== 409) {
         showNotice = true;
         noticeSeverity = "error";
         noticeMessage = fallback;
-        noticeAction = "Retry";
+        offer = noticeOffer("retry");
       }
+    }
+    // With nothing to show and nothing failed, an ask the server would refuse says why;
+    // a reader's own Retry asks past every hold but a rate limit.
+    const hold = sdk.refreshWork(null, ghAct).hold;
+    if (!showNotice && !ghHasData && hold !== null) {
+      showNotice = true;
+      noticeSeverity = "warning";
+      noticeMessage = sdk.refreshHoldText(hold, options.nowMs);
+      offer = noticeOffer("retry");
     }
   }
   return Object.freeze({
     show: showNotice,
     severity: noticeSeverity,
     message: noticeMessage,
-    actionLabel: noticeAction,
+    ...offer,
   });
 }
 
@@ -626,6 +631,7 @@ function parseBranchPullChips(raw) {
  *   pulseError?: unknown,
  *   ghError?: unknown,
  *   pinStale?: boolean,
+ *   nowMs?: number,
  * }} [options]
  * @returns {PulseViewDescription}
  */
@@ -713,6 +719,7 @@ export function describePulseView(
     pinStale,
     ghError: options.ghError,
     fallbackText: "Could not load GitHub pulse data; showing local Git metrics.",
+    nowMs: options.nowMs,
   });
 
   const defaultBranch =
@@ -1015,6 +1022,8 @@ export function describePulseView(
     ghAct?.issue_velocity && typeof ghAct.issue_velocity === "object"
       ? /** @type {Record<string, unknown>} */ (ghAct.issue_velocity)
       : null;
+  const issuesEnabled =
+    standing?.has_issues_enabled !== false && rawIssueVel?.has_issues_enabled !== false;
   const standingOpenIssues =
     typeof standing?.open_issues === "number" && Number.isFinite(standing.open_issues)
       ? Math.max(0, Math.trunc(standing.open_issues))
@@ -1652,14 +1661,17 @@ export function describePulseView(
         bars: prBars,
       }),
       issues: Object.freeze({
-        show: isGithub && (issueOpenTotal !== null || issuesOpened > 0 || issuesClosed > 0),
+        show:
+          isGithub &&
+          issuesEnabled &&
+          (issueOpenTotal !== null || issuesOpened > 0 || issuesClosed > 0),
         openTotal: issueOpenTotal,
         opened: issuesOpened,
         closed: issuesClosed,
         bounded: rawIssueVel?.bounded !== false,
         coversSince: issueCoversSince,
         coversSinceLabel: issueCoversEpoch !== null ? formatUtcDay(issueCoversEpoch) : null,
-        href: repoUrl ? safeHttpUrl(`${repoUrl.replace(/\/+$/, "")}/issues`) : null,
+        href: "/issues",
         bars: issueBars,
       }),
       refs: Object.freeze({

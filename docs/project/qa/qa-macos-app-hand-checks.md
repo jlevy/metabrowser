@@ -183,10 +183,10 @@ log stream --predicate 'subsystem == "io.github.jlevy.metabrowser.dev"' &  # the
     Repeat with the repository in `~/Desktop` and in `~/Downloads`. How macOS treats a
     served root above the folder chosen in the open panel is untested.
 11. **View on GitHub.** Open a checkout of a repository on github.com whose commit is
-    pushed, such as this repository, and open `README.md`. The header’s upper right
-    holds the GitHub mark, “View on GitHub”, and a chevron.
-    Click View on GitHub: a popover below the button shows `README.md` on github.com at
-    the commit, and the window behind it still shows Metabrowser’s view
+    pushed, such as this repository, and open `README.md`. The GitHub mark and a chevron
+    follow the file’s name.
+    Click the mark: a popover below the button shows `README.md` on github.com at the
+    commit, and the window behind it still shows Metabrowser’s view
     ([View on GitHub](#view-on-github) checks the popover).
     Open the chevron’s menu: Copy Link puts the same address on the clipboard; Open in
     Browser opens it in the default browser, and no popover opens.

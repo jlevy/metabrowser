@@ -80,6 +80,8 @@ type MetabrowserRenderContext = {
   reader?: MetabrowserPullReader | null;
   /** The Pulls tab's host, when the shell mounts the list in the tab. */
   pullsNav?: MetabrowserPullsNavHost;
+  /** The Issues tab's host, when the shell mounts the list in the tab. */
+  issuesNav?: MetabrowserIssuesNavHost;
   raw?: unknown;
 };
 
@@ -152,6 +154,39 @@ type MetabrowserPullsNavHost = Readonly<{
   stackFor?(number: number): unknown;
   onPageChange(listener: () => void): () => void;
   filterChanged(state: string): void;
+}>;
+
+type MetabrowserIssueRoute = {
+  number: number;
+  replace?: boolean;
+};
+
+type MetabrowserIssuesNavHost = Readonly<{
+  filter: string;
+  current: number | null;
+  shown: boolean;
+  checkout: boolean;
+  toolbar?: HTMLElement | null;
+  metadata?: HTMLElement | null;
+  operationalStatus?: HTMLElement | null;
+  refreshParts?: MetabrowserRefreshParts | null;
+  scrollRoot: HTMLElement | null;
+  open(route: MetabrowserIssueRoute): unknown;
+  pageFor(number: number): unknown;
+  onPageChange(listener: () => void): () => void;
+  filterChanged(state: string): void;
+  onIssuesDisabled(): void;
+}>;
+
+type MetabrowserIssuesPanelHandle = Readonly<{
+  setShown(shown: boolean): void;
+  setCurrent(number: number | null, options?: { preserveScroll?: boolean; again?: boolean }): void;
+  setFilter?(state: string): void;
+  move?(delta: -1 | 1): boolean;
+  edge?(end: "first" | "last"): boolean;
+  activateRow?(): boolean;
+  released?(): void;
+  dispose(): void;
 }>;
 
 /** What the list's view hands the Pulls tab's host. */
@@ -791,6 +826,11 @@ type MetabrowserFormatterRuntime = Readonly<{
   /** Abbreviated age and its freshness class — the one age primitive. Its label is for words;
    *  a drawn age is `ageLabel`'s or `ageLabelHtml`'s. */
   age(epochSeconds: number, options?: MetabrowserAgeOptions): { label: string; className: string };
+  /** Structured age parts used to style only the duration inside `[data-age-value]` when a
+   *  relative affix (` ago`, `in `) is present. */
+  ageParts(epochSeconds: number, options?: MetabrowserAgeOptions): MetabrowserAgeParts;
+  /** Populate a drawn age element from `ageParts` so affixes inherit surrounding text style. */
+  setAgeContent(element: Element, parts: MetabrowserAgeParts, doc?: Document): void;
   /** An age as every surface draws one: a span of its label in its freshness class, after
    *  the call site's own class; empty where the time is not known. */
   ageLabel(
@@ -1001,6 +1041,73 @@ type MetabrowserSourceLineAnchorState = Readonly<{
 type MetabrowserPullStackNavigation = Readonly<{
   hasStack(): boolean;
   moveStack(delta: -1 | 1): boolean;
+}>;
+
+type MetabrowserIssueRouteRuntime = Readonly<{
+  attachedHost(): { pageFor(number: number): unknown } | null;
+  onPageChange(listener: () => void): () => void;
+  createIssuePageHost<
+    Handle extends {
+      activate?(): void;
+      flush?(): void;
+      ready?: Promise<void>;
+      cancelPending?(): void;
+      dispose?(): void;
+    },
+  >(deps: {
+    claim(): number;
+    isCurrent(claim: number): boolean;
+    mount(
+      claim: number,
+      route: Readonly<{ number: number }>,
+      open: (route: MetabrowserIssueRoute) => Promise<{ status: string }>,
+    ): Promise<Handle | null | undefined>;
+    mountList(claim: number): Promise<Handle | null | undefined>;
+    pathname(): string;
+    pushHref(href: string): void;
+    replaceHref(href: string): void;
+  }): Readonly<{
+    dispose(): void;
+    release(): (() => void) | null;
+    onHistory(
+      pathname: string,
+      heldTarget: boolean,
+    ): Readonly<{ action: "mount"; number: number } | { action: "list" }> | null;
+    open(route: MetabrowserIssueRoute): Promise<{ status: "opened" | "cancelled" }>;
+    show(route: Readonly<{ number: number }>): Promise<{ status: "opened" | "cancelled" }>;
+    showList(): Promise<{ status: "opened" | "cancelled" }>;
+    page(): Handle | null;
+    pageFor(number: number): Handle | null;
+    shown(): number | "list" | null;
+  }>;
+  createViewMount(shell: {
+    sdk: MetabrowserSdk;
+    isCurrent(claim: number): boolean;
+    renderHtml(html: string, claim: number): unknown;
+    renderNode(node: HTMLElement, claim: number): unknown;
+    beginNavigation(claim: number): boolean;
+    endNavigation(claim: number): void;
+    stageNode(node: HTMLElement, claim: number): (() => void) | null;
+    showLoadFailure(claim: number, what: string): void;
+  }): (
+    claim: number,
+    kind: string,
+    context: Record<string, unknown>,
+  ) => Promise<{
+    flush?(): void;
+    ready: Promise<void>;
+    cancelPending?(): void;
+    dispose(): void;
+  } | null>;
+  issueHistoryAction(
+    pathname: string,
+    shown: number | "list" | null,
+    heldTarget: boolean,
+  ): Readonly<{ action: "mount"; number: number } | { action: "list" }> | null;
+  issueHref(number: number): string;
+  issuesHref(state?: string): string;
+  parseIssue(pathname: string): Readonly<{ number: number }> | null;
+  parseIssues(pathname: string, search?: string): Readonly<{ state: string }> | null;
 }>;
 
 type MetabrowserPullRouteRuntime = Readonly<{
@@ -1711,6 +1818,11 @@ type GithubExports = {
     state: "open" | "draft" | "merged" | "closed",
     options?: { named?: boolean },
   ) => HTMLElement;
+  /** An issue's 3-way state as the Issues tab draws it: open, completed, or not_planned. */
+  issueStateIcon?: (
+    state: "open" | "completed" | "not_planned",
+    options?: { named?: boolean },
+  ) => HTMLElement;
 };
 
 type MarkdownExports = {
@@ -2193,10 +2305,13 @@ type MetabrowserSdk = {
    *  where it is not or the image fails; `placeholder: false` draws no box without one
    *  (docs/design-system.md, "Actor Identity"). */
   actorIdentity(name: string, options?: MetabrowserActorIdentityOptions): HTMLElement;
-  /** The same identity as markup, its box holding the person glyph. */
+  /** The same identity as markup, holding a validated avatar image or the person glyph. */
   actorIdentityHtml(
     name: string,
-    options?: Pick<MetabrowserActorIdentityOptions, "className" | "nameClass">,
+    options?: Pick<
+      MetabrowserActorIdentityOptions,
+      "avatar" | "loading" | "className" | "nameClass" | "avatarSize"
+    >,
   ): string;
   /** A page's external counterpart as a split button: its link, and a menu of Copy Link
    *  and Open in Browser (docs/design-system.md, "View on GitHub"). */
@@ -2209,10 +2324,11 @@ type MetabrowserSdk = {
       onCopyResult?: (result: "copied" | "failed") => void;
     },
   ): [HTMLButtonElement, HTMLAnchorElement];
-  /** Ask `GET /api/counterpart` for `page`'s counterpart and put its button in `corner`,
-   *  a header's `.view-header-end`; resolves to the button, or null when there is none. */
+  /** Ask `GET /api/counterpart` for `page`'s counterpart and put its button in `slot`,
+   *  the `.view-header-end` after a page's title; resolves to the button, or null when
+   *  there is none. */
   mountCounterpart(
-    corner: Element,
+    slot: Element,
     page: string,
     options?: { view?: string; releaseView?: string },
   ): Promise<HTMLElement | null>;
@@ -2449,7 +2565,14 @@ type MetabrowserSdk = {
   REFRESH_OUTCOME_POLICIES: Readonly<Record<RefreshFailureOutcome, RefreshOutcomePolicy>>;
   isKnownRefreshFailure(outcome: string): outcome is RefreshFailureOutcome;
   refreshOutcomePolicy(outcome: string): RefreshOutcomePolicy | null;
-  rateLimitText(when: string | null): string;
+  rateLimitText(stamp: string | null, nowMs?: number): string;
+  REFRESH_HOLD_TEXT: Readonly<Record<Exclude<RefreshHoldReason, "rate_limit">, string>>;
+  refreshHoldText(hold: RefreshHold, nowMs?: number): string;
+  refreshWork(
+    handle: Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null,
+    snapshot?: unknown,
+  ): RefreshWork;
+  autoRefreshHeld(snapshot: unknown, options?: { nowMs?: number }): boolean;
   refreshFailureText(
     outcome: string,
     own: Readonly<Record<string, string>>,
@@ -2457,6 +2580,8 @@ type MetabrowserSdk = {
   ): string;
   setupHelp(outcome: string): "install" | "update" | undefined;
   shouldPauseRefreshWatch(outcome: string): boolean;
+  /** The page's one reset of a repository's saved GitHub data (`createSavedDataReset`). */
+  savedGitHubData: MetabrowserSavedGitHubData;
   failureDetailsQuery(at: string | null): MetabrowserEventDetailsQuery;
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
@@ -3226,6 +3351,7 @@ type MetabrowserSearchFileResult = Readonly<{
 }>;
 
 type MetabrowserSearchPullState = "open" | "draft" | "closed" | "merged";
+type MetabrowserSearchIssueState = "open" | "completed" | "not_planned";
 
 type MetabrowserSearchPullResult = Readonly<{
   id: string;
@@ -3238,7 +3364,21 @@ type MetabrowserSearchPullResult = Readonly<{
   state: MetabrowserSearchPullState;
 }>;
 
-type MetabrowserSearchResult = MetabrowserSearchFileResult | MetabrowserSearchPullResult;
+type MetabrowserSearchIssueResult = Readonly<{
+  id: string;
+  kind: "issue";
+  label: string;
+  matchRanges: ReadonlyArray<Readonly<{ start: number; end: number }>>;
+  number: number;
+  providerId: string;
+  score: number;
+  state: MetabrowserSearchIssueState;
+}>;
+
+type MetabrowserSearchResult =
+  | MetabrowserSearchFileResult
+  | MetabrowserSearchPullResult
+  | MetabrowserSearchIssueResult;
 
 type MetabrowserSearchBatch = Readonly<{
   candidateCount?: number;
@@ -3310,6 +3450,7 @@ type MetabrowserSearchRuntime = Readonly<{
   /** Rows pull requests have after the files' cap. */
   PULL_QUERY_DELAY_MS: number;
   PULL_RESULT_LIMIT: number;
+  ISSUE_RESULT_LIMIT: number;
   createController(options?: { maxResults?: number }): MetabrowserSearchController;
   createLocalFileProvider(options: {
     catalog: MetabrowserKnownFileCatalogApi;
@@ -3320,6 +3461,10 @@ type MetabrowserSearchRuntime = Readonly<{
     yieldControl?: (signal: AbortSignal) => Promise<void>;
   }): MetabrowserSearchProvider;
   createPullProvider(options?: {
+    fetch?: typeof fetch;
+    maxResults?: number;
+  }): MetabrowserSearchProvider;
+  createIssueProvider(options?: {
     fetch?: typeof fetch;
     maxResults?: number;
   }): MetabrowserSearchProvider;
@@ -3370,6 +3515,7 @@ type MetabrowserSearchPaletteRuntime = Readonly<{
     onOpen?(): void;
     openFile(path: string): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     openPull?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
+    openIssue?(number: number): MetabrowserOpenFileOutcome | Promise<MetabrowserOpenFileOutcome>;
     overlay: MetabrowserOverlayRuntime;
     resolveFocusFallback?(previous: HTMLElement | null): HTMLElement | null;
     shortcuts: MetabrowserShortcutRegistry;
@@ -3805,6 +3951,13 @@ declare global {
   /** How an age is told: `now`, epoch seconds, is the time it is told as of, by default the
    *  clock's. */
   type MetabrowserAgeOptions = { style?: "compact" | "relative"; now?: number };
+  type MetabrowserAgeParts = {
+    label: string;
+    className: string;
+    amount: string;
+    prefix: string;
+    suffix: string;
+  };
   /** How an age is drawn: `className` is the call site's own class, which places it and sets
    *  nothing of its ink; `tip` is its `data-tip-text`, the exact time. */
   type MetabrowserAgeLabelOptions = MetabrowserAgeOptions & { className?: string; tip?: string };
@@ -4300,8 +4453,8 @@ declare global {
     revision: string | null;
     generation: string | null;
     refreshing: boolean;
+    hold: RefreshHold | null;
     last_refresh: Record<string, unknown> | null;
-    rate_limit_reset_at: string | null;
     latest_release_id: string | null;
     rows: ReadonlyArray<Record<string, unknown>>;
     next_after: string | null;
@@ -4390,6 +4543,17 @@ declare global {
   interface MetabrowserProjectionControls {
     update(snapshot: unknown, options?: { freshness?: MetabrowserFreshness }): void;
     fail?(error: unknown, options?: { freshness?: MetabrowserFreshness }): void;
+    /**
+     * Report *work*, a request the source started after its read, as in flight: a settled
+     * handle reads `refreshing` until *work* settles, whatever its outcome, or until the
+     * projection's next epoch (a restart, an invalidation, a superseding refresh) drops it.
+     */
+    track?(work: Promise<unknown>): void;
+    /**
+     * Whether every surface holding the projection now took it speculatively, as none
+     * holding it did: what the source asks of its own accord is speculative only then.
+     */
+    speculative?(): boolean;
   }
   interface MetabrowserProjectionSource {
     scope?: MetabrowserObjectScope;
@@ -4402,13 +4566,57 @@ declare global {
     onAcquire?(snapshot: unknown, options?: MetabrowserProjectionAcquireOptions): void;
     onInvalidate?(): void;
     dispose?(): void;
+    /**
+     * When *snapshot* is due to be read again: a time in milliseconds, `Infinity` for only
+     * when a surface next takes it, or null for never. The store reads it again then, while
+     * a surface holds it and the page is shown, behind what it shows; and a surface that
+     * takes it reads it first.
+     */
+    revalidateAt?(snapshot: unknown): number | null;
   }
+  /**
+   * The reset every surface of a page that offers "Reset saved data" presses
+   * (`createSavedDataReset` in static/plugin-sdk-views.js).
+   */
+  interface MetabrowserSavedGitHubData {
+    /** What the remedy's button says. */
+    readonly label: string;
+    /** What the pressed surface says when the data was not cleared. */
+    readonly failed: string;
+    /** Clear once for every press while one runs; whether the data was cleared. */
+    reset(): Promise<boolean>;
+    /** Told after a clear succeeded, as every surface must read its saved data again. */
+    subscribe(listener: () => void): () => void;
+  }
+  /**
+   * How one run of a projection's `refresh()` ended, as `refreshRun` tells the caller
+   * that started or joined it. `applied`: the projection took the source's answer,
+   * *snapshot*. `failed`: the run ended in *error* while it was the projection's own,
+   * which is the source's failure, with the projection keeping what it held, or an error
+   * raised while it took the answer. `superseded`: the projection had moved past the run,
+   * to a later refresh, a restart, an invalidation, or its disposal, and took nothing
+   * from it. `aborted`: the run's request was aborted while it was the projection's own,
+   * or the handle was released before it asked, so there is no answer, no failure, and
+   * nothing on its way in the run's place. A caller that asks again as soon as it hears
+   * `aborted` asks in a loop; after `superseded` it looks at what overtook the run.
+   */
+  type MetabrowserRefreshRun =
+    | { readonly ended: "applied"; readonly snapshot: unknown }
+    | { readonly ended: "failed"; readonly error: unknown }
+    | { readonly ended: "superseded" }
+    | { readonly ended: "aborted" };
   interface MetabrowserProjectionHandle {
     readonly ref: MetabrowserProjectionRef;
     get(): unknown;
     freshness(): MetabrowserFreshness;
     error(): unknown;
     refresh(options?: unknown): Promise<unknown>;
+    /**
+     * `refresh(options)`, answered with how that run ended and never rejected: what a
+     * caller reads to decide its next step, since the handle's own state may speak of a
+     * later run by then.
+     */
+    refreshRun(options?: unknown): Promise<MetabrowserRefreshRun>;
     subscribe(listener: () => void): () => void;
     release(): void;
   }
@@ -4480,6 +4688,7 @@ declare global {
     readonly element: HTMLElement;
     focusRow(): boolean;
     setCurrent(ref: MetabrowserObjectRef | null): void;
+    setDensity?(density: "default" | "compact"): void;
     sync(): void;
     state(): Readonly<{
       focused: string | null;
@@ -4524,6 +4733,7 @@ declare global {
     getView(type: string, shape: MetabrowserObjectShape): MetabrowserObjectViewSpec | null;
     setScope(next: { revision?: string | null; repository?: string | null }): void;
     invalidateScope(scope: MetabrowserObjectScope): void;
+    restartProjections(names: readonly string[]): Promise<void>;
     scope(): Readonly<{ revision: string | null; repository: string | null }>;
     registerRefreshPart(partId: MetabrowserRefreshPart, refreshFn: () => unknown): () => void;
     mountList(
@@ -4746,13 +4956,18 @@ declare global {
     | Readonly<{
         kind: "route";
         href: string;
-        localization: "pull" | "commit" | "pulls";
+        localization: "pull" | "commit" | "pulls" | "issue" | "issues";
         /** The pull request or stack a `pull` route opens, for a page that opens it in place. */
         pull: Readonly<{
           number: number;
-          tab: "" | "files" | "checks" | "changes";
+          tab: "" | "commits" | "files" | "checks" | "changes";
           file: string;
           stack: boolean;
+        }> | null;
+        /** The issue an `issue` route opens, for a page or link card that names it. */
+        issue?: Readonly<{
+          number: number;
+          fragment: string;
         }> | null;
       }>
     | Readonly<{ kind: "external"; url: string }>;
@@ -4858,14 +5073,16 @@ declare global {
         target: MetabrowserNavigationTarget;
       }>
     | Readonly<{ kind: "pulls" }>
+    | Readonly<{ kind: "issue"; number: number }>
+    | Readonly<{ kind: "issues" }>
     /** A page on another site: its `http` or `https` address, and the host it goes to. */
     | Readonly<{ kind: "external"; url: string; host: string }>;
 
   /** A provider's answer for a subject: text and measurements, never markup. */
   type MetabrowserLinkPreview = Readonly<{
     title?: string;
-    /** A pull request's state, which only its metadata can say. */
-    state?: "open" | "closed" | "merged" | "draft";
+    /** A pull request's or issue's state, which only its metadata can say. */
+    state?: "open" | "closed" | "merged" | "draft" | "completed" | "not_planned";
     detail?: string;
     bytes?: number;
     /** Last modification or commit time, in epoch seconds. */
@@ -5596,7 +5813,15 @@ declare global {
   };
 
   /** A part of the page the navigation's Refresh refreshes (static/refresh-plan.js). */
-  type MetabrowserRefreshPart = "source" | "refs" | "page" | "files" | "pulls" | "git" | "origin";
+  type MetabrowserRefreshPart =
+    | "source"
+    | "refs"
+    | "page"
+    | "files"
+    | "pulls"
+    | "issues"
+    | "git"
+    | "origin";
 
   /** A completed read, with provider measurements only when observed. */
   type MetabrowserRefreshTooltipTiming = {
@@ -5779,6 +6004,7 @@ declare global {
     isGitHistoryLanding(): boolean;
     isPreviewClaimCurrent(claim: MetabrowserPreviewClaim): boolean;
     openPullRequest(route: MetabrowserPullRoute): Promise<{ status: string }>;
+    openIssue(route: MetabrowserIssueRoute): Promise<{ status: string }>;
     registerNavPanel(panel: MetabrowserNavPanel): void;
     removeNavPanel(panelId: string): void;
     renderPreviewHtml(html: string, claim: MetabrowserPreviewClaim): HTMLElement | null;
@@ -5815,8 +6041,10 @@ declare global {
   type MetabrowserPublicTypeMenuOptions = MetabrowserTypeMenuOptions;
   type MetabrowserPublicTypePresetSection = MetabrowserTypePresetSection;
   type MetabrowserPublicPullRouteRuntime = MetabrowserPullRouteRuntime;
+  type MetabrowserPublicIssueRouteRuntime = MetabrowserIssueRouteRuntime;
   type MetabrowserPublicPullStackNavigation = MetabrowserPullStackNavigation;
   type MetabrowserPublicPullsPanelHandle = MetabrowserPullsPanelHandle;
+  type MetabrowserPublicIssuesPanelHandle = MetabrowserIssuesPanelHandle;
   type MetabrowserPublicPreparedViewComposition = MetabrowserPreparedViewComposition;
   type MetabrowserPublicRenderContext = MetabrowserRenderContext;
   /** One changed file, as a list of a change set's files gives it (static/changed-files-tree.js). */
@@ -6107,6 +6335,7 @@ declare global {
     | "not_logged_in"
     | "rate_limited"
     | "not_found_or_private"
+    | "is_pull_request"
     | "network_error"
     | "github_unavailable"
     | "gh_failed"
@@ -6129,6 +6358,14 @@ declare global {
     noticeVisible: boolean;
     severity: "warning" | "error";
   }>;
+  /** Why the server would refuse an automatic ask now (`RefreshHold` in `repository_snapshot.py`). */
+  type RefreshHoldReason = "rate_limit" | "budget_floor" | "self_ceiling" | "backoff";
+  type RefreshHold = Readonly<{ reason: RefreshHoldReason; retry_at: string | null }>;
+  /** What a GitHub snapshot's handle is doing, as `refreshWork` decides it. */
+  type RefreshWork = Readonly<{
+    state: "in_flight" | "failed" | "held" | "idle";
+    hold: RefreshHold | null;
+  }>;
   type MetabrowserOperationalStatus = OperationalStatus;
   type KpressStructuredFence = Readonly<{
     id: string;
@@ -6139,6 +6376,7 @@ declare global {
   type MetabrowserPluginAssets = PluginAssets;
   type MetabrowserAgentLogRenderers = AgentLogRenderers;
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
+  type MetabrowserGithubIssueStateIcon = NonNullable<GithubExports["issueStateIcon"]>;
   type MetabrowserStructuredExports = StructuredExports;
   type MetabrowserStructuredTreeRow = StructuredTreeRow;
   type MetabrowserStructuredInitialExpansion = StructuredInitialExpansion;
@@ -6305,6 +6543,8 @@ declare global {
     }>;
     /** static/pull-route.js, the `pull-route` on-demand bundle. */
     MetabrowserPullRoute?: MetabrowserPullRouteRuntime;
+    /** static/issue-route.js, the `issue-route` on-demand bundle. */
+    MetabrowserIssueRoute?: MetabrowserIssueRouteRuntime;
     /** static/pulls-nav.js, which only a shell that drew the Pulls tab has. */
     MetabrowserPullsNav?: Readonly<{
       bindShortcuts(
@@ -6317,6 +6557,15 @@ declare global {
       landingHref?(): string | null;
       /** Quick Search selected this pull request, which Enter opens: warm its page. */
       pickPull?(number: number): void;
+    }>;
+    /** static/issues-nav.js, which only a shell that drew the Issues tab has. */
+    MetabrowserIssuesNav?: Readonly<{
+      bindShortcuts(
+        shortcuts: ReturnType<MetabrowserKeyboardShortcutsRuntime["create"]> | null,
+      ): void;
+      dispose(): void;
+      init(): Promise<void>;
+      routeChanged(options?: { preserveScroll?: boolean }): void;
     }>;
     MetabrowserSourceFreshness?: MetabrowserSourceFreshnessRuntime;
     /** static/event-reports.js, the `event-reports` on-demand bundle. */
@@ -6446,7 +6695,6 @@ declare global {
     /** static/view-header.js, an on-demand bundle loadViewComposition fetches. */
     MetabrowserViewHeader?: Readonly<{
       create(shell: MetabrowserViewHeaderShell): Readonly<MetabrowserViewHeaderBuilders>;
-      renderFrameHtml(parts: MetabrowserViewHeaderFrameParts): string;
       mountFrame(
         container: HTMLElement,
         parts: MetabrowserViewHeaderFrameParts,
@@ -6460,7 +6708,7 @@ declare global {
           formatInteger?: (n: number) => string;
           licensePath?: string | null;
           nowMs?: number;
-          metadataError?: unknown;
+          inFlight?: boolean;
         },
       ): MetabrowserRepoStandingDescription;
       renderRepoStandingHtml(
@@ -6483,6 +6731,11 @@ declare global {
         getScope?: () => { revision?: string | null; repository?: string | null };
         provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void;
         maxIdleProjections?: number;
+        now?: () => number;
+        setTimeout?: typeof setTimeout;
+        clearTimeout?: typeof clearTimeout;
+        isVisible?: () => boolean;
+        whenVisible?: (callback: () => void) => () => void;
       }): MetabrowserObjectsApi;
       registerPulseProjections(
         store: MetabrowserObjectsApi,
@@ -6493,8 +6746,13 @@ declare global {
           gitPollIntervalMs?: number;
           metadataPollIntervalMs?: number;
           maxPolls?: number;
+          now?: () => number;
         },
       ): void;
+      createSavedDataReset(
+        store: MetabrowserObjectsApi,
+        deps?: { fetch?: typeof fetch; deadline?: (timeoutMs: number) => AbortSignal },
+      ): MetabrowserSavedGitHubData;
       mountRepoStanding(
         element: HTMLElement,
         options?: {

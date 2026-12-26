@@ -393,14 +393,20 @@ def _record_labels(
     a row, each with the record's colour and description where the record knows that name."""
 
     known = {label.name: label for label in labels}
-    names = row.labels if row is not None else tuple(known)
-    return tuple(
-        StackLabelWire(
-            name=name,
-            color=known[name].color if name in known else None,
-            description=known[name].description if name in known else None,
+    if row is not None:
+        return tuple(
+            StackLabelWire(
+                name=label.name,
+                color=known[label.name].color if label.name in known else label.color,
+                description=(
+                    known[label.name].description if label.name in known else label.description
+                ),
+            )
+            for label in row.labels
         )
-        for name in names
+    return tuple(
+        StackLabelWire(name=label.name, color=label.color, description=label.description)
+        for label in labels
     )
 
 
@@ -423,7 +429,8 @@ def _details(record: PullRecord | None, row: PullListRow | None) -> _Details:
             created_at=row.created_at,
             updated_at=row.updated_at,
             labels=tuple(
-                StackLabelWire(name=name, color=None, description=None) for name in row.labels
+                StackLabelWire(name=label.name, color=label.color, description=label.description)
+                for label in row.labels
             ),
         )
     return _Details()

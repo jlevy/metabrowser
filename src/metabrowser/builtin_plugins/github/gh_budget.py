@@ -173,10 +173,16 @@ class ObservationWire(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class Admission:
-    """Whether background work may start now, and if not, why."""
+    """Whether background work may start now, and if not, why and until when.
+
+    ``until`` is when the refusal lifts: the hold's end, or the reset of the resource
+    whose floor it is below. A process over its own ceiling has none, as its spending
+    falls away a minute at a time.
+    """
 
     admitted: bool
     reason: AdmissionReason | None = None
+    until: str | None = None
 
 
 _OBSERVED: dict[str, RateObservation] = {}
@@ -417,14 +423,19 @@ def admission(
     walk leaves the prefetch (:func:`.pull_prefetch.reserved`).
     """
 
-    if held_until(now) is not None:
-        return Admission(False, "rate_hold")
-    for name in resources:
-        seen = _OBSERVED.get(name)
-        if seen is None or now >= _parse(seen.reset_at):
-            continue
-        if seen.remaining <= floor * seen.limit:
-            return Admission(False, "below_floor")
+    held = held_until(now)
+    if held is not None:
+        return Admission(False, "rate_hold", held)
+    # Work below the floor of several resources waits for the last of them to reset.
+    resets = [
+        seen.reset_at
+        for name in resources
+        if (seen := _OBSERVED.get(name)) is not None
+        and now < _parse(seen.reset_at)
+        and seen.remaining <= floor * seen.limit
+    ]
+    if resets:
+        return Admission(False, "below_floor", max(resets))
     if ceiling and (
         over_ceiling(now)
         or (speculative and speculative_spent(now) + max(0, reserved) >= SPECULATIVE_CORE_PER_HOUR)

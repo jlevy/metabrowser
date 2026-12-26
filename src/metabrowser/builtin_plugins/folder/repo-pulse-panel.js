@@ -15,6 +15,7 @@
 // `"github-contributors"`, and `"pulls"`) with zero duplicate fetches. Plain folders and
 // subfolders return `null` from `resolve()` and issue zero requests.
 
+import { createGitHubNoticePainter, noticeOffer } from "./github-notice.js";
 import {
   createStaticRefChip,
   deduplicateContributorTotals,
@@ -118,50 +119,6 @@ function notifyOverviewPrimarySettled(mb) {
       // Ignore in minimal browserless harnesses without `Event`.
     }
   }
-}
-
-/**
- * Whether a GitHub projection snapshot currently carries a refresh-outcome hold (`autoPause`),
- * an active `rate_limited` hold, or `not_github` status so idle speculative warming stays silent.
- *
- * @param {unknown} snapshot
- * @returns {boolean}
- */
-function isGitHubSnapshotAutoPaused(snapshot) {
-  if (!snapshot || typeof snapshot !== "object") {
-    return false;
-  }
-  const rec = /** @type {Record<string, unknown>} */ (snapshot);
-  if (rec.state === "not_github") {
-    return true;
-  }
-  const { refreshOutcomePolicy } = refreshOutcomeSdk();
-  const reason = typeof rec.reason === "string" ? rec.reason : "";
-  if (refreshOutcomePolicy(reason)?.autoPause === true) {
-    return true;
-  }
-  const last =
-    rec.last_refresh && typeof rec.last_refresh === "object"
-      ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-      : null;
-  const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  if (refreshOutcomePolicy(outcome)?.autoPause === true) {
-    return true;
-  }
-  if (reason === "rate_limited" || outcome === "rate_limited") {
-    const rawReset =
-      typeof rec.rate_limit_reset_at === "string" && rec.rate_limit_reset_at
-        ? rec.rate_limit_reset_at
-        : typeof last?.reset_at === "string" && last.reset_at
-          ? last.reset_at
-          : null;
-    if (!rawReset) {
-      return true;
-    }
-    const resetMs = Date.parse(rawReset);
-    return !Number.isFinite(resetMs) || resetMs > Date.now();
-  }
-  return false;
 }
 
 /**
@@ -291,7 +248,7 @@ const COMMUNITY_FILE_SPECS = Object.freeze([
   }),
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText">} */
 function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -355,7 +312,7 @@ function refreshOutcomeSdk() {
  *   label: string,
  *   href: string | null,
  *   external: boolean,
- *   action: "refs" | "pulls" | "releases" | null,
+ *   action: "refs" | "pulls" | "issues" | "releases" | null,
  *   readyCount?: number | null,
  *   failingCount?: number | null,
  * }>} RepoCountItem
@@ -385,9 +342,8 @@ function refreshOutcomeSdk() {
  *     pending: boolean,
  *     showNotice: boolean,
  *     noticeText: string | null,
- *     actionLabel: "Fetch" | "Retry" | null,
  *     severity: "error" | "warning" | null,
- *   }>,
+ *   }> & import("./github-notice.js").GitHubNoticeOffer,
  *   about: Readonly<{
  *     description: string | null,
  *     homepage: Readonly<{url: string, label: string}> | null,
@@ -847,7 +803,7 @@ function mapUpdatesRowsToRecentActivity(updatesSnapshot, ghLookup, fmtCommit) {
  *   shortCommit?: (commit: string) => string,
  *   nowMs?: number,
  *   pulseError?: unknown,
- *   metadataError?: unknown,
+ *   metadataWork?: RefreshWork,
  *   pinStale?: boolean,
  *   githubContributorsSnapshot?: unknown,
  *   mergeOverviewTopContributors?: typeof import("./contributors-model.js").mergeOverviewTopContributors,
@@ -924,12 +880,14 @@ export function describeRepoPulse(
   let showNotice = false;
   /** @type {string | null} */
   let noticeText = null;
-  /** @type {"Fetch" | "Retry" | null} */
-  let actionLabel = null;
+  let offer = noticeOffer(null);
   /** @type {"error" | "warning" | null} */
   let severity = null;
 
-  const hasMetaError = Boolean(options.metadataError);
+  // What the standing's request is doing (`mb.refreshWork`): the only source of its
+  // skeleton, its failure, and its hold.
+  const metadataWork = options.metadataWork ?? null;
+  const hasMetaError = metadataWork?.state === "failed";
   const pinStale = options.pinStale === true;
   if (isGithub && meta && meta.refreshing !== true && !pinStale) {
     const sdk = refreshOutcomeSdk();
@@ -948,17 +906,24 @@ export function describeRepoPulse(
       showNotice = true;
       noticeText =
         outcome === "rate_limited"
-          ? sdk.rateLimitText(resetAt)
+          ? sdk.rateLimitText(resetAt, options.nowMs)
           : sdk.refreshFailureText(outcome, {}, "Could not load GitHub repository metadata.");
-      actionLabel = policy.action === "retry" ? "Retry" : null;
+      offer = noticeOffer(policy.action);
       severity = policy.severity;
     }
   }
   if (isGithub && !standing && !showNotice && hasMetaError && !pinStale) {
     showNotice = true;
     noticeText = "Could not load GitHub repository metadata.";
-    actionLabel = "Retry";
+    offer = noticeOffer("retry");
     severity = "error";
+  }
+  // An ask the server would refuse says why, and a reader's own Retry asks past the floor.
+  if (isGithub && !standing && !showNotice && metadataWork?.hold && !pinStale) {
+    showNotice = true;
+    noticeText = refreshOutcomeSdk().refreshHoldText(metadataWork.hold, options.nowMs);
+    offer = noticeOffer("retry");
+    severity = "warning";
   }
 
   // About & right rail model.
@@ -1044,20 +1009,13 @@ export function describeRepoPulse(
     ticks: buildResponsiveAxisTicks([]),
   });
   const emptyCommitBars = describeCommitBarsChart(null, null, { windowKey: "all" });
-  const metaPending =
-    isGithub &&
-    !standing &&
-    !hasMetaError &&
-    !pinStale &&
-    (meta === null ||
-      meta.refreshing === true ||
-      (metaState === "absent" && metaReason === "not_cached" && lastRefresh === null));
+  const metaPending = isGithub && !standing && !pinStale && metadataWork?.state === "in_flight";
   const metadataStatus = Object.freeze({
     state: metaState,
     pending: metaPending,
     showNotice,
     noticeText,
-    actionLabel,
+    ...offer,
     severity,
   });
 
@@ -1334,6 +1292,7 @@ export function describeRepoPulse(
   }
   if (
     isGithub &&
+    standing?.has_issues_enabled !== false &&
     typeof standing?.open_issues === "number" &&
     Number.isFinite(standing.open_issues)
   ) {
@@ -1343,9 +1302,9 @@ export function describeRepoPulse(
         kind: "issues",
         count: openIssues,
         label: openIssues === 1 ? "open issue" : "open issues",
-        href: repoUrl ? safeHttpUrl(`${repoUrl.replace(/\/+$/, "")}/issues`) : null,
-        external: true,
-        action: null,
+        href: "/issues",
+        external: false,
+        action: "issues",
       }),
     );
   }
@@ -1815,10 +1774,10 @@ export function describeRepoPulse(
 }
 
 /**
- * Switch to a main navigation tab (`git` or `pulls`) or open an internal route cleanly.
+ * Switch to a main navigation tab (`git`, `pulls`, or `issues`) or open an internal route cleanly.
  *
  * @param {MetabrowserPublicSdk} mb
- * @param {"git" | "pulls"} tabId
+ * @param {"git" | "pulls" | "issues"} tabId
  * @param {string | null} fallbackHref
  */
 function openMainSurface(mb, tabId, fallbackHref) {
@@ -1959,7 +1918,19 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
    * @type {typeof import("./contributors-model.js") | null}
    */
   let contributorsModel = null;
-  let lastOverviewEnrichSig = "";
+  /**
+   * The panel's standing ask for its top contributors' GitHub identities, once the model
+   * that words it has loaded.
+   *
+   * @type {ReturnType<typeof import("./contributors-model.js").createIdentityAsk> | null}
+   */
+  let identityAsk = null;
+  // Whether Overview is the tab in view, which decides how the rows are asked about: a
+  // panel kept behind another tab asks from the share for work nobody is looking at. The
+  // active-view subscription below says so at once, before anything is asked, and says of
+  // a tab the shell never marked as the one in front that it is not in view. This first
+  // value only keeps that first report from counting as coming into view.
+  let inView = true;
   if (isGithub) {
     void import("./contributors-model.js")
       .then((mod) => {
@@ -1967,6 +1938,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
           return;
         }
         contributorsModel = mod;
+        if (githubContributorsHandle) {
+          identityAsk = mod.createIdentityAsk(githubContributorsHandle, mb, { revisit: repaint });
+        }
         repaint();
       })
       .catch(() => {});
@@ -2021,7 +1995,11 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   const contributorCache = new Map();
 
   let disposed = false;
-  let lastNoticeSig = "";
+  const paintMetadataNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice repo-pulse-notice",
+    mb.savedGitHubData,
+  );
   let lastAboutSig = "";
   let lastRailSig = "";
   let lastHistorySig = "";
@@ -2053,40 +2031,16 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
 
   /** @param {RepoPulseDescription["metadataStatus"]} status */
   function paintNotice(status) {
-    const sig = JSON.stringify(status);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!status.showNotice || !status.noticeText) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const notice = doc.createElement("div");
-    notice.className = "notice repo-pulse-notice";
-    if (status.severity === "error") {
-      notice.setAttribute("data-severity", "error");
-      notice.setAttribute("role", "alert");
-    } else {
-      notice.setAttribute("data-severity", "warning");
-      notice.setAttribute("role", "status");
-    }
-    const text = doc.createElement("span");
-    text.textContent = status.noticeText;
-    notice.append(text);
-    if (status.actionLabel && metadataHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = status.actionLabel;
-      btn.addEventListener("click", () => {
-        void metadataHandle.refresh().catch(() => {});
-      });
-      notice.append(btn);
-    }
-    noticeSlot.replaceChildren(notice);
-    noticeSlot.hidden = false;
+    paintMetadataNotice(
+      {
+        show: status.showNotice,
+        severity: status.severity,
+        message: status.noticeText,
+        actionLabel: status.actionLabel,
+        actionKind: status.actionKind,
+      },
+      metadataHandle === null ? null : () => metadataHandle.refresh(),
+    );
   }
 
   /**
@@ -2422,7 +2376,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       });
     }
 
-    // 4. Issues KPI (GitHub) -> external GitHub Issues
+    // 4. Issues KPI (GitHub) -> in-app `/issues`
     const issuesCount = countsByKind.get("issues");
     if (issuesCount) {
       kpiItems.push({
@@ -2435,6 +2389,9 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
         ]),
         href: issuesCount.href,
         external: issuesCount.external,
+        onClick: issuesCount.external
+          ? undefined
+          : () => openMainSurface(mb, "issues", issuesCount.href),
       });
     }
 
@@ -2710,6 +2667,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   let idlePreloadScheduled = false;
   let idlePreloadExecuted = false;
   let releasesPreloadScheduled = false;
+  let activityWarmed = false;
 
   function clearIdlePreload() {
     if (cancelIdlePreload) {
@@ -2757,7 +2715,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     ) {
       return;
     }
-    if (isGitHubSnapshotAutoPaused(metaSnap)) {
+    if (mb.autoRefreshHeld(metaSnap)) {
       return;
     }
     const releasesTotal = readReleasesTotal(metaSnap);
@@ -2848,23 +2806,38 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       }
       // 3. Speculative GitHub warming (<= 3 core pts total, 0 GraphQL pts, honoring autoPause).
       if (isGithub) {
-        const currentMeta =
-          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null;
-        if (!isGitHubSnapshotAutoPaused(currentMeta)) {
-          try {
-            preloadHandles.push(
-              mb.objects.projection(
-                { name: "github-activity", params: { window: "30d" } },
-                { speculative: true },
-              ),
-            );
-          } catch {
-            // Ignore when projection is unavailable.
-          }
-          maybeScheduleReleasesPreload(currentMeta);
-        }
+        maybeWarmGitHub(
+          metadataHandle?.get() ?? mb.objects.get({ type: "repository", id: "root" }) ?? null,
+        );
       }
     });
+  }
+
+  /**
+   * Warm Activity and the releases speculatively once the idle preload has run and the
+   * repository metadata holds no automatic ask. A paint after its hold lifts warms them
+   * then, so a hold at the idle moment defers the warm-up rather than skipping it.
+   *
+   * @param {unknown} metaSnap
+   */
+  function maybeWarmGitHub(metaSnap) {
+    if (!isGithub || disposed || !idlePreloadExecuted || mb.autoRefreshHeld(metaSnap)) {
+      return;
+    }
+    if (!activityWarmed) {
+      activityWarmed = true;
+      try {
+        preloadHandles.push(
+          mb.objects.projection(
+            { name: "github-activity", params: { window: "30d" } },
+            { speculative: true },
+          ),
+        );
+      } catch {
+        // Ignore when projection is unavailable.
+      }
+    }
+    maybeScheduleReleasesPreload(metaSnap);
   }
 
   function repaint() {
@@ -2918,45 +2891,28 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     const metaSnap =
       metadataHandle?.get() ??
       (isGithub ? (mb.objects.get({ type: "repository", id: "root" }) ?? null) : null);
-    const metadataError = metadataHandle
-      ? (metadataHandle.error() ?? (metadataHandle.freshness() === "error" ? true : null))
-      : null;
+    const metadataWork = metadataHandle ? mb.refreshWork(metadataHandle) : undefined;
     const pullsRows = pullsHandle ? pullsHandle.rows() : [];
     const pullsSnap = pullsHandle && pullsRows.length > 0 ? { rows: pullsRows } : null;
     const ghContribSnap = githubContributorsHandle?.get() ?? null;
 
-    // Trigger one bounded speculative top-5 OID enrichment once pulse resolves on GitHub roots.
+    // The panel's standing ask for the identities its top contributors lack, once pulse
+    // resolves on a GitHub root.
     if (
-      isGithub &&
       !pinStale &&
-      githubContributorsHandle &&
+      identityAsk &&
       contributorsModel &&
       pulseSnap &&
-      typeof pulseSnap === "object" &&
-      ghContribSnap &&
-      !contributorsModel.isGitHubEnrichmentHeld(ghContribSnap)
+      typeof pulseSnap === "object"
     ) {
-      const ghRec = /** @type {Record<string, unknown>} */ (ghContribSnap);
       const pulseRec = /** @type {Record<string, unknown>} */ (pulseSnap);
       const rawTop = Array.isArray(pulseRec.top_contributors) ? pulseRec.top_contributors : [];
-      if (ghRec.refreshing !== true && rawTop.length > 0) {
-        const targets = contributorsModel.collectEnrichmentTargets(rawTop, ghContribSnap, {
+      identityAsk.want(
+        contributorsModel.collectEnrichmentTargets(rawTop, ghContribSnap, {
           maxBatch: OVERVIEW_TOP_CONTRIBUTORS * 2,
-        });
-        if (targets.sampleOids.length > 0 || targets.logins.length > 0) {
-          const enrichSig = JSON.stringify(targets);
-          if (enrichSig !== lastOverviewEnrichSig) {
-            lastOverviewEnrichSig = enrichSig;
-            void githubContributorsHandle
-              .refresh({
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                speculative: true,
-              })
-              .catch(() => {});
-          }
-        }
-      }
+        }),
+        { inView },
+      );
     }
 
     const desc = describeRepoPulse(pulseSnap, metaSnap, pullsSnap, {
@@ -2966,7 +2922,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       formatInteger: mb.formatInteger,
       shortCommit: mb.shortCommit,
       pulseError,
-      metadataError,
+      metadataWork,
       pinStale,
       githubContributorsSnapshot: ghContribSnap,
       mergeOverviewTopContributors: contributorsModel?.mergeOverviewTopContributors,
@@ -2978,8 +2934,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       if (slot instanceof HTMLElement) {
         slot.hidden = true;
       }
-      noticeSlot.replaceChildren();
-      noticeSlot.hidden = true;
+      paintMetadataNotice({ show: false, severity: null, message: null, actionLabel: null }, null);
       aboutEl.replaceChildren();
       aboutEl.hidden = true;
       railEl.replaceChildren();
@@ -2990,7 +2945,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       branchesCol.hidden = true;
       contributorCache.clear();
       digestEl.hidden = true;
-      lastNoticeSig = "";
       lastAboutSig = "";
       lastRailSig = "";
       lastHistorySig = "";
@@ -3025,7 +2979,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     }
     if (!pinStale && desc.state === "ready" && pulseObj && pulseObj.is_repo !== false) {
       scheduleRootIdlePreload();
-      maybeScheduleReleasesPreload(metaSnap);
+      maybeWarmGitHub(metaSnap);
     }
   }
 
@@ -3048,6 +3002,18 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
   const unsubPulls = pullsHandle ? pullsHandle.subscribe(repaint) : () => {};
   const unsubCatalog =
     typeof mb.fileCatalog?.subscribe === "function" ? mb.fileCatalog.subscribe(repaint) : () => {};
+  const unsubActive = mb.viewState.subscribeActive(
+    /** @type {HTMLElement} */ (container.closest("[data-tab-content]") ?? container),
+    (active) => {
+      const cameIntoView = active && !inView;
+      inView = active;
+      if (cameIntoView && !disposed) {
+        // Coming into view, the panel asks afresh as the page the reader is looking at.
+        identityAsk?.forget();
+        repaint();
+      }
+    },
+  );
 
   repaint();
 
@@ -3073,6 +3039,7 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("metabrowser:pin-changed", onPinChanged);
     }
+    unsubActive();
     unsubCatalog();
     releaseCommitBarsHandle();
     unsubPulls();
@@ -3102,7 +3069,6 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
       repaint();
     },
     async refresh() {
-      lastOverviewEnrichSig = "";
       /** @type {Promise<unknown>[]} */
       const jobs = [pulseHandle.refresh().catch(() => undefined)];
       if (commitBarsHandle) {
@@ -3134,6 +3100,10 @@ export function mountRepoPulsePanel(container, context, data, mb, options = {}) 
                 retry: true,
               }
             : undefined;
+        // The pulse lists at most `OVERVIEW_TOP_CONTRIBUTORS` rows and the batch holds
+        // twice that, so this names every row and the panel's standing ask stays as it
+        // is. The Contributors tab's Refresh cannot always name every row, and sends its
+        // own through `refreshForReader` (contributors-model.js).
         jobs.push(githubContributorsHandle.refresh(opts).catch(() => undefined));
       }
       await Promise.all(jobs);

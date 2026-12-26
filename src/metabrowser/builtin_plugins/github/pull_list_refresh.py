@@ -29,7 +29,13 @@ from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_catalog, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_of
 from metabrowser.builtin_plugins.github.checkout import claim_source
-from metabrowser.builtin_plugins.github.gh import GhCursorError, GhError, GhServerError, gh_graphql
+from metabrowser.builtin_plugins.github.gh import (
+    GhCursorError,
+    GhError,
+    GhServerError,
+    gh_graphql,
+    reuse_verified_account,
+)
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PullDataError,
@@ -51,6 +57,7 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogUnusableError,
     NewerCatalogError,
     UnknownCatalogError,
+    bear_store,
     catalog_refusal,
     failure_line,
     publish_page,
@@ -59,16 +66,22 @@ from metabrowser.builtin_plugins.github.pull_catalog import (
     write_catalog_refresh_timing,
 )
 from metabrowser.builtin_plugins.github.pull_list import (
-    MAX_ROW_LABEL_BYTES,
     MAX_ROW_REF_BYTES,
     MAX_ROW_TITLE_BYTES,
     ListedRepository,
     PullListRow,
+    is_bot_user,
+    non_negative_count,
+    normalize_author_association,
+    normalize_review_decision,
+    parse_catalog_assignees,
+    parse_catalog_labels,
+    parse_catalog_milestone,
     rate_limit_holds,
     read_list_refresh,
     write_list_refresh,
 )
-from metabrowser.builtin_plugins.github.pull_record import MAX_LABELS, PullRefreshStamp, cut_escaped
+from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, cut_escaped
 from metabrowser.builtin_plugins.github.refresh_metrics import begin_counting, finish_counting
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PULL_LIST_NAMES, PullListName
@@ -79,12 +92,11 @@ log = logging.getLogger(__name__)
 _MAX_RATE_HOLD_S = 15 * 60
 _COMMIT_ID: Final = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
-# Two public repositories, two 100-row pages each (2026-11-03): 46–49 KB instead
-# of REST's 1.9–2.2 MB, with every existing row field. GitHub reported cost=1/query.
-# A page remains 100 rows and at most 100 bounded label names on each row.
-# ``headRefOid`` lets a cached record or file list be checked against its row; on
-# cli/cli's 100 newest rows it took a page from 58,811 to 64,410 bytes (9.5%), at the
-# same cost of 1 (2026-11-11).
+# Measured 2026-12-24 on jlevy/metabrowser (100 rows, 85.3 KB, well under
+# GH_API_MAX_BYTES): adding author.__typename, authorAssociation, reviewDecision,
+# labels { name color description }, milestone, and totalCommentsCount stays cost=1;
+# adding assignees(first:10) and reactions { totalCount } brings a 100-row page to
+# cost=2 (0.02 pts/row, identical to 50-row 1-pt pages while halving round trips).
 _QUERY = """query Catalog($owner:String!,$name:String!,$cursor:String) {
   viewer { login }
   rateLimit { cost }
@@ -99,8 +111,13 @@ _QUERY = """query Catalog($owner:String!,$name:String!,$cursor:String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title state isDraft mergedAt createdAt updatedAt closedAt
-        author { login avatar_url:avatarUrl(size:40) } baseRefName headRefName headRefOid headRepository { nameWithOwner }
-        labels(first:100) { nodes { name } pageInfo { hasNextPage } }
+        authorAssociation reviewDecision totalCommentsCount
+        author { __typename login avatar_url:avatarUrl(size:40) }
+        baseRefName headRefName headRefOid headRepository { nameWithOwner }
+        labels(first:100) { nodes { name color description } pageInfo { hasNextPage } }
+        assignees(first:10) { nodes { __typename login avatar_url:avatarUrl(size:40) } }
+        milestone { number title state dueOn }
+        reactions { totalCount }
       }
     }
   }
@@ -137,36 +154,39 @@ def _row(value: object) -> tuple[PullListRow, bool]:
     sha = head.get("sha")
     # A head GitHub did not name as a commit ID is unknown, not a reason to drop the row.
     head_oid = sha if isinstance(sha, str) and _COMMIT_ID.fullmatch(sha) else None
-    labels = item.get("labels")
-    listed: list[object] = labels if isinstance(labels, list) else []  # pyright: ignore[reportUnknownVariableType]
-    names = [as_dict(label).get("name") for label in listed[:MAX_LABELS]]
-    cut_names = [cut_escaped(name, MAX_ROW_LABEL_BYTES) for name in names if isinstance(name, str)]
+    labels, labels_cut = parse_catalog_labels(item.get("labels"))
+    user = item.get("user")
+    comments_raw = item.get("comments_count")
+    if comments_raw is None:
+        comments_raw = item.get("comments")
+    reactions_raw = item.get("reactions_count")
+    if reactions_raw is None:
+        reactions_raw = item.get("reactions")
     row = PullListRow(
         number=item["number"],
         title=title,
         state=item["state"],
         draft=item.get("draft") is True,
         merged_at=item.get("merged_at"),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_is_bot=is_bot_user(user),
+        author_association=normalize_author_association(item.get("author_association")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
         closed_at=item.get("closed_at"),
         base_ref=base_ref,
         head_ref=head_ref,
         head_repository=head_repository,
-        labels=tuple(name for name, _cut in cut_names),
+        labels=labels,
         head_oid=head_oid,
+        comments_count=non_negative_count(comments_raw),
+        reactions_count=non_negative_count(reactions_raw),
+        assignees=parse_catalog_assignees(item.get("assignees")),
+        milestone=parse_catalog_milestone(item.get("milestone")),
+        review_decision=normalize_review_decision(item.get("review_decision")),
     )
-    cut = (
-        title_cut
-        or base_cut
-        or head_cut
-        or repository_cut
-        or len(listed) > MAX_LABELS
-        or len(cut_names) < len(names)
-        or any(name_cut for _name, name_cut in cut_names)
-    )
+    cut = title_cut or base_cut or head_cut or repository_cut or labels_cut
     return row, cut
 
 
@@ -213,6 +233,12 @@ def _graph_row(value: object) -> dict[str, Any]:
         "updated_at": raw["updatedAt"],
         "closed_at": raw["closedAt"],
         "user": raw.get("author"),
+        "author_association": raw.get("authorAssociation"),
+        "review_decision": raw.get("reviewDecision"),
+        "comments_count": raw.get("totalCommentsCount"),
+        "reactions_count": raw.get("reactions"),
+        "assignees": raw.get("assignees"),
+        "milestone": raw.get("milestone"),
         "base": {"ref": raw["baseRefName"]},
         "head": {
             "ref": raw["headRefName"],
@@ -462,9 +488,17 @@ async def refresh_pull_list(
     try:
         repository = await claim_source(repository)
         source_claimed = True
+        # Before GitHub is asked: a store that cannot be born now could keep no page.
+        await _write_catalog(repository, partial(bear_store, repository))
         await _stop_at_kept_catalog(repository)
         await _write_catalog(repository, partial(upgrade_catalog, repository))
-        login = await active_account()
+        initial_retry = retry or (take_retry() if take_retry else False)
+        if initial_retry:
+            login = await active_account()
+            retry = True
+        else:
+            with reuse_verified_account(now=pull_list.utc_now()):
+                login = await active_account()
         reader = f"gh:{login}"
         restarted: set[tuple[str, bool]] = set()
         activity_restarted: set[PullListName] = set()

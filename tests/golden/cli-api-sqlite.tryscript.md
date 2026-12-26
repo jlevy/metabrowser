@@ -35,7 +35,7 @@ show: app.db
 route: /view/app.db
 object: file app.db
 kind: sqlite
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: binary envelope; size=16384
 ? 0
 ```
@@ -132,7 +132,7 @@ show: History
 route: /view/History
 object: file History
 kind: sqlite
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: binary envelope; size=8192
 ? 0
 ```
@@ -143,7 +143,7 @@ show: notes.dat
 route: /view/notes.dat
 object: file notes.dat
 kind: sqlite
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: binary envelope; size=8192
 ? 0
 ```

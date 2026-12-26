@@ -25,6 +25,7 @@ patterns:
   INSTALL_LOCATION: '(?:from the source checkout|in the Python environment) [^\s"]+'
   SANDBOX: '[^\s"]+/tryscript-[A-Za-z0-9]+'
   FREE: '(?:[0-9]+\.[0-9] GB|[0-9]+ MB|under 1 MB)'
+  FORMAT: 'github-c[0-9]+-[0-9a-f]{12}'
 before: >-
   mkdir -m 700 config cache badconfig &&
   mkdir -m 755 shared &&
@@ -777,31 +778,53 @@ config: problem: the recent targets file uses format mf99, and this release read
 ? 0
 ```
 
-## Test: a future pull catalog is a problem naming the source and remedies
+## Test: a newer pull catalog in this version’s own store is a problem with its remedy
+
+Each version of Metabrowser keeps a repository’s GitHub data in the provider store that
+its format names, so the store it checks is its own.
+The remedy clears that store alone.
 
 ```console
-$ mkdir -m 700 future-cache future-cache/sources future-cache/sources/octo-demo-0123456789a future-cache/sources/octo-demo-0123456789a/pulls && python -c 'import os, sqlite3; p = "future-cache/sources/octo-demo-0123456789a/pulls/catalog.sqlite3"; c = sqlite3.connect(p); c.execute("PRAGMA user_version = 99"); c.close(); os.chmod(p, 0o600)' && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future-cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^cache:' doctor.txt
+$ (umask 077 && python -c 'import os, sqlite3; from metabrowser.cache.paths import source_pulls_catalog; p = "future-cache/" + source_pulls_catalog("octo-demo-0123456789a"); os.makedirs(os.path.dirname(p)); c = sqlite3.connect(p); c.execute("PRAGMA user_version = 99"); c.close()') && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/future-cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^cache:' doctor.txt
 exit: 1
 cache: problem: 1 cached source store(s) cannot be read by this release
   directory: [SANDBOX]/future-cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
-  octo-demo-0123456789a/pulls/catalog.sqlite3: newer: catalog schema 99, where this release reads up to 8
-  fix: Upgrade Metabrowser to read this catalog, or clear the affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
+  octo-demo-0123456789a/provider/[FORMAT]/catalog.sqlite3: newer: catalog schema 99, where this release reads up to 9
+  fix: Open the repository in Metabrowser and choose Reset saved data on its GitHub notice, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C . --data -` in a checkout of it. Either clears only what this version of Metabrowser saved for the repository, and the next refresh fetches it again. Affected: octo-demo-0123456789a.
 ? 0
 ```
 
-## Test: an unknown pull catalog journal format is a problem naming the source and remedies
+## Test: an unknown pull catalog journal format in this version’s own store is a problem
 
 ```console
-$ mkdir -m 700 unknown-cache unknown-cache/sources unknown-cache/sources/octo-demo-0123456789a unknown-cache/sources/octo-demo-0123456789a/pulls && python -c 'import os, sqlite3; p = "unknown-cache/sources/octo-demo-0123456789a/pulls/catalog.sqlite3"; c = sqlite3.connect(p); c.execute("CREATE TABLE t(x)"); c.close(); b = bytearray(open(p, "rb").read()); b[18:20] = b"\x03\x03"; open(p, "wb").write(b); os.chmod(p, 0o600)' && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/unknown-cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^cache:' doctor.txt
+$ (umask 077 && python -c 'import os, sqlite3; from metabrowser.cache.paths import source_pulls_catalog; p = "unknown-cache/" + source_pulls_catalog("octo-demo-0123456789a"); os.makedirs(os.path.dirname(p)); c = sqlite3.connect(p); c.execute("CREATE TABLE t(x)"); c.close(); b = bytearray(open(p, "rb").read()); b[18:20] = b"\x03\x03"; open(p, "wb").write(b)') && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/unknown-cache metab doctor 2>doctor.txt >/dev/null; echo "exit: $?"; grep -A5 '^cache:' doctor.txt
 exit: 1
 cache: problem: 1 cached source store(s) cannot be read by this release
   directory: [SANDBOX]/unknown-cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
-  octo-demo-0123456789a/pulls/catalog.sqlite3: unknown: the catalog uses an unsupported SQLite journal format
-  fix: Upgrade Metabrowser to read this catalog, or clear the affected source with 'metab cache clean --source octo-demo-0123456789a --apply' and refresh it. Affected: octo-demo-0123456789a.
+  octo-demo-0123456789a/provider/[FORMAT]/catalog.sqlite3: unknown: the catalog uses an unsupported SQLite journal format
+  fix: Open the repository in Metabrowser and choose Reset saved data on its GitHub notice, or run `echo '{}' | metab api /api/plugin/github/cache-clear -C . --data -` in a checkout of it. Either clears only what this version of Metabrowser saved for the repository, and the next refresh fetches it again. Affected: octo-demo-0123456789a.
+? 0
+```
+
+## Test: what another version keeps for a source is not a finding, and is left as it is
+
+A release before provider stores keeps the same data in the source’s `pulls` directory,
+and a build with another provider format keeps it in a store of its own.
+Neither catalog is this version’s to read, so one this version could not use is no
+problem here, and the check changes neither.
+
+```console
+$ (umask 077 && for store in pulls provider/github-c9-0123456789ab; do mkdir -p other-cache/sources/octo-demo-0123456789a/$store && python -c 'import sqlite3, sys; c = sqlite3.connect(sys.argv[1]); c.execute("PRAGMA user_version = 99"); c.close()' other-cache/sources/octo-demo-0123456789a/$store/catalog.sqlite3; done) && cp -Rp other-cache/sources kept && METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/other-cache metab doctor >doctor.txt 2>/dev/null; echo "exit: $?"; grep -A3 '^cache:' doctor.txt; diff -r other-cache/sources kept && echo 'both catalogs are unchanged'
+exit: 0
+cache: ok: the cache directory is private and writable
+  directory: [SANDBOX]/other-cache
+  source: METABROWSER_CACHE_DIR
+  free space: [FREE]
+both catalogs are unchanged
 ? 0
 ```
 

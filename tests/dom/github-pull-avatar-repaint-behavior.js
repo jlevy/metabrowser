@@ -219,7 +219,7 @@ async function run() {
       if (node.classes?.has("github-pull-header")) {
         return "header";
       }
-      if (node.classes?.has("github-pull-body")) {
+      if (node.classes?.has("github-pull-body") || node.classes?.has("github-rail-slot")) {
         return "conversation";
       }
     }

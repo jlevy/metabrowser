@@ -435,7 +435,9 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     ]
     cursors: list[str | None] = []
 
-    async def graph(query: str, variables: dict[str, Any], *, max_bytes: int) -> dict[str, Any]:
+    async def graph(
+        query: str, variables: dict[str, Any], *, max_bytes: int, **_kwargs: Any
+    ) -> dict[str, Any]:
         assert "first: 100" in query and "fullDatabaseId" in query
         assert "baseRefName" in query and "baseRefOid" not in query
         assert max_bytes == pull_timeline.MAX_PROVIDER_BYTES
@@ -443,8 +445,10 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
         cursor = variables["cursor"]
         cursors.append(cursor)
         if cursor is None:
+            assert "closingIssuesReferences" in query and "reviewThreads" in query
             return _timeline_page(record, page_one, "page-two")
         assert cursor == "page-two"
+        assert "closingIssuesReferences" not in query and "reviewThreads" not in query
         return _timeline_page(record, page_two, "still-more")
 
     monkeypatch.setattr(pull_timeline, "gh_graphql", graph)

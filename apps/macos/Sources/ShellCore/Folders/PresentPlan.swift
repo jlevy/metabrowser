@@ -79,6 +79,7 @@ public nonisolated struct PresentPlan: Equatable, Sendable {
     public enum Kind: String, CaseIterable, Equatable, Sendable {
         case folder
         case pullRequest = "pull-request"
+        case issue
         case commit
         case file
     }

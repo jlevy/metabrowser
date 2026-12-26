@@ -61,6 +61,10 @@ WAL_HEADER_BYTES: Final = 32
 # SQLite does not treat a journal whose header is zero as hot; one with any byte set is
 # live: a writer is inside a transaction, or one died there.
 JOURNAL_HEADER_BYTES: Final = 28
+# What begins a rollback journal's header, and ends a journal that names a super-journal:
+# the file of a transaction over several databases, which a rollback looks for by the
+# path the journal gives and may delete (pager.c, `aJournalMagic` and `readSuperJournal`).
+JOURNAL_MAGIC: Final = bytes.fromhex("d9d505f920a163d7")
 SIDECAR_SUFFIXES: Final = ("-journal", "-wal", "-shm")
 # The `-shm` byte every connection to a write-ahead-log database holds a shared lock on
 # while it is open (SQLite's `UNIX_SHM_DMS`, its "dead-man switch": the 8 lock bytes from
@@ -68,6 +72,12 @@ SIDECAR_SUFFIXES: Final = ("-journal", "-wal", "-shm")
 # that crashed or a folder copied with its sidecars, whose index the next connection
 # rebuilds by rewriting `-shm`.
 SHM_DMS_BYTE: Final = 128
+# Where SQLite's locks lie in a database's main file (os_unix.c): the pending byte at
+# 1 GiB, the reserved byte after it, and the 510 bytes a shared lock takes one of. A
+# writer holds a write lock among them from the first change of its transaction to its
+# end, and so does a process that is rolling a journal back.
+LOCK_BYTES_OFFSET: Final = 0x40000000
+LOCK_BYTES_LENGTH: Final = 512
 # The wal-index header at the start of `-shm`: its change counter, frame count, page
 # count, salts, and checksums (https://sqlite.org/walformat.html, section 2.1). A commit
 # changes it even when the log is overwritten in place and keeps its size and salts.
@@ -350,6 +360,11 @@ class Observation:
     # log holds frames, the one state it decides.
     shm_in_use: bool
     observed_ns: int
+    # Whether a live journal is known to have no writer: no other process holds a write
+    # lock on the main file (:func:`_held_for_writing`), so the writer died inside its
+    # transaction and the journal is what SQLite calls hot. Only a look that can ask
+    # says yes.
+    journal_unowned: bool = False
 
     @property
     def journal_kind(self) -> JournalKind:
@@ -444,27 +459,51 @@ def _read_head(path: Path, size: int) -> bytes:
 _FLOCK_LAYOUTS: Final = {"linux": "hhqqi4x", "darwin": "qqihh"}
 
 
-def _index_in_use(fd: int) -> bool:
-    """Whether any other process holds a lock on the `-shm` byte :data:`SHM_DMS_BYTE`
-    through *fd*, which this process opened read-only and holds no lock through.
+def _lock_held_by_another(fd: int, kind: int, start: int, length: int) -> bool | None:
+    """Whether another process holds a lock that one of *kind* on *length* bytes of *fd*
+    from *start* would wait for; ``None`` when that cannot be asked here.
 
-    ``F_GETLK`` only asks: it takes no lock and changes nothing. When the platform's
-    layout is unknown or the question fails, the answer is no, so the reader takes the
-    private copy, which writes nothing beside the database.
+    ``F_GETLK`` only asks: it takes no lock and changes nothing. This process opened
+    *fd* read-only and holds no lock through it.
     """
     layout = _FLOCK_LAYOUTS.get(sys.platform)
     if fcntl is None or layout is None:
-        return False
+        return None
     if layout.startswith("hh"):
-        query = struct.pack(layout, fcntl.F_WRLCK, os.SEEK_SET, SHM_DMS_BYTE, 1, 0)
+        query = struct.pack(layout, kind, os.SEEK_SET, start, length, 0)
     else:
-        query = struct.pack(layout, SHM_DMS_BYTE, 1, 0, fcntl.F_WRLCK, os.SEEK_SET)
+        query = struct.pack(layout, start, length, 0, kind, os.SEEK_SET)
     try:
         answer = struct.unpack(layout, fcntl.fcntl(fd, fcntl.F_GETLK, query))
     except OSError:
+        return None
+    return (answer[0] if layout.startswith("hh") else answer[3]) != fcntl.F_UNLCK
+
+
+def _index_in_use(fd: int) -> bool:
+    """Whether any other process holds a lock on the `-shm` byte :data:`SHM_DMS_BYTE`
+    through *fd*.
+
+    When the platform's layout is unknown or the question fails, the answer is no, so
+    the reader takes the private copy, which writes nothing beside the database.
+    """
+    if fcntl is None:
         return False
-    kind = answer[0] if layout.startswith("hh") else answer[3]
-    return kind != fcntl.F_UNLCK
+    return _lock_held_by_another(fd, fcntl.F_WRLCK, SHM_DMS_BYTE, 1) is True
+
+
+def _held_for_writing(fd: int) -> bool:
+    """Whether another process may be writing the database whose main file is *fd*.
+
+    That is a write lock anywhere among SQLite's lock bytes: a transaction that has
+    changed something, a commit, or the rollback of a journal. Readers hold read locks
+    there, which a read lock does not wait for, so they do not count. Where it cannot
+    be asked the answer is yes: nothing is taken from under a writer nobody can see.
+    """
+    if fcntl is None:
+        return True
+    held = _lock_held_by_another(fd, fcntl.F_RDLCK, LOCK_BYTES_OFFSET, LOCK_BYTES_LENGTH)
+    return held is not False
 
 
 def _shm_in_use(path: Path) -> bool:

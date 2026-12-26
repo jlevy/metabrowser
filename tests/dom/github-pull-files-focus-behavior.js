@@ -219,7 +219,6 @@ async function run() {
           },
         };
       },
-      formatTime: (value) => value,
       page: () => null,
       open() {},
       leave: () => owner.focus(),
@@ -362,7 +361,6 @@ async function latePageAutoUpdate(mountFileTree) {
         new Promise((resolve) => {
           reads.push(resolve);
         }),
-      formatTime: (value) => value,
       page: () => null,
       open() {},
       leave: () => owner.focus(),
@@ -563,7 +561,6 @@ async function refreshingPaint(mountFileTree) {
             answerAsk = resolve;
           })
         : Promise.resolve({ status: 200, etag: null, body: reads.shift() }),
-    formatTime: (value) => value,
     page: () => null,
     open() {},
     leave() {},
@@ -690,7 +687,6 @@ async function walkClaims(mountFileTree) {
         })),
       },
     }),
-    formatTime: (value) => value,
     page: () => ({
       fileForPath: () => ({ kind: "file" }),
       showFile: (file, how) => {
@@ -855,7 +851,6 @@ async function scrollAnchoringAndHighlights(mountFileTree) {
         autoExpandFiles: 0,
         href: (file) => `/pull/7/files/${file}`,
         request: async () => reply,
-        formatTime: (value) => value,
         page: () => null,
         open() {},
         leave() {},
@@ -939,7 +934,6 @@ async function scrollAnchoringAndHighlights(mountFileTree) {
         autoExpandFiles: 500,
         href: (file) => `/pull/7/files/${file}`,
         request: () => new Promise((resolve) => reads.push(resolve)),
-        formatTime: (value) => value,
         page: () => null,
         open() {},
         leave() {},

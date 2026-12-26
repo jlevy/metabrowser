@@ -674,7 +674,7 @@ def _source(tree: CacheTree, scan: _Scan, name: str) -> _Source:
     for store in stores_at("cache_source"):
         verdict = store.check(tree.home, name)
         if verdict is not None and verdict.status in ("newer", "unknown"):
-            diagnostic = f"{store.relative_path}: {verdict.message}"
+            diagnostic = f"{store.relative_path(name)}: {verdict.message}"
             diagnostics.append(diagnostic)
             scan.diagnostics.append(f"{'/'.join(path)!r}: {diagnostic}")
     return _Source(

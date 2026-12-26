@@ -148,7 +148,7 @@ $ node tests/dom/github-pulls-panel-session.js
         "duration_ms": 300,
         "provider": "github_cli",
         "request_count": 3,
-        "response_body_bytes": 45891
+        "response_body_bytes": 62740
       }
     },
     {
@@ -744,7 +744,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "account_changed": "stale | degraded | activate:Retry | details=true | Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
     "gh_missing": "current | degraded | link:Install GitHub CLI | details=true | GitHub CLI is not installed. Showing the pull requests last loaded.",
     "cache_unwritable": "current | degraded | activate:Retry | details=true | Could not save the GitHub update. Showing the pull requests last loaded.",
-    "rate_limited": "current | degraded | none | details=true | GitHub rate limit reached. Next attempt after 2026-09-18T00:00:00.000Z. Showing the pull requests last loaded."
+    "rate_limited": "current | degraded | none | details=true | GitHub rate limit reached. Next attempt after 9/18/26, 12:00 AM. Showing the pull requests last loaded."
   },
   "hostile": {
     "number": 7,
@@ -1071,7 +1071,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a row with a current record is probed at once, and an unchanged probe fetches nothing",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         0,
@@ -1092,7 +1092,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a click on a row whose record is stale refreshes it at once",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         0,
@@ -1113,7 +1113,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "name": "a key stopping on a stale row refreshes it after the wait",
       "asked": [
         "GET /api/plugin/github/pull?number=7",
-        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+        "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
       ],
       "waits": [
         500,
@@ -1151,7 +1151,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       },
       "once let go": {
         "asked": [
-          "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538\"}"
+          "POST /api/plugin/github/pull-refresh {\"number\":7,\"held\":\"dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98\"}"
         ],
         "message": null,
         "revalidating": false
@@ -1614,11 +1614,14 @@ A visible demand aborts the background batch on its way, as disposal, a pause, o
 hidden page does before releasing its token, and each lane waits out a 6.5 s answer.
 A held batch whose rate limit has already reset backs off as any other hold does, and
 waits once for a reset still ahead.
+The rows in view are sampled after each paint, as the view samples them, so on a cold
+list with the walk held they are asked for as soon as the list is painted and wait for
+nothing the walk does.
 These virtual-clock values describe scheduler behavior, not browser paint latency.
 
 ```console
 $ node tests/dom/github-pr-prefetch-behavior.js
-{"catalogRows":24,"settledOwnershipReleases":3,"prefixOwnership":{"retained":3,"revoked":4},"latePassReceipts":["ready","partial","failed","busy","not_owner","invalid"],"hiddenBatches":[8,8,8],"busyAttemptsMs":[0,1000,3000,7000],"allVisibleReadyMs":12000,"recoveredAfterLongBusyMs":91000,"cachedAfterColdStart":24,"recoveredRaceAndRevision":[24,25],"recoveredTransientAndPartial":[24,24],"cachedPastPartialCohort":24,"cachedAfterReconnect":24,"completedBeforeDisconnect":8,"backgroundRequestsAfterCompletion":18,"passedOver":{"cached":16,"atMs":7000,"attempts":["open@3000","open@4000","all@9000","all@10000","all@41000"]},"preemption":{"visibleSentAfterMs":0,"backgroundAbortedAfterMs":0},"slowCoveredMs":51500,"giveUpMs":{"visible":10000,"background":30000},"tornDown":[{"exit":"dispose","abortedAfterMs":0,"released":1},{"exit":"pause","abortedAfterMs":0,"released":1},{"exit":"hide","abortedAfterMs":0,"released":1}],"staggeredFailures":[2,11,10],"heldBackoff":{"none":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"lapsedRateLimit":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"staleNetworkError":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"rateLimitAhead":{"asks":6,"gapsMs":[59000,2000,4000,8000,16000]}}}
+{"catalogRows":24,"settledOwnershipReleases":3,"prefixOwnership":{"retained":3,"revoked":4},"latePassReceipts":["ready","partial","failed","busy","not_owner","invalid"],"hiddenBatches":[8,8,8],"busyAttemptsMs":[0,1000,3000,7000],"allVisibleReadyMs":10120,"recoveredAfterLongBusyMs":91000,"cachedAfterColdStart":24,"recoveredRaceAndRevision":[24,25],"recoveredTransientAndPartial":[24,24],"cachedPastPartialCohort":24,"cachedAfterReconnect":24,"completedBeforeDisconnect":8,"backgroundRequestsAfterCompletion":18,"passedOver":{"cached":16,"atMs":7000,"attempts":["open@3000","open@4000","all@9000","all@10000","all@41000"]},"preemption":{"visibleSentAfterMs":0,"backgroundAbortedAfterMs":0},"slowCoveredMs":49060,"giveUpMs":{"visible":10000,"background":30000},"tornDown":[{"exit":"dispose","abortedAfterMs":0,"released":1},{"exit":"pause","abortedAfterMs":0,"released":1},{"exit":"hide","abortedAfterMs":0,"released":1}],"staggeredFailures":[2,11,10],"heldBackoff":{"none":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"lapsedRateLimit":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"staleNetworkError":{"asks":8,"gapsMs":[1000,2000,4000,8000,16000,30000,30000]},"rateLimitAhead":{"asks":6,"gapsMs":[59000,2000,4000,8000,16000]}},"laneHolds":{"listedAtMs":40000,"viewBatchesAskedAfterMs":[60,1120,2180]}}
 ? 0
 ```
 

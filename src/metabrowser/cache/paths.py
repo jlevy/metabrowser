@@ -11,6 +11,7 @@ from typing import Final, Literal
 
 from metabrowser.cache.identity import is_slug, is_store_key
 from metabrowser.cache.locks import is_entry_name
+from metabrowser.cache.providers import provider_store_format
 from metabrowser.config_file import CONFIG_MAX_BYTES, CONFIG_RECORD
 
 CACHE_ROOT: Final = "."
@@ -23,6 +24,18 @@ SOURCES: Final = "sources"
 REPOSITORY_STORES: Final = "repos"
 # The bare repository inside a store, and inside a staging entry that becomes one.
 REPOSITORY_GIT: Final = "repository.git"
+# The directory, in a source, of its provider stores: one for each provider format, named
+# by the format's id. This is the one spelling of it, here and in every test
+# (``tests/test_provider_store_paths.py``).
+PROVIDER_STORES: Final = "provider"
+# Where every version before provider stores keeps the same data: one directory for all
+# of them. Those versions own it. This one never creates, writes, or removes anything in
+# it, short of removing the whole source.
+_LEGACY_PULLS: Final = "pulls"
+_CATALOG: Final = "catalog.sqlite3"
+# What a provider store records of its own birth, beside its catalog
+# (``builtin_plugins/github/provider_seed.py``).
+_BIRTH_RECORD: Final = "format.json"
 STAGING_LOCKS: Final = "locks/staging"
 # The GitHub URL grammar's ``^[1-9][0-9]{0,9}$``.
 MAX_PULL_REQUEST_NUMBER: Final = 9_999_999_999
@@ -48,22 +61,94 @@ def source_record(slug: str, name: SourceRecordName) -> str:
     return f"{source_directory(slug)}/{name}"
 
 
-def source_pulls_directory(slug: str) -> str:
-    """Return ``sources/<slug>/pulls``, where a provider keeps its WAL catalog and blobs."""
+def source_provider_stores(slug: str) -> str:
+    """Return ``sources/<slug>/provider``, which holds one store for each provider format."""
 
-    return f"{source_directory(slug)}/pulls"
+    return f"{source_directory(slug)}/{PROVIDER_STORES}"
+
+
+def provider_store_directory(slug: str, format_id: str) -> str:
+    """Return ``sources/<slug>/provider/<format_id>``, the store of one provider format.
+
+    A build writes only the store of its own format (:func:`source_pulls_directory`). It
+    names another format's to read it once, when its own store is born
+    (``builtin_plugins/github/provider_seed.py``).
+    """
+
+    if not is_entry_name(format_id):
+        raise ValueError("a provider format id is not an entry name")
+    return f"{source_provider_stores(slug)}/{format_id}"
+
+
+def provider_store_catalog(slug: str, format_id: str) -> str:
+    """Return the catalog in :func:`provider_store_directory`."""
+
+    return f"{provider_store_directory(slug, format_id)}/{_CATALOG}"
+
+
+def provider_store_blobs(slug: str, format_id: str) -> str:
+    """Return ``blobs`` in :func:`provider_store_directory`."""
+
+    return f"{provider_store_directory(slug, format_id)}/blobs"
+
+
+def provider_store_birth(slug: str, format_id: str) -> str:
+    """Return ``format.json`` in :func:`provider_store_directory`, the record of its birth."""
+
+    return f"{provider_store_directory(slug, format_id)}/{_BIRTH_RECORD}"
+
+
+def source_pulls_directory(slug: str) -> str:
+    """Return ``sources/<slug>/provider/<format-id>``, this build's provider store.
+
+    A provider keeps its WAL catalog and its blobs there. The format id
+    (:func:`~metabrowser.cache.providers.provider_store_format`) names every shape the
+    build persists, so a build with other shapes has another directory, and no build
+    refuses, upgrades, writes, or replaces what a different one wrote. Every caller that
+    asks for the provider's directory gets this one, whichever build it runs in.
+    """
+
+    return provider_store_directory(slug, provider_store_format())
 
 
 def source_pulls_catalog(slug: str) -> str:
-    """Return ``sources/<slug>/pulls/catalog.sqlite3``."""
+    """Return the catalog of this build's provider store, ``catalog.sqlite3`` in it."""
 
-    return f"{source_pulls_directory(slug)}/catalog.sqlite3"
+    return f"{source_pulls_directory(slug)}/{_CATALOG}"
 
 
 def source_pulls_blobs(slug: str) -> str:
-    """Return ``sources/<slug>/pulls/blobs``, the content-addressed Tier 2 blob root."""
+    """Return ``blobs`` in this build's provider store, the content-addressed Tier 2 root."""
 
     return f"{source_pulls_directory(slug)}/blobs"
+
+
+def source_pulls_birth(slug: str) -> str:
+    """Return ``format.json`` in this build's provider store, the record of its birth."""
+
+    return provider_store_birth(slug, provider_store_format())
+
+
+def legacy_pulls_directory(slug: str) -> str:
+    """Return ``sources/<slug>/pulls``, the store of the versions before provider stores.
+
+    Nothing in this build writes there (:data:`_LEGACY_PULLS`). The name is for what
+    reads it and for the tests that prove it is left byte for byte.
+    """
+
+    return f"{source_directory(slug)}/{_LEGACY_PULLS}"
+
+
+def legacy_pulls_catalog(slug: str) -> str:
+    """Return ``sources/<slug>/pulls/catalog.sqlite3``, the catalog of that legacy store."""
+
+    return f"{legacy_pulls_directory(slug)}/{_CATALOG}"
+
+
+def legacy_pulls_blobs(slug: str) -> str:
+    """Return ``sources/<slug>/pulls/blobs``, the payloads of that legacy store."""
+
+    return f"{legacy_pulls_directory(slug)}/blobs"
 
 
 def store_directory(store_key: str) -> str:
@@ -100,6 +185,7 @@ __all__ = [
     "CONFIG_RECORD",
     "LAYOUT_RECORD",
     "MAX_PULL_REQUEST_NUMBER",
+    "PROVIDER_STORES",
     "PULL_LIST_NAMES",
     "PullListName",
     "REPOSITORY_GIT",
@@ -107,7 +193,16 @@ __all__ = [
     "SOURCES",
     "STAGING",
     "STAGING_LOCKS",
+    "legacy_pulls_blobs",
+    "legacy_pulls_catalog",
+    "legacy_pulls_directory",
+    "provider_store_birth",
+    "provider_store_blobs",
+    "provider_store_catalog",
+    "provider_store_directory",
     "source_directory",
+    "source_provider_stores",
+    "source_pulls_birth",
     "source_pulls_blobs",
     "source_pulls_catalog",
     "source_pulls_directory",

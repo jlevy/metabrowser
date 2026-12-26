@@ -114,7 +114,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             },
             "all": {
               "type": "pull-request",
@@ -144,7 +150,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             }
           }
         }
@@ -234,7 +246,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             },
             "all": {
               "type": "pull-request",
@@ -264,7 +282,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             }
           }
         }
@@ -370,7 +394,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             },
             "all": {
               "type": "pull-request",
@@ -400,7 +430,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             }
           }
         },
@@ -463,7 +499,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             },
             "closed": {
               "type": "pull-request",
@@ -493,7 +535,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             },
             "all": {
               "type": "pull-request",
@@ -523,7 +571,13 @@
                 "sha": "0000000000000000000000000000000000000000",
                 "repository": "octo/demo"
               },
-              "labels": []
+              "labels": [],
+              "assignees": [],
+              "milestone": null,
+              "comments_count": 0,
+              "reactions_count": 0,
+              "review_decision": null,
+              "author_association": "contributor"
             }
           }
         }

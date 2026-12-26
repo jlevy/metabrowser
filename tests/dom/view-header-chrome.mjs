@@ -1,13 +1,14 @@
 // Headless Chrome over one live `metab` server: a file's and a folder's view header
 // (docs/design-system.md, "View Headers") at several pane widths in both themes, with the
-// View on GitHub button in its corner (docs/design-system.md, "View on GitHub").
+// View on GitHub button after its title (docs/design-system.md, "View on GitHub").
 //
 // For each page it reads the header's rows, its ground and rules, the title's and the
 // metadata line's type, where the title's text and the line sit and their baselines, each
 // metadata item's box, and the button's; then it changes the line's values in place, as the
 // folder header's live refresh does (`folderHeaderSummaryHtml` in view-header.js), and
-// reads every box again. With each page it reads the top bar's rhythm across the divider
-// (RHYTHM_SOURCE). Then, in each theme: Up under the pointer and away, the button's menu
+// reads every box again, and it opens the button's menu and reads where it lies against
+// the main view (MENU_PLACED). With each page it reads the top bar's rhythm across the
+// divider (RHYTHM_SOURCE). Then, in each theme: Up under the pointer and away, the button's menu
 // opened with a click and walked with the keys, a page with no counterpart, and a commit's
 // page at a wide and a narrow pane. The caller (tests/test_view_header_chrome.py) judges
 // the record.
@@ -43,12 +44,12 @@ const PAGES = [
 ];
 // A file the checkout does not track, which has no counterpart on github.com.
 const ABSENT = "/view/docs/notes/draft.txt";
-// The commit's page at a pane where its reading column ends short of the corner, and one
+// The commit's page at a pane where its reading column ends short of the pane's end, and one
 // where it reaches it.
 const COMMIT_PANES = [1180, 480];
-// Names the heading row's whole width holds, at main views where the corner's room beside
-// the title's first line broke them mid-word (review A on #608), and one main view wide
-// enough for that room and the name beside it.
+// Names the heading row's whole width holds, at main views where the room the old corner
+// button took beside the title's first line broke them mid-word (review A on #608), and one
+// main view wide enough for that room and the name beside it.
 const BAND = [
   { pane: 480, href: "/view/CONTRIBUTING.md" },
   { pane: 560, href: "/view/docs/notes/arch-views-models-routes.md" },
@@ -99,13 +100,13 @@ async function serve() {
   };
 }
 
-// What a corner's View on GitHub button draws: its group's box, the hooks the macOS app reads
-// (mb-4wqh), its mark's box, its label's size, the inks and fills of its link and chevron
+// What a header's View on GitHub button draws: its group's box, the hooks the macOS app reads
+// (mb-4wqh), its mark's box, the inks and fills of its link and chevron
 // and its frame (`buttonInks`, apart from the header's own `inks`), and the tokens they
 // should resolve to, read from a probe painted with each. As a function's source, so READ
 // and COMMIT_READ share it in the page.
-const BUTTON_SOURCE = `(corner) => {
-  const button = corner ? corner.querySelector(':scope > .counterpart') : null;
+const BUTTON_SOURCE = `(slot) => {
+  const button = slot ? slot.querySelector(':scope > .counterpart') : null;
   if (!button) return { button: null, hooks: null, buttonInks: null, want: null, markBox: null };
   const round = (n) => Math.round(n * 100) / 100;
   const box = (el) => {
@@ -128,14 +129,13 @@ const BUTTON_SOURCE = `(corner) => {
   const more = button.querySelector('.counterpart-more');
   const paint = (el) => ({ ink: getComputedStyle(el).color, fill: getComputedStyle(el).backgroundColor });
   const frame = getComputedStyle(group);
-  const label = button.querySelector('.counterpart-label');
   return {
     button: box(group),
     markBox: box(button.querySelector('.counterpart-mark svg')),
-    buttonFont: label ? getComputedStyle(label).fontSize : null,
     hooks: {
       root: button.hasAttribute('data-view-on-github'),
-      label: open ? open.textContent : null,
+      label: open ? open.getAttribute('aria-label') : null,
+      text: open ? open.textContent : null,
       open: open ? open.getAttribute('href') : null,
       openTarget: open ? open.getAttribute('target') : null,
       openRel: open ? open.getAttribute('rel') : null,
@@ -158,7 +158,7 @@ const BUTTON_SOURCE = `(corner) => {
       border: resolved('borderTopColor', 'var(--viz-border)'),
       surface: resolved('backgroundColor', 'var(--viz-surface)'),
       radius: resolved('borderTopLeftRadius', 'var(--radius-pill)'),
-      glyph: resolved('width', 'var(--icon-glyph)'),
+      glyph: resolved('width', 'var(--counterpart-icon-size)'),
       chipFont: resolved('fontSize', 'var(--ui-small-font-size)'),
     },
   };
@@ -167,9 +167,8 @@ const BUTTON_SOURCE = `(corner) => {
 // The top bar's rhythm across the divider (mb-ch82, mb-tatf, mb-tl7p): the navigation's
 // path row, its rule, and its name's baseline; the Metabrowser menu's gear's center; and in
 // the main view's header *scope*, the
-// eyebrow's rule and its address's baseline, Up's box and paint at rest, the title's first
-// line's baseline and the View on GitHub label's, and the room the title's first line leaves
-// the corner. Its own function, so READ and COMMIT_READ share it in the page.
+// eyebrow's rule and its address's baseline, Up's box and paint at rest, and the title's
+// first line's baseline. Its own function, so READ and COMMIT_READ share it in the page.
 const RHYTHM_SOURCE = `(scope) => {
   const round = (n) => Math.round(n * 100) / 100;
   const box = (el) => {
@@ -213,7 +212,6 @@ const RHYTHM_SOURCE = `(scope) => {
   const name = nav && nav.querySelector('.header-path');
   const eyebrow = scope && scope.querySelector(':scope > .view-header-eyebrow');
   const up = eyebrow && eyebrow.querySelector('.folder-up');
-  const group = scope && scope.querySelector('.view-header-title-group');
   return {
     navRow: box(nav),
     navRule: rule(nav),
@@ -224,9 +222,6 @@ const RHYTHM_SOURCE = `(scope) => {
     upBox: box(up),
     upRest: up ? { border: getComputedStyle(up).borderTopColor, ground: getComputedStyle(up).backgroundColor } : null,
     titleBaseline: firstBaseline(scope && scope.querySelector('.page-heading')),
-    labelBaseline: firstBaseline(scope && scope.querySelector('.view-header-end .counterpart-label')),
-    // A room not drawn, display: none, still computes its width.
-    titleRoom: group ? (getComputedStyle(group, '::before').display === 'none' ? 0 : parseFloat(getComputedStyle(group, '::before').width) || 0) : null,
   };
 }`;
 // Up's paint once its transitions have run.
@@ -292,7 +287,7 @@ const READ = `(() => {
   return {
     // The tokens the layout is held to, as the page resolves them.
     tokens: Object.fromEntries(
-      ["--pane-header-row-height", "--view-header-line-height", "--view-header-padding-top", "--view-header-padding-bottom", "--page-title-gap", "--page-title-font-size", "--body-font-size", "--nav-font-size", "--view-header-up-size", "--view-header-corner-inset-top", "--view-header-corner-inset-end", "--view-header-corner-height", "--view-header-corner-room", "--content-padding-x"].map((name) => [name, token(name)]),
+      ["--pane-header-row-height", "--view-header-line-height", "--view-header-padding-top", "--view-header-padding-bottom", "--page-title-gap", "--page-title-font-size", "--body-font-size", "--nav-font-size", "--view-header-up-size", "--view-header-counterpart-height", "--view-header-counterpart-width", "--content-padding-x"].map((name) => [name, token(name)]),
     ),
     paneWidth: Math.round(pane.getBoundingClientRect().width),
     // The width the main view's container queries test, kpress-doc's: its content box.
@@ -327,6 +322,18 @@ const READ = `(() => {
     titleBaseline: baseline(title),
     lineBaseline: baseline(q('.view-header-line .file-header-size')),
     end: box(q('.view-header-end')),
+    // The slot as it is before the server answers: an empty copy of it put beside it for
+    // the read, which holds the width the slot keeps from first paint.
+    pendingEnd: (() => {
+      const end = q('.view-header-end');
+      if (!end) return null;
+      const probe = end.cloneNode(false);
+      probe.removeAttribute('data-counterpart-state');
+      end.after(probe);
+      const held = box(probe);
+      probe.remove();
+      return held;
+    })(),
     endMarked: q('.view-header-end') ? q('.view-header-end').hasAttribute('data-counterpart') : null,
     eyebrowRoom: q('.view-header-eyebrow') ? parseFloat(style(q('.view-header-eyebrow')).paddingInlineEnd) : null,
     addressBox: box(q('.view-header-eyebrow .file-header-path')),
@@ -369,7 +376,18 @@ const MENU_OPEN = `(() => {
   const r = more.getBoundingClientRect();
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 })()`;
+// The main view's box that shows its content: the pane's padding box, less its scrollbar's
+// gutter, which clips what runs past it. As a function's source, so MENU_READ and
+// MENU_PLACED share it in the page.
+const VIEW_SOURCE = `() => {
+  const pane = document.getElementById('preview-pane');
+  const r = pane.getBoundingClientRect();
+  const left = r.left + pane.clientLeft;
+  const round = (n) => Math.round(n * 100) / 100;
+  return { left: round(left), right: round(left + pane.clientWidth) };
+}`;
 const MENU_READ = `(() => {
+  const VIEW = ${VIEW_SOURCE};
   const root = document.querySelector('#preview-pane > .file-header .counterpart');
   const menu = root.querySelector('.counterpart-menu');
   const more = root.querySelector('.counterpart-more');
@@ -392,6 +410,7 @@ const MENU_READ = `(() => {
     expanded: more.getAttribute('aria-expanded'),
     menu: menu.hidden ? null : box(menu),
     group: box(root.querySelector('.counterpart-group')),
+    view: VIEW(),
     viewport: { width: innerWidth, height: innerHeight },
     items: items.map((item) => {
       const b = box(item);
@@ -402,34 +421,56 @@ const MENU_READ = `(() => {
     focus: active === more ? 'chevron' : items.includes(active) ? active.textContent.trim() : (active ? active.tagName : null),
   };
 })()`;
-// A page whose answer says it has no counterpart: the corner, whether the answer has come,
-// and what it holds.
+// Where the menu of the one button in the main view opens on this page and at this width:
+// MENU_TOGGLE clicks its chevron, which opens the menu and, clicked again, closes it, and
+// MENU_PLACED reads the open menu's box, the button's, the main view's, and how the menu
+// was aligned.
+const MENU_TOGGLE = `(() => {
+  document.querySelector('#preview-pane .view-header-end > .counterpart .counterpart-more').click();
+  return true;
+})()`;
+const MENU_PLACED = `(() => {
+  const VIEW = ${VIEW_SOURCE};
+  const root = document.querySelector('#preview-pane .view-header-end > .counterpart');
+  const menu = root.querySelector('.counterpart-menu');
+  const round = (n) => Math.round(n * 100) / 100;
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: round(r.left), top: round(r.top), right: round(r.right), bottom: round(r.bottom), width: round(r.width), height: round(r.height) };
+  };
+  return {
+    menu: menu.hidden ? null : box(menu),
+    group: box(root.querySelector('.counterpart-group')),
+    view: VIEW(),
+    align: menu.dataset.align ?? 'start',
+  };
+})()`;
+// A page whose answer says it has no counterpart: its slot, whether the answer has come,
+// and what the slot holds.
 const ABSENT_READ = `(() => {
   const header = document.querySelector('#preview-pane > .file-header');
-  const corner = header && header.querySelector('.view-header-end');
+  const slot = header && header.querySelector('.view-header-end');
   const eyebrow = header && header.querySelector('.view-header-eyebrow');
   return {
     answered: performance.getEntriesByType('resource').some((entry) => entry.name.includes('/api/counterpart?')),
-    marked: corner ? corner.hasAttribute('data-counterpart') : null,
-    children: corner ? corner.children.length : null,
+    marked: slot ? slot.hasAttribute('data-counterpart') : null,
+    state: slot ? slot.getAttribute('data-counterpart-state') : null,
+    display: slot ? getComputedStyle(slot).display : null,
+    children: slot ? slot.children.length : null,
     eyebrowRoom: eyebrow ? parseFloat(getComputedStyle(eyebrow).paddingInlineEnd) : null,
     // The gutter at this window, which steps up in wider ones (styles.css).
     gutter: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--content-padding-x')),
-    titleRoom: (() => { const group = header && header.querySelector('.view-header-title-group'); return group ? parseFloat(getComputedStyle(group, '::before').width) || 0 : null; })(),
   };
 })()`;
-// A commit's page: its corner's button placed in the page, the page's box, and the room its
-// subject leaves the button, with where the subject's text ends. The page has one corner,
-// and the box it is placed in is its offset parent, whose class the test names: this
-// script names no commit view's class, since a script that spawns a process and names the
-// version-control tool as a word fails tests/test_git_hook_environment.py.
+// A commit's page: its one slot's button after the subject, the commit view that holds it
+// and its box, and where the subject's text ends.
 const COMMIT_READ = `(() => {
   const BUTTON = ${BUTTON_SOURCE};
   const RHYTHM = ${RHYTHM_SOURCE};
-  const corners = document.querySelectorAll('#preview-pane .view-header-end');
-  const corner = corners.length === 1 ? corners[0] : null;
-  const view = corner && corner.offsetParent;
-  const subject = corner && corner.parentElement.querySelector(':scope > .page-heading');
+  const slots = document.querySelectorAll('#preview-pane .view-header-end');
+  const slot = slots.length === 1 ? slots[0] : null;
+  const view = slot && slot.closest('.git-commit-view');
+  const subject = slot && slot.parentElement.querySelector(':scope > .page-heading');
   const round = (n) => Math.round(n * 100) / 100;
   const box = (el) => {
     if (!el) return null;
@@ -440,20 +481,21 @@ const COMMIT_READ = `(() => {
   if (subject) range.selectNodeContents(subject);
   const pane = document.getElementById('preview-pane');
   return {
-    // The corner's end inset at this window: the gutter, which steps up in wider ones.
-    cornerInsetEnd: getComputedStyle(document.documentElement).getPropertyValue('--view-header-corner-inset-end').trim(),
-    corners: corners.length,
+    slots: slots.length,
     viewClass: view ? view.className : null,
     view: box(view),
-    marked: corner ? corner.hasAttribute('data-counterpart') : null,
-    afterSubject: corner ? corner.previousElementSibling === subject : null,
-    subjectRoom: subject ? parseFloat(getComputedStyle(subject).paddingInlineEnd) : null,
+    marked: slot ? slot.hasAttribute('data-counterpart') : null,
+    afterSubject: slot ? slot.previousElementSibling === subject : null,
     subjectEnd: subject ? round(range.getBoundingClientRect().right) : null,
     paneScrolls: pane.scrollWidth > pane.clientWidth,
-    ...BUTTON(corner),
-    rhythm: RHYTHM(corner && corner.parentElement),
-    subject: box(subject),
-    firstLine: box(subject && subject.parentElement.querySelector(':scope > .page-header-line')),
+    ...BUTTON(slot),
+    rhythm: RHYTHM(slot && slot.parentElement),
+    subject: box(
+      subject && subject.parentElement?.classList.contains('git-commit-title-row')
+        ? subject.parentElement
+        : subject,
+    ),
+    firstLine: box(subject && subject.closest('.git-commit-header').querySelector(':scope > .page-header-line')),
   };
 })()`;
 
@@ -480,6 +522,16 @@ const RELABEL = (kind, step) => `(() => {
 
 async function main() {
   const server = await serve();
+  // Where the page's menu opens: opened, read a painted frame later, and closed again.
+  const placeMenu = async () => {
+    await browser.evaluate(MENU_TOGGLE);
+    await browser.evaluate(
+      "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => true)",
+    );
+    const placed = await browser.evaluate(MENU_PLACED);
+    await browser.evaluate(MENU_TOGGLE);
+    return placed;
+  };
   phase("server");
   const browser = await launchChrome(process.env.CHROME_BIN, {
     profiles: process.env.CHROME_PROFILES,
@@ -529,7 +581,7 @@ async function main() {
             );
             relabeled[step] = await browser.evaluate(READ);
           }
-          results.push({ ...page, theme, pane, settled, relabeled });
+          results.push({ ...page, theme, pane, settled, relabeled, placed: await placeMenu() });
         }
       }
       phase(`${theme} pages`);
@@ -636,7 +688,7 @@ async function main() {
       await browser.evaluate(frames);
       menu.steps.outside = await browser.evaluate(MENU_READ);
       menus.push(menu);
-      // A file the checkout does not track: its corner keeps the room and draws nothing.
+      // A file the checkout does not track: its slot gives its width back and draws nothing.
       await browser.send("Page.navigate", { url: `${server.base}${ABSENT}` });
       await browser.waitFor(
         "document.querySelector('#preview-pane > .file-header .view-header-age [class*=age-]') !== null && performance.getEntriesByType('resource').some((entry) => entry.name.includes('/api/counterpart?'))",
@@ -662,7 +714,12 @@ async function main() {
         await browser.evaluate(
           "document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).then(() => true)",
         );
-        commits.push({ theme, pane, ...(await browser.evaluate(COMMIT_READ)) });
+        commits.push({
+          theme,
+          pane,
+          ...(await browser.evaluate(COMMIT_READ)),
+          placed: await placeMenu(),
+        });
       }
       phase(theme);
     }

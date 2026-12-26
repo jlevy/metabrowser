@@ -1348,7 +1348,9 @@ async def api_source_link(request: Request) -> JSONResponse:
         )
     changed = False
     href = selection_view_href(selection, resolution.path, commit=resolution.commit)
-    if selection.kind in {"folder", "file"}:
+    if selection.kind == "file" or (
+        selection.kind == "folder" and selection.view not in {"issues", "pulls"}
+    ):
         try:
             changed, _session = await mirror.switch_pin(
                 ref=None, oid=resolution.commit, under=resolution.ref

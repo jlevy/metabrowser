@@ -575,9 +575,10 @@ def _beyond(loaded: set[str], baseline: set[str]) -> set[str]:
         ("https://github.com/octo/demo", 0),
         ("https://github.com/octo/demo/blob/main/docs/guide.md#L2", 0),
         ("https://github.com/octo/demo/pull/7/files", 0),
+        ("https://github.com/octo/demo/issues/5", 0),
         ("https://github.com/octo/demo/commit/1a2b3c4", 0),
         # Refused, and sources other than GitHub's: still nothing started or fetched.
-        ("https://github.com/octo/demo/issues/5", 3),
+        ("https://github.com/octo/demo/discussions/5", 3),
         ("https://example.com/octo/demo.git", 3),
         ("ssh://git@example.com/octo/demo.git", 3),
         ("ext::sh -c touch% pwned", 3),

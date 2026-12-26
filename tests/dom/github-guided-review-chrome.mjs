@@ -181,6 +181,7 @@ try {
   same("the tabs of a pull request with a guide", await evaluate(TABS), [
     "Guided Review",
     "Conversation",
+    "Commits",
     "Docs",
     "Changes",
     "Checks",
@@ -363,6 +364,7 @@ try {
   );
   same("the tabs of a pull request with no guide", await evaluate(TABS), [
     "Conversation",
+    "Commits",
     "Docs",
     "Changes",
     "Checks",

@@ -31,6 +31,7 @@ from metabrowser.builtin_plugins.github.pull_files_route import (
     pull_files_envelope,
 )
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
+from metabrowser.cache.paths import source_pulls_directory
 from tests.github_pull_fixture import (
     ANOTHER_READER,
     CANONICAL,
@@ -163,7 +164,7 @@ def _record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: Origin) -> 
 
         patched.setattr(gh, "gh_executable", lambda: None)
         recorded["failed gh_missing"] = _after(session.post({"number": TREE_PULL, "retry": True}))
-    pulls_directory = session.home / "sources" / repository.slug / "pulls"
+    pulls_directory = session.home / source_pulls_directory(repository.slug)
     pulls_directory.chmod(0o500)
     try:
         refused = session.post({"number": TREE_PULL, "retry": True})

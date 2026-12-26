@@ -1047,6 +1047,24 @@ class NetworkSlots:
         self.release()
 
 
+class SelectedSlots:
+    """*slots* as a reader's own job takes them: each entry waits ahead of automatic work.
+
+    Reusable, as :class:`NetworkSlots` is, because a job may take its slot once for each
+    page it reads. A generator context manager serves one ``async with``, and a second
+    entry raises.
+    """
+
+    def __init__(self, slots: NetworkSlots) -> None:
+        self._slots = slots
+
+    async def __aenter__(self) -> None:
+        await self._slots.acquire(selected=True)
+
+    async def __aexit__(self, *exc: object) -> None:
+        self._slots.release()
+
+
 class RefreshCoordinator:
     """Background jobs keyed by what they refresh, run at most *limit* at a time.
 
@@ -1223,15 +1241,10 @@ class RefreshCoordinator:
 
         return self._semaphore
 
-    @asynccontextmanager
-    async def selected_slot(self) -> AsyncGenerator[None]:
+    def selected_slot(self) -> SelectedSlots:
         """Give one selected checkout read the next available provider slot when due."""
 
-        await self._semaphore.acquire(selected=True)
-        try:
-            yield
-        finally:
-            self._semaphore.release()
+        return SelectedSlots(self._semaphore)
 
     def pulse_slot(self) -> NetworkSlots:
         """One of the dedicated slots for repository Pulse/Activity/Releases/Contributors jobs.
@@ -1243,15 +1256,10 @@ class RefreshCoordinator:
 
         return self._pulse_semaphore
 
-    @asynccontextmanager
-    async def selected_pulse_slot(self) -> AsyncGenerator[None]:
+    def selected_pulse_slot(self) -> SelectedSlots:
         """Give a reader-initiated Pulse/Activity/Releases retry the next dedicated slot."""
 
-        await self._pulse_semaphore.acquire(selected=True)
-        try:
-            yield
-        finally:
-            self._pulse_semaphore.release()
+        return SelectedSlots(self._pulse_semaphore)
 
     async def drain(self, *, timeout_s: float) -> None:
         """Wait until no job is left, at most *timeout_s* in all, for a one-shot command.

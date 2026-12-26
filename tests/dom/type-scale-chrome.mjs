@@ -312,7 +312,7 @@ try {
 
   // Commits: a row's author and age, the tally's age, and, in the narrowest pane, the age
   // whole while the author gives way.
-  await click(".nav-tab-bar .tab-btn:nth-child(3)");
+  await click('.nav-tab-bar .tab-btn[data-tab="git"]');
   await waitFor("document.querySelector('.git-graph-row .git-graph-age') !== null");
   const commits = "the Commits panel";
   await role(commits, "list text", ".git-graph-subject");

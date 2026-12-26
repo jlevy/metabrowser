@@ -4,9 +4,9 @@ One 1-point GraphQL query (``RepoPulseMeta``) fetches the repository's standing 
 (stars, forks, watchers, visibility, archived/template/fork/parent, description,
 homepage URL, license, topics, exact open issue and pull-request counts, default branch
 commit and CI rollup state, latest release, and recent releases) into the ``repo_metadata``
-table of the unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``,
-``CATALOG_SCHEMA = 7``). Oversized release descriptions (``>= 4096`` JSON-escaped UTF-8
-bytes) spill their full text to Tier 2
+table of the unified per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`). Oversized release descriptions
+(``>= 4096`` JSON-escaped UTF-8 bytes) spill their full text to Tier 2
 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` under
 ``kind="release-notes"``, reader-scoped ``entity_key="<reader>:release-<safe_id>"``,
 committed atomically pointer-last inside the same SQLite ``BEGIN IMMEDIATE`` transaction
@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import provider_format, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -73,12 +73,16 @@ from metabrowser.builtin_plugins.github.pull_record import (
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
+    RefreshHold,
+    RefreshVerdict,
     Unwritten,
     check_hold,
     failure_stamp,
     rate_hold,
     record_failure,
+    snapshot_verdict,
     source_matches,
+    verdict_hold,
 )
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     remaining_freshness as snapshot_freshness,
@@ -100,6 +104,8 @@ from metabrowser.mirror_refresh import RefreshCoordinator, refresh_coordinator
 from metabrowser.objects.common import (
     Actor,
     CommitSha,
+    IssueTypeSummary,
+    MilestoneSummary,
     UtcTimestamp,
     format_utc_timestamp,
 )
@@ -109,9 +115,12 @@ REPO_METADATA_ROUTE: Final = "/api/plugin/github/repo-metadata"
 # ``pull_stacks.STACK_FRESHNESS_S``): repository standing metadata changes slowly and a
 # reader's explicit retry still refreshes immediately when no rate-limit hold applies.
 REPO_METADATA_FRESH_FOR_S: Final = 300.0
-# Matches the GraphQL query bounds ``releases(first: 10)`` and ``repositoryTopics(first: 20)``.
+# Matches the GraphQL query bounds ``releases(first: 10)``, ``repositoryTopics(first: 20)``,
+# ``issueTypes(first: 20)``, and ``milestones(first: 20, states: OPEN)``.
 REPO_METADATA_MAX_RELEASES: Final = 10
 REPO_METADATA_MAX_TOPICS: Final = 20
+REPO_METADATA_MAX_ISSUE_TYPES: Final = 20
+REPO_METADATA_MAX_MILESTONES: Final = 20
 # Model 3 hybrid blob spillover threshold (spec: 4-16 KiB). Release descriptions at or
 # above 4 KiB (JSON-escaped UTF-8 bytes) spill their full text into ProviderBlobStore so
 # the SQLite row stays well below ``pull_catalog._CATALOG_VALUE_MAX_BYTES`` (160 KiB) even
@@ -141,11 +150,16 @@ _COMMIT_MAX_ATTEMPTS: Final = 4
 RELEASE_NOTES_BLOB_KIND: Final = "release-notes"
 RELEASE_NOTES_OWNER_METADATA: Final = "repo_metadata"
 RELEASE_NOTES_OWNER_RELEASES: Final = "repo_releases"
-REPO_METADATA_SCHEMA_VERSION: Final = 1
+REPO_METADATA_SCHEMA_VERSION: Final = provider_format.REPO_METADATA_SCHEMA_VERSION
 
 _COMMIT_SHA_RE: Final = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _SAFE_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SAFE_BLOB_KEY_RE: Final = re.compile(r"^release-[A-Za-z0-9_-]{1,64}$")
+_ISSUE_TYPE_COLOR_RE: Final = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_MILESTONE_STATES: Final[dict[str, Literal["open", "closed"]]] = {
+    "OPEN": "open",
+    "CLOSED": "closed",
+}
 _CI_STATES: Final[dict[str, Literal["success", "failure", "pending", "error", "expected"]]] = {
     "SUCCESS": "success",
     "FAILURE": "failure",
@@ -174,12 +188,25 @@ query RepoPulseMeta($owner: String!, $name: String!) {
     isArchived
     isTemplate
     isFork
+    hasIssuesEnabled
     parent { nameWithOwner url }
     stargazerCount
     forkCount
     watchers { totalCount }
     licenseInfo { spdxId key name }
     repositoryTopics(first: 20) { nodes { topic { name } } }
+    issueTypes(first: 20) { nodes { name color description } }
+    milestones(first: 20, states: OPEN) {
+      totalCount
+      nodes {
+        number
+        title
+        state
+        dueOn
+        openIssues: issues(states: OPEN) { totalCount }
+        closedIssues: issues(states: CLOSED) { totalCount }
+      }
+    }
     openIssues: issues(states: OPEN) { totalCount }
     openPullRequests: pullRequests(states: OPEN) { totalCount }
     defaultBranchRef {
@@ -268,11 +295,19 @@ class RepositoryStanding(_Model):
     is_archived: StrictBool
     is_template: StrictBool
     is_fork: StrictBool
+    has_issues_enabled: StrictBool = True
     parent: RepositoryParent | None = None
     description: str | None = None
     homepage_url: str | None = None
     license: RepositoryLicense | None = None
     topics: tuple[str, ...] = Field(default=(), max_length=REPO_METADATA_MAX_TOPICS)
+    issue_types: tuple[IssueTypeSummary, ...] = Field(
+        default=(), max_length=REPO_METADATA_MAX_ISSUE_TYPES
+    )
+    milestones: tuple[MilestoneSummary, ...] = Field(
+        default=(), max_length=REPO_METADATA_MAX_MILESTONES
+    )
+    milestones_total: int = Field(default=0, ge=0)
     open_issues: int = Field(ge=0)
     open_pull_requests: int = Field(ge=0)
     default_branch: str | None = None
@@ -339,6 +374,7 @@ class RepoMetadataEnvelope(TypedDict):
     fresh_for_s: float
     revision: str | None
     refreshing: bool
+    hold: RefreshHold | None
     last_refresh: dict[str, Any] | None
     repository: dict[str, Any] | None
     releases: list[dict[str, Any]]
@@ -606,6 +642,8 @@ def parse_repo_pulse_meta(
     is_archived = _strict_bool(repo.get("isArchived"))
     is_template = _strict_bool(repo.get("isTemplate"))
     is_fork = _strict_bool(repo.get("isFork"))
+    raw_has_issues = repo.get("hasIssuesEnabled")
+    has_issues_enabled = True if raw_has_issues is None else _strict_bool(raw_has_issues)
     raw_visibility = repo.get("visibility")
     visibility: Literal["public", "private", "internal"] = (
         _VISIBILITIES[raw_visibility]
@@ -677,6 +715,95 @@ def parse_repo_pulse_meta(
                         seen_topics.add(cleaned)
                         topics.append(cleaned)
 
+    issue_types: list[IssueTypeSummary] = []
+    seen_issue_types: set[str] = set()
+    raw_issue_types = repo.get("issueTypes")
+    if isinstance(raw_issue_types, Mapping):
+        type_nodes = raw_issue_types.get("nodes")
+        if isinstance(type_nodes, list):
+            for node in type_nodes:
+                if len(issue_types) >= REPO_METADATA_MAX_ISSUE_TYPES:
+                    break
+                if not isinstance(node, Mapping):
+                    continue
+                raw_type_name = node.get("name")
+                if not isinstance(raw_type_name, str) or not raw_type_name.strip():
+                    continue
+                type_name = cut_escaped(raw_type_name.strip(), 128)[0]
+                type_key = type_name.casefold()
+                if type_key in seen_issue_types:
+                    continue
+                seen_issue_types.add(type_key)
+                raw_color = node.get("color")
+                type_color: str | None = None
+                if isinstance(raw_color, str):
+                    candidate = raw_color.strip().lower()
+                    if _ISSUE_TYPE_COLOR_RE.fullmatch(candidate):
+                        type_color = candidate
+                issue_types.append(
+                    IssueTypeSummary(
+                        name=type_name,
+                        color=type_color,
+                        description=_optional_text(node.get("description"), 512),
+                    )
+                )
+
+    milestones: list[MilestoneSummary] = []
+    seen_milestones: set[int] = set()
+    milestones_total = 0
+    raw_milestones = repo.get("milestones")
+    if isinstance(raw_milestones, Mapping):
+        raw_total = raw_milestones.get("totalCount")
+        if raw_total is not None:
+            milestones_total = _non_negative_int(raw_total)
+        milestone_nodes = raw_milestones.get("nodes")
+        if isinstance(milestone_nodes, list):
+            for node in milestone_nodes:
+                if len(milestones) >= REPO_METADATA_MAX_MILESTONES:
+                    break
+                if not isinstance(node, Mapping):
+                    continue
+                raw_num = node.get("number")
+                raw_ms_title = node.get("title")
+                raw_ms_state = node.get("state")
+                if (
+                    type(raw_num) is not int
+                    or raw_num < 1
+                    or raw_num in seen_milestones
+                    or not isinstance(raw_ms_title, str)
+                    or not raw_ms_title.strip()
+                    or not isinstance(raw_ms_state, str)
+                    or raw_ms_state.upper() not in _MILESTONE_STATES
+                ):
+                    continue
+                seen_milestones.add(raw_num)
+                raw_open = node.get("openIssues")
+                raw_closed = node.get("closedIssues")
+                ms_open = (
+                    raw_open.get("totalCount")
+                    if isinstance(raw_open, Mapping)
+                    and type(raw_open.get("totalCount")) is int
+                    and raw_open["totalCount"] >= 0
+                    else None
+                )
+                ms_closed = (
+                    raw_closed.get("totalCount")
+                    if isinstance(raw_closed, Mapping)
+                    and type(raw_closed.get("totalCount")) is int
+                    and raw_closed["totalCount"] >= 0
+                    else None
+                )
+                milestones.append(
+                    MilestoneSummary(
+                        number=raw_num,
+                        title=cut_escaped(raw_ms_title.strip(), 256)[0],
+                        state=_MILESTONE_STATES[raw_ms_state.upper()],
+                        due_on=_normalize_timestamp(node.get("dueOn")),
+                        open_issues=ms_open,
+                        closed_issues=ms_closed,
+                    )
+                )
+
     default_branch: str | None = None
     default_branch_head_oid: str | None = None
     default_branch_ci_state: (
@@ -739,11 +866,15 @@ def parse_repo_pulse_meta(
         is_archived=is_archived,
         is_template=is_template,
         is_fork=is_fork,
+        has_issues_enabled=has_issues_enabled,
         parent=parent,
         description=_optional_text(repo.get("description"), _MAX_DESCRIPTION_BYTES),
         homepage_url=safe_http_url(repo.get("homepageUrl")),
         license=license_obj,
         topics=tuple(topics),
+        issue_types=tuple(issue_types),
+        milestones=tuple(milestones),
+        milestones_total=milestones_total,
         open_issues=open_issues,
         open_pull_requests=open_pull_requests,
         default_branch=default_branch,
@@ -865,6 +996,23 @@ def read_repo_metadata(
     return _decode_row(raw, source=source)
 
 
+def cached_has_issues_enabled(
+    home: Path,
+    slug: str,
+    source: str,
+    *,
+    reader: str | None = None,
+) -> bool | None:
+    """Return cached ``has_issues_enabled`` with zero disk side effects, or ``None`` if uncached."""
+    record = read_repo_metadata(home, slug, source, reader=reader)
+    if record is None or record.payload is None:
+        return None
+    stamp = last_refresh(home, source, record)
+    if stamp is not None and stamp.reader is not None and stamp.reader != record.reader:
+        return None
+    return bool(record.payload.repository.standing.has_issues_enabled)
+
+
 def read_release_notes(
     home: Path, slug: str, blob_key: str, *, reader: str
 ) -> ReleaseNotesBlob | None:
@@ -904,18 +1052,27 @@ def _rate_hold(repository: ListedRepository) -> PullRefreshStamp | None:
     return rate_hold(repository, last_refresh(repository.home, repository.source, record))
 
 
+def refresh_verdict(repository: ListedRepository, *, retry: bool = False) -> RefreshVerdict:
+    """What an ask for repository metadata gets now. Blocking, never calls ``gh``."""
+    record = read_repo_metadata(repository.home, repository.slug, repository.source)
+    return _verdict_at(repository, last_refresh(repository.home, repository.source, record), retry)
+
+
+def _verdict_at(
+    repository: ListedRepository, stamp: PullRefreshStamp | None, retry: bool
+) -> RefreshVerdict:
+    return snapshot_verdict(
+        held=rate_hold(repository, stamp),
+        retry=retry,
+        stamp=stamp,
+        fresh_for_s=REPO_METADATA_FRESH_FOR_S,
+        resources=("graphql",),
+    )
+
+
 def refresh_wanted(repository: ListedRepository, *, retry: bool = False) -> bool:
     """Whether an ask reads repository metadata from GitHub now. Blocking, never calls ``gh``."""
-    if _rate_hold(repository) is not None:
-        return False
-    if retry:
-        return True
-    record = read_repo_metadata(repository.home, repository.slug, repository.source)
-    stamp = last_refresh(repository.home, repository.source, record)
-    return (
-        remaining_freshness(stamp) == 0
-        and gh_budget.admission(("graphql",), now=pull_list.utc_now()).admitted
-    )
+    return refresh_verdict(repository, retry=retry) == "due"
 
 
 def _is_strictly_newer_timestamp(existing_at: str, incoming_at: str) -> bool:
@@ -1129,6 +1286,9 @@ def publish_repo_metadata(
             continue
         if committed:
             _UNWRITTEN.written(repository)
+            from metabrowser.builtin_plugins.github.catalog_query import _clear_caches_for_source
+
+            _clear_caches_for_source(str(home), slug)
             for replaced_sha, old_mtime in replaced_blobs:
                 unlink_unreferenced_blob_best_effort(
                     home,
@@ -1249,7 +1409,13 @@ def repo_metadata_envelope(
     record: RepoMetadataRecord | None = None,
     read_cache: bool = True,
 ) -> RepoMetadataEnvelope:
-    """Build the canonical ``GET /api/plugin/github/repo-metadata`` envelope."""
+    """Build the canonical ``GET /api/plugin/github/repo-metadata`` envelope.
+
+    Its ``hold`` is what the page's own automatic ask meets now, from the stamp this
+    envelope reads, whichever ask it answers: a reader's retry learns its own verdict from
+    the POST's ``refresh``, and never leaves the page a hold its automatic ask would not
+    meet.
+    """
     repository = view.repository
     if repository is None:
         return RepoMetadataEnvelope(
@@ -1262,6 +1428,7 @@ def repo_metadata_envelope(
             fresh_for_s=0.0,
             revision=None,
             refreshing=False,
+            hold=None,
             last_refresh=None,
             repository=None,
             releases=[],
@@ -1281,6 +1448,7 @@ def repo_metadata_envelope(
         and stamp.reader is not None
         and stamp.reader != loaded.reader
     )
+    hold = None if view.refreshing else verdict_hold(_verdict_at(repository, stamp, False))
     if loaded is None or loaded.payload is None or reader_mismatch:
         return RepoMetadataEnvelope(
             state="absent",
@@ -1292,6 +1460,7 @@ def repo_metadata_envelope(
             fresh_for_s=fresh_s,
             revision=None,
             refreshing=view.refreshing,
+            hold=hold,
             last_refresh=last_refresh_wire,
             repository=None,
             releases=[],
@@ -1309,6 +1478,7 @@ def repo_metadata_envelope(
         fresh_for_s=fresh_s,
         revision=loaded.revision or None,
         refreshing=view.refreshing,
+        hold=hold,
         last_refresh=last_refresh_wire,
         repository=loaded.payload.repository.model_dump(mode="json"),
         releases=[release.model_dump(mode="json") for release in loaded.payload.releases],
@@ -1349,6 +1519,8 @@ __all__ = [
     "REPO_METADATA_EXCERPT_BYTES",
     "REPO_METADATA_FRESH_FOR_S",
     "REPO_METADATA_INLINE_RELEASE_NOTES_BYTES",
+    "REPO_METADATA_MAX_ISSUE_TYPES",
+    "REPO_METADATA_MAX_MILESTONES",
     "REPO_METADATA_MAX_PAYLOAD_BYTES",
     "REPO_METADATA_MAX_RELEASES",
     "REPO_METADATA_MAX_RELEASE_NOTES_BYTES",
@@ -1366,6 +1538,7 @@ __all__ = [
     "RepositoryMetadataObject",
     "RepositoryParent",
     "RepositoryStanding",
+    "cached_has_issues_enabled",
     "compute_content_revision",
     "encode_release_notes_owners",
     "envelope_etag",
@@ -1377,6 +1550,7 @@ __all__ = [
     "read_repo_metadata",
     "read_view_record",
     "refresh_repo_metadata",
+    "refresh_verdict",
     "refresh_wanted",
     "release_notes_entity_key",
     "release_notes_owners",

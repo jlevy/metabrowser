@@ -30,15 +30,19 @@ from weakref import WeakKeyDictionary
 
 from metabrowser import event_log
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github.catalog_query import (
+    CatalogFacets,
+    CatalogFilterQuery,
+    empty_facets,
+    query_pulls_catalog,
+)
 from metabrowser.builtin_plugins.github.checkout import served_checkout
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import (
     MAX_WINDOW,
     CatalogRefreshTiming,
     CatalogState,
-    catalog_position,
     catalog_row,
-    catalog_window,
     read_catalog,
     read_catalog_refresh_timing,
     upgrade_catalog,
@@ -129,7 +133,9 @@ class PullListEnvelope(TypedDict):
     complete: bool
     truncated: bool
     limit: int
-    next_after: int | None
+    next_after: str | int | None
+    matched: int
+    facets: NotRequired[CatalogFacets]
     rows: list[dict[str, Any]]
     position: NotRequired[int | None]
 
@@ -138,8 +144,23 @@ class PullListEnvelope(TypedDict):
 class ListWindow:
     name: PullListName
     limit: int = DEFAULT_LIMIT
-    after: int | None = None
+    after: str | int | None = None
     at: int | None = None
+    filter_query: CatalogFilterQuery | None = None
+
+    def to_filter_query(self) -> CatalogFilterQuery:
+        if self.filter_query is not None:
+            return self.filter_query
+        return CatalogFilterQuery(
+            entity="pull",
+            state=self.name,
+            sort="updated",
+            order="desc",
+            limit=self.limit,
+            after=str(self.after) if self.after is not None else None,
+            at=self.at,
+            mode="window",
+        )
 
 
 # The lanes a list's ask may name (:mod:`.gh_lanes`): the Pulls tab's, for the list it
@@ -328,7 +349,9 @@ class ListFound:
     stamp: PullRefreshStamp | None
     listed: CatalogState | None
     rows: list[dict[str, Any]]
-    following: int | None
+    following: str | int | None
+    matched: int = 0
+    facets: CatalogFacets | None = None
     position: int | None = None
     refresh_timing: CatalogRefreshTiming | None = None
 
@@ -343,33 +366,40 @@ def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
     if repository is None:
         return None
     stamp = read_list_refresh(repository.home, repository.slug, "all")
-    if window.at is not None:
-        read = partial(
-            catalog_position, repository.home, repository.slug, window.at, limit=window.limit
-        )
-    else:
-        read = partial(
-            catalog_window,
-            repository.home,
-            repository.slug,
-            window.name,
-            limit=window.limit,
-            after=window.after,
-        )
-    listed, rows, marker = read()
+    query = window.to_filter_query()
+    listed, result = query_pulls_catalog(repository.home, repository.slug, repository.source, query)
     if listed is None:
         # Local preparation of an existing legacy cache is independent of refresh admission.
         with contextlib.suppress(PrivateStorageError, OSError, sqlite3.Error, ValueError):
             if upgrade_catalog(repository):
-                listed, rows, marker = read()
-    if listed is None or listed.source != repository.source:
-        return ListFound(stamp, None, [], None)
+                listed, result = query_pulls_catalog(
+                    repository.home, repository.slug, repository.source, query
+                )
+    if listed is None or result is None or listed.source != repository.source:
+        return ListFound(stamp, None, [], None, matched=0, facets=empty_facets("pull"))
     timing = read_catalog_refresh_timing(repository.home, repository.slug)
     if timing is not None and timing.epoch != listed.epoch:
         timing = None
-    if window.at is not None:
-        return ListFound(stamp, listed, rows, None, position=marker, refresh_timing=timing)
-    return ListFound(stamp, listed, rows, marker, refresh_timing=timing)
+    if query.at is not None:
+        return ListFound(
+            stamp,
+            listed,
+            result.rows,
+            None,
+            matched=result.matched,
+            facets=result.facets,
+            position=result.position,
+            refresh_timing=timing,
+        )
+    return ListFound(
+        stamp,
+        listed,
+        result.rows,
+        result.next_after,
+        matched=result.matched,
+        facets=result.facets,
+        refresh_timing=timing,
+    )
 
 
 def pull_list_envelope(view: ListView, window: ListWindow) -> PullListEnvelope:
@@ -408,8 +438,11 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
         truncated=False,
         limit=window.limit,
         next_after=None,
+        matched=0,
         rows=[],
     )
+    if window.limit > 0:
+        empty["facets"] = empty_facets("pull")
     if window.at is not None:
         empty["position"] = found.position if found is not None else None
     repository = view.repository
@@ -433,7 +466,7 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
     if found.refresh_timing is not None:
         empty["refresh_timing"] = found.refresh_timing.wire()
     checked_at = _checked_at(listed, view)
-    return {
+    envelope: PullListEnvelope = {
         **empty,
         "state": _state(listed, stamp, checked_at),
         "reason": None,
@@ -451,15 +484,38 @@ def list_envelope(view: ListView, found: ListFound | None, window: ListWindow) -
         "complete": listed.done["all"],
         "truncated": listed.truncated,
         "next_after": found.following,
+        "matched": found.matched,
         "rows": found.rows,
     }
+    if window.limit > 0:
+        envelope["facets"] = found.facets if found.facets is not None else empty_facets("pull")
+    return envelope
 
 
 def envelope_etag(envelope: PullListEnvelope, window: ListWindow) -> str:
     # Without ``checked_at``, which every unchanged probe moves and no reader of a ``304``
     # needs: ``state`` says what it decides.
+    query = window.to_filter_query()
+    stable_query = {
+        "state": query.state,
+        "substate": query.substate,
+        "q": query.q,
+        "author": query.author,
+        "labels": list(query.labels),
+        "assignee": query.assignee,
+        "milestone": query.milestone,
+        "review": query.review,
+        "sort": query.sort,
+        "order": query.order,
+        "limit": query.limit,
+        "after": query.after,
+        "at": query.at,
+    }
     digest = hashlib.sha256(
-        json.dumps({**envelope, "checked_at": None, "after": window.after}, sort_keys=True).encode()
+        json.dumps(
+            {**envelope, "checked_at": None, "after": window.after, "_query": stable_query},
+            sort_keys=True,
+        ).encode()
     ).hexdigest()
     return build_scoped_etag(f"pulls-{digest[:32]}")
 

@@ -127,6 +127,19 @@ def test_pure_activity_model_fragments_day_sections_feed_rows_and_notices(
     }
     assert step["rateLimitedNotice"]["show"] is True
     assert step["rateLimitedNotice"]["actionLabel"] == "Retry"
+    # Held GitHub activity is never described as on its way; the notice says why instead.
+    held = step["heldGithubActivity"]
+    assert "refreshes" not in (held["coverageSummary"] or "")
+    assert held["notice"]["show"] is True
+    assert held["notice"]["severity"] == "warning"
+    assert held["notice"]["message"] == held["expected"]
+    assert "cache" not in held["notice"]["message"].lower()
+    assert held["notice"]["actionLabel"] == "Retry"
+    in_flight = step["inFlightGithubActivity"]
+    assert in_flight == {
+        "coverageSummary": "Showing local Git activity while GitHub activity refreshes.",
+        "showNotice": False,
+    }
 
 
 def test_shared_updates_projection_preferred_view_and_counterpart_activity(
@@ -217,6 +230,13 @@ def test_mounted_streamlined_activity_view_lifecycle_disclosures_pagination_and_
         "coverageSummary": "Local Git only",
         "noticeCount": 0,
     }
+    # The automatic POST that stale GitHub activity sends is in flight between its read
+    # and its answer; an answer that leaves the shown revision alone is no new activity,
+    # so the feed is not read again for it.
+    stale = step["staleNotDue"]
+    assert stale["posts"] == 1
+    assert stale["whilePosting"]["feedReads"] == 1
+    assert stale["feedReadsAfter"] == stale["whilePosting"]["feedReads"]
 
 
 def test_overview_shared_updates_upgrade_and_contributors_activity_handoff(
@@ -345,3 +365,37 @@ def test_activity_mount_settlement_after_overview_preload_and_stale_load_more_re
     assert step["freshPage2Calls"] == 1
     assert step["rowsAfterStaleLoadMore"] == 4
     assert step["spuriousPage2AfterSupersede"] == 0
+
+
+def test_activity_model_issue_url_localization_verifies_repo_number_and_anchor() -> None:
+    require_node()
+    model_path = ROOT / "src" / "metabrowser" / "builtin_plugins" / "folder" / "activity-model.js"
+    script = (
+        f"import({json.dumps(model_path.as_uri())}).then((m) => {{\n"
+        "  const base = { type: 'event', kind: 'issue-comment', title: 'Comment', updated_at: '2026-12-20T00:00:00Z', subject: { type: 'issue', id: '42' } };\n"
+        "  const repo = { owner: 'octo', name: 'demo' };\n"
+        "  const out = {\n"
+        "    sameRepo: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/42#issuecomment-910001' }, { repository: repo }),\n"
+        "    crossRepo: m.describeFeedRow({ ...base, href: 'https://github.com/other/repo/issues/42#issuecomment-910001' }, { repository: repo }),\n"
+        "    wrongNumber: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/99' }, { repository: repo }),\n"
+        "    zeroAnchor: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/42#issuecomment-0' }, { repository: repo }),\n"
+        "    noRepo: m.describeFeedRow({ ...base, href: 'https://github.com/octo/demo/issues/42' }),\n"
+        "  };\n"
+        "  process.stdout.write(JSON.stringify(Object.fromEntries(Object.entries(out).map(([k, v]) => [k, { href: v.href, external: v.external }]))));\n"
+        "});\n"
+    )
+    result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "sameRepo": {"href": "/issue/42#issuecomment-910001", "external": False},
+        "crossRepo": {
+            "href": "https://github.com/other/repo/issues/42#issuecomment-910001",
+            "external": True,
+        },
+        "wrongNumber": {"href": "https://github.com/octo/demo/issues/99", "external": True},
+        "zeroAnchor": {
+            "href": "https://github.com/octo/demo/issues/42#issuecomment-0",
+            "external": True,
+        },
+        "noRepo": {"href": "https://github.com/octo/demo/issues/42", "external": True},
+    }

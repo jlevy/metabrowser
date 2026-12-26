@@ -28,6 +28,7 @@
 
 (() => {
   /** @typedef {"open" | "closed" | "merged" | "draft"} PullState */
+  /** @typedef {"open" | "completed" | "not_planned"} IssueState */
   /** @typedef {MetabrowserLinkPreview} Summary */
   /**
    * The object an in-app link opens, as the card's registry names it.
@@ -40,6 +41,8 @@
    *   target: {path: string, query?: string, fragment?: string},
    * }} PathSubject
    * @typedef {{kind: "pulls"}} PullsSubject
+   * @typedef {{kind: "issue", number: number}} IssueSubject
+   * @typedef {{kind: "issues"}} IssuesSubject
    */
   /**
    * @typedef {Pick<MetabrowserPublicSdk,
@@ -64,6 +67,8 @@
    *   provide(kind: "commit", provider: Provider<CommitSubject>): void,
    *   provide(kind: "file" | "folder", provider: Provider<PathSubject>): void,
    *   provide(kind: "pulls", provider: Provider<PullsSubject>): void,
+   *   provide(kind: "issue", provider: Provider<IssueSubject>): void,
+   *   provide(kind: "issues", provider: Provider<IssuesSubject>): void,
    * }} Registry
    */
 
@@ -582,6 +587,172 @@
     return settled([mb.ensureKindAssets("pull-request-list")]);
   }
 
+  // ── Issues ─────────────────────────────────────────────────
+
+  /** @type {Map<number, {at: number, summary: Summary | null}>} */
+  const issueSummaries = new Map();
+  /** @type {Map<number, Promise<Summary | null>>} */
+  const issueReads = new Map();
+  /** @type {Map<number, true>} */
+  const warmedIssues = new Map();
+
+  /**
+   * An issue's title and 3-way state, from the issues catalog's exact-number search
+   * (`GET /api/plugin/github/issues?q=<n>`): cache-only and bounded identically to pulls.
+   *
+   * @param {IssueSubject} subject
+   * @param {{mb: Sdk}} how
+   * @returns {Promise<Summary | null>}
+   */
+  function summarizeIssue(subject, { mb }) {
+    const { number } = subject;
+    const kept = keptIssue(number);
+    if (kept !== undefined) {
+      return Promise.resolve(kept);
+    }
+    let read = issueReads.get(number);
+    if (read === undefined) {
+      const reading = readIssue(mb, number);
+      issueReads.set(number, reading);
+      void reading.then(() => issueReads.delete(number));
+      read = reading;
+    }
+    return read;
+  }
+
+  /**
+   * @param {number} number
+   * @returns {Summary | null | undefined}
+   */
+  function keptIssue(number) {
+    const kept = issueSummaries.get(number);
+    if (kept === undefined) {
+      return undefined;
+    }
+    if (Date.now() - kept.at >= REUSE_MS) {
+      issueSummaries.delete(number);
+      return undefined;
+    }
+    remember(issueSummaries, number, kept);
+    return kept.summary;
+  }
+
+  /**
+   * @param {Sdk} mb
+   * @param {number} number
+   * @returns {Promise<Summary | null>}
+   */
+  async function readIssue(mb, number) {
+    const at = Date.now();
+    /** @type {PluginData} */
+    let answer;
+    try {
+      answer = await mb.fetchPluginData("github", "issues", { q: String(number), mode: "quick" });
+    } catch {
+      return null;
+    }
+    const rows = Array.isArray(answer.rows) ? answer.rows : [];
+    const row = rows.find(
+      (/** @type {unknown} */ candidate) =>
+        typeof candidate === "object" &&
+        candidate !== null &&
+        /** @type {{number?: unknown}} */ (candidate).number === number,
+    );
+    let summary = row === undefined ? null : issueCard(row);
+    let cacheable = summary !== null || (answer.complete === true && answer.refreshing !== true);
+    if (summary === null) {
+      // Autolinked bare `#N` references route through `/issue/<n>` even when N is a pull
+      // request. Fall back to the cached pulls catalog so hovering `#N` for a cached PR
+      // shows its real title and PR state instead of a bare "Issue #N" card.
+      let pullSummary = keptPull(number);
+      if (pullSummary === undefined) {
+        pullSummary = await readPull(mb, number);
+      }
+      if (pullSummary !== null) {
+        summary = pullSummary;
+        cacheable = true;
+      } else if (keptPull(number) === undefined) {
+        cacheable = false;
+      }
+    }
+    if (cacheable) {
+      remember(issueSummaries, number, { at, summary });
+    }
+    return summary;
+  }
+
+  /**
+   * @param {{title?: unknown, state?: unknown, state_reason?: unknown}} row
+   * @returns {Summary | null}
+   */
+  function issueCard(row) {
+    const { title, state, state_reason: reason } = row;
+    /** @type {IssueState | undefined} */
+    let displayState;
+    if (state === "open") {
+      displayState = "open";
+    } else if (state === "closed") {
+      displayState =
+        reason === "not_planned" || reason === "duplicate" ? "not_planned" : "completed";
+    }
+    /** @type {Summary} */
+    const summary = {
+      ...(typeof title === "string" && title ? { title } : {}),
+      ...(displayState !== undefined ? { state: displayState } : {}),
+    };
+    return Object.keys(summary).length > 0 ? summary : null;
+  }
+
+  /**
+   * An issue's page: the github plugin's assets for `issue`, and its cached record read
+   * with `warm=1` (counts no view and asks GitHub nothing).
+   *
+   * @param {IssueSubject} subject
+   * @param {{mb: Sdk}} how
+   * @returns {Promise<void>}
+   */
+  function prefetchIssuePage(subject, { mb }) {
+    const { number } = subject;
+    /** @type {Array<Promise<unknown>>} */
+    const work = [mb.ensureKindAssets("issue")];
+    if (!warmedIssues.has(number)) {
+      remember(warmedIssues, number, true);
+      work.push(
+        mb.fetchPluginData("github", "issue", { number, warm: 1 }).catch(() => {
+          warmedIssues.delete(number);
+        }),
+      );
+    }
+    return settled(work);
+  }
+
+  /**
+   * @param {IssuesSubject} _subject
+   * @param {{mb: Sdk}} _how
+   * @returns {Summary | null}
+   */
+  function knownIssues(_subject, _how) {
+    return null;
+  }
+
+  /**
+   * @param {IssuesSubject} subject
+   * @param {{mb: Sdk}} how
+   * @returns {Promise<Summary | null>}
+   */
+  function summarizeIssues(subject, how) {
+    return Promise.resolve(knownIssues(subject, how));
+  }
+
+  /**
+   * @param {IssuesSubject} _subject
+   * @param {{mb: Sdk}} how
+   * @returns {Promise<void>}
+   */
+  function prefetchIssuesPage(_subject, { mb }) {
+    return settled([mb.ensureKindAssets("issue-list")]);
+  }
+
   // ── Shared ─────────────────────────────────────────────────
 
   /**
@@ -645,5 +816,15 @@
     summary: summarizePulls,
     known: knownPulls,
     prefetch: prefetchPullsPage,
+  });
+  registry.provide("issue", {
+    summary: summarizeIssue,
+    known: (subject) => keptIssue(subject.number) ?? null,
+    prefetch: prefetchIssuePage,
+  });
+  registry.provide("issues", {
+    summary: summarizeIssues,
+    known: knownIssues,
+    prefetch: prefetchIssuesPage,
   });
 })();

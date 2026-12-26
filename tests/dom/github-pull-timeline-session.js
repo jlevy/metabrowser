@@ -316,13 +316,16 @@ async function run() {
   assert.equal(placed.children[0].querySelector(".metabrowser-kpress-host"), heldDescription);
   assert.ok(placed.children[2].textContent.includes("committed 1d ago"));
   assert.doesNotMatch(placed.children[4].textContent, /committed/);
-  const link = placed.children[2].querySelector("a[href]");
-  const destination = link.getAttribute("href");
-  assert.equal(destination, `https://github.com/octo/demo/pull/7/commits/${firstCommit}`);
-  assert.equal(link.textContent, firstCommit.slice(0, 7));
-  assert.equal(link.getAttribute("target"), "_blank");
-  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
-  assert.equal(link.children.at(0).getAttribute("data-external-kind"), "github");
+  const subjectLink = placed.children[2].querySelector(".github-pull-commit-subject");
+  assert.equal(subjectLink?.getAttribute("href"), `/pull/7/commits/${firstCommit}`);
+  const shaLink = placed.children[2].querySelector(".git-commit-sha");
+  const destination = shaLink?.getAttribute("href");
+  assert.equal(destination, `/pull/7/commits/${firstCommit}`);
+  assert.equal(shaLink?.textContent, firstCommit.slice(0, 7));
+  assert.equal(shaLink?.getAttribute("target"), null);
+  assert.equal(shaLink?.getAttribute("rel"), null);
+  // A commit with no author must never be misattributed to the PR opener.
+  assert.equal(placed.children[2].querySelector(".github-pull-commit-actor"), null);
   session.frame();
   session.frame();
   assert.equal(session.timelines.length, 1, "a held projection is not read again");
@@ -366,6 +369,35 @@ async function run() {
   session.handle.setTab("files");
   assert.equal(placed.querySelector(".github-pull-commit"), null);
   session.handle.dispose();
+
+  // Enriching a commit's author/avatar on a later projection replaces the cached row cleanly.
+  {
+    const enriched = mount(mountPullPage, fixture());
+    await enriched.handle.ready;
+    await settle();
+    enriched.handle.activate();
+    enriched.frame();
+    enriched.frame();
+    enriched.timelines[0].answer("partial", [commit], firstRevision, true);
+    await settle();
+    assert.equal(enriched.body().querySelector(".github-pull-commit-actor"), null);
+    enriched.timer(TIMELINE_RETRY_MS);
+    enriched.timelines[1].answer("complete", [
+      {
+        ...commit,
+        author: "coauthor",
+        author_avatar_url: "https://avatars.githubusercontent.com/u/77?s=40",
+      },
+    ]);
+    await settle();
+    const actor = enriched.body().querySelector(".github-pull-commit-actor");
+    assert.equal(actor?.getAttribute("data-tip-text"), "coauthor");
+    assert.equal(
+      actor?.querySelector(".actor-avatar-image")?.getAttribute("src"),
+      "https://avatars.githubusercontent.com/u/77?s=40",
+    );
+    enriched.handle.dispose();
+  }
 
   // A changed record keeps the rows it shows while its own timeline is on its way, and
   // retires them when that answers with nothing: they may name commits it no longer has.

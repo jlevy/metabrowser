@@ -48,7 +48,7 @@
   "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[badges]": 0.51,
   "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[baselines]": 0.95,
   "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[cold-landing]": 2.62,
-  "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[corner]": 1.09,
+  "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[counterpart]": 1.09,
   "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[header-middle]": 14.1,
   "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[header-narrow]": 14.31,
   "tests/test_github_pull_header_chrome.py::test_the_pull_header_keeps_its_box_in_chrome[header-wide]": 14.62,

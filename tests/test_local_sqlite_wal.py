@@ -12,8 +12,10 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -27,10 +29,15 @@ from metabrowser.builtin_plugins.softschema import indexer
 from metabrowser.cache import local_sqlite
 from metabrowser.cache.local_sqlite import (
     LOCAL_SQLITE_POOL,
+    CopyTargetError,
+    CopyTooLargeError,
     DirLock,
+    DirLockTimeoutError,
     OversizedUnrecoveredWalError,
+    ReadRaceError,
+    UnownedLogError,
 )
-from metabrowser.home import PrivateStorageError, ensure_private_directory
+from metabrowser.home import PrivateStorageError, ensure_private_directory, open_private_file
 from metabrowser.storage_lease import bound_cache_worker, cache_use_scope
 from tests.cache_home_fixture import (  # pyright: ignore[reportPrivateUsage]
     FixtureSource,
@@ -43,6 +50,13 @@ from tests.github_pull_fixture import (
     READER,
     generated_item,
     seed_catalog,
+)
+from tests.provider_store_support import (
+    changed,
+    leases_released,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    left_in_the_middle_of_a_write,
+    owned_by_another_process,
+    snapshot,
 )
 
 SOURCE = FixtureSource("https", CANONICAL)
@@ -687,3 +701,694 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(PrivateStorageError):
         indexer.CollectionIndex._save(db_path, "{}", "gen-link")  # pyright: ignore[reportPrivateUsage]
+
+
+# ── A database published whole, or not at all ────────────────────────────────────────────
+
+
+def _staged(directory: Path) -> list[str]:
+    """Everything in *directory* that is not the published database or a lock."""
+
+    return sorted(
+        entry.name
+        for entry in directory.iterdir()
+        if entry.name != "made.sqlite3" and not entry.name.startswith(".maintenance")
+    )
+
+
+def _writes(home: Path, rows: int = 3) -> Any:
+    """A build that leaves a whole database of *rows* rows at the path it is given."""
+
+    def build(relative: str) -> bool:
+        with contextlib.closing(sqlite3.connect(home / relative)) as db, db:
+            db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
+            db.executemany("INSERT INTO made VALUES (?)", [(n,) for n in range(rows)])
+        return True
+
+    return build
+
+
+def _rows(database: Path) -> int:
+    with contextlib.closing(sqlite3.connect(f"file:{database}?mode=ro", uri=True)) as db:
+        return db.execute("SELECT count(*) FROM made").fetchone()[0]
+
+
+@pytest.fixture
+def made(tmp_path: Path) -> tuple[Path, str, Path]:
+    """A home, a database's path below it, and the private directory that holds it."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    ensure_private_directory(home, "made")
+    return home, "made/made.sqlite3", home / "made"
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_publishes_the_database_its_build_wrote(
+    made: tuple[Path, str, Path],
+) -> None:
+    """What stands at the path is the whole database, owner-only, and nothing beside it."""
+
+    home, relative, directory = made
+    given: list[tuple[str, int, int]] = []
+
+    def build(staged: str) -> bool:
+        status = (home / staged).stat()
+        given.append((staged, status.st_size, stat.S_IMODE(status.st_mode)))
+        assert not (home / relative).exists(), "nothing is published while it is written"
+        return _writes(home)(staged)
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is True
+
+    [(staged, size, mode)] = given
+    assert Path(staged).parent.as_posix() == "made" and staged != relative
+    assert (size, mode) == (0, 0o600), "the build is given an empty file only its owner reads"
+    assert _rows(home / relative) == 3
+    assert stat.S_IMODE((home / relative).stat().st_mode) == 0o600
+    assert _staged(directory) == []
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_never_replaces_a_database_that_is_there(
+    made: tuple[Path, str, Path],
+) -> None:
+    """A database published first stays, byte for byte, and the build is not run."""
+
+    home, relative, directory = made
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, _writes(home, rows=1)) is True
+    before = _fingerprint(directory)
+    ran: list[str] = []
+
+    def build(staged: str) -> bool:
+        ran.append(staged)
+        return _writes(home, rows=9)(staged)
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is False
+    assert ran == []
+    assert _fingerprint(directory) == before
+
+    # One that appears while the build runs is kept too: the rename does not replace.
+    (home / relative).unlink()
+
+    def raced(staged: str) -> bool:
+        _writes(home, rows=9)(staged)
+        _writes(home, rows=1)(relative)
+        return True
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, raced) is False
+    assert _rows(home / relative) == 1
+    assert _staged(directory) == []
+
+
+@pytest.mark.parametrize("how", ["declines", "raises", "leaves a journal", "leaves a log"])
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_publishes_nothing_a_build_did_not_finish(
+    made: tuple[Path, str, Path], how: str
+) -> None:
+    """A build that declines, fails, or leaves part of the database outside its file."""
+
+    home, relative, directory = made
+
+    def build(staged: str) -> bool:
+        _writes(home)(staged)
+        if how == "raises":
+            raise OSError("the disk went away")
+        if how == "leaves a journal":
+            Path(f"{home / staged}-journal").write_bytes(b"half a transaction")
+        if how == "leaves a log":
+            Path(f"{home / staged}-wal").write_bytes(b"pages not yet in the file")
+        return how != "declines"
+
+    if how == "raises":
+        with pytest.raises(OSError, match="the disk went away"):
+            LOCAL_SQLITE_POOL.initialize_from(home, relative, build)
+    else:
+        assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is False
+    assert not (home / relative).exists()
+    assert _staged(directory) == []
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_clears_what_a_crashed_call_left_and_nothing_else(
+    made: tuple[Path, str, Path], tmp_path: Path
+) -> None:
+    """Staged files of this database go, a link among them unfollowed; other names stay."""
+
+    home, relative, directory = made
+    outside = tmp_path / "outside.sqlite3"
+    outside.write_bytes(b"not this cache's")
+    left = f".made.sqlite3.{'0' * 16}.staged"
+    (directory / left).write_bytes(b"half a database")
+    (directory / f"{left}-journal").write_bytes(b"half a transaction")
+    (directory / f".made.sqlite3.{'1' * 16}.staged").symlink_to(outside)
+    kept = [
+        "other.sqlite3",
+        f".other.sqlite3.{'0' * 16}.staged",  # another database's
+        f".made.sqlite3.{'0' * 15}.staged",  # not a name this stages
+        f".made.sqlite3.{'0' * 16}.staged.bak",
+    ]
+    for name in kept:
+        (directory / name).write_bytes(b"kept")
+    seen: list[list[str]] = []
+
+    def build(staged: str) -> bool:
+        seen.append(_staged(directory))
+        return _writes(home)(staged)
+
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, build) is True
+
+    [during] = seen
+    assert len(set(during) - set(kept)) == 1, "only the file this call stages is beside the target"
+    assert _staged(directory) == sorted(kept)
+    assert outside.read_bytes() == b"not this cache's"
+    assert _rows(home / relative) == 3
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_waits_its_turn_and_then_gives_up(made: tuple[Path, str, Path]) -> None:
+    """Held by another, the lock is waited for as long as asked, and nothing is staged."""
+
+    home, relative, directory = made
+    with DirLock(directory):
+        with pytest.raises(DirLockTimeoutError):
+            LOCAL_SQLITE_POOL.initialize_from(home, relative, _writes(home), timeout_s=0.05)
+        assert _staged(directory) == []
+        assert not (home / relative).exists()
+    assert LOCAL_SQLITE_POOL.initialize_from(home, relative, _writes(home), timeout_s=0.05) is True
+
+
+_PUBLISH_ONCE_WORKER = """
+import contextlib, sqlite3, sys
+from pathlib import Path
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+home, relative, mine = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+
+
+def build(staged: str) -> bool:
+    with contextlib.closing(sqlite3.connect(home / staged)) as db, db:
+        db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO made VALUES (?)", [(mine * 1000 + n,) for n in range(200)])
+    return True
+
+
+print(int(LOCAL_SQLITE_POOL.initialize_from(home, relative, build)))
+"""
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_initialize_from_by_several_processes_publishes_one_whole_database(
+    made: tuple[Path, str, Path],
+) -> None:
+    """One process's database stands, whole and alone; the others report that it is not theirs."""
+
+    home, relative, directory = made
+    workers = [
+        subprocess.Popen(
+            [sys.executable, "-c", _PUBLISH_ONCE_WORKER, str(home), relative, str(index)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for index in range(1, 5)
+    ]
+    results = [(worker.communicate(timeout=45), worker.returncode) for worker in workers]
+    assert [code for _, code in results] == [0] * 4, [err for (_, err), _ in results]
+    published = [
+        index for index, ((out, _), _) in enumerate(results, start=1) if out.strip() == "1"
+    ]
+    assert len(published) == 1
+
+    with contextlib.closing(sqlite3.connect(f"file:{home / relative}?mode=ro", uri=True)) as db:
+        numbers = [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
+    assert numbers == [published[0] * 1000 + n for n in range(200)]
+    assert _staged(directory) == []
+
+
+# ── A copy the caller keeps ────────────────────────────────────────────────────────────
+#
+# A database this process does not own is copied to where the caller keeps the copy, as
+# of one moment, and is only read. How its owner left it decides how: a quiet one and one
+# with a live owner are read in place, and one whose log nobody owns is copied as files.
+
+KEPT_AS = {
+    "closed by its owner": "pages",
+    "open in its owner, with rows in the log": "pages",
+    "left by an owner that was killed, with rows in the log": "files",
+}
+_ONE_MORE = [("INSERT INTO made VALUES (?)", [100])]
+
+
+@pytest.fixture
+def theirs(tmp_path: Path) -> tuple[Path, str, str]:
+    """A home, another owner's database of three rows below it, and an empty file of ours."""
+
+    home = tmp_path / "home"
+    build_empty_home(home)
+    ensure_private_directory(home, "theirs")
+    ensure_private_directory(home, "ours")
+    database = home / "theirs/data.sqlite3"
+    os.close(os.open(database, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    with contextlib.closing(sqlite3.connect(database)) as db, db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO made VALUES (?)", [(n,) for n in range(3)])
+    os.close(open_private_file(home, "ours/copy.sqlite3", os.O_WRONLY | os.O_CREAT | os.O_EXCL))
+    return home, "theirs/data.sqlite3", "ours/copy.sqlite3"
+
+
+@contextlib.contextmanager
+def _left(home: Path, relative: str, how: str) -> Generator[list[int]]:
+    """The database at *relative* as its owner left it, with the rows it then holds."""
+
+    database = home / relative
+    if how == "closed by its owner":
+        yield [0, 1, 2]
+        return
+    with owned_by_another_process(database, _ONE_MORE):
+        if how.startswith("open"):
+            yield [0, 1, 2, 100]
+            return
+    yield [0, 1, 2, 100]
+
+
+def _made(database: Path) -> list[int]:
+    """The rows of the database at *database*, as its next opener finds them."""
+
+    with contextlib.closing(sqlite3.connect(database)) as db:
+        return [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
+
+
+@pytest.mark.parametrize("how", KEPT_AS)
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_keeps_what_the_owner_committed_and_writes_nothing_of_its(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Every committed row arrives, the log's among them, whatever the copy's size.
+
+    The bound on a private copy in the temporary folder is one request's, and is not
+    this copy's: set below the database, the copy is made all the same.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
+    with _left(home, relative, how) as rows:
+        before = snapshot(home / "theirs")
+        made = LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)
+        after = snapshot(home / "theirs")
+        assert made == KEPT_AS[how]
+        # A reader of a log its owner has open leaves its mark in the log's index.
+        assert set(changed(before, after)) <= ({"data.sqlite3-shm"} if "open" in how else set())
+    assert _made(home / target) == rows
+    assert stat.S_IMODE((home / target).stat().st_mode) == 0o600
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_read_that_may_not_copy_says_the_log_is_unowned(
+    theirs: tuple[Path, str, str],
+) -> None:
+    """Asked to read only in place, the pool copies nothing and says why it cannot read."""
+
+    home, relative, _target = theirs
+    with _left(home, relative, "left by an owner that was killed, with rows in the log"):
+        before = _fingerprint(home)
+
+        def count(db: sqlite3.Connection) -> int:
+            return db.execute("SELECT count(*) FROM made").fetchone()[0]
+
+        with pytest.raises(UnownedLogError):
+            LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
+        assert LOCAL_SQLITE_POOL.read(home, relative, count) == 4
+        assert _fingerprint(home) == before
+
+
+def _made_in(db: sqlite3.Connection) -> list[int]:
+    return [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
+
+
+def _no_copy(*_args: object) -> Path:
+    raise AssertionError("a private copy was made of a database to be read where it stands")
+
+
+# What the index file beside a log nobody owns can hold: SQLite believes none of it.
+_INDEX_LEFT = ("as its owner left it", "as it was before the owner's last commit", "empty", "noise")
+
+
+@pytest.mark.parametrize("index", _INDEX_LEFT)
+@pytest.mark.usefixtures("leases_released")
+def test_a_log_nobody_owns_is_read_where_it_stands_with_nothing_written_or_copied(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, index: str
+) -> None:
+    """Asked to, the pool reads what a killed owner committed last, and writes nothing.
+
+    The rows are in the log alone, newer than the database's main file, and nobody has
+    the log open. SQLite, told it may not write the log's index, reads the log through
+    an index it builds in its own memory, so what the index file holds does not count,
+    and no byte beside the database is written, created, or copied. The bound on one
+    request's private copy, set here below the database, is not this read's.
+    """
+
+    home, relative, _target = theirs
+    database = home / relative
+    shm = Path(f"{database}-shm")
+    with owned_by_another_process(database, _ONE_MORE):
+        pass
+    earlier = shm.read_bytes()
+    with owned_by_another_process(database, [("INSERT INTO made VALUES (?)", [101])]):
+        pass
+    if index == "as it was before the owner's last commit":
+        shm.write_bytes(earlier)
+    elif index == "empty":
+        shm.write_bytes(b"")
+    elif index == "noise":
+        shm.write_bytes(os.urandom(len(earlier)))
+    monkeypatch.setattr(sqlite_access, "COPY_MAX_BYTES", 100)
+    monkeypatch.setattr(sqlite_access, "_private_copy", _no_copy)
+    before = snapshot(home / "theirs")
+    for _ in range(2):
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True) == [
+            0,
+            1,
+            2,
+            100,
+            101,
+        ]
+    assert changed(before, snapshot(home / "theirs")) == []
+
+
+@pytest.mark.parametrize("why", ["no index file", "an older library"])
+@pytest.mark.usefixtures("leases_released")
+def test_a_log_that_cannot_be_read_where_it_stands_is_read_from_a_copy_as_before(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """Where SQLite cannot read the log in place, asking for it changes nothing.
+
+    SQLite opens no log without an index file beside it, and a library older than the
+    one measured is not asked: the read takes the private copy, a caller that allows
+    none hears that the log is unowned, and nothing is created beside the database.
+    """
+
+    home, relative, _target = theirs
+    copy = sqlite_access._private_copy  # pyright: ignore[reportPrivateUsage]
+    copies: list[Path] = []
+
+    def counted(obs: sqlite_access.Observation, scratch: Path) -> Path:
+        copies.append(scratch)
+        return copy(obs, scratch)
+
+    with _left(home, relative, "left by an owner that was killed, with rows in the log") as rows:
+        if why == "no index file":
+            os.unlink(f"{home / relative}-shm")
+        else:
+            oldest = local_sqlite.UNOWNED_LOG_IN_PLACE_MIN_LIBRARY
+            monkeypatch.setattr(
+                sqlite_access, "library_version", lambda: (*oldest[:2], oldest[2] - 1)
+            )
+        monkeypatch.setattr(sqlite_access, "_private_copy", counted)
+        before = snapshot(home / "theirs")
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True) == rows
+        assert len(copies) == 1
+        with pytest.raises(UnownedLogError):
+            LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True, private_copy=False)
+        assert changed(before, snapshot(home / "theirs")) == []
+
+
+_ARRIVES = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=0.2)
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("INSERT INTO made VALUES (200)")
+print(*db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone(), flush=True)
+if sys.argv[2] == "closes":
+    db.close()
+print("done", flush=True)
+sys.stdin.readline()
+"""
+
+
+@pytest.mark.parametrize("then", ["stays", "closes"])
+@pytest.mark.usefixtures("leases_released")
+def test_an_owner_that_arrives_during_a_read_in_place_moves_nothing_under_it(
+    theirs: tuple[Path, str, str], then: str
+) -> None:
+    """One read is one moment of the database, whatever an owner that arrives does.
+
+    The owner writes a row, checkpoints, and stays or closes, all while a read is open.
+    The read holds the lock a checkpoint needs, so the row goes to the log, no page of
+    the main file moves, and the owner's close removes neither the log nor its index:
+    the read answers as it began, and no entry beside the database comes or goes. The
+    next read then sees a moment of its own.
+    """
+
+    home, relative, _target = theirs
+    folder = home / "theirs"
+    with _left(home, relative, "left by an owner that was killed, with rows in the log") as rows:
+        names = sorted(entry.name for entry in folder.iterdir())
+        main = (home / relative).read_bytes()
+        with LOCAL_SQLITE_POOL.read_connection(home, relative, in_place=True) as db:
+            db.execute("BEGIN")
+            assert _made_in(db) == rows
+            owner = subprocess.Popen(
+                [sys.executable, "-c", _ARRIVES, str(home / relative), then],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                assert owner.stdout is not None
+                answer = owner.stdout.readline().split()
+                assert answer[::2] == ["1", "0"], owner.communicate(timeout=10)
+                assert owner.stdout.readline().strip() == "done"
+                assert _made_in(db) == rows
+                assert (home / relative).read_bytes() == main
+                assert sorted(entry.name for entry in folder.iterdir()) == names
+                db.execute("ROLLBACK")
+                assert _made_in(db) in (rows, [*rows, 200])
+            finally:
+                owner.kill()
+                owner.communicate(timeout=10)
+        assert sorted(entry.name for entry in folder.iterdir()) == names
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, in_place=True) == [*rows, 200]
+
+
+@pytest.mark.parametrize("how", KEPT_AS)
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_refuses_a_database_past_the_callers_bound(
+    theirs: tuple[Path, str, str], how: str
+) -> None:
+    home, relative, target = theirs
+    with _left(home, relative, how):
+        size = (home / relative).stat().st_size
+        with pytest.raises(CopyTooLargeError):
+            LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=size - 1)
+
+
+@pytest.mark.parametrize("how", KEPT_AS)
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_applies_no_log_an_earlier_try_left_beside_the_copy(
+    theirs: tuple[Path, str, str], tmp_path: Path, how: str
+) -> None:
+    """What stands beside the target is not the source's, and SQLite would apply it."""
+
+    home, relative, target = theirs
+    other = tmp_path / "other.sqlite3"
+    with contextlib.closing(sqlite3.connect(other)) as db, db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
+    with owned_by_another_process(other, [("INSERT INTO made VALUES (?)", [666])]):
+        pass
+    (home / target).write_bytes(other.read_bytes())
+    Path(f"{home / target}-wal").write_bytes(Path(f"{other}-wal").read_bytes())
+    assert _made(tmp_path / "other.sqlite3") == [666]
+
+    with _left(home, relative, how) as rows:
+        LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)
+    assert _made(home / target) == rows
+
+
+@pytest.mark.parametrize("how", KEPT_AS)
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_says_a_failure_to_write_the_copy_is_not_the_sources(
+    theirs: tuple[Path, str, str], how: str
+) -> None:
+    """A copy that cannot be written is the caller's disk, whatever state the source is in."""
+
+    home, relative, target = theirs
+    Path(f"{home / target}-wal").mkdir()  # nothing can be cleared or written under this name
+    with _left(home, relative, how):
+        before = snapshot(home / "theirs")
+        with pytest.raises(CopyTargetError):
+            LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)
+        assert set(changed(before, snapshot(home / "theirs"))) <= {"data.sqlite3-shm"}
+
+
+_NEVER_COMMITTED = [("DELETE FROM made", []), ("INSERT INTO made VALUES (?)", [100])]
+
+
+@pytest.fixture
+def settled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Files written a moment ago count as settled, so a test need not wait a second."""
+
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_gives_what_was_last_committed_when_the_writer_died_in_a_write(
+    theirs: tuple[Path, str, str],
+) -> None:
+    """A journal nobody will ever finish is rolled back in the copy, never where it lies.
+
+    The main file holds pages of a transaction that did not commit, and no read of it
+    in place is a moment of the database. Its owner's next start would roll the journal
+    back; the copy does the same to itself, and the source keeps every byte, the
+    journal among them, for that owner.
+    """
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    before = snapshot(home / "theirs")
+    assert "data.sqlite3-journal" in before
+    assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22) == "files"
+    assert _made(home / target) == [0, 1, 2]
+    assert not Path(f"{home / target}-journal").exists()
+    assert changed(before, snapshot(home / "theirs")) == []
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_takes_nothing_from_under_a_writer_that_is_alive(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A journal with a live writer is that writer's: the copy waits, and is then not made."""
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        before = snapshot(home / "theirs")
+        with pytest.raises(ReadRaceError):
+            LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22)
+        assert changed(before, snapshot(home / "theirs")) == []
+    assert (home / target).stat().st_size == 0
+    assert not Path(f"{home / target}-journal").exists()
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_waits_out_the_moment_a_file_time_cannot_tell_writes_apart(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Files that could have been written since they were looked at are not a moment yet.
+
+    A write inside the time a file's clock cannot divide leaves the file's time as it
+    was, so a pair written that recently is not known to be unchanged across its copy.
+    """
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 3600.0)
+    with pytest.raises(ReadRaceError):
+        LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22)
+    assert (home / target).stat().st_size == 0
+    monkeypatch.setattr(sqlite_access, "RACY_MTIME_SECONDS", 0.0)
+    assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22) == "files"
+    assert _made(home / target) == [0, 1, 2]
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_makes_the_copy_again_when_a_journal_changed_under_it(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A journal that is not the one first seen was written meanwhile: that copy is not kept."""
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    copy = local_sqlite._copy_private_file  # pyright: ignore[reportPrivateUsage]
+    journal = Path(f"{home / relative}-journal")
+    copies: list[str] = []
+
+    def touched_once(home: Path, source: str, *args: Any, **kwargs: Any) -> None:
+        copy(home, source, *args, **kwargs)
+        copies.append(source)
+        if copies == [relative, f"{relative}-journal"]:
+            os.utime(journal, ns=(0, journal.stat().st_mtime_ns - 5_000_000_000))
+
+    monkeypatch.setattr(local_sqlite, "_copy_private_file", touched_once)
+    assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22) == "files"
+    assert len(copies) == 4
+    assert _made(home / target) == [0, 1, 2]
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_copy_database_leaves_alone_a_journal_that_names_another_file(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rolling such a journal back reaches for a file outside the copy, so it is not copied."""
+
+    home, relative, target = theirs
+    with left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED):
+        pass
+    with open(f"{home / relative}-journal", "ab") as journal:
+        journal.write(sqlite_access.JOURNAL_MAGIC)
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+    with pytest.raises(ReadRaceError):
+        LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 22)
+    assert (home / target).stat().st_size == 0
+    assert not Path(f"{home / target}-journal").exists()
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_a_read_that_may_not_copy_says_the_journal_is_unowned(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a caller that copies the database hears it; every other read waits as for a writer."""
+
+    home, relative, _target = theirs
+    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+
+    def count(db: sqlite3.Connection) -> int:
+        return db.execute("SELECT count(*) FROM made").fetchone()[0]
+
+    with (
+        left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED),
+        pytest.raises(ReadRaceError),
+    ):
+        LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
+    before = _fingerprint(home)
+    with pytest.raises(UnownedLogError):
+        LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
+    with pytest.raises(ReadRaceError):
+        LOCAL_SQLITE_POOL.read(home, relative, count)
+    assert _fingerprint(home) == before
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_copy_database_makes_the_copy_again_when_the_source_changed_under_it(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Files copied while their owner wrote are no moment of the database: not kept.
+
+    The copy is made again, and a source that changes under every try is said to be in
+    use, with nothing left that a later opener would take for the database.
+    """
+
+    home, relative, target = theirs
+    look = local_sqlite._reobserve_fast  # pyright: ignore[reportPrivateUsage]
+    looks: list[int] = []
+
+    def changed_once(path: Path) -> sqlite_access.Observation | None:
+        looks.append(1)
+        return None if len(looks) == 1 else look(path)
+
+    with _left(home, relative, "left by an owner that was killed, with rows in the log") as rows:
+        monkeypatch.setattr(local_sqlite, "_reobserve_fast", changed_once)
+        assert LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20) == "files"
+        assert len(looks) == 2
+        assert _made(home / target) == rows
+
+        monkeypatch.setattr(local_sqlite, "_reobserve_fast", lambda _path: None)
+        monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+        with pytest.raises(ReadRaceError):
+            LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)

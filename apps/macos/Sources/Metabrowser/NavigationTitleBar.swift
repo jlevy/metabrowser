@@ -12,6 +12,17 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     /// Minimum text width required to keep the local origin visible with middle truncation
     /// before falling back to the path-only form at very narrow window widths.
     private static let originVisibleMinimumTextWidth: CGFloat = 150
+    private static let arrowWidth: CGFloat = 27
+    private static let controlGap: CGFloat = 5
+    /// Tight rounded-square copy-link button: `link` SF Symbol ink measures `14 pt` wide, so
+    /// `20 pt` leaves `3 pt` horizontal hover padding on each side (matching
+    /// `TitleBarMarkLayout.highlightPadding`).
+    private static let copyWidth: CGFloat = 20
+    /// Adjacent non-overlapping frame gap between `copy` and `openInBrowser`: combined with
+    /// `copy`'s `3 pt` trailing margin, `NavigationURLButton.leadingPadding` (`2 pt`), and
+    /// `NSTextFieldCell`'s `3 pt` leading inset, this gives `8 pt` link-to-URL ink spacing
+    /// (measured on macOS 26.5) so the link icon reads as paired with the URL.
+    private static let pairGap: CGFloat = 0
 
     private enum DisabledToolTipSlot: Int {
         case back = 1
@@ -115,38 +126,28 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let chooserHeight: CGFloat = 28
         // AppKit gives both title-bar accessories the full title-bar height.
         let controlY = bounds.midY - controlHeight / 2
-        let arrowWidth: CGFloat = 27
-        let controlGap: CGFloat = 5
-        let copyWidth: CGFloat = 24
-        let pairGap: CGFloat = 2
-        let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
-        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
-        let chooserWidth = max(0, min(
-            174, 126 + (bounds.width - 310) * 0.21,
-            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
+        let metrics = horizontalMetrics(forWidth: bounds.width)
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
         }
-        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: chooserWidth, height: chooserHeight)
-        let backX = chooserWidth + controlGap
-        let forwardX = backX + arrowWidth + controlGap
-        position(back, at: backX, y: controlY, width: arrowWidth, height: controlHeight)
-        position(forward, at: forwardX, y: controlY, width: arrowWidth, height: controlHeight)
+        position(chooser, at: 0, y: bounds.midY - chooserHeight / 2, width: metrics.chooserWidth, height: chooserHeight)
+        let backX = metrics.chooserWidth + Self.controlGap
+        let forwardX = backX + Self.arrowWidth + Self.controlGap
+        position(back, at: backX, y: controlY, width: Self.arrowWidth, height: controlHeight)
+        position(forward, at: forwardX, y: controlY, width: Self.arrowWidth, height: controlHeight)
 
-        let trailingFloor = forwardX + arrowWidth + controlGap
-        let availableForURL = max(0, bounds.width - trailingFloor - copyWidth - pairGap)
-        let presentation = resolveAddressPresentation(availableForURL: availableForURL)
-        let urlButtonWidth = min(availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
+        let presentation = resolveAddressPresentation(availableForURL: metrics.availableForURL)
+        let urlButtonWidth = min(metrics.availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
         let openX = bounds.width - urlButtonWidth
-        let copyX = max(trailingFloor, openX - pairGap - copyWidth)
-        position(copy, at: copyX, y: controlY, width: copyWidth, height: controlHeight)
+        let copyX = max(metrics.trailingFloor, openX - Self.pairGap - Self.copyWidth)
+        position(copy, at: copyX, y: controlY, width: Self.copyWidth, height: controlHeight)
         position(openInBrowser, at: openX, y: controlY, width: urlButtonWidth, height: controlHeight)
 
         let hintSize: CGFloat = 14
         let hintY = controlY - 3
-        position(backHint, at: backX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
-        position(forwardHint, at: forwardX + arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        position(backHint, at: backX + Self.arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
+        position(forwardHint, at: forwardX + Self.arrowWidth - hintSize, y: hintY, width: hintSize, height: hintSize)
         applyAddressPresentation(presentation)
         openInBrowser.layoutSubtreeIfNeeded()
         refreshDisabledToolTips()
@@ -268,18 +269,26 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let fitsFull: Bool
     }
 
-    private func availableURLWidthForCurrentBounds() -> CGFloat {
-        let arrowWidth: CGFloat = 27
-        let controlGap: CGFloat = 5
-        let copyWidth: CGFloat = 24
-        let pairGap: CGFloat = 2
+    private struct HorizontalMetrics {
+        let chooserWidth: CGFloat
+        let trailingFloor: CGFloat
+        let availableForURL: CGFloat
+    }
+
+    private func horizontalMetrics(forWidth totalWidth: CGFloat) -> HorizontalMetrics {
         let urlMinimumWidth = NavigationURLButton.chromeWidth + 65
-        let trailingMinimumWidth = copyWidth + pairGap + urlMinimumWidth
+        let trailingMinimumWidth = Self.copyWidth + Self.pairGap + urlMinimumWidth
         let chooserWidth = max(0, min(
-            174, 126 + (bounds.width - 310) * 0.21,
-            bounds.width - 2 * arrowWidth - 3 * controlGap - trailingMinimumWidth))
-        let trailingFloor = chooserWidth + 2 * arrowWidth + 3 * controlGap
-        return max(0, bounds.width - trailingFloor - copyWidth - pairGap)
+            174, 126 + (totalWidth - 310) * 0.21,
+            totalWidth - 2 * Self.arrowWidth - 3 * Self.controlGap - trailingMinimumWidth))
+        let trailingFloor = chooserWidth + 2 * Self.arrowWidth + 3 * Self.controlGap
+        let availableForURL = max(0, totalWidth - trailingFloor - Self.copyWidth - Self.pairGap)
+        return HorizontalMetrics(
+            chooserWidth: chooserWidth, trailingFloor: trailingFloor, availableForURL: availableForURL)
+    }
+
+    private func availableURLWidthForCurrentBounds() -> CGFloat {
+        horizontalMetrics(forWidth: bounds.width).availableForURL
     }
 
     private func resolveAddressPresentation(availableForURL: CGFloat) -> AddressPresentation {
@@ -642,11 +651,15 @@ final class NavigationIconButton: NSButton {
 /// `TitleBarMarkButton`.
 final class NavigationURLButton: NSButton {
     private static let hoverCornerRadius: CGFloat = 6
-    private static let leadingPadding: CGFloat = 7
-    private static let arrowGap: CGFloat = 4
-    private static let arrowWidth: CGFloat = 13
-    private static let trailingPadding: CGFloat = 6
-    private static let emptyWidth: CGFloat = 24
+    /// `NSTextFieldCell` adds `3 pt` of internal horizontal inset on each side (measured on
+    /// macOS 26.5), and `arrow.up.right` at `11.5 pt` medium (`12 × 11 pt` image) has `2 pt`
+    /// of sidebearing on each side. These constants yield `5 pt` symmetric hover margins on
+    /// both ends and `5 pt` ink-to-ink spacing between the URL text and the trailing arrow.
+    private static let leadingPadding: CGFloat = 2
+    private static let arrowGap: CGFloat = 0
+    private static let arrowWidth: CGFloat = 12
+    private static let trailingPadding: CGFloat = 3
+    private static let emptyWidth: CGFloat = 20
     static let chromeWidth: CGFloat = leadingPadding + arrowGap + arrowWidth + trailingPadding
 
     let addressLabel = NSTextField(labelWithString: "")
@@ -757,6 +770,8 @@ final class NavigationURLButton: NSButton {
         let textY = bounds.midY - textHeight / 2
         let arrowHeight: CGFloat = 14
         let arrowY = floor(bounds.midY - arrowHeight / 2)
+        // Hug the trailing arrow so middle-truncated URLs never leave dead air before `↗`.
+        addressLabel.alignment = rtl ? .left : .right
         if rtl {
             let arrowX = Self.trailingPadding
             arrowView.frame = NSRect(x: arrowX, y: arrowY, width: Self.arrowWidth, height: arrowHeight)

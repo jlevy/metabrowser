@@ -265,13 +265,11 @@ const MEASURE = `async (which, width, wrapped = false) => {
   };
   const headerBox = header.getBoundingClientRect();
   const contentLeft = headerBox.left + parseFloat(getComputedStyle(header).paddingLeft);
-  // The header's corner, which holds the View on GitHub button, is placed out of the flow in
-  // the page's upper right, so it is no line (docs/design-system.md, "View on GitHub").
-  const lines = [...header.children].filter(
-    (child) =>
-      getComputedStyle(child).display !== "none" && !child.classList.contains("view-header-end"),
-  );
-  const title = lines[0];
+  // The header's lines; the View on GitHub button is in the title's row, after the title
+  // (docs/design-system.md, "View on GitHub").
+  const lines = [...header.children].filter((child) => getComputedStyle(child).display !== "none");
+  const titleRow = lines[0];
+  const title = titleRow.querySelector(":scope > h1") ?? titleRow;
   // Each line's top is read from the title's, since the commit's header is padded by its
   // view and the pull request's by itself.
   const read = () => lines.slice(1).map((line) => {
@@ -281,7 +279,7 @@ const MEASURE = `async (which, width, wrapped = false) => {
     const text = line.querySelector(":scope > .diff-summary") ?? line;
     return {
       cls: line.className,
-      top: round(box.top - title.getBoundingClientRect().top),
+      top: round(box.top - titleRow.getBoundingClientRect().top),
       height: round(box.height),
       contentCenter: anchor ? round((anchor.getBoundingClientRect().top + anchor.getBoundingClientRect().bottom - box.top - box.bottom) / 2) : null,
       ...type(text),

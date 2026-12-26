@@ -196,10 +196,13 @@ def test_a_pull_request_it_cannot_open_serves_the_default_branch_and_says_why(
         ("/files", "/pull/7/files", "Selection: pull-request files\n"),
         ("/files/", "/pull/7/files", "Selection: pull-request files\n"),
         ("/checks?check_run_id=987", "/pull/7/checks", "Selection: pull-request checks\n"),
-        # The page has no Commits tab, so GitHub's opens the page itself.
-        ("/commits", "/pull/7", "Selection: pull-request\n"),
-        # A commit opens at its page, by the full ID the mirror resolved the short one to.
-        (f"/commits/{SECOND_COMMIT[:7]}", f"/commit/{SECOND_COMMIT}", "Selection: commit\n"),
+        # The Commits tab and single-commit PR view open directly at their in-app addresses.
+        ("/commits", "/pull/7/commits", "Selection: pull-request commits\n"),
+        (
+            f"/commits/{SECOND_COMMIT[:7]}",
+            f"/pull/7/commits/{SECOND_COMMIT}",
+            "Selection: commit\n",
+        ),
     ],
 )
 @pytest.mark.usefixtures("offline_gh")

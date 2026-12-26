@@ -52,6 +52,7 @@ from metabrowser.builtin_plugins.github.pull_list import (
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.served_pull import ServedPulls
 from metabrowser.cache.acquire import acquire_source
+from metabrowser.cache.paths import source_pulls_catalog
 from metabrowser.cache.repository_store import open_revision
 from metabrowser.cache.served_mirror import StoreMirror
 from metabrowser.cache.urls import GitSource, RepositorySelection
@@ -80,6 +81,7 @@ from tests.required_tools import needs_git
 from tests.test_cache_acquire import _allow_installed_git
 
 RECORDING = "github-pulls-panel-responses.json"
+FAILURES_RECORDING = "github-pulls-failures-responses.json"
 WINDOW_RECORDING = "github-pulls-catalog-window-responses.json"
 PREFIX_RECORDING = "github-pulls-catalog-prefix-responses.json"
 TRANSCRIPT = "cli-ui-github-pulls-panel.tryscript.md"
@@ -120,12 +122,21 @@ def _session_tags(recorded: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stored_once(recorded: dict[str, Any]) -> dict[str, Any]:
-    """*recorded* with each distinct window of rows written once; see the module docstring."""
+    """*recorded* with each distinct window of rows and facets written once; see the module docstring."""
 
     holder: dict[str, str] = {}
+    facet_holder: dict[str, str] = {}
     for name, answer in recorded.items():
         body = answer["body"]
-        if not isinstance(body, dict) or not isinstance(body.get("rows"), list) or not body["rows"]:
+        if not isinstance(body, dict):
+            continue
+        if isinstance(body.get("facets"), dict):
+            fkey = json.dumps(body["facets"], sort_keys=True)
+            if fkey in facet_holder:
+                body["facets"] = {"same_as": facet_holder[fkey]}
+            else:
+                facet_holder[fkey] = name
+        if not isinstance(body.get("rows"), list) or not body["rows"]:
             continue
         key = json.dumps(body["rows"])
         if key in holder:
@@ -283,7 +294,7 @@ def _record(
             # catalog, its stamp, and the clock are then put back for the stories that follow.
             from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 
-            catalog_rel = f"sources/{published.slug}/pulls/catalog.sqlite3"
+            catalog_rel = source_pulls_catalog(published.slug)
             probed_catalog = home / catalog_rel
             probe_snapshot = tmp_path / "before-probes.sqlite3"
             LOCAL_SQLITE_POOL.export_snapshot(home, catalog_rel, probe_snapshot)
@@ -594,15 +605,17 @@ def test_recording_is_what_a_served_mirror_answers(
     stored = _stored_once(recorded)
     windows = {name: answer for name, answer in stored.items() if name.startswith("large_")}
     prefix = {name: answer for name, answer in stored.items() if name.startswith("moved_")}
+    failures = {name: answer for name, answer in stored.items() if name.startswith("failed ")}
     lifecycle = {
         name: answer
         for name, answer in stored.items()
-        if name not in windows and name not in prefix
+        if name not in windows and name not in prefix and name not in failures
     }
-    assert len(lifecycle) + len(windows) + len(prefix) == len(stored)
+    assert len(lifecycle) + len(windows) + len(prefix) + len(failures) == len(stored)
     # Fixture metadata: provider work observed during the real server session, not API fields.
     lifecycle["provider_calls"] = provider_calls
     check_recording(RECORDING, lifecycle, transcript=TRANSCRIPT, indent=1)
+    check_recording(FAILURES_RECORDING, failures, transcript=TRANSCRIPT, indent=1)
     check_recording(WINDOW_RECORDING, windows, transcript=TRANSCRIPT, indent=1)
     check_recording(PREFIX_RECORDING, prefix, transcript=TRANSCRIPT, indent=1)
 
@@ -628,7 +641,7 @@ def test_a_held_key_asks_for_no_row_it_passes() -> None:
 def test_the_recording_holds_every_failure_the_plan_names() -> None:
     """Each typed state of the plan's table has a recorded answer the session plays."""
 
-    recording = read_recording(RECORDING)
+    recording = read_recording(FAILURES_RECORDING)
     for name in (
         "gh_missing",
         "gh_too_old",
@@ -788,7 +801,7 @@ def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> Non
     assert result["setupStates"] == 3
     assert result["views"] == 3
     assert result["surfaces"] == 5
-    assert result["matrixOutcomes"] == 24
+    assert result["matrixOutcomes"] == 25
     assert result["staleCacheOutcomesChecked"] == 3
 
 
@@ -1059,7 +1072,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         "latePassReceipts": ["ready", "partial", "failed", "busy", "not_owner", "invalid"],
         "hiddenBatches": [8, 8, 8],
         "busyAttemptsMs": [0, 1000, 3000, 7000],
-        "allVisibleReadyMs": 12000,
+        "allVisibleReadyMs": 10120,
         "recoveredAfterLongBusyMs": 91000,
         "cachedAfterColdStart": 24,
         "recoveredRaceAndRevision": [24, 25],
@@ -1079,7 +1092,7 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
         # A visible demand aborts the background batch on its way instead of waiting for it.
         "preemption": {"visibleSentAfterMs": 0, "backgroundAbortedAfterMs": 0},
         # Every answer taking 6.5 s, the slowest logged, still covers the catalog.
-        "slowCoveredMs": 51500,
+        "slowCoveredMs": 49060,
         "giveUpMs": {"visible": 10000, "background": 30000},
         # Disposal, a pause, or a hidden page aborts the batch on its way at once, and the
         # token the server admitted for it is released.
@@ -1099,6 +1112,10 @@ def test_background_core_warming_covers_viewport_and_catalog_without_stranding_r
             },
             "rateLimitAhead": {"asks": 6, "gapsMs": [59000, 2000, 4000, 8000, 16000]},
         },
+        # A cold list whose first read takes 40 s, every batch of the walk held: the rows in
+        # view are asked for one sample (PEEK_MS) after the list is painted, a batch at a time,
+        # and wait for nothing the walk does, as in Chromium.
+        "laneHolds": {"listedAtMs": 40000, "viewBatchesAskedAfterMs": [60, 1120, 2180]},
     }
 
 

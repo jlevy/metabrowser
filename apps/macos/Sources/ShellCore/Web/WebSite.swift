@@ -363,7 +363,7 @@ public nonisolated enum WebPopoverLayout {
     /// viewport's (`innerWidth`) is the scale, page zoom included; `flipped` is the web
     /// view's `isFlipped`. The result is clipped to the web view, as a popover must point
     /// into its view; if none of the link is inside, the popover points at the web view's
-    /// top right corner, where the pages put their View on GitHub button.
+    /// top right corner, clear of the page's title.
     public static func anchor(_ link: CGRect, viewportWidth: CGFloat, in bounds: CGRect, flipped: Bool) -> CGRect {
         let scale = viewportWidth > 0 ? bounds.width / viewportWidth : 1
         let top = link.minY * scale

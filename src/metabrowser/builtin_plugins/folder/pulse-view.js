@@ -17,6 +17,7 @@
 // `.view-header-end[data-counterpart]` to `view: "pulse"` while active, preserves avatar `<img>`
 // nodes across repaints, and wires into the shell's single navigation Refresh (`refresh()`).
 
+import { createGitHubNoticePainter, retryWith } from "./github-notice.js";
 import {
   createPreservedActorState,
   exactTimestampTip,
@@ -283,10 +284,10 @@ function isPlainPrimaryClick(event) {
 }
 
 /**
- * Switch to a main navigation tab (`git` or `pulls`) or open an internal route cleanly.
+ * Switch to a main navigation tab (`git`, `pulls`, or `issues`) or open an internal route cleanly.
  *
  * @param {MetabrowserPublicSdk} mb
- * @param {"git" | "pulls"} tabId
+ * @param {"git" | "pulls" | "issues"} tabId
  * @param {string | null} fallbackHref
  * @param {Document} doc
  */
@@ -356,7 +357,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   const mountedPagePath = currentPathname();
 
   /** @returns {Element | null} */
-  const findCounterpartCorner = () => {
+  const findCounterpartSlot = () => {
     const sibling =
       container.parentElement && typeof container.parentElement.querySelector === "function"
         ? container.parentElement.querySelector(".view-header-end[data-counterpart]")
@@ -711,7 +712,11 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
    */
   const releaseDomCache = new Map();
 
-  let lastNoticeSig = "";
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-pulse-notice",
+    mb.savedGitHubData,
+  );
   let lastStatusSig = "";
   let lastFreshnessSig = "";
   let lastSummarySig = "";
@@ -996,44 +1001,6 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   }
 
   // ── Painters ──────────────────────────────────────────────────────────
-  /** @param {import("./pulse-model.js").GitHubActivityNotice} notice */
-  function paintGitHubNotice(notice) {
-    const sig = JSON.stringify(notice);
-    if (sig === lastNoticeSig) {
-      return;
-    }
-    lastNoticeSig = sig;
-    if (!notice.show || !notice.message) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const box = doc.createElement("div");
-    box.className = "notice folder-pulse-notice";
-    if (notice.severity === "error") {
-      box.setAttribute("data-severity", "error");
-      box.setAttribute("role", "alert");
-    } else {
-      box.setAttribute("data-severity", "warning");
-      box.setAttribute("role", "status");
-    }
-    const msg = doc.createElement("span");
-    msg.textContent = notice.message;
-    box.append(msg);
-    if (notice.actionLabel && ghActivityHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = notice.actionLabel;
-      btn.addEventListener("click", () => {
-        void ghActivityHandle?.refresh({ retry: true }).catch(() => {});
-      });
-      box.append(btn);
-    }
-    noticeSlot.replaceChildren(box);
-    noticeSlot.hidden = false;
-  }
-
   /** @param {import("./pulse-model.js").PulseViewDescription["freshness"]} freshness */
   function paintFreshness(freshness) {
     const sig = JSON.stringify(freshness);
@@ -1211,7 +1178,8 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
         primaryNodes: issuePrimary,
         secondaryNodes: issueSub.length > 0 ? mb.countPartsNodes(issueSub) : [],
         href: summary.issues.href,
-        external: Boolean(summary.issues.href),
+        external: false,
+        onClick: () => openMainSurface(mb, "issues", summary.issues.href, doc),
         tip:
           summary.issues.bounded && summary.issues.coversSinceLabel
             ? `Opened and closed counts cover GitHub events since ${summary.issues.coversSinceLabel}.`
@@ -2381,7 +2349,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
 
     paintChoiceGroups(desc.defaultBranch);
     paintFreshness(desc.freshness);
-    paintGitHubNotice(desc.githubNotice);
+    paintNotice(desc.githubNotice, retryWith(ghActivityHandle));
 
     if (desc.status === "loading") {
       contentEl.hidden = true;
@@ -2491,16 +2459,16 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     if (disposed) {
       return;
     }
-    const corner = findCounterpartCorner();
-    if (!corner || typeof mb.mountCounterpart !== "function") {
+    const slot = findCounterpartSlot();
+    if (!slot || typeof mb.mountCounterpart !== "function") {
       return;
     }
     if (active) {
       claimedCounterpart = true;
-      void mb.mountCounterpart(corner, currentPathname(), { view: "pulse" });
+      void mb.mountCounterpart(slot, currentPathname(), { view: "pulse" });
     } else if (claimedCounterpart) {
       claimedCounterpart = false;
-      void mb.mountCounterpart(corner, currentPathname(), { releaseView: "pulse" });
+      void mb.mountCounterpart(slot, currentPathname(), { releaseView: "pulse" });
     }
   };
   const unsubActive =
@@ -2586,14 +2554,14 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     unsubActive();
     if (claimedCounterpart) {
       claimedCounterpart = false;
-      const corner = findCounterpartCorner();
+      const slot = findCounterpartSlot();
       if (
-        corner &&
-        corner.isConnected !== false &&
+        slot &&
+        slot.isConnected !== false &&
         currentPathname() === mountedPagePath &&
         typeof mb.mountCounterpart === "function"
       ) {
-        void mb.mountCounterpart(corner, mountedPagePath, { releaseView: "pulse" });
+        void mb.mountCounterpart(slot, mountedPagePath, { releaseView: "pulse" });
       }
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {

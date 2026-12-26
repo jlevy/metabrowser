@@ -667,7 +667,7 @@ $ metab open https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456
   "kind": "commit",
   "is_root": false,
   "root": "https://github.com/octo/demo",
-  "page": "/commit/0123456789abcdef0123456789abcdef01234567",
+  "page": "/pull/7/commits/0123456789abcdef0123456789abcdef01234567",
   "handoff": [
     "https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567"
   ],
@@ -802,7 +802,82 @@ A GitHub page that is not a repository view is refused with the reducer’s own 
 message, which never repeats the URL.
 
 ```console
-$ metab open https://github.com/octo/demo/issues/5 --dry-run --json
+$ metab open https://github.com/octo/demo/issues/42#issuecomment-99 --dry-run --json
+{
+  "kind": "issue",
+  "is_root": false,
+  "root": "https://github.com/octo/demo",
+  "page": "/issue/42#issuecomment-99",
+  "handoff": [
+    "https://github.com/octo/demo/issues/42#issuecomment-99"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open https://github.com/octo/demo/issues --dry-run --json
+{
+  "kind": "folder",
+  "is_root": true,
+  "root": "https://github.com/octo/demo",
+  "page": "/issues",
+  "handoff": [
+    "https://github.com/octo/demo/issues"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open https://github.com/octo/demo/pulls --dry-run --json
+{
+  "kind": "folder",
+  "is_root": true,
+  "root": "https://github.com/octo/demo",
+  "page": "/pulls",
+  "handoff": [
+    "https://github.com/octo/demo/pulls"
+  ],
+  "refusal": null,
+  "decision": {
+    "delivers_to": "browser",
+    "open_in": "browser",
+    "open_in_source": "environment",
+    "bundle_id": null,
+    "bundle_path": null,
+    "code": "browser_preferred",
+    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "fallback": null
+  }
+}
+? 0
+```
+
+```console
+$ metab open https://github.com/octo/demo/actions --dry-run --json
 {
   "kind": null,
   "is_root": null,
@@ -811,7 +886,24 @@ $ metab open https://github.com/octo/demo/issues/5 --dry-run --json
   "handoff": null,
   "refusal": {
     "code": "unsupported_github_url",
-    "message": "GitHub issues pages are not opened; open the repository at https://github.com/octo/demo"
+    "message": "GitHub actions pages are not opened; open the repository at https://github.com/octo/demo"
+  },
+  "decision": null
+}
+? 3
+```
+
+```console
+$ metab open https://github.com/octo/demo/issues/0 --dry-run --json
+{
+  "kind": null,
+  "is_root": null,
+  "root": null,
+  "page": null,
+  "handoff": null,
+  "refusal": {
+    "code": "invalid_issue",
+    "message": "an issue URL names a positive number; open the repository at https://github.com/octo/demo"
   },
   "decision": null
 }

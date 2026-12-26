@@ -36,19 +36,15 @@ has not finished. This judges the record:
 - the ground and the rules: the header and the tab bar on the body's ground, which is not
   the navigation's, the header with no rule of its own but its eyebrow's, and the tab
   bar's one rule under it;
-- the View on GitHub button (mb-4wqh), on a folder served as a checkout whose origin is
-  on github.com: in the header's corner at the end of the title's first line, its label on
-  the title's baseline (mb-tatf), at its tokens' end inset and height, inside the room the
-  title's first line leaves it from first paint; in a main view too narrow for that room
-  beside a title, on the eyebrow's row instead, centered on its line, inside the room the
-  eyebrow's end leaves it; its link and its menu’s Open in Browser use the item’s GitHub page through
-  the hooks the macOS app reads, in the text ink with a muted chevron in a joined chip
-  group's frame, at a chip's size rather than the title's; its menu, opened with a click
-  and walked with the arrow keys, Home, End, Escape, and Tab, every item on top where it
-  is drawn; a file the checkout does not track, whose corner keeps its room and draws
-  nothing; and a commit's page, its button placed in the page as a view header's is, on its
-  subject's baseline, its subject leaving it room only where the reading column reaches it
-  and its first line `--page-title-gap` under the subject (mb-wcbc);
+- the View on GitHub button (mb-4wqh, mb-1wly), on a folder served as a checkout whose
+  origin is on github.com: right after the title, at its token's height and as wide as the
+  width its slot holds from first paint; its link and its menu's Open in Browser use the
+  item's GitHub page through the hooks the macOS app reads, in muted ink with a muted
+  chevron in a joined chip group's frame; its menu, opened on every page at every width,
+  inside the main view and hanging from the button, and walked with the arrow keys, Home,
+  End, Escape, and Tab, every item on top where it is drawn; a file the checkout does not
+  track, whose slot collapses; and a commit's page, its button right after its subject and
+  its first line `--page-title-gap` under the subject (mb-wcbc);
 - whole: no name cut short or run past its row, so no name has a tooltip, every metadata
   item shown whole inside the header, and nothing in the header past its box. The long
   name has an unbroken run, a digest's 64 hex digits, so it wraps inside a word too;
@@ -57,7 +53,7 @@ has not finished. This judges the record:
   name rather than a margin before the line;
 - steadiness: while the line stays after the name, as the values change no box of the
   header but the line's own items moves or changes size: not the header, the eyebrow, the
-  heading row, the title, the corner, the button, or the tab bar; the age, last on its
+  heading row, the title, the button's slot, the button, or the tab bar; the age, last on its
   line, moves no other item when its label's width changes. At the width where the line
   no longer fits after the name, it wraps as above, and every pane from 800 px keeps it
   after the name through every value the session writes.
@@ -71,7 +67,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -96,12 +91,12 @@ _WRAPPED = (
     "3f9a0c5be1d2476a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a-"
     "of-the-view-header-so-it-wraps-and-its-size-and-age-follow-its-last-line.md"
 )
-# One server start, one Chrome, and 32 loads, each with three rewrites of its line, then in
-# each theme a menu's walk, a page with no counterpart, and two commit pages, and in the
-# light theme three loads of names at the widths the corner's room broke: the 32 loads
-# alone took 37 s to 50 s on a 10-core Mac (24 loads took 28 s there at a load average
-# near 12). A cold Chrome start in CI has taken 28.2 s, and the server's start is bounded
-# at 30 s inside the session.
+# One server start, one Chrome, and 32 loads, each with three rewrites of its line and its
+# menu opened, then in each theme a menu's walk, a page with no counterpart, and two commit
+# pages, and in the light theme three loads of names at the widths the room the old corner
+# button took broke (review A on #608): the 32 loads alone took 37 s to 50 s on a 10-core
+# Mac (24 loads took 28 s there at a load average near 12). A cold Chrome start in CI has
+# taken 28.2 s, and the server's start is bounded at 30 s inside the session.
 SESSION_TIMEOUT_S = 180
 LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
@@ -146,8 +141,8 @@ def _served(root: Path) -> tuple[Path, str]:
     )
     (notes / "b.txt").write_text("b\n" * 4000, encoding="utf-8")
     (notes / _WRAPPED).write_text("# A long name\n", encoding="utf-8")
-    # Names the heading row's whole width holds that the corner's room broke (review A on
-    # #608): the session draws them where it did.
+    # Names the heading row's whole width holds that the room the old corner button took
+    # broke (review A on #608): the session draws them where it did.
     (notes / "arch-views-models-routes.md").write_text("# Routes\n", encoding="utf-8")
     (root / "CONTRIBUTING.md").write_text("# Contributing\n", encoding="utf-8")
     (root / "README.md").write_text("# Served\n", encoding="utf-8")
@@ -168,8 +163,6 @@ def _served(root: Path) -> tuple[Path, str]:
     return root, commit
 
 
-# The heading row's gap, which the corner's room keeps between the eyebrow and the button.
-_GAP_PX = 8
 _REPOSITORY = "https://github.com/octo/demo"
 # Each page's title.
 _TITLES = {
@@ -183,53 +176,6 @@ _TITLES = {
 # widest of those names, the file's, is 426 px, with the title gap and its widest line,
 # "26 B · just now", 535 px (Chrome 152, 2026-11-18).
 _INLINE_FROM_PX = 800
-_STYLES = Path(__file__).resolve().parents[1] / "src" / "metabrowser" / "static" / "styles.css"
-
-
-def _token_px(css: str, name: str) -> float:
-    found = re.findall(rf"(?m)^\s*{re.escape(name)}:\s*([\d.]+)px;", css)
-    assert len(found) == 1, (name, found)
-    return float(found[0])
-
-
-def _narrow_below_px() -> float:
-    """The main view's width below which a view header's corner is on the eyebrow's row: the
-    width its container condition names (static/styles.css), read from the sheet."""
-
-    found = re.findall(r"@container kpress-doc \(width < ([\d.]+)px\)", _STYLES.read_text())
-    assert len(found) == 1, found
-    return float(found[0])
-
-
-def test_the_corner_leaves_a_narrow_title_its_row() -> None:
-    """Below a width, a view header's corner moves to the eyebrow's row.
-
-    Beside the corner's room a page title breaks anywhere (`.page-heading`), so a name wider
-    than the first line there broke mid-word rather than moving under the room: "docs" in a
-    260 px main view, "CONTRIBUTING.md" at 380 px, and "arch-views-models-routes.md" at 560
-    px (Chrome 152, 2026-11-18 and 19; review A on #608). The width is where the title group,
-    the main view less its side pads, the icon at the title's size, and the heading row's
-    gap, holds the room and `--view-header-title-room` beside it. A container condition
-    takes no var(), so the width is a number, held here to the tokens it is made of.
-    """
-
-    css = _STYLES.read_text(encoding="utf-8")
-    heading = re.search(r"(?m)^\.view-header-heading \{([^}]*)\}", css)
-    assert heading is not None
-    gap = re.search(r"\bgap: ([\d.]+)px;", heading.group(1))
-    assert gap is not None
-    # The narrow gutter, the root rule's: wider windows step it up (styles.css), and a main
-    # view this narrow is a narrow window's unless the navigation pane is dragged wide.
-    root = re.search(r"(?m)^:root \{([^}]*)\}", css)
-    assert root is not None
-    want = (
-        2 * _token_px(root.group(1), "--content-padding-x")
-        + _token_px(css, "--page-title-font-size")
-        + float(gap.group(1))
-        + _token_px(css, "--view-header-corner-room")
-        + _token_px(css, "--view-header-title-room")
-    )
-    assert _narrow_below_px() == want
 
 
 def _links(commit: str) -> dict[str, str]:
@@ -250,6 +196,7 @@ def _button_drawn(name: str, page: dict[str, Any], url: str) -> None:
     hooks = page["hooks"]
     assert hooks is not None, f"{name}: no button"
     assert hooks["root"] and hooks["label"] == "View on GitHub", f"{name}: {hooks}"
+    assert hooks["text"] == "", f"{name}: expected icon-only link, got {hooks['text']!r}"
     assert (hooks["open"], hooks["openTarget"], hooks["openRel"]) == (url, "_blank", "noopener")
     assert (hooks["external"], hooks["externalTarget"], hooks["externalRel"]) == (
         url,
@@ -259,7 +206,7 @@ def _button_drawn(name: str, page: dict[str, Any], url: str) -> None:
     assert hooks["items"] == ["Copy Link", "Open in Browser"], f"{name}: {hooks}"
     assert (hooks["popup"], hooks["expanded"], hooks["menuHidden"]) == ("menu", "false", True)
     inks, want = page["buttonInks"], page["want"]
-    assert inks["open"]["ink"] == want["text"], f"{name}: {inks} {want}"
+    assert inks["open"]["ink"] == want["muted"], f"{name}: {inks} {want}"
     assert inks["more"]["ink"] == want["muted"], f"{name}: {inks} {want}"
     clear = "rgba(0, 0, 0, 0)"
     assert inks["open"]["fill"] == inks["more"]["fill"] == clear, f"{name}: {inks}"
@@ -270,8 +217,6 @@ def _button_drawn(name: str, page: dict[str, Any], url: str) -> None:
         want["radius"],
     ), f"{name}: {frame} {want}"
     assert page["markBox"]["width"] == _px(want["glyph"]), f"{name}: mark {page['markBox']}"
-    # A chip's size, not the title's: nothing of the heading row's type reaches the corner.
-    assert page["buttonFont"] == want["chipFont"], f"{name}: {page['buttonFont']} {want}"
 
 
 def _px(value: str) -> float:
@@ -301,6 +246,29 @@ def _after_name(snapshot: dict[str, Any]) -> bool:
     return abs(middle - (last["top"] + last["bottom"]) / 2) < snapshot["titleLineHeight"] / 2
 
 
+def _check_menu_inside_the_view(name: str, placed: dict[str, Any]) -> str:
+    """The open menu lies inside the main view, the box that shows the page and clips what
+    runs past it, and hangs under its button: from the button's start edge, from its end
+    edge, or across it. How it was aligned."""
+    box, group, view = placed["menu"], placed["group"], placed["view"]
+    align = placed["align"]
+    assert box is not None, f"{name}: the menu did not open"
+    assert view["left"] - TOLERANCE_PX <= box["left"], (
+        f"{name}: the menu {box} starts before the main view {view} ({align})"
+    )
+    assert box["right"] <= view["right"] + TOLERANCE_PX, (
+        f"{name}: the menu {box} ends past the main view {view} ({align})"
+    )
+    assert box["top"] >= group["bottom"], f"{name}: the menu {box} is not under {group}"
+    hangs = (
+        abs(box["left"] - group["left"]) <= TOLERANCE_PX
+        or abs(box["right"] - group["right"]) <= TOLERANCE_PX
+        or (box["left"] <= group["left"] and group["right"] <= box["right"])
+    )
+    assert hangs, f"{name}: the menu {box} does not hang from the button {group} ({align})"
+    return str(align)
+
+
 def _check_line_placement(name: str, snapshot: dict[str, Any]) -> bool:
     """The line follows the name's last line where the room after it holds the line, the
     title gap after the text and on its baseline; otherwise it starts the next line at the
@@ -310,16 +278,25 @@ def _check_line_placement(name: str, snapshot: dict[str, Any]) -> bool:
     rects, line, group = snapshot["titleTextRects"], snapshot["line"], snapshot["group"]
     assert rects, f"{name}: the title has no text"
     last = max(rect["top"] for rect in rects)
+    last_bottom = max(rect["bottom"] for rect in rects if rect["top"] == last)
     text_right = max(rect["right"] for rect in rects if rect["top"] == last)
-    room = group["right"] - text_right - gap
-    # The title's first line leaves the corner its room, none where the corner is on the
-    # eyebrow's row, so a line after a one-line name has that much less.
-    if last == min(rect["top"] for rect in rects):
-        room -= snapshot["rhythm"]["titleRoom"]
+    button = snapshot.get("button")
+    # When the inline View on GitHub split button sits beside the title's last line, the
+    # metadata line follows the button by `--page-title-gap` rather than the title text.
+    if (
+        button is not None
+        and abs((button["top"] + button["bottom"]) / 2 - (last + last_bottom) / 2)
+        < snapshot["titleLineHeight"]
+    ):
+        anchor_right = button["right"]
+    else:
+        anchor_right = text_right
+    room = group["right"] - anchor_right - gap
     wrapped = line["width"] > room + TOLERANCE_PX
     if not wrapped:
-        assert abs(line["left"] - text_right - gap) <= TOLERANCE_PX, (
-            f"{name}: the line is {line['left'] - text_right:.2f} px after the name, not {gap}"
+        assert abs(line["left"] - anchor_right - gap) <= TOLERANCE_PX, (
+            f"{name}: the line is {line['left'] - anchor_right:.2f} px after the title/button, "
+            f"not {gap}"
         )
         assert _after_name(snapshot), f"{name}: the line is not on the name's last line"
     else:
@@ -385,6 +362,8 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
     assert len(results) == 32, len(results)
     # Which pages and panes wrap the line to the next line (A3 of review A on #592).
     wrapped_lines: list[str] = []
+    # How each page's menu was aligned, at each width, so the narrow branches are seen taken.
+    menu_aligns: dict[str, set[str]] = {}
 
     for result in results:
         name = f"{result['kind']} {result['pane']}px {result['theme']}"
@@ -496,49 +475,32 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         # Up: disabled at the root, a control everywhere else.
         assert page["upDisabled"] is (kind == "root"), name
 
-        # The View on GitHub button in the header's corner, at the corner's end inset and
-        # height, inside the room left it from first paint with the heading row's gap
-        # before it.
+        # The icon-only View on GitHub split button sits inline right after the title.
         button = page["button"]
-        assert page["endMarked"], f"{name}: the corner is not marked for a button"
+        assert page["endMarked"], f"{name}: the counterpart slot is not marked"
         assert button is not None, f"{name}: no button"
         _button_drawn(name, page, links[kind])
         assert (
-            abs(header["right"] - button["right"] - _px(tokens["--view-header-corner-inset-end"]))
-            <= TOLERANCE_PX
-        ), f"{name}: {button} {header}"
-        assert abs(button["height"] - _px(tokens["--view-header-corner-height"])) <= TOLERANCE_PX
-        room = _px(tokens["--view-header-corner-room"])
-        pad_x = _px(tokens["--content-padding-x"])
-        assert button["width"] + _GAP_PX <= room + TOLERANCE_PX, f"{name}: {button} {room}"
-        if page["paneInline"] >= _narrow_below_px():
-            # At the end of the title's first line, its label on the title's baseline
-            # (mb-tatf), and the title's first line leaves it its room: its text ends the
-            # row's gap clear of the button. The eyebrow keeps its side pad alone.
-            assert rhythm["labelBaseline"] == rhythm["titleBaseline"], (
-                f"{name}: label {rhythm['labelBaseline']}, title {rhythm['titleBaseline']}"
-            )
-            assert rhythm["titleRoom"] == room, f"{name}: title room {rhythm['titleRoom']}"
-            assert page["eyebrowRoom"] == pad_x, f"{name}: eyebrow room {page['eyebrowRoom']}"
-            first = min(rect["top"] for rect in page["titleTextRects"])
-            first_end = max(
-                rect["right"] for rect in page["titleTextRects"] if rect["top"] == first
-            )
-            assert first_end <= button["left"] - _GAP_PX + TOLERANCE_PX, (
-                f"{name}: the title's first line ends at {first_end}, under {button}"
-            )
-        else:
-            # Too narrow for the room beside a title: on the eyebrow's row, centered on its
-            # line as Up is, inside the room the eyebrow's end leaves it, the address ending
-            # the gap clear of it; the title keeps the heading row's whole width.
-            middle = (button["top"] + button["bottom"]) / 2
-            assert middle == line_middle, f"{name}: {button} on {line_middle}"
-            assert rhythm["titleRoom"] == 0, f"{name}: title room {rhythm['titleRoom']}"
-            assert page["eyebrowRoom"] == pad_x + room, f"{name}: {page['eyebrowRoom']}"
-            assert page["addressBox"]["right"] <= button["left"] - _GAP_PX + TOLERANCE_PX, (
-                f"{name}: the address {page['addressBox']} runs under the button {button}"
-            )
-            assert button["bottom"] <= heading["top"] + TOLERANCE_PX, f"{name}: {button}"
+            abs(button["height"] - _px(tokens["--view-header-counterpart-height"])) <= TOLERANCE_PX
+        )
+        # The slot holds the landed button's width while it waits, so the answer moves nothing.
+        pending = page["pendingEnd"]
+        assert abs(pending["width"] - button["width"]) <= TOLERANCE_PX, (
+            f"{name}: the pending slot {pending} against the landed button {button}"
+        )
+        assert page["eyebrowRoom"] == _px(tokens["--content-padding-x"]), f"{name}: {page}"
+        last = max(rect["top"] for rect in page["titleTextRects"])
+        last_end = max(rect["right"] for rect in page["titleTextRects"] if rect["top"] == last)
+        assert button["left"] >= last_end - TOLERANCE_PX, (
+            f"{name}: button {button} overlaps title end {last_end}"
+        )
+        assert button["right"] <= header["right"] + TOLERANCE_PX, (
+            f"{name}: button {button} overflows header {header}"
+        )
+
+        # The menu opened on every page and at every width lies inside the main view.
+        align = _check_menu_inside_the_view(f"{name} menu", result["placed"])
+        menu_aligns.setdefault(align, set()).add(f"{kind} {result['pane']}")
 
         # The line after the name, or under it where the row has no room after the name.
         if _check_line_placement(name, page):
@@ -609,13 +571,13 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
     # A3 of review A on #592: the branch that holds the title gap to padding is taken. In
     # the 260 px pane the folder's and the root's one-line names leave too little room for
     # their lines, which wrap to the next line at the name's start, in both themes (Chrome
-    # 152, 2026-11-18, with the View on GitHub button in the corner).
+    # 159, 2026-12-25, with the View on GitHub button after the name).
     for theme in ("light", "dark"):
         for kind in ("folder", "root"):
             assert f"{theme} {kind} 260" in wrapped_lines, (kind, theme, wrapped_lines)
 
-    # The menu, in each theme: a click on the chevron opens it under the button, its right
-    # edge on the button's, with focus on Copy Link; the arrow keys, End, and Home move
+    # The menu, in each theme: a click on the chevron opens it under the button, inside the
+    # main view, with focus on Copy Link; the arrow keys, End, and Home move
     # focus among its two items, wrapping; Escape closes it and gives focus back to the
     # chevron; ArrowUp on the chevron opens it at its last item; Tab closes it; and a press
     # outside the button closes it. Each item is the element at its own center.
@@ -636,9 +598,8 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         assert opened["caretTransform"] == steps["closed"]["caretTransform"]
         assert opened["destination"]["text"] == opened["link"]
         assert opened["destination"]["box"]["bottom"] <= opened["items"][0]["top"]
-        box, group = opened["menu"], opened["group"]
-        assert box["top"] >= group["bottom"], f"{name}: {box} {group}"
-        assert abs(box["right"] - group["right"]) <= TOLERANCE_PX, f"{name}: {box} {group}"
+        box = opened["menu"]
+        _check_menu_inside_the_view(name, {**opened, "align": "clicked"})
         assert box["bottom"] <= opened["viewport"]["height"], f"{name}: {box}"
         assert [(item["text"], item["role"]) for item in opened["items"]] == [
             ("Copy Link", "menuitem"),
@@ -667,20 +628,15 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         assert steps["outside"]["hidden"], f"{name}: {steps['outside']}"
         assert steps["outside"]["expanded"] == "false", f"{name}: {steps['outside']}"
 
-    # A file the checkout does not track: its corner is marked, so the title's first line
-    # keeps the room from first paint, and once the server has answered it holds nothing.
-    first_tokens = results[0]["settled"]["tokens"]
+    # A file the checkout does not track: its slot collapses once the server answers none.
     for absent in record["absent"]:
         name = f"untracked file {absent['theme']}"
         assert absent["answered"] and absent["marked"], f"{name}: {absent}"
         assert absent["children"] == 0, f"{name}: {absent}"
-        assert absent["titleRoom"] == _px(first_tokens["--view-header-corner-room"]), absent
-        # The gutter steps with the window, so the one where the page was measured.
+        assert absent["state"] == "none" and absent["display"] == "none", f"{name}: {absent}"
         assert absent["eyebrowRoom"] == absent["gutter"], absent
 
-    # A name the heading row's whole width holds is one line whatever the main view's width:
-    # below the container width the corner is on the eyebrow's row and the title has the
-    # row, and above it the first line beside the room holds the name (review A on #608).
+    # A name the heading row's whole width holds stays on one line across widths.
     band = record["band"]
     assert [(page["pane"], page["href"]) for page in band] == [
         (480, "/view/CONTRIBUTING.md"),
@@ -689,11 +645,7 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
     ], band
     for page in band:
         name = f"{page['href']} at {page['pane']} px"
-        wide = page["paneInline"] >= _narrow_below_px()
-        assert wide is (page["pane"] == 720), f"{name}: {page['paneInline']}"
         assert page["titleLines"] == 1, f"{name}: {page['titleLines']} lines"
-        room = _px(first_tokens["--view-header-corner-room"]) if wide else 0
-        assert page["rhythm"]["titleRoom"] == room, f"{name}: {page['rhythm']['titleRoom']}"
 
     # Up under the pointer shows the hover surface and its hairline, and away from it, in
     # each theme, neither (mb-igva).
@@ -704,10 +656,7 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         assert clear not in (up["hover"]["border"], up["hover"]["ground"]), up
         assert up["away"] == {"border": clear, "ground": clear}, up
 
-    # A commit's page: the button in the page's corner, on the subject's first line as a
-    # view header's is on its title's and at the same end inset, after the subject in the
-    # reading order, its link the commit's page; the subject leaves it room only where the reading column reaches it, and its text ends
-    # the gap clear of it.
+    # A commit's page: the icon-only button sits inline right after the subject.
     commits = record["commits"]
     assert [(page["theme"], page["pane"]) for page in commits] == [
         ("light", 1180),
@@ -716,27 +665,22 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         ("dark", 480),
     ], commits
     tokens = results[0]["settled"]["tokens"]
-    room = _px(tokens["--view-header-corner-room"])
     for page in commits:
         name = f"commit {page['pane']}px {page['theme']}"
-        # The page's one corner, placed in the commit's view.
-        assert page["corners"] == 1 and page["viewClass"] == "git-commit-view", f"{name}: {page}"
+        assert page["slots"] == 1 and page["viewClass"] == "git-commit-view", f"{name}: {page}"
         assert page["marked"] and page["afterSubject"], f"{name}: {page}"
         _button_drawn(name, page, links["commit"])
-        button, view, rhythm = page["button"], page["view"], page["rhythm"]
-        # On the subject's first line, its label on the subject's baseline (mb-tatf).
-        assert rhythm["labelBaseline"] == rhythm["titleBaseline"], f"{name}: {rhythm}"
-        # The author's line `--page-title-gap` under the subject, as on a pull request's
-        # page, whatever the subject's lines (mb-wcbc).
+        button, view = page["button"], page["view"]
         title_gap = page["firstLine"]["top"] - page["subject"]["bottom"]
         assert title_gap == _px(tokens["--page-title-gap"]), f"{name}: {title_gap}"
-        assert abs(view["right"] - button["right"] - _px(page["cornerInsetEnd"])) <= TOLERANCE_PX, (
-            f"{name}: {button} {view}"
+        assert (
+            abs(button["height"] - _px(tokens["--view-header-counterpart-height"])) <= TOLERANCE_PX
         )
-        assert abs(button["height"] - _px(tokens["--view-header-corner-height"])) <= TOLERANCE_PX
-        if page["pane"] >= 1180:
-            assert page["subjectRoom"] == 0, f"{name}: the subject keeps its width"
-        else:
-            assert page["subjectRoom"] == room, f"{name}: subject room {page['subjectRoom']}"
-        assert page["subjectEnd"] <= button["left"] - _GAP_PX + TOLERANCE_PX, f"{name}: {page}"
+        assert button["left"] >= page["subjectEnd"] - TOLERANCE_PX, f"{name}: {page}"
+        assert button["right"] <= view["right"] + TOLERANCE_PX, f"{name}: {page}"
         assert not page["paneScrolls"], name
+        align = _check_menu_inside_the_view(f"{name} menu", page["placed"])
+        menu_aligns.setdefault(align, set()).add(f"commit {page['pane']}")
+    # Every placement the menu has is taken: on the button's start edge, on its end edge,
+    # and, in the narrowest main view, on the main view's start edge.
+    assert set(menu_aligns) == {"start", "end", "pinned"}, menu_aligns

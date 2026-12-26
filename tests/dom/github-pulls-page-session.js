@@ -846,7 +846,6 @@ async function main() {
         now: () => clock,
         isVisible: () => true,
         isOnline: () => true,
-        formatTime: (iso) => iso,
         formatCount: (n) => String(n),
         render() {},
         markCurrent() {},
@@ -1351,7 +1350,6 @@ async function main() {
         now: () => fakeNowMs,
         isVisible: () => true,
         isOnline: () => true,
-        formatTime: (iso) => iso,
         formatCount: (n) => String(n),
         render() {},
         markCurrent() {},
@@ -1515,7 +1513,6 @@ async function main() {
         now: () => fakeNowMs,
         isVisible: () => true,
         isOnline: () => true,
-        formatTime: (iso) => iso,
         formatCount: (n) => String(n),
         render() {},
         markCurrent() {},
@@ -1656,7 +1653,6 @@ async function main() {
         now: () => fakeNowMs,
         isVisible: () => true,
         isOnline: () => isOnline,
-        formatTime: (iso) => iso,
         formatCount: (n) => String(n),
         render() {},
         markCurrent() {},
@@ -1870,7 +1866,13 @@ async function main() {
         "utf8",
       ),
     );
-    const newerCacheBody = { ...recordedPanel["failed newer_cache"].body, list: "open" };
+    const recordedFailures = JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, "tests/fixtures/github-pulls-failures-responses.json"),
+        "utf8",
+      ),
+    );
+    const newerCacheBody = { ...recordedFailures["failed newer_cache"].body, list: "open" };
     const absentBody = { ...recordedPanel.absent.body, list: "open" };
     const calls = [];
     let clearStatus = 409;
@@ -1907,8 +1909,15 @@ async function main() {
       return jsonReply(200, newerCacheBody);
     };
     globalThis.fetch = mockFetch;
+    let seenCollection = null;
+    let seenRenderEmpty = null;
     const statusMb = {
       ...sandbox.metabrowser,
+      // The page's one reset, asking through this story's fetch.
+      savedGitHubData: sandbox.MetabrowserObjectStore.createSavedDataReset(
+        sandbox.metabrowser.objects,
+        { fetch: (route, init) => globalThis.fetch(route, init) },
+      ),
       perf: { measureAsync: (_name, fn) => fn() },
       mountViewHeaderFrame: async () => ({
         slots: { line: doc.createElement("div"), tabs: null, end: doc.createElement("div") },
@@ -1917,11 +1926,15 @@ async function main() {
       }),
       objects: {
         ...sandbox.metabrowser.objects,
-        mountList: async () => ({
-          element: doc.createElement("div"),
-          sync() {},
-          dispose() {},
-        }),
+        mountList: async (_host, opts) => {
+          seenCollection = opts.collection;
+          seenRenderEmpty = opts.renderEmpty;
+          return {
+            element: doc.createElement("div"),
+            sync() {},
+            dispose() {},
+          };
+        },
       },
     };
     let handle = null;
@@ -1937,6 +1950,18 @@ async function main() {
       assert(statusHost && !statusHost.hidden, "/pulls shows operational status host on failure");
       assert(detailsBtn && !detailsBtn.hidden, "/pulls shows Details toggle on failure");
       assert(resetBtn && !resetBtn.hidden, "/pulls shows Reset saved data on newer_cache");
+      assert.notEqual(
+        seenCollection?.freshness(),
+        "pending",
+        "/pulls never renders pending skeletons on newer_cache",
+      );
+      const emptyProbe = doc.createElement("div");
+      seenRenderEmpty?.(emptyProbe);
+      assert.equal(
+        emptyProbe.textContent,
+        "",
+        "/pulls suppresses empty-filter text under newer_cache status bar",
+      );
       assert.equal(
         statusText?.textContent,
         "Saved GitHub data was written by a newer version of Metabrowser.",

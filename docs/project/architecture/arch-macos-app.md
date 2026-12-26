@@ -698,8 +698,8 @@ Nothing in the pane is GitHub’s: a site is a profile (`WebSite`) of the domain
 pages stay in the pane and the hosts a marked link may open, and `WebSite.known` lists
 the sites the app knows (bead `mb-730z`). GitHub is the first, for View on GitHub: a
 page whose file, folder, pull request, or commit has a page on github.com carries a View
-on GitHub button in its upper right, and in the app its main link opens that page in the
-pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
+on GitHub button directly after its title, and in the app its main link opens that page
+in the pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
 `mb-lxgw`).
 
 - **The page’s contract.** A page marks a link the pane opens `data-web-view="open"`,
@@ -744,8 +744,8 @@ pane (bead `mb-4wqh`, which replaced the in-window GitHub view first built for
   It takes most of the window, and no less than `WebPopoverLayout.minimumSize` where the
   screen allows (`contentSize`); `NSPopover` has no resize handle, so the size follows
   the window’s each time it opens.
-  `NSPopover` keeps itself on the screen, not in its window, so a popover from the
-  window’s upper right extends past the window’s right edge, with its arrow on the link.
+  `NSPopover` keeps itself on the screen, not in its window, so a popover from a link
+  near the window’s edge extends past that edge, with its arrow on the link.
 - **Its web view.** `WebConfiguration.makeWebPaneView` makes a plain `WKWebView`, not a
   `DropAwareWebView`, so a file dropped on it reaches the site, such as a screenshot on
   a GitHub comment box; a dropped file outside a drop zone would navigate to `file://`,

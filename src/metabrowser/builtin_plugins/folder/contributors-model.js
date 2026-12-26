@@ -6,6 +6,7 @@
 // (`GET /api/plugin/github/contributors`), never leaking raw personal emails outside the
 // explicit merged-identities disclosure (`include_identities=1`).
 
+import { noticeOffer } from "./github-notice.js";
 import {
   buildResponsiveAxisTicks,
   describeBucketUnit,
@@ -58,7 +59,7 @@ const UTC_MONTHS = Object.freeze([
   "Dec",
 ]);
 
-/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText">} */
+/** @returns {Pick<MetabrowserPublicSdk, "isKnownRefreshFailure" | "refreshOutcomePolicy" | "rateLimitText" | "refreshFailureText" | "refreshHoldText" | "refreshWork">} */
 function refreshOutcomeSdk() {
   const sdk = globalThis.window?.metabrowser;
   if (!sdk || typeof sdk.refreshOutcomePolicy !== "function") {
@@ -79,6 +80,14 @@ function refreshOutcomeSdk() {
  *   total: number,
  *   reviews: number | null,
  * }>} ContributorPullStats
+ *
+ * @typedef {Readonly<{
+ *   open: number,
+ *   completed: number,
+ *   notPlanned: number,
+ *   closed: number,
+ *   total: number,
+ * }>} ContributorIssueStats
  *
  * @typedef {Readonly<{
  *   login: string,
@@ -113,6 +122,14 @@ function refreshOutcomeSdk() {
  *   tooltip: string,
  * }>} TimelineBucketView
  *
+ * What GitHub has said of a contributor's account. `linked` has a login. `unlinked` is
+ * GitHub's own answer that it has the contributor's sample commit and links its author to
+ * no account (`null` under the commit in `attributions_by_oid`). `unknown` is everything
+ * else: not asked yet, being asked, held, failed, or a commit GitHub does not have. Only
+ * `unlinked` is drawn as "Unlinked"; an unknown identity says nothing.
+ *
+ * @typedef {"linked" | "unlinked" | "unknown"} ContributorIdentity
+ *
  * @typedef {Readonly<{
  *   rank: number,
  *   id: string,
@@ -123,7 +140,7 @@ function refreshOutcomeSdk() {
  *   avatarUrl: string | null,
  *   avatarUrlLarge: string | null,
  *   isBot: boolean,
- *   unlinked: boolean,
+ *   identity: ContributorIdentity,
  *   commits: number,
  *   coauthoredCommits: number,
  *   share: number,
@@ -138,6 +155,7 @@ function refreshOutcomeSdk() {
  *   sampleCommitOids: readonly string[],
  *   profile: GitHubProfileRecord | null,
  *   pulls: ContributorPullStats | null,
+ *   issues: ContributorIssueStats | null,
  *   sparklineCounts: readonly number[],
  *   sparkline: readonly SparklineBucketView[],
  *   href: string,
@@ -173,12 +191,8 @@ function refreshOutcomeSdk() {
  *     updatedEpoch: number | null,
  *     refreshing: boolean,
  *   }>,
- *   githubNotice: Readonly<{
- *     show: boolean,
- *     severity: "warning" | "error" | null,
- *     message: string | null,
- *     actionLabel: "Fetch" | "Retry" | null,
- *   }>,
+ *   githubNotice: import("./github-notice.js").GitHubNotice,
+ *   identitiesPending: boolean,
  *   summary: Readonly<{
  *     contributorsTotal: number,
  *     contributorsMatching: number,
@@ -221,7 +235,7 @@ function refreshOutcomeSdk() {
  *   name: string,
  *   login: string | null,
  *   isBot: boolean,
- *   unlinked: boolean,
+ *   identity: ContributorIdentity,
  *   avatarUrl: string | null,
  *   avatarUrlLarge: string | null,
  *   githubProfileUrl: string | null,
@@ -238,7 +252,7 @@ function refreshOutcomeSdk() {
  *     count: number,
  *     gitIds: readonly string[],
  *     label: string,
- *     loaded: boolean,
+ *     status: "loading" | "ready" | "unavailable",
  *     items: readonly Readonly<{
  *       contributorId: string,
  *       name: string,
@@ -256,6 +270,7 @@ function refreshOutcomeSdk() {
  *     lastCommitLabel: string | null,
  *     lastActiveEpoch: number | null,
  *     pulls: ContributorPullStats | null,
+ *     issues: ContributorIssueStats | null,
  *   }>,
  *   areas: Readonly<{
  *     loading: boolean,
@@ -286,6 +301,18 @@ function refreshOutcomeSdk() {
  *     updatedEpoch: number | null,
  *     mergedAt: string | null,
  *     readiness: Readonly<{verdict: string, tone: string, label: string}> | null,
+ *   }>[],
+ *   recentIssues: readonly Readonly<{
+ *     number: number,
+ *     title: string,
+ *     state: string,
+ *     stateReason: string | null,
+ *     displayState: "open" | "completed" | "not_planned",
+ *     href: string,
+ *     updatedAt: string | null,
+ *     updatedEpoch: number | null,
+ *     closedAt: string | null,
+ *     commentsCount: number,
  *   }>[],
  * }>} ContributorProfileDescription
  */
@@ -477,6 +504,8 @@ function parseGitHubSnapshot(ghSnapshot) {
   const profilesByLower = new Map();
   /** @type {Map<string, ContributorPullStats>} */
   const pullsByLower = new Map();
+  /** @type {Map<string, ContributorIssueStats>} */
+  const issuesByLower = new Map();
   /** @type {Record<string, unknown> | null} */
   const env =
     ghSnapshot && typeof ghSnapshot === "object"
@@ -484,7 +513,14 @@ function parseGitHubSnapshot(ghSnapshot) {
       : null;
 
   if (!env) {
-    return { env: null, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
+    return {
+      env: null,
+      attributionsByOid,
+      attributionsByGitId,
+      profilesByLower,
+      pullsByLower,
+      issuesByLower,
+    };
   }
 
   if (env.attributions_by_oid && typeof env.attributions_by_oid === "object") {
@@ -580,45 +616,49 @@ function parseGitHubSnapshot(ghSnapshot) {
     }
   }
 
-  return { env, attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower };
-}
+  if (env.issues_by_login && typeof env.issues_by_login === "object") {
+    for (const [key, raw] of Object.entries(
+      /** @type {Record<string, unknown>} */ (env.issues_by_login),
+    )) {
+      if (!raw || typeof raw !== "object") {
+        continue;
+      }
+      const stats = /** @type {Record<string, unknown>} */ (raw);
+      const open = Math.max(0, Math.trunc(Number(stats.open) || 0));
+      const completed = Math.max(0, Math.trunc(Number(stats.completed) || 0));
+      const notPlanned = Math.max(0, Math.trunc(Number(stats.not_planned) || 0));
+      const closed = Math.max(
+        completed + notPlanned,
+        Math.trunc(Number(stats.closed) || completed + notPlanned),
+      );
+      const total = Math.max(open + closed, Math.trunc(Number(stats.total) || open + closed));
+      issuesByLower.set(
+        key.trim().toLowerCase(),
+        Object.freeze({ open, completed, notPlanned, closed, total }),
+      );
+    }
+  }
 
-/**
- * Whether an automatic background GitHub enrichment POST is held back by a cached non-retryable
- * outcome (signed out, missing `gh`, rate limit, error, cache refusal).
- *
- * @param {unknown} ghSnapshot
- * @returns {boolean}
- */
-export function isGitHubEnrichmentHeld(ghSnapshot) {
-  if (!ghSnapshot || typeof ghSnapshot !== "object") {
-    return false;
-  }
-  const rec = /** @type {Record<string, unknown>} */ (ghSnapshot);
-  if (rec.state === "not_github") {
-    return true;
-  }
-  const sdk = refreshOutcomeSdk();
-  const reason = typeof rec.reason === "string" ? rec.reason : "";
-  if (sdk.refreshOutcomePolicy(reason)?.autoPause === true) {
-    return true;
-  }
-  const last =
-    rec.last_refresh && typeof rec.last_refresh === "object"
-      ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-      : null;
-  const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-  return sdk.refreshOutcomePolicy(outcome)?.autoPause === true;
+  return {
+    env,
+    attributionsByOid,
+    attributionsByGitId,
+    profilesByLower,
+    pullsByLower,
+    issuesByLower,
+  };
 }
 
 /**
  * Collect unresolved commit OIDs and missing/stale GitHub logins (up to `maxBatch`) from a list
  * of local Git contributor rows against the current cached GitHub contributors snapshot.
  * OIDs already marked `null` (definitively unlinked) in `attributions_by_oid` are skipped.
+ * Rows are taken in order, the row `firstId` names ahead of the rest, so a capped batch
+ * always covers the contributor a reader selected.
  *
  * @param {readonly unknown[]} gitRows
  * @param {unknown} ghSnapshot
- * @param {{maxBatch?: number}} [options]
+ * @param {{maxBatch?: number, firstId?: string | null}} [options]
  * @returns {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>}
  */
 export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
@@ -629,6 +669,16 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
   if (!Array.isArray(gitRows) || gitRows.length === 0) {
     return Object.freeze({ sampleOids: Object.freeze([]), logins: Object.freeze([]) });
   }
+  const firstId = options.firstId ?? null;
+  /** @param {unknown} raw @returns {boolean} */
+  const isFirst = (raw) =>
+    firstId !== null &&
+    raw !== null &&
+    typeof raw === "object" &&
+    /** @type {Record<string, unknown>} */ (raw).id === firstId;
+  const ordered = gitRows.some(isFirst)
+    ? [...gitRows.filter(isFirst), ...gitRows.filter((raw) => !isFirst(raw))]
+    : gitRows;
   const { attributionsByOid, attributionsByGitId, profilesByLower } =
     parseGitHubSnapshot(ghSnapshot);
   /** @type {string[]} */
@@ -640,7 +690,7 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
   /** @type {Set<string>} */
   const seenLogins = new Set();
 
-  for (const raw of gitRows) {
+  for (const raw of ordered) {
     if (!raw || typeof raw !== "object") {
       continue;
     }
@@ -682,6 +732,168 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
   return Object.freeze({
     sampleOids: Object.freeze(sampleOids),
     logins: Object.freeze(logins),
+  });
+}
+
+/**
+ * A view's standing ask for the GitHub identities of the rows it shows. The view calls
+ * `want` on every paint with what its rows still lack (`collectEnrichmentTargets`), and
+ * one question is asked once for each hold its answers name:
+ *
+ * - Nothing is sent while GitHub is being asked or the snapshot's hold stands.
+ * - A question is sent when it is new, or when the snapshot has named another hold than
+ *   the last answer to it did: the backoff a failed job left has lifted, or a held ask is
+ *   free to go. Asking used to spend the question whatever the answer, so a view answered
+ *   with a failure never asked again (mb-fonb). The answer to one POST still never starts
+ *   the next, whatever either clock says, because the same answer names the same hold.
+ * - A hold is noticed on every paint, while it stands too. One that came and went between
+ *   two asks, as the backoff of a reader's failed Retry does, would otherwise leave the
+ *   snapshot naming what it named when the question was last put, and the view silent.
+ * - An ask another run overtook, as a reader's Retry does, was never judged: it is
+ *   forgotten, and `revisit` lets the view ask again once what overtook it has landed.
+ * - A request that failed stays asked for the hold it was sent under, so a server that
+ *   cannot answer is not asked in a loop; the view's notice offers Retry. So does one
+ *   that was aborted with nothing in its place, or sent through a released handle: no
+ *   run is on its way whose answer could differ, and forgetting it would ask at once,
+ *   and again as each ask ended the same way (mb-euc2).
+ * - A reader's Retry is an ask of its own, and leaves this one as it is. What it changes
+ *   shows in the snapshot: rows that lack something else, or another hold.
+ * - A reader's Refresh of the Contributors tab is an ask of its own too, and names only
+ *   the tab's first rows (`CONTRIBUTORS_ENRICH_BATCH_SIZE`). Sent through
+ *   `refreshForReader`, it forgets the question that stood once the projection has taken
+ *   its answer, where that question names what the Refresh did not: a row past the batch
+ *   that GitHub could not answer for is asked about again, and not left until the tab
+ *   next comes into view (mb-v1ei). A Refresh that named all of it has asked GitHub
+ *   itself, and one that failed forgets nothing. Overview's panel lists fewer
+ *   contributors than its Refresh names, so its Refresh reaches every row.
+ *
+ * How an ask ended is what the projection says of that run (`refreshRun`), never what the
+ * handle shows when the ask settles: the projection's other subscribers are told first,
+ * and another view's ask may be on its way by then.
+ *
+ * The tab in view asks as a visible page. A view kept behind another tab asks
+ * speculatively, from the share kept for work nobody is looking at (`gh_budget.py`), which
+ * is refused without a word when that share is spent: `forget` when the view comes into
+ * view asks again as the page the reader is looking at. `forget` is for what no answer
+ * shows, which is that and a reset of saved data. The server alone knows which targets a
+ * job took, so nothing here records them.
+ *
+ * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error" | "refreshRun">} handle
+ * @param {Pick<MetabrowserPublicSdk, "refreshWork" | "autoRefreshHeld">} sdk
+ * @param {{revisit: () => void}} options `revisit` repaints the view, which asks again
+ */
+export function createIdentityAsk(handle, sdk, options) {
+  /**
+   * The question last put: its wording, the commits and accounts it names, the hold it
+   * was put under, and whether its ask has ended.
+   *
+   * @type {{
+   *   question: string,
+   *   names: readonly string[],
+   *   hold: string | null,
+   *   answered: boolean,
+   * } | null}
+   */
+  let last = null;
+
+  /** @param {unknown} snapshot @returns {string | null} */
+  const holdNamed = (snapshot) => {
+    const hold = sdk.refreshWork(null, snapshot).hold;
+    return hold === null ? null : `${hold.reason}@${hold.retry_at ?? ""}`;
+  };
+
+  return Object.freeze({
+    /**
+     * @param {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>} targets
+     * @param {{inView: boolean}} view
+     */
+    want(targets, view) {
+      const snapshot = handle.get();
+      if (!snapshot || (targets.sampleOids.length === 0 && targets.logins.length === 0)) {
+        return;
+      }
+      const hold = holdNamed(snapshot);
+      if (last?.answered && last.hold !== hold) {
+        // Another hold than the answer named: the question is due once nothing holds it.
+        last = null;
+      }
+      if (
+        sdk.refreshWork(handle, snapshot).state === "in_flight" ||
+        sdk.autoRefreshHeld(snapshot)
+      ) {
+        return;
+      }
+      // The question is what is asked about, in any order: choosing another of the same
+      // rows asks nothing new.
+      const question = JSON.stringify([[...targets.sampleOids].sort(), [...targets.logins].sort()]);
+      if (last !== null && last.question === question) {
+        return;
+      }
+      const names = [...targets.sampleOids, ...targets.logins];
+      const mine = { question, names, hold, answered: false };
+      last = mine;
+      void handle
+        .refreshRun({
+          sample_oids: [...targets.sampleOids],
+          logins: [...targets.logins],
+          ...(view.inView ? {} : { speculative: true }),
+        })
+        .then((run) => {
+          if (last !== mine) {
+            return;
+          }
+          if (run.ended === "superseded") {
+            last = null;
+            options.revisit();
+            return;
+          }
+          // An answer names its own hold. A request that failed or was aborted names
+          // none, and stays asked for the hold it was sent under.
+          if (run.ended === "applied") {
+            mine.hold = holdNamed(run.snapshot);
+          }
+          mine.answered = true;
+        })
+        // `refreshRun` never rejects, so this is the view's own repaint failing in
+        // `revisit`: said here, where nothing else would hear of it.
+        .catch((error) => {
+          console.error("contributors identity ask: the view could not be revisited", error);
+        });
+    },
+    /** Forget what was asked, so the next `want` asks whatever its rows lack. */
+    forget() {
+      last = null;
+    },
+    /**
+     * Send a reader's Refresh of the view's page for *targets*, the first of its rows,
+     * as the reader's own ask. Once the projection has taken its answer, the question
+     * that stood when it was sent is forgotten if it names anything the Refresh did not,
+     * so the next `want` puts it again. A question put since that answer landed already
+     * asks afresh, and stays. A Refresh that failed, was aborted or was overtaken forgets
+     * nothing: forgetting there would send the question after every failure.
+     *
+     * @param {Readonly<{sampleOids: readonly string[], logins: readonly string[]}>} targets
+     * @returns {Promise<MetabrowserRefreshRun>}
+     */
+    refreshForReader(targets) {
+      const stood = last;
+      const named = new Set([...targets.sampleOids, ...targets.logins]);
+      const asked =
+        named.size > 0
+          ? { sample_oids: [...targets.sampleOids], logins: [...targets.logins], retry: true }
+          : undefined;
+      return handle.refreshRun(asked).then((run) => {
+        if (
+          run.ended === "applied" &&
+          stood !== null &&
+          last === stood &&
+          stood.names.some((name) => !named.has(name))
+        ) {
+          last = null;
+        }
+        return run;
+      });
+    },
   });
 }
 
@@ -838,7 +1050,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
   const bucketCount = Math.max(0, options.bucketCount ?? timelineBuckets.length);
   const axisUnit = normalizeBucketUnit(options.axisUnit, "week");
   const bucketStep = inferBucketStep(axisUnit, timelineBuckets, options.bucketStep);
-  const { attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower } =
+  const { attributionsByOid, attributionsByGitId, profilesByLower, pullsByLower, issuesByLower } =
     parseGitHubSnapshot(ghSnapshot);
 
   /**
@@ -858,6 +1070,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
    *   isBot: boolean,
    *   rawEmailsSum: number,
    *   sampleCommitOids: string[],
+   *   confirmedUnlinked: boolean,
    *   sparklineCounts: number[],
    * }} MutableGroup
    */
@@ -937,6 +1150,8 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         isBot: Boolean(profile?.isBot),
         rawEmailsSum: 0,
         sampleCommitOids: [],
+        // A group with no login is one Git row, so its one sample commit answers for it.
+        confirmedUnlinked: sampleOid !== null && attributionsByOid.get(sampleOid) === null,
         sparklineCounts: new Array(targetLen).fill(0),
       };
       groups.set(groupKey, group);
@@ -994,6 +1209,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
     const lowerLogin = login ? login.toLowerCase() : null;
     const profile = lowerLogin ? (profilesByLower.get(lowerLogin) ?? null) : null;
     const pulls = lowerLogin ? (pullsByLower.get(lowerLogin) ?? null) : null;
+    const issues = lowerLogin ? (issuesByLower.get(lowerLogin) ?? null) : null;
     const isBot = group.isBot || Boolean(profile?.isBot);
     if (!includeBots && isBot) {
       continue;
@@ -1063,7 +1279,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         avatarUrl,
         avatarUrlLarge,
         isBot,
-        unlinked: !login,
+        identity: login ? "linked" : group.confirmedUnlinked ? "unlinked" : "unknown",
         commits: group.commits,
         coauthoredCommits: group.coauthoredCommits,
         share,
@@ -1078,6 +1294,7 @@ export function mergeGitAndGitHubContributors(gitRows, ghSnapshot, options = {})
         sampleCommitOids: Object.freeze(group.sampleCommitOids),
         profile,
         pulls,
+        issues,
         sparklineCounts: Object.freeze(sparkCounts),
         sparkline: Object.freeze(sparkline),
         href: `/view/#${formatContributorFragment(id)}`,
@@ -1265,9 +1482,13 @@ export function capDetailGitIds(gitIds, maxIds = MAX_CONTRIBUTOR_DETAIL_IDS) {
  *   formatInteger?: (n: number) => string,
  *   gitError?: unknown,
  *   ghError?: unknown,
+ *   githubInFlight?: boolean,
  *   pinStale?: boolean,
  *   updatedAt?: string | null,
- * }} [options]
+ *   nowMs?: number,
+ * }} [options] `githubInFlight` is the GitHub contributors handle's `mb.refreshWork`
+ *   verdict (`in_flight`), the only reason to say identities are on their way; `nowMs` is
+ *   the clock a held attempt's time is said on.
  * @returns {ContributorsViewDescription}
  */
 export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, options = {}) {
@@ -1309,13 +1530,25 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
   const ghHasData = ghState === "current" || ghState === "stale";
 
   /** @type {ContributorsViewDescription["githubNotice"]} */
-  let githubNotice = Object.freeze({
+  const noNotice = Object.freeze({
     show: false,
     severity: null,
     message: null,
     actionLabel: null,
   });
-  if (isGithub && options.pinStale !== true) {
+  /**
+   * The notice for a tab whose GitHub data is missing, as Pulse and Activity say theirs: a
+   * failure and its remedy, else the reason an automatic ask is held, with Retry. A tab
+   * that shows GitHub's data says nothing of a paused update, and a failure of the saved
+   * data itself is said whatever is shown.
+   *
+   * @param {boolean} dataMissing
+   * @returns {ContributorsViewDescription["githubNotice"]}
+   */
+  const noticeWhen = (dataMissing) => {
+    if (!isGithub || options.pinStale === true) {
+      return noNotice;
+    }
     const sdk = refreshOutcomeSdk();
     const lastPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghOutcome) : null;
     const reasonPolicy = gh && gh.refreshing !== true ? sdk.refreshOutcomePolicy(ghReason) : null;
@@ -1330,36 +1563,47 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
         ? /** @type {{reset_at?: unknown}} */ (gh.last_refresh)
         : null;
     const resetAt = typeof lastRefresh?.reset_at === "string" ? lastRefresh.reset_at : null;
-    if (policy?.noticeVisible && (!ghHasData || isCacheFailure)) {
-      githubNotice = Object.freeze({
+    if (policy?.noticeVisible && (dataMissing || isCacheFailure)) {
+      return Object.freeze({
         show: true,
         severity: policy.severity,
         message:
           failureKind === "rate_limited"
-            ? sdk.rateLimitText(resetAt)
+            ? sdk.rateLimitText(resetAt, options.nowMs)
             : sdk.refreshFailureText(
                 failureKind,
                 {},
                 "Could not load GitHub contributor profiles; showing local Git data.",
               ),
-        actionLabel: policy.action === "retry" ? "Retry" : null,
+        ...noticeOffer(policy.action),
       });
-    } else if (!ghHasData && options.ghError) {
+    }
+    if (dataMissing && options.ghError) {
       const errObj =
         typeof options.ghError === "object" && options.ghError !== null
           ? /** @type {{status?: unknown, code?: unknown}} */ (options.ghError)
           : null;
       const isRateLimited = errObj?.status === 429 || errObj?.code === "too_many";
-      githubNotice = Object.freeze({
+      return Object.freeze({
         show: true,
         severity: isRateLimited ? "warning" : "error",
         message: isRateLimited
           ? sdk.rateLimitText(null)
           : "Could not load GitHub contributor profiles; showing local Git data.",
-        actionLabel: "Retry",
+        ...noticeOffer("retry"),
       });
     }
-  }
+    const hold = sdk.refreshWork(null, gh).hold;
+    if (dataMissing && hold !== null) {
+      return Object.freeze({
+        show: true,
+        severity: "warning",
+        message: sdk.refreshHoldText(hold, options.nowMs),
+        ...noticeOffer("retry"),
+      });
+    }
+    return noNotice;
+  };
 
   const ghUpdatedAt =
     typeof ghLast?.at === "string" && ghLast.at
@@ -1436,7 +1680,8 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
           : null,
       truncated: false,
       freshness,
-      githubNotice,
+      githubNotice: noticeWhen(!ghHasData),
+      identitiesPending: false,
       summary: emptySummary,
       axis: emptyAxis,
       timeline: Object.freeze([]),
@@ -1574,6 +1819,25 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
       )
     : unfilteredMerged;
 
+  // Whether the tab shows GitHub's word on any contributor, over every loaded row and
+  // whatever a search hides, and whether any row is still to be asked about: one with a
+  // commit to ask with and no answer. A snapshot can be `stale` on pull request counts
+  // alone, so its state does not say whether an identity is on screen.
+  let identitiesShown = false;
+  let identitiesWanted = false;
+  for (const row of unfilteredMerged) {
+    if (row.identity !== "unknown") {
+      identitiesShown = true;
+    } else if (row.sampleCommitOid !== null) {
+      identitiesWanted = true;
+    }
+  }
+  const githubNotice = noticeWhen(!ghHasData || (identitiesWanted && !identitiesShown));
+  // The mark for identities on their way: only while GitHub is being asked, and never
+  // beside a notice, which already says what the tab is waiting for.
+  const identitiesPending =
+    isGithub && options.githubInFlight === true && identitiesWanted && !githubNotice.show;
+
   const mergedDelta = Math.max(0, rawRows.length - unfilteredMerged.length);
   const contributorsTotal = Math.max(unfilteredMerged.length, contributorsTotalRaw - mergedDelta);
   const contributorsActive30dDeduped =
@@ -1670,6 +1934,7 @@ export function describeContributorsView(gitSnapshot, ghSnapshot, uiState = {}, 
     truncated: progress?.truncated === true || git.truncated === true,
     freshness,
     githubNotice,
+    identitiesPending,
     summary,
     axis,
     timeline: Object.freeze(timeline),
@@ -1722,7 +1987,7 @@ export function describeContributorProfile(
     count: 0,
     gitIds: Object.freeze([]),
     label: "",
-    loaded: false,
+    status: /** @type {const} */ ("unavailable"),
     items: Object.freeze([]),
   });
   const emptyMetrics = Object.freeze({
@@ -1735,6 +2000,7 @@ export function describeContributorProfile(
     lastCommitLabel: null,
     lastActiveEpoch: null,
     pulls: null,
+    issues: null,
   });
   const emptyAreas = Object.freeze({
     loading: false,
@@ -1753,7 +2019,7 @@ export function describeContributorProfile(
       name: "",
       login: null,
       isBot: false,
-      unlinked: true,
+      identity: "unknown",
       avatarUrl: null,
       avatarUrlLarge: null,
       githubProfileUrl: null,
@@ -1764,6 +2030,7 @@ export function describeContributorProfile(
       areas: emptyAreas,
       recentCommits: Object.freeze([]),
       recentPulls: Object.freeze([]),
+      recentIssues: Object.freeze([]),
     });
   }
 
@@ -1781,12 +2048,14 @@ export function describeContributorProfile(
       : null;
   const detailIndexing = detailProgress?.state === "indexing";
 
-  const { profilesByLower, pullsByLower } = parseGitHubSnapshot(ghProfileSnapshot);
+  const { profilesByLower, pullsByLower, issuesByLower } = parseGitHubSnapshot(ghProfileSnapshot);
   const lowerLogin = selectedRow.login ? selectedRow.login.toLowerCase() : null;
   const ghProfile =
     (lowerLogin !== null ? profilesByLower.get(lowerLogin) : undefined) ?? selectedRow.profile;
   const ghPulls =
     (lowerLogin !== null ? pullsByLower.get(lowerLogin) : undefined) ?? selectedRow.pulls;
+  const ghIssues =
+    (lowerLogin !== null ? issuesByLower.get(lowerLogin) : undefined) ?? selectedRow.issues ?? null;
 
   const login = ghProfile?.login ?? selectedRow.login;
   const name = ghProfile?.name || selectedRow.name;
@@ -1832,17 +2101,28 @@ export function describeContributorProfile(
     1,
   );
   const identityWord = identityCount === 1 ? "Git author identity" : "Git author identities";
-  const identityLabel = selectedRow.unlinked
-    ? `${identityCount} unlinked ${identityWord}`
-    : identityCount > 1
-      ? `${identityCount} ${identityWord} merged via GitHub`
-      : `1 ${identityWord} linked via GitHub`;
+  const identityLabel =
+    selectedRow.identity === "unlinked"
+      ? `${identityCount} unlinked ${identityWord}`
+      : selectedRow.identity === "unknown"
+        ? `${identityCount} ${identityWord}`
+        : identityCount > 1
+          ? `${identityCount} ${identityWord} merged via GitHub`
+          : `1 ${identityWord} linked via GitHub`;
 
+  // Loading only while the detail that lists them is on its way; a detail that failed or
+  // came back without them leaves the list unavailable, never a skeleton.
   const identities = Object.freeze({
     count: identityCount,
     gitIds: selectedRow.gitIds,
     label: identityLabel,
-    loaded: identityItems.length > 0,
+    status: /** @type {"loading" | "ready" | "unavailable"} */ (
+      identityItems.length > 0
+        ? "ready"
+        : detailIndexing || options.detailLoading === true
+          ? "loading"
+          : "unavailable"
+    ),
     items: Object.freeze(identityItems),
   });
 
@@ -1879,6 +2159,7 @@ export function describeContributorProfile(
     lastCommitLabel: lastEpoch !== null ? formatUtcDay(lastEpoch) : null,
     lastActiveEpoch: lastEpoch,
     pulls: ghPulls,
+    issues: ghIssues,
   });
 
   // Top touched areas.
@@ -2002,6 +2283,51 @@ export function describeContributorProfile(
     );
   }
 
+  // Recent issues from targeted `GET /api/plugin/github/contributors?login=...`.
+  const rawIssues = Array.isArray(ghObj?.recent_issues) ? ghObj.recent_issues : [];
+  /** @type {ContributorProfileDescription["recentIssues"][number][]} */
+  const recentIssues = [];
+  for (const raw of rawIssues) {
+    if (!raw || typeof raw !== "object") {
+      continue;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    const number = Math.trunc(Number(rec.number) || 0);
+    const href = safeRelativeHref(rec.href) ?? (number > 0 ? `/issue/${number}` : null);
+    if (number <= 0 || !href) {
+      continue;
+    }
+    const title =
+      typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : `Issue #${number}`;
+    const state = rec.state === "closed" ? "closed" : "open";
+    const stateReason =
+      typeof rec.state_reason === "string" && rec.state_reason ? rec.state_reason : null;
+    /** @type {"open" | "completed" | "not_planned"} */
+    const displayState =
+      state === "open"
+        ? "open"
+        : stateReason === "not_planned" || stateReason === "duplicate"
+          ? "not_planned"
+          : "completed";
+    const updatedAt = typeof rec.updated_at === "string" ? rec.updated_at : null;
+    const closedAt = typeof rec.closed_at === "string" ? rec.closed_at : null;
+    const commentsCount = Math.max(0, Math.trunc(Number(rec.comments_count) || 0));
+    recentIssues.push(
+      Object.freeze({
+        number,
+        title,
+        state,
+        stateReason,
+        displayState,
+        href,
+        updatedAt,
+        updatedEpoch: parseUtcEpochSeconds(updatedAt),
+        closedAt,
+        commentsCount,
+      }),
+    );
+  }
+
   let status = /** @type {ContributorProfileDescription["status"]} */ ("ready");
   /** @type {string | null} */
   let errorMessage = null;
@@ -2022,7 +2348,7 @@ export function describeContributorProfile(
     name,
     login,
     isBot,
-    unlinked: selectedRow.unlinked,
+    identity: selectedRow.identity,
     avatarUrl,
     avatarUrlLarge,
     githubProfileUrl,
@@ -2033,5 +2359,6 @@ export function describeContributorProfile(
     areas,
     recentCommits: Object.freeze(recentCommits),
     recentPulls: Object.freeze(recentPulls),
+    recentIssues: Object.freeze(recentIssues),
   });
 }

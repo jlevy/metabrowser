@@ -11,14 +11,15 @@ import {
   CONTRIBUTORS_PAGE_LIMIT,
   capDetailGitIds,
   collectEnrichmentTargets,
+  createIdentityAsk,
   describeContributorProfile,
   describeContributorsView,
   formatContributorFragment,
   hasGitHubQueryMatch,
-  isGitHubEnrichmentHeld,
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
+import { createGitHubNoticePainter } from "./github-notice.js";
 import { exactTimestampTip, headingTallyHtml, renderDigestLinkRow } from "./pulse-digest-rows.js";
 import {
   buildGuideDensityMap,
@@ -214,7 +215,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   const mountedPagePath = currentPathname();
 
   /** @returns {Element | null} */
-  const findCounterpartCorner = () => {
+  const findCounterpartSlot = () => {
     const sibling =
       container.parentElement && typeof container.parentElement.querySelector === "function"
         ? container.parentElement.querySelector(".view-header-end[data-counterpart]")
@@ -260,12 +261,10 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
   /** @type {ReturnType<typeof setTimeout> | null} */
   let searchDebounceTimer = null;
-  /** @type {string | null} */
-  let lastAutoEnrichSig = null;
-  /** @type {Set<string>} */
-  const batchedEnrichOids = new Set();
-  /** @type {Set<string>} */
-  const attemptedUnlinkedOids = new Set();
+  // Whether this tab is the one in view, which decides how its rows are asked about: a
+  // tab kept behind another asks from the share for work nobody is looking at. The
+  // active-view subscription below says so at once; a host without one shows the tab.
+  let inView = true;
 
   // ── Root DOM structure ────────────────────────────────────────────────
   const instanceId = `folder-contributors-${++contributorsInstanceSequence}`;
@@ -511,9 +510,18 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   summaryStrip.className = "folder-contributors-summary-strip";
   const summaryHeading = doc.createElement("h2");
   summaryHeading.className = "section-heading folder-contributors-heading";
+  // The tab's status slot, at the far end of the heading's line, where a mark's arrival
+  // moves nothing: one mark while GitHub is being asked whose accounts the rows are.
+  const summaryHead = doc.createElement("div");
+  summaryHead.className = "folder-contributors-summary-head";
+  const identityStatus = doc.createElement("span");
+  identityStatus.className = "folder-contributors-identity-status";
+  const identityMark = mb.createLoadingProgress("updating", "Loading GitHub accounts", doc);
+  let identityMarkShown = false;
+  summaryHead.append(summaryHeading, identityStatus);
   const summaryStats = doc.createElement("span");
   summaryStats.className = "folder-contributors-summary-stats";
-  summaryStrip.append(summaryHeading, summaryStats);
+  summaryStrip.append(summaryHead, summaryStats);
 
   const timelineBody = doc.createElement("div");
   timelineBody.className = "folder-contributors-timeline-body";
@@ -598,6 +606,19 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {MetabrowserProjectionHandle | null} */
   const ghHandle = isGithub ? mb.objects.projection({ name: "github-contributors" }) : null;
   const unsubGh = ghHandle ? ghHandle.subscribe(() => repaint()) : () => {};
+  const identityAsk = ghHandle
+    ? createIdentityAsk(ghHandle, mb, { revisit: () => repaint() })
+    : null;
+  /**
+   * Forget which rows GitHub was asked about, so the next paint asks for every one again.
+   * Only what the server's answers cannot show calls for it: the tab coming into view,
+   * and saved data being reset. A reader's Refresh that was answered forgets too, where
+   * it could not name every row (`refreshForReader`).
+   */
+  const forgetEnrichment = () => identityAsk?.forget();
+  // A reset of saved GitHub data drops every profile it was told, so the rows are asked
+  // about again once the restarted projection answers.
+  const unsubSavedData = isGithub ? mb.savedGitHubData.subscribe(forgetEnrichment) : () => {};
 
   /** @type {MetabrowserProjectionHandle | null} */
   let detailHandle = null;
@@ -637,7 +658,13 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {{avatarUrl: string | null, identityEl: HTMLElement | null}} */
   const profileAvatarCache = { avatarUrl: null, identityEl: null };
 
-  let lastNoticeSig = "";
+  const paintNotice = createGitHubNoticePainter(
+    noticeSlot,
+    "notice folder-contributors-notice",
+    mb.savedGitHubData,
+  );
+  /** @type {readonly unknown[]} */
+  let noticeRows = [];
   let lastStatusSig = "";
   let lastTimelineSig = "";
   let lastFreshnessSig = "";
@@ -752,10 +779,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
    * Ensure the targeted `"github-contributors"` (`?login=...&recent_limit=10`) handle matches
    * the selected contributor on GitHub repositories, fetching their `recent_pulls` and profile.
    *
+   * A selected contributor with no login has no page of their own to ask for: the tab's
+   * standing ask names their commit first (`repaint`).
+   *
    * @param {import("./contributors-model.js").MergedContributorRow | null} selectedRow
-   * @param {boolean} pinStale
    */
-  function syncTargetedGitHubHandle(selectedRow, pinStale) {
+  function syncTargetedGitHubHandle(selectedRow) {
     const login = isGithub && selectedRow?.login ? selectedRow.login : "";
     if (!login) {
       if (targetedGhHandle) {
@@ -764,36 +793,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         targetedGhHandle.release();
         targetedGhHandle = null;
         targetedGhLogin = "";
-      }
-      // If unlinked on GitHub with a valid sample OID not yet queried or covered by the
-      // speculative batch, trigger one targeted lookup once no GitHub fetch is in flight.
-      if (
-        isGithub &&
-        ghHandle &&
-        !pinStale &&
-        selectedRow?.unlinked &&
-        selectedRow.sampleCommitOid &&
-        !batchedEnrichOids.has(selectedRow.sampleCommitOid) &&
-        !attemptedUnlinkedOids.has(selectedRow.sampleCommitOid)
-      ) {
-        const ghFreshness = ghHandle.freshness();
-        const ghSnap = ghHandle.get();
-        if (
-          ghFreshness !== "refreshing" &&
-          ghFreshness !== "pending" &&
-          ghSnap &&
-          !isGitHubEnrichmentHeld(ghSnap)
-        ) {
-          const rec = /** @type {Record<string, unknown>} */ (ghSnap);
-          const byOid =
-            rec.attributions_by_oid && typeof rec.attributions_by_oid === "object"
-              ? /** @type {Record<string, unknown>} */ (rec.attributions_by_oid)
-              : {};
-          if (!Object.hasOwn(byOid, selectedRow.sampleCommitOid) && rec.refreshing !== true) {
-            attemptedUnlinkedOids.add(selectedRow.sampleCommitOid);
-            void ghHandle.refresh({ sample_oids: [selectedRow.sampleCommitOid] }).catch(() => {});
-          }
-        }
       }
       return;
     }
@@ -849,54 +848,41 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /**
    * Paint a notice box when GitHub enrichment failed visibly without cached data.
    *
-   * @param {import("./contributors-model.js").ContributorsViewDescription["githubNotice"]} notice
+   * @param {import("./github-notice.js").GitHubNotice} notice
    * @param {readonly unknown[]} rawRows
    */
   function paintGitHubNotice(notice, rawRows) {
-    const sig = JSON.stringify(notice);
-    if (sig === lastNoticeSig) {
+    noticeRows = rawRows;
+    paintNotice(notice, ghHandle === null ? null : refreshFromNotice);
+  }
+
+  /**
+   * Fetch again for the rows shown now, as the reader's own ask. It leaves the tab's
+   * standing ask as it is: Retry answers a notice about a hold or a failure, and that ask
+   * notices by itself the hold a reader's failed job leaves, and is put again when the
+   * hold lifts. The page's Refresh is what has every row asked about again.
+   */
+  function refreshFromNotice() {
+    const targets = collectEnrichmentTargets(noticeRows, null, { firstId: selectedId });
+    return ghHandle?.refresh({
+      sample_oids: [...targets.sampleOids],
+      logins: [...targets.logins],
+      retry: true,
+    });
+  }
+
+  /**
+   * Mount the status slot's mark while identities are on their way, and keep the one node
+   * from answer to answer so it keeps its quiet period.
+   *
+   * @param {boolean} pending
+   */
+  function paintIdentityStatus(pending) {
+    if (pending === identityMarkShown) {
       return;
     }
-    lastNoticeSig = sig;
-    if (!notice.show || !notice.message) {
-      noticeSlot.hidden = true;
-      noticeSlot.replaceChildren();
-      return;
-    }
-    const box = doc.createElement("div");
-    box.className = "notice folder-contributors-notice";
-    if (notice.severity === "error") {
-      box.setAttribute("data-severity", "error");
-      box.setAttribute("role", "alert");
-    } else {
-      box.setAttribute("data-severity", "warning");
-      box.setAttribute("role", "status");
-    }
-    const msg = doc.createElement("span");
-    msg.textContent = notice.message;
-    box.append(msg);
-    if (notice.actionLabel && ghHandle) {
-      const btn = doc.createElement("button");
-      btn.type = "button";
-      btn.className = "btn";
-      btn.textContent = notice.actionLabel;
-      btn.addEventListener("click", () => {
-        lastAutoEnrichSig = null;
-        batchedEnrichOids.clear();
-        attemptedUnlinkedOids.clear();
-        const targets = collectEnrichmentTargets(rawRows, null);
-        void ghHandle
-          .refresh({
-            sample_oids: [...targets.sampleOids],
-            logins: [...targets.logins],
-            retry: true,
-          })
-          .catch(() => {});
-      });
-      box.append(btn);
-    }
-    noticeSlot.replaceChildren(box);
-    noticeSlot.hidden = false;
+    identityMarkShown = pending;
+    identityStatus.replaceChildren(...(pending ? [identityMark] : []));
   }
 
   /** @param {import("./contributors-model.js").ContributorsViewDescription["freshness"]} freshness */
@@ -1095,7 +1081,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       const metaSig = JSON.stringify({
         login: row.login,
         isBot: row.isBot,
-        unlinked: row.unlinked,
+        identity: row.identity,
         commits: row.commits,
         coauthoredCommits: row.coauthoredCommits,
         shareLabel: row.shareLabel,
@@ -1118,7 +1104,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         if (row.isBot) {
           const botBadge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
           loginNodes.push(botBadge);
-        } else if (desc.isGithub && row.unlinked) {
+        } else if (desc.isGithub && row.identity === "unlinked") {
           const unlinkedBadge = mb.statusBadge("Unlinked", {
             className: "folder-contributors-badge",
             doc,
@@ -1283,7 +1269,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     const headSig = JSON.stringify({
       login: profile.login,
       isBot: profile.isBot,
-      unlinked: profile.unlinked,
+      identity: profile.identity,
       githubProfileUrl: profile.githubProfileUrl,
     });
     if (headSig !== lastProfileHeadSig) {
@@ -1299,7 +1285,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (profile.isBot) {
         const badge = mb.statusBadge("Bot", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
-      } else if (isGithub && profile.unlinked) {
+      } else if (isGithub && profile.identity === "unlinked") {
         const badge = mb.statusBadge("Unlinked", { className: "folder-contributors-badge", doc });
         subNodes.push(badge);
       }
@@ -1429,7 +1415,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (identitiesExpanded) {
         const list = doc.createElement("ul");
         list.className = "folder-contributors-identities-list";
-        if (profile.identities.loaded) {
+        if (profile.identities.status === "ready") {
           for (const item of profile.identities.items) {
             const li = doc.createElement("li");
             li.className = "folder-contributors-identity-item";
@@ -1445,13 +1431,20 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
             li.append(who, cnt);
             list.append(li);
           }
-        } else {
+        } else if (profile.identities.status === "loading") {
           const loading = mb.createLoadingProgress("missing", "Loading Git author identities");
           const li = doc.createElement("li");
           li.append(loading);
           list.append(li);
         }
-        idBody.append(list);
+        if (profile.identities.status === "unavailable") {
+          const note = doc.createElement("p");
+          note.className = "folder-contributors-note";
+          note.textContent = "Git author identities are unavailable.";
+          idBody.append(note);
+        } else {
+          idBody.append(list);
+        }
       }
       idSection.append(idHeading, idBody);
       sections.push(idSection);
@@ -1526,6 +1519,20 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
                 " closed",
               ]
             : []),
+        ]),
+      );
+    }
+
+    if (profile.metrics.issues && profile.metrics.issues.total > 0) {
+      addMetric(
+        "Issues",
+        mb.countPartsNodes([
+          { number: mb.formatInteger(profile.metrics.issues.open) },
+          " open ",
+          { separator: "·", spoken: ", " },
+          " ",
+          { number: mb.formatInteger(profile.metrics.issues.closed) },
+          " closed",
         ]),
       );
     }
@@ -1709,6 +1716,43 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       sections.push(pullsSection);
     }
 
+    // Recent Issues linking to `/issue/<n>` via shared `renderDigestLinkRow`.
+    if (profile.recentIssues.length > 0) {
+      const issuesSection = doc.createElement("div");
+      issuesSection.className = "folder-contributors-profile-section";
+      const issuesHeading = doc.createElement("h2");
+      issuesHeading.className = "section-heading folder-contributors-profile-heading";
+      issuesHeading.innerHTML = headingTallyHtml(
+        "Recent Issues",
+        mb.formatInteger(profile.recentIssues.length),
+      );
+      const issuesList = doc.createElement("ul");
+      issuesList.className = "pulse-digest-list folder-contributors-links-list";
+      for (const issue of profile.recentIssues) {
+        const stateEl = doc.createElement("span");
+        stateEl.className = `folder-contributors-issue-state folder-contributors-issue-state-${issue.displayState}`;
+        stateEl.textContent =
+          issue.displayState === "not_planned" ? "not planned" : issue.displayState;
+        const numEl = doc.createElement("span");
+        numEl.className = "folder-contributors-pr-number";
+        numEl.textContent = `#${mb.formatInteger(issue.number)}`;
+        issuesList.append(
+          renderDigestLinkRow(mb, doc, {
+            href: issue.href,
+            itemClassName: "pulse-digest-item folder-contributors-link-item",
+            rowClassName: "folder-contributors-pr-row",
+            title: issue.title,
+            titleClassName: "folder-contributors-pr-title",
+            ageClassName: "folder-contributors-pr-age",
+            updatedEpoch: issue.updatedEpoch,
+            leadNodes: [stateEl, numEl],
+          }),
+        );
+      }
+      issuesSection.append(issuesHeading, issuesList);
+      sections.push(issuesSection);
+    }
+
     // Handoff to the Activity (`Y`) tab pre-filtered to this contributor.
     if (profile.id) {
       const actionsSection = doc.createElement("div");
@@ -1751,38 +1795,12 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       ? (ghHandle.error() ?? (ghHandle.freshness() === "error" ? true : null))
       : null;
 
-    // Trigger bounded speculative GitHub enrichment once per unresolved batch (never on local-only).
-    const ghFreshness = ghHandle?.freshness() ?? "absent";
-    if (
-      isGithub &&
-      ghHandle &&
-      !pinStale &&
-      ghFreshness !== "refreshing" &&
-      ghFreshness !== "pending" &&
-      rawRows.length > 0 &&
-      ghSnap &&
-      !isGitHubEnrichmentHeld(ghSnap)
-    ) {
-      const ghObj = /** @type {Record<string, unknown>} */ (ghSnap);
-      if (ghObj.refreshing !== true) {
-        const targets = collectEnrichmentTargets(rawRows, ghSnap);
-        if (targets.sampleOids.length > 0 || targets.logins.length > 0) {
-          const batchSig = JSON.stringify(targets);
-          if (batchSig !== lastAutoEnrichSig) {
-            lastAutoEnrichSig = batchSig;
-            for (const oid of targets.sampleOids) {
-              batchedEnrichOids.add(oid);
-            }
-            void ghHandle
-              .refresh({
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                speculative: true,
-              })
-              .catch(() => {});
-          }
-        }
-      }
+    // The tab's standing ask for the identities its rows lack, the selected contributor's
+    // first so the capped batch always names the row the reader chose.
+    if (identityAsk && !pinStale && rawRows.length > 0) {
+      identityAsk.want(collectEnrichmentTargets(rawRows, ghSnap, { firstId: selectedId }), {
+        inView,
+      });
     }
 
     const desc = describeContributorsView(
@@ -1804,6 +1822,8 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
         formatInteger: mb.formatInteger,
         gitError,
         ghError,
+        // Read after the ask above, so the paint that sent it already says it is on its way.
+        githubInFlight: ghHandle !== null && mb.refreshWork(ghHandle, ghSnap).state === "in_flight",
         pinStale,
       },
     );
@@ -1815,6 +1835,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
 
     paintFreshness(desc.freshness);
     paintGitHubNotice(desc.githubNotice, rawRows);
+    paintIdentityStatus(desc.identitiesPending);
 
     if (desc.status === "loading") {
       layoutEl.hidden = true;
@@ -1901,7 +1922,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     }
     renderedSelectedId = nextRenderedId;
     syncDetailHandle(desc.selectedRow);
-    syncTargetedGitHubHandle(desc.selectedRow, pinStale);
+    syncTargetedGitHubHandle(desc.selectedRow);
 
     const detailSnap = detailHandle?.get() ?? null;
     const detailError = detailHandle
@@ -1931,16 +1952,24 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     if (disposed) {
       return;
     }
-    const corner = findCounterpartCorner();
-    if (!corner || typeof mb.mountCounterpart !== "function") {
+    const cameIntoView = active && !inView;
+    inView = active;
+    if (cameIntoView) {
+      // Coming into view, the tab asks afresh as the page the reader is looking at: what
+      // a background ask was refused, or a commit pushed since, is asked for again.
+      forgetEnrichment();
+      repaint();
+    }
+    const slot = findCounterpartSlot();
+    if (!slot || typeof mb.mountCounterpart !== "function") {
       return;
     }
     if (active) {
       claimedCounterpart = true;
-      void mb.mountCounterpart(corner, currentPathname(), { view: "contributors" });
+      void mb.mountCounterpart(slot, currentPathname(), { view: "contributors" });
     } else if (claimedCounterpart) {
       claimedCounterpart = false;
-      void mb.mountCounterpart(corner, currentPathname(), { releaseView: "contributors" });
+      void mb.mountCounterpart(slot, currentPathname(), { releaseView: "contributors" });
     }
   };
   const unsubActive =
@@ -2013,14 +2042,14 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     unsubActive();
     if (claimedCounterpart) {
       claimedCounterpart = false;
-      const corner = findCounterpartCorner();
+      const slot = findCounterpartSlot();
       if (
-        corner &&
-        corner.isConnected !== false &&
+        slot &&
+        slot.isConnected !== false &&
         currentPathname() === mountedPagePath &&
         typeof mb.mountCounterpart === "function"
       ) {
-        void mb.mountCounterpart(corner, mountedPagePath, { releaseView: "contributors" });
+        void mb.mountCounterpart(slot, mountedPagePath, { releaseView: "contributors" });
       }
     }
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -2037,6 +2066,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     unsubTargetedGh();
     targetedGhHandle?.release();
     targetedGhHandle = null;
+    unsubSavedData();
     unsubGh();
     ghHandle?.release();
     rowDomCache.clear();
@@ -2051,9 +2081,6 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (disposed) {
         return false;
       }
-      lastAutoEnrichSig = null;
-      batchedEnrichOids.clear();
-      attemptedUnlinkedOids.clear();
       /** @type {Promise<unknown>[]} */
       const jobs = [];
       if (baseDirHandle) {
@@ -2062,18 +2089,15 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       if (detailHandle) {
         jobs.push(detailHandle.refresh().catch(() => undefined));
       }
-      if (ghHandle) {
+      if (identityAsk) {
         const { rows } = collectLoadedDirectory();
-        const targets = collectEnrichmentTargets(rows, null);
-        const opts =
-          targets.sampleOids.length > 0 || targets.logins.length > 0
-            ? {
-                sample_oids: [...targets.sampleOids],
-                logins: [...targets.logins],
-                retry: true,
-              }
-            : undefined;
-        jobs.push(ghHandle.refresh(opts).catch(() => undefined));
+        // The Refresh names the first rows only. Once it is answered the tab's standing
+        // ask is put again, by the paint below, for what it names of the rows past them.
+        jobs.push(
+          identityAsk.refreshForReader(
+            collectEnrichmentTargets(rows, null, { firstId: selectedId }),
+          ),
+        );
       }
       if (targetedGhHandle && targetedGhLogin) {
         jobs.push(

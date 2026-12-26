@@ -1488,6 +1488,37 @@
     return PERSON_GLYPH;
   }
 
+  const AVATAR_ALLOWED_HOSTS = new Set(["avatars.githubusercontent.com"]);
+
+  /**
+   * Validate an avatar URL against the explicit HTTPS avatar host allowlist, rejecting
+   * non-HTTPS schemes, embedded credentials, whitespace, control characters, and arbitrary
+   * external hosts.
+   *
+   * @param {unknown} raw
+   * @returns {string | null}
+   */
+  function safeAvatarUrl(raw) {
+    if (typeof raw !== "string" || !raw || /[\s\p{Cc}]/u.test(raw)) {
+      return null;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol !== "https:" ||
+        parsed.port !== "" ||
+        parsed.username !== "" ||
+        parsed.password !== "" ||
+        !AVATAR_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())
+      ) {
+        return null;
+      }
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * A person, as every page draws one (docs/design-system.md, "Actor Identity"): an
    * avatar's box, then the bold name in the shell's person-name primitive, `.actor-name`.
@@ -1497,14 +1528,13 @@
    * neutral person glyph where it has none; an avatar that fails to load gives its box to
    * the glyph.
    *
-   * `avatar` is an https address the caller vouches for, as the GitHub plugin vouches for
-   * GitHub's avatars (`avatarUrl` in its pull-page.js); anything else draws the glyph. The
-   * image says nothing the name beside it does not, so its text is empty, and it sends no
-   * referrer and no credentials, its size and privacy attributes set before its `src`.
-   * Requested in anonymous CORS mode, it loads only from a host that sends
-   * `Access-Control-Allow-Origin`, and in a folder served untrusted only from GitHub's
-   * avatar host, which the page's policy admits (capabilities.py, `untrusted_shell_csp`);
-   * any other image shows the glyph.
+   * `avatar` is an https address on the explicit avatar host allowlist
+   * (`avatars.githubusercontent.com`, matching `capabilities.py`'s `untrusted_shell_csp` and
+   * `github/avatars.py`); anything else draws the glyph. The image says nothing the name
+   * beside it does not, so its text is empty, and it sends no referrer and no credentials,
+   * its size and privacy attributes set before its `src`. Requested in anonymous CORS mode,
+   * it loads only from an allowed host that sends `Access-Control-Allow-Origin`; any other
+   * image shows the glyph.
    * When it loads is its placement's, lazy unless the caller asks for eager
    * (docs/design-system.md, "A Repaint Keeps Its Images"). `placeholder: false` draws no box
    * for a person with no avatar, for a dense list row whose avatar comes with its row.
@@ -1517,10 +1547,7 @@
   function actorIdentity(name, options = {}) {
     const identity = document.createElement("span");
     identity.className = `actor-identity${options.className ? ` ${options.className}` : ""}`;
-    const avatar =
-      typeof options.avatar === "string" && options.avatar.startsWith("https://")
-        ? options.avatar
-        : null;
+    const avatar = safeAvatarUrl(options.avatar);
     const avatarSize =
       typeof options.avatarSize === "number" &&
       Number.isFinite(options.avatarSize) &&
@@ -1570,18 +1597,32 @@
 
   /**
    * The same identity as markup, for a view that writes its markup as text, as the Git
-   * panel's commit summary does: the box with the person glyph, then the bold name. A view
-   * with an avatar to show builds `actorIdentity`, whose image can give its box back to the
-   * glyph if it fails.
+   * panel's commit summary and hover tooltip do: the box with a validated avatar image or
+   * the person glyph, then the bold name.
    *
    * @param {string} name
-   * @param {{className?: string, nameClass?: string}} [options]
+   * @param {{avatar?: string | null, loading?: "lazy" | "eager", className?: string,
+   *   nameClass?: string, avatarSize?: number}} [options]
    * @returns {string}
    */
   function actorIdentityHtml(name, options = {}) {
+    const avatar = safeAvatarUrl(options.avatar);
+    const avatarSize =
+      typeof options.avatarSize === "number" &&
+      Number.isFinite(options.avatarSize) &&
+      options.avatarSize > 0
+        ? String(Math.round(options.avatarSize))
+        : "18";
+    const loading = options.loading === "eager" ? "eager" : "lazy";
+    const boxInner =
+      avatar === null
+        ? personGlyph()
+        : `<img class="actor-avatar-image" alt="" width="${avatarSize}" height="${avatarSize}"` +
+          ` loading="${loading}" decoding="async" fetchpriority="low" crossorigin="anonymous"` +
+          ` referrerpolicy="no-referrer" src="${escapeHtml(avatar)}">`;
     return (
       `<span class="actor-identity${options.className ? ` ${escapeHtml(options.className)}` : ""}">` +
-      `<span class="actor-avatar" aria-hidden="true">${personGlyph()}</span>` +
+      `<span class="actor-avatar" aria-hidden="true">${boxInner}</span>` +
       `<strong class="actor-name${options.nameClass ? ` ${escapeHtml(options.nameClass)}` : ""}">` +
       `${escapeHtml(name)}</strong></span>`
     );
@@ -1627,20 +1668,15 @@
    * @returns {string}
    */
   function retellAge(element, secondsSinceEpoch, options) {
-    const { label, className } = global.MetabrowserFormatters.age(
-      Number(secondsSinceEpoch) || 0,
-      options,
-    );
-    if (element.textContent !== label) {
-      element.textContent = label;
-    }
+    const parts = global.MetabrowserFormatters.ageParts(Number(secondsSinceEpoch) || 0, options);
+    global.MetabrowserFormatters.setAgeContent(element, parts, global.document);
     const had = element.getAttribute("class") ?? "";
     const kept = had.split(/\s+/).filter((name) => name !== "" && !FRESHNESS_CLASS.test(name));
-    const wanted = [...kept, className].filter(Boolean).join(" ");
+    const wanted = [...kept, parts.className].filter(Boolean).join(" ");
     if (had !== wanted) {
       element.setAttribute("class", wanted);
     }
-    return label;
+    return parts.label;
   }
 
   /**
@@ -2733,6 +2769,68 @@
   /** How long a copied link's confirmation stays under the button, as a code copy's does. */
   const COUNTERPART_COPIED_MS = 1500;
   let counterpartDestinationId = 0;
+  /**
+   * How far the open menu stays inside the edges of the box it is shown in: the room every
+   * floating surface keeps from the window's edge (`MENU_WINDOW_MARGIN` in
+   * filter-controls.js, `TOOLTIP_VIEWPORT_MARGIN` in app.js).
+   */
+  const COUNTERPART_MENU_MARGIN = 8;
+
+  /**
+   * The horizontal extent in which *el* can be seen: the padding box, less its scrollbar,
+   * of its nearest ancestor that clips its overflow, which on every page that draws the
+   * button is the main view (`.preview-pane`), or else the window's.
+   * @param {Element} el
+   * @returns {{left: number, right: number}}
+   */
+  function inlineClipOf(el) {
+    const doc = el.ownerDocument;
+    const view = doc.defaultView;
+    for (let box = el.parentElement; box && view; box = box.parentElement) {
+      if (view.getComputedStyle(box).overflowX !== "visible") {
+        const left = box.getBoundingClientRect().left + box.clientLeft;
+        return { left, right: left + box.clientWidth };
+      }
+    }
+    return { left: 0, right: doc.documentElement.clientWidth };
+  }
+
+  /**
+   * Place the open *menu* under its button *root*, its containing block, inside the box it
+   * is seen in (`inlineClipOf`; docs/design-system.md, "View on GitHub"): on the button's
+   * start edge where it fits there, else on the button's end edge (`data-align="end"`)
+   * where that fits, else on the box's start edge (`data-align="pinned"`), no wider than
+   * the box. Measured against the window, a menu flipped to the button's end in a narrow
+   * main view ran past the main view's start, under the navigation pane.
+   * @param {HTMLElement} root
+   * @param {HTMLElement} menu
+   */
+  function placeCounterpartMenu(root, menu) {
+    delete menu.dataset.align;
+    // A document without layout, as the browserless sessions' is, keeps the default.
+    if (typeof menu.getBoundingClientRect !== "function" || !root.ownerDocument.defaultView) {
+      return;
+    }
+    menu.style.removeProperty("inset-inline-start");
+    menu.style.removeProperty("max-inline-size");
+    const clip = inlineClipOf(root);
+    const start = clip.left + COUNTERPART_MENU_MARGIN;
+    const end = clip.right - COUNTERPART_MENU_MARGIN;
+    const anchor = root.getBoundingClientRect();
+    const width = menu.getBoundingClientRect().width;
+    if (anchor.left + width <= end) {
+      return;
+    }
+    if (anchor.right - width >= start) {
+      menu.dataset.align = "end";
+      return;
+    }
+    menu.dataset.align = "pinned";
+    menu.style.setProperty("inset-inline-start", `${start - anchor.left}px`);
+    if (width > end - start) {
+      menu.style.setProperty("max-inline-size", `${Math.max(0, end - start)}px`);
+    }
+  }
 
   /**
    * A page's external counterpart as a split button (docs/design-system.md, "View on
@@ -2780,15 +2878,13 @@
     open.setAttribute("href", counterpart.url);
     open.setAttribute("target", "_blank");
     open.setAttribute("rel", "noopener");
+    open.setAttribute("aria-label", counterpart.label);
     open.dataset.tipText = outsideUrlLabel(counterpart.url) ?? counterpart.url;
     const mark = doc.createElement("span");
     mark.className = "counterpart-mark";
     mark.setAttribute("aria-hidden", "true");
     mark.innerHTML = counterpartMarks[counterpart.provider] ?? "";
-    const label = doc.createElement("span");
-    label.className = "counterpart-label";
-    label.textContent = counterpart.label;
-    open.append(mark, label);
+    open.append(mark);
     const more = doc.createElement("button");
     more.type = "button";
     more.className = "chip chip-menu-trigger counterpart-more disclosure-toggle";
@@ -2870,6 +2966,7 @@
     function show(at) {
       if (menu.hidden) {
         menu.hidden = false;
+        placeCounterpartMenu(root, menu);
         more.setAttribute("aria-expanded", "true");
         dismissal?.opened();
       }
@@ -2907,7 +3004,7 @@
     return root;
   }
 
-  /** The page each corner last asked for, so a repaint of the same page asks once. */
+  /** The page each slot last asked for, so a repaint of the same page asks once. */
   /** @type {WeakMap<Element, string>} */
   const counterpartAsked = new WeakMap();
   /**
@@ -3008,54 +3105,59 @@
   }
 
   /**
-   * Put *counterpart*'s button in *corner*, keeping the one there when it is the same.
-   * @param {Element} corner
+   * Put *counterpart*'s button in *slot*, keeping the one there when it is the same.
+   * @param {Element} slot
    * @param {MetabrowserCounterpart | null} counterpart
    * @returns {HTMLElement | null}
    */
-  function drawCounterpart(corner, counterpart) {
-    const shown = /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+  function drawCounterpart(slot, counterpart) {
+    const shown = /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     if (counterpart === null) {
-      corner.replaceChildren();
+      slot.setAttribute("data-counterpart-state", "none");
+      slot.replaceChildren();
       return null;
     }
+    slot.removeAttribute("data-counterpart-state");
     const link = shown?.querySelector(".counterpart-open") ?? null;
     if (
       shown !== null &&
       link?.getAttribute("href") === counterpart.url &&
       shown.hasAttribute(`data-view-on-${counterpart.provider}`) &&
-      link.textContent === counterpart.label
+      link.getAttribute("aria-label") === counterpart.label
     ) {
       return shown;
     }
     const button = counterpartButton(counterpart);
-    corner.replaceChildren(button);
+    slot.replaceChildren(button);
     return button;
   }
 
   /**
    * Ask the server for *page*'s counterpart (`GET /api/counterpart`, the one place a
-   * github.com URL is made) and put its button in *corner*, a header's
-   * `.view-header-end`. *page* is the page's address as `location.pathname` spells it.
-   * A page with none, or an answer that does not arrive, leaves the corner empty. Asked
-   * again for the page a corner already asked for, it asks nothing; a corner asked for
+   * github.com URL is made) and put its button in *slot*, the `.view-header-end` after a
+   * page's title. *page* is the page's address as `location.pathname` spells it. A page
+   * with none, or an answer that does not arrive, leaves the slot empty. Asked
+   * again for the page a slot already asked for, it asks nothing; a slot asked for
    * another page before an answer lands drops that answer. A page answered before is
    * drawn at once, before this returns its promise, and asked again unless its answer is
    * fresh; the new answer replaces the button only when it differs. A request
    * `prefetchCounterpart` started is waited for, not repeated.
    *
-   * When a deactivating view passes `releaseView`, the corner is restored to *page*'s
-   * default counterpart only if that view is still the current owner of *corner*, so a
+   * When a deactivating view passes `releaseView`, the slot is restored to *page*'s
+   * default counterpart only if that view is still the current owner of *slot*, so a
    * sibling view activated earlier in the same tab switch keeps its own counterpart.
    *
-   * @param {Element} corner
+   * @param {Element} slot
    * @param {string} page
    * @param {{view?: string, releaseView?: string}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
-  async function mountCounterpart(corner, page, options) {
+  async function mountCounterpart(slot, page, options) {
     pruneDisconnectedRepoStandings();
-    const header = corner.parentElement;
+    const header =
+      typeof slot.closest === "function"
+        ? (slot.closest(".view-header") ?? slot.parentElement)
+        : slot.parentElement;
     if (header && typeof header.querySelector === "function") {
       const standingEl = /** @type {HTMLElement | null} */ (
         header.querySelector(".view-header-standing[data-repo-standing]")
@@ -3066,20 +3168,20 @@
     }
     const releaseView = typeof options?.releaseView === "string" ? options.releaseView.trim() : "";
     if (releaseView) {
-      const currentOwner = counterpartAsked.get(corner);
+      const currentOwner = counterpartAsked.get(slot);
       if (currentOwner !== undefined && currentOwner !== counterpartKey(page, releaseView)) {
-        return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+        return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
       }
     }
     const view = typeof options?.view === "string" ? options.view.trim() : "";
     const key = counterpartKey(page, view);
-    if (counterpartAsked.get(corner) === key) {
-      return /** @type {HTMLElement | null} */ (corner.querySelector(".counterpart"));
+    if (counterpartAsked.get(slot) === key) {
+      return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     }
-    counterpartAsked.set(corner, key);
+    counterpartAsked.set(slot, key);
     const kept = counterpartPages.get(key);
     if (kept?.answer !== undefined) {
-      const drawn = drawCounterpart(corner, kept.answer);
+      const drawn = drawCounterpart(slot, kept.answer);
       if (kept.fresh && kept.asking === undefined) {
         kept.fresh = false;
         counterpartPage(key);
@@ -3087,14 +3189,14 @@
       }
     }
     const counterpart = await askCounterpart(page, view);
-    if (counterpartAsked.get(corner) !== key) {
+    if (counterpartAsked.get(slot) !== key) {
       return null;
     }
     const answered = counterpartPages.get(key);
     if (answered !== undefined) {
       answered.fresh = false;
     }
-    return drawCounterpart(corner, counterpart);
+    return drawCounterpart(slot, counterpart);
   }
 
   /**
@@ -4468,6 +4570,20 @@
   ]);
   const DEFAULT_MAX_TYPE_ENTRIES = 2000;
   const DEFAULT_MAX_IDLE_PROJECTIONS = 64;
+  // The longest delay `setTimeout` keeps: past it, browsers and Node fire at once. A later
+  // revalidation fires at this bound, reads again, and is armed again from the answer.
+  const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+  // The least a projection's revalidation waits, and its first wait when the time its value
+  // names is not ahead: an answer that still names a hold already due, or a read that
+  // failed. The server lifts a hold within 10 ms of its `retry_at` (measured), but a browser
+  // whose clock runs ahead of the server's (`metab remote`) reads too early and is refused:
+  // 30 ms ahead was enough in Chromium, and one or two waits of two seconds cleared clocks up
+  // to 3 s apart. As the floor of every wait it also bounds how often a server can be read.
+  const REVALIDATION_RETRY_MS = 2000;
+  // Each wait for a time that is still not ahead doubles, to this. The hold's sentence names
+  // a minute ("Next attempt after 5:04 PM"), so a lift seen within a minute keeps it true to
+  // its own precision.
+  const REVALIDATION_RETRY_MAX_MS = 60_000;
   const GENERATION_PAIR_RE = /^(\d+):(\d+)$/;
 
   /** @param {string} value */
@@ -4686,8 +4802,32 @@
   }
 
   /**
+   * Call *callback* once the page is next shown; the returned function stops waiting.
+   *
+   * @param {() => void} callback
+   * @returns {() => void}
+   */
+  function whenPageVisible(callback) {
+    const doc = global.document;
+    if (!doc || typeof doc.addEventListener !== "function") {
+      callback();
+      return () => {};
+    }
+    const shown = () => {
+      if (doc.visibilityState !== "hidden") {
+        doc.removeEventListener("visibilitychange", shown);
+        callback();
+      }
+    };
+    doc.addEventListener("visibilitychange", shown);
+    return () => doc.removeEventListener("visibilitychange", shown);
+  }
+
+  /**
    * Create an isolated `mb.objects` store instance (objects, atomic facets, collections,
    * ref-counted projections, view registry, pin/repository scoping, and refresh-plan bridge).
+   * *now*, the timers, *isVisible*, and *whenVisible* are what a projection's revalidation
+   * (`revalidateAt`) runs on: the clock, `setTimeout`, and the page's visibility by default.
    *
    * @param {{
    *   loadListModule?: () => Promise<MetabrowserObjectListModule>,
@@ -4695,6 +4835,11 @@
    *   getScope?: () => {revision?: string | null, repository?: string | null},
    *   provideRefreshPart?: (id: MetabrowserRefreshPart, fn: () => unknown) => () => void,
    *   maxIdleProjections?: number,
+   *   now?: () => number,
+   *   setTimeout?: typeof setTimeout,
+   *   clearTimeout?: typeof clearTimeout,
+   *   isVisible?: () => boolean,
+   *   whenVisible?: (callback: () => void) => () => void,
    * }} [deps]
    * @returns {MetabrowserObjectsApi}
    */
@@ -4715,6 +4860,16 @@
       deps.maxIdleProjections >= 0
         ? Math.floor(deps.maxIdleProjections)
         : DEFAULT_MAX_IDLE_PROJECTIONS;
+    // The clock, timers, and page visibility a projection's revalidation runs on.
+    const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+    const setTimer =
+      deps.setTimeout ??
+      (typeof global.setTimeout === "function" ? global.setTimeout.bind(global) : setTimeout);
+    const clearTimer =
+      deps.clearTimeout ??
+      (typeof global.clearTimeout === "function" ? global.clearTimeout.bind(global) : clearTimeout);
+    const pageVisible = deps.isVisible ?? (() => global.document?.visibilityState !== "hidden");
+    const whenVisible = deps.whenVisible ?? whenPageVisible;
 
     /** @type {Map<string, {normalize?: (raw: unknown) => unknown, load?: MetabrowserObjectLoader, scope: "revision" | "repository" | "root", maxEntries: number}>} */
     const types = new Map();
@@ -4772,14 +4927,34 @@
      *   inFlight: Promise<unknown> | null,
      *   inFlightIsRefresh: boolean,
      *   inFlightOptionsKey: string | null,
+     *   tracked: number,
+     *   trackedEpoch: number,
      *   epoch: number,
      *   invalidatedWhileHeld: boolean,
      *   disposed: boolean,
      *   source: MetabrowserProjectionSource,
+     *   eagerRefs: number,
+     *   revalidation: {cancel: () => void} | null,
+     *   revalidationRetryMs: number,
      * }} ActiveProjection
      */
     /** @type {Map<string, ActiveProjection>} */
     const activeProjections = new Map();
+    /**
+     * Whether each run was still its projection's own when it settled, under the promise
+     * `runProjection` answers it with. `refreshRun` tells a caller how the run ended from
+     * that and from how the promise settled, and from nothing a handler writes on its way:
+     * whatever throws while the projection takes an answer or a failure, the end told is
+     * the one the run had. Only the run sets its entry, so it stays true whatever the
+     * projection does next.
+     *
+     * @type {WeakMap<Promise<unknown>, {own: boolean}>}
+     */
+    const runStates = new WeakMap();
+    /** @type {MetabrowserRefreshRun} */
+    const RUN_SUPERSEDED = Object.freeze({ ended: "superseded" });
+    /** @type {MetabrowserRefreshRun} */
+    const RUN_ABORTED = Object.freeze({ ended: "aborted" });
     /**
      * Idle (`refs === 0`) projection keys ordered least-recently-idled first for bounded LRU
      * eviction with `source.dispose?.()`.
@@ -4909,6 +5084,7 @@
       proj.inFlight = null;
       proj.inFlightIsRefresh = false;
       proj.inFlightOptionsKey = null;
+      clearRevalidation(proj);
       idleProjectionKeys.delete(proj.key);
       if (activeProjections.get(proj.key) === proj) {
         activeProjections.delete(proj.key);
@@ -4980,6 +5156,7 @@
           proj.inFlight = null;
           proj.inFlightIsRefresh = false;
           proj.inFlightOptionsKey = null;
+          clearRevalidation(proj);
           proj.source.onInvalidate?.();
           if (proj.refs > 0) {
             proj.invalidatedWhileHeld = true;
@@ -4996,6 +5173,40 @@
           }
         }
       }
+    }
+
+    /**
+     * Ask every live projection named in *names* afresh, as after the server discarded the
+     * data their sources read. One that a surface holds runs its explicit `refresh()` now,
+     * past whatever it had on its way, whose answer is then dropped: the run's epoch moves,
+     * and a source's `refresh()` cancels the polls and requests it started before. One that
+     * no surface holds is disposed, so the next acquire reads afresh with a new source,
+     * allowed the automatic refresh a first read may start. The value a held projection
+     * shows stays until its refresh answers. Settles once every held one's refresh has.
+     *
+     * @param {readonly string[]} names
+     * @returns {Promise<void>}
+     */
+    function restartProjections(names) {
+      const named = new Set(names);
+      /** @type {Promise<unknown>[]} */
+      const runs = [];
+      for (const proj of [...activeProjections.values()]) {
+        if (proj.disposed || !named.has(proj.ref.name)) {
+          continue;
+        }
+        if (proj.refs <= 0) {
+          disposeProjection(proj);
+          continue;
+        }
+        proj.epoch += 1;
+        proj.inFlight = null;
+        proj.inFlightIsRefresh = false;
+        proj.inFlightOptionsKey = null;
+        clearRevalidation(proj);
+        runs.push(runProjection(proj, true).catch(() => undefined));
+      }
+      return Promise.all(runs).then(() => undefined);
     }
 
     /** @param {{revision?: string | null, repository?: string | null}} next */
@@ -5464,6 +5675,141 @@
       }
     }
 
+    /**
+     * The work `controls.track` counts for *proj*'s current epoch. Work belongs to the epoch
+     * that started it, as an answer does (`runProjection`): a restart, an invalidation, a
+     * superseding refresh, or disposal drops the count with the answers, whether or not the
+     * source's cancel reaches the request.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {number}
+     */
+    function trackedWork(proj) {
+      return proj.trackedEpoch === proj.epoch ? proj.tracked : 0;
+    }
+
+    /**
+     * The freshness a handle reports: a settled snapshot whose source still has work in
+     * flight (`controls.track`) reads `refreshing`, so no view sees a gap between a read
+     * and the request it starts.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {MetabrowserFreshness}
+     */
+    function reportedFreshness(proj) {
+      const freshness = OBJECT_VALID_FRESHNESS.has(proj.freshness) ? proj.freshness : "absent";
+      return freshness === "current" && trackedWork(proj) > 0 ? "refreshing" : freshness;
+    }
+
+    /**
+     * When *proj*'s source wants what it holds read again (`revalidateAt`): a time in
+     * milliseconds, `Infinity` for only when a surface next takes it, or null for never.
+     *
+     * @param {ActiveProjection} proj
+     * @returns {number | null}
+     */
+    function revalidationTime(proj) {
+      if (typeof proj.source.revalidateAt !== "function" || proj.value === undefined) {
+        return null;
+      }
+      const at = proj.source.revalidateAt(proj.value);
+      return typeof at === "number" && !Number.isNaN(at) ? at : null;
+    }
+
+    /**
+     * Read *proj* again behind what it shows, as its source asked: its freshness stays until
+     * the answer lands, so a surface keeps saying what it holds meanwhile. Joins a read on
+     * its way.
+     *
+     * @param {ActiveProjection} proj
+     */
+    function revalidate(proj) {
+      if (proj.inFlight || proj.disposed || proj.refs <= 0) {
+        return;
+      }
+      void runProjection(proj, false, undefined, true).catch(() => {});
+    }
+
+    /** @param {ActiveProjection} proj */
+    function clearRevalidation(proj) {
+      const pending = proj.revalidation;
+      proj.revalidation = null;
+      pending?.cancel();
+    }
+
+    /**
+     * Arm *proj*'s one revalidation at the time its source names for its value, while a
+     * surface holds it. It belongs to the epoch it was armed in, so a restart, invalidation,
+     * or superseding refresh leaves it nothing to do, and it waits for the page to be shown
+     * rather than reading in a hidden one. It never waits less than `REVALIDATION_RETRY_MS`:
+     * a time that is not that far ahead, as an answer still naming a hold already due or a
+     * read that failed leaves, is read again after a wait that doubles each time to
+     * `REVALIDATION_RETRY_MAX_MS`, until an answer names no time or one ahead.
+     *
+     * @param {ActiveProjection} proj
+     */
+    function armRevalidation(proj) {
+      clearRevalidation(proj);
+      const at = revalidationTime(proj);
+      if (at === null || !Number.isFinite(at)) {
+        // Nothing to wait for, or only for a surface to take it.
+        proj.revalidationRetryMs = REVALIDATION_RETRY_MS;
+        return;
+      }
+      if (proj.disposed || proj.refs <= 0) {
+        return;
+      }
+      const ahead = at - now();
+      const retrying = !(ahead >= REVALIDATION_RETRY_MS);
+      if (!retrying) {
+        proj.revalidationRetryMs = REVALIDATION_RETRY_MS;
+      }
+      const delay = retrying ? proj.revalidationRetryMs : ahead;
+      const epoch = proj.epoch;
+      /** @type {(() => void) | null} */
+      let stopWaiting = null;
+      const live = () =>
+        proj.revalidation === entry &&
+        !proj.disposed &&
+        proj.epoch === epoch &&
+        proj.refs > 0 &&
+        activeProjections.get(proj.key) === proj;
+      const run = () => {
+        if (!live()) {
+          return;
+        }
+        proj.revalidation = null;
+        if (retrying) {
+          proj.revalidationRetryMs = Math.min(
+            proj.revalidationRetryMs * 2,
+            REVALIDATION_RETRY_MAX_MS,
+          );
+        }
+        revalidate(proj);
+      };
+      const timer = setTimer(
+        () => {
+          if (!live()) {
+            return;
+          }
+          if (pageVisible()) {
+            run();
+          } else {
+            stopWaiting = whenVisible(run);
+          }
+        },
+        Math.min(delay, MAX_TIMER_DELAY_MS),
+      );
+      const entry = {
+        cancel() {
+          clearTimer(timer);
+          stopWaiting?.();
+          stopWaiting = null;
+        },
+      };
+      proj.revalidation = entry;
+    }
+
     /** @param {ActiveProjection} proj @param {unknown} snapshot */
     function applyProjectionSnapshot(proj, snapshot) {
       proj.value = snapshot;
@@ -5473,6 +5819,7 @@
       if (typeof proj.source.seedObjects === "function") {
         proj.source.seedObjects(snapshot, api);
       }
+      armRevalidation(proj);
       notifyProjection(proj);
     }
 
@@ -5486,8 +5833,13 @@
       );
     }
 
-    /** @param {ActiveProjection} proj @param {boolean} forceRefresh @param {unknown} [refreshOptions] */
-    function runProjection(proj, forceRefresh, refreshOptions) {
+    /**
+     * @param {ActiveProjection} proj
+     * @param {boolean} forceRefresh
+     * @param {unknown} [refreshOptions]
+     * @param {boolean} [quiet] A revalidation, which keeps the freshness shown until it lands.
+     */
+    function runProjection(proj, forceRefresh, refreshOptions, quiet = false) {
       const hasDistinctRefresh = typeof proj.source.refresh === "function";
       let optionsKey = null;
       if (refreshOptions !== undefined) {
@@ -5516,8 +5868,10 @@
       const runEpoch = proj.epoch;
       const isRefresh = forceRefresh && hasDistinctRefresh;
       const hadValue = proj.value !== undefined;
-      proj.freshness = hadValue ? "refreshing" : "pending";
-      proj.error = null;
+      if (!quiet) {
+        proj.freshness = hadValue ? "refreshing" : "pending";
+        proj.error = null;
+      }
 
       /** @type {Promise<unknown>} */
       let task;
@@ -5528,6 +5882,9 @@
           proj.inFlightOptionsKey = null;
         }
       };
+      // The projection's own once it takes this run's answer or its failure: until then,
+      // and for good if it has moved past the run by then, the run is superseded.
+      const state = { own: false };
 
       task = Promise.resolve()
         .then(() => {
@@ -5546,6 +5903,7 @@
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
               return undefined;
             }
+            state.own = true;
             clearFlight();
             applyProjectionSnapshot(proj, result);
             return result;
@@ -5554,7 +5912,11 @@
             if (proj.epoch !== runEpoch || activeProjections.get(proj.key) !== proj) {
               throw error;
             }
+            state.own = true;
             clearFlight();
+            // The value it keeps is still due when it was, and a revalidation that failed is
+            // tried again after its wait: a superseded run's timer is gone.
+            armRevalidation(proj);
             if (isAbortError(error)) {
               proj.error = null;
               proj.freshness = proj.value !== undefined ? "stale" : "absent";
@@ -5568,12 +5930,15 @@
           },
         )
         .finally(clearFlight);
+      runStates.set(task, state);
       // Record the active flight BEFORE notifying subscribers so re-entrant `refresh()` calls
       // coalesce or supersede cleanly instead of racing ahead of this run.
       proj.inFlight = task;
       proj.inFlightIsRefresh = isRefresh;
       proj.inFlightOptionsKey = isRefresh ? optionsKey : null;
-      notifyProjection(proj);
+      if (!quiet) {
+        notifyProjection(proj);
+      }
       return task;
     }
 
@@ -5614,6 +5979,7 @@
             if (typeof target.source.seedObjects === "function") {
               target.source.seedObjects(snapshot, api);
             }
+            armRevalidation(target);
             notifyProjection(target);
           },
           /** @param {unknown} error @param {{freshness?: MetabrowserFreshness}} [options] */
@@ -5629,6 +5995,42 @@
                   ? "stale"
                   : "error";
             notifyProjection(target);
+          },
+          /**
+           * Whether every surface holding the projection now took it speculatively, as none
+           * holding it did: what a source asks of its own accord is speculative only then.
+           */
+          speculative() {
+            return target === null || target.eagerRefs === 0;
+          },
+          /** @param {Promise<unknown>} work */
+          track(work) {
+            if (!target || target.disposed || activeProjections.get(key) !== target) {
+              return;
+            }
+            const owner = target;
+            const before = reportedFreshness(owner);
+            const epoch = owner.epoch;
+            owner.tracked = trackedWork(owner) + 1;
+            owner.trackedEpoch = epoch;
+            if (reportedFreshness(owner) !== before) {
+              notifyProjection(owner);
+            }
+            const settle = () => {
+              if (owner.trackedEpoch !== epoch) {
+                return;
+              }
+              const was = reportedFreshness(owner);
+              owner.tracked -= 1;
+              if (
+                !owner.disposed &&
+                activeProjections.get(key) === owner &&
+                reportedFreshness(owner) !== was
+              ) {
+                notifyProjection(owner);
+              }
+            };
+            work.then(settle, settle);
           },
         });
         const source = factory(ref, api, controls);
@@ -5646,10 +6048,15 @@
           inFlight: null,
           inFlightIsRefresh: false,
           inFlightOptionsKey: null,
+          tracked: 0,
+          trackedEpoch: 0,
           epoch: 0,
           invalidatedWhileHeld: false,
           disposed: false,
           source,
+          eagerRefs: 0,
+          revalidation: null,
+          revalidationRetryMs: REVALIDATION_RETRY_MS,
         };
         target = proj;
         activeProjections.set(key, proj);
@@ -5657,9 +6064,18 @@
       const wasIdle = isReused && proj.refs === 0;
       idleProjectionKeys.delete(key);
       proj.refs += 1;
+      const eager = acquireOptions?.speculative !== true;
+      if (eager) {
+        proj.eagerRefs += 1;
+      }
       const retained = proj;
       if (retained.freshness === "absent") {
         void runProjection(retained, false, acquireOptions).catch(() => {});
+      } else if (isReused && !retained.inFlight && revalidationTime(retained) !== null) {
+        // What it holds is due to be read again, however long ago: a surface that takes it
+        // reads it first, and its source decides what to ask once the answer lands. A read
+        // on its way already will, told of this surface by `onAcquire` as ever.
+        revalidate(retained);
       } else if (wasIdle && !retained.inFlight) {
         retained.source.onResume?.(retained.value, acquireOptions);
       } else if (isReused && !wasIdle) {
@@ -5673,12 +6089,48 @@
       return Object.freeze({
         ref,
         get: () => retained.value,
-        freshness: () =>
-          OBJECT_VALID_FRESHNESS.has(retained.freshness) ? retained.freshness : "absent",
+        freshness: () => reportedFreshness(retained),
         error: () => retained.error,
         /** @param {unknown} [options] */
         refresh: (options) =>
           released ? Promise.resolve(undefined) : runProjection(retained, true, options),
+        /**
+         * `refresh(options)`, answered with how that run ended and never rejected.
+         *
+         * A caller that decides its next step from the end of its own request reads it
+         * here and nowhere else. The projection tells its subscribers of an answer or a
+         * failure before the promise of the run settles, and a subscriber may start the
+         * next run then: by the time a handler of that promise runs, `freshness()`,
+         * `error()` and `get()` can speak of another run. Two views that each read the
+         * handle there took the other's request for the end of their own and asked in
+         * turn without end.
+         *
+         * A run the projection had moved past is `superseded`, whatever became of its
+         * request: what overtook it is on its way or has landed, and the caller looks
+         * again. A run that was the projection's own is `applied` with the answer, or
+         * `failed` with the error that ended it. One whose request was aborted with
+         * nothing in its place is `aborted`, as is an ask through a released handle, which
+         * runs nothing: the caller that asks again at once for either asks in a loop.
+         *
+         * @param {unknown} [options]
+         * @returns {Promise<MetabrowserRefreshRun>}
+         */
+        refreshRun(options) {
+          if (released) {
+            return Promise.resolve(RUN_ABORTED);
+          }
+          const task = runProjection(retained, true, options);
+          const own = () => runStates.get(task)?.own === true;
+          return task.then(
+            (snapshot) => (own() ? Object.freeze({ ended: "applied", snapshot }) : RUN_SUPERSEDED),
+            (error) => {
+              if (!own()) {
+                return RUN_SUPERSEDED;
+              }
+              return isAbortError(error) ? RUN_ABORTED : Object.freeze({ ended: "failed", error });
+            },
+          );
+        },
         /** @param {() => void} listener */
         subscribe(listener) {
           if (released) {
@@ -5701,7 +6153,11 @@
           }
           ownedListeners.clear();
           retained.refs = Math.max(0, retained.refs - 1);
+          if (eager) {
+            retained.eagerRefs = Math.max(0, retained.eagerRefs - 1);
+          }
           if (retained.refs === 0) {
+            clearRevalidation(retained);
             if (retained.inFlight && typeof retained.source.onIdle === "function") {
               // Cancel-capable projections abort active work on idle; bump epoch and clear
               // `inFlight` first so the aborted promise never poisons freshness to `"error"`
@@ -5828,6 +6284,7 @@
       getView,
       setScope,
       invalidateScope,
+      restartProjections,
       scope: () => Object.freeze({ revision: revisionScope, repository: repositoryScope }),
       registerRefreshPart,
       mountList,
@@ -5893,6 +6350,13 @@
       action: "none",
       noticeVisible: false,
       severity: "error",
+    }),
+    is_pull_request: Object.freeze({
+      text: "This number is a pull request, not an issue.",
+      autoPause: true,
+      action: "none",
+      noticeVisible: false,
+      severity: "warning",
     }),
     not_github: Object.freeze({
       text: "This repository is not hosted on github.com.",
@@ -6032,16 +6496,132 @@
   }
 
   /**
-   * What a rate limit says to a reader. It opens with "GitHub rate limit", whole, which
-   * the pull request page's held note keeps visible when it must cut the rest.
+   * When the next attempt is made, as the reader's clock says it: a time of day in the
+   * locale's short form when *stamp* falls on *nowMs*'s day, "2:05 PM", and otherwise a short
+   * date and time, "11/19/26, 2:05 PM", or null when *stamp* names no instant. It is the one
+   * formatter of `rateLimitText` and `refreshHoldText`, which take the envelope's stamp, so
+   * no surface prints the ISO string. The whole timestamp the shell prints elsewhere,
+   * "11/18/2026, 2:05:00 PM", left the pull request page's held note 120 px wider than the
+   * age it replaces, so it left the author's row from 640 px down (B3 of review B on #506).
    *
-   * @param {string | null} when
+   * @param {string} stamp An ISO 8601 instant: a hold's `retry_at` or a limit's `reset_at`.
+   * @param {number} nowMs
+   * @returns {string | null}
+   */
+  function nextAttemptTime(stamp, nowMs) {
+    const at = Date.parse(stamp);
+    if (!Number.isFinite(at)) {
+      return null;
+    }
+    const day = new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+    });
+    const today = day.format(at) === day.format(nowMs);
+    return new Intl.DateTimeFormat(
+      undefined,
+      today ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" },
+    ).format(at);
+  }
+
+  /**
+   * *text*, then when the next attempt is made, if *stamp* names one.
+   *
+   * @param {string} text
+   * @param {string | null} stamp
+   * @param {number} nowMs
    * @returns {string}
    */
-  function rateLimitText(when) {
-    return when === null
-      ? "GitHub rate limit reached."
-      : `GitHub rate limit reached. Next attempt after ${when}.`;
+  function withNextAttempt(text, stamp, nowMs) {
+    const when = stamp === null ? null : nextAttemptTime(stamp, nowMs);
+    return when === null ? text : `${text} Next attempt after ${when}.`;
+  }
+
+  /**
+   * What a rate limit says to a reader, with the time *stamp* names, or none when the limit
+   * names no end. It opens with "GitHub rate limit", whole, which the pull request page's
+   * held note keeps visible when it must cut the rest.
+   *
+   * @param {string | null} stamp The ISO 8601 instant the next attempt is made at.
+   * @param {number} [nowMs] The caller's clock; the reader's when it has none.
+   * @returns {string}
+   */
+  function rateLimitText(stamp, nowMs = Date.now()) {
+    return withNextAttempt("GitHub rate limit reached.", stamp, nowMs);
+  }
+
+  // What a reader is told when the server would refuse an automatic ask (an envelope's
+  // `hold`, `RefreshHold` in `builtin_plugins/github/repository_snapshot.py`, whose reasons
+  // `tests/test_refresh_outcome_parity.py` checks against these keys). A rate limit says
+  // `rateLimitText`, as every other GitHub surface does.
+  /** @type {Readonly<Record<Exclude<RefreshHoldReason, "rate_limit">, string>>} */
+  const REFRESH_HOLD_TEXT = Object.freeze({
+    budget_floor: "Background GitHub updates are paused to keep rate limit for your own requests.",
+    self_ceiling: "Background GitHub updates are paused for this hour.",
+    backoff: "Waiting before asking GitHub again.",
+  });
+
+  /**
+   * What *hold* says to a reader, with the time its `retry_at` names, if any.
+   *
+   * @param {RefreshHold} hold
+   * @param {number} [nowMs] The caller's clock; the reader's when it has none.
+   * @returns {string}
+   */
+  function refreshHoldText(hold, nowMs = Date.now()) {
+    if (hold.reason === "rate_limit") {
+      return rateLimitText(hold.retry_at, nowMs);
+    }
+    return withNextAttempt(REFRESH_HOLD_TEXT[hold.reason], hold.retry_at, nowMs);
+  }
+
+  /** @param {unknown} value @returns {RefreshHold | null} */
+  function readRefreshHold(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (value);
+    const reason = rec.reason;
+    if (reason !== "rate_limit" && !Object.hasOwn(REFRESH_HOLD_TEXT, String(reason))) {
+      return null;
+    }
+    return Object.freeze({
+      reason: /** @type {RefreshHoldReason} */ (reason),
+      retry_at: typeof rec.retry_at === "string" && rec.retry_at ? rec.retry_at : null,
+    });
+  }
+
+  /**
+   * What a GitHub snapshot's handle is doing, the one answer every view paints from:
+   * `in_flight` only while the handle's own request is (`pending` or `refreshing`) or the
+   * server's job runs (`refreshing` on the envelope); `failed` when the handle's request
+   * failed, which outranks an envelope's `refreshing` because a handle whose poll failed
+   * no longer follows that job; `held` when the envelope says an automatic ask would be
+   * refused now (`hold`); and otherwise `idle`. No absence of data is read as work on its
+   * way.
+   *
+   * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error"> | null} handle
+   * @param {unknown} [snapshot] the envelope, when the caller holds a newer one than the handle
+   * @returns {RefreshWork}
+   */
+  function refreshWork(handle, snapshot = handle?.get()) {
+    const env =
+      snapshot && typeof snapshot === "object"
+        ? /** @type {Record<string, unknown>} */ (snapshot)
+        : null;
+    const freshness = handle ? handle.freshness() : "absent";
+    if (freshness === "pending" || freshness === "refreshing") {
+      return Object.freeze({ state: "in_flight", hold: null });
+    }
+    if (freshness === "error" || handle?.error()) {
+      return Object.freeze({ state: "failed", hold: null });
+    }
+    if (env?.refreshing === true) {
+      return Object.freeze({ state: "in_flight", hold: null });
+    }
+    const hold = readRefreshHold(env?.hold);
+    return Object.freeze({ state: hold === null ? "idle" : "held", hold });
   }
 
   /**
@@ -6080,6 +6660,213 @@
   }
 
   /**
+   * Whether an automatic ask for *snapshot* would be refused, so none is sent: a
+   * repository not on GitHub, an outcome whose policy pauses watching (`refreshPaused`), or
+   * the envelope's `hold` until its `retry_at` has passed on *nowMs*'s clock. A hold that
+   * names no time (`self_ceiling`) stands until the snapshot is read again. Only automatic
+   * asks wait: the server alone judges a reader's own.
+   *
+   * @param {unknown} snapshot
+   * @param {{nowMs?: number}} [options]
+   * @returns {boolean}
+   */
+  function autoRefreshHeld(snapshot, { nowMs = Date.now() } = {}) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const hold = readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold);
+    const lifted = hold?.retry_at != null && Date.parse(hold.retry_at) <= nowMs;
+    return (hold !== null && !lifted) || refreshPaused(snapshot);
+  }
+
+  /**
+   * When an envelope's hold is due to be read again (a projection's `revalidateAt`): at its
+   * `retry_at`, or only when a surface next takes it when it names no time; null with no
+   * hold.
+   *
+   * @param {unknown} snapshot
+   * @returns {number | null}
+   */
+  function holdLiftsAt(snapshot) {
+    const hold =
+      snapshot && typeof snapshot === "object"
+        ? readRefreshHold(/** @type {Record<string, unknown>} */ (snapshot).hold)
+        : null;
+    if (hold === null) {
+      return null;
+    }
+    const at = hold.retry_at === null ? Number.NaN : Date.parse(hold.retry_at);
+    return Number.isFinite(at) ? at : Number.POSITIVE_INFINITY;
+  }
+
+  /**
+   * The hold *envelope* names, as one value two envelopes are compared by: its reason and
+   * the time it gives, or null when it names none.
+   *
+   * @param {unknown} envelope
+   * @returns {string | null}
+   */
+  function holdNamed(envelope) {
+    const hold =
+      envelope && typeof envelope === "object"
+        ? readRefreshHold(/** @type {Record<string, unknown>} */ (envelope).hold)
+        : null;
+    return hold === null ? null : `${hold.reason}@${hold.retry_at ?? ""}`;
+  }
+
+  /**
+   * The refresh a GitHub source asks for of its own accord, and when it is due again: once
+   * for each hold its answers name. The four sources share this one rule for when an ask
+   * is spent, a reader's Retry and a view's ask through the source among its asks.
+   *
+   * The source decides whether asking is worth it at all: the data is stale, no job runs,
+   * and no hold stands by its clock (`autoRefreshHeld`). `due` then says whether the ask
+   * is still unanswered for the hold the snapshot names, `begin` records the ask that is
+   * sent, and the request that carried it says what came of it:
+   *
+   * - An ask is due when none is on record, or when the snapshot names another hold than
+   *   the last answer did: the backoff a failed job left has lifted, or a held ask is free
+   *   to go. A flag set as the ask was sent and freed only by an answer that named a hold
+   *   never asked again for a job that started and then failed.
+   * - The answer to one ask never starts the next, whatever either clock says, because the
+   *   same answer names the same hold. A server that goes on naming a hold the page's
+   *   clock has passed is read again (`REVALIDATION_RETRY_MS`) and is not asked again.
+   * - An answer whose job is running (`refreshing`) is judged by the first envelope that
+   *   says the job has ended (`seen`): the hold that envelope names is the answer's, none
+   *   after a job that ended well and the backoff after one that failed. A failure whose
+   *   backoff has lifted by then names none either, so it is not asked for again: the page
+   *   must see the job end while that backoff stands.
+   * - An ask is judged by its own request and nothing else. Whoever ends a run before the
+   *   answer says so as it does (`abandon`), and that ask is forgotten and due again. A
+   *   request that failed stays asked for the hold it was sent under, so a server that
+   *   cannot answer is not asked in a loop, and nothing here sends when a request settles.
+   */
+  function createStandingAsk() {
+    /** @type {{hold: string | null, state: "sent" | "running" | "answered"} | null} */
+    let last = null;
+    return Object.freeze({
+      /**
+       * Whether the ask is unanswered for the hold *snapshot* names.
+       *
+       * @param {unknown} snapshot
+       */
+      due(snapshot) {
+        return last === null || (last.state === "answered" && last.hold !== holdNamed(snapshot));
+      },
+      /**
+       * Record that the ask is being sent while *snapshot* is what the source holds.
+       *
+       * @param {unknown} snapshot
+       */
+      begin(snapshot) {
+        /** @type {NonNullable<typeof last>} */
+        const mine = { hold: holdNamed(snapshot), state: "sent" };
+        last = mine;
+        return Object.freeze({
+          /**
+           * The server answered with *envelope*: judged now, or once the job it reports ends.
+           *
+           * @param {unknown} envelope
+           */
+          answer(envelope) {
+            if (last !== mine) {
+              return;
+            }
+            if (
+              envelope &&
+              typeof envelope === "object" &&
+              /** @type {Record<string, unknown>} */ (envelope).refreshing === true
+            ) {
+              mine.state = "running";
+            } else {
+              mine.hold = holdNamed(envelope);
+              mine.state = "answered";
+            }
+          },
+          /** The request ended with no answer: it stays asked for the hold it was sent under. */
+          failed() {
+            if (last === mine && mine.state === "sent") {
+              mine.state = "answered";
+            }
+          },
+        });
+      },
+      /**
+       * An envelope read since: one that says a running job ended answers the ask.
+       *
+       * @param {unknown} envelope
+       */
+      seen(envelope) {
+        if (
+          last?.state === "running" &&
+          envelope &&
+          typeof envelope === "object" &&
+          /** @type {Record<string, unknown>} */ (envelope).refreshing !== true
+        ) {
+          last.hold = holdNamed(envelope);
+          last.state = "answered";
+        }
+      },
+      /** The run is ending: an ask no answer has come for was never judged. */
+      abandon() {
+        if (last?.state === "sent") {
+          last = null;
+        }
+      },
+      /** Whether an ask is on record, so that the next is the page's own, not a reader's. */
+      asked() {
+        return last !== null;
+      },
+      /** Forget what was asked, so the ask is due again. */
+      forget() {
+        last = null;
+      },
+    });
+  }
+
+  /**
+   * Whether no ask for *snapshot* is worth sending, hold or none: a repository not on
+   * GitHub, or an outcome whose policy pauses watching.
+   *
+   * @param {unknown} snapshot
+   * @returns {boolean}
+   */
+  function refreshPaused(snapshot) {
+    if (!snapshot || typeof snapshot !== "object") {
+      return false;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (snapshot);
+    if (rec.state === "not_github") {
+      return true;
+    }
+    const reason = typeof rec.reason === "string" ? rec.reason : "";
+    if (refreshOutcomePolicy(reason)?.autoPause === true) {
+      return true;
+    }
+    const last =
+      rec.last_refresh && typeof rec.last_refresh === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
+        : null;
+    const outcome = typeof last?.outcome === "string" ? last.outcome : "";
+    return refreshOutcomePolicy(outcome)?.autoPause === true;
+  }
+
+  /**
+   * Report *work*, the request a projection's read or resume started, in flight until it
+   * settles (`controls.track`), so a view never sees the gap between the two.
+   *
+   * @param {MetabrowserProjectionControls | undefined} controls
+   * @param {Promise<unknown>} work
+   */
+  function trackWork(controls, work) {
+    if (typeof controls?.track === "function") {
+      controls.track(work);
+    } else {
+      void work;
+    }
+  }
+
+  /**
    * Whether background refresh watching should pause on *outcome*.
    *
    * @param {string} outcome
@@ -6089,12 +6876,136 @@
     return refreshOutcomePolicy(outcome)?.autoPause === true;
   }
 
+  // ── Reset saved data ────────────────────────────────────────────────────────
+
+  // The remedy the policies above name `reset_data`, for saved data this version cannot read
+  // (`newer_cache`, `unknown_cache`). The clear discards everything this version of the
+  // GitHub plugin keeps for the repository, and leaves what another version keeps in a
+  // store of its own (`cache_clear_handler` in builtin_plugins/github/sidekick.py), so it
+  // is one action of the page, whichever surface offered it: Overview, Pulse, Activity, and
+  // Contributors (builtin_plugins/folder/github-notice.js), the Pulls tab and `/pulls`
+  // (pulls-panel.js), and a pull request's page (pull-page.js) all press this one.
+  const SAVED_DATA_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
+  const SAVED_DATA_RESET_LABEL = "Reset saved data";
+  const SAVED_DATA_RESET_FAILED = "Could not reset saved GitHub data.";
+  // Every press joins the clear that is running, so one that is never answered would hold
+  // every surface's button until a reload. The server answers within its own wait for the
+  // cache's lock (`DirLock`, cache/local_sqlite.py), so this is past that wait: a slow
+  // clear is answered, and only a lost one ends here.
+  const SAVED_DATA_CLEAR_TIMEOUT_MS = 40_000;
+  // The shared projections read from the repository's saved GitHub data. `updates` carries
+  // GitHub events too, and the Activity view reads it again once `github-activity` settles.
+  const SAVED_GITHUB_PROJECTIONS = Object.freeze([
+    "repo-metadata",
+    "github-contributors",
+    "github-activity",
+    "github-releases",
+  ]);
+
+  /**
+   * The one reset of saved GitHub data for the page whose projections *store* holds.
+   *
+   * `reset()` posts the clear once, however many surfaces press it while it runs, and
+   * answers whether the data was cleared. The server's words stay out of the page: a
+   * refusal, or a request with no answer by its deadline, is `false`, which the pressed surface says
+   * as `failed`, and nothing reads again. A clear that succeeded restarts every live
+   * projection in `SAVED_GITHUB_PROJECTIONS` (`restartProjections`), so no answer asked
+   * for before it lands, then tells each `subscribe` listener, the surfaces that hold
+   * saved data of their own and read it again, and answers once the restarted
+   * projections have. A surface unsubscribes when it goes.
+   *
+   * @param {MetabrowserObjectsApi} store
+   * @param {{fetch?: typeof fetch, deadline?: (timeoutMs: number) => AbortSignal}} [deps]
+   * @returns {MetabrowserSavedGitHubData}
+   */
+  function createSavedDataReset(store, deps = {}) {
+    /** @type {Promise<boolean> | null} */
+    let running = null;
+    /** @type {Set<() => void>} */
+    const listeners = new Set();
+
+    /** @returns {Promise<boolean>} */
+    async function clear() {
+      try {
+        const response = await (deps.fetch ?? global.fetch).call(global, SAVED_DATA_CLEAR_ROUTE, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: "{}",
+          signal: (deps.deadline ?? ((ms) => AbortSignal.timeout(ms)))(SAVED_DATA_CLEAR_TIMEOUT_MS),
+        });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    }
+
+    /** @returns {Promise<boolean>} */
+    async function run() {
+      try {
+        if (!(await clear())) {
+          return false;
+        }
+        const restarted = store.restartProjections(SAVED_GITHUB_PROJECTIONS);
+        for (const listener of [...listeners]) {
+          try {
+            listener();
+          } catch (error) {
+            console.error("metabrowser saved GitHub data listener error", error);
+          }
+        }
+        await restarted;
+        return true;
+      } finally {
+        running = null;
+      }
+    }
+
+    return Object.freeze({
+      label: SAVED_DATA_RESET_LABEL,
+      failed: SAVED_DATA_RESET_FAILED,
+      reset() {
+        running ??= run();
+        return running;
+      },
+      /** @param {() => void} listener */
+      subscribe(listener) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    });
+  }
+
   // Bounded background poll cadence for asynchronous `/api/git/pulse` indexing and
   // `/api/plugin/github/repo-metadata-refresh` jobs. Both stop immediately when settled,
   // invalidated, or released (`onIdle` / `dispose`).
   const GIT_PULSE_POLL_INTERVAL_MS = 200;
   const REPO_METADATA_POLL_INTERVAL_MS = 250;
   const PROJECTION_MAX_POLLS = 120;
+  // How long a GitHub source waits for one answer of its routes: a read of saved data, or
+  // the acknowledgement of an ask, which admits a job and does not wait for it. A request
+  // that is never answered would otherwise keep its surface refreshing until a reload, and
+  // keep `savedGitHubData.reset()`, which waits for the sources it restarts, pending.
+  //
+  // The bound is what the server can take with nothing lost, so that a slow answer is
+  // taken and only a lost one ends here. A request that finds this build's store unborn
+  // waits for another's carry into it (`SEED_READ_WAIT_S`, builtin_plugins/github/
+  // provider_seed.py) or carries the earlier catalog itself, which took a few seconds at
+  // the store's bounds (measured beside that constant), and any read can then wait out
+  // SQLite's busy timeout behind a writer (`BUSY_TIMEOUT_MS`, cache/local_sqlite.py).
+  // `tests/test_github_source_deadline.py` takes the wait from each route's own first
+  // request to such a store and holds this above the two waits together; what is left is
+  // for the carry, a loaded machine, and the transfer.
+  //
+  // Measured 2026-12-26 on the real server over loopback (Linux, 4 CPUs, a catalog of a
+  // few rows): 1,204 answers of the four sources' eight routes took a median of 2.3 ms
+  // and 4.6 ms at the 90th percentile, 8.4 ms beside three busy cores, and the slowest,
+  // the server's first read of the checkout, 70 ms. A catalog of 5,000 pull requests reads
+  // in tens of milliseconds, and in under a second beside heavy list reads
+  // (builtin_plugins/github/operational-requests.js).
+  const GITHUB_SOURCE_REQUEST_TIMEOUT_MS = 30_000;
 
   // Outcomes that indicate an automatic background `POST` should not loop are derived from
   // `REFRESH_OUTCOME_POLICIES` via `isKnownRefreshFailure`. An explicit user `refresh()`
@@ -6115,6 +7026,7 @@
    *   gitPollIntervalMs?: number,
    *   metadataPollIntervalMs?: number,
    *   maxPolls?: number,
+   *   now?: () => number,
    * }} [deps]
    */
   function registerPulseProjections(store, deps = {}) {
@@ -6135,6 +7047,38 @@
     const gitPollMs = deps.gitPollIntervalMs ?? GIT_PULSE_POLL_INTERVAL_MS;
     const metadataPollMs = deps.metadataPollIntervalMs ?? REPO_METADATA_POLL_INTERVAL_MS;
     const maxPolls = deps.maxPolls ?? PROJECTION_MAX_POLLS;
+    // The clock a hold lifts by (`autoRefreshHeld`).
+    const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+
+    // What a source reads of an ask the server refused with 409 for another reason than a
+    // changed pin: no answer to take, which no JSON body can be mistaken for.
+    const REFUSED = Symbol("refused");
+
+    /**
+     * One request of a GitHub source: *route*'s answer as *read* decodes it, within
+     * `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` or failed. Every request the four GitHub sources
+     * send goes through here, so none waits for good.
+     *
+     * *read* is given the response and returns what the source uses of it, body decoded,
+     * so the deadline covers the body. What the source then does with the answer stays
+     * outside *read*: a request given up on may still be answered. *owner* is the signal
+     * of the run that sent the request, whose abort ends it as an abort. A request past
+     * its deadline rejects with the deadline's `TimeoutError`, which is no abort, so the
+     * run fails as it does when the connection is refused.
+     *
+     * @template T
+     * @param {AbortSignal} owner
+     * @param {string} route
+     * @param {{method: "GET" | "POST", headers: Record<string, string>, body?: string}} init
+     * @param {(response: Response) => T | Promise<T>} read
+     * @returns {Promise<T>}
+     */
+    function githubRequest(owner, route, init, read) {
+      return global.MetabrowserRequestErrors.withRequestDeadline(
+        async (signal) => read(await fetchImpl(route, { ...init, cache: "no-store", signal })),
+        { owner, timeoutMs: GITHUB_SOURCE_REQUEST_TIMEOUT_MS },
+      );
+    }
 
     store.registerType("repository", { scope: "repository" });
     store.registerType("contributor", { scope: "revision" });
@@ -6472,12 +7416,11 @@
       let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      /** @type {AbortController | null} */
-      let activePostController = null;
       let pollCount = 0;
       let runToken = 0;
       let disposed = false;
-      let autoRefreshAttempted = false;
+      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`).
+      const standingAsk = createStandingAsk();
       /** @type {unknown} */
       let lastSnapshot = null;
 
@@ -6509,6 +7452,8 @@
           activeController.abort();
           activeController = null;
         }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
         pollCount = 0;
       }
 
@@ -6517,18 +7462,19 @@
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(GET_ROUTE, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            throw new Error(`GET ${GET_ROUTE} failed (${response.status})`);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
-            return payload;
+          const payload = await githubRequest(
+            controller.signal,
+            GET_ROUTE,
+            { method: "GET", headers: { Accept: "application/json" } },
+            async (response) => {
+              if (!response.ok) {
+                throw new Error(`GET ${GET_ROUTE} failed (${response.status})`);
+              }
+              return response.json();
+            },
+          );
+          if (!disposed && token === runToken) {
+            standingAsk.seen(payload);
           }
           return payload;
         } finally {
@@ -6542,39 +7488,45 @@
       async function postRefresh(token, retry) {
         const controller = new AbortController();
         activeController = controller;
-        activePostController = controller;
+        const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(retry ? { retry: true } : {}),
             },
-            cache: "no-store",
-            body: JSON.stringify(retry ? { retry: true } : {}),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
-            }
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                throw new Error(`POST ${POST_ROUTE} failed (${response.status})`);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
-          if (!response.ok) {
-            throw new Error(`POST ${POST_ROUTE} failed (${response.status})`);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
-            return null;
-          }
-          return payload && typeof payload === "object"
-            ? /** @type {{refresh?: string, repo_metadata?: unknown}} */ (payload)
-            : null;
+          const answer =
+            payload && typeof payload === "object"
+              ? /** @type {{refresh?: string, repo_metadata?: unknown}} */ (payload)
+              : null;
+          asked.answer(answer?.repo_metadata);
+          return answer;
         } finally {
-          if (activePostController === controller) {
-            activePostController = null;
-          }
+          // No answer of its own: the request failed, unless its run ended and forgot it.
+          asked.failed();
           if (activeController === controller) {
             activeController = null;
           }
@@ -6591,22 +7543,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true) {
-          return false;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return false;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        if (refreshOutcomePolicy(outcome)?.autoPause === true) {
-          return false;
-        }
-        return true;
+        return rec.refreshing !== true && !autoRefreshHeld(rec, { nowMs: now() });
       }
 
       /** @param {number} token */
@@ -6675,6 +7612,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         async read() {
           cancelWork();
           const token = runToken;
@@ -6689,15 +7628,13 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           if (refreshing) {
             schedulePoll(token);
-          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
-            autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+          } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+            trackWork(controls, startBackgroundRefresh(token));
           }
           return snapshot;
         },
         async refresh() {
           cancelWork();
-          autoRefreshAttempted = true;
           const token = runToken;
           const started = await postRefresh(token, true);
           if (disposed || token !== runToken) {
@@ -6796,10 +7733,6 @@
           }
         },
         onIdle() {
-          if (activePostController !== null) {
-            autoRefreshAttempted = false;
-            activePostController = null;
-          }
           cancelWork();
         },
         onResume(snapshot) {
@@ -6814,13 +7747,12 @@
           const token = runToken;
           if (refreshing) {
             schedulePoll(token);
-          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
-            autoRefreshAttempted = true;
-            void startBackgroundRefresh(token);
+          } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+            trackWork(controls, startBackgroundRefresh(token));
           }
         },
         onInvalidate() {
-          autoRefreshAttempted = false;
+          standingAsk.forget();
           lastSnapshot = null;
           cancelWork();
         },
@@ -7353,12 +8285,12 @@
       let pollWaiterResolve = null;
       /** @type {AbortController | null} */
       let activeController = null;
-      /** @type {AbortController | null} */
-      let activePostController = null;
       let pollCount = 0;
       let runToken = 0;
       let disposed = false;
-      let autoRefreshAttempted = false;
+      // The refresh this source asks for, among its asks every one a view or a reader
+      // sends through it (`postRefresh`): the server's one job answers them all.
+      const standingAsk = createStandingAsk();
       /** @type {unknown} */
       let lastSnapshot = null;
 
@@ -7371,27 +8303,6 @@
         return env.state === "current" || env.state === "stale";
       }
 
-      /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
       /**
        * @param {unknown} snapshot
        * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean} | null}
@@ -7401,7 +8312,16 @@
           return null;
         }
         const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.refreshing === true || isHeld(rec)) {
+        // A contributor's own page first asks as the reader who opened it, which the server
+        // alone judges. What it asks again by itself waits for every hold, as an automatic
+        // ask does: sent as the reader's own too (`asSent`), it would pass the backoff that
+        // the failure before it left.
+        if (
+          rec.refreshing === true ||
+          (targetLogin && !standingAsk.asked()
+            ? refreshPaused(rec)
+            : autoRefreshHeld(rec, { nowMs: now() }))
+        ) {
           return null;
         }
         const profiles =
@@ -7568,6 +8488,8 @@
           activeController.abort();
           activeController = null;
         }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
         pollCount = 0;
       }
 
@@ -7576,19 +8498,20 @@
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(GET_ROUTE, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", GET_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
-            return payload;
+          const payload = await githubRequest(
+            controller.signal,
+            GET_ROUTE,
+            { method: "GET", headers: { Accept: "application/json" } },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", GET_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (!disposed && token === runToken) {
+            standingAsk.seen(payload);
           }
           return payload;
         } finally {
@@ -7599,46 +8522,71 @@
       }
 
       /**
+       * The body as this handle sends it. A contributor's own page asks for that
+       * contributor because a reader opened it, and says so with `selected`: the server
+       * never reads that off the shape of a body, since a view's automatic batch can
+       * name one login and no commit too.
+       *
+       * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
+       * @returns {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean, selected?: boolean}}
+       */
+      function asSent(body) {
+        const own =
+          targetLogin !== "" &&
+          body.speculative !== true &&
+          !body.sample_oids?.length &&
+          body.logins?.length === 1 &&
+          body.logins[0].toLowerCase() === targetLogin.toLowerCase();
+        return own ? { ...body, selected: true } : body;
+      }
+
+      /**
        * @param {number} token
        * @param {{sample_oids?: string[], logins?: string[], retry?: boolean, speculative?: boolean}} body
        */
       async function postRefresh(token, body) {
         const controller = new AbortController();
         activeController = controller;
-        activePostController = controller;
+        const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(asSent(body)),
             },
-            cache: "no-store",
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
-            }
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("POST", POST_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
-            return null;
-          }
-          return payload && typeof payload === "object"
-            ? /** @type {{refresh?: string, contributors?: unknown}} */ (payload)
-            : null;
+          const answer =
+            payload && typeof payload === "object"
+              ? /** @type {{refresh?: string, contributors?: unknown}} */ (payload)
+              : null;
+          asked.answer(answer?.contributors);
+          return answer;
         } finally {
-          if (activePostController === controller) {
-            activePostController = null;
-          }
+          // No answer of its own: the request failed, unless its run ended and forgot it.
+          asked.failed();
           if (activeController === controller) {
             activeController = null;
           }
@@ -7726,8 +8674,69 @@
         }
       }
 
+      /**
+       * Wait one poll interval, or until this run's work is cancelled.
+       *
+       * @returns {Promise<void>}
+       */
+      function pollWait() {
+        return new Promise((resolve) => {
+          const done = () => {
+            if (pollWaiterResolve === done) {
+              pollWaiterResolve = null;
+            }
+            resolve(undefined);
+          };
+          pollWaiterResolve = done;
+          pollTimer = setTimer(() => {
+            pollTimer = null;
+            done();
+          }, metadataPollMs);
+        });
+      }
+
+      /**
+       * Follow the job *env* says is running until an envelope says it has ended, and
+       * return that envelope; or the newest one read when this run is over first. A job
+       * still running after the last poll is a failure.
+       *
+       * @param {number} token
+       * @param {Record<string, unknown>} env
+       * @returns {Promise<Record<string, unknown>>}
+       */
+      async function pollUntilSettled(token, env) {
+        if (!targetLogin) {
+          lastSnapshot = env;
+          controls?.update(env, { freshness: "refreshing" });
+        }
+        let latest = env;
+        while (!disposed && token === runToken && pollCount < maxPolls) {
+          pollCount += 1;
+          await pollWait();
+          if (disposed || token !== runToken) {
+            return latest;
+          }
+          const next = await fetchStatus(token);
+          if (disposed || token !== runToken) {
+            return latest;
+          }
+          latest = /** @type {Record<string, unknown>} */ (next);
+          lastSnapshot = latest;
+          if (latest.refreshing !== true) {
+            return latest;
+          }
+          controls?.update(latest, { freshness: "refreshing" });
+        }
+        if (!disposed && token === runToken && latest.refreshing === true) {
+          throw new Error("GitHub contributor refresh timed out.");
+        }
+        return latest;
+      }
+
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         async read() {
           cancelWork();
           const token = runToken;
@@ -7742,18 +8751,16 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           if (refreshing) {
             schedulePoll(token);
-          } else if (!autoRefreshAttempted) {
+          } else if (standingAsk.due(snapshot)) {
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
-              autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, targets);
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
           return snapshot;
         },
         async refresh(options) {
           cancelWork();
-          autoRefreshAttempted = true;
           const token = runToken;
           const body = normalizeRefreshBody(options);
           if (!body) {
@@ -7763,19 +8770,39 @@
             }
             return latest;
           }
-          const started = await postRefresh(token, body);
-          if (disposed || token !== runToken) {
-            return started?.contributors ?? lastSnapshot;
-          }
-          if (!started?.contributors) {
-            const fallback = await fetchStatus(token);
-            if (!disposed && token === runToken) {
-              lastSnapshot = fallback;
+          // An ask that joins a job already running is dropped: that job reads only what
+          // its own ask named (`start_refresh` in builtin_plugins/github/contributors.py).
+          // So once the job it joined has ended this ask is sent again, for the server to
+          // judge on its own. A contributor's own lookup joins only a job for that same
+          // contributor, which reads what it asked for. An ask is sent again only when a
+          // poll has shown the job it joined ended, so each send follows a wait and spends
+          // one of the run's polls: a server that is always busy ends the wait as a job
+          // that never ends does (`pollUntilSettled`).
+          const joinsOnlyItsOwn = asSent(body).selected === true;
+          for (;;) {
+            const started = await postRefresh(token, body);
+            if (disposed || token !== runToken) {
+              return started?.contributors ?? lastSnapshot;
             }
-            return fallback;
-          }
-          const env = /** @type {Record<string, unknown>} */ (started.contributors);
-          if (env.refreshing !== true) {
+            if (!started?.contributors) {
+              const fallback = await fetchStatus(token);
+              if (!disposed && token === runToken) {
+                lastSnapshot = fallback;
+              }
+              return fallback;
+            }
+            const env = /** @type {Record<string, unknown>} */ (started.contributors);
+            // Poll until settled so explicit callers awaiting refresh(options) see updated data.
+            const settled = env.refreshing === true ? await pollUntilSettled(token, env) : null;
+            if (disposed || token !== runToken) {
+              return settled ?? env;
+            }
+            if (settled !== null && started.refresh === "joined" && !joinsOnlyItsOwn) {
+              continue;
+            }
+            if (settled !== null) {
+              return settled;
+            }
             if (targetLogin) {
               const targeted = await fetchStatus(token);
               if (!disposed && token === runToken) {
@@ -7786,45 +8813,6 @@
             lastSnapshot = env;
             return env;
           }
-          if (!targetLogin) {
-            lastSnapshot = env;
-            controls?.update(env, { freshness: "refreshing" });
-          }
-          // Poll until settled so explicit callers awaiting refresh(options) see updated data.
-          let latest = env;
-          while (!disposed && token === runToken && pollCount < maxPolls) {
-            pollCount += 1;
-            await new Promise((resolve) => {
-              const done = () => {
-                if (pollWaiterResolve === done) {
-                  pollWaiterResolve = null;
-                }
-                resolve(undefined);
-              };
-              pollWaiterResolve = done;
-              pollTimer = setTimer(() => {
-                pollTimer = null;
-                done();
-              }, metadataPollMs);
-            });
-            if (disposed || token !== runToken) {
-              return latest;
-            }
-            const next = await fetchStatus(token);
-            if (disposed || token !== runToken) {
-              return latest;
-            }
-            latest = /** @type {Record<string, unknown>} */ (next);
-            lastSnapshot = latest;
-            if (latest.refreshing !== true) {
-              return latest;
-            }
-            controls?.update(latest, { freshness: "refreshing" });
-          }
-          if (!disposed && token === runToken && latest.refreshing === true) {
-            throw new Error("GitHub contributor refresh timed out.");
-          }
-          return latest;
         },
         seedObjects(snapshot, api) {
           if (!snapshot || typeof snapshot !== "object") {
@@ -7879,10 +8867,6 @@
           }
         },
         onIdle() {
-          if (activePostController !== null) {
-            autoRefreshAttempted = false;
-            activePostController = null;
-          }
           cancelWork();
         },
         onResume(snapshot) {
@@ -7897,16 +8881,15 @@
           const token = runToken;
           if (refreshing) {
             schedulePoll(token);
-          } else if (!autoRefreshAttempted) {
+          } else if (standingAsk.due(snapshot)) {
             const targets = autoRefreshTargets(snapshot);
             if (targets) {
-              autoRefreshAttempted = true;
-              void startBackgroundRefresh(token, targets);
+              trackWork(controls, startBackgroundRefresh(token, targets));
             }
           }
         },
         onInvalidate() {
-          autoRefreshAttempted = false;
+          standingAsk.forget();
           lastSnapshot = null;
           cancelWork();
         },
@@ -8268,9 +9251,10 @@
       let pollCount = 0;
       let runToken = 0;
       let disposed = false;
-      let autoRefreshAttempted = false;
+      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`),
+      // and whether the last it sent by itself was a warm-up's.
+      const standingAsk = createStandingAsk();
       let autoRefreshWasSpeculative = false;
-      let nonSpeculativeDemanded = false;
       /** @type {unknown} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -8286,27 +9270,6 @@
       }
 
       /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
-      }
-
-      /** @param {unknown} snapshot @returns {boolean} */
       function shouldAutoRefresh(snapshot) {
         if (!snapshot || typeof snapshot !== "object") {
           return false;
@@ -8316,7 +9279,7 @@
         if (state !== "absent" && state !== "stale") {
           return false;
         }
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { nowMs: now() })) {
           return false;
         }
         return true;
@@ -8341,6 +9304,8 @@
           activePostController.abort();
           activePostController = null;
         }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
         pollCount = 0;
       }
 
@@ -8358,29 +9323,34 @@
           headers["If-None-Match"] = lastEtag;
         }
         try {
-          const response = await fetchImpl(GET_ROUTE, {
-            method: "GET",
-            headers,
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (response.status === 304) {
-            const freshEtag = readResponseEtag(response);
-            if (!disposed && token === runToken && freshEtag !== null) {
-              lastEtag = freshEtag;
+          const answer = await githubRequest(
+            controller.signal,
+            GET_ROUTE,
+            { method: "GET", headers },
+            async (response) => {
+              const etag = readResponseEtag(response);
+              if (response.status === 304) {
+                return { notModified: true, etag, payload: undefined };
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", GET_ROUTE, response.status, code);
+              }
+              return { notModified: false, etag, payload: await response.json() };
+            },
+          );
+          if (answer.notModified) {
+            if (!disposed && token === runToken && answer.etag !== null) {
+              lastEtag = answer.etag;
             }
             return { notModified: true, snapshot: lastSnapshot };
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", GET_ROUTE, response.status, code);
-          }
-          const etag = readResponseEtag(response);
-          const payload = await response.json();
+          const payload = answer.payload;
           if (disposed || token !== runToken) {
             return { notModified: false, snapshot: payload };
           }
-          lastEtag = etag;
+          lastEtag = answer.etag;
+          standingAsk.seen(payload);
           return { notModified: false, snapshot: payload };
         } finally {
           if (activeController === controller) {
@@ -8397,36 +9367,46 @@
         const controller = new AbortController();
         activeController = controller;
         activePostController = controller;
+        const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
             },
-            cache: "no-store",
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
-            }
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("POST", POST_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
-            return null;
-          }
-          return payload && typeof payload === "object"
-            ? /** @type {{refresh?: string, activity?: unknown}} */ (payload)
-            : null;
+          const answer =
+            payload && typeof payload === "object"
+              ? /** @type {{refresh?: string, activity?: unknown}} */ (payload)
+              : null;
+          asked.answer(answer?.activity);
+          return answer;
         } finally {
+          // No answer of its own: the request failed, unless its run ended and forgot it.
+          asked.failed();
           if (activePostController === controller) {
             activePostController = null;
           }
@@ -8543,8 +9523,9 @@
 
       return {
         scope: "repository",
-        /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
-        async read(acquireOptions) {
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
+        async read() {
           cancelWork();
           const token = runToken;
           const snapshot = (await fetchStatus(token)).snapshot;
@@ -8558,19 +9539,19 @@
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           if (refreshing) {
             schedulePoll(token);
-          } else if (!autoRefreshAttempted && shouldAutoRefresh(snapshot)) {
-            const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
-            autoRefreshAttempted = true;
+          } else if (standingAsk.due(snapshot) && shouldAutoRefresh(snapshot)) {
+            const speculative = controls?.speculative?.() === true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, speculative ? { speculative: true } : {});
+            trackWork(
+              controls,
+              startBackgroundRefresh(token, speculative ? { speculative: true } : {}),
+            );
           }
           return snapshot;
         },
         async refresh(options) {
           cancelWork();
-          autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = true;
           const token = runToken;
           const opts =
             options && typeof options === "object"
@@ -8680,12 +9661,6 @@
           }
         },
         onIdle() {
-          nonSpeculativeDemanded = false;
-          if (activePostController !== null) {
-            autoRefreshAttempted = false;
-            autoRefreshWasSpeculative = false;
-            activePostController = null;
-          }
           cancelWork();
         },
         /**
@@ -8702,19 +9677,18 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
-          if (!speculative) {
-            nonSpeculativeDemanded = true;
-          }
           if (refreshing) {
             schedulePoll(runToken);
           } else if (
-            (!autoRefreshAttempted || (!speculative && autoRefreshWasSpeculative)) &&
+            (standingAsk.due(snapshot) || (!speculative && autoRefreshWasSpeculative)) &&
             shouldAutoRefresh(snapshot)
           ) {
             cancelWork();
-            autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(runToken, speculative ? { speculative: true } : {});
+            trackWork(
+              controls,
+              startBackgroundRefresh(runToken, speculative ? { speculative: true } : {}),
+            );
           }
         },
         /**
@@ -8725,27 +9699,24 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          nonSpeculativeDemanded = true;
-          if (autoRefreshAttempted && autoRefreshWasSpeculative) {
-            const currentSnap = snapshot ?? lastSnapshot;
+          const currentSnap = snapshot ?? lastSnapshot;
+          if (!standingAsk.due(currentSnap) && autoRefreshWasSpeculative) {
             autoRefreshWasSpeculative = false;
             if (shouldAutoRefresh(currentSnap)) {
               cancelWork();
-              void startBackgroundRefresh(runToken, {});
+              trackWork(controls, startBackgroundRefresh(runToken, {}));
             }
           }
         },
         onInvalidate() {
-          autoRefreshAttempted = false;
+          standingAsk.forget();
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
-          nonSpeculativeDemanded = false;
           lastEtag = null;
           cancelWork();
         },
@@ -8797,9 +9768,10 @@
       let runToken = 0;
       let pageToken = 0;
       let disposed = false;
-      let autoRefreshAttempted = false;
+      // The refresh this source asks for, a reader's Retry among its asks (`postRefresh`),
+      // and whether the last it sent by itself was a warm-up's.
+      const standingAsk = createStandingAsk();
       let autoRefreshWasSpeculative = false;
-      let nonSpeculativeDemanded = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
       /** @type {string | null} */
@@ -8812,27 +9784,6 @@
         }
         const env = /** @type {Record<string, unknown>} */ (snapshot);
         return env.state === "current" || env.state === "stale";
-      }
-
-      /** @param {unknown} snapshot @returns {boolean} */
-      function isHeld(snapshot) {
-        if (!snapshot || typeof snapshot !== "object") {
-          return false;
-        }
-        const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        if (rec.state === "not_github") {
-          return true;
-        }
-        const reason = typeof rec.reason === "string" ? rec.reason : "";
-        if (refreshOutcomePolicy(reason)?.autoPause === true) {
-          return true;
-        }
-        const last =
-          rec.last_refresh && typeof rec.last_refresh === "object"
-            ? /** @type {Record<string, unknown>} */ (rec.last_refresh)
-            : null;
-        const outcome = typeof last?.outcome === "string" ? last.outcome : "";
-        return refreshOutcomePolicy(outcome)?.autoPause === true;
       }
 
       /**
@@ -8853,7 +9804,7 @@
         if (state !== "absent" && state !== "stale") {
           return null;
         }
-        if (rec.refreshing === true || isHeld(rec)) {
+        if (rec.refreshing === true || autoRefreshHeld(rec, { nowMs: now() })) {
           return null;
         }
         if (rec.backing === "repo_metadata") {
@@ -8919,6 +9870,8 @@
           activePageController.abort();
           activePageController = null;
         }
+        // An ask this aborted before its answer was never judged.
+        standingAsk.abandon();
         pollCount = 0;
       }
 
@@ -8943,30 +9896,35 @@
           headers["If-None-Match"] = lastEtag;
         }
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers,
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (response.status === 304) {
-            const freshEtag = readResponseEtag(response);
-            if (!disposed && token === runToken && after === null && freshEtag !== null) {
-              lastEtag = freshEtag;
+          const answer = await githubRequest(
+            controller.signal,
+            route,
+            { method: "GET", headers },
+            async (response) => {
+              const etag = readResponseEtag(response);
+              if (response.status === 304) {
+                return { notModified: true, etag, payload: undefined };
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return { notModified: false, etag, payload: await response.json() };
+            },
+          );
+          if (answer.notModified) {
+            if (!disposed && token === runToken && after === null && answer.etag !== null) {
+              lastEtag = answer.etag;
             }
             return { notModified: true, snapshot: lastSnapshot };
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          const etag = after === null ? readResponseEtag(response) : null;
-          const payload = await response.json();
+          const payload = answer.payload;
           if (disposed || token !== runToken) {
             return { notModified: false, snapshot: payload };
           }
           if (after === null) {
-            lastEtag = etag;
+            lastEtag = answer.etag;
+            standingAsk.seen(payload);
           }
           return { notModified: false, snapshot: payload };
         } finally {
@@ -8986,17 +9944,18 @@
         const controller = new AbortController();
         activePageController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          return await response.json();
+          return await githubRequest(
+            controller.signal,
+            route,
+            { method: "GET", headers: { Accept: "application/json" } },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
         } finally {
           if (activePageController === controller) {
             activePageController = null;
@@ -9011,36 +9970,46 @@
       async function postRefresh(token, body) {
         const controller = new AbortController();
         activePostController = controller;
+        const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
             },
-            cache: "no-store",
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
-            }
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("POST", POST_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
-            return null;
-          }
-          return payload && typeof payload === "object"
-            ? /** @type {{refresh?: string, releases?: unknown}} */ (payload)
-            : null;
+          const answer =
+            payload && typeof payload === "object"
+              ? /** @type {{refresh?: string, releases?: unknown}} */ (payload)
+              : null;
+          asked.answer(answer?.releases);
+          return answer;
         } finally {
+          // No answer of its own: the request failed, unless its run ended and forgot it.
+          asked.failed();
           if (activePostController === controller) {
             activePostController = null;
           }
@@ -9157,8 +10126,7 @@
         }
       }
 
-      /** @param {MetabrowserProjectionAcquireOptions} [acquireOptions] */
-      async function readOnce(acquireOptions) {
+      async function readOnce() {
         cancelWork();
         const token = runToken;
         const snapshot = (await fetchPage(token, null)).snapshot;
@@ -9174,13 +10142,12 @@
           /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
         if (refreshing) {
           schedulePoll(token);
-        } else if (!autoRefreshAttempted) {
-          const speculative = acquireOptions?.speculative === true && !nonSpeculativeDemanded;
+        } else if (standingAsk.due(snapshot)) {
+          const speculative = controls?.speculative?.() === true;
           const body = autoRefreshBody(snapshot, speculative);
           if (body !== null) {
-            autoRefreshAttempted = true;
             autoRefreshWasSpeculative = speculative;
-            void startBackgroundRefresh(token, body);
+            trackWork(controls, startBackgroundRefresh(token, body));
           }
         }
         return snapshot;
@@ -9188,6 +10155,8 @@
 
       return {
         scope: "repository",
+        // A held snapshot is read again when its hold lifts, and when a surface takes it.
+        revalidateAt: holdLiftsAt,
         read: readOnce,
         async refresh(options) {
           const opts =
@@ -9280,9 +10249,7 @@
           }
 
           cancelWork();
-          autoRefreshAttempted = true;
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = true;
           const token = runToken;
           const startPageToken = pageToken;
           /** @type {{retry?: boolean, speculative?: boolean}} */
@@ -9438,11 +10405,6 @@
           }
         },
         onIdle() {
-          nonSpeculativeDemanded = false;
-          if (activePostController !== null) {
-            autoRefreshAttempted = false;
-            autoRefreshWasSpeculative = false;
-          }
           cancelWork();
         },
         /**
@@ -9461,24 +10423,20 @@
             typeof snapshot === "object" &&
             /** @type {Record<string, unknown>} */ (snapshot).refreshing === true;
           const speculative = acquireOptions?.speculative === true;
-          if (!speculative) {
-            nonSpeculativeDemanded = true;
-          }
           if (refreshing) {
             schedulePoll(runToken);
-          } else if (!autoRefreshAttempted) {
+          } else if (standingAsk.due(snapshot)) {
             const body = autoRefreshBody(snapshot, speculative);
             if (body !== null) {
-              autoRefreshAttempted = true;
               autoRefreshWasSpeculative = speculative;
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           } else if (!speculative && autoRefreshWasSpeculative) {
             const body = autoRefreshBody(snapshot, false);
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
               cancelWork();
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
@@ -9490,28 +10448,25 @@
           if (disposed || acquireOptions?.speculative === true) {
             return;
           }
-          nonSpeculativeDemanded = true;
-          if (autoRefreshAttempted && autoRefreshWasSpeculative) {
-            const currentSnap = snapshot ?? lastSnapshot;
+          const currentSnap = snapshot ?? lastSnapshot;
+          if (!standingAsk.due(currentSnap) && autoRefreshWasSpeculative) {
             const body = autoRefreshBody(currentSnap, false);
             autoRefreshWasSpeculative = false;
             if (body !== null && body.speculative !== true) {
               cancelWork();
-              void startBackgroundRefresh(runToken, body);
+              trackWork(controls, startBackgroundRefresh(runToken, body));
             }
           }
         },
         onInvalidate() {
-          autoRefreshAttempted = false;
+          standingAsk.forget();
           autoRefreshWasSpeculative = false;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
-          nonSpeculativeDemanded = false;
           lastSnapshot = null;
           lastEtag = null;
           cancelWork();
@@ -9759,12 +10714,11 @@
         return;
       }
       const snapshot = handle.get() ?? store.get({ type: "repository", id: "root" }) ?? null;
-      const metadataError = handle.error() ?? (handle.freshness() === "error" ? true : null);
       const licensePath = findRootLicensePath(catalog);
       const desc = headerRuntime.describeRepoStanding(snapshot, repoContext, {
         formatInteger: mb.formatInteger,
         licensePath,
-        metadataError,
+        inFlight: refreshWork(handle).state === "in_flight",
       });
       const rev =
         snapshot &&
@@ -9831,6 +10785,7 @@
   global.MetabrowserObjectStore = Object.freeze({
     createObjectStore,
     registerPulseProjections,
+    createSavedDataReset,
     mountRepoStanding,
     refreshRepoStandings,
     canonicalObjectKey,
@@ -9859,6 +10814,7 @@
     getScope: readShellScope,
   });
   registerPulseProjections(objects);
+  const savedGitHubData = createSavedDataReset(objects);
 
   let pinChangedInvalidated = false;
   if (typeof global.addEventListener === "function") {
@@ -10395,12 +11351,17 @@
     formatKpressError: formatKpressError,
     loadStructuredTree,
     REFRESH_OUTCOME_POLICIES,
+    REFRESH_HOLD_TEXT,
     isKnownRefreshFailure,
     refreshOutcomePolicy,
     rateLimitText,
+    refreshHoldText,
+    refreshWork,
+    autoRefreshHeld,
     refreshFailureText,
     setupHelp,
     shouldPauseRefreshWatch,
+    savedGitHubData,
     failureDetailsQuery,
     anchoredScrollTop,
     createLoadingProgress,

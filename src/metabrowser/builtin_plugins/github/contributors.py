@@ -4,7 +4,8 @@ Two 1-point batched GraphQL queries (``ContributorCommitProfiles`` and
 ``ContributorUserProfiles``, sharing ``fragment ContributorUserFields on User``) resolve
 up to :data:`~metabrowser.settings.CONTRIBUTOR_PROFILE_BATCH_SIZE` commit OIDs or logins
 per query into ``commit_attributions`` and ``contributor_profiles`` inside the unified
-per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``, ``CATALOG_SCHEMA = 8``).
+per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`).
 ``ContributorUserProfiles`` uses ``repositoryOwner(login:)`` rather than top-level
 ``user(login:)`` so deleted, renamed, or bot handles return ``null`` without raising a
 batch-aborting GraphQL ``NOT_FOUND`` error.
@@ -24,8 +25,8 @@ to the same ``(source, reader)``.
 ``POST /api/plugin/github/contributors-refresh`` starts or joins single-flight refresh
 jobs behind :class:`~metabrowser.mirror_refresh.RefreshCoordinator`, :mod:`.gh_budget`,
 and :mod:`.gh_lanes`, using dedicated per-login coordinator keys (capped at
-:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks so user clicks
-never starve behind background batches.
+:data:`MAX_CONTRIBUTOR_LOGIN_JOBS`) for targeted single-profile clicks, which the request
+states as ``selected``, so user clicks never starve behind background batches.
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ from weakref import WeakKeyDictionary
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import gh_budget, pull_list
+from metabrowser.builtin_plugins.github import pull_list
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -66,6 +67,11 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     utc_stamp,
 )
 from metabrowser.builtin_plugins.github.gh_lists import active_account as active_account
+from metabrowser.builtin_plugins.github.issue_catalog import (
+    ISSUE_CHECKPOINT_OP_KEY,
+    IssueCatalogState,
+)
+from metabrowser.builtin_plugins.github.issue_list import IssueListRow
 from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogState,
     NewerCatalogError,
@@ -92,15 +98,16 @@ from metabrowser.builtin_plugins.github.pull_statuses_route import unscanned
 from metabrowser.builtin_plugins.github.repo_metadata import safe_http_url
 from metabrowser.builtin_plugins.github.repository_snapshot import (
     FAILURES,
+    RefreshHold,
+    RefreshVerdict,
     Unwritten,
     check_hold,
     failure_stamp,
     rate_hold,
     record_failure,
+    snapshot_verdict,
     source_matches,
-)
-from metabrowser.builtin_plugins.github.repository_snapshot import (
-    remaining_freshness as snapshot_freshness,
+    verdict_hold,
 )
 from metabrowser.cache.locks import run_lock_section
 from metabrowser.config_file import (
@@ -135,6 +142,17 @@ MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES: Final = 4096
 # click is refused ``too_many`` (429) so request-supplied logins cannot spawn unbounded
 # concurrent ``readers_own`` tasks while already-running logins still join cleanly.
 MAX_CONTRIBUTOR_LOGIN_JOBS: Final = 8
+# How long GitHub's answer that it has no such commit is kept before the commit is asked
+# for again (an ``absent`` row of ``commit_attributions``). A sample commit GitHub lacks is
+# one not pushed yet, and without the answer every view of a page asked for it again:
+# opening Overview and then Contributors on a six-author fixture sent four queries that
+# named one unpushed commit, a GraphQL point and a job each, and the tab's other authors
+# waited behind them (real server, fake ``gh``, 2026-12-25). The answer changes when the
+# commit is pushed, the event ``FRESHNESS_WINDOW_S`` is sized for, so that window bounds
+# it: inside one the views of a page share one answer, and a reader who pushes and looks
+# again a minute later is asked for afresh. The hour a profile tombstone lasts
+# (``CONTRIBUTOR_PROFILES_TTL_S``) would leave a pushed author unnamed that long.
+ABSENT_COMMIT_FRESH_FOR_S: Final = FRESHNESS_WINDOW_S
 # Bounded repository-wide scan over ``pulls`` matching ``pull_catalog._HEADS_SCAN_ROWS`` and
 # ``_HEADS_READ_OPCODES`` (measured 2026-12-21 on a 250,000-PR SQLite catalog: scanning the
 # newest 50,000 rows via ``ORDER BY number DESC LIMIT ?`` takes ~433k opcodes and ~29 ms,
@@ -156,8 +174,12 @@ _CONTRIBUTORS_OP_PREFIX: Final = "contributors_refresh"
 _STRICT_LOGIN_RE: Final = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}\Z")
 _INT_PARAM_RE: Final = re.compile(r"\A-?[0-9]{1,9}\Z")
 _SHA256_HEX_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
-_REFRESH_BODY_KEYS: Final = frozenset({"sample_oids", "logins", "retry", "speculative"})
+_REFRESH_BODY_KEYS: Final = frozenset({"sample_oids", "logins", "retry", "speculative", "selected"})
 _QUERY_KEYS: Final = frozenset({"login", "recent_limit"})
+_SELECTED_SHAPE: Final = (
+    '"selected" asks for one contributor: exactly one login, no "sample_oids", '
+    'and not "speculative"'
+)
 
 _CONTRIBUTOR_USER_FRAGMENT: Final = """\
 fragment ContributorUserFields on User {
@@ -219,12 +241,18 @@ class _ContributorsRefreshOp(_Model):
 
 @dataclass(frozen=True, slots=True)
 class CommitAttributionWrite:
-    """One verified commit-to-GitHub-login attribution ready to upsert."""
+    """What GitHub answered for one commit, ready to upsert.
+
+    ``resolved`` names the author's account and ``unlinked`` says GitHub knows the commit
+    and links its author to none. ``absent`` says GitHub has no such commit, which says
+    nothing of its author: it carries no login and no email hash, is kept for
+    :data:`ABSENT_COMMIT_FRESH_FOR_S`, and never reaches the envelope.
+    """
 
     oid: str
     login: str | None
     email_hash: str
-    status: Literal["resolved", "unlinked"]
+    status: Literal["resolved", "unlinked", "absent"]
     resolved_at: str
 
 
@@ -238,17 +266,28 @@ class ContributorsQuery:
 
 @dataclass(frozen=True, slots=True)
 class ContributorsRefreshRequest:
-    """Validated JSON body for ``POST /api/plugin/github/contributors-refresh``."""
+    """Validated JSON body for ``POST /api/plugin/github/contributors-refresh``.
+
+    ``selected`` says a reader chose this one contributor, as by opening their profile.
+    It is stated, never read off the shape of a request: a view's automatic batch can
+    hold one login and no commit, and that ask has to wait for the holds a reader's
+    choice passes. Only a request for exactly one login and nothing else can carry it.
+    """
 
     sample_oids: tuple[str, ...] = ()
     logins: tuple[str, ...] = ()
     retry: bool = False
     speculative: bool = False
+    selected: bool = False
+
+    def __post_init__(self) -> None:
+        if self.selected and (self.speculative or self.sample_oids or len(self.logins) != 1):
+            raise ValueError(_SELECTED_SHAPE)
 
     @property
     def is_targeted_login(self) -> bool:
-        """Whether this request is an explicit single-contributor profile click."""
-        return not self.speculative and not self.sample_oids and len(self.logins) == 1
+        """Whether this request is a reader's choice of a single contributor."""
+        return self.selected
 
     @property
     def bypasses_floor(self) -> bool:
@@ -258,7 +297,7 @@ class ContributorsRefreshRequest:
 
 @dataclass(frozen=True, slots=True)
 class ContributorsSnapshot:
-    """Consistent read-only snapshot of contributor tables, ``pulls`` stats, and stamps."""
+    """Consistent read-only snapshot of contributor tables, ``pulls``/``issues`` stats, and stamps."""
 
     active_reader: str | None
     durable_reader: str | None
@@ -269,6 +308,9 @@ class ContributorsSnapshot:
     pulls_by_login: dict[str, dict[str, int | None]]
     pulls_limited: bool
     recent_pulls: list[dict[str, Any]]
+    issues_by_login: dict[str, dict[str, int]]
+    issues_limited: bool
+    recent_issues: list[dict[str, Any]]
     alias_digest: str = ""
 
 
@@ -287,6 +329,7 @@ class ContributorsEnvelope(TypedDict):
     reader: str | None
     revision: str | None
     refreshing: bool
+    hold: RefreshHold | None
     last_refresh: dict[str, Any] | None
     attributions_by_oid: dict[str, str | None]
     attributions_by_git_id: dict[str, str]
@@ -294,10 +337,15 @@ class ContributorsEnvelope(TypedDict):
     pulls_by_login: dict[str, dict[str, int | None]]
     pulls_limited: bool
     recent_pulls: list[dict[str, Any]]
+    issues_by_login: dict[str, dict[str, int]]
+    issues_limited: bool
+    recent_issues: list[dict[str, Any]]
 
 
 # A refused cache write still backs off in this process (:class:`.Unwritten`).
 _UNWRITTEN: Final = Unwritten()
+# What a page's own visit asks, the ask a ``GET`` envelope's ``hold`` answers for.
+_AUTOMATIC_ASK: Final = ContributorsRefreshRequest()
 # Tracks live per-login coordinator keys and their owning tasks per coordinator/source
 # so ``GET /api/plugin/github/contributors`` reports ``refreshing: true`` accurately and
 # an older task's done callback never removes a newer task's entry.
@@ -470,7 +518,8 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
     unknown = sorted(set(body) - _REFRESH_BODY_KEYS)
     if unknown:
         raise ContributorsRequestError(
-            'a contributors refresh accepts only "sample_oids", "logins", "retry", and "speculative"'
+            'a contributors refresh accepts only "sample_oids", "logins", "retry", '
+            '"speculative", and "selected"'
         )
     retry = body.get("retry", False)
     if type(retry) is not bool:
@@ -478,6 +527,9 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
     speculative = body.get("speculative", False)
     if type(speculative) is not bool:
         raise ContributorsRequestError('"speculative" must be a boolean')
+    selected = body.get("selected", False)
+    if type(selected) is not bool:
+        raise ContributorsRequestError('"selected" must be a boolean')
 
     raw_oids = body.get("sample_oids", [])
     if not isinstance(raw_oids, list):
@@ -506,11 +558,14 @@ def contributors_refresh_request(body: Mapping[str, object]) -> ContributorsRefr
             logins.append(item)
     capped_logins = tuple(logins[:CONTRIBUTOR_PROFILE_BATCH_SIZE])
 
+    if selected and (speculative or capped_oids or len(capped_logins) != 1):
+        raise ContributorsRequestError(_SELECTED_SHAPE)
     return ContributorsRefreshRequest(
         sample_oids=capped_oids,
         logins=capped_logins,
         retry=retry,
         speculative=speculative,
+        selected=selected,
     )
 
 
@@ -668,9 +723,25 @@ def parse_commit_profiles(
     attributions: list[CommitAttributionWrite] = []
     profiles_by_cf: dict[str, tuple[ContributorProfile, str, str]] = {}
     for idx, oid in enumerate(requested_oids):
-        raw_commit = repo.get(f"c{idx}")
-        if raw_commit is None or not isinstance(raw_commit, Mapping):
-            # Missing or unpushed commit: do not cache as unlinked.
+        alias = f"c{idx}"
+        if alias not in repo:
+            # GitHub did not answer for this commit, so nothing is learned of it.
+            continue
+        raw_commit = repo[alias]
+        if raw_commit is None:
+            # GitHub has no such commit, as one not pushed yet: remembered as absent, never
+            # as unlinked, so it is not asked for again until the answer can have changed.
+            attributions.append(
+                CommitAttributionWrite(
+                    oid=oid,
+                    login=None,
+                    email_hash="",
+                    status="absent",
+                    resolved_at=fetched_at,
+                )
+            )
+            continue
+        if not isinstance(raw_commit, Mapping):
             continue
         returned_oid = raw_commit.get("oid")
         if not isinstance(returned_oid, str) or returned_oid.lower() != oid:
@@ -775,6 +846,15 @@ def _is_profile_stale(fetched_at: str, *, now: datetime) -> bool:
     return age >= CONTRIBUTOR_PROFILES_TTL_S
 
 
+def _is_absent_answer_stale(resolved_at: str, *, now: datetime) -> bool:
+    """Whether GitHub's answer that it has no such commit is old enough to ask again."""
+    try:
+        age = (now - pull_list.parse_stamp(resolved_at)).total_seconds()
+    except ValueError:
+        return True
+    return age >= ABSENT_COMMIT_FRESH_FOR_S
+
+
 def _select_refresh_ops(db: sqlite3.Connection, *, source: str) -> list[_ContributorsRefreshOp]:
     rows = db.execute(
         "SELECT body FROM repo_ops WHERE key = ? OR key LIKE ?",
@@ -866,18 +946,15 @@ def _read_scan_stamp_in_tx(db: sqlite3.Connection) -> ScanStamp | None:
         return None
 
 
-def _read_snapshot_in_tx(
+def _resolve_active_reader(
     db: sqlite3.Connection,
     version: int,
     checkpoint: CatalogState | None,
     *,
     home: Path,
     source: str,
-    login: str | None,
-    recent_limit: int,
     forced_reader: str | None = None,
-    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
-) -> ContributorsSnapshot:
+) -> tuple[str | None, str | None, PullRefreshStamp | None, IssueCatalogState | None]:
     ops = _select_refresh_ops(db, source=source) if version >= 5 else []
     latest_op = _latest_op(ops)
     active_hold = _active_durable_hold(ops, now=pull_list.utc_now())
@@ -888,6 +965,17 @@ def _read_snapshot_in_tx(
     )
     latest_reader_op = _latest_op([op for op in ops if op.stamp.reader is not None])
     durable_reader = latest_reader_op.stamp.reader if latest_reader_op is not None else None
+
+    issue_checkpoint: IssueCatalogState | None = None
+    if version >= 9:
+        raw_icp = select_repo_op(db, ISSUE_CHECKPOINT_OP_KEY)
+        if raw_icp is not None:
+            try:
+                parsed_icp = IssueCatalogState.model_validate_json(raw_icp.body)
+            except (ValueError, ValidationError):
+                parsed_icp = None
+            if parsed_icp is not None and parsed_icp.source == source:
+                issue_checkpoint = parsed_icp
 
     effective_stamp = _UNWRITTEN.last_refresh(home, source, durable_stamp)
     active_reader: str | None = forced_reader
@@ -918,6 +1006,31 @@ def _read_snapshot_in_tx(
                     active_reader = attr_row[0]
         if active_reader is None and checkpoint is not None and checkpoint.source == source:
             active_reader = checkpoint.reader
+        if active_reader is None and issue_checkpoint is not None:
+            active_reader = issue_checkpoint.reader
+    return active_reader, durable_reader, durable_stamp, issue_checkpoint
+
+
+def _read_snapshot_in_tx(
+    db: sqlite3.Connection,
+    version: int,
+    checkpoint: CatalogState | None,
+    *,
+    home: Path,
+    source: str,
+    login: str | None,
+    recent_limit: int,
+    forced_reader: str | None = None,
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
+) -> ContributorsSnapshot:
+    active_reader, durable_reader, durable_stamp, issue_checkpoint = _resolve_active_reader(
+        db,
+        version,
+        checkpoint,
+        home=home,
+        source=source,
+        forced_reader=forced_reader,
+    )
 
     attributions_by_oid: dict[str, str | None] = {}
     attributions_by_git_id: dict[str, str] = {}
@@ -1019,6 +1132,8 @@ def _read_snapshot_in_tx(
                         attributions_by_git_id[git_id] = canonical_login
             elif status == "unlinked" and login is None:
                 attributions_by_oid[oid] = None
+            # An ``absent`` row is what the next refresh consults (``filter_due_targets``):
+            # the envelope has no key for its commit, as for one never asked for.
 
     # Precedence: repo alias > global alias > verified commit_attributions > local Git.
     for git_id, alias_login in aliases.by_git_id.items():
@@ -1180,6 +1295,115 @@ def _read_snapshot_in_tx(
             pulls_limited = True
             recent_pulls = []
 
+    issues_by_login: dict[str, dict[str, int]] = {}
+    issues_limited = False
+    recent_issues: list[dict[str, Any]] = []
+
+    if (
+        version >= 9
+        and issue_checkpoint is not None
+        and issue_checkpoint.has_issues_enabled is not False
+        and active_reader is not None
+        and issue_checkpoint.reader == active_reader
+    ):
+        try:
+            if login is not None:
+                # Collation sits on the column so SQLite uses ``issues_author_number``.
+                issue_count_rows = db.execute(
+                    "SELECT "
+                    "  MIN(author), "
+                    "  COUNT(*), "
+                    "  SUM(CASE WHEN state = 'open' THEN 1 ELSE 0 END), "
+                    "  SUM(CASE WHEN state = 'closed' AND (state_reason IS NULL OR state_reason NOT IN ('not_planned', 'duplicate')) THEN 1 ELSE 0 END), "
+                    "  SUM(CASE WHEN state = 'closed' AND state_reason IN ('not_planned', 'duplicate') THEN 1 ELSE 0 END) "
+                    "FROM issues "
+                    "WHERE author COLLATE NOCASE IN (?) "
+                    "GROUP BY author COLLATE NOCASE",
+                    (login,),
+                ).fetchall()
+                for author, total_c, open_c, completed_c, not_planned_c in issue_count_rows:
+                    if not isinstance(author, str) or not author:
+                        continue
+                    key = canonical_case.get(author.casefold(), author)
+                    completed_n = int(completed_c or 0)
+                    not_planned_n = int(not_planned_c or 0)
+                    issues_by_login[key] = {
+                        "open": int(open_c or 0),
+                        "completed": completed_n,
+                        "not_planned": not_planned_n,
+                        "closed": completed_n + not_planned_n,
+                        "total": int(total_c or 0),
+                    }
+                recent_issue_raw = db.execute(
+                    "SELECT number, body FROM issues "
+                    "WHERE author = ? COLLATE NOCASE "
+                    "ORDER BY number DESC LIMIT ?",
+                    (login, recent_limit),
+                ).fetchall()
+                for number, body in recent_issue_raw:
+                    if not isinstance(body, str):
+                        continue
+                    try:
+                        issue_row = IssueListRow.model_validate_json(body)
+                    except (ValueError, ValidationError):
+                        continue
+                    if issue_row.number != number:
+                        continue
+                    recent_issues.append(
+                        {
+                            "number": issue_row.number,
+                            "title": issue_row.title,
+                            "state": issue_row.state,
+                            "state_reason": issue_row.state_reason,
+                            "href": f"/issue/{issue_row.number}",
+                            "created_at": issue_row.created_at,
+                            "updated_at": issue_row.updated_at,
+                            "closed_at": issue_row.closed_at,
+                            "comments_count": issue_row.comments_count,
+                        }
+                    )
+            else:
+                issues_limited = issue_checkpoint.cached["all"] > _CONTRIBUTOR_PULLS_SCAN_ROWS
+                issue_counts_by_cf: dict[str, list[int]] = {}
+                issue_fallback_case: dict[str, str] = {}
+                for author, state, state_reason in db.execute(
+                    "SELECT author, state, state_reason FROM issues ORDER BY number DESC LIMIT ?",
+                    (_CONTRIBUTOR_PULLS_SCAN_ROWS,),
+                ):
+                    if not isinstance(author, str) or not author:
+                        continue
+                    cf = author.casefold()
+                    bucket = issue_counts_by_cf.get(cf)
+                    if bucket is None:
+                        bucket = [0, 0, 0, 0]
+                        issue_counts_by_cf[cf] = bucket
+                        issue_fallback_case[cf] = author
+                    elif author < issue_fallback_case[cf]:
+                        issue_fallback_case[cf] = author
+                    bucket[0] += 1
+                    if state == "open":
+                        bucket[1] += 1
+                    elif state == "closed":
+                        if state_reason in ("not_planned", "duplicate"):
+                            bucket[3] += 1
+                        else:
+                            bucket[2] += 1
+                for cf, (total_c, open_c, completed_c, not_planned_c) in issue_counts_by_cf.items():
+                    key = canonical_case.get(cf, issue_fallback_case[cf])
+                    issues_by_login[key] = {
+                        "open": open_c,
+                        "completed": completed_c,
+                        "not_planned": not_planned_c,
+                        "closed": completed_c + not_planned_c,
+                        "total": total_c,
+                    }
+        except sqlite3.OperationalError as exc:
+            if "interrupted" not in str(exc).lower():
+                raise
+            issues_by_login = {}
+            issues_limited = True
+            recent_issues = []
+
     return ContributorsSnapshot(
         active_reader=active_reader,
         durable_reader=durable_reader,
@@ -1190,6 +1414,9 @@ def _read_snapshot_in_tx(
         pulls_by_login=dict(sorted(pulls_by_login.items())),
         pulls_limited=pulls_limited,
         recent_pulls=recent_pulls,
+        issues_by_login=dict(sorted(issues_by_login.items())),
+        issues_limited=issues_limited,
+        recent_issues=recent_issues,
         alias_digest=aliases.digest,
     )
 
@@ -1215,6 +1442,9 @@ def _empty_snapshot(
         pulls_by_login={},
         pulls_limited=False,
         recent_pulls=[],
+        issues_by_login={},
+        issues_limited=False,
+        recent_issues=[],
         alias_digest=aliases.digest,
     )
 
@@ -1246,6 +1476,113 @@ def read_contributors_snapshot(
             aliases=effective_aliases,
         ),
         default=_empty_snapshot(effective_aliases, login=login),
+        read_opcodes=_CONTRIBUTOR_READ_OPCODES,
+    )
+
+
+def read_commit_attributions_and_profiles(
+    repository: ListedRepository | None,
+    *,
+    oids: Sequence[str],
+    logins: Sequence[str] = (),
+    reader: str | None = None,
+) -> tuple[dict[str, str], dict[str, ContributorProfile]]:
+    """Read only the requested commit OID attributions and contributor profiles (read-only).
+
+    Uses primary-key lookups against ``commit_attributions(reader, oid)`` and
+    ``contributor_profiles(reader, login)`` without scanning ``pulls`` or ``issues``.
+    Returns ``(attributions_by_oid_lower, profiles_by_login_casefold)``.
+    """
+    if repository is None:
+        return {}, {}
+    unique_oids = sorted({o.lower() for o in oids if o})
+    unique_logins = sorted({lg for lg in logins if lg})
+    if not unique_oids and not unique_logins:
+        return {}, {}
+    aliases = _active_aliases(repository)
+
+    def _query(
+        db: sqlite3.Connection, version: int, checkpoint: CatalogState | None
+    ) -> tuple[dict[str, str], dict[str, ContributorProfile]]:
+        if version < 8:
+            return {}, {}
+        active_reader, _durable_reader, _durable_stamp, _issue_cp = _resolve_active_reader(
+            db,
+            version,
+            checkpoint,
+            home=repository.home,
+            source=repository.source,
+            forced_reader=reader,
+        )
+        if active_reader is None:
+            return {}, {}
+
+        attributions: dict[str, str] = {}
+        wanted_logins: dict[str, str] = {lg.casefold(): lg for lg in unique_logins}
+        if unique_oids:
+            for offset in range(0, len(unique_oids), 500):
+                batch = unique_oids[offset : offset + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = db.execute(
+                    "SELECT oid, login, email_hash, status "
+                    "FROM commit_attributions "
+                    f"WHERE reader = ? AND source = ? AND oid IN ({placeholders})",
+                    (active_reader, repository.source, *batch),
+                ).fetchall()
+                for oid, attr_login, email_hash, status in rows:
+                    if not isinstance(oid, str) or not isinstance(status, str):
+                        continue
+                    override = (
+                        aliases.by_email_hash.get(email_hash)
+                        if isinstance(email_hash, str)
+                        else None
+                    )
+                    resolved_login: str | None = None
+                    if override is not None:
+                        resolved_login = override
+                    elif status == "resolved" and isinstance(attr_login, str) and attr_login:
+                        resolved_login = attr_login
+                    if resolved_login is not None:
+                        attributions[oid.lower()] = resolved_login
+                        wanted_logins.setdefault(resolved_login.casefold(), resolved_login)
+
+        profiles: dict[str, ContributorProfile] = {}
+        if wanted_logins:
+            login_list = list(wanted_logins.values())
+            for offset in range(0, len(login_list), 500):
+                batch = login_list[offset : offset + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = db.execute(
+                    "SELECT payload_json "
+                    "FROM contributor_profiles "
+                    f"WHERE reader = ? AND source = ? AND login COLLATE NOCASE IN ({placeholders})",
+                    (active_reader, repository.source, *batch),
+                ).fetchall()
+                for (payload_json,) in rows:
+                    if (
+                        not isinstance(payload_json, str)
+                        or not payload_json
+                        or len(payload_json.encode("utf-8")) > _MAX_PROFILE_PAYLOAD_BYTES
+                    ):
+                        continue
+                    try:
+                        profile = ContributorProfile.model_validate_json(payload_json)
+                    except (ValueError, ValidationError):
+                        continue
+                    profiles[profile.login.casefold()] = profile
+
+        if profiles:
+            for oid, attributed in list(attributions.items()):
+                prof = profiles.get(attributed.casefold())
+                if prof is not None:
+                    attributions[oid] = prof.login
+        return attributions, profiles
+
+    return catalog_read_snapshot(
+        repository.home,
+        repository.slug,
+        _query,
+        default=({}, {}),
         read_opcodes=_CONTRIBUTOR_READ_OPCODES,
     )
 
@@ -1297,7 +1634,9 @@ def filter_due_targets(
     """Return ``(due_oids, due_logins)`` not already satisfied by cached v8 tables.
 
     Always skips ``'resolved'`` commit attributions (immutable); skips ``'unlinked'``
-    attributions unless *retry* is True; skips profiles whose ``fetched_at`` age is below
+    attributions unless *retry* is True; skips ``'absent'`` ones, commits GitHub answered
+    it does not have, younger than :data:`ABSENT_COMMIT_FRESH_FOR_S` unless *retry* is
+    True; skips profiles whose ``fetched_at`` age is below
     :data:`~metabrowser.settings.CONTRIBUTOR_PROFILES_TTL_S` unless *retry* is True.
     """
     if not sample_oids and not logins:
@@ -1344,18 +1683,24 @@ def filter_due_targets(
         if sample_oids:
             placeholders = ",".join("?" for _ in sample_oids)
             existing_oids = {
-                str(oid): str(status)
-                for oid, status in db.execute(
-                    "SELECT oid, status FROM commit_attributions "
+                str(oid): (str(status), str(resolved_at))
+                for oid, status, resolved_at in db.execute(
+                    "SELECT oid, status, resolved_at FROM commit_attributions "
                     f"WHERE reader = ? AND source = ? AND oid IN ({placeholders})",
                     (target_reader, repository.source, *sample_oids),
                 ).fetchall()
             }
             for oid in sample_oids:
-                status = existing_oids.get(oid)
+                status, answered_at = existing_oids.get(oid, ("", ""))
                 if status == "resolved":
                     continue
                 if status == "unlinked" and not retry:
+                    continue
+                if (
+                    status == "absent"
+                    and not retry
+                    and not _is_absent_answer_stale(answered_at, now=moment)
+                ):
                     continue
                 due_oids.append(oid)
 
@@ -1389,33 +1734,54 @@ def filter_due_targets(
     )
 
 
-def refresh_wanted(repository: ListedRepository, ask: ContributorsRefreshRequest) -> bool:
-    """Whether *ask* needs to contact GitHub now. Blocking, never calls ``gh``."""
-    effective_logins = _effective_batch_logins(repository, ask)
-    if not ask.sample_oids and not effective_logins:
-        return False
-    if _rate_hold(repository) is not None:
-        return False
-    now = pull_list.utc_now()
+def refresh_hold(
+    repository: ListedRepository, ask: ContributorsRefreshRequest = _AUTOMATIC_ASK
+) -> RefreshHold | None:
+    """The hold *ask*, an automatic one unless named, meets now, whatever its targets.
+
+    Blocking, never calls ``gh``. A refresh that succeeded backs nothing off: which targets
+    are due says whether one runs (:func:`filter_due_targets`).
+    """
+    stamp: PullRefreshStamp | None = None
     if not ask.bypasses_floor:
         durable = _read_latest_stamp(repository)
-        stamp = _UNWRITTEN.last_refresh(repository.home, repository.source, durable)
-        if (
-            stamp is not None
-            and stamp.outcome != "succeeded"
-            and snapshot_freshness(stamp, FRESHNESS_WINDOW_S) > 0
-        ):
-            return False
-        if not gh_budget.admission(("graphql",), now=now, speculative=ask.speculative).admitted:
-            return False
+        latest = _UNWRITTEN.last_refresh(repository.home, repository.source, durable)
+        stamp = latest if latest is not None and latest.outcome != "succeeded" else None
+    return verdict_hold(
+        snapshot_verdict(
+            held=_rate_hold(repository),
+            retry=ask.bypasses_floor,
+            stamp=stamp,
+            fresh_for_s=FRESHNESS_WINDOW_S,
+            resources=("graphql",),
+            speculative=ask.speculative,
+        )
+    )
+
+
+def refresh_verdict(
+    repository: ListedRepository, ask: ContributorsRefreshRequest
+) -> RefreshVerdict:
+    """What *ask* gets now. Blocking, never calls ``gh``."""
+    effective_logins = _effective_batch_logins(repository, ask)
+    if not ask.sample_oids and not effective_logins:
+        return "not_due"
+    hold = refresh_hold(repository, ask)
+    if hold is not None:
+        return hold
     due_oids, due_logins = filter_due_targets(
         repository,
         sample_oids=ask.sample_oids,
         logins=effective_logins,
         retry=ask.retry,
-        now=now,
+        now=pull_list.utc_now(),
     )
-    return bool(due_oids or due_logins)
+    return "due" if due_oids or due_logins else "not_due"
+
+
+def refresh_wanted(repository: ListedRepository, ask: ContributorsRefreshRequest) -> bool:
+    """Whether *ask* needs to contact GitHub now. Blocking, never calls ``gh``."""
+    return refresh_verdict(repository, ask) == "due"
 
 
 def _known_repository_id(repository: ListedRepository) -> str | None:
@@ -1503,6 +1869,10 @@ def publish_contributors(
                     prior_status, prior_at = str(prior_attr[1]), str(prior_attr[2])
                     if prior_status == "resolved" and attr.status != "resolved":
                         continue
+                    if attr.status == "absent" and prior_status == "unlinked":
+                        # GitHub no longer has the commit, which says nothing new of its
+                        # author: what it answered while it had the commit stands.
+                        continue
                     if _is_strictly_newer_timestamp(prior_at, attr.resolved_at):
                         continue
                 db.execute(
@@ -1589,6 +1959,7 @@ async def refresh_contributors(
     logins: Sequence[str] = (),
     retry: bool = False,
     speculative: bool = False,
+    selected: bool = False,
     slot: contextlib.AbstractAsyncContextManager[None] | None = None,
 ) -> None:
     """Resolve due commit OIDs and user profiles via 1-point batched GraphQL queries."""
@@ -1597,6 +1968,7 @@ async def refresh_contributors(
         logins=tuple(logins)[:CONTRIBUTOR_PROFILE_BATCH_SIZE],
         retry=retry,
         speculative=speculative,
+        selected=selected,
     )
     effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
     if not ask.sample_oids and not effective_logins:
@@ -1762,6 +2134,9 @@ def compute_contributors_revision(
     pulls_by_login: Mapping[str, Mapping[str, Any]],
     pulls_limited: bool,
     recent_pulls: Sequence[Mapping[str, Any]],
+    issues_by_login: Mapping[str, Mapping[str, Any]] | None = None,
+    issues_limited: bool = False,
+    recent_issues: Sequence[Mapping[str, Any]] = (),
     alias_digest: str = "",
 ) -> str:
     """Deterministic SHA-256 hex digest excluding ``fetched_at`` and ``stale``."""
@@ -1777,6 +2152,10 @@ def compute_contributors_revision(
         "pulls_limited": pulls_limited,
         "recent_pulls": list(recent_pulls),
     }
+    if issues_by_login or issues_limited or recent_issues:
+        canonical["issues_by_login"] = dict(sorted((issues_by_login or {}).items()))
+        canonical["issues_limited"] = issues_limited
+        canonical["recent_issues"] = list(recent_issues)
     if alias_digest:
         canonical["alias_digest"] = alias_digest
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1848,8 +2227,15 @@ def contributors_view(app: Any, *, login: str | None = None) -> ContributorsView
 def build_contributors_envelope(
     view: ContributorsView, snapshot: ContributorsSnapshot
 ) -> ContributorsEnvelope:
-    """Project a pre-read :class:`ContributorsSnapshot` into the canonical wire envelope."""
+    """Project a pre-read :class:`ContributorsSnapshot` into the canonical wire envelope.
+
+    Its ``hold`` is the one the page's own automatic ask meets now (:func:`refresh_hold`),
+    whichever ask it answers: a speculative or targeted ask, or a reader's retry, learns
+    its verdict from the POST's ``refresh``. None while a job runs. Blocking, never calls
+    ``gh``.
+    """
     repository = view.repository
+    hold = None if repository is None or view.refreshing else refresh_hold(repository)
     if repository is None:
         return ContributorsEnvelope(
             state="not_github",
@@ -1859,6 +2245,7 @@ def build_contributors_envelope(
             reader=None,
             revision=None,
             refreshing=False,
+            hold=None,
             last_refresh=None,
             attributions_by_oid={},
             attributions_by_git_id={},
@@ -1866,6 +2253,9 @@ def build_contributors_envelope(
             pulls_by_login={},
             pulls_limited=False,
             recent_pulls=[],
+            issues_by_login={},
+            issues_limited=False,
+            recent_issues=[],
         )
 
     stamp = last_refresh(repository.home, repository.source, snapshot)
@@ -1889,6 +2279,8 @@ def build_contributors_envelope(
         or snapshot.attributions_by_git_id
         or snapshot.pulls_by_login
         or snapshot.recent_pulls
+        or snapshot.issues_by_login
+        or snapshot.recent_issues
     )
     if not has_data:
         reason = (
@@ -1902,6 +2294,7 @@ def build_contributors_envelope(
             reader=None,
             revision=None,
             refreshing=view.refreshing,
+            hold=hold,
             last_refresh=last_refresh_wire,
             attributions_by_oid={},
             attributions_by_git_id={},
@@ -1909,6 +2302,9 @@ def build_contributors_envelope(
             pulls_by_login={},
             pulls_limited=False,
             recent_pulls=[],
+            issues_by_login={},
+            issues_limited=False,
+            recent_issues=[],
         )
 
     last_failed = stamp is not None and stamp.outcome != "succeeded"
@@ -1921,6 +2317,9 @@ def build_contributors_envelope(
         pulls_by_login=snapshot.pulls_by_login,
         pulls_limited=snapshot.pulls_limited,
         recent_pulls=snapshot.recent_pulls,
+        issues_by_login=snapshot.issues_by_login,
+        issues_limited=snapshot.issues_limited,
+        recent_issues=snapshot.recent_issues,
         alias_digest=snapshot.alias_digest,
     )
     return ContributorsEnvelope(
@@ -1931,6 +2330,7 @@ def build_contributors_envelope(
         reader=snapshot.active_reader,
         revision=revision,
         refreshing=view.refreshing,
+        hold=hold,
         last_refresh=last_refresh_wire,
         attributions_by_oid=snapshot.attributions_by_oid,
         attributions_by_git_id=snapshot.attributions_by_git_id,
@@ -1938,6 +2338,9 @@ def build_contributors_envelope(
         pulls_by_login=snapshot.pulls_by_login,
         pulls_limited=snapshot.pulls_limited,
         recent_pulls=snapshot.recent_pulls,
+        issues_by_login=snapshot.issues_by_login,
+        issues_limited=snapshot.issues_limited,
+        recent_issues=snapshot.recent_issues,
     )
 
 
@@ -1992,6 +2395,7 @@ def start_refresh(
             logins=ask.logins,
             retry=ask.retry,
             speculative=ask.speculative,
+            selected=ask.selected,
             slot=slot,
         ),
         network=False,
@@ -2020,6 +2424,7 @@ def start_refresh(
 
 
 __all__ = [
+    "ABSENT_COMMIT_FRESH_FOR_S",
     "CONTRIBUTORS_ROUTE",
     "MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES",
     "MAX_CONTRIBUTOR_LOGIN_JOBS",
@@ -2055,6 +2460,8 @@ __all__ = [
     "publish_contributors",
     "read_contributors_snapshot",
     "refresh_contributors",
+    "refresh_hold",
+    "refresh_verdict",
     "refresh_wanted",
     "start_refresh",
 ]

@@ -17,6 +17,15 @@ import pytest
 
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.builtin_plugins.github.repo_metadata import RepoMetadataEnvelope
+from tests.contributor_identity_stories import (
+    assert_a_question_is_put_once_until_something_changes,
+    assert_asks_follow_the_view,
+    assert_nothing_is_asked_under_a_hold,
+    assert_one_answer_never_repeats_its_ask,
+    github_answers,
+    page_posts,
+)
+from tests.golden_harness import run_session
 from tests.js_literal_extract import extract_last_refresh_literals
 from tests.required_tools import require_node
 
@@ -63,6 +72,10 @@ def test_root_header_standing_model_and_provisional_honesty(
     assert ready["license"]["href"].startswith("/")
     assert step["unsafeAndFailure"]["forkUrl"] is None
     assert step["unsafeAndFailure"]["licenseSpdx"] is None
+    # Loading only while the caller says its request is in flight, never from absence.
+    assert step["provisionalModes"]["pendingCold"] == "pending"
+    assert step["provisionalModes"]["absentIdle"] == "quiet"
+    assert step["provisionalModes"]["absentHeld"] == "quiet"
     assert step["provisionalModes"]["pendingCounters"] == 0
     assert step["provisionalModes"]["quietCounters"] == 0
     assert step["provisionalModes"]["hiddenLocal"] == "hidden"
@@ -101,7 +114,7 @@ def test_panel_order_and_describe_repo_pulse_across_local_and_github(
     assert github["multiReleasesTotal"] == 8
     assert "releases:3:/view/#pulse-releases" in github["counts"]
     assert "pulls:2:/pulls" in github["counts"]
-    assert "issues:5:https://github.com/octo/demo/issues" in github["counts"]
+    assert "issues:5:/issues" in github["counts"]
     assert github["recentKinds"][0] == "pull:/pull/41"
     assert "release:/view/#pulse-releases" in github["recentKinds"]
     assert step["failureNotice"] == {
@@ -613,3 +626,91 @@ def test_overview_decoupled_recent_activity_loading_preservation_and_idle_preloa
         "releasesPostBody": None,
         "githubRequestCount": 0,
     }
+
+
+@pytest.mark.parametrize("post_answer", ["held", "job"])
+def test_get_absent_then_automatic_post_never_lapses_loading(
+    steps: dict[str, dict[str, Any]], post_answer: str
+) -> None:
+    step = steps[
+        "Interleaving: GET absent then automatic POST keeps loading; a hold paints quiet and says why"
+    ]
+    run = step[post_answer]
+    assert run["calls"]["metaPost"] == 1
+    # From the GET answering absent until the POST answers, every notification and the
+    # header read loading: there is no instant that paints nothing.
+    assert run["beforePostAnswered"]
+    for seen in run["beforePostAnswered"]:
+        assert seen == {"work": "in_flight", "standingMode": "pending", "hasData": False}
+    # Afterwards the header leaves loading only for what the answer says: data, or a hold.
+    for seen in run["seenAfter"]:
+        if seen["work"] == "in_flight":
+            assert seen["standingMode"] == "pending"
+        elif post_answer == "held":
+            assert seen == {"work": "held", "standingMode": "quiet", "hasData": False}
+        else:
+            assert seen["hasData"] is True
+            assert seen["standingMode"] == "ready"
+    after = run["afterPostAnswered"]
+    assert after["aboutReserved"] is False
+    if post_answer == "held":
+        assert after["work"] == "held"
+        assert after["standingMode"] == "quiet"
+        assert after["noticeText"].startswith(step["heldNoticeExpected"])
+        assert "cache" not in after["noticeText"].lower()
+        assert after["noticeButton"] == "Retry"
+    else:
+        assert after == {
+            "work": "idle",
+            "standingMode": "ready",
+            "noticeText": None,
+            "noticeButton": None,
+            "aboutReserved": False,
+        }
+
+
+def test_overview_asks_whose_accounts_its_top_contributors_are() -> None:
+    record = run_session(SESSION.name, "identities")
+    stories = {story["story"]: story["scenes"] for story in record["stories"]}
+    for story in stories.values():
+        assert_asks_follow_the_view(story)
+        assert_nothing_is_asked_under_a_hold(story)
+        assert_one_answer_never_repeats_its_ask(story)
+        assert_a_question_is_put_once_until_something_changes(story)
+
+    opened, answered = stories["in view, Overview asks as the reader's page"]
+    assert [post.fate for post in page_posts(opened)] == ["started"]
+    assert opened["rows"] == ["Alice", "Bob", "Fae"]
+    assert answered["rows"] == ["Alice @octo-alice", "Bob", "Fae"]
+
+    # After a failed job nothing is asked until the backoff lifts, and then the same ask is.
+    failed, waiting, lifted = stories["a job fails, and Overview asks again when the backoff lifts"]
+    (first,) = page_posts(failed)
+    assert github_answers(failed) == [(first.body["sample_oids"], False)]
+    assert page_posts(waiting) == []
+    again = page_posts(lifted)[0]
+    assert (again.targets, again.fate) == (first.targets, "started")
+    assert lifted["rows"] == answered["rows"]
+
+    # A request that fails stays asked, and a hold that comes and goes after it is noticed.
+    stopped, refreshed, lifted = stories[
+        "Overview's ask gets no answer, then the reader's Refresh fails at GitHub: "
+        "Overview asks again when that backoff lifts"
+    ]
+    lost = page_posts(stopped)[-1]
+    assert lost.fate == "no answer"
+    (retry,) = page_posts(refreshed)
+    assert retry.body.get("retry") is True
+    assert github_answers(refreshed) == [(retry.body["sample_oids"], False)]
+    again = page_posts(lifted)[0]
+    assert (again.targets, again.fate) == (lost.targets, "started")
+    assert lifted["rows"] == answered["rows"]
+
+    hidden, shown = stories[
+        "behind another tab Overview asks speculatively, and in view as the reader's page"
+    ]
+    (refused,) = page_posts(hidden)
+    assert refused.body.get("speculative") is True and refused.fate == "not_due"
+    asked = page_posts(shown)[0]
+    assert (asked.targets, asked.fate) == (refused.targets, "started")
+    assert shown["rows"] == answered["rows"]

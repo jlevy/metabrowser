@@ -45,19 +45,21 @@ import sqlite3
 import stat
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
 from metabrowser.cache.atomic import sync_directory
 from metabrowser.home import (
+    PrivateDirectory,
     PrivateFileTooLargeError,
     PrivateStorageError,
     SharedEntryPolicy,
     ensure_private_directory,
     no_replace_rename_available,
     open_private_file,
+    private_directory,
     read_private_file_bounded,
     rename_without_replacing,
     require_private_directory_writable,
@@ -345,6 +347,140 @@ def _guard_existing_blob(
         mtime_ns=max(after.st_mtime_ns, touched_mtime_ns),
         created_new=False,
     )
+
+
+def carry_blobs(
+    home: Path, source_relative: str, blobs_relative: str, wanted: Iterable[tuple[str, int]]
+) -> set[str]:
+    """Copy the blobs *wanted* names from another blob directory into this one. Blocking.
+
+    *wanted* gives each blob's SHA-256 and byte size, and the answer is the digests that
+    are in ``<blobs_relative>`` when this returns: each written whole and flushed, and
+    its directory flushed, so a pointer to it may be committed. For a provider store
+    that is born from another's (:mod:`metabrowser.builtin_plugins.github.provider_seed`).
+
+    A blob is left out when its file in ``<source_relative>`` is missing, is not an
+    owner-only regular file with one link, or does not hold the bytes its name and size
+    say. Nothing in ``<source_relative>`` is created, changed, or removed, no permission
+    there is tightened, and nothing is opened for writing.
+
+    The files are all written first and flushed afterwards: a flush as each is written
+    commits the file system's journal once a blob, and flushed together they share a
+    commit. Until the flush a crash can leave a file under its final name with other
+    bytes, which is why a file found there is verified before it counts
+    (:func:`_guard_existing_blob`) and why a pointer is committed only after this
+    returns. Each directory is verified once for its entries, not once a blob.
+    """
+
+    by_bucket: dict[str, dict[str, int]] = {}
+    for digest, byte_size in wanted:
+        if BLOB_SHA256_RE.fullmatch(digest) and byte_size >= 0:
+            by_bucket.setdefault(digest[:2], {}).setdefault(digest, byte_size)
+    if not by_bucket:
+        return set()
+    parent_relative, _, _ = blobs_relative.rpartition("/")
+    ensure_private_directory(home, blobs_relative)
+    if parent_relative:
+        require_private_directory_writable(home, parent_relative)
+    require_private_directory_writable(home, blobs_relative)
+    tmp_relative = f"{blobs_relative}/{TMP_SUBDIR}"
+    ensure_private_directory(home, tmp_relative)
+    use_noreplace_rename = no_replace_rename_available()
+
+    placed: dict[str, list[str]] = {}
+    for bucket, entries in sorted(by_bucket.items()):
+        bucket_relative = f"{blobs_relative}/{bucket}"
+        with contextlib.ExitStack() as held:
+            try:
+                source = held.enter_context(
+                    private_directory(home, f"{source_relative}/{bucket}", shared="refuse")
+                )
+            except (OSError, PrivateStorageError):
+                continue
+            staging = held.enter_context(private_directory(home, tmp_relative))
+            for digest, byte_size in entries.items():
+                data = _read_blob_entry(source, digest, byte_size)
+                if data is None:
+                    continue
+                if bucket not in placed:
+                    ensure_private_directory(home, bucket_relative)
+                    placed[bucket] = []
+                tmp_name = f"{uuid.uuid4().hex}.tmp"
+                tmp_path = home / tmp_relative / tmp_name
+                target_relative = f"{bucket_relative}/{digest}.json"
+                fd = staging.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC)
+                try:
+                    try:
+                        _write_all(fd, data)
+                    finally:
+                        os.close(fd)
+                    if use_noreplace_rename:
+                        rename_without_replacing(tmp_path, home / target_relative)
+                    else:
+                        os.link(tmp_path, home / target_relative)
+                        os.unlink(tmp_path)
+                except FileExistsError:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_path)
+                    # A file is there under this name: it counts only with these bytes.
+                    found = _guard_existing_blob(
+                        home, target_relative, home / target_relative, digest, byte_size
+                    )
+                    if found is None:
+                        continue
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp_path)
+                    raise
+                placed[bucket].append(digest)
+
+    arrived: set[str] = set()
+    for bucket, digests in placed.items():
+        if not digests:
+            continue
+        bucket_relative = f"{blobs_relative}/{bucket}"
+        with private_directory(home, bucket_relative) as kept:
+            for digest in digests:
+                try:
+                    fd = kept.open(f"{digest}.json", os.O_RDONLY | os.O_CLOEXEC)
+                except FileNotFoundError:
+                    continue
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                arrived.add(digest)
+        sync_directory(home / bucket_relative)
+    sync_directory(home / blobs_relative)
+    return arrived
+
+
+def _read_blob_entry(source: PrivateDirectory, digest: str, byte_size: int) -> bytes | None:
+    """The bytes of the blob *digest* in *source*, or ``None`` unless they are exactly it."""
+
+    try:
+        fd = source.open(f"{digest}.json", os.O_RDONLY | os.O_CLOEXEC)
+    except (OSError, PrivateStorageError):
+        return None
+    try:
+        if os.fstat(fd).st_size != byte_size:
+            return None
+        chunks: list[bytes] = []
+        remaining = byte_size + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(remaining, 1 << 20))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    if len(data) != byte_size or hashlib.sha256(data).hexdigest() != digest:
+        return None
+    return data
 
 
 def blob_still_staged(home: Path, blobs_relative: str, staged: StagedBlob) -> bool:
@@ -950,6 +1086,7 @@ __all__ = [
     "blob_is_referenced",
     "blob_relative_path",
     "blob_still_staged",
+    "carry_blobs",
     "read_blob_by_meta",
     "select_blob_meta",
     "select_blob_metas",

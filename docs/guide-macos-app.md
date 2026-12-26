@@ -312,9 +312,10 @@ The search string is the one other apps’ Find shares.
 ## View on GitHub
 
 A page whose file, folder, pull request, or commit has a page on github.com shows a View
-on GitHub button in its upper right ([Browsing Files](reference-files.md)). In the app,
-clicking it opens that page on github.com in a popover below the button, over most of
-the window, without leaving Metabrowser’s page.
+on GitHub button, the GitHub mark and a chevron, directly after its title
+([Browsing Files](reference-files.md)). In the app, clicking the mark opens that page on
+github.com in a popover below the button, over most of the window, without leaving
+Metabrowser’s page.
 
 - **Closing it:** Escape, Command-W, or a click outside the popover closes it.
   Opened again soon after for the same item, it is as you left it, with its Back and

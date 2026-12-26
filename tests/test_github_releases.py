@@ -71,7 +71,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     release_notes_entity_key,
 )
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
-from metabrowser.cache.paths import source_pulls_blobs, source_pulls_directory
+from metabrowser.cache.paths import source_pulls_blobs, source_pulls_catalog, source_pulls_directory
 from metabrowser.cache.provider_blobs import blob_relative_path
 from metabrowser.server import app
 from metabrowser.settings import (
@@ -100,6 +100,7 @@ from tests.github_pull_fixture import (
     make_v5_catalog,
     make_v6_catalog,
     make_v7_catalog,
+    make_v8_catalog,
     ok,
     releases_entries,
     releases_link,
@@ -339,11 +340,10 @@ def _init_git_repo_with_plain_tags(
 # ── 1. Zero CATALOG_SCHEMA bump, PK B-tree range scan, newer_cache, chmod 500 ──
 
 
-def test_storage_keeps_schema_v8_decoupled_from_checkpoint_and_uses_pk_index(
+def test_storage_keeps_schema_decoupled_from_checkpoint_and_uses_pk_index(
     repository: ListedRepository,
     fixed_clock: list[Any],
 ) -> None:
-    assert CATALOG_SCHEMA == 8
     seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
     before_state = read_catalog(repository.home, repository.slug)
     assert before_state is not None
@@ -359,7 +359,7 @@ def test_storage_keeps_schema_v8_decoupled_from_checkpoint_and_uses_pk_index(
 
     db_path = _catalog_db_path(repository)
     with contextlib.closing(sqlite3.connect(db_path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (8,)
+        assert db.execute("PRAGMA user_version").fetchone() == (CATALOG_SCHEMA,)
         assert (
             db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='repo_releases'"
@@ -390,9 +390,7 @@ def test_future_catalog_schema_refused_as_newer_cache_without_gh_calls(
 ) -> None:
     seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         db.execute(f"PRAGMA user_version={CATALOG_SCHEMA + 1}")
@@ -414,10 +412,11 @@ def test_future_catalog_schema_refused_as_newer_cache_without_gh_calls(
         (5, make_v5_catalog),
         (6, make_v6_catalog),
         (7, make_v7_catalog),
-        (8, None),
+        (8, make_v8_catalog),
+        (9, None),
     ],
 )
-def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effects(
+def test_readonly_chmod_500_v5_through_v9_caches_leave_zero_wal_or_shm_side_effects(
     repository: ListedRepository,
     version: int,
     downgrade: Any,
@@ -432,7 +431,7 @@ def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effect
         downgrade(repository)
 
     pulls_dir = repository.home / source_pulls_directory(repository.slug)
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     pull_catalog.clear_warm_overlay()
 
@@ -1025,6 +1024,16 @@ def test_post_single_flight_joining_and_not_due_reads_one_sqlite_snapshot(
         assert res2.json()["refresh"] == "not_due"
         assert calls == 1
 
+        # A reader's Refresh asks again though nothing is due. The job takes its slot once for
+        # the account, once a page, and once to publish, all through the coordinator's own.
+        fixed_clock[0] += timedelta(minutes=2)
+        res3 = client.post("/api/plugin/github/releases-refresh", json={"retry": True})
+        assert res3.status_code == 202
+        retried = _wait_idle(client, RELEASES_ROUTE)
+        assert retried["state"] == "current"
+        assert retried["last_refresh"]["outcome"] == settled["last_refresh"]["outcome"]
+        assert retried["last_refresh"]["at"] > settled["last_refresh"]["at"]
+
     # Explicit single-flight coalescing test via start_refresh + RefreshCoordinator.
     from metabrowser.mirror_refresh import RefreshCoordinator
 
@@ -1057,7 +1066,7 @@ def test_post_single_flight_joining_and_not_due_reads_one_sqlite_snapshot(
 # ── 5. Rate holds, monotonic observed_at, account switch, reader isolation ───
 
 
-def test_cross_key_active_rate_hold_blocks_writes_and_exposes_rate_limit_reset_at(
+def test_cross_key_active_rate_hold_blocks_writes_and_names_its_hold(
     repository: ListedRepository,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1115,10 +1124,10 @@ def test_cross_key_active_rate_hold_blocks_writes_and_exposes_rate_limit_reset_a
         ),
     )
 
-    # GET exposes rate_limit_reset_at and refresh_wanted refuses even retry=True!
+    # GET names the hold and refresh_wanted refuses even retry=True!
     view = ReleasesView(repository, None, False)
     env = releases_envelope(view)
-    assert env["rate_limit_reset_at"] == reset_later
+    assert env["hold"] == {"reason": "rate_limit", "retry_at": reset_later}
     assert not refresh_wanted(repository, retry=True)
 
     # Shared catalog list_refresh:all rate hold also blocks releases refresh with zero gh calls!
@@ -1134,7 +1143,7 @@ def test_cross_key_active_rate_hold_blocks_writes_and_exposes_rate_limit_reset_a
         repository.home, repository.slug, "list_refresh:all", catalog_hold.model_dump_json()
     )
     log_path = _install_gh(tmp_path, monkeypatch, releases_entries())
-    assert releases_envelope(view)["rate_limit_reset_at"] == reset_later
+    assert releases_envelope(view)["hold"] == {"reason": "rate_limit", "retry_at": reset_later}
     assert not refresh_wanted(repository, retry=True)
     asyncio.run(refresh_repo_releases(repository, retry=True))
     assert logged_gh_calls(log_path) == []
@@ -1340,9 +1349,7 @@ def test_xss_url_avatar_sanitization_spilled_notes_beyond_10_and_multi_owner_pru
         new_path.write_bytes(poisoned_bytes)
         new_path.chmod(0o600)
         db_path = _catalog_db_path(served_repo)
-        LOCAL_SQLITE_POOL.close_database(
-            served_repo.home, f"sources/{served_repo.slug}/pulls/catalog.sqlite3"
-        )
+        LOCAL_SQLITE_POOL.close_database(served_repo.home, source_pulls_catalog(served_repo.slug))
         with contextlib.closing(sqlite3.connect(db_path)) as db, db:
             db.execute(
                 "UPDATE blob_meta SET blob_sha256 = ?, byte_size = ? "
@@ -1454,9 +1461,7 @@ def test_unwritten_metadata_failure_for_another_account_never_leaks_preview_rele
     if os.name == "posix":
         pulls_dir = repository.home / source_pulls_directory(repository.slug)
         db_path = _catalog_db_path(repository)
-        LOCAL_SQLITE_POOL.close_database(
-            repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-        )
+        LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
         pull_catalog.clear_warm_overlay()
         _install_gh(
             tmp_path,
@@ -1644,15 +1649,15 @@ def test_releases_absent_catalog_unwritten_rate_hold_expiry_and_freshness_bounda
 
         r_held = client.get(RELEASES_ROUTE)
         assert r_held.status_code == 200
-        assert r_held.json()["rate_limit_reset_at"] == reset_at
+        assert r_held.json()["hold"] == {"reason": "rate_limit", "retry_at": reset_at}
         etag_held = r_held.headers["etag"]
 
         # While still held, conditional GET returns 304.
         assert client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held}).status_code == 304
 
-        # Once clock passes reset_at, conditional GET MUST return 200 with cleared reset_at!
+        # Once clock passes reset_at, conditional GET MUST return 200 without the rate limit!
         fixed_clock[0] = FETCHED_AT + timedelta(seconds=180)
         r_expired = client.get(RELEASES_ROUTE, headers={"If-None-Match": etag_held})
         assert r_expired.status_code == 200
-        assert r_expired.json()["rate_limit_reset_at"] is None
+        assert (r_expired.json()["hold"] or {}).get("reason") != "rate_limit"
         assert r_expired.headers["etag"] != etag_held

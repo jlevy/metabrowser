@@ -344,6 +344,11 @@ function withLinkCards(sdk) {
 async function importPage(url) {
   const page = await import(url).then(withOperationalRequests);
   const { documentComparisons } = await import(comparisonPrefetchUrl).then(withOperationalRequests);
+  const { sharedRenderedTextCache } = await import(
+    pathToFileURL(path.join(root, "src/metabrowser/builtin_plugins/github/conversation-view.js"))
+      .href
+  );
+  sharedRenderedTextCache.clear();
   return {
     ...page,
     mountPullPage(container, options, sdk, ...rest) {
@@ -2050,7 +2055,7 @@ async function tabKeys(page) {
       .map((command) => command.bindings.visible.join(""))
       .join(" ");
   const live = () =>
-    ["conversation", "docs", "files", "guided", "checks"].filter((id) =>
+    ["conversation", "commits", "docs", "files", "guided", "checks"].filter((id) =>
       registry.isLive(`plugin.github.pull.tab.${id}`),
     );
   /** Press `key`, and say what the page did: the route it opened, or the tab now shown. */
@@ -2112,8 +2117,7 @@ async function tabKeys(page) {
   steps.push(`the record arrives and paintHeader keeps the column: ${keyed().join(", ")}`);
   steps.push(`live: ${live().join(" ")}`);
   // The header's links and actions are situational: numbered by their place, 1 to 9. View
-  // on GitHub is the header's corner's button, which is not numbered (mb-4wqh), so Browse
-  // code is 1.
+  // on GitHub, the title's button, is not numbered (mb-4wqh), so Browse code is 1.
   steps.push(`numbered: ${numbered()}`);
   steps.push(await numberResult("1"));
   steps.push(result("c"));
@@ -2711,8 +2715,8 @@ async function headerAges(page) {
       .querySelector(".github-pull-opened")
       .children.find((node) => node.classes?.has("github-pull-quiet"));
     // The ages, cut short before the link after them, Browse code where there is code to
-    // browse (B4 of review B on #506). View on GitHub is not among them: it is the header's
-    // corner's (mb-4wqh).
+    // browse (B4 of review B on #506). View on GitHub is not among them: it is the title's
+    // (mb-4wqh).
     const [agesText, links] = line.children;
     assert.ok(agesText.classes.has("github-pull-ages"));
     assert.ok(links === undefined || links.classes.has("github-pull-ages-links"));
@@ -2770,14 +2774,13 @@ async function headerAges(page) {
 // of its own: a status line that says what to retry or fetch ends in its remedy (mb-ablv).
 // tests/dom/github-pull-header-chrome.mjs measures that a late chip moves nothing.
 async function headerShape(page) {
-  // The header's corner, the View on GitHub button's, is no row: it is placed in the page's
-  // upper right, out of the rows' flow (mb-4wqh).
+  // The header's title row holds the heading and the View on GitHub button's slot (mb-1wly).
   const rows = (container) =>
     container
       .querySelector(".github-pull-header")
       .children.filter((node) => node.hidden !== true && !node.classes.has("view-header-end"))
       .map((node) =>
-        node.tag === "h1"
+        node.tag === "h1" || node.classes.has("github-pull-title-row")
           ? "title"
           : [...node.classes].find((name) => name.startsWith("github-pull-")).slice(12),
       );
@@ -2919,7 +2922,7 @@ async function headerShape(page) {
         // paints it from; one with a description has it as its tooltip; one without a
         // color is the neutral chip, and one without a description has no tooltip.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -2948,7 +2951,7 @@ async function headerShape(page) {
       if (name === "labels named alone") {
         // The one the repository's set holds is colored and titled from it on first paint.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -3441,6 +3444,7 @@ async function statusRemedies(page) {
   const otherVersion = await mount(other, false);
   say(otherVersion, "a direct link to a copy saved by another version");
   otherVersion.handle.dispose();
+  const savedDataStore = require("./sdk-sandbox.js").createSdkSandbox().MetabrowserObjectStore;
   // `newer_cache` / `unknown_cache`: status line shows Reset saved data paired with Details,
   // posts `{}` to cache-clear, ignores 409 body text, and triggers pull-refresh on 200.
   for (const outcome of ["newer_cache", "unknown_cache"]) {
@@ -3476,6 +3480,7 @@ async function statusRemedies(page) {
         });
         if (route === "/api/plugin/github/cache-clear") {
           return {
+            ok: clearStatus === 200,
             status: clearStatus,
             headers: { get: () => null },
             json: async () =>
@@ -3514,6 +3519,10 @@ async function statusRemedies(page) {
         navigation: { href: () => "/view/", async open() {} },
         sourceKind: () => "filesystem",
         icons: { toggle: "" },
+        // The page's one reset, asking through this story's fetch.
+        savedGitHubData: savedDataStore.createSavedDataReset(savedDataStore.createObjectStore(), {
+          fetch: (route, init) => globalThis.fetch(route, init),
+        }),
       },
     );
     await settle();
@@ -4382,42 +4391,46 @@ async function coldHold(page) {
   return told;
 }
 
-// The View on GitHub button on a pull request's page (mb-4wqh): the header's corner, a
+// The View on GitHub button on a pull request's page (mb-4wqh): its slot, a
 // `.view-header-end` marked `data-counterpart`, right after the title, so the reading order is
 // the title and then the button, from the cold header on. The page asks the SDK's
 // `mountCounterpart` for the button of the address it is at after each header paint, the SDK
 // asking the server once per address (plugin-sdk-views.js): the tab's own address, and the
-// changed file's once the shell moves the address to it. It is one corner for the page's
-// life, so a repaint moves nothing. An SDK with no button leaves the corner empty. Where the
-// corner is drawn is paint, measured by tests/dom/github-pull-header-chrome.mjs (`corner`).
+// changed file's once the shell moves the address to it. It is one slot for the page's
+// life, so a repaint moves nothing. An SDK with no button leaves the slot empty. Where the
+// slot is drawn is paint, measured by tests/dom/github-pull-header-chrome.mjs (`counterpart`).
 // Told in order for the golden.
 async function counterpartSteps(page) {
   const told = [];
   const asked = [];
-  let corner = null;
+  let slot = null;
   const mountCounterpart = async (_element, address) => {
     asked.push(address);
     return null;
   };
   const tell = (step, container) => {
     const header = container.querySelector(".github-pull-header");
-    const corners = header === null ? [] : header.querySelectorAll(":scope > .view-header-end");
+    const slots = header === null ? [] : header.querySelectorAll(".view-header-end");
     const asks = `asked ${asked.length === 0 ? "for none" : asked.join(", ")}`;
     asked.length = 0;
-    if (corners.length === 0) {
-      told.push(`${step}: no corner; ${asks}`);
+    if (slots.length === 0) {
+      told.push(`${step}: no slot; ${asks}`);
       return;
     }
-    assert.equal(corners.length, 1, "the header has one corner");
-    const [shown] = corners;
-    assert.equal(shown.getAttribute("data-counterpart"), "", "the corner leaves the button room");
-    const before = header.children[header.children.indexOf(shown) - 1];
+    assert.equal(slots.length, 1, "the header has one slot");
+    const [shown] = slots;
+    assert.ok(
+      shown.parentNode.classes.has("github-pull-title-row"),
+      "the slot sits in the title row",
+    );
+    assert.equal(shown.getAttribute("data-counterpart"), "", "the slot holds the button's width");
+    const before = shown.parentNode.children[shown.parentNode.children.indexOf(shown) - 1];
     const after = before.classes.has("github-pull-title")
       ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
       : before.className;
-    const kept = corner === null ? "" : shown === corner ? ", the same corner" : ", a new corner";
-    corner = shown;
-    told.push(`${step}: the corner after ${after}${kept}; ${asks}`);
+    const kept = slot === null ? "" : shown === slot ? ", the same slot" : ", a new slot";
+    slot = shown;
+    told.push(`${step}: the slot after ${after}${kept}; ${asks}`);
   };
   const cold = await mountScripted(page, "", { cold: true, mountCounterpart, routes: true });
   tell("mounted with no record in hand", cold.container);
@@ -4432,10 +4445,10 @@ async function counterpartSteps(page) {
   await settle();
   tell("the route shows Checks", cold.container);
   cold.handle.dispose();
-  corner = null;
+  slot = null;
   const none = await mountScripted(page, "");
   tell("an SDK with no button", none.container);
-  assert.equal(corner.children.length, 0, "an SDK with no button leaves the corner empty");
+  assert.equal(slot.children.length, 0, "an SDK with no button leaves the slot empty");
   none.handle.dispose();
   return told;
 }
@@ -4561,7 +4574,9 @@ async function run() {
     const title = container.querySelector(".github-pull-title-with-state");
     assert.equal(title.tag, "h1");
     assert.ok(title.classes.has("page-heading"));
-    assert.ok(title.parentNode.classes.has("page-reading-column"));
+    const titleRow = title.parentNode;
+    assert.ok(titleRow.classes.has("github-pull-title-row"));
+    assert.ok(titleRow.parentNode.classes.has("page-reading-column"));
     assert.ok(container.querySelector(".tab-bar").parentNode.classes.has("page-reading-column"));
     assert.ok(!container.querySelector(".github-pull-body").classes.has("page-reading-column"));
     const [icon, titleText, , number] = title.children;
@@ -4575,13 +4590,15 @@ async function run() {
     assert.ok(number.classes.has("github-pull-number"));
     assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
     const meta = container.querySelector(".github-pull-meta");
-    // The corner stays out of the rows' flow. State and ages lead the metadata.
+    // The button's slot sits right after the title inside `.github-pull-title-row`. State
+    // and ages lead the metadata below.
     const opened = container.querySelector(".github-pull-opened");
-    const titleIndex = title.parentNode.children.indexOf(title);
-    const corner = title.parentNode.children[titleIndex + 1];
-    assert.ok(corner.classes.has("view-header-end"));
-    assert.equal(title.parentNode.children[titleIndex + 2], opened);
-    assert.equal(title.parentNode.children[titleIndex + 3], meta);
+    const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
+    assert.equal(titleRow.children[0], title);
+    const slot = titleRow.children[1];
+    assert.ok(slot.classes.has("view-header-end"));
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 1], opened);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 2], meta);
     // The author's row is its lead alone, the details then the freshness note (mb-ne91).
     const [lead] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));
@@ -4646,8 +4663,8 @@ async function run() {
     // on a line of their own under the sentence.
     const branches = container.querySelector(".github-pull-branches");
     assert.equal(
-      title.parentNode.children.indexOf(branches),
-      title.parentNode.children.indexOf(meta) + 1,
+      titleRow.parentNode.children.indexOf(branches),
+      titleRow.parentNode.children.indexOf(meta) + 1,
     );
     assert.equal(branches.textContent, "forker:count-to-two → octo:topic");
     const merge = branches.children.find((node) => node.className === "merge-refs");
@@ -4656,7 +4673,7 @@ async function run() {
     assert.equal(source.dataset.tipText, "forker:count-to-two");
     assert.equal(target.dataset.tipText, "octo:topic");
     assert.equal(arrow.getAttribute("aria-label"), "merges into");
-    // View on GitHub is the corner's button, which this SDK does not draw, and no link in
+    // View on GitHub is the title's button, which this SDK does not draw, and no link in
     // the header's rows (mb-4wqh).
     assert.ok(
       ![...container.descendants()].some(
@@ -4672,6 +4689,7 @@ async function run() {
         .map((tab) => [tab.textContent, tab.getAttribute("href")]),
       [
         ["Conversation", "/pull/7"],
+        ["Commits", "/pull/7/commits"],
         ["Docs", "/pull/7/docs"],
         ["Changes", "/pull/7/files"],
         ["Checks", "/pull/7/checks"],
@@ -5175,14 +5193,19 @@ async function run() {
   );
   // A rate limit's hold says when it lifts in the reader's short form: a time of day when it
   // lifts today, a short date and time when not (B3 of review B on #506). In en-US and UTC
-  // here, so the golden is the same on every machine.
+  // here (`tests/dom/sdk-sandbox.js`), so the golden is the same on every machine.
   const nine = Date.UTC(2026, 8, 17, 9, 0);
   const holdLifts = Object.fromEntries(
     [
       ["today", Date.UTC(2026, 8, 17, 14, 5)],
       ["tomorrow", Date.UTC(2026, 8, 18, 0, 30)],
       ["next year", Date.UTC(2027, 0, 2, 8, 0)],
-    ].map(([when, lift]) => [when, page.holdLiftText(lift, nine, "en-US", "UTC")]),
+    ].map(([when, lift]) => [
+      when,
+      globalThis.window.metabrowser
+        .rateLimitText(new Date(lift).toISOString(), nine)
+        .match(/Next attempt after (.+)\.$/u)?.[1],
+    ]),
   );
   const headerSummarySteps = await headerSummary(page);
   const summaryBriefSteps = await summaryBrief(page);

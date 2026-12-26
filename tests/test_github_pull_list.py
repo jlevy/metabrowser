@@ -76,7 +76,13 @@ from metabrowser.builtin_plugins.github.pull_record import (
 from metabrowser.builtin_plugins.github.refresh_metrics import record_answer
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.cache.paths import MAX_PULL_REQUEST_NUMBER, PullListName
+from metabrowser.cache.paths import (
+    MAX_PULL_REQUEST_NUMBER,
+    PullListName,
+    source_pulls_birth,
+    source_pulls_catalog,
+    source_pulls_directory,
+)
 from metabrowser.home import (
     PrivateStorageError,
     ensure_private_directory,
@@ -117,7 +123,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ListedReposit
 
 
 def _path(repository: ListedRepository) -> Path:
-    return repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    return repository.home / source_pulls_catalog(repository.slug)
 
 
 def _seed(repository: ListedRepository, items: list[dict[str, Any]], **kwargs: Any) -> CatalogState:
@@ -472,7 +478,7 @@ def test_closed_rows_page_through_every_old_cap_in_bounded_windows(
     _seed(repository, items)
     view = ListView(repository, None, False)
     numbers: list[int] = []
-    after: int | None = None
+    after: str | int | None = None
     pages = 0
     while True:
         envelope = pull_list_envelope(view, ListWindow("closed", 100, after))
@@ -1224,8 +1230,8 @@ def test_untrusted_catalog_reads_are_bounded_and_never_modify(
 def test_empty_initialization_recovers_but_future_schema_refuses_explicitly(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    ensure_private_directory(repository.home, f"sources/{repository.slug}/pulls")
+    relative = source_pulls_catalog(repository.slug)
+    ensure_private_directory(repository.home, source_pulls_directory(repository.slug))
     write_private_file_atomic(repository.home, relative, b"")
     _provider(monkeypatch, [generated_item(1)])
     assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 1
@@ -1306,45 +1312,39 @@ def test_a_newer_releases_catalog_is_named_left_alone_and_cleared_by_its_command
     assert asyncio.run(refresh_pull_list(repository, "all")).cached["all"] == 2
 
 
-@pytest.mark.parametrize(
-    "damage",
-    ["unknown-field", "garbage", "bad-checkpoint", "foreign-table", "trigger", "no-checkpoint"],
-)
-def test_a_catalog_this_release_cannot_use_is_replaced_by_the_next_write(
+def _damage_rows(path: Path) -> None:
+    """Overwrite the first page of the ``pulls`` table, leaving the versions readable.
+
+    The header, the schema, and the checkpoint are on other pages, so SQLite reads every
+    version the catalog declares and finds the damage only when a statement reaches a row.
+    """
+
+    with contextlib.closing(sqlite3.connect(path)) as db:
+        (page_size,) = db.execute("PRAGMA page_size").fetchone()
+        (root,) = db.execute("SELECT rootpage FROM sqlite_schema WHERE name='pulls'").fetchone()
+    with path.open("r+b") as file:
+        file.seek((root - 1) * page_size)
+        file.write(b"\xff" * page_size)
+
+
+@pytest.mark.parametrize("damage", ["garbage", "rows"])
+def test_a_catalog_sqlite_cannot_read_is_replaced_by_the_next_write(
     repository: ListedRepository,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     damage: str,
 ) -> None:
-    """Disposable: what no newer release claims is rebuilt, not refused forever.
-
-    Its SQL never runs: a trigger that would delete every other row on insert is in the
-    file that is replaced, not in the one written.
-    """
+    """Disposable: a file that is no database, or a damaged one, is rebuilt and not refused."""
 
     _seed(repository, [generated_item(1)])
     LOCAL_SQLITE_POOL.close_all()
     path = _path(repository)
-    if damage == "unknown-field":
-        _newer_checkpoint(repository, delta_finished_at=None)
-    elif damage == "garbage":
+    if damage == "garbage":
         path.write_bytes(b"not a database" * 10)
     else:
-        with contextlib.closing(sqlite3.connect(path)) as db, db:
-            if damage == "bad-checkpoint":
-                db.execute("UPDATE checkpoint SET value=?", ('{"schema_version": 1}',))
-            elif damage == "foreign-table":
-                db.execute("CREATE TABLE unexpected(value TEXT)")
-            elif damage == "trigger":
-                db.execute(
-                    "CREATE TRIGGER unexpected AFTER INSERT ON pulls "
-                    "BEGIN DELETE FROM pulls WHERE number <> NEW.number; END"
-                )
-            else:
-                db.execute("DROP TABLE checkpoint")
-    assert read_catalog(repository.home, repository.slug) is None
+        _damage_rows(path)
     _provider(monkeypatch, [generated_item(1), generated_item(2), generated_item(3)])
-    state = asyncio.run(refresh_pull_list(repository, "all"))
+    state = asyncio.run(refresh_pull_list(repository, "all", retry=True))
     assert state.cached["all"] == 3
     window = catalog_window(repository.home, repository.slug, "all", limit=10)
     assert [row["number"] for row in window[1]] == [3, 2, 1]
@@ -1354,10 +1354,69 @@ def test_a_catalog_this_release_cannot_use_is_replaced_by_the_next_write(
         assert not Path(f"{path}{suffix}").exists()
     replaced = [r.getMessage() for r in caplog.records if r.getMessage().startswith("replacing")]
     assert len(replaced) == 1 and "\n" not in replaced[0]
-    assert replaced[0].startswith(
-        "replacing the pull-request catalog of https://github.com/octo/demo, which this "
-        "release cannot use (CatalogUnusableError: "
+    assert "https://github.com/octo/demo" in replaced[0]
+    assert pull_catalog.CatalogDamagedError.__name__ in replaced[0]
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["unknown-field", "bad-checkpoint", "foreign-table", "trigger", "no-checkpoint"],
+)
+def test_a_well_formed_catalog_this_release_cannot_use_is_kept_until_the_reader_clears_it(
+    repository: ListedRepository,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    shape: str,
+) -> None:
+    """A database SQLite reads is never replaced, whatever its tables or checkpoint.
+
+    Builds that share a store agree on its format, so one that replaced what another wrote
+    would start the two rebuilding each other's catalog, and lose its rows each time. The
+    refresh says so before it asks GitHub, no statement runs in the file, the trigger's
+    included, and only the reader's clearing removes it.
+    """
+
+    _seed(repository, [generated_item(1)])
+    LOCAL_SQLITE_POOL.close_all()
+    path = _path(repository)
+    if shape == "unknown-field":
+        _newer_checkpoint(repository, delta_finished_at=None)
+    else:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            if shape == "bad-checkpoint":
+                db.execute("UPDATE checkpoint SET value=?", ('{"schema_version": 1}',))
+            elif shape == "foreign-table":
+                db.execute("CREATE TABLE unexpected(value TEXT)")
+            elif shape == "trigger":
+                db.execute(
+                    "CREATE TRIGGER unexpected AFTER INSERT ON pulls "
+                    "BEGIN DELETE FROM pulls WHERE number <> NEW.number; END"
+                )
+            else:
+                db.execute("DROP TABLE checkpoint")
+    assert read_catalog(repository.home, repository.slug) is None
+    before = _catalog_files(repository)
+    calls = _provider(monkeypatch, [generated_item(1), generated_item(2), generated_item(3)])
+    with pytest.raises(PullDataError) as caught:
+        asyncio.run(refresh_pull_list(repository, "all", retry=True))
+    assert caught.value.state == "unknown_cache"
+    assert gh_lists.cache_clear_command(repository.source, checkout=False) in str(caught.value)
+    assert calls == []
+    proposed = CatalogState(
+        projection_version=CATALOG_PROJECTION,
+        source=repository.source,
+        repository_id="R_demo",
+        reader=f"gh:{READER}",
+        fetched_at=STAMP,
+        count_at=STAMP,
     )
+    with pytest.raises(UnknownCatalogError):
+        publish_page(repository, None, proposed, (_row(generated_item(2))[0],))
+    assert _catalog_files(repository) == before
+    assert not [r for r in caplog.records if r.getMessage().startswith("replacing")]
+
+    assert clear_pulls(repository.home, repository.slug) > 0
+    assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 3
 
 
 def _catalog_files(repository: ListedRepository) -> dict[str, bytes]:
@@ -1742,7 +1801,11 @@ def test_clearing_removes_only_the_plugins_cache_and_never_follows_a_link(
     source = repository.home / f"sources/{repository.slug}"
     kept = {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()}
     assert clear_pulls(repository.home, repository.slug) == 2
-    assert list(pulls.iterdir()) == []
+    # What stays is the record that the store was cleared, which keeps an earlier
+    # version's rows from being carried back into it.
+    assert [entry.name for entry in pulls.iterdir()] == [
+        Path(source_pulls_birth(repository.slug)).name
+    ]
     assert outside.read_text() == "kept"
     assert {path.name: path.read_bytes() for path in source.iterdir() if path.is_file()} == kept
     assert read_list_refresh(repository.home, repository.slug, "all") is None
@@ -2643,7 +2706,7 @@ def test_cancelled_stamp_waiter_cannot_publish_after_lock_release(
         "CREATE TABLE unexpected(value TEXT)",
     ],
 )
-def test_incompatible_sqlite_schema_is_refused_by_reads_and_replaced_by_a_write(
+def test_incompatible_sqlite_schema_is_refused_by_reads_and_by_writes_until_it_is_cleared(
     repository: ListedRepository, alter: str
 ) -> None:
     state = _seed(repository, [generated_item(1)])
@@ -2654,16 +2717,15 @@ def test_incompatible_sqlite_schema_is_refused_by_reads_and_replaced_by_a_write(
     before = _fingerprint(repository.home)
     assert catalog_window(repository.home, repository.slug, "all", limit=100) == (None, [], None)
     assert _fingerprint(repository.home) == before
-    # The publisher expected the checkpoint it read before, which is gone with the file.
-    assert publish_page(repository, state, state, (_row(generated_item(2))[0],)) is False
-    with contextlib.closing(sqlite3.connect(path)) as db:
-        # The empty catalog this release writes: its own tables and index, and nothing else.
-        assert set(db.execute("SELECT type,name FROM sqlite_schema")) == {
-            (kind, name)
-            for kind, name, *_ in pull_catalog._SCHEMA  # pyright: ignore[reportPrivateUsage]
-        }
-        assert db.execute("SELECT count(*) FROM pulls").fetchone() == (0,)
-    assert read_catalog(repository.home, repository.slug) is None
+    # SQLite reads it, so it is some build's catalog and not damage: a writer leaves it.
+    with pytest.raises(UnknownCatalogError):
+        publish_page(repository, state, state, (_row(generated_item(2))[0],))
+    assert _fingerprint(repository.home) == before
+
+    assert clear_pulls(repository.home, repository.slug) > 0
+    assert publish_page(repository, None, state, (_row(generated_item(2))[0],))
+    window = catalog_window(repository.home, repository.slug, "all", limit=100)
+    assert [row["number"] for row in window[1]] == [2]
 
 
 # JSON Schema keywords whose value names schemas, rather than being one, and keywords
@@ -2720,9 +2782,9 @@ def test_each_catalog_shape_is_pinned_to_the_version_that_names_it() -> None:
         ),
         "rows, CATALOG_PROJECTION": (CATALOG_PROJECTION, _shape(PullListRow.model_json_schema())),
     } == {
-        "tables, CATALOG_SCHEMA": (8, "1f43fe86107be0c6"),
-        "checkpoint, CHECKPOINT_SCHEMA": (2, "4de1321ec0ef518d"),
-        "rows, CATALOG_PROJECTION": (2, "327ef662914d936d"),
+        "tables, CATALOG_SCHEMA": (9, "ac52cbedf8ff3d86"),
+        "checkpoint, CHECKPOINT_SCHEMA": (2, "f9c12f7ddd057cbd"),
+        "rows, CATALOG_PROJECTION": (3, "d1a36a5386522286"),
     }
     # A checkpoint writes the version it names, or an older release cannot see it.
     assert CatalogState.model_fields["schema_version"].default == pull_catalog.CHECKPOINT_SCHEMA

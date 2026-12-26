@@ -55,7 +55,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+  "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -71,7 +71,7 @@ status: 200
   "size_route": null,
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -97,6 +97,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -230,7 +246,7 @@ status: 200
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+    "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": false,
@@ -246,7 +262,7 @@ status: 200
     "size_route": null,
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 10,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -272,6 +288,22 @@ status: 200
         "labels": [],
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -322,7 +354,7 @@ status: 200
 }
 --- stderr ---
 --- body ---
-{"number": 10, "prepare_comparison": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af"}
+{"number": 10, "prepare_comparison": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475"}
 --- gh ---
 ## A reader's Changes on another pull request attaches a store
 # metab api /api/plugin/github/pull-refresh -C checkout --data request.json
@@ -381,7 +413,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c",
+  "record_revision": "fd84e8112b4203a8cdfa4427313600c5cd2585a0d675b3c9d6138b63ef10f5f5",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -397,7 +429,7 @@ status: 200
   "size_route": null,
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 9,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -429,6 +461,16 @@ status: 200
       ],
       "author": null,
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -572,7 +614,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "c36045ea629502557bd96c6e87df7ae1499b7900c34b438a5cb7b34cc16e61af",
+    "record_revision": "b461e168fbebef6ad0bb391728870ad25a49ef21cf1bc9429ec20783d9b1a475",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -588,7 +630,7 @@ status: 202
     "size_route": null,
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 10,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -614,6 +656,22 @@ status: 202
         "labels": [],
         "author": "maintainer",
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [
+          {
+            "login": "maintainer",
+            "avatar_url": null,
+            "is_bot": false
+          }
+        ],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -677,7 +735,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "60d4bad26a8d61acad5e5860ddbc489f0c5516b8c233dca8bd74893202981149",
+  "record_revision": "cc2a7fbfecebc2b9fa44417b776e1185948fbe8e63ad0eaf7a2826f4812a259d",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -693,7 +751,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=10&left=c691256511d05858850bc7684ae062fea0d41132&right=7a7d6596e515735d244dc1d942463c95851e139c&store=<STORE_TAG>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 10,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -719,6 +777,22 @@ status: 200
       "labels": [],
       "author": "maintainer",
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [
+        {
+          "login": "maintainer",
+          "avatar_url": null,
+          "is_bot": false
+        }
+      ],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -792,7 +866,7 @@ status: 200
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c",
+    "record_revision": "fd84e8112b4203a8cdfa4427313600c5cd2585a0d675b3c9d6138b63ef10f5f5",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": false,
@@ -808,7 +882,7 @@ status: 200
     "size_route": null,
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 9,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -840,6 +914,16 @@ status: 200
         ],
         "author": null,
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -911,7 +995,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c",
+    "record_revision": "fd84e8112b4203a8cdfa4427313600c5cd2585a0d675b3c9d6138b63ef10f5f5",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -927,7 +1011,7 @@ status: 202
     "size_route": null,
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 9,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -959,6 +1043,16 @@ status: 202
         ],
         "author": null,
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -1022,7 +1116,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+  "record_revision": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1038,7 +1132,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&store=<STORE_TAG>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 9,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1070,6 +1164,16 @@ status: 200
       ],
       "author": null,
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,
@@ -1120,7 +1224,7 @@ status: 200
 }
 --- stderr ---
 --- body ---
-{"number": 9, "prepare_comparison": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c"}
+{"number": 9, "prepare_comparison": "fd84e8112b4203a8cdfa4427313600c5cd2585a0d675b3c9d6138b63ef10f5f5"}
 --- gh ---
 # metab api /api/plugin/github/pull-refresh -C checkout --data request.json
 exit: 0
@@ -1142,7 +1246,7 @@ status: 200
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+    "record_revision": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": false,
@@ -1158,7 +1262,7 @@ status: 200
     "size_route": "/api/plugin/github/pull-size?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&store=<STORE_TAG>",
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 9,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -1190,6 +1294,16 @@ status: 200
         ],
         "author": null,
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -1242,7 +1356,7 @@ status: 200
 }
 --- stderr ---
 --- body ---
-{"number": 9, "prepare_comparison": "0936cac1ccb731138606b1752683f5cba68d3c8c8943d9821f8a17a7f2d53d8c"}
+{"number": 9, "prepare_comparison": "fd84e8112b4203a8cdfa4427313600c5cd2585a0d675b3c9d6138b63ef10f5f5"}
 --- gh ---
 ## The reader's Changes answers the same comparison, with no gh read
 # metab api /api/plugin/github/pull-refresh -C checkout --data request.json
@@ -1265,7 +1379,7 @@ status: 202
     "head_moved": false,
     "changed": false,
     "checks_pending": false,
-    "record_revision": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+    "record_revision": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
     "fresh_for_s": 60.0,
     "probe_every_s": 5.0,
     "refreshing": true,
@@ -1281,7 +1395,7 @@ status: 202
     "size_route": "/api/plugin/github/pull-size?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&store=<STORE_TAG>",
     "record": {
       "schema_version": 3,
-      "projection_version": 2,
+      "projection_version": 3,
       "source": "https://github.com/octo/demo",
       "number": 9,
       "fetched_at": "2026-09-17T12:00:00Z",
@@ -1313,6 +1427,16 @@ status: 202
         ],
         "author": null,
         "author_avatar_url": null,
+        "author_association": "none",
+        "author_is_bot": false,
+        "assignees": [],
+        "requested_reviewers": [],
+        "requested_teams": [],
+        "milestone": null,
+        "locked": false,
+        "active_lock_reason": null,
+        "reactions": [],
+        "participants": [],
         "created_at": "2026-09-16T10:57:23Z",
         "updated_at": "2026-09-16T17:39:01Z",
         "merged_at": null,
@@ -1378,7 +1502,7 @@ status: 200
   "head_moved": false,
   "changed": false,
   "checks_pending": false,
-  "record_revision": "5c011c3a5b821c19776edbdfa483a6ec9360c8295d279a5527cd55fbe14b7766",
+  "record_revision": "d629412e966c3d4e4d4b881444718de79bd1d426202afdc0a0ab99635285e49a",
   "fresh_for_s": 60.0,
   "probe_every_s": 5.0,
   "refreshing": false,
@@ -1394,7 +1518,7 @@ status: 200
   "size_route": "/api/plugin/github/pull-size?number=9&left=f92fd713acd521d4ebb62fb9f345ec927b8b6d1b&right=0fe10aeb84bee6fe05150d6d9f6da3f4d68549bd&store=<STORE_TAG>",
   "record": {
     "schema_version": 3,
-    "projection_version": 2,
+    "projection_version": 3,
     "source": "https://github.com/octo/demo",
     "number": 9,
     "fetched_at": "2026-09-17T12:00:00Z",
@@ -1426,6 +1550,16 @@ status: 200
       ],
       "author": null,
       "author_avatar_url": null,
+      "author_association": "none",
+      "author_is_bot": false,
+      "assignees": [],
+      "requested_reviewers": [],
+      "requested_teams": [],
+      "milestone": null,
+      "locked": false,
+      "active_lock_reason": null,
+      "reactions": [],
+      "participants": [],
       "created_at": "2026-09-16T10:57:23Z",
       "updated_at": "2026-09-16T17:39:01Z",
       "merged_at": null,

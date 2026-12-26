@@ -28,7 +28,7 @@ exit: 0
 api: /api/plugin/github/pull-timeline
 status: 200
 {
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "state": "unavailable",
   "events": [],
   "retryable": true,
@@ -46,7 +46,7 @@ exit: 0
 api: /api/plugin/github/pull-timeline
 status: 200
 {
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "state": "complete",
   "events": [
     {
@@ -83,7 +83,7 @@ exit: 0
 api: /api/plugin/github/pull-timeline
 status: 200
 {
-  "record_revision": "a9dfa5c72aff60d11d992707bfdd715db78cd3ffae4b076b64dc271ddaefb538",
+  "record_revision": "dade9f3faf6b6e041c070b8754f348a1c088df0b1dc467c3761acc88c9fc5e98",
   "state": "complete",
   "events": [
     {

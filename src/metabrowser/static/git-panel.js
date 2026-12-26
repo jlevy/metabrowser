@@ -349,24 +349,16 @@
     return perf()?.measureAsync?.(label, work, meta) ?? work();
   }
 
+  const GITHUB_AVATAR_URL_RE =
+    /^https:\/\/avatars\.githubusercontent\.com\/(?:u|in)\/[0-9]{1,20}\?s=(?:40|80)$/;
+
   /** @param {unknown} raw @returns {string | null} */
   function safeHttpsAvatarUrl(raw) {
     if (typeof raw !== "string") {
       return null;
     }
     const trimmed = raw.trim();
-    if (!trimmed || /\p{Cc}/u.test(trimmed)) {
-      return null;
-    }
-    if (typeof URL === "function") {
-      try {
-        const parsed = new URL(trimmed);
-        return parsed.protocol === "https:" ? parsed.href : null;
-      } catch {
-        return null;
-      }
-    }
-    return /^https:\/\/[^/\s?#][^\s]*$/i.test(trimmed) ? trimmed : null;
+    return GITHUB_AVATAR_URL_RE.test(trimmed) ? trimmed : null;
   }
 
   /** @returns {boolean} */
@@ -498,7 +490,53 @@
   }
 
   /**
-   * Apply a GitHub contributor envelope and repaint mounted Commits surfaces when changed.
+   * Patch mounted `.git-graph-row` author identities in place when contributor identities
+   * arrive or change, avoiding a full virtual-window teardown and avatar repaint flicker.
+   */
+  function patchVisibleCommitRowAuthors() {
+    const panel = panelElement();
+    if (!panel || !state.mountedRange) {
+      return;
+    }
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.actorIdentity !== "function") {
+      return;
+    }
+    const byOrdinal = new Map(
+      rowsForRange(state.mountedRange.start, state.mountedRange.end).map((item) => [
+        item.ordinal,
+        item.row.commit,
+      ]),
+    );
+    for (const rawRowEl of panel.querySelectorAll(".git-graph-row")) {
+      const rowEl = /** @type {HTMLElement} */ (rawRowEl);
+      const ordinal = Number(rowEl.dataset?.ordinal ?? "");
+      const commit = Number.isInteger(ordinal) ? (byOrdinal.get(ordinal) ?? null) : null;
+      if (!commit || (rowEl.dataset?.revision && rowEl.dataset.revision !== commit.id)) {
+        continue;
+      }
+      const resolved = resolveCommitAuthor(commit);
+      const nextKey = `${resolved.name}\0${resolved.avatarUrl ?? ""}`;
+      if (rowEl.dataset?.mbAuthorKey === nextKey) {
+        continue;
+      }
+      const existing = rowEl.querySelector(".git-graph-meta > .actor-identity");
+      if (!existing || typeof existing.replaceWith !== "function") {
+        continue;
+      }
+      const nextIdentity = pluginSdk.actorIdentity(resolved.name, {
+        avatar: resolved.avatarUrl,
+        loading: "eager",
+      });
+      existing.replaceWith(nextIdentity);
+      if (rowEl.dataset) {
+        rowEl.dataset.mbAuthorKey = nextKey;
+      }
+    }
+  }
+
+  /**
+   * Apply a GitHub contributor envelope and patch mounted Commits surfaces in place when changed.
    *
    * @param {unknown} payload
    */
@@ -509,7 +547,7 @@
         applyCommitByline(mountedSummary.byline, mountedSummary.commit);
       }
       if (state.rowCount > 0 && !paintHeld) {
-        renderVirtualRows(true);
+        patchVisibleCommitRowAuthors();
       }
     }
   }
@@ -665,7 +703,34 @@
     }
     const avatarKey = resolved.avatarUrl ?? "";
     const existingIdentity = bylineEl.querySelector(".actor-identity");
-    if (existingIdentity && existingIdentity.getAttribute("data-mb-avatar-url") === avatarKey) {
+    const existingImgSrc =
+      existingIdentity?.querySelector("img.actor-avatar-image")?.getAttribute("src") ?? "";
+    const existingAvatarKey =
+      existingIdentity?.getAttribute("data-mb-avatar-url") ?? existingImgSrc;
+    if (existingIdentity && existingAvatarKey === avatarKey) {
+      existingIdentity.setAttribute("data-mb-avatar-url", avatarKey);
+      const existingImg = existingIdentity.querySelector("img.actor-avatar-image");
+      if (existingImg && existingImg.getAttribute("data-mb-fallback-bound") !== "1") {
+        existingImg.setAttribute("data-mb-fallback-bound", "1");
+        const swapToGlyph = () => {
+          const fallback = pluginSdk.actorIdentity(resolved.name, {
+            avatar: null,
+            nameClass: "git-commit-author",
+          });
+          fallback.setAttribute("data-mb-avatar-url", avatarKey);
+          existingIdentity.replaceWith(fallback);
+        };
+        if (
+          "complete" in existingImg &&
+          existingImg.complete &&
+          "naturalWidth" in existingImg &&
+          existingImg.naturalWidth === 0
+        ) {
+          swapToGlyph();
+        } else {
+          existingImg.addEventListener("error", swapToGlyph, { once: true });
+        }
+      }
       const nameNode = existingIdentity.querySelector(".git-commit-author");
       if (nameNode && nameNode.textContent !== resolved.name) {
         nameNode.textContent = resolved.name;
@@ -881,12 +946,15 @@
     html += `<div class="git-commit-header${compact ? "" : " page-header"}">`;
     // A conventional-commit prefix is regular and the rest bold (docs/design-system.md,
     // "Titles").
-    html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
     if (!compact && window.METABROWSER_REPOSITORY_CONTEXT) {
-      // The header's corner, as a view header's (view-header.js): on a page whose repository
-      // is on github.com it holds the View on GitHub button, which renderCommitDetail asks
-      // for, and the subject leaves it room from first paint.
-      html += '<span class="view-header-end" data-counterpart></span>';
+      // Inline right after the subject so View on GitHub sits directly beside the commit title.
+      html +=
+        `<div class="git-commit-title-row">` +
+        `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>` +
+        '<span class="view-header-end" data-counterpart></span>' +
+        "</div>";
+    } else {
+      html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
     }
     // The revision and its refs, `.git-commit-identity`: the commit's own identity, not its
     // author's, which is the shell's `.actor-identity` below.
@@ -921,14 +989,23 @@
     });
     if (compact) {
       html += `<div class="git-commit-meta">${revisionGroup}`;
-      html += `<span class="actor-name git-commit-author">${escapeHtml(author)}</span>${age}</div>`;
+      html +=
+        `${window.metabrowser.actorIdentityHtml(author, {
+          nameClass: "git-commit-author",
+          avatar: resolvedAuthor.avatarUrl,
+          loading: "eager",
+        })}` + `${age}</div>`;
     } else {
-      // The author as a pull request's header draws its author: the shell's identity, an
-      // avatar's box, then the bold name. A commit's author has no avatar here, so the box
-      // holds the person glyph, and the line is laid out as it would be with one.
+      // The author as a pull request's header draws its author: the shell's identity,
+      // rendering cached contributor avatars directly on first paint and patched in place
+      // by `applyCommitByline` when contributor identities arrive later.
       html +=
         '<div class="git-commit-byline page-header-line">' +
-        `${window.metabrowser.actorIdentityHtml(author, { nameClass: "git-commit-author" })}</div>`;
+        `${window.metabrowser.actorIdentityHtml(author, {
+          nameClass: "git-commit-author",
+          avatar: resolvedAuthor.avatarUrl,
+          loading: "eager",
+        })}</div>`;
       html += `<div class="git-commit-revision-line page-header-line">${revisionGroup}</div>`;
       html += `<div class="git-commit-ages page-header-line">Committed ${age}</div>`;
     }
@@ -3197,12 +3274,44 @@
     // everything should drop chip text, then ellipsize the subject, and
     // never push the age off the row.
     const refs = renderRefBadges(commit.refs || []);
+    if (refs) {
+      const refsEl = document.createElement("span");
+      refsEl.className = "git-graph-refs";
+      refsEl.innerHTML = refs;
+      body.appendChild(refsEl);
+    }
+    const subjectEl = document.createElement("span");
+    subjectEl.className = "git-graph-subject";
+    subjectEl.innerHTML = subjectHtml(commit.subject);
+    body.appendChild(subjectEl);
+
+    const metaEl = document.createElement("span");
+    metaEl.className = "git-graph-meta";
     const resolvedAuthor = resolveCommitAuthor(commit);
-    body.innerHTML =
-      (refs ? `<span class="git-graph-refs">${refs}</span>` : "") +
-      `<span class="git-graph-subject">${subjectHtml(commit.subject)}</span>` +
-      `<span class="git-graph-meta"><span class="actor-name">${escapeHtml(resolvedAuthor.name)}</span>` +
-      `${ageHtml(commit.committed_at, { className: "git-graph-age" })}</span>`;
+    element.dataset.mbAuthorKey = `${resolvedAuthor.name}\0${resolvedAuthor.avatarUrl ?? ""}`;
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.actorIdentity === "function") {
+      metaEl.appendChild(
+        pluginSdk.actorIdentity(resolvedAuthor.name, {
+          avatar: resolvedAuthor.avatarUrl,
+          loading: "eager",
+        }),
+      );
+    } else {
+      const fallbackIdentity = document.createElement("span");
+      fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
+        avatar: resolvedAuthor.avatarUrl,
+        loading: "eager",
+      });
+      metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
+    }
+    const ageSpan = window.MetabrowserFormatters?.ageLabel?.(document, commit.committed_at, {
+      className: "git-graph-age",
+    });
+    if (ageSpan) {
+      metaEl.appendChild(ageSpan);
+    }
+    body.appendChild(metaEl);
     element.appendChild(body);
 
     element.addEventListener("click", () => selectCommit(commit.id, { rowElement: element }));
@@ -3855,15 +3964,15 @@
    * @param {string} revision
    */
   function mountCommitCounterpart(root, revision) {
-    const corner = root.querySelector(".git-commit-header > .view-header-end[data-counterpart]");
+    const slot = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
     const routes = window.MetabrowserNavigationRoute;
-    if (!corner || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
+    if (!slot || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
       return;
     }
     const pathname = window.location?.pathname ?? "";
     const page =
       routes.parseCommit(pathname)?.revision === revision ? pathname : routes.commitHref(revision);
-    void window.metabrowser.mountCounterpart(corner, page);
+    void window.metabrowser.mountCounterpart(slot, page);
   }
 
   /** @param {HTMLElement} root */

@@ -24,7 +24,13 @@ from metabrowser import recent_targets
 from metabrowser.cache.atomic import write_record_atomic
 from metabrowser.cache.layout import open_cache, retain_cache_for_read
 from metabrowser.cache.maintenance_tree import CacheTree
-from metabrowser.cache.paths import source_directory, source_record, store_directory
+from metabrowser.cache.paths import (
+    legacy_pulls_catalog,
+    source_directory,
+    source_pulls_catalog,
+    source_record,
+    store_directory,
+)
 from metabrowser.cache.records import REPOSITORY_SOURCE_STATE_CONTRACT_ID, RepositorySourceState
 from metabrowser.home import (
     configuration_directory,
@@ -58,6 +64,7 @@ from tests.golden_harness import (
     stable_console,
 )
 from tests.held_port import listener_on
+from tests.provider_store_support import ANOTHER_FORMAT, catalog_of_format, snapshot
 from tests.required_tools import needs_git
 from tests.test_cli_cache_acquire_golden import ORIGIN_REVISION, Session, named_origin, open_session
 
@@ -565,6 +572,30 @@ def test_finder_metadata_keeps_cleanup_inventory_complete(
     check_golden("cli-cache-cleanup-finder.txt", _finish(session))
 
 
+def _plant_catalog(home: Path, relative: str, variant: str) -> Path:
+    """A private catalog at *relative* below *home* that this release does not read."""
+
+    ensure_private_directory(home, relative.rpartition("/")[0])
+    catalog = home / relative
+    with closing(sqlite3.connect(catalog)) as db, db:
+        if variant == "future":
+            db.execute("PRAGMA user_version = 99")
+        else:
+            db.execute("CREATE TABLE t(x)")
+    if variant == "unknown":
+        data = bytearray(catalog.read_bytes())
+        data[18:20] = b"\x03\x03"
+        catalog.write_bytes(data)
+    catalog.chmod(0o600)
+    return catalog
+
+
+def _source_row(report: dict[str, Any], slug: str) -> dict[str, Any]:
+    return next(
+        entry for entry in report["entries"] if entry["kind"] == "source" and entry["key"] == slug
+    )
+
+
 @pytest.mark.parametrize(
     ("variant", "expected_snippet"),
     [
@@ -579,45 +610,71 @@ def test_cache_list_reports_incompatible_pull_catalog_without_blocking_cleanup(
     stable_console(monkeypatch)
     with cache_use_scope():
         build_populated_home(home)
-    pulls = ensure_private_directory(home, f"{source_directory(FLASK_HTTPS.slug)}/pulls")
-    catalog = pulls / "catalog.sqlite3"
-    with closing(sqlite3.connect(catalog)) as db, db:
-        if variant == "future":
-            db.execute("PRAGMA user_version = 99")
-        else:
-            db.execute("CREATE TABLE t(x)")
-    if variant == "unknown":
-        data = bytearray(catalog.read_bytes())
-        data[18:20] = b"\x03\x03"
-        catalog.write_bytes(data)
-    catalog.chmod(0o600)
-    before = catalog.read_bytes()
+    slug = FLASK_HTTPS.slug
+    catalog = _plant_catalog(home, source_pulls_catalog(slug), variant)
+    before = snapshot(catalog.parent)
 
     listed = run_metab(["cache", "list", "--json"])
     assert listed.exit_code == 0, listed.stderr
     report = json.loads(listed.stdout)
     assert report["incomplete"] is False
-    row = next(
-        entry
-        for entry in report["entries"]
-        if entry["kind"] == "source" and entry["key"] == FLASK_HTTPS.slug
-    )
+    row = _source_row(report, slug)
     assert row["health"] == "damaged"
-    assert any(
-        "pulls/catalog.sqlite3" in diagnostic and expected_snippet in diagnostic
+    # The diagnostic names the file it is about, below the source.
+    (named,) = (
+        diagnostic
         for diagnostic in row["diagnostics"]
+        if home / source_directory(slug) / diagnostic.partition(": ")[0] == catalog
     )
+    assert expected_snippet in named
     assert any(
-        FLASK_HTTPS.slug in diagnostic and expected_snippet in diagnostic
+        slug in diagnostic and expected_snippet in diagnostic
         for diagnostic in report["diagnostics"]
     )
-    assert catalog.read_bytes() == before
-    assert not (pulls / "catalog.sqlite3-wal").exists()
-    assert not (pulls / "catalog.sqlite3-shm").exists()
+    assert snapshot(catalog.parent) == before
 
-    cleaned = run_metab(["cache", "clean", "--source", FLASK_HTTPS.slug, "--apply", "--json"])
+    cleaned = run_metab(["cache", "clean", "--source", slug, "--apply", "--json"])
     assert cleaned.exit_code == 0, cleaned.stderr
     clean_report = json.loads(cleaned.stdout)
     assert clean_report["status"] == "applied"
-    assert _rows(clean_report["removed"]) == [("source", FLASK_HTTPS.slug)]
-    assert not (home / source_directory(FLASK_HTTPS.slug)).exists()
+    assert _rows(clean_report["removed"]) == [("source", slug)]
+    assert not (home / source_directory(slug)).exists()
+
+
+@pytest.mark.parametrize("variant", ["future", "unknown"])
+@pytest.mark.parametrize("owner", ["an earlier release", "another format"])
+def test_cache_list_does_not_report_or_touch_a_store_this_build_does_not_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str, owner: str
+) -> None:
+    """Another version's data is measured with its source and is no finding of this build's.
+
+    Removing the source still removes it: the source is the reader's to remove whole.
+    """
+
+    _, home = open_session(tmp_path, monkeypatch)
+    stable_console(monkeypatch)
+    with cache_use_scope():
+        build_populated_home(home)
+    slug = FLASK_HTTPS.slug
+    healthy = _source_row(json.loads(run_metab(["cache", "list", "--json"]).stdout), slug)
+    relative = (
+        legacy_pulls_catalog(slug)
+        if owner == "an earlier release"
+        else catalog_of_format(slug, ANOTHER_FORMAT)
+    )
+    catalog = _plant_catalog(home, relative, variant)
+    before = snapshot(catalog.parent)
+
+    listed = run_metab(["cache", "list", "--json"])
+    assert listed.exit_code == 0, listed.stderr
+    report = json.loads(listed.stdout)
+    row = _source_row(report, slug)
+    assert (row["health"], row["diagnostics"]) == (healthy["health"], healthy["diagnostics"])
+    assert row["apparent_bytes"] == healthy["apparent_bytes"] + catalog.stat().st_size
+    assert not any(slug in diagnostic for diagnostic in report["diagnostics"])
+    assert snapshot(catalog.parent) == before
+
+    cleaned = run_metab(["cache", "clean", "--source", slug, "--apply", "--json"])
+    assert cleaned.exit_code == 0, cleaned.stderr
+    assert _rows(json.loads(cleaned.stdout)["removed"]) == [("source", slug)]
+    assert not (home / source_directory(slug)).exists()

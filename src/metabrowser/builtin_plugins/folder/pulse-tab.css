@@ -577,7 +577,8 @@
 
 .folder-pulse-ref-pull-number {
   flex: none;
-  color: var(--muted);
+  color: var(--text);
+  font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
 }
 

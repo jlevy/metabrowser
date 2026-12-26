@@ -725,7 +725,7 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
             "problem",
             str(exc),
             tuple(details),
-            Remedy(versioned_store("config").remedy),
+            Remedy(versioned_store("config").remedy()),
         )
     except ConfigurationIOError as exc:
         details.append((CONFIG_RECORD, "unreadable"))
@@ -757,14 +757,14 @@ def config_check(*, app_path: str | None = None, from_app: bool = False) -> Chec
             continue
         verdict = store.check(directory, None)
         if verdict is not None and verdict.status == "newer":
-            details.append((store.relative_path, verdict.found_version or "newer"))
+            details.append((store.relative_path(None), verdict.found_version or "newer"))
             return Check(
                 "config",
                 heading,
                 "problem",
                 verdict.message,
                 tuple(details),
-                Remedy(store.remedy),
+                Remedy(store.remedy()),
             )
     return _overridden(
         Check("config", heading, "ok", "the configuration directory is private", tuple(details)),
@@ -832,7 +832,7 @@ def _incompatible_cache_sources(
         for store in source_stores:
             verdict = store.check(directory, slug)
             if verdict is not None and verdict.status in ("newer", "unknown"):
-                found.append((slug, store.relative_path, verdict.status, verdict.message))
+                found.append((slug, store.relative_path(slug), verdict.status, verdict.message))
     return found, None, skipped
 
 
@@ -896,7 +896,7 @@ def cache_check(*, app_path: str | None = None) -> Check:
             "problem",
             str(exc),
             tuple(details),
-            Remedy(versioned_store("layout").remedy),
+            Remedy(versioned_store("layout").remedy()),
         )
     except (
         LayoutError,
@@ -951,9 +951,7 @@ def cache_check(*, app_path: str | None = None) -> Check:
             if len(slugs) > _MAX_INCOMPATIBLE_SHOWN
             else ""
         )
-        base_remedy = versioned_store("pull_catalog").remedy
-        if len(slugs) == 1:
-            base_remedy = base_remedy.replace("<slug>", slugs[0])
+        base_remedy = versioned_store("pull_catalog").remedy()
         summary = f"{len(incompatible)} cached source store(s) cannot be read by this release"
         return Check(
             "cache",

@@ -233,15 +233,16 @@ Where the Pulls tab learned of a merge, a close, or a draft before the page’s 
 did, the page shows the new state, and no verdict until it reads one for that state.
 The author’s GitHub avatar is beside the name, and a neutral person icon holds its place
 where GitHub gave none, as on a commit’s page; a Pulls row shows none.
-**View on GitHub**, in the page’s upper right as on a file’s, a folder’s, and a commit’s
-page, opens the tab’s own page on github.com, and its menu copies that link or opens it
-in the browser. Its last row is the **Diff summary**, on every tab, collapsed: the files
-and lines changed, such as “35 files changed · 2 A, 3 D, 30 M · +1,234 −3,423”, which
-opens into the tree of changed files with rolled-up line counts, and a file there opens
-**Changes** at that file.
-While the comparison it counts is on its way, as when Conversation prepares it in the
-background, the row holds a gray pulsing block after a moment; that block is the only
-sign of the background work.
+**View on GitHub**, beside the number as it is beside a file’s, a folder’s, and a
+commit’s title, opens the tab’s own page on github.com, and its menu copies that link or
+opens it in the browser.
+Its last row is the **Diff summary**, on every tab, collapsed: the files and lines
+changed, such as “35 files changed · 2 A, 3 D, 30 M · +1,234 −3,423”, which opens into
+the tree of changed files with rolled-up line counts, and a file there opens **Changes**
+at that file.
+While the comparison it counts is on its way, as when Conversation prepares
+it in the background, the row holds a gray pulsing block after a moment; that block is
+the only sign of the background work.
 A cached page shows at once and refreshes in the background; the
 [design system](design-system.md#the-pull-request-page) describes how it draws.
 
@@ -605,6 +606,22 @@ echo '{}' | metab api /api/plugin/github/cache-clear -C https://github.com/owner
 In a checkout, omit `-C` (it defaults to `.`) instead, since the address would clone the
 repository. The cache-related failures below name this command.
 
+The command clears what the running version of Metabrowser saved.
+Versions that save this data in different shapes keep it apart, each in a store of its
+own inside the cache, so installing another version neither changes nor clears what this
+one saved.
+A version new to a repository begins with a copy of what the version before it
+saved, so the pull requests are shown at once, offline too, at the age they were
+fetched.
+Where the cache cannot be written, it shows that version’s list of pull requests
+from where it is kept.
+A pull request’s own page and its changed files read as not cached there until the copy
+can be made, where that version went on showing the pages it had saved.
+What was cleared is not copied again: after this command a repository’s pull requests
+come from GitHub, in this version and in one installed later.
+Clearing in one version does not clear what another has already copied, so each
+installed version is cleared with its own command.
+
 ## When Something Does Not Open
 
 A clone that fails stops the command with an `Error:` line and exit status 1. So does a
@@ -630,7 +647,7 @@ account’s scopes.
 | `account_changed`, `head_mismatch` | The `gh` account changed, or the pull request kept moving, during the read | **Retry** |
 | `fetch_failed`, `git_failed` | Git failed | **Retry**; for a clone, `--log-level debug` shows Git’s own message |
 | `cache_unwritable` | The cache refused the write | Fix what the message names, or clear the repository’s cache |
-| `newer_cache`, `unknown_cache` | A newer Metabrowser wrote the repository’s list, or its version cannot be read | Upgrade, or clear the repository’s cache |
+| `newer_cache`, `unknown_cache` | The cache’s layout is a newer Metabrowser’s, or what this version saved for the repository cannot be verified | Upgrade for a newer layout; otherwise clear the repository’s cache |
 
 A pull request’s conversation can stand while its **Changes** cannot.
 The record names why in `unavailable.comparison`:

@@ -60,8 +60,8 @@ status: 200
   "revision": null,
   "generation": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
-  "rate_limit_reset_at": null,
   "latest_release_id": null,
   "rows": [],
   "next_after": null,
@@ -104,8 +104,8 @@ status: 200
   "revision": null,
   "generation": null,
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
-  "rate_limit_reset_at": null,
   "latest_release_id": null,
   "rows": [],
   "next_after": null,
@@ -141,8 +141,8 @@ status: 200
   "revision": "8dbd26399ac38438691093fc7d8a73658b74a33dafe8d2d26a782de0d1822ec4",
   "generation": "8dbd26399ac38438",
   "refreshing": false,
+  "hold": null,
   "last_refresh": null,
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -222,8 +222,8 @@ status: 202
     "revision": "8dbd26399ac38438691093fc7d8a73658b74a33dafe8d2d26a782de0d1822ec4",
     "generation": "8dbd26399ac38438",
     "refreshing": true,
+    "hold": null,
     "last_refresh": null,
-    "rate_limit_reset_at": null,
     "latest_release_id": "RE_kwDOrel0012",
     "rows": [
       {
@@ -480,13 +480,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -794,13 +794,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -945,13 +945,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -1096,13 +1096,13 @@ status: 200
   "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
   "generation": "0bddc1a1fc0a32f7",
   "refreshing": false,
+  "hold": null,
   "last_refresh": {
     "outcome": "succeeded",
     "message": null,
     "reset_at": null,
     "at": "[TIMESTAMP]"
   },
-  "rate_limit_reset_at": null,
   "latest_release_id": "RE_kwDOrel0012",
   "rows": [
     {
@@ -1182,13 +1182,13 @@ status: 200
     "revision": "0bddc1a1fc0a32f7ec12a355bc02aced036526029e11491dd2aaeb75c24f91c1",
     "generation": "0bddc1a1fc0a32f7",
     "refreshing": false,
+    "hold": null,
     "last_refresh": {
       "outcome": "succeeded",
       "message": null,
       "reset_at": null,
       "at": "[TIMESTAMP]"
     },
-    "rate_limit_reset_at": null,
     "latest_release_id": "RE_kwDOrel0012",
     "rows": [
       {
@@ -1523,6 +1523,23 @@ status: 409
 }
 Error: /api/plugin/github/releases?after=v1:0000000000000000:5 returned HTTP 409
 ? 1
+```
+
+## Test: a reader’s Refresh asks GitHub again though nothing is due
+
+`{"retry": true}` is what the page’s Refresh, a notice’s Retry, and Reset saved data
+send. The job takes its provider slot again for each page it reads, so a job that cannot
+would start and then ask GitHub nothing.
+
+```console
+$ printf '{"retry": true}\n' > retry.json; grep -c '/releases?' fake-gh-log.jsonl > reads-before.txt; PATH=$PWD/fake-gh-bin:$PATH FAKE_GH_SCENARIO=$PWD/fake-gh-scenario.json FAKE_GH_STATE=$PWD/fake-gh-state.json FAKE_GH_LOG=$PWD/fake-gh-log.jsonl metab api /api/plugin/github/releases-refresh -C checkout --cache-dir home --config-dir config --data retry.json > retry.txt
+```
+
+```console
+$ grep -m1 '"refresh"' retry.txt; echo "releases reads added: $(( $(grep -c '/releases?' fake-gh-log.jsonl) - $(cat reads-before.txt) ))"
+  "refresh": "started",
+releases reads added: 1
+? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

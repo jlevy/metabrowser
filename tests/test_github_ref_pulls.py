@@ -21,6 +21,7 @@ from metabrowser.builtin_plugins.github import pull_catalog, pull_list, ref_pull
 from metabrowser.builtin_plugins.github.pull_catalog import catalog_heads, read_catalog
 from metabrowser.builtin_plugins.github.pull_list import ListedRepository
 from metabrowser.builtin_plugins.github.ref_pulls import ref_pulls_of
+from metabrowser.cache.paths import source_pulls_catalog
 from metabrowser.cache.providers import RefPull
 from metabrowser.mirror_refresh import MirrorRef
 from metabrowser.source_routes import PIN_HEADER, REF_PULLS_PER_ROW, SourceRef, source_refs
@@ -335,7 +336,7 @@ def test_a_catalog_that_cannot_be_read_answers_as_absent(repository: ListedRepos
     _seed(repository, [head_item(3, "feature", "First")])
     state = read_catalog(repository.home, repository.slug)
     assert state is not None
-    path = repository.home / f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    path = repository.home / source_pulls_catalog(repository.slug)
     path.write_bytes(b"not a database")
     assert not ref_pulls_of(repository).ready
 

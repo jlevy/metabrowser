@@ -117,10 +117,9 @@ def test_sdk_view_header_frame_updates_in_place_and_disposes(
     steps: dict[str, dict[str, Any]],
 ) -> None:
     step = steps["SDK view-header frame renders, updates in place, and disposes cleanly"]
-    assert step["htmlEscapedTitle"] is True
-    assert step["htmlHasRuled"] is True
     assert step["initialHadRuled"] is True
     assert step["initialCounterpart"] is True
+    assert step["endFollowsTitle"] is True
     assert step["slotsFrozenInitially"] is True
     assert step["sameElementAfterUpdate"] is True
     assert step["tabbedAfterUpdate"] is True
@@ -215,3 +214,92 @@ def test_projection_dispose_is_at_most_once_on_sync_release_during_invalidation(
     ]
     assert step["zeroIdleDisposes"] == 1
     assert step["defaultIdleDisposes"] == 1
+
+
+def test_tracked_work_belongs_to_its_epoch_so_a_restart_drops_its_count(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    stories = steps["tracked work belongs to its epoch, so a restart drops what it counted"][
+        "stories"
+    ]
+    for story in stories.values():
+        # In flight from the read through the restarted refresh, never settled between.
+        assert story["afterRead"] == "refreshing"
+        assert story["duringRestart"] == "refreshing"
+        assert story["value"] == {"answer": "restarted"}
+        assert story["notified"][-1] == "current"
+        assert "current" not in story["notified"][:-1]
+    # Work from before the restart, which the source never cancels, counts for nothing once
+    # the restarted refresh answers, and its late answer changes nothing.
+    alone = stories["restart tracks nothing"]
+    assert alone["afterRestart"] == alone["afterLateSettle"] == "current"
+    # The late answer releases only its own count, not the work the restart started.
+    own = stories["restart tracks its own"]
+    assert own["afterRestart"] == own["afterLateSettle"] == "refreshing"
+    assert own["afterOwnSettle"] == "current"
+
+
+def test_refresh_run_tells_each_caller_how_its_own_run_ended(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    stories = steps["refreshRun tells each caller how its own run ended"]["stories"]
+    shared = stories["two callers share one run"]
+    told = [story for story in stories.values() if story is not shared]
+    told += [shared["first"], shared["joined"]]
+    # Never rejected, whatever became of the request.
+    assert not any("rejected" in story for story in told)
+
+    taken = stories["its answer is taken"]
+    assert taken["ended"] == "applied"
+    assert taken["snapshot"] == taken["whenTold"]["value"]
+    failed = stories["its request fails"]
+    assert (failed["ended"], failed["error"]) == ("failed", "no answer")
+    assert failed["whenTold"]["value"] == taken["snapshot"]
+
+    # The end is told of the run, not read off the handle: a subscriber's ask was on its
+    # way when this caller heard of its own failure, and that is what the handle showed.
+    raced = stories["its request fails, and a subscriber asks next"]
+    assert (raced["ended"], raced["error"]) == ("failed", "no answer")
+    assert raced["whenTold"]["freshness"] == "refreshing"
+    assert raced["whenTold"]["error"] is None
+    after = stories["the subscriber's ask fails after it"]
+    assert (after["ended"], after["error"]) == ("failed", "no answer either")
+
+    # A run the projection moved past is told neither its late answer nor its late failure,
+    # and the projection keeps what the later run gave it.
+    for name in (
+        "another ask overtakes it, and its answer comes late",
+        "another ask overtakes it, and its request fails late",
+        "a restart overtakes it",
+        "an invalidation overtakes it",
+    ):
+        assert set(stories[name]) == {"ended", "whenTold"}, name
+        assert stories[name]["ended"] == "superseded", name
+    overtaking = stories["the ask that overtook it"]
+    assert (overtaking["ended"], overtaking["snapshot"]) == ("applied", {"answer": "overtaking"})
+
+    # A request aborted with nothing in its place is not superseded: no run is on its way
+    # for the caller to look at, so one that asked again as it heard would ask without end.
+    aborted = stories["its request is aborted"]
+    assert set(aborted) == {"ended", "whenTold"}
+    assert aborted["ended"] == "aborted"
+    assert (aborted["whenTold"]["freshness"], aborted["whenTold"]["error"]) == ("stale", None)
+
+    # Callers that share a run hear the same of it, and `refresh()` rejects as it did.
+    assert shared["requests"] == 1
+    assert shared["first"] == shared["joined"]
+    assert (shared["first"]["ended"], shared["first"]["error"]) == ("failed", "no answer")
+    assert shared["refresh"] == "rejected: no answer"
+    # A released handle runs nothing, and nothing is on its way for it either.
+    assert stories["its handle was released"] == {"ended": "aborted", "requests": 0}
+
+    # The end told is how the run's own promise settled, so `refreshRun` and `refresh()`
+    # agree whatever a source's hook throws while the projection takes the answer or the
+    # failure. Written by those handlers on their way, an answer that could not be seeded
+    # was told `applied`, and a failure the source could not date, `superseded`.
+    unseeded = stories["its answer arrives, and the source cannot seed from it"]
+    assert (unseeded["ended"], unseeded["error"]) == ("failed", "nothing to seed from")
+    assert unseeded["refresh"] == "rejected: nothing to seed from"
+    undated = stories["its request fails, and the source cannot say when to read again"]
+    assert (undated["ended"], undated["error"]) == ("failed", "no time to give")
+    assert undated["refresh"] == "rejected: no time to give"

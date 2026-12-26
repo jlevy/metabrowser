@@ -100,6 +100,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     MAX_TITLE_BYTES,
     PULL_RECORD_PROJECTION,
     PULL_RECORD_SCHEMA,
+    ActorSummary,
     Comparison,
     IssueComment,
     PullLabel,
@@ -114,10 +115,18 @@ from metabrowser.builtin_plugins.github.pull_record import (
     Review,
     ReviewComment,
     Truncation,
+    actor_is_bot,
+    collect_participants,
     cut_text,
     fit_record,
+    github_https_url,
     label_color,
     label_description,
+    normalize_actor_list,
+    normalize_association,
+    normalize_milestone,
+    normalize_reactions,
+    normalize_team_list,
     pull_observation_key,
     read_pull_record,
     read_pull_refresh,
@@ -169,13 +178,32 @@ _SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 # Existing full-record refreshes keep conditional REST and their original two checks.
 _CORE_FIELDS: Final = """
       number url title body state isDraft merged createdAt updatedAt closedAt mergedAt
+      authorAssociation locked activeLockReason
       author { __typename login avatar_url:avatarUrl(size:40) }
       mergedBy { __typename login avatar_url:avatarUrl(size:40) }
+      assignees(first:20) { nodes { __typename login avatar_url:avatarUrl(size:40) } }
+      reviewRequests(first:20) {
+        nodes {
+          requestedReviewer {
+            __typename
+            ... on User { login avatar_url:avatarUrl(size:40) }
+            ... on Bot { login avatar_url:avatarUrl(size:40) }
+            ... on Mannequin { login avatar_url:avatarUrl(size:40) }
+            ... on Team { name slug }
+          }
+        }
+      }
+      milestone {
+        number title state dueOn
+        openIssues:issues(states:OPEN) { totalCount }
+        closedIssues:issues(states:CLOSED) { totalCount }
+      }
       baseRefName baseRefOid baseRepository { nameWithOwner }
       headRefName headRefOid headRepository { nameWithOwner }
       mergeCommit { oid } potentialMergeCommit { oid }
       commits(first:1) { totalCount }
-      labels(first:100) { nodes { name color description } }"""
+      labels(first:100) { nodes { name color description } }
+      reactionGroups { content reactors { totalCount } }"""
 _CORE_QUERY: Final = (
     """query PullCore($owner:String!,$name:String!,$number:Int!) {
   viewer { login }
@@ -211,11 +239,9 @@ def _required_short(value: object) -> str:
 
 
 def _url(value: object) -> str | None:
-    """An https link, or ``None``: an ``http://`` or over-long link is left out."""
+    """A validated GitHub https link, or ``None``."""
 
-    if isinstance(value, str) and value.startswith("https://") and len(value) <= _MAX_URL_CHARS:
-        return value
-    return None
+    return github_https_url(value)
 
 
 def _int(value: object) -> int | None:
@@ -279,6 +305,7 @@ def _pull(value: object, number: int) -> PullRequest:
     labels = item.get("labels")
     listed: list[object] = labels[:MAX_LABELS] if isinstance(labels, list) else []  # pyright: ignore[reportUnknownVariableType]
     read = [_label(label) for label in listed]
+    user = item.get("user")
     return PullRequest(
         number=number,
         title=title,
@@ -292,8 +319,17 @@ def _pull(value: object, number: int) -> PullRequest:
         commits=_count(item.get("commits")),
         merge_commit_sha=_sha(item.get("merge_commit_sha")),
         labels=tuple(label for label in read if label is not None),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
+        assignees=normalize_actor_list(item.get("assignees")),
+        requested_reviewers=normalize_actor_list(item.get("requested_reviewers")),
+        requested_teams=normalize_team_list(item.get("requested_teams")),
+        milestone=normalize_milestone(item.get("milestone")),
+        locked=item.get("locked") is True,
+        active_lock_reason=_short(item.get("active_lock_reason")),
+        reactions=normalize_reactions(item.get("reactions")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
         merged_at=item.get("merged_at"),
@@ -307,12 +343,17 @@ def _pull(value: object, number: int) -> PullRequest:
 def _issue_comment(value: object) -> IssueComment:
     item = as_dict(value)
     body, cut = _text(item.get("body"))
+    user = item.get("user")
     return IssueComment(
         id=_required_int(item.get("id")),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
         body=body,
         body_truncated=cut,
+        reactions=normalize_reactions(item.get("reactions")),
+        html_url=_url(item.get("html_url")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
     )
@@ -321,13 +362,17 @@ def _issue_comment(value: object) -> IssueComment:
 def _review(value: object) -> Review:
     item = as_dict(value)
     body, cut = _text(item.get("body"))
+    user = item.get("user")
     return Review(
         id=_required_int(item.get("id")),
         state=_required_short(item.get("state")),
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
         body=body,
         body_truncated=cut,
+        html_url=_url(item.get("html_url")),
         submitted_at=item.get("submitted_at"),
         commit_id=_sha(item.get("commit_id")),
     )
@@ -344,6 +389,7 @@ def _review_comment(value: object) -> ReviewComment:
     if not isinstance(path, str) or len(path) > _MAX_PATH_CHARS:
         raise UnreadableItemError
     side = item.get("side")
+    user = item.get("user")
     return ReviewComment(
         id=_required_int(item.get("id")),
         review_id=_int(item.get("pull_request_review_id")),
@@ -358,10 +404,14 @@ def _review_comment(value: object) -> ReviewComment:
         original_commit_id=item["original_commit_id"],
         diff_hunk=diff_hunk,
         diff_hunk_truncated=hunk_cut,
-        author=login_of(item.get("user")),
-        author_avatar_url=avatar_of(item.get("user")),
+        author=login_of(user),
+        author_avatar_url=avatar_of(user),
+        author_association=normalize_association(item.get("author_association")),
+        author_is_bot=actor_is_bot(user),
         body=body,
         body_truncated=cut,
+        reactions=normalize_reactions(item.get("reactions")),
+        html_url=_url(item.get("html_url")),
         created_at=item["created_at"],
         updated_at=item["updated_at"],
     )
@@ -484,6 +534,57 @@ def _graph_pull(value: object, number: int) -> PullRequest:
             else {"full_name": as_dict(repository)["nameWithOwner"]},
         }
 
+    _GRAPHQL_LOCK_REASONS: dict[str, str] = {
+        "OFF_TOPIC": "off-topic",
+        "TOO_HEATED": "too heated",
+        "RESOLVED": "resolved",
+        "SPAM": "spam",
+    }
+
+    raw_assignees = item.get("assignees")
+    assignee_nodes = (
+        raw_assignees.get("nodes") if isinstance(raw_assignees, dict) else raw_assignees
+    )
+    assignees = (
+        [_rest_actor(node) for node in assignee_nodes] if isinstance(assignee_nodes, list) else []
+    )
+
+    requested_reviewers: list[object] = []
+    requested_teams: list[object] = []
+    raw_requests = item.get("reviewRequests")
+    request_nodes = raw_requests.get("nodes") if isinstance(raw_requests, dict) else raw_requests
+    if isinstance(request_nodes, list):
+        for entry in request_nodes:
+            if not isinstance(entry, dict):
+                continue
+            reviewer = entry.get("requestedReviewer")
+            if not isinstance(reviewer, dict):
+                continue
+            if reviewer.get("__typename") == "Team" or (
+                "slug" in reviewer and "login" not in reviewer
+            ):
+                requested_teams.append(reviewer)
+            else:
+                requested_reviewers.append(_rest_actor(reviewer))
+
+    milestone: dict[str, object] | None = None
+    raw_milestone = item.get("milestone")
+    if isinstance(raw_milestone, dict):
+        milestone = dict(raw_milestone)
+        open_issues = raw_milestone.get("openIssues")
+        if isinstance(open_issues, dict) and type(open_issues.get("totalCount")) is int:
+            milestone["open_issues"] = open_issues["totalCount"]
+        closed_issues = raw_milestone.get("closedIssues")
+        if isinstance(closed_issues, dict) and type(closed_issues.get("totalCount")) is int:
+            milestone["closed_issues"] = closed_issues["totalCount"]
+
+    raw_lock_reason = item.get("activeLockReason")
+    active_lock_reason = (
+        _GRAPHQL_LOCK_REASONS.get(raw_lock_reason, raw_lock_reason.lower())
+        if isinstance(raw_lock_reason, str)
+        else None
+    )
+
     merged_commit = item["mergeCommit"] if item["merged"] is True else item["potentialMergeCommit"]
     return _pull(
         {
@@ -497,7 +598,15 @@ def _graph_pull(value: object, number: int) -> PullRequest:
             "commits": as_dict(item["commits"])["totalCount"],
             "merge_commit_sha": None if merged_commit is None else as_dict(merged_commit)["oid"],
             "labels": as_dict(item["labels"])["nodes"],
+            "reactions": item.get("reactionGroups"),
             "user": _rest_actor(item["author"]),
+            "author_association": item.get("authorAssociation"),
+            "assignees": assignees,
+            "requested_reviewers": requested_reviewers,
+            "requested_teams": requested_teams,
+            "milestone": milestone,
+            "locked": item.get("locked") is True,
+            "active_lock_reason": active_lock_reason,
             "created_at": item["createdAt"],
             "updated_at": item["updatedAt"],
             "closed_at": item["closedAt"],
@@ -669,6 +778,28 @@ async def _read_api(
         etags.update(part)
 
     parts = (comments, reviews, review_comments)
+    participants = collect_participants(
+        (
+            ActorSummary(
+                login=pull.author,
+                avatar_url=pull.author_avatar_url,
+                is_bot=pull.author_is_bot,
+            )
+            if pull.author
+            else None,
+            *pull.assignees,
+            *(
+                ActorSummary(
+                    login=item.author,
+                    avatar_url=item.author_avatar_url,
+                    is_bot=item.author_is_bot,
+                )
+                for item in (*comments.items, *reviews.items, *review_comments.items)
+                if item.author
+            ),
+        )
+    )
+    pull = pull.model_copy(update={"participants": participants})
     return PullRecord(
         schema_version=PULL_RECORD_SCHEMA,
         projection_version=PULL_RECORD_PROJECTION,

@@ -21,10 +21,13 @@ COMMIT_ROUTE_PREFIX = "/commit/"
 PULL_ROUTE_PREFIX = "/pull/"
 # The list of a repository's pull requests, with `?state=` for a filter, as on GitHub.
 PULLS_ROUTE = "/pulls"
+ISSUE_ROUTE_PREFIX = "/issue/"
+# The list of a repository's issues, with `?state=` for a filter, as on GitHub.
+ISSUES_ROUTE = "/issues"
 # `/pull/<n>` is the PR's front page: Guided Review when its description carries a guide,
 # Conversation otherwise. Every tab also has its own address, Conversation's among them,
 # so a link to a guided review's Conversation names it (pull-page.js, `shownTab`).
-PULL_ROUTE_TABS = ("", "conversation", "docs", "files", "guided", "checks")
+PULL_ROUTE_TABS = ("", "conversation", "commits", "docs", "files", "guided", "checks")
 # A native stack's page: `/stack/<n>` is its front page, Guided Review when a member's
 # description carries the stack's guide and Changes otherwise; Changes names one file as
 # `/stack/<n>/changes/<path>` (stack-page.js, `shownTab`). Its files are the header's Diff
@@ -33,6 +36,7 @@ STACK_ROUTE_PREFIX = "/stack/"
 STACK_ROUTE_TABS = ("", "guided", "docs", "changes")
 # A pull-request number as the GitHub URL reducer admits one.
 _PULL_NUMBER = re.compile(r"^[1-9][0-9]{0,9}$")
+_PULL_COMMIT_SHA = re.compile(r"^[0-9a-f]{7,64}$")
 _VIEW_ROUTE_PREFIX_BYTES = VIEW_ROUTE_PREFIX.encode()
 _MALFORMED_ESCAPE = re.compile(rb"%(?![0-9A-Fa-f]{2})")
 # A revision as it may appear in a route: an oid, or a ref name git
@@ -325,10 +329,10 @@ def _pull_file_segments(file: str) -> list[str]:
 
 
 def format_pull_href(number: int, tab: str = "", file: str = "") -> str:
-    """Return the address of a PR's Conversation, Changes, Guided Review or Checks tab.
+    """Return the address of a PR's Conversation, Commits, Changes, Guided Review or Checks tab.
 
     A changed file has an address under ``/pull/<n>/files/`` with each segment
-    percent-encoded.
+    percent-encoded, and a single commit has an address under ``/pull/<n>/commits/<sha>``.
     """
 
     if _PULL_NUMBER.fullmatch(str(number)) is None or tab not in PULL_ROUTE_TABS:
@@ -336,6 +340,10 @@ def format_pull_href(number: int, tab: str = "", file: str = "") -> str:
     head = f"{PULL_ROUTE_PREFIX}{number}" + (f"/{tab}" if tab else "")
     if not file:
         return head
+    if tab == "commits":
+        if _PULL_COMMIT_SHA.fullmatch(file) is None:
+            raise ValueError("pull route names a commit by a 7 to 64 hex commit ID")
+        return f"{head}/{file}"
     if tab != "files":
         raise ValueError("pull route names a file only in Files changed")
     try:
@@ -395,9 +403,26 @@ def decode_safe_pull_route(raw_path: bytes) -> PullRoute | None:
     Whether the pull request is cached, or the server has any, is the pull route's
     answer, not this gate's, and whether its files include *path* is the file list's: a
     path is never looked up on disk. A trailing slash names the same page, but not a
-    file, which has no trailing slash. The number and the tab are spelled literally.
+    file or commit, which has no trailing slash. The number, tab, and commit SHA are
+    spelled literally.
     """
 
+    if not raw_path.startswith(PULL_ROUTE_PREFIX.encode()):
+        return None
+    segments = raw_path[len(PULL_ROUTE_PREFIX) :].split(b"/")
+    if len(segments) in (2, 3) and segments[-1] == b"":
+        segments.pop()
+    if len(segments) == 3:
+        try:
+            number = segments[0].decode("ascii")
+            tab = segments[1].decode("ascii")
+            sha = segments[2].decode("ascii")
+        except UnicodeDecodeError:
+            return None
+        if tab == "commits":
+            if _PULL_NUMBER.fullmatch(number) is None or _PULL_COMMIT_SHA.fullmatch(sha) is None:
+                return None
+            return PullRoute(int(number), "commits", sha)
     decoded = _decode_tabbed(raw_path, PULL_ROUTE_PREFIX, PULL_ROUTE_TABS, "files")
     return None if decoded is None else PullRoute(*decoded)
 
@@ -463,6 +488,52 @@ def format_pulls_href(state: str | None = None) -> str:
     """Return the list's address, ``/pulls`` or ``/pulls?state=<list>``."""
 
     return PULLS_ROUTE if state is None else f"{PULLS_ROUTE}?state={quote(state, safe='')}"
+
+
+def parse_issues_selection(selection: str) -> str | None | Literal[False]:
+    """The list an ``/issues[?state=<list>]`` selection names.
+
+    ``None`` is the route with no filter, and ``False`` is not this route at all. Which
+    lists exist is the list route's to say, so a name it does not have is refused there.
+    """
+
+    path, _, query = selection.partition("?")
+    if path != ISSUES_ROUTE:
+        return False
+    names = parse_qs(query).get("state", [])
+    return names[0] if names else None
+
+
+def format_issues_href(state: str | None = None) -> str:
+    """Return the issues list address, ``/issues`` or ``/issues?state=<list>``."""
+
+    return ISSUES_ROUTE if state is None else f"{ISSUES_ROUTE}?state={quote(state, safe='')}"
+
+
+def format_issue_href(number: int) -> str:
+    """Return the canonical address of an issue detail page, ``/issue/<n>``."""
+
+    if _PULL_NUMBER.fullmatch(str(number)) is None:
+        raise ValueError("issue route requires a positive issue number")
+    return f"{ISSUE_ROUTE_PREFIX}{number}"
+
+
+def decode_safe_issue_route(raw_path: bytes) -> int | None:
+    """Decode an issue page address ``/issue/<n>[/]`` into its issue number, or ``None``."""
+
+    prefix = ISSUE_ROUTE_PREFIX.encode()
+    if not raw_path.startswith(prefix):
+        return None
+    segments = raw_path[len(prefix) :].split(b"/")
+    if len(segments) == 2 and segments[-1] == b"":
+        segments.pop()
+    if len(segments) != 1:
+        return None
+    try:
+        number = segments[0].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return parse_pull_number(number)
 
 
 def _validate_logical_segments(segments: list[str], *, native: bool = False) -> None:

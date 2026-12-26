@@ -9,8 +9,9 @@ snapshots, rendered Markdown diffs, background prefetch, the page’s comparison
 repository metadata and releases (`repo_metadata.py`), contributors (`contributors.py`),
 unified refresh outcomes (`REFRESH_OUTCOMES` in `pull_record.py`, re-exported by
 `gh_lists.py`) and browser policy table (`REFRESH_OUTCOME_POLICIES` in
-`static/plugin-sdk-views.js` / `window.metabrowser`), `newer_cache` compatibility
-refusal and **Reset saved data** recovery, and pull requests beside a served checkout.
+`static/plugin-sdk-views.js` / `window.metabrowser`), a provider store for each provider
+format (`provider_format.py`), `newer_cache` compatibility refusal and **Reset saved
+data** recovery, and pull requests beside a served checkout.
 Pulls, pull-request pages, and stack rows show readiness from the same operational
 status model. Real-browsing request measurements and tuning remain in the
 [merge readiness plan](../specs/active/plan-2026-11-26-pull-request-merge-readiness.md).
@@ -229,13 +230,21 @@ records the live runs.
 
 ## Files Beside a Source
 
-Every entry under `sources/<slug>/pulls/` is disposable and carries its own schema
-version. None holds the source-alias lock: ordinary reads and writes serialize through
-SQLite WAL (`cache/local_sqlite.py`) and content-addressed blobs
-(`cache/provider_blobs.py`), leaving `source_alias_lock` to core Git store acquisition
-and layout migration alone.
+Every entry of the build’s provider store, `sources/<slug>/provider/<format-id>/`
+([Provider Stores](arch-storage-and-data-flow.md#provider-stores)), is disposable and
+carries its own schema version.
+The format id names every shape the build persists there (`provider_format.py`), so a
+build with other shapes keeps another store and the two never open one file.
+A store that has never held anything is born from the best store another version keeps
+for the repository (`provider_seed.py`): its first read carries that store’s catalog and
+most recent payloads, so a new version opens with what the one before it saved.
+Until it can be born, as in a cache that cannot be written, a read answers from that
+store’s catalog where it stands.
+None holds the source-alias lock: ordinary reads and writes serialize through SQLite WAL
+(`cache/local_sqlite.py`) and content-addressed blobs (`cache/provider_blobs.py`),
+leaving `source_alias_lock` to core Git store acquisition and layout migration alone.
 
-- **The catalog and operational tables** live in `sources/<slug>/pulls/catalog.sqlite3`
+- **The catalog and operational tables** live in the store’s `catalog.sqlite3`
   (`CATALOG_SCHEMA` in `pull_catalog.py`), a SQLite WAL database managed through
   `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`). Catalog pages commit rows, counts, and
   resume cursors in one `BEGIN IMMEDIATE` transaction; `pull_status`, `pull_ops` (per-PR
@@ -243,18 +252,18 @@ and layout migration alone.
   `repo_metadata` (per-reader repository standing and recent releases), and `blob_meta`
   (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE` transactions without
   ever touching `checkpoint` or bumping `checkpoint.revision`. `pull_catalog.py`’s
-  docstring says when a catalog this release cannot use is replaced.
-- **The Tier 2 blobs** live under `sources/<slug>/pulls/blobs/<h[0:2]>/<h>.json`,
-  written through Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes
-  and `fsync`s a private temporary file in `blobs/.tmp/` outside any SQLite transaction
-  and publishes it into its 256-bucket path with no-replace rename plus an ABA
-  `utimensat` mtime guard on deduplication; Step 2 verifies caller CAS preconditions and
-  upserts `blob_meta` (plus any paired operational row such as `pull_ops` or
-  `pull_status`) in one atomic SQLite `BEGIN IMMEDIATE` transaction; Step 3 unlinks any
-  replaced unreferenced blob best-effort, with bounded grace-period orphan GC
-  (`ORPHAN_GRACE_S`, `GC_MAX_UNLINKS_PER_SWEEP`) on maintenance/write paths and never on
-  `GET`. Reads validate `blob_meta` and SHA-256 with zero filesystem side effects; a
-  blob another schema wrote is fetched again, never migrated.
+  docstring says which catalog a writer replaces: only one SQLite cannot read.
+- **The Tier 2 blobs** live under the store’s `blobs/<h[0:2]>/<h>.json`, written through
+  Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes and `fsync`s a
+  private temporary file in `blobs/.tmp/` outside any SQLite transaction and publishes
+  it into its 256-bucket path with no-replace rename plus an ABA `utimensat` mtime guard
+  on deduplication; Step 2 verifies caller CAS preconditions and upserts `blob_meta`
+  (plus any paired operational row such as `pull_ops` or `pull_status`) in one atomic
+  SQLite `BEGIN IMMEDIATE` transaction; Step 3 unlinks any replaced unreferenced blob
+  best-effort, with bounded grace-period orphan GC (`ORPHAN_GRACE_S`,
+  `GC_MAX_UNLINKS_PER_SWEEP`) on maintenance/write paths and never on `GET`. Reads
+  validate `blob_meta` and SHA-256 with zero filesystem side effects; a blob another
+  schema wrote is fetched again, never migrated.
 - **The prepared manifests** beside a store are written atomically without a lock: each
   pull request has one, so a comparison of it at another pair replaces it and costs only
   a later miss (`pull_manifest.py`).
@@ -436,8 +445,8 @@ has the rules.
   What the probes of a head’s checks last saw, each page’s ETag and a digest of what a
   status keeps of it, lives in `pull_ops('check_probes', <n>)` (`CheckProbes`), since
   the GraphQL read has no ETag to probe with.
-  Both are in the `pulls` directory, so [clearing the cache](#clearing-the-cache)
-  removes them, and a checkout without a store keeps them as it keeps its catalog.
+  Both are in the provider store, so [clearing the cache](#clearing-the-cache) removes
+  them, and a checkout without a Git store keeps them as it keeps its catalog.
 - **Serving.** The pull envelope carries `status`, `checks`, and `readiness` beside
   `record`, and `status_unavailable` while the last read had failed.
   Each names its head, and the verdict judges a status only for the head and base of the
@@ -713,12 +722,43 @@ FD-free `PrivateDirectory.verify_entry` checks; a cold read opens a quiescent WA
 `?mode=ro&immutable=1` and pre/post validation, a live WAL whose `-shm` has an active
 writer with `?mode=ro`, and an unrecovered or unwritable dirty WAL from a bounded
 private temporary copy (`COPY_MAX_BYTES`), leaving the cache directory untouched on
-every `GET`. Readers and writers admit only declared table and index layouts.
-A catalog a newer release wrote declares it, in `user_version` (checked in the SQLite
-file header before opening), the checkpoint’s schema, or a row’s projection, and is left
-as it is with the refresh ending `newer_cache`, because several builds can share one
-cache. One whose versions cannot all be read safely ends `unknown_cache`. One an earlier
-release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
+every `GET` but one: the first read of a store that has never held anything, which
+carries what another version kept into it, as below.
+Readers and writers admit only declared table and index layouts.
+The catalog a build opens is the one in its own provider store, which only builds of its
+provider format write.
+What another version saved for the repository is in another directory, so it is never
+refused, upgraded, or replaced where it stands, and is only ever read.
+A build whose own store has never held anything carries the best of them on its first
+read or write (`ensure_born` in `provider_seed.py`): a private copy that the catalog’s
+own `_upgrade` brings to `CATALOG_SCHEMA` and whose every list row and status this
+build’s models accept, published without replacing under the store’s maintenance
+`DirLock` (`tests/test_github_provider_seed.py`, `cli-github-pulls-carried.txt`). The
+copy of a store that reads where it stands is taken inside one validated read.
+A store left with its write-ahead log, which is how a stopped server leaves it, or with
+the journal of a writer that died, is copied as its files, and SQLite recovers the copy
+(`LocalSqlitePool.copy_database`). The checkpoint comes with it, so the list shows when
+the earlier version fetched it and is refreshed from where that version left it.
+A store this build cannot use, because a newer version wrote it, it is damaged, or it
+holds a row these models refuse, is passed over and never touched, and the build answers
+as for a repository first visited and fetches its own list
+(`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). One that
+cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same files each time, is
+passed over too, so no earlier store keeps this build out of its own for good.
+While the store cannot be born, in a cache that cannot be written, on a disk with no
+room for the copy, or while another process holds the store’s lock, a read answers from
+the best earlier catalog where it stands and writes nothing (`stand_in`), a page that
+needs a payload reads as not cached, and a refresh ends `cache_unwritable` before it
+asks GitHub for a page of the list (`bear_store`;
+`cli-github-pulls-read-where-kept.txt`). A check of the cache (`metab doctor` and the
+cache commands) reads each store as it stands and carries nothing.
+Inside its own store the checks below answer a file that damage or another program
+changed. A catalog that declares a newer version, in `user_version` (checked in the
+SQLite file header before opening), the checkpoint’s schema, or a row’s projection, is
+left as it is with the refresh ending `newer_cache`. One whose versions cannot all be
+read safely, or whose tables are not exactly the ones its version names, is left as it
+is too and ends `unknown_cache`, where **Reset saved data** clears it.
+One of an earlier version that `_UPGRADES` names, with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
 A v1 upgrade adds the activity indexes, `pull_status`, the operational, metadata,
@@ -730,12 +770,14 @@ each filter can resume in update order; v3, v4, and v5 upgrades preserve existin
 statuses, operational rows, and blob metadata in place (switching v3 to WAL), backfill
 the scalar columns and `pulls_fts` from `pulls.body`, add `repo_metadata`,
 `commit_attributions`, and `contributor_profiles`, and sweep superseded legacy
-flat/sidecar JSON files in `pulls/` after commit without resetting coverage; v6 and v7
-upgrades add the missing metadata and contributor tables in place while un-upgraded v6
-and v7 caches remain read-only searchable on `GET` with zero disk mutations.
-Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
-`DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
-pins the shape each version names.
+flat/sidecar JSON files in the store’s directory after commit without resetting
+coverage; v6 and v7 upgrades add the missing metadata and contributor tables in place
+while un-upgraded v6 and v7 caches remain read-only searchable on `GET` with zero disk
+mutations. Only a file SQLite cannot read as a database (it is empty, is no SQLite file,
+or SQLite reports it damaged) is replaced with an empty catalog, under the catalog’s
+`DirLock`, and its list is fetched again.
+The module docstring gives each case, and `tests/test_github_pull_list.py` pins the
+shape each version names.
 
 **Reading.** `GET pulls` answers an indexed window of up to `MAX_WINDOW` rows below the
 `after` row, each projected by `project_pull_list_row` (`pull_list.py`) to the canonical
@@ -1163,6 +1205,8 @@ backoff, rate-hold checks, and unwritten-cache fallback with `repository_snapsho
   unwritten failure. Its `revision` is a deterministic SHA-256 digest of the normalized
   payload and spilled release-notes blob digests (independent of `fetched_at`), and its
   scoped ETag (`envelope_etag`) leaves out the `fresh_for_s` countdown.
+  Its `hold` says when an automatic ask would be refused
+  ([Refresh Holds](#refresh-holds)).
 - **One start.** `POST repo-metadata-refresh` accepts only an optional boolean `retry`
   and returns `refresh`, `repo_metadata`, and `status_route` (`202` on `started` or
   `joined`, `200` on `not_due`, `409` with `not_github` on a non-GitHub root).
@@ -1188,7 +1232,13 @@ read-only caches.
   Null and non-user handles are negatively cached as empty-payload tombstones
   (`payload_json = ""`) in `contributor_profiles` for `CONTRIBUTOR_PROFILES_TTL_S` so
   repeat visits reach `200` `not_due` without spending GraphQL points while reads skip
-  tombstones cleanly. Both queries verify `viewer.login` and `asked_repository`, validate
+  tombstones cleanly. A commit GitHub answers null for, as it does for one not pushed
+  yet, is recorded as an `absent` row of `commit_attributions` and not asked for again
+  until `ABSENT_COMMIT_FRESH_FOR_S` has passed; the constant’s comment in
+  `contributors.py` gives the reason for the bound.
+  An `absent` row never reaches the envelope: `attributions_by_oid` has no key for a
+  commit nothing is known of, and holds null only for one GitHub has and links to no
+  account. Both queries verify `viewer.login` and `asked_repository`, validate
   `website_url` and `html_url` on both write and cache read via `SafeHttpUrl`
   (`safe_http_url`), normalize avatar URLs at both sizes in `avatars.py`
   (`AVATAR_SIZES`, `AvatarUrl80`), bound text fields by JSON-escaped size, and commit
@@ -1203,21 +1253,74 @@ read-only caches.
   reads scan at most `_CONTRIBUTOR_PULLS_SCAN_ROWS` rows in primary-key descending order
   (`ORDER BY number DESC LIMIT ?`, independent of catalog size) with `pulls_limited`,
   deterministic author-case fallback (`MIN(author)`), `reviews: null`, and cached
-  `pull_status` readiness on `recent_pulls`; an interrupted `pulls` query degrades to
-  `pulls_by_login: {}` and `pulls_limited: true` without discarding cached attributions
-  or profiles. It computes a content-derived SHA-256 `revision` excluding `fetched_at`
-  and `stale`, and serves a scoped ETag (`envelope_etag`).
+  `pull_status` readiness on `recent_pulls`; when `has_issues_enabled` is not false on a
+  v9+ catalog, the same read-only snapshot also joins cached issue counts
+  (`issues_by_login`, `issues_limited`, and `recent_issues`) over `issues_author_number`
+  (or bounded PK-descending scan when unscoped); an interrupted `pulls` or `issues`
+  query degrades gracefully without discarding cached attributions or profiles.
+  It computes a content-derived SHA-256 `revision` excluding `fetched_at` and `stale`,
+  and serves a scoped ETag (`envelope_etag`).
 - **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
-  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
-  `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips
-  `unlinked` OIDs and fresh profiles or tombstones within `CONTRIBUTOR_PROFILES_TTL_S`
-  unless `retry` is true, and answers `200` `not_due` without spending GraphQL points
-  when every target is already satisfied.
-  Batch refreshes run under `contributors_job_key`, while targeted single-profile
-  requests (`logins` of length 1 with no `sample_oids`) use a dedicated per-login
-  coordinator key (`contributors_login_job_key`), capped at `MAX_CONTRIBUTOR_LOGIN_JOBS`
-  (`429` `too_many`), and `readers_own` budget so clicking a contributor never waits
-  behind background batches.
+  accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`,
+  `selected`) up to `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable
+  `resolved` OIDs, skips `unlinked` OIDs, `absent` OIDs younger than
+  `ABSENT_COMMIT_FRESH_FOR_S`, and fresh profiles or tombstones within
+  `CONTRIBUTOR_PROFILES_TTL_S` unless `retry` is true, and answers `200` `not_due`
+  without spending GraphQL points when every target is already satisfied.
+  Batch refreshes run under `contributors_job_key`, while a reader’s choice of one
+  contributor, which the body states as `selected` beside exactly one login, uses a
+  dedicated per-login coordinator key (`contributors_login_job_key`), capped at
+  `MAX_CONTRIBUTOR_LOGIN_JOBS` (`429` `too_many`), and `readers_own` budget so clicking
+  a contributor never waits behind background batches.
+  The server never reads that choice off a body’s shape: a view’s automatic batch can
+  hold one login and no commit, and it waits for every hold an automatic ask waits for.
+- **A view asks for what its rows lack.** The Contributors tab and Overview’s Top
+  Contributors each keep one standing ask (`createIdentityAsk` in
+  `builtin_plugins/folder/contributors-model.js`) for the commits and logins their rows
+  still lack (`collectEnrichmentTargets`, the selected contributor’s first, so a capped
+  batch always names the row a reader chose).
+  A question is put once, and again only when the snapshot names another hold than the
+  answer to it did, so the answer to one POST never starts the next, and a view answered
+  with a failed job asks again when that job’s backoff lifts; nothing is sent while a
+  job runs or a hold stands.
+  A hold is noticed while it stands, so the backoff a reader’s failed Retry or Refresh
+  leaves is not missed.
+  A reader’s Retry is an ask of its own and leaves the standing ask as it is.
+  So is a Refresh, which names only the first rows a batch holds
+  (`CONTRIBUTORS_ENRICH_BATCH_SIZE`): once the tab’s Refresh is answered, the standing
+  question is put again where it names a row the Refresh could not (`refreshForReader`),
+  so a contributor past the first batch whose commit GitHub lacked is asked about again
+  and not left until the tab next comes into view.
+  That question carries no `retry`, so the server skips a commit while GitHub’s answer
+  that it lacks it is younger than `ABSENT_COMMIT_FRESH_FOR_S`: a Refresh sooner than
+  that leaves the row as it is.
+  A Refresh that failed forgets nothing, and Overview’s Refresh names every row it has.
+  How an ask ended is what the projection says of that run (`refreshRun`,
+  [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
+  taken, a request that failed or was aborted with nothing in its place stays asked for
+  the hold it was sent under, and only an ask another overtook is forgotten and put
+  again. The handle’s state at that moment cannot say, because both surfaces hold one
+  projection and its subscribers are told before the asker is: read there, each view’s
+  failed request looked like the other’s ask on its way, and the two sent theirs again
+  without end. The view in view asks as the reader’s page; one kept behind another tab
+  asks `speculative`, from the share for work nobody is looking at, and asks afresh when
+  it comes into view, since a refusal from that share alone names no hold.
+  A batch that `joined` a running job was dropped, because a job reads only what its own
+  ask named, so the `"github-contributors"` source (`static/plugin-sdk-views.js`) sends
+  it again once a poll shows that job ended; a contributor’s own lookup joins only a job
+  for the same contributor.
+  Each such send follows a wait and spends one of the run’s polls
+  (`PROJECTION_MAX_POLLS`), so a repository that other pages keep busy ends the wait as
+  a job that never ends does, with the notice and Retry.
+  The browser keeps no record of which targets a job took: the server alone knows.
+  The `identities` parts of `tests/dom/contributors-session.js` and
+  `tests/dom/repo-pulse-session.js` run both surfaces against
+  `tests/dom/contributors-recorded-server.js`, which answers as these routes do, and the
+  `failures` part of the first mounts both on one projection and fails their requests.
+- **Unlinked is GitHub’s answer, never the lack of one.** A row reads **Unlinked** only
+  where `attributions_by_oid` holds null under its sample commit.
+  A row with no key there is `unknown` (`ContributorIdentity`): not asked yet, being
+  asked, held, failed, or a commit GitHub does not have, and it says nothing.
 
 ## Repository Activity and Release Notes
 
@@ -1306,7 +1409,110 @@ in `repo_ops` (`catalog.sqlite3`, under `repo_activity:<reader>`), decoupled fro
   `is_activity_merge` merge OIDs for Tier 1 squash-merge pairing, reporting
   `covers_since`, and superseding fallback `("refs", "ref-moved")` via
   `supersedes_kinds` while `state` is `ready`), sharing one request-scoped read-only
-  SQLite snapshot.
+  SQLite snapshot. With no activity cached, `github-activity` is `held`, its `reason` the
+  hold’s, when the [refresh hold](#refresh-holds) would refuse the automatic ask, and
+  `pending` only when that ask would go ahead.
+
+## Refresh Holds
+
+Repository metadata, activity, releases, and contributors each say in their envelope
+when an automatic ask would be refused, so no reader infers work on its way from
+`absent`. `hold` is null when the ask would go ahead, and otherwise one `RefreshHold`
+(`repository_snapshot.py`): `reason` and `retry_at`, when the next attempt is due, or
+null when nothing names it.
+
+- **One verdict.** `snapshot_verdict` decides both the ask (`refresh_wanted` is its
+  `due`) and the hold, so the two cannot disagree.
+  It reads a rate hold (`rate_limit`, until the reset GitHub named), then `retry`, then
+  the stamp: a failure younger than its freshness window is `backoff` until the window
+  lifts. Past those, the governor’s `gh_budget.admission` refuses below the background
+  floor (`budget_floor`, until the last resource below it resets) or past the self
+  ceiling (`self_ceiling`). `HOLD_REASONS` maps the governor’s reasons, and `HoldReason`
+  lists every one.
+- **Reads stay offline.** The GET computes the automatic ask’s hold from what it already
+  reads and the in-process governor, with no `gh` call; an envelope whose job runs
+  (`refreshing`) names no hold.
+  Each ETag covers `hold`. Activity and releases also add the core budget’s admission to
+  the token that keys their read memo, so a hold that begins or lifts rebuilds the
+  envelope, and `/api/updates` with it.
+- **The hold answers the page’s own automatic ask.** Every envelope, a POST’s as well as
+  a read’s, names the hold the page’s non-speculative automatic ask would meet, whoever
+  asked: each builder computes it (`envelope_hold`, `refresh_hold`, `_verdict_at`) and
+  takes no verdict, so no handler can pass it another ask’s. A speculative warm-up
+  refused by its own share (`SPECULATIVE_CORE_PER_HOUR`) or a reader’s retry learns its
+  own verdict from `refresh`; the envelope it is answered with leaves the page that asks
+  next unheld. `tests/test_github_refresh_holds.py` holds both.
+- **Readers paint from one answer.** `mb.refreshWork` (`static/plugin-sdk-views.js`)
+  reads a handle as `in_flight` only while its own request is pending or refreshing or
+  the envelope’s job runs, `failed` when its request failed, and `held` when the
+  envelope names a hold; nothing else is work on its way.
+  `controls.track` keeps a projection reading `refreshing` from its GET until the
+  automatic POST that GET started answers, so no paint falls between them, and no
+  longer: a reset that aborts the POST takes its count with it.
+  Under a hold the header standing paints nothing, and the Pulse panel, Activity, and
+  Contributors say why with `refreshHoldText`, which words a rate limit as
+  `rateLimitText` does.
+  The Contributors tab’s GitHub data is its rows’ accounts, and its snapshot is `stale`
+  on pull request counts alone, so it counts that data missing, and says a hold or a
+  failure with Retry, while rows wait for an answer and none shows one
+  (`describeContributorsView`). Both take the envelope’s stamp and say its time as the
+  reader’s clock does (`nextAttemptTime`), so no surface formats it or prints the ISO
+  string. `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold,
+  and only an automatic one: the server alone judges a reader’s own ask, the first
+  lookup of a contributor’s own page among them.
+  What that page asks again by itself stops at the gate too, because the server would
+  let a `selected` lookup through the `backoff` its last failure left.
+- **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
+  `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source
+  names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
+  again then, behind what it shows, while a surface holds it and the page is shown, and
+  whenever a surface takes it; a hold that names no time (`self_ceiling`) is read again
+  only then ([Revalidation](arch-object-model.md#revalidation)).
+- **A source’s automatic ask is made once for each hold its answers name.** Each of the
+  four sources keeps one standing ask (`createStandingAsk` in
+  `static/plugin-sdk-views.js`) for the refresh it starts by itself, and counts a
+  reader’s Retry and a view’s ask sent through it as that ask.
+  An ask is due when the snapshot names another hold than the last answer did, so the
+  read after a lift asks again, whether the server held the ask or started a job that
+  failed and left a `backoff`. An answer whose job runs is judged by the first envelope
+  that says the job ended.
+  That envelope must be read while the `backoff` stands, since one read after the lift
+  names no hold. So the page does not ask again after a failure it first reads of later
+  than that, as when the reader was elsewhere meanwhile, nor after a job it stopped
+  following, one that outlasted the polls (`PROJECTION_MAX_POLLS`) or was lost with the
+  server; there it takes a Retry or a reload.
+  The same answer names the same hold, so the answer to one POST never starts the next,
+  and a server that goes on naming a hold the page’s clock has passed is read again and
+  not asked again. An ask is judged by its own request alone: one aborted before its
+  answer is forgotten, one whose request failed stays asked for the hold it was sent
+  under, and nothing is sent because a request settled.
+  So a server that cannot answer is read again only as the store retries a read that was
+  due ([Revalidation](arch-object-model.md#revalidation)), at a widening interval, and
+  is asked nothing until a read succeeds.
+  A view’s ask for its rows’ GitHub identities is the view’s own
+  ([Contributors](#contributors)).
+- **Every request of a source has a deadline.** Each read and each ask of the four
+  sources is sent through `githubRequest` (`static/plugin-sdk-views.js`), which gives it
+  `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` over `errors.withRequestDeadline`, the body
+  included. A request the server never answers therefore ends as a failed one: the
+  surface says a failure with Retry in place of work on its way, and what follows is
+  what follows a refused connection, nothing by itself and a read that was due retried
+  at the store’s widening interval.
+  The deadline rejects with a `TimeoutError`, which the store takes for a failure and
+  shows as one: the run ends `failed`, and a view’s ask given up there stays asked
+  ([Contributors](#contributors)). An abort leaves no error on the projection, so a
+  deadline that aborted would end with nothing said on the page.
+  A surface that goes still ends its request at once.
+  Neither answer waits for GitHub, so the bound is what the server can take to read the
+  store: the comment beside the constant says which waits, and
+  `tests/test_github_source_deadline.py` reads them off the routes and holds the
+  constant above them.
+  `tests/dom/github-source-deadline-session.js`
+  (`cli-ui-github-source-deadline.tryscript.md`) leaves each kind of request unanswered
+  on a recorded clock.
+  The Git projections registered beside these sources send their requests with no
+  deadline of the page’s: their routes run Git, each command under the server’s own
+  timeout.
 
 ## Background Prefetch
 
@@ -1475,14 +1681,52 @@ failure:
 
 ## Clearing the Cache
 
-`POST cache-clear` takes an empty object and removes every entry of the source’s `pulls`
-directory (`clear_pulls` in `pull_record.py`), including `catalog.sqlite3` (with its WAL
+`POST cache-clear` takes an empty object and removes every entry of the build’s provider
+store (`clear_pulls` in `pull_record.py`), including `catalog.sqlite3` (with its WAL
 sidecars, statuses, operational tables, and `blob_meta`) and `blobs/`, closing pooled
-SQLite connections and clearing process-local fallback caches under the source’s
+SQLite connections and clearing process-local fallback caches under the store’s
 maintenance `DirLock`; each is fetched again when next wanted.
-The source’s own records, its store, and the store’s manifest bank stay.
+The one entry it leaves is the record that it ran, `format.json` (`StoreBirth` in
+`provider_seed.py`), written under the same lock before anything is removed.
+A store with that record is born and empty, so nothing is carried into it again, and a
+list fetched before the latest Reset any store of the source records is carried into no
+store: what a reader cleared is fetched from GitHub, in this version and in a later one.
+What another version of Metabrowser saved for the repository stays, in `pulls/` or in
+another format’s store, as do the source’s own records, its Git store, and that store’s
+manifest bank.
+A Reset run in another version likewise clears that version’s store alone,
+and does not reach one this build has already carried into.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
-command to paste (`cache_clear_command` in `gh_lists.py`).
+command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remedy
+`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`).
+
+In the browser, **Reset saved data** is the page’s one reset,
+`window.metabrowser.savedGitHubData` (`createSavedDataReset` in
+`static/plugin-sdk-views.js`), which owns the route, the button’s label, and the
+sentence a failed reset says.
+Every surface that offers it (the Overview, Pulse, Activity, and Contributors notices,
+the Pulls tab, `/pulls`, and the pull request page) presses that reset, and presses on
+several surfaces at once send one `POST`. When the clear answers, the reset tells every
+surface that shows saved GitHub data, whichever was pressed, and each asks again: the
+store restarts the `repo-metadata`, `github-contributors`, `github-activity`, and
+`github-releases` projections (`restartProjections`), a held one with an explicit retry
+past whatever answer was on its way and an idle one dropped so its next read is fresh;
+the Pulls lists drop what they hold and every read on its way and ask for a refresh; the
+pull request page drops its envelope and asks for its record; and the stack page drops
+its tag and member asks and reads again.
+A surface that went unsubscribes.
+A clear the server refuses, or one that never reaches it, asks nothing more, and each
+surface pressed says the fixed sentence, never the server’s words, with its button back.
+The reset answers once the projections it restarted have, and each of their requests has
+a deadline ([Refresh Holds](#refresh-holds)), so a server that stops answering after the
+clear holds no button: the reset answers at that deadline and the surface says a
+failure. A clear under a hold asks under it as any other ask does: a rate limit holds
+even the restart’s retry, so every folder surface says it; any other hold lets the retry
+past and holds only Contributors, whose restart only reads.
+No surface shows a skeleton then, since nothing is on its way, and each hold’s Retry is
+its notice painter’s button.
+`tests/dom/github-saved-data-reset-session.js`
+(`cli-ui-github-saved-data-reset.tryscript.md`) runs it across every surface.
 
 ## Routes
 
@@ -1508,6 +1752,16 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `guided-review` | `GET` | One ordered step and its excerpts from the cached PR description and pinned comparison |
 | `pulls` | `GET` | A catalog window, or a search with `q` |
 | `pulls-refresh` | `POST` | The catalog job, and the scan of every open pull request’s status when it is due |
+| `issues` | `GET` | A filtered, sorted Issues catalog window with facets, or Quick Search completions with `mode=quick` |
+| `issues-refresh` | `POST` | The resumable Issues catalog scan and bounded closed-issue backfill job |
+| `issue` | `GET` | One cached GitHub issue’s envelope, labels lookup, and pull-request redirect hint |
+| `issue-refresh` | `POST` | That issue’s conditional REST and optional 1-point GraphQL enrichment refresh |
+| `issue-markdown` | `GET` | One text of a cached issue record (`body` or `issue_comment/<id>`), rendered inert |
+| `issue-timeline` | `POST` | Conversation’s bounded timeline of comments, lifecycle, label, assignment, and cross-reference events |
+| `issues-prefetch` | `GET`, `POST` | The background issue prefetch lane’s report, or a new speculative queue for it |
+| `pull-commits` | `GET` | A pull request’s ordered commit list (local Git first, conditional REST fallback) |
+| `pull-commits-refresh` | `POST` | That commit list’s single-flight refresh |
+| `pull-commit-comparison` | `GET` | Single-commit diff comparison for one commit admitted by a pull request’s comparison |
 | `pull-files` | `GET` | A pull request’s changed files |
 | `pull-files-refresh` | `POST` | That list’s refresh |
 | `pull-files-summary` | `GET` | What each named pull request’s cached list of changed files sums to, for its row’s change line |
@@ -1533,12 +1787,13 @@ and the [Parity Registry](arch-parity-registry.md) names each route’s golden.
 | `status` | `POST` | [The GitHub status check](#the-github-status-check): `gh`, the account, its scopes, and one state |
 | `gh-requests` | `GET` | [What was asked of GitHub](#the-request-report), from the event log: the calls by lane, budget, and job, their cost, latency, and concurrency, how long each waited for a slot, which lanes went ahead of which, and which reads repeated |
 
-The plugin registers three views: `pull-request`, which the shell mounts at `/pull/<n>`,
+The plugin registers four views: `pull-request`, which the shell mounts at `/pull/<n>`,
 `/pull/<n>/conversation`, `/pull/<n>/files`, `/pull/<n>/guided`, and `/pull/<n>/checks`
 (`pull-page.js`); `pull-stack`, a native stack’s page at `/stack/<n>`,
 `/stack/<n>/guided`, `/stack/<n>/docs`, and `/stack/<n>/changes[/<path>]`
-(`stack-page.js`); and `pull-request-list`, the Pulls tab and `/pulls`
-(`pulls-panel.js`). Their visual rules are in the
+(`stack-page.js`); `pull-request-list`, the Pulls tab and `/pulls` (`pulls-panel.js` and
+`pulls-page.js`); and `issue-list`, the Issues tab and `/issues` (`issues-panel.js` and
+`issues-page.js`). Their visual rules are in the
 [interface reference](arch-plugin-github-interface.md#the-pulls-tab).
 
 ### The Stack Page

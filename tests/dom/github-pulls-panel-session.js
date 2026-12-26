@@ -25,6 +25,7 @@ const recorded = Object.assign(
   {},
   ...[
     "github-pulls-panel-responses.json",
+    "github-pulls-failures-responses.json",
     "github-pulls-catalog-window-responses.json",
     "github-pulls-catalog-prefix-responses.json",
   ].map((name) => JSON.parse(fs.readFileSync(path.join(repoRoot, "tests/fixtures", name), "utf8"))),
@@ -39,6 +40,9 @@ const answers = Object.values(recorded).filter((answer) => answer.body?.rows !==
 const whole = answers.map((answer) => heldRows(answer.body.rows));
 for (const [index, answer] of answers.entries()) {
   answer.body.rows = whole[index];
+  if (answer.body.facets && typeof answer.body.facets.same_as === "string") {
+    answer.body.facets = recorded[answer.body.facets.same_as].body.facets;
+  }
 }
 const panelPath = path.join(repoRoot, "src/metabrowser/builtin_plugins/github/pulls-panel.js");
 // A list of changed files as the route answered it, for the row whose page is shown.
@@ -160,7 +164,6 @@ function createPage() {
     },
     now: () => clock.now,
     isVisible: () => visible,
-    formatTime: (iso) => new Date(iso).toISOString(),
     formatCount: (count) => count.toLocaleString("en-US"),
     render(next) {
       model = next;
@@ -564,7 +567,6 @@ async function run() {
       rows: answer.body.rows.map((row) => panel.describeRow(row)),
       rowsVersion: 1,
       nowMs: Date.parse(answer.body.fetched_at) + 30_000,
-      formatTime: (iso) => new Date(iso).toISOString(),
       formatCount: (count) => count.toLocaleString("en-US"),
       more: false,
       error: null,
@@ -601,68 +603,94 @@ async function run() {
     failures[name.slice("failed ".length)] =
       `${model.status} | ${op.state} | ${action} | details=${op.details !== null} | ${op.text}`;
   }
-  // Reset saved data on `newer_cache`: 409 ignores body text, 200 clears and re-fetches.
+  // Reset saved data on `newer_cache`, through the page's one reset that both lists share, as
+  // the Pulls tab and `/pulls` do: a refusal says the fixed sentence on the list pressed and
+  // reads nothing; presses on both lists clear once, and each list asks for its refresh.
   {
-    const resetCalls = [];
-    const resetPage = createPage();
-    const origRequest = resetPage.deps.request;
-    resetPage.deps.request = (method, route, options = {}) => {
-      resetCalls.push({ method, route, body: options.body });
-      if (route === "/api/plugin/github/cache-clear") {
-        if (resetCalls.filter((c) => c.route === route).length === 1) {
+    const nodeAssert = require("node:assert/strict");
+    const storeApi = require("./sdk-sandbox.js").createSdkSandbox().MetabrowserObjectStore;
+    const clears = [];
+    let clearStatus = 409;
+    const savedData = storeApi.createSavedDataReset(storeApi.createObjectStore(), {
+      async fetch(route, init) {
+        clears.push({ route, method: init.method, body: init.body });
+        return {
+          ok: clearStatus === 200,
+          status: clearStatus,
+          json: async () =>
+            clearStatus === 200
+              ? { cleared: 1, source: "https://github.com/octo/demo" }
+              : { error: "SECRET_CACHE_CLEAR_ERROR", code: "cache_unwritable" },
+        };
+      },
+    });
+    /** A list whose refresh asks answer at once, as a started job does. */
+    const list = () => {
+      const page = createPage();
+      const asks = [];
+      const read = page.deps.request;
+      page.deps.savedData = savedData;
+      page.deps.request = (method, route, options = {}) => {
+        if (route === "/api/plugin/github/pulls-refresh") {
+          asks.push(options.body);
           return Promise.resolve({
-            status: 409,
+            status: 202,
             etag: null,
-            body: { error: "SECRET_CACHE_CLEAR_ERROR", code: "cache_unwritable" },
+            body: { refresh: "started", pulls: { ...recorded.absent.body, refreshing: true } },
           });
         }
-        return Promise.resolve({
-          status: 200,
-          etag: null,
-          body: { cleared: 1, source: "https://github.com/octo/demo" },
-        });
-      }
-      if (route === "/api/plugin/github/pulls-refresh") {
-        return Promise.resolve({
-          status: 202,
-          etag: null,
-          body: { refresh: "started", pulls: { ...recorded.absent.body, refreshing: true } },
-        });
-      }
-      return origRequest(method, route, options);
+        return read(method, route, options);
+      };
+      const ctrl = panel.createPullsController(page.deps, { filter: "all", current: null });
+      return { page, asks, ctrl };
     };
-    const nodeAssert = require("node:assert/strict");
-    const resetCtrl = panel.createPullsController(resetPage.deps, { filter: "all", current: null });
-    void resetCtrl.start({ shown: true });
+    const tab = list();
+    const pullsPage = list();
+    for (const { page, ctrl } of [tab, pullsPage]) {
+      void ctrl.start({ shown: true });
+      await settle();
+      await page.answer(recorded["failed newer_cache"]);
+    }
+    for (const { ctrl } of [tab, pullsPage]) {
+      nodeAssert.equal(ctrl.model().connection?.action, "reset_data");
+      nodeAssert.deepEqual(ctrl.model().operation?.action, {
+        kind: "activate",
+        label: "Reset saved data",
+        disabled: false,
+      });
+    }
+    const said = pullsPage.ctrl.model().connection?.text;
+    await tab.ctrl.resetSavedData();
     await settle();
-    await resetPage.answer(recorded["failed newer_cache"]);
-    await settle();
-    nodeAssert.equal(resetCtrl.model().connection?.action, "reset_data");
-    nodeAssert.deepEqual(resetCtrl.model().operation?.action, {
-      kind: "activate",
-      label: "Reset saved data",
-      disabled: false,
-    });
-    await resetCtrl.resetSavedData();
-    await settle();
-    nodeAssert.equal(resetCtrl.model().connection?.text, "Could not reset saved GitHub data.");
+    nodeAssert.equal(tab.ctrl.model().connection?.text, "Could not reset saved GitHub data.");
     nodeAssert.ok(
-      !resetCtrl.model().connection.text.includes("SECRET_CACHE_CLEAR_ERROR"),
+      !tab.ctrl.model().connection.text.includes("SECRET_CACHE_CLEAR_ERROR"),
       "reset error must ignore server body text",
     );
-    nodeAssert.equal(resetCtrl.model().connection?.action, "reset_data");
-    await resetCtrl.resetSavedData();
+    nodeAssert.equal(tab.ctrl.model().connection?.action, "reset_data");
+    nodeAssert.equal(pullsPage.ctrl.model().connection?.text, said, "the other list says its own");
+    nodeAssert.deepEqual(
+      [tab.asks.length, pullsPage.asks.length],
+      [0, 0],
+      "a refusal reads nothing",
+    );
+    clearStatus = 200;
+    await Promise.all([tab.ctrl.resetSavedData(), pullsPage.ctrl.resetSavedData()]);
     await settle();
-    const clearCalls = resetCalls.filter((c) => c.route === "/api/plugin/github/cache-clear");
-    nodeAssert.equal(clearCalls.length, 2);
-    nodeAssert.deepEqual(clearCalls[0], {
-      method: "POST",
-      route: "/api/plugin/github/cache-clear",
-      body: {},
-    });
-    const refreshCalls = resetCalls.filter((c) => c.route === "/api/plugin/github/pulls-refresh");
-    nodeAssert.equal(refreshCalls.length, 1, "200 cache-clear must trigger a fresh pulls-refresh");
-    resetCtrl.dispose();
+    nodeAssert.deepEqual(clears, [
+      { route: "/api/plugin/github/cache-clear", method: "POST", body: "{}" },
+      { route: "/api/plugin/github/cache-clear", method: "POST", body: "{}" },
+    ]);
+    for (const { asks, ctrl } of [tab, pullsPage]) {
+      nodeAssert.deepEqual(asks, [{ state: "all", target: 500, retry: true }]);
+      nodeAssert.notEqual(ctrl.model().connection?.action, "reset_data");
+    }
+    // A list that went hears no later reset; the one left reads again.
+    pullsPage.ctrl.dispose();
+    nodeAssert.equal(await savedData.reset(), true);
+    await settle();
+    nodeAssert.deepEqual([tab.asks.length, pullsPage.asks.length], [2, 1]);
+    tab.ctrl.dispose();
   }
   for (const [name, context] of [
     ["a server with no GitHub repository", {}],

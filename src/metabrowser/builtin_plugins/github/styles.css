@@ -18,16 +18,16 @@
   --github-pull-rhythm: 20px;
   /* The column includes the pane gutter on each side. */
   --page-reading-gutter: var(--content-padding-x);
-  /* The box the header's corner is placed in (below). */
   position: relative;
   display: flex;
   flex-direction: column;
   padding: 0;
   color: var(--text);
+  container-type: inline-size;
 }
 /* The state and ages sit `--page-title-gap` below the title. The shared page header
-   spaces and centers the remaining lines in a shared row envelope. The top pad aligns
-   the title's first line with the corner control.
+   spaces and centers the remaining lines in a shared row envelope. The top pad is a view
+   header's (`--view-header-padding-top`).
 
    The header's box is decided at first paint: each row is one line in every state and on
    every tab, and the title its own one or two, so the tab bar under it never moves between
@@ -43,6 +43,16 @@
 .github-pull-header {
   padding: var(--view-header-padding-top) var(--content-padding-x) var(--page-header-end-padding);
 }
+/* The title and, on its last line beside the number, View on GitHub (docs/design-system.md,
+   "View on GitHub"). The row holds the empty second line, not the title, and packs both at
+   its top, so a held one-line title keeps the button beside it. */
+.github-pull-title-row {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  place-content: start;
+  align-items: end;
+  column-gap: 8px;
+}
 /* A cold header seen with its title "Pull request #7", held at two lines (below) for want
    of the Pulls tab's row to title it with, has the record's title keep the two lines for
    the page's life (pull-page.js, `holdColdPage`), so a record read slower than the quiet
@@ -52,24 +62,18 @@
    their own lines. Measured in Chrome 152 at 560 px before the hold, 2026-11-18: a one-line
    title's slow landing moved the tab bar up 30 px, from 240 to 210, and with no labels row
    to keep, 56 px, to 184. */
-.github-pull-title-held > .github-pull-title {
-  min-height: 2lh;
+.github-pull-title-held .github-pull-title-row,
+.github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
+  min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
-/* The header's corner, its View on GitHub button (pull-page.js; docs/design-system.md, "View
-   on GitHub"), is a view header's, `.view-header-end` in static/styles.css, placed in the
-   page rather than in the header: the page is as wide as the main view, so the button is at
-   the same insets from the title's first line and the page's right edge as a file's and a
-   folder's from theirs, on the title's baseline, and where it will be once the header is a
-   view header as wide as the view (mb-7t5s). The header is the
-   reading column, which in a wide pane ends left of the button; where it does not, the
-   title leaves the button its room, less the space beside the column: the page's width,
-   `100cqi` of the main view, which is the query container, less the header's, the title's
-   `100%` and the header's pads. */
-.github-pull-header:has(> .view-header-end[data-counterpart]) > .github-pull-title {
-  padding-inline-end: max(
-    0px,
-    var(--view-header-corner-room) -
-    (100cqi - 100% - 2 * var(--content-padding-x))
+.github-pull-title-row > .view-header-end {
+  margin-block-end: calc(
+    (
+      var(--page-title-font-size) *
+      var(--page-title-line-height) -
+      var(--view-header-counterpart-height)
+    ) /
+    2
   );
 }
 /* A page mounted with no record in hand holds its cold header and tab column out of sight
@@ -117,13 +121,11 @@
   line-clamp: 2;
   overflow: hidden;
 }
-/* The title while the record is on its way, "Pull request #7", holds the record's two
-   lines, the most a record's title takes, and is cut short there. Where the title leaves the
-   corner's button its room in a narrow pane it wrapped to three: at 320 px, 90 px tall where
-   a record's title is 60, so the tab bar moved 30 px as the record landed (Chrome 152,
-   mb-4wqh). */
+/* The title while the record is on its way, "Pull request #7", is cut short at the record's
+   two lines, the most a record's title takes, which its row holds (above). In a narrow pane
+   it wrapped to three beside the button: at 320 px, 90 px tall where a record's title is 60,
+   so the tab bar moved 30 px as the record landed (Chrome 152, mb-4wqh). */
 .github-pull-title:not(.github-pull-title-with-state) {
-  min-height: 2lh;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -324,12 +326,9 @@
 /* The pull request's state leads the row of its ages (mb-4ydo): the badge, as wide as the
    widest state's (`.github-pull-state-slot`), then when it was opened, updated, merged, or
    closed and Browse code, and at its right end the stack chip's (mb-646g, mb-dwha), which
-   ends the row at the content edge, under the end of the title's number where the title
-   leaves the corner's button no room: nothing comes after it, since the page has no Refresh
-   of its own (mb-ablv). The row keeps the room the title leaves the button: the title's
-   150 px taken from the row too cut the ages to nothing and clipped Browse code at 420 and
-   560 px (Chrome, CI run 45571746432). One line in
-   every state: the badge's box and the ages' line are both 18 px in Chrome 152, the stack's
+   ends the row at the content edge, never before the end of the title's number: nothing
+   comes after it, since the page has no Refresh of its own (mb-ablv). One line in every
+   state: the badge's box and the ages' line are both 18 px in Chrome 152, the stack's
    strut holds the row at a chip's height, and a page with no record yet holds the line with
    no badge. The row positions the stack's menu, which hangs from its end. */
 .github-pull-opened {
@@ -363,7 +362,7 @@
 }
 /* The ages give way first, cut short with an ellipsis, and Browse code after them stays
    whole, down to 420 px with ages of a record's length, measured when View on GitHub stood
-   beside it too, before it moved to the header's corner; below that the ages have no width
+   beside it too, before it moved out of the row; below that the ages have no width
    left and the links are clipped at the row's end. Cut at the row's end, with
    Refresh's slot there, the row drew Browse code "…" from 560 px for an open pull request,
    and lost it from 580 px for a merged one, with every age whole (Chrome 152). */
@@ -377,8 +376,9 @@
   flex: none;
   white-space: pre;
 }
-/* The header's links, but not the button in its corner, a chip that takes a chip's ink,
-   hover, and focus ring; `:where` keeps the exclusion from adding to the specificity. */
+/* The header's links, but not the View on GitHub button after the title, a chip that takes
+   a chip's ink, hover, and focus ring; `:where` keeps the exclusion from adding to the
+   specificity. */
 .github-pull-header a:not(:where(.view-header-end *)),
 .github-pull-card-head a,
 .github-pull-checks a {
@@ -793,7 +793,35 @@
 .github-pull-commit-subject {
   flex: 1 1 12em;
   overflow-wrap: anywhere;
+  color: var(--text);
   font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+.github-pull-commit-subject:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+.github-pull-commit-subject:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.github-pull-commit-actor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+}
+.github-pull-commit-actor .actor-identity {
+  gap: 0;
+}
+.github-pull-commit-actor .actor-identity > .actor-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .github-pull-commit-id {
   white-space: nowrap;
@@ -1151,12 +1179,19 @@
   --github-pull-draft: oklch(49.5% 0.0215 252);
   --github-pull-merged: oklch(56.3% 0.207 296);
   --github-pull-closed: oklch(55.2% 0.205 26);
+  /* Issue states share GitHub's hues with Pulls: open green, completed purple, not-planned gray. */
+  --github-issue-open: oklch(52.4% 0.14 148);
+  --github-issue-completed: oklch(56.3% 0.207 296);
+  --github-issue-not-planned: oklch(49.5% 0.0215 252);
 }
 [data-theme="dark"] {
   --github-pull-open: oklch(69.5% 0.18 148);
   --github-pull-draft: oklch(67.7% 0.0155 252);
   --github-pull-merged: oklch(68.8% 0.178 296);
   --github-pull-closed: oklch(66.5% 0.2 26);
+  --github-issue-open: oklch(69.5% 0.18 148);
+  --github-issue-completed: oklch(68.8% 0.178 296);
+  --github-issue-not-planned: oklch(67.7% 0.0155 252);
 }
 .github-pull-badge[data-state="open"],
 .github-pull-state-icon[data-state="open"] {
@@ -1174,37 +1209,55 @@
 .github-pull-state-icon[data-state="closed"] {
   color: var(--github-pull-closed);
 }
-/* A Pulls row's icon in the tree's icon slot, at the app's one glyph size. */
-.github-pull-state-icon {
+.github-issue-badge[data-state="open"],
+.github-issue-state-icon[data-state="open"] {
+  color: var(--github-issue-open);
+}
+.github-issue-badge[data-state="completed"],
+.github-issue-state-icon[data-state="completed"] {
+  color: var(--github-issue-completed);
+}
+.github-issue-badge[data-state="not_planned"],
+.github-issue-state-icon[data-state="not_planned"] {
+  color: var(--github-issue-not-planned);
+}
+/* A Pulls or Issues row's icon in the tree's icon slot, at the app's one glyph size. */
+.github-pull-state-icon,
+.github-issue-state-icon {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   width: var(--tree-icon-slot);
 }
-.github-pull-state-icon svg {
+.github-pull-state-icon svg,
+.github-issue-state-icon svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
-/* PR titles, list rows, status labels and stack links use the shell's text-adjacent
+/* PR and issue titles, list rows, status labels and stack links use the shell's text-adjacent
    optical alignment. Only ink moves; slots, badges and their hit targets do not.
    Badge glyphs align via --badge-icon-vertical-align instead of translate, and standalone
    20x20 wide-row cells sit already centered with no offset. */
 .github-pull-state-icon > svg,
+.github-issue-state-icon > svg,
 .github-pull-readiness-icon > svg,
 .github-pull-stack-icon > svg {
   translate: 0 var(--text-icon-offset-y);
 }
 .github-pull-wide-state > .github-pull-state-icon > svg,
+.github-issue-wide-state > .github-issue-state-icon > svg,
 .github-pull-wide-readiness > .github-pull-readiness-icon > svg {
   translate: none;
 }
 /* Center the title-size glyph in the first line even when the title wraps. */
-.github-pull-title > .github-pull-state-icon {
+.github-pull-title > .github-pull-state-icon,
+.github-pull-title > .github-issue-state-icon {
   width: 1em;
   height: 1lh;
 }
-.github-pull-title > .github-pull-state-icon svg {
+.github-pull-title > .github-pull-state-icon svg,
+.github-pull-title > .github-issue-state-icon svg {
   width: 1em;
   height: 1em;
 }
@@ -2427,7 +2480,7 @@
 
 /* ── The stack page (stack-page.js; docs/design-system.md, "The Stack Page") ──
    A pull request's page made of the parts a stack has, on the pull request page's own
-   classes: its header's title, corner, row of ages, author's row, branches, labels,
+   classes: its header's title and its button, row of ages, author's row, branches, labels,
    status, size, and Diff summary rows, its tab bar, and its diff's hold. What is here is
    what a pull request's page has no part for: the tally of the members' states, which
    leads the row of ages where a pull request's one badge is; the comma between the
@@ -2585,9 +2638,19 @@
   background: var(--bg);
 }
 .github-pulls-page-status {
-  padding: var(--nav-metadata-padding-y) var(--pane-header-padding-x);
+  padding-block: var(--nav-metadata-padding-y);
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
   border-bottom: 1px solid var(--border);
   color: var(--muted);
+}
+.github-pulls-page > .github-pulls-advisory {
+  margin-block: var(--nav-metadata-padding-y);
+  margin-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px)) var(--content-padding-x);
+}
+.github-pulls-page .mb-object-row--wide-row {
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
 }
 .github-pulls-page-body {
   display: flex;
@@ -2612,18 +2675,30 @@
   width: 20px;
   height: 20px;
 }
-.github-pull-wide-number {
+.github-pull-wide-number,
+.github-issue-wide-number,
+.github-issue-row-number {
   flex: none;
-  color: var(--muted);
+  color: var(--text);
   font-weight: var(--pull-number-weight);
   font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
 }
-.github-pull-wide-title-text {
+.github-pull-wide-title-text,
+.github-issue-wide-title-text {
   min-width: 0;
   overflow: hidden;
+  color: var(--text);
+  font-weight: var(--weight-bold);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.github-issue-wide-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 .github-pull-wide-labels {
   display: inline-flex;
@@ -2672,4 +2747,990 @@
 .github-pulls-filter-count {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
+}
+
+/* ── Shared GitHub list toolbar (`/issues` and `/pulls`) ─────────────────────────────────── */
+
+.github-list-toolbar-host {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.github-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--content-padding-x);
+  padding-inline-start: calc(var(--content-padding-x) + var(--reading-inset, 0px));
+}
+.github-list-search-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 20rem;
+  align-items: center;
+  min-width: 180px;
+}
+.github-list-search-input {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 26px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  font: inherit;
+}
+.github-list-search-input:focus {
+  outline: none;
+  border-color: var(--link);
+}
+.github-list-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+.github-list-search-clear:hover {
+  color: var(--text);
+}
+.github-list-search-clear > svg {
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+  display: block;
+}
+.github-list-search-clear[hidden] {
+  display: none;
+}
+.github-list-filters {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.github-list-density-group {
+  margin-left: auto;
+}
+
+/* ── Shared row metadata pills, assignees, comments, and compact density ─────────────────── */
+
+.github-label-overflow {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  color: var(--muted);
+  font-size: var(--git-ref-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+}
+.github-issue-type-pill,
+.github-review-decision-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  font-size: var(--git-ref-font-size);
+  font-weight: var(--weight-medium);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  white-space: nowrap;
+}
+.github-review-decision-pill[data-review-tone="approved"] {
+  border-color: color-mix(in oklch, var(--status-success-text) 40%, var(--border));
+  color: var(--status-success-text);
+}
+.github-review-decision-pill[data-review-tone="changes"] {
+  border-color: color-mix(in oklch, var(--status-error-text) 40%, var(--border));
+  color: var(--status-error-text);
+}
+.github-review-decision-pill[data-review-tone="required"] {
+  border-color: color-mix(in oklch, var(--status-warning-text) 40%, var(--border));
+  color: var(--status-warning-text);
+}
+.github-issue-type-pill[hidden],
+.github-review-decision-pill[hidden] {
+  display: none;
+}
+.github-milestone-pill,
+.github-sub-issues-cue,
+.github-comment-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+.github-milestone-pill[hidden],
+.github-sub-issues-cue[hidden],
+.github-comment-count[hidden] {
+  display: none;
+}
+.github-inline-meta-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.github-inline-meta-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.github-assignee-stack {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.github-assignee-stack[hidden] {
+  display: none;
+}
+.github-assignee-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: -4px;
+  overflow: hidden;
+  border: 1px solid var(--bg);
+  border-radius: var(--radius-circle);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  font-weight: var(--weight-bold);
+}
+.github-assignee-avatar:first-child {
+  margin-left: 0;
+}
+.github-assignee-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.github-assignee-overflow {
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.github-age-verb {
+  color: var(--muted);
+  margin-right: 0.3em;
+}
+.github-role-badge {
+  margin-left: 4px;
+}
+
+/* ── Compact density modifier on `/issues` and `/pulls` ──────────────────────────────────── */
+
+.github-pulls-page[data-density="compact"] .mb-object-row {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* ── Issues sidebar panel (`issues-panel.js`) ────────────────────────────────────────────── */
+
+.github-issues-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.github-issues-entry {
+  min-width: 0;
+}
+.github-issues-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: var(--ui-row-height);
+  padding: 4px 12px 4px 10px;
+  border-left: 2px solid transparent;
+  color: var(--text);
+  font-size: var(--nav-font-size);
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-user-select: var(--toggle-user-select);
+  user-select: var(--toggle-user-select);
+}
+.github-issues-row:hover {
+  background: var(--hover-bg);
+}
+.github-issues-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  background: var(--hover-bg);
+}
+.github-issues-row.selected {
+  background: var(--highlight-bg);
+  border-left-color: var(--highlight-bar);
+}
+/* Mirror `.github-pulls-heading`: dedicated icon slot and 1lh height so the state glyph
+   centers against the first line of wrapping titles. */
+.github-issues-row-top {
+  display: grid;
+  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--github-pull-row-gap);
+  min-width: 0;
+}
+.github-issues-row-top > .github-issue-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1lh;
+}
+.github-issues-row-title {
+  min-width: 0;
+  color: var(--text);
+  font-weight: var(--weight-bold);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.github-issues-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: var(--github-pull-row-text-column);
+  color: var(--muted);
+}
+.github-issues-row-age {
+  margin-left: auto;
+}
+
+/* ── Shared Conversation, Sticky Bar, Reactions, Disclosures & Metadata Rail ────────────── */
+
+.github-detail-shell {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.github-detail-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.github-detail-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.github-metadata-rail {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.github-rail-narrow-disclosure {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  background: var(--sidebar-bg);
+  padding: 6px 10px;
+}
+
+.github-rail-narrow-summary {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.github-rail-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 12px;
+}
+
+.github-rail-narrow-disclosure:not([open]) + .github-rail-sections {
+  display: none;
+}
+
+@container (min-width: 68rem) {
+  .github-detail-layout {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 24px;
+  }
+  .github-detail-layout > .github-rail-slot,
+  .github-metadata-rail {
+    flex: 0 0 15rem;
+    width: 15rem;
+  }
+  .github-rail-narrow-disclosure {
+    display: none;
+  }
+  .github-rail-sections {
+    padding-top: 0;
+  }
+  .github-rail-narrow-disclosure:not([open]) + .github-rail-sections {
+    display: flex;
+  }
+}
+
+.github-rail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.github-rail-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.github-rail-heading {
+  margin: 0;
+  color: var(--muted);
+  font-weight: var(--weight-bold);
+}
+
+.github-rail-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.github-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.github-rail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.github-rail-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--chip-cluster-gap);
+}
+
+.github-rail-milestone {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.github-rail-progress {
+  height: 6px;
+  border-radius: var(--radius-tag);
+  background: var(--border);
+  overflow: hidden;
+}
+
+.github-rail-progress-fill {
+  height: 100%;
+  background: var(--github-issue-open);
+}
+
+.github-rail-relationships {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.github-rail-sublabel {
+  color: var(--muted);
+}
+
+.github-rail-participants {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.github-rail-participant-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.github-rail-participant-chip .actor-identity {
+  gap: 0;
+}
+
+.github-rail-participant-chip .actor-identity > .actor-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.github-rail-lock-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.github-sticky-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.github-sticky-header[hidden] {
+  display: none;
+}
+
+.github-sticky-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.github-sticky-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-sticky-number {
+  flex: none;
+}
+
+.github-sticky-subtitle {
+  margin-left: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.github-section-count {
+  margin-left: 6px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-pull [role="tab"][data-count]::after {
+  content: " " attr(data-count);
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-rail-slot[hidden] {
+  display: none;
+}
+
+@container (min-width: 68rem) {
+  .github-pull:has(> .github-rail-slot:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15rem;
+    column-gap: 24px;
+    align-items: start;
+  }
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-pull-header,
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-sticky-slot,
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .page-reading-column:has(> .tab-bar) {
+    grid-column: 1 / -1;
+  }
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-pull-body {
+    grid-column: 1;
+  }
+  .github-pull:has(> .github-rail-slot:not([hidden])) > .github-rail-slot {
+    grid-column: 2;
+  }
+}
+
+.github-edited-cue {
+  color: var(--muted);
+}
+
+.github-comment-permalink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.github-comment-permalink:hover {
+  text-decoration: underline;
+}
+
+.github-reactions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.github-reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  font-size: var(--git-ref-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+}
+
+.github-reaction-glyph {
+  line-height: 1;
+}
+
+.github-minimized-disclosure {
+  padding: 8px 14px;
+}
+
+.github-minimized-summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.github-minimized-body {
+  margin-top: 8px;
+}
+
+.github-timeline-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0 4px 28px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.github-rename-old {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.github-rename-new {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+.github-team-mention {
+  display: inline-flex;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  font-size: var(--git-ref-font-size);
+  font-weight: var(--weight-medium);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+}
+
+.github-entity-mention {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.github-entity-mention-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.github-entity-mention-title {
+  font-weight: var(--weight-bold);
+}
+
+.github-entity-mention-link:hover .github-entity-mention-title {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.github-entity-mention-number {
+  color: var(--muted);
+  font-weight: var(--weight-bold);
+}
+
+.github-entity-mention-repo {
+  color: var(--muted);
+}
+
+.github-commit-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.github-commit-copy-btn {
+  padding: 2px;
+}
+
+.github-suggestion-box {
+  margin: 8px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  overflow: hidden;
+}
+
+.github-suggestion-head {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.github-suggestion-diff {
+  margin: 0;
+}
+
+.github-resolved-thread {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  background: var(--sidebar-bg);
+}
+
+.github-resolved-thread-summary {
+  padding: 6px 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.github-issue-badge {
+  font-weight: var(--weight-bold);
+}
+
+.github-issue-badge[data-state="open"] {
+  border-color: var(--github-issue-open);
+  color: var(--github-issue-open);
+}
+
+.github-issue-badge[data-state="completed"] {
+  border-color: var(--github-issue-completed);
+  color: var(--github-issue-completed);
+}
+
+.github-issue-badge[data-state="not_planned"] {
+  border-color: var(--github-issue-not-planned);
+  color: var(--github-issue-not-planned);
+}
+
+/* Pull Request Commits (`M`) tab and `/pull/<n>/commits/<sha>` single-commit view. */
+.github-pull-commits-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.github-commits-status {
+  padding: 12px 0;
+}
+
+.github-commits-cap {
+  margin: 0;
+}
+
+.github-commits-day-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-inline-start: 24px;
+}
+
+.github-commits-day-group::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  bottom: 0;
+  left: 8px;
+  width: 2px;
+  background: var(--border);
+}
+
+.github-commits-day-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.github-commits-day-icon {
+  position: absolute;
+  left: -24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+  background: var(--bg);
+}
+
+.github-commits-day-icon svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.github-commits-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.github-commits-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.github-commit-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.github-commit-row:first-child {
+  border-top: 0;
+}
+
+.github-commit-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.github-commit-row-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.github-commit-row-title {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+
+.github-commit-row-title:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.github-commit-body-toggle {
+  padding: 0 6px;
+  line-height: 1.2;
+}
+
+.github-commit-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.github-commit-row-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.github-commit-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-commit-stat-files {
+  color: var(--muted);
+}
+
+.github-commit-checks-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  font-size: var(--git-ref-font-size);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-commit-checks-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.github-commit-checks-icon svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.github-commit-checks-pass {
+  border-color: color-mix(in oklch, var(--status-success-text) 40%, var(--border));
+  color: var(--status-success-text);
+}
+
+.github-commit-checks-fail {
+  border-color: color-mix(in oklch, var(--status-error-text) 40%, var(--border));
+  color: var(--status-error-text);
+}
+
+.github-commit-checks-pending {
+  border-color: color-mix(in oklch, var(--status-warning-text) 40%, var(--border));
+  color: var(--status-warning-text);
+}
+
+.github-commit-checks-neutral {
+  color: var(--muted);
+}
+
+.github-commit-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.github-commit-body-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.github-commit-trailers {
+  margin: 0;
+  color: var(--muted);
+}
+
+.github-commit-detail-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.github-commit-detail-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.github-commit-detail-counter {
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.github-commit-detail-nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.github-commit-detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.github-commit-detail-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+}
+
+.github-commit-detail-meta,
+.github-commit-detail-rev {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.github-commit-verified-pill {
+  display: inline-flex;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid
+    color-mix(in oklch, var(--status-success-text) 40%, var(--border));
+  border-radius: var(--radius-chrome);
+  color: var(--status-success-text);
+  font-size: var(--git-ref-font-size);
+  font-weight: var(--weight-medium);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+}
+
+.github-commit-detail-parents {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.github-commit-detail-diff {
+  min-width: 0;
 }

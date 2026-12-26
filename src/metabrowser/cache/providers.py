@@ -177,6 +177,14 @@ class CounterpartHost(Protocol):
         """The page that lists the pull requests of the repository at *clone_url*."""
         ...
 
+    def issues_url(self, clone_url: str) -> str | None:
+        """The page that lists the issues of the repository at *clone_url*."""
+        ...
+
+    def issue_url(self, clone_url: str, number: int) -> str | None:
+        """The page of issue *number* of the repository at *clone_url*."""
+        ...
+
     def stack_url(self, clone_url: str, number: int) -> str | None:
         """The page of native stack *number* of the repository at *clone_url*."""
         ...
@@ -344,6 +352,26 @@ async def provider_statuses() -> tuple[ProviderStatus, ...]:
     return (await doctor_status(),)
 
 
+def provider_store_format() -> str:
+    """The id of the format this build keeps provider data in, which names its store.
+
+    A provider keeps what it fetched for a source in a store of its own format
+    (:func:`~metabrowser.cache.paths.source_pulls_directory`), so builds whose persisted
+    shapes differ never open the same file. Core reads nothing into the id beyond
+    requiring an entry name, which is what a path component and a lock file of it need.
+    The provider's module is imported alone, as :func:`url_reducers` imports each reducer:
+    it loads the provider's catalog on the first call and nothing else of the provider.
+    """
+
+    from metabrowser.builtin_plugins.github.provider_format import format_id
+    from metabrowser.cache.locks import is_entry_name
+
+    found = format_id()
+    if not is_entry_name(found):
+        raise ValueError("a provider format id is not an entry name")
+    return found
+
+
 def provider_git_config(remote_url: str) -> tuple[str, ...]:
     """Every provider's extra Git configuration for *remote_url*, in provider order."""
 
@@ -480,6 +508,7 @@ __all__ = [
     "provider_credential_hint",
     "provider_git_config",
     "provider_statuses",
+    "provider_store_format",
     "pull_request_file",
     "ref_pulls_for",
     "served_pull_requests_for",

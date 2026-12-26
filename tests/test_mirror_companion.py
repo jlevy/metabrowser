@@ -1031,6 +1031,27 @@ def test_network_slots_preserve_the_default_and_keyword_capacity() -> None:
     asyncio.run(scenario())
 
 
+def test_a_job_can_take_its_provider_slot_again_and_leaves_it_free() -> None:
+    """A releases refresh takes its slot once for each page it reads."""
+
+    async def scenario() -> None:
+        coordinator = RefreshCoordinator(limit=1)
+        for take, slots in (
+            (coordinator.slot, coordinator.slot()),
+            (coordinator.selected_slot, coordinator.slot()),
+            (coordinator.pulse_slot, coordinator.pulse_slot()),
+            (coordinator.selected_pulse_slot, coordinator.pulse_slot()),
+        ):
+            free = not slots.locked()
+            turn = take()
+            for _ in range(3):
+                async with turn:
+                    pass
+            assert free and not slots.locked()
+
+    asyncio.run(scenario())
+
+
 def test_selected_provider_slots_leave_room_for_ordinary_waiters() -> None:
     async def scenario() -> list[str]:
         coordinator = RefreshCoordinator(limit=1)

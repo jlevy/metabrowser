@@ -703,16 +703,10 @@ async function main() {
     });
   }
 
-  // 6. SDK view-header frame (`renderFrameHtml`, `mountFrame`, and `mb.mountViewHeaderFrame`).
+  // 6. SDK view-header frame (`mountFrame`, reached through `mb.mountViewHeaderFrame`).
   {
     const doc = createMiniDocument();
     const host = doc.createElement("div");
-    const html = sandbox.MetabrowserViewHeader.renderFrameHtml({
-      eyebrowHtml: '<span class="file-header-path">octo/demo</span>',
-      title: "Pull Requests <demo>",
-      lineHtml: '<span class="view-header-item">12 open</span>',
-      counterpart: true,
-    });
     const frame = await sandbox.metabrowser.mountViewHeaderFrame(host, {
       path: "/pulls/open",
       className: "pulls-open",
@@ -724,6 +718,12 @@ async function main() {
     const initialElement = frame.element;
     const initialHadRuled = frame.element.classList.contains("view-header-frame--ruled");
     const initialCounterpart = frame.slots.end.hasAttribute("data-counterpart");
+    // The title's button follows the title in its group, as in every view header
+    // (docs/design-system.md, "View Headers").
+    const run = frame.slots.title.parentNode?.childNodes ?? [];
+    const endFollowsTitle =
+      frame.slots.end.parentNode === frame.slots.title.parentNode &&
+      run.indexOf(frame.slots.end) === run.indexOf(frame.slots.title) + 1;
     const slotsFrozenInitially = Object.isFrozen(frame.slots);
 
     // In-place update mutates slots, path, and className without recreating the header box (A10/A13).
@@ -757,10 +757,9 @@ async function main() {
     frame.dispose();
     steps.push({
       step: "SDK view-header frame renders, updates in place, and disposes cleanly",
-      htmlEscapedTitle: html.includes("Pull Requests &lt;demo&gt;"),
-      htmlHasRuled: html.includes("view-header-frame--ruled"),
       initialHadRuled,
       initialCounterpart,
+      endFollowsTitle,
       slotsFrozenInitially,
       sameElementAfterUpdate,
       tabbedAfterUpdate,
@@ -1335,6 +1334,365 @@ async function main() {
       step: "projection source.dispose() runs at most once on synchronous release during invalidation",
       zeroIdleDisposes,
       defaultIdleDisposes,
+    });
+  }
+
+  // 13. restartProjections(): a held projection refreshes past its in-flight answer, which is
+  // dropped, and keeps its value until the refresh answers; an idle one is disposed, so the
+  // next acquire starts a new source; a projection not named is left alone.
+  {
+    const log = [];
+    let sources = 0;
+    /** @type {Map<string, (value: unknown) => void>} */
+    const answers = new Map();
+    const store = runtime.createObjectStore();
+    const register = (name) =>
+      store.registerProjection(name, () => {
+        sources += 1;
+        const source = sources;
+        return {
+          scope: "repository",
+          read() {
+            log.push(`${name}#${source} read`);
+            return new Promise((resolve) => answers.set(`${name}#${log.length} read`, resolve));
+          },
+          refresh() {
+            log.push(`${name}#${source} refresh`);
+            return new Promise((resolve) => answers.set(`${name}#${log.length} refresh`, resolve));
+          },
+          dispose() {
+            log.push(`${name}#${source} dispose`);
+          },
+        };
+      });
+    register("held");
+    register("idle");
+    register("other");
+    /** Answer the latest *kind* request of projection *name*. */
+    const answer = (name, kind, value) => {
+      const key = [...answers.keys()].findLast((k) => k.startsWith(`${name}#`) && k.endsWith(kind));
+      answers.get(key)(value);
+      answers.delete(key);
+    };
+    const held = store.projection({ name: "held" });
+    const other = store.projection({ name: "other" });
+    await turn();
+    answer("held", "read", { answer: "before" });
+    answer("other", "read", { answer: "other" });
+    await turn();
+    const idle = store.projection({ name: "idle" });
+    await turn();
+    answer("idle", "read", { answer: "idle" });
+    await turn();
+    idle.release();
+    // A poll the held projection started before the clear is still on its way.
+    void held.refresh({ poll: true });
+    await turn();
+    let settled = false;
+    const restarted = store.restartProjections(["held", "idle"]).then(() => {
+      settled = true;
+    });
+    await turn();
+    const during = { value: held.get(), freshness: held.freshness(), settled };
+    // The poll from before answers first; then the restart's refresh answers.
+    const [stalePoll] = [...answers.keys()].filter((k) => k.startsWith("held#"));
+    answers.get(stalePoll)({ answer: "stale poll" });
+    answers.delete(stalePoll);
+    await turn();
+    const afterStalePoll = held.get();
+    answer("held", "refresh", { answer: "after" });
+    await restarted;
+    const reacquired = store.projection({ name: "idle" });
+    await turn();
+    steps.push({
+      step: "restartProjections refreshes held projections past stale answers and drops idle ones",
+      log,
+      during,
+      afterStalePoll,
+      after: { value: held.get(), freshness: held.freshness(), settled },
+      other: other.get(),
+      reacquiredFreshness: reacquired.freshness(),
+    });
+    held.release();
+    other.release();
+    reacquired.release();
+  }
+
+  // 14. Work a source tracks (`controls.track`) belongs to the epoch that started it, as its
+  // answers do: a restart drops its count, so a request the source's cancel never reaches
+  // does not hold the restarted projection at `refreshing`, and its late settle releases
+  // nothing the new epoch counts. The source here cancels nothing, like step 13's.
+  {
+    const store = runtime.createObjectStore();
+    /** @returns {{promise: Promise<unknown>, resolve: (value?: unknown) => void}} */
+    const deferred = () => {
+      /** @type {(value?: unknown) => void} */
+      let resolve = () => {};
+      const promise = new Promise((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    const pending = new Map();
+    store.registerProjection("tracked", (ref, _api, controls) => ({
+      scope: "repository",
+      read() {
+        const automatic = deferred();
+        pending.set(`${ref.params.story} automatic`, automatic);
+        controls.track?.(automatic.promise);
+        return { answer: "read" };
+      },
+      refresh() {
+        if (ref.params.story === "restart tracks its own") {
+          const own = deferred();
+          pending.set(`${ref.params.story} restarted`, own);
+          controls.track?.(own.promise);
+        }
+        const answer = deferred();
+        pending.set(`${ref.params.story} refresh`, answer);
+        return answer.promise;
+      },
+    }));
+    const stories = {};
+    for (const story of ["restart tracks nothing", "restart tracks its own"]) {
+      const handle = store.projection({ name: "tracked", params: { story } });
+      /** @type {string[]} */
+      const notified = [];
+      handle.subscribe(() => notified.push(handle.freshness()));
+      await turn();
+      const record = { afterRead: handle.freshness() };
+      const restarted = store.restartProjections(["tracked"]);
+      await turn();
+      record.duringRestart = handle.freshness();
+      pending.get(`${story} refresh`).resolve({ answer: "restarted" });
+      await restarted;
+      await turn();
+      record.afterRestart = handle.freshness();
+      // The automatic request from before the restart answers late.
+      pending.get(`${story} automatic`).resolve();
+      await turn();
+      record.afterLateSettle = handle.freshness();
+      pending.get(`${story} restarted`)?.resolve();
+      await turn();
+      record.afterOwnSettle = handle.freshness();
+      record.value = handle.get();
+      record.notified = notified;
+      stories[story] = record;
+      handle.release();
+    }
+    steps.push({
+      step: "tracked work belongs to its epoch, so a restart drops what it counted",
+      stories,
+    });
+  }
+
+  // 15. refreshRun(): a caller is told how its own run ended, never rejected, whatever the
+  // handle shows by the time it hears. The projection tells its subscribers of a failure
+  // first, and one of them may start the next run there: `whenTold` is what the handle
+  // showed as each caller heard. A caller that read the handle instead took another's
+  // request for the end of its own.
+  {
+    const store = runtime.createObjectStore();
+    /** @type {Map<string, {resolve: (value: unknown) => void, reject: (error: unknown) => void}>} */
+    const requests = new Map();
+    /** @type {string[]} */
+    const sent = [];
+    store.registerProjection("asked", () => ({
+      scope: "repository",
+      read: () => ({ answer: "read" }),
+      refresh(options) {
+        // A restart refreshes with no options.
+        const ask = /** @type {{ask?: string} | undefined} */ (options)?.ask ?? "the restart's";
+        sent.push(ask);
+        return new Promise((resolve, reject) => requests.set(ask, { resolve, reject }));
+      },
+    }));
+    // A source whose own hooks can throw while the projection takes an answer or a
+    // failure: what it seeds from a snapshot, and when it asks to be read again.
+    const awkward = { seeding: false, dating: false };
+    store.registerProjection("awkward", () => ({
+      scope: "repository",
+      read: () => ({ answer: "read" }),
+      refresh(options) {
+        const ask = /** @type {{ask: string}} */ (options).ask;
+        sent.push(ask);
+        return new Promise((resolve, reject) => requests.set(ask, { resolve, reject }));
+      },
+      seedObjects() {
+        if (awkward.seeding) {
+          throw new Error("nothing to seed from");
+        }
+      },
+      revalidateAt() {
+        if (awkward.dating) {
+          throw new Error("no time to give");
+        }
+        return null;
+      },
+    }));
+    const handle = store.projection({ name: "asked" });
+    await turn();
+    /** What a caller hears of its run, with what *from* (its handle) showed as it heard. */
+    const hear = (promise, from = handle) =>
+      promise.then(
+        (run) => ({
+          ended: run.ended,
+          ...(run.ended === "applied" ? { snapshot: run.snapshot } : {}),
+          ...(run.ended === "failed" ? { error: run.error.message } : {}),
+          whenTold: {
+            freshness: from.freshness(),
+            error: from.error()?.message ?? null,
+            value: from.get(),
+          },
+        }),
+        (error) => ({ rejected: error?.message ?? String(error) }),
+      );
+    const answer = (ask, value) => requests.get(ask).resolve(value);
+    const fail = (ask, message, name = "Error") => {
+      const error = new Error(message);
+      error.name = name;
+      requests.get(ask).reject(error);
+    };
+    const stories = {};
+
+    {
+      const told = hear(handle.refreshRun({ ask: "applied" }));
+      await turn();
+      answer("applied", { answer: "applied" });
+      stories["its answer is taken"] = await told;
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "failed" }));
+      await turn();
+      fail("failed", "no answer");
+      stories["its request fails"] = await told;
+    }
+    {
+      // Another caller on the same projection asks as soon as it is told of the failure,
+      // as a second view does.
+      /** @type {Promise<unknown> | null} */
+      let next = null;
+      const unsubscribe = handle.subscribe(() => {
+        if (next === null && handle.error()) {
+          next = hear(handle.refreshRun({ ask: "the next ask" }));
+        }
+      });
+      const told = hear(handle.refreshRun({ ask: "fails first" }));
+      await turn();
+      fail("fails first", "no answer");
+      stories["its request fails, and a subscriber asks next"] = await told;
+      unsubscribe();
+      await turn();
+      fail("the next ask", "no answer either");
+      stories["the subscriber's ask fails after it"] = await next;
+    }
+    {
+      const overtaken = hear(handle.refreshRun({ ask: "overtaken, then answered" }));
+      await turn();
+      const overtaking = hear(handle.refreshRun({ ask: "overtaking" }));
+      await turn();
+      answer("overtaken, then answered", { answer: "late" });
+      stories["another ask overtakes it, and its answer comes late"] = await overtaken;
+      answer("overtaking", { answer: "overtaking" });
+      stories["the ask that overtook it"] = await overtaking;
+    }
+    {
+      const overtaken = hear(handle.refreshRun({ ask: "overtaken, then failed" }));
+      await turn();
+      const overtaking = hear(handle.refreshRun({ ask: "overtaking again" }));
+      await turn();
+      fail("overtaken, then failed", "late failure");
+      stories["another ask overtakes it, and its request fails late"] = await overtaken;
+      answer("overtaking again", { answer: "overtaking again" });
+      await overtaking;
+    }
+    {
+      // A second handle on the projection asks the same while the first ask is on its way.
+      const other = store.projection({ name: "asked" });
+      const before = sent.length;
+      const first = hear(handle.refreshRun({ ask: "shared" }));
+      const joined = hear(other.refreshRun({ ask: "shared" }));
+      // `refresh()` of the same run still rejects, as it always has.
+      const legacy = other.refresh({ ask: "shared" }).then(
+        () => "resolved",
+        (error) => `rejected: ${error.message}`,
+      );
+      await turn();
+      fail("shared", "no answer");
+      stories["two callers share one run"] = {
+        requests: sent.length - before,
+        first: await first,
+        joined: await joined,
+        refresh: await legacy,
+      };
+      other.release();
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "aborted" }));
+      await turn();
+      fail("aborted", "The operation was aborted.", "AbortError");
+      stories["its request is aborted"] = await told;
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "restarted" }));
+      await turn();
+      const restarted = store.restartProjections(["asked"]);
+      await turn();
+      answer("restarted", { answer: "from before the restart" });
+      stories["a restart overtakes it"] = await told;
+      answer("the restart's", { answer: "restarted" });
+      await restarted;
+    }
+    {
+      const told = hear(handle.refreshRun({ ask: "invalidated" }));
+      await turn();
+      store.invalidateScope("repository");
+      await turn();
+      answer("invalidated", { answer: "from before the invalidation" });
+      stories["an invalidation overtakes it"] = await told;
+    }
+    {
+      const released = store.projection({ name: "asked" });
+      released.release();
+      const before = sent.length;
+      const run = await released.refreshRun({ ask: "after release" });
+      stories["its handle was released"] = { ended: run.ended, requests: sent.length - before };
+    }
+    {
+      // The end told is the run's, whatever the source's own hooks throw on the way:
+      // `refresh()` of the same run says what was thrown. What the handle shows after
+      // such a throw is not this story's.
+      const other = store.projection({ name: "awkward" });
+      await turn();
+      const both = async (ask) => {
+        const told = hear(other.refreshRun({ ask }), other);
+        const refresh = other.refresh({ ask }).then(
+          () => "resolved",
+          (error) => `rejected: ${error.message}`,
+        );
+        await turn();
+        return async () => {
+          const { whenTold: _shown, ...run } = await told;
+          return { ...run, refresh: await refresh };
+        };
+      };
+      awkward.seeding = true;
+      const unseeded = await both("unseeded");
+      answer("unseeded", { answer: "unseeded" });
+      stories["its answer arrives, and the source cannot seed from it"] = await unseeded();
+      awkward.seeding = false;
+      awkward.dating = true;
+      const undated = await both("undated");
+      fail("undated", "no answer");
+      stories["its request fails, and the source cannot say when to read again"] = await undated();
+      awkward.dating = false;
+      other.release();
+    }
+    handle.release();
+    steps.push({
+      step: "refreshRun tells each caller how its own run ended",
+      stories,
     });
   }
 

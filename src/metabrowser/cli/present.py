@@ -20,8 +20,8 @@ which ``test_present_dry_run_loads_little_beyond_version`` in
   ``metab`` would serve, at the file's address;
 - a GitHub URL is ``folder`` (with ``is_root: true`` for the repository root, or
   ``is_root: false`` for a ``tree`` URL), ``file`` (a ``blob`` or raw URL),
-  ``commit``, or ``pull-request``, rooted at the canonical repository URL, which never
-  names a ref, because the app keys a session by its repository.
+  ``commit``, ``pull-request``, or ``issue``, rooted at the canonical repository URL,
+  which never names a ref, because the app keys a session by its repository.
 
 ``page`` is the address a server of the root opens, or ``None`` where only the mirror
 knows it, which a consumer reads as the server's entry page: the server the app starts
@@ -155,7 +155,7 @@ OPEN_TIMEOUT_S: Final = 30.0
 # start with a letter or a digit, so no value can read as an option after `open -b`.
 _BUNDLE_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
 
-type PresentKind = Literal["folder", "file", "pull-request", "commit"]
+type PresentKind = Literal["folder", "file", "pull-request", "issue", "commit"]
 """What a target is: canonical object type tokens matching ``SelectionKind`` and
 ``objects/common.py``. ``is_root`` distinguishes a served root or bare repository URL
 from a subfolder or named tree."""

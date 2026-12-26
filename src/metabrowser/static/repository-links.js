@@ -78,6 +78,10 @@
   const ABBREVIATED_REVISION = /^[0-9a-f]{7,39}$/i;
   // Keep aligned with view_routes._PULL_NUMBER and static/pull-route.js.
   const PULL_NUMBER = /^[1-9][0-9]{0,9}$/;
+  // In-app comment permalink anchors on pull requests and issues (conversation-view.js).
+  const ISSUE_COMMENT_ANCHOR = /^issuecomment-[1-9][0-9]{0,19}$/;
+  const PULL_COMMENT_ANCHOR =
+    /^(?:issuecomment-[1-9][0-9]{0,19}|pullrequestreview-[1-9][0-9]{0,19}|discussion_r[1-9][0-9]{0,19})$/;
   // The pages under a pull request's number on github.com. A path-relative reference in a
   // pull request's text whose first folder is named with digits is a pull request's
   // address only when its next segment is one of these, or absent.
@@ -239,6 +243,8 @@
     ["pull", pullPage],
     ["commit", commitPage],
     ["pulls", pullsPage],
+    ["issues", issuesPage],
+    ["stack", stackPage],
   ]);
 
   /**
@@ -323,7 +329,10 @@
     }
     const pull = Number(number);
     if (tab === undefined) {
-      return link.fragment ? null : pullRoute(pull, "");
+      if (!link.fragment) {
+        return pullRoute(pull, "");
+      }
+      return PULL_COMMENT_ANCHOR.test(link.fragment) ? pullRoute(pull, "", link.fragment) : null;
     }
     if (more.length === 0 && (tab === "files" || tab === "changes")) {
       return link.fragment ? null : pullRoute(pull, "files");
@@ -331,8 +340,11 @@
     if (more.length === 0 && tab === "checks") {
       return link.fragment ? null : pullRoute(pull, "checks");
     }
+    if (more.length === 0 && tab === "commits") {
+      return link.fragment ? null : pullRoute(pull, "commits");
+    }
     if (more.length === 1 && tab === "commits") {
-      return commitTarget(more[0], link);
+      return pullCommitTarget(pull, more[0], link);
     }
     return null;
   }
@@ -406,7 +418,64 @@
   }
 
   /**
-   * A commit's page, for `commit/<id>` and `pull/<n>/commits/<id>`, by its full ID only:
+   * `issues` and `issues/<n>[#issuecomment-<id>]`: the repository's issues list or one issue
+   * page (including in-app comment permalinks). Any query filter or non-comment anchor stays
+   * on GitHub so authored destinations are never lost.
+   *
+   * @param {RepositoryLink} link
+   * @returns {RepositoryLinkTarget | null}
+   */
+  function issuesPage(link) {
+    if (link.query) {
+      return null;
+    }
+    if (link.args.length === 0) {
+      return link.fragment ? null : issuesRoute();
+    }
+    if (link.args.length === 1 && PULL_NUMBER.test(link.args[0])) {
+      if (!link.fragment || ISSUE_COMMENT_ANCHOR.test(link.fragment)) {
+        return issueRoute(Number(link.args[0]), link.fragment);
+      }
+    }
+    return null;
+  }
+
+  /**
+   * `stack/<n>`: a native stack's page, when no query or fragment qualifies it.
+   *
+   * @param {RepositoryLink} link
+   * @returns {RepositoryLinkTarget | null}
+   */
+  function stackPage(link) {
+    if (link.args.length === 1 && PULL_NUMBER.test(link.args[0]) && !link.query && !link.fragment) {
+      return stackRoute(Number(link.args[0]));
+    }
+    return null;
+  }
+
+  /**
+   * One commit within a pull request, `/pull/<n>/commits/<id>`, by its full ID only.
+   *
+   * @param {number} number
+   * @param {string} revision
+   * @param {RepositoryLink} link
+   * @returns {RouteTarget | null}
+   */
+  function pullCommitTarget(number, revision, link) {
+    if (!FULL_REVISION.test(revision) || link.query || link.fragment) {
+      return null;
+    }
+    const sha = revision.toLowerCase();
+    return Object.freeze({
+      kind: "route",
+      href: `/pull/${number}/commits/${sha}`,
+      localization: "pull",
+      pull: Object.freeze({ number, tab: "commits", file: sha, stack: false }),
+    });
+  }
+
+  /**
+   * A commit's page, for `commit/<id>`, by its full ID only:
    * the route refuses anything else (`revision_not_full`). Keep links with a fragment or
    * query on GitHub so they reach the requested location.
    *
@@ -476,18 +545,66 @@
   }
 
   /**
-   * A pull request's page, `/pull/<n>`, on *tab*.
+   * A pull request's page, `/pull/<n>`, on *tab*, with an optional comment anchor.
    *
    * @param {number} number
-   * @param {"" | "files" | "checks"} tab
+   * @param {"" | "commits" | "files" | "checks"} tab
+   * @param {string} [fragment]
    * @returns {RouteTarget}
    */
-  function pullRoute(number, tab) {
+  function pullRoute(number, tab, fragment = "") {
+    const base = tab ? `/pull/${number}/${tab}` : `/pull/${number}`;
     return Object.freeze({
       kind: "route",
-      href: tab ? `/pull/${number}/${tab}` : `/pull/${number}`,
+      href: fragment ? `${base}#${fragment}` : base,
       localization: "pull",
       pull: Object.freeze({ number, tab, file: "", stack: false }),
+    });
+  }
+
+  /**
+   * A native stack's page, `/stack/<n>`.
+   *
+   * @param {number} number
+   * @returns {RouteTarget}
+   */
+  function stackRoute(number) {
+    return Object.freeze({
+      kind: "route",
+      href: `/stack/${number}`,
+      localization: "pull",
+      pull: Object.freeze({ number, tab: "", file: "", stack: true }),
+    });
+  }
+
+  /**
+   * An issue's page, `/issue/<n>`, with an optional comment anchor.
+   *
+   * @param {number} number
+   * @param {string} [fragment]
+   * @returns {RouteTarget}
+   */
+  function issueRoute(number, fragment = "") {
+    return Object.freeze({
+      kind: "route",
+      href: fragment ? `/issue/${number}#${fragment}` : `/issue/${number}`,
+      localization: "issue",
+      pull: null,
+      issue: Object.freeze({ number, fragment }),
+    });
+  }
+
+  /**
+   * The repository's issues list, `/issues`.
+   *
+   * @returns {RouteTarget}
+   */
+  function issuesRoute() {
+    return Object.freeze({
+      kind: "route",
+      href: "/issues",
+      localization: "issues",
+      pull: null,
     });
   }
 

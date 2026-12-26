@@ -5,16 +5,29 @@
 // `mountCounterpart(corner, page, { view: "contributors" })` + `preferredView` on the exact
 // production sources.
 //
-// `node tests/dom/contributors-session.js` prints one JSON record;
-// `tests/test_contributors_session.py` holds it to invariants and
-// `tests/golden/cli-ui-contributors.tryscript.md` pins the transcript.
+// `node tests/dom/contributors-session.js` prints one JSON record, and
+// `node tests/dom/contributors-session.js identities` prints the stories of
+// `contributors-identity-stories.js`: what the tab asks GitHub about its rows' accounts,
+// and `node tests/dom/contributors-session.js failures` those of requests that fail, with
+// Overview's panel mounted beside the tab, and `node tests/dom/contributors-session.js
+// reader` those of what a reader's Refresh, Retry and reset of saved data do to that ask.
+// `tests/test_contributors_session.py` holds both to invariants and
+// `tests/golden/cli-ui-contributors.tryscript.md` pins the transcripts.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
+const {
+  runFailureStories,
+  runIdentityStories,
+  runReaderStories,
+} = require("./contributors-identity-stories.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
+// Which record to print: the session's steps, or the `identities`, `failures` or `reader`
+// stories.
+const PART = process.argv[2] ?? "steps";
 
 const emitWarning = process.emitWarning;
 process.emitWarning = (warning, ...rest) => {
@@ -604,6 +617,23 @@ const SAMPLE_GH_SNAPSHOT = {
       readiness: null,
     },
   ],
+  issues_by_login: {
+    OctoAlice: { open: 1, completed: 1, not_planned: 0, closed: 1, total: 2 },
+  },
+  issues_limited: false,
+  recent_issues: [
+    {
+      number: 101,
+      title: "Track read-only issues",
+      state: "open",
+      state_reason: null,
+      href: "/issue/101",
+      created_at: "2024-12-05T10:00:00Z",
+      updated_at: "2024-12-08T12:00:00Z",
+      closed_at: null,
+      comments_count: 3,
+    },
+  ],
 };
 
 const SAMPLE_GIT_ENV = {
@@ -729,6 +759,27 @@ async function main() {
   const viewMod = await import(pathToFileURL(viewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
 
+  const storiesOf = {
+    identities: runIdentityStories,
+    failures: runFailureStories,
+    reader: runReaderStories,
+  };
+  if (Object.hasOwn(storiesOf, PART)) {
+    const tell = storiesOf[/** @type {keyof typeof storiesOf} */ (PART)];
+    const told = await tell({
+      assert,
+      createMiniDocument,
+      model,
+      viewMod,
+      pulseMod,
+      gitEnv: SAMPLE_GIT_ENV,
+      gitDetail: SAMPLE_GIT_DETAIL,
+    });
+    process.stdout.write(`${JSON.stringify(told, null, 2)}\n`);
+    return;
+  }
+  assert.equal(PART, "steps", `unknown part ${PART}`);
+
   // ── Step 1: Pure contributors-model.js unification, sorting, filtering, profile, Overview merge ──
   {
     const mergedDefault = model.describeContributorsView(
@@ -786,6 +837,78 @@ async function main() {
       SAMPLE_GH_SNAPSHOT,
     );
 
+    // What GitHub has said of each row's account, and what the tab says while it has not.
+    // Pull request counts alone make a snapshot `stale`, with no identity in it.
+    const countsOnly = {
+      ...SAMPLE_GH_SNAPSHOT,
+      state: "stale",
+      freshness: "stale",
+      last_refresh: null,
+      attributions_by_oid: {},
+      attributions_by_git_id: {},
+      profiles: {},
+    };
+    const ceiling = { reason: "self_ceiling", retry_at: null };
+    const identityCase = (snapshot, options = {}) => {
+      const described = model.describeContributorsView(
+        SAMPLE_GIT_ENV,
+        snapshot,
+        { includeBots: true },
+        { isGithub: true, ...options },
+      );
+      return {
+        rows: described.rows.map((r) => `${r.name}: ${r.identity}`),
+        onTheirWay: described.identitiesPending,
+        notice: described.githubNotice.show
+          ? `${described.githubNotice.message} [${described.githubNotice.actionLabel}]`
+          : null,
+      };
+    };
+    const unknownBob = model
+      .describeContributorsView(SAMPLE_GIT_ENV, countsOnly, {}, { isGithub: true })
+      .rows.find((r) => r.id === "git:bbbbbbbbbbbb");
+    const identities = {
+      answered: identityCase(SAMPLE_GH_SNAPSHOT),
+      answeredWhileAsking: identityCase(SAMPLE_GH_SNAPSHOT, { githubInFlight: true }),
+      notAsked: identityCase(countsOnly),
+      beingAsked: identityCase(countsOnly, { githubInFlight: true }),
+      heldWithNoneShown: identityCase({ ...countsOnly, hold: ceiling }),
+      heldWithSomeShown: identityCase({ ...SAMPLE_GH_SNAPSHOT, hold: ceiling }),
+      failedWithNoneShown: identityCase({
+        ...countsOnly,
+        hold: { reason: "backoff", retry_at: "2024-12-09T00:01:00Z" },
+        last_refresh: {
+          outcome: "github_unavailable",
+          message: "GitHub answered HTTP 500",
+          reset_at: null,
+          at: "2024-12-09T00:00:00Z",
+        },
+      }),
+      notOnGitHub: model
+        .describeContributorsView(SAMPLE_GIT_ENV, null, { includeBots: true }, { isGithub: false })
+        .rows.map((r) => `${r.name}: ${r.identity}`),
+      profileLabel: {
+        unlinked: model.describeContributorProfile(
+          mergedDefault.rows.find((r) => r.id === "git:bbbbbbbbbbbb"),
+          null,
+          SAMPLE_GH_SNAPSHOT,
+          {},
+        ).identities.label,
+        unknown: model.describeContributorProfile(unknownBob, null, countsOnly, {}).identities
+          .label,
+      },
+      // A capped batch names the selected contributor's commit first.
+      cappedBatch: [
+        ...model.collectEnrichmentTargets(SAMPLE_GIT_ROWS, countsOnly, { maxBatch: 2 }).sampleOids,
+      ],
+      cappedBatchWithSelection: [
+        ...model.collectEnrichmentTargets(SAMPLE_GIT_ROWS, countsOnly, {
+          maxBatch: 2,
+          firstId: "git:dddddddddddd",
+        }).sampleOids,
+      ],
+    };
+
     const detailWithIds = {
       ...SAMPLE_GIT_DETAIL,
       contributor: {
@@ -819,6 +942,24 @@ async function main() {
       shortCommit,
       identitiesExpanded: true,
     });
+    // Identities are loading only while the detail that lists them is on its way.
+    const identityStatus = (detail, options) =>
+      model.describeContributorProfile(alice, detail, SAMPLE_GH_SNAPSHOT, {
+        shortCommit,
+        identitiesExpanded: true,
+        ...options,
+      }).identities.status;
+    const identitiesStatus = {
+      listed: identityStatus(detailWithIds, {}),
+      detailInFlight: identityStatus(null, { detailLoading: true }),
+      detailIndexing: identityStatus({ ...SAMPLE_GIT_DETAIL, progress: { state: "indexing" } }, {}),
+      detailFailed: identityStatus(null, { detailError: new Error("HTTP 500") }),
+      progressFailed: identityStatus(
+        { ...SAMPLE_GIT_DETAIL, progress: { state: "failed" }, contributor: null },
+        {},
+      ),
+      answeredWithout: identityStatus(SAMPLE_GIT_DETAIL, {}),
+    };
     const botRow = mergedDefault.rows.find((r) => r.isBot);
     const botProfile = model.describeContributorProfile(botRow, null, SAMPLE_GH_SNAPSHOT, {
       shortCommit,
@@ -869,7 +1010,7 @@ async function main() {
         shareLabel: r.shareLabel,
         gitIds: [...r.gitIds],
         emailsCount: r.emailsCount,
-        unlinked: r.unlinked,
+        identity: r.identity,
         isBot: r.isBot,
         sparklineCounts: [...r.sparklineCounts],
       })),
@@ -893,6 +1034,7 @@ async function main() {
         sampleOids: [...targets.sampleOids],
         logins: [...targets.logins],
       },
+      identities,
       profile: {
         id: profileClosed.id,
         avatarUrlLarge: profileClosed.avatarUrlLarge,
@@ -902,12 +1044,17 @@ async function main() {
         identitiesClosedLabel: profileClosed.identities.label,
         identitiesClosedCount: profileClosed.identities.items.length,
         identitiesOpenEmails: profileOpen.identities.items.map((i) => i.email),
+        identitiesStatus,
         areas: profileClosed.areas.items.map((a) => `${a.path}:${a.commits}:${a.sharePct}%`),
         areasTruncated: profileClosed.areas.truncated,
         recentCommits: profileClosed.recentCommits.map((c) => `${c.shortId}:${c.href}`),
         recentPulls: profileClosed.recentPulls.map(
           (p) => `#${p.number}:${p.state}:${p.readiness?.label ?? "none"}`,
         ),
+        recentIssues: profileClosed.recentIssues.map(
+          (i) => `#${i.number}:${i.displayState}:${i.href}`,
+        ),
+        issueMetricTotal: profileClosed.metrics.issues?.total ?? 0,
         unsafeWebsiteRejected: botProfile.facts.website === null,
       },
       overviewTopMerged: {
@@ -1540,6 +1687,24 @@ async function main() {
       {},
       { isGithub: true, ghError: err429 },
     ).githubNotice;
+    // Saved data a newer Metabrowser wrote: the notice offers the page's one reset over the
+    // profiles the record still holds.
+    const newerCacheNotice = model.describeContributorsView(
+      layer1Page,
+      {
+        ...coldGh,
+        state: "stale",
+        reason: "newer_cache",
+        profiles: { ZaraDev: { login: "ZaraDev", name: "Zara" } },
+        last_refresh: {
+          outcome: "newer_cache",
+          at: "2026-12-20T15:55:00Z",
+          message: "catalog schema 9 is newer than this build",
+        },
+      },
+      {},
+      { isGithub: true },
+    ).githubNotice;
 
     // A5: Client-side `@login` filter with `hasMore: true` keeps loaded/total counts honest.
     const a5Desc = model.describeContributorsView(
@@ -1716,6 +1881,9 @@ async function main() {
           }
           if (u.startsWith("/api/git/contributor?")) {
             detailUrls.push(u);
+            if (u.includes("include_identities=1") && u.includes("git%3A222222222222")) {
+              return makeResponse(500, { error: "identities boom" });
+            }
             return makeResponse(200, {
               ...SAMPLE_GIT_DETAIL,
               contributor: {
@@ -1806,6 +1974,13 @@ async function main() {
       bobToggle.click();
       await new Promise((r) => setTimeout(r, 20));
       await turn();
+      // Bob's identities request failed: the disclosure says so and never keeps a skeleton.
+      const bobIdBody = container.querySelector(".folder-contributors-identities-body");
+      const failedIdentities = {
+        loading: Boolean(bobIdBody?.querySelector(".mb-delayed-loading")),
+        note: bobIdBody?.querySelector(".folder-contributors-note")?.textContent ?? null,
+        items: bobIdBody?.querySelectorAll(".folder-contributors-identity-item").length ?? 0,
+      };
 
       const searchInput = container.querySelector(".folder-contributors-search");
       assert.ok(searchInput, "expected search input");
@@ -1920,9 +2095,11 @@ async function main() {
           fallbackIdentitiesExpanded,
           leakedAliceIdentities,
         },
+        failedIdentities,
         coldPostErrors: {
           http500: a4Notice500,
           http429: a4Notice429,
+          newerCache: newerCacheNotice,
         },
         clientFilterPagination: {
           modelPagination: a5Desc.pagination,
@@ -2415,6 +2592,157 @@ async function main() {
       step: "mb-qdt9 Contributors flicker kill: loading node preserved across subscriber ticks",
       recreatedLoading: loadingPreserved ? 0 : 1,
       stylesheetRetrySucceeded: true,
+    });
+  }
+
+  // ── Step 8: A held enrichment asks once the hold lifts, mounted or on the next mount ──
+  {
+    /**
+     * Mount Contributors while the server holds its automatic asks with a budget floor
+     * whose time the scenario then reaches, with the view mounted or between two mounts;
+     * or, as the baseline, with no hold. The GitHub snapshot lacks a profile the rows
+     * name, which the view's enrichment asks for.
+     *
+     * @param {"unheld" | "mounted" | "between"} lift
+     */
+    async function liftScenario(lift) {
+      const doc = createMiniDocument();
+      const liftSandbox = createSdkSandbox({ document: doc });
+      const prevWindow = globalThis.window;
+      const prevDocument = globalThis.document;
+      globalThis.window = liftSandbox;
+      globalThis.document = doc;
+      let clockNow = Date.now();
+      const holdUntil = lift === "unheld" ? clockNow : clockNow + 600_000;
+      const timers = new Map();
+      let nextTimer = 1;
+      const posts = [];
+      const liftFetch = async (url, init = {}) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/contributors")) {
+          return makeResponse(200, SAMPLE_GIT_ENV);
+        }
+        if (u.startsWith("/api/git/contributor?")) {
+          return makeResponse(200, SAMPLE_GIT_DETAIL);
+        }
+        if (u.startsWith("/api/plugin/github/contributors-refresh")) {
+          posts.push(JSON.parse(String(init.body ?? "null")));
+          return makeResponse(200, {
+            refresh: "not_due",
+            contributors: { ...SAMPLE_GH_SNAPSHOT, hold: null },
+          });
+        }
+        if (u.startsWith("/api/plugin/github/contributors")) {
+          return makeResponse(200, {
+            ...SAMPLE_GH_SNAPSHOT,
+            hold:
+              clockNow < holdUntil
+                ? { reason: "budget_floor", retry_at: new Date(holdUntil).toISOString() }
+                : null,
+          });
+        }
+        throw new Error(`Unexpected Step 8 fetch ${u}`);
+      };
+      const waitForCondition = async (predicate, label, timeoutMs = 5000) => {
+        const deadline = Date.now() + timeoutMs;
+        while (!predicate()) {
+          if (Date.now() >= deadline) {
+            throw new Error(`Timed out waiting for ${label}`);
+          }
+          await new Promise((r) => setTimeout(r, 5));
+        }
+        await turn();
+      };
+      try {
+        const liftStoreApi = liftSandbox.MetabrowserObjectStore;
+        const liftStore = liftStoreApi.createObjectStore({
+          getScope: () => ({ revision: "rev-contrib-lift", repository: "github.com/octo/demo" }),
+          now: () => clockNow,
+          setTimeout(fn, delayMs) {
+            const id = nextTimer;
+            nextTimer += 1;
+            timers.set(id, { at: clockNow + delayMs, fn });
+            return id;
+          },
+          clearTimeout: (id) => timers.delete(id),
+        });
+        liftStoreApi.registerPulseProjections(liftStore, {
+          fetch: liftFetch,
+          now: () => clockNow,
+          gitPollIntervalMs: 5,
+          metadataPollIntervalMs: 5,
+          maxPolls: 10,
+        });
+        const mbLift = Object.assign(Object.create(liftSandbox.metabrowser), {
+          objects: liftStore,
+          navigation: {
+            current: () => ({ path: "", fragment: "" }),
+            open: async () => {},
+            openRoute: () => true,
+          },
+        });
+        const mount = async () => {
+          const container = doc.createElement("div");
+          doc.body.append(container);
+          const handle = await viewMod.renderContributorsView(container, { path: "" }, mbLift, {
+            isGithub: true,
+            pagePath: "/view/",
+            debounceMs: 0,
+          });
+          await waitForCondition(
+            () =>
+              liftStore.peekProjection({ name: "github-contributors" }) !== undefined &&
+              !container.querySelector(".folder-contributors-loading"),
+            "Contributors painted under the hold",
+          );
+          return handle;
+        };
+        const moveToLift = () => {
+          clockNow = holdUntil;
+          for (const [id, timer] of [...timers]) {
+            if (timer.at <= clockNow) {
+              timers.delete(id);
+              timer.fn();
+            }
+          }
+        };
+        let handle = await mount();
+        const postsWhileHeld = lift === "unheld" ? 0 : posts.length;
+        if (lift === "mounted") {
+          moveToLift();
+        } else if (lift === "between") {
+          handle.dispose();
+          moveToLift();
+          handle = await mount();
+        }
+        await waitForCondition(() => posts.length > postsWhileHeld, "enrichment after the lift");
+        // Whatever else the enrichment asks arrives within its own turns.
+        await new Promise((r) => setTimeout(r, 50));
+        handle.dispose();
+        return { postsWhileHeld, enrichment: posts.slice(postsWhileHeld) };
+      } finally {
+        globalThis.window = prevWindow;
+        globalThis.document = prevDocument;
+      }
+    }
+
+    const unheld = await liftScenario("unheld");
+    const mounted = await liftScenario("mounted");
+    const remounted = await liftScenario("between");
+    assert.ok(unheld.enrichment.length > 0, "an unheld mount enriches");
+    for (const scenario of [mounted, remounted]) {
+      assert.equal(scenario.postsWhileHeld, 0, "a held enrichment asks nothing");
+      assert.deepEqual(
+        scenario.enrichment,
+        unheld.enrichment,
+        "once the hold lifts the enrichment asks what an unheld mount asks",
+      );
+    }
+    steps.push({
+      step: "A held enrichment asks once its hold lifts, mounted or on the next mount",
+      unheld,
+      liftWhileMounted: mounted,
+      liftBetweenMounts: remounted,
     });
   }
 

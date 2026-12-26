@@ -270,9 +270,10 @@ import WebKit
             #expect(arrowSpacing == 5)
             let pairSpacing = max(navigation.copy.frame.minX, navigation.openInBrowser.frame.minX)
                 - min(navigation.copy.frame.maxX, navigation.openInBrowser.frame.maxX)
-            #expect(pairSpacing == 2)
+            #expect(pairSpacing >= 0 && pairSpacing <= 1)
             #expect(address.frame.width >= 65)
-            #expect(navigation.openInBrowser.arrowView.frame.minX >= address.frame.maxX)
+            let urlArrowGap = navigation.openInBrowser.arrowView.frame.minX - address.frame.maxX
+            #expect(urlArrowGap >= 0 && urlArrowGap <= 1)
             #expect(navigation.openInBrowser.frame.width <= NavigationTitleBar.maxURLButtonWidth)
             let compact = width == window.minSize.width
             #expect(address.stringValue == (compact ? path : url.absoluteString))

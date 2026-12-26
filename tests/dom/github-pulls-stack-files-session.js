@@ -166,7 +166,6 @@ async function main() {
         cancel: (key) => timers.delete(key),
         now: () => now,
         isVisible: () => true,
-        formatTime: (iso) => iso,
         formatCount: (count) => count.toLocaleString("en-US"),
         render: (next) => {
           model = next;
