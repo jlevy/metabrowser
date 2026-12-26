@@ -160,6 +160,8 @@ export function createIssuesController(deps, initial = {}) {
   /** @type {number | null} */
   let matched = null;
   let catalogFetched = 0;
+  // How many issues of the list's state are saved, of the `total` GitHub counts.
+  let fetched = 0;
   /** @type {number | null} */
   let total = null;
   /** @type {number | null} */
@@ -447,6 +449,7 @@ export function createIssuesController(deps, initial = {}) {
         ? body.matched
         : null;
     catalogFetched = typeof body.catalog_fetched === "number" ? body.catalog_fetched : 0;
+    fetched = typeof body.fetched === "number" ? body.fetched : 0;
     total = typeof body.total === "number" ? body.total : null;
     repositoryTotal = typeof body.repository_total === "number" ? body.repository_total : null;
     if (body.filter_totals && typeof body.filter_totals === "object") {
@@ -674,6 +677,7 @@ export function createIssuesController(deps, initial = {}) {
     reason = null;
     error = null;
     matched = null;
+    fetched = 0;
     total = null;
     repositoryTotal = null;
     listState = "pending";
@@ -873,17 +877,24 @@ export function createIssuesController(deps, initial = {}) {
     const held = shownRows();
     // A job the last read named is known to run only while the list can be read.
     const working = asking > 0 || (refreshing && (error === null || error.unread === null));
+    // What matches among the saved issues is all that matches only once they are every issue
+    // of the state GitHub counts, the rule of the Pulls page's filtered rows
+    // (`describeFilteredPulls`): until then a count of matches is a lower bound, and none
+    // of them is not counted.
+    const whole = complete || (total !== null && fetched >= total);
     // "No open issues." is a count of a saved list. Without one, only the server's own
     // reason for having none is said (not GitHub, issues disabled, nothing saved yet), and
     // a saved list that holds none of the issues GitHub counts has yet to fetch them.
     const known = state === "current" || state === "stale";
-    const unsaved = known && held.length === 0 && !hasFilters && total !== 0;
+    const unsaved =
+      known && held.length === 0 && total !== 0 && (!hasFilters || (!whole && fetched === 0));
     const empty =
       known || reason !== null || !hasIssuesEnabled
         ? describeListEmptyState("issue", {
             state: query.state,
             hasIssuesEnabled,
             hasFilters,
+            whole,
             reason: unsaved ? "not_cached" : reason,
           })
         : { text: "", canClearFilters: false };
@@ -943,6 +954,7 @@ export function createIssuesController(deps, initial = {}) {
       canLoadMore: nextAfter !== null && activeRead?.more !== true,
       backfillCapped,
       complete,
+      whole,
       matched: another ? null : matched,
       total: another ? null : total,
       repositoryTotal,

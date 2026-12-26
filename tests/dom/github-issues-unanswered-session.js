@@ -50,6 +50,7 @@ const WINDOW_MS = 60_000;
  * request takes no time here, so one sent as a window ends arrives as it does, where a real
  * one arrives after. `open` is how many open issues there are, which a read gets a window
  * of; `closed` is how many closed ones GitHub counts, and how many of them a job has read.
+ * A read for labels gets the saved issues that carry them all: `bug` and `ui`, every one.
  */
 function createServer({ clock, bounded }) {
   const server = Object.assign(recordRequests({ clock, bounded }), {
@@ -65,14 +66,18 @@ function createServer({ clock, bounded }) {
   /** How the last attempt ended, or null when none has left a trace. */
   /** @type {{outcome: string, message: null, reset_at: string | null, at: string} | null} */
   let attempt = null;
-  const closedIssue = makeIssueObject(9, { state: "closed", closed_at: "2026-12-18T12:00:00Z" });
+  const closedIssue = (at) =>
+    makeIssueObject(9 - at, { state: "closed", closed_at: "2026-12-18T12:00:00Z" });
   const savedIssues = (state) =>
     state === "closed"
-      ? [closedIssue].slice(0, server.closed.read)
+      ? Array.from({ length: server.closed.read }, (_, at) => closedIssue(at))
       : Array.from({ length: server.open }, (_, at) => makeIssueObject(10 + server.open - at));
 
-  /** The answer for the *limit* issues of *state* that follow the one numbered *after*. */
-  function envelope(state, limit = WINDOW_ROWS, after = null) {
+  /**
+   * The answer for the *limit* issues of *state* with all of *labels* that follow the one
+   * numbered *after*.
+   */
+  function envelope(state, limit = WINDOW_ROWS, after = null, labels = []) {
     const base = {
       source: "https://github.com/octo/demo",
       list: state,
@@ -94,6 +99,7 @@ function createServer({ clock, bounded }) {
         filter_totals: null,
         matched: 0,
         catalog_fetched: 0,
+        fetched: 0,
         complete: false,
         generation: null,
         rows: [],
@@ -102,8 +108,11 @@ function createServer({ clock, bounded }) {
     const { github, read } = server.closed;
     const totals = { open: server.open, closed: github, all: server.open + github };
     const saved = savedIssues(state);
-    const from = after === null ? 0 : saved.findIndex(({ id }) => id === after) + 1;
-    const rows = saved.slice(from, from + limit);
+    const matching = saved.filter((issue) =>
+      labels.every((name) => issue.labels.some((label) => label.name === name)),
+    );
+    const from = after === null ? 0 : matching.findIndex(({ id }) => id === after) + 1;
+    const rows = matching.slice(from, from + limit);
     return {
       ...base,
       state: current() ? "current" : "stale",
@@ -111,11 +120,12 @@ function createServer({ clock, bounded }) {
       total: totals[state],
       repository_total: totals.all,
       filter_totals: totals,
-      matched: saved.length,
+      matched: matching.length,
       catalog_fetched: server.open + read,
+      fetched: saved.length,
       complete: read === github,
       generation: "g1",
-      next_after: rows.length > 0 && from + limit < saved.length ? rows.at(-1).id : null,
+      next_after: rows.length > 0 && from + limit < matching.length ? rows.at(-1).id : null,
       rows,
     };
   }
@@ -172,7 +182,9 @@ function createServer({ clock, bounded }) {
     const body = init.body ? JSON.parse(String(init.body)) : null;
     const limit = Number(searchParams.get("limit"));
     const after = searchParams.get("after");
-    const read = `${state}${after ? ` after #${after}` : limit > WINDOW_ROWS ? `, the first ${limit}` : ""}`;
+    const labels = searchParams.getAll("label");
+    const labelled = labels.length > 0 ? ` labelled ${labels.join(", ")}` : "";
+    const read = `${state}${labelled}${after ? ` after #${after}` : limit > WINDOW_ROWS ? `, the first ${limit}` : ""}`;
     const asked = `${method} ${route} ${method === "GET" ? read : body.retry ? "by the reader" : "by itself"}`;
     const signal = init.signal ?? null;
     const say = (outcome) => server.sent(asked, signal, outcome);
@@ -186,7 +198,7 @@ function createServer({ clock, bounded }) {
       say(refresh.replace("_", " "));
       return response(refresh === "not_due" ? 200 : 202, { refresh, issues: envelope(state, 0) });
     }
-    const answer = envelope(state, limit, after);
+    const answer = envelope(state, limit, after, labels);
     if (running > 0) {
       running -= 1;
       if (running === 0) {
@@ -194,7 +206,15 @@ function createServer({ clock, bounded }) {
       }
     }
     const { refreshing, last_refresh } = answer;
-    const etag = JSON.stringify([answer.state, refreshing, last_refresh, state, limit, after]);
+    const etag = JSON.stringify([
+      answer.state,
+      refreshing,
+      last_refresh,
+      state,
+      labels,
+      limit,
+      after,
+    ]);
     if (init.headers?.["if-none-match"] === etag) {
       say("304");
       return server.answer(request, asked, signal, response(304, null, { etag }));
@@ -358,6 +378,8 @@ async function createTeller() {
       server,
       look,
       choose: (state) => act(() => view.choose(state)),
+      /** Pick *name* in the page's label filter, as a reader does in its toolbar. */
+      label: (name) => act(() => page.filterHandlers().onMenuPick("label", name)),
       more: () => act(() => press(view.more())),
       retry: () => act(() => press(retryButton())),
       refresh: () => act(() => view.refresh()),
@@ -525,6 +547,27 @@ async function held({ open }) {
           stories.push({ view, github_counts: github, closed: told.look() });
           told.close();
         }
+      }
+      return stories;
+    })(),
+    // The panel has no filter but its state's, so this is the page's alone.
+    "a filter over closed issues not all saved": await (async () => {
+      const stories = [];
+      for (const [saved, label] of [
+        [0, "docs"],
+        [1, "docs"],
+        [1, "bug"],
+        [3, "docs"],
+      ]) {
+        const told = await open("page", (server) => {
+          server.saved = true;
+          server.closed = { github: 3, read: saved };
+        });
+        await told.choose("closed");
+        told.look();
+        await told.label(label);
+        stories.push({ github_counts: 3, saved, label, chosen: told.look() });
+        told.close();
       }
       return stories;
     })(),

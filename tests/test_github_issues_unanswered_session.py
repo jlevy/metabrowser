@@ -5,9 +5,10 @@ Issues panel against a recorded server on a recorded clock, and
 ``cli-ui-github-issues-unanswered.tryscript.md`` and
 ``cli-ui-github-issues-again.tryscript.md`` pin its record. These tests hold the
 record to what must be true however its details change: a list no answer has given is
-neither counted nor said to be empty; a request with no answer, whichever it was and
-however it got none, is said with a Retry; Retry leads to the list once the server
-answers; nothing is asked of GitHub before a read is answered; every request has a
+neither counted nor said to be empty; a filter's matches among issues not all saved are a
+lower bound; a request with no answer, whichever it was and however it got none, is said
+with a Retry; Retry leads to the list once the server answers; nothing is asked of GitHub
+before a read is answered; every request has a
 deadline; rows read for one filter are never shown under another whose read failed; Load
 more that failed keeps the rows and is made again; clearing the saved data is no failure;
 a read that brought no answer is followed by another, each wait longer than the last up to
@@ -126,6 +127,28 @@ def test_a_list_nobody_has_is_neither_counted_nor_called_empty(
             for scene in _scenes({key: entry[key] for key in entry if key != "at_last"}):
                 assert not re.search(r"\d", scene.get("counts") or ""), scene
                 assert "rows" not in scene
+
+
+def test_a_filter_says_that_none_match_only_of_every_issue_github_counts(
+    held: dict[str, Any],
+) -> None:
+    # What matches among the saved issues is all that matches once they are every one of
+    # the state; until then a count of matches is a lower bound, and none is no count.
+    met: set[tuple[bool, bool]] = set()
+    for entry in held["a filter over closed issues not all saved"]:
+        scene, whole = entry["chosen"], entry["saved"] == entry["github_counts"]
+        said, shown = scene.get("in_place_of_rows") or "", "rows" in scene
+        met.add((whole, shown))
+        assert said.startswith("No issues match") == (whole and not shown), entry
+        assert ("saved yet" in said) == (entry["saved"] == 0), entry
+        counted = re.fullmatch(r"(\d+)(\+?) matching issues?", scene.get("counts") or "")
+        if whole:
+            assert counted and not counted[2], entry
+        elif shown:
+            assert counted and counted[2] and int(counted[1]) > 0, entry
+        else:
+            assert "counts" not in scene, entry
+    assert met == {(True, False), (False, False), (False, True)}
 
 
 def test_a_request_with_no_answer_is_said_with_a_retry(

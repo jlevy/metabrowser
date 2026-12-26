@@ -600,21 +600,30 @@ function renderIssuesHeaderLine(lineSlot, model, mb, doc) {
   /** @type {Node[]} */
   const nodes = [];
   const hasFilters = hasActiveListFilters("issue", model.query);
-  const displayCount = hasFilters ? model.matched : (model.total ?? model.matched);
+  // Matches among issues not all saved are a lower bound, and none of them is no count.
+  const bound = hasFilters && !model.whole;
+  const displayCount = hasFilters
+    ? bound && model.matched === 0
+      ? null
+      : model.matched
+    : (model.total ?? model.matched);
   if (typeof displayCount === "number" && model.state !== "absent") {
     const item = doc.createElement("span");
     item.className = "view-header-item";
     const label = hasFilters
-      ? displayCount === 1
+      ? displayCount === 1 && !bound
         ? " matching issue"
         : " matching issues"
       : displayCount === 1
         ? " issue"
         : " issues";
+    const plus = bound ? "+" : "";
     if (typeof mb.countPartsNodes === "function") {
-      item.append(...mb.countPartsNodes([{ number: mb.formatInteger(displayCount) }, label]));
+      item.append(
+        ...mb.countPartsNodes([{ number: `${mb.formatInteger(displayCount)}${plus}` }, label]),
+      );
     } else {
-      item.textContent = `${displayCount}${label}`;
+      item.textContent = `${displayCount}${plus}${label}`;
     }
     nodes.push(item);
   }
@@ -818,6 +827,7 @@ export function mountIssuesPage(container, _ctx, mb) {
         model.state,
         model.total,
         model.matched,
+        model.whole,
         model.refreshing,
         hasActiveListFilters("issue", model.query),
       ]);

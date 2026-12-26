@@ -405,6 +405,8 @@ The rows of one filter are not shown under another whose own read failed, and ar
 back as soon as their filter is.
 A saved list that holds none of the closed issues GitHub counts says they are not saved
 yet, and only a count of none is said as none.
+Under a filter, the matches among closed issues not all saved are counted as a lower
+bound, and none of them is said to match only once every one is saved.
 Clearing the saved data ends a read on its way, which is no failure, and a list cleared
 while nobody looks starts again when it is next shown.
 
@@ -1389,6 +1391,54 @@ $ node tests/dom/github-issues-unanswered-session.js held
         ],
         "counts": "2 issues · ,0 closed",
         "in_place_of_rows": "No closed issues."
+      }
+    }
+  ],
+  "a filter over closed issues not all saved": [
+    {
+      "github_counts": 3,
+      "saved": 0,
+      "label": "docs",
+      "chosen": {
+        "asked": [
+          "  0 s GET issues closed labelled docs -> current"
+        ],
+        "in_place_of_rows": "No issues saved yet. Refresh to fetch from GitHub."
+      }
+    },
+    {
+      "github_counts": 3,
+      "saved": 1,
+      "label": "docs",
+      "chosen": {
+        "asked": [
+          "  0 s GET issues closed labelled docs -> current"
+        ],
+        "in_place_of_rows": "No issues fetched so far match the current filters.Clear filters"
+      }
+    },
+    {
+      "github_counts": 3,
+      "saved": 1,
+      "label": "bug",
+      "chosen": {
+        "asked": [
+          "  0 s GET issues closed labelled bug -> current"
+        ],
+        "counts": "1+ matching issues",
+        "rows": "#9"
+      }
+    },
+    {
+      "github_counts": 3,
+      "saved": 3,
+      "label": "docs",
+      "chosen": {
+        "asked": [
+          "  0 s GET issues closed labelled docs -> current"
+        ],
+        "counts": "0 matching issues",
+        "in_place_of_rows": "No issues match the current filters.Clear filters"
       }
     }
   ],

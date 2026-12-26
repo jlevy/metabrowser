@@ -1593,9 +1593,13 @@ means is decided in their controllers.
   the panel) counts a list, or says it has no issues, only from an answer that has one:
   `matched` is null until then, since the zero the server sends beside no list is one
   nobody counted, and a saved list that holds none of the issues GitHub counts, as when
-  the closed ones wait for the budget, says they are not saved yet.
-  A read that was refused, answered with an error, or never answered, and an ask that
-  could not start, are the model’s `error`. Both views say it as their operational
+  the closed ones wait for the budget, says they are not saved yet, under a filter too.
+  What a filter matches among the saved issues is all it matches only once they are
+  every issue of the state GitHub counts (`fetched` against `total`), as for the Pulls
+  page’s filtered rows (`describeFilteredPulls`): until then `/issues` counts its
+  matches as a lower bound, `3+ matching issues`, and says that none fetched so far
+  match. A read that was refused, answered with an error, or never answered, and an ask
+  that could not start, are the model’s `error`. Both views say it as their operational
   status with Retry, in the Pulls tab’s words, and the next request that is answered
   clears it. Retry reads again what was not read, and asks GitHub only as a first read’s
   answer does; after any other failure it is the reader’s own ask.
