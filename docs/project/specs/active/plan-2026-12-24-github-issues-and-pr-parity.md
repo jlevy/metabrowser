@@ -4,13 +4,14 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Approved and in progress (epic `mb-hbtv`, builds on
-`stack/pulse-p3-7-2-flicker-kill-and-idle-prefetch`, commit `3fe4ae44c`; expands and
+**Status:** Approved and in progress (epic `mb-hbtv`, rebased onto `main`; expands and
 replaces the Phase 4 and Phase 5 sketches in
 [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](plan-2026-12-14-repository-pulse-and-overview.md),
 tracked under Phase 1 `mb-07ky`, Phase 2 `mb-vwkd`, and Phase 3 `mb-iny2`, and builds
 directly on Object Model Phase 1, `mb-ihv9`). All four design decisions (`ID-1`–`ID-4`)
-are settled as Option A.
+are settled as Option A. Grouped `added N commits` runs on PR Conversation and per-row
+`<>` browse-at-commit buttons on `/pull/<n>/commits` are deferred to follow-up beads
+after Phase 3 lands.
 
 ## Overview
 

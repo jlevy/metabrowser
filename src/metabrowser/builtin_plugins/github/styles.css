@@ -793,7 +793,35 @@
 .github-pull-commit-subject {
   flex: 1 1 12em;
   overflow-wrap: anywhere;
+  color: var(--text);
   font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+.github-pull-commit-subject:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+.github-pull-commit-subject:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.github-pull-commit-actor {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+}
+.github-pull-commit-actor .actor-identity {
+  gap: 0;
+}
+.github-pull-commit-actor .actor-identity > .actor-name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .github-pull-commit-id {
   white-space: nowrap;
@@ -3144,6 +3172,7 @@
 }
 
 .github-rail-participant-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
 }

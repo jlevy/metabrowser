@@ -704,14 +704,15 @@ The glyph lives beside the component in the view bundle, not in the eager icon r
 `static/icons.js`, which every folder’s first paint fetches
 ([Icons and Icon Buttons](#icons-and-icon-buttons)). The box is there from first paint
 either way, so the name starts at one x and an avatar that arrives later or fails moves
-nothing. A commit’s page draws its author through the markup form, and the GitHub
-plugin’s `authorLabel` builds every author on a pull request’s page through the nodes
-form, with GitHub’s avatar, so the box is one size on both pages and core reaches no
-plugin for it. A pull request’s author with no usable avatar shows the glyph too, in the
-header and on a Conversation card head, so the two pages read alike whether GitHub gave
-an avatar or not. A Pulls sidebar row shows the person glyph when the author has no
-usable image. A stack menu member with a missing avatar shows the login alone.
-A commit’s page has no source of avatars of its own, so its author shows the glyph.
+nothing. A commit’s page, commit hover card, and Commits sidebar rows draw their author
+through the markup form (`actorIdentityHtml`), resolving cached GitHub contributor
+avatars when present and falling back to the person glyph otherwise; the GitHub plugin’s
+`authorLabel` builds every author on pull request and issue pages (headers, Conversation
+cards and inline commit rows, the Commits tab, the metadata rail, Pulls and Issues rows,
+and stack menu members) through the nodes form, so the box is one size on every surface
+and core reaches no plugin for it.
+A pull request’s or commit’s author with no usable avatar shows the person glyph so
+every surface reads consistently whether GitHub gave an avatar or not.
 `tests/dom/actor-identity-session.js` holds what each form draws
 (`cli-ui-actor-identity.tryscript.md`), `test_a_person_is_one_identity_on_every_page` in
 `tests/test_design_vocabulary.py` that both pages draw through it, and

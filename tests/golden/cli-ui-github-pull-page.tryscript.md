@@ -1832,7 +1832,7 @@ $ node tests/dom/github-pull-timeline-session.js
     "Last commit",
     "Some commits may be missing."
   ],
-  "destination": "https://github.com/octo/demo/pull/7/commits/0123456789012345678901234567890123456789",
+  "destination": "/pull/7/commits/0123456789012345678901234567890123456789",
   "heldMarkdownAndFocus": true,
   "lateCommitsMoveNothing": true,
   "staleCacheHitBeforeMetadata": true,

@@ -1273,6 +1273,16 @@ async function main() {
       recentContainer.querySelector(".repo-recent-activity-list")?.querySelectorAll("img") ?? [];
     assert.equal(contribImgsBefore.length, 1, "expected 1 contributor avatar image");
     assert.equal(activityImgsBefore.length, 1, "expected 1 recent activity avatar image");
+    // Recent activity rows place the leading commit SHA before the title, rendered via titleNodes.
+    const firstActivityRow = recentContainer.querySelector(".repo-pulse-activity-row");
+    assert.ok(firstActivityRow, "expected at least one recent activity row");
+    const shaNode = firstActivityRow.querySelector(".repo-pulse-activity-sha");
+    const titleNode = firstActivityRow.querySelector(".repo-pulse-activity-title");
+    assert.ok(shaNode && titleNode, "expected sha and title nodes inside recent activity row");
+    assert.ok(
+      firstActivityRow.children.indexOf(shaNode) < firstActivityRow.children.indexOf(titleNode),
+      "leading .repo-pulse-activity-sha must precede .repo-pulse-activity-title",
+    );
     const contribImgRefBefore = contribImgsBefore[0];
     const activityImgRefBefore = activityImgsBefore[0];
     const notificationsAtRev1 = repoNotifications;
@@ -3205,6 +3215,20 @@ async function main() {
     // Verify fallback Recent Activity row (latestCommit) got normalized via `attributions_by_git_id`
     // in sibling `repo.recent-activity`, while `Pulse Overview` contains no activity stream.
     assert.equal(kpiContainer.querySelectorAll(".repo-pulse-activity-row").length, 0);
+    const kpiRecentRow = kpiRecentContainer.querySelector(".repo-pulse-activity-row");
+    const kpiRecentSha = kpiRecentRow?.querySelector(".repo-pulse-activity-sha");
+    const kpiRecentTitle = kpiRecentRow?.querySelector(".repo-pulse-activity-title");
+    assert.ok(kpiRecentRow && kpiRecentSha && kpiRecentTitle);
+    assert.ok(
+      kpiRecentRow.children.indexOf(kpiRecentSha) < kpiRecentRow.children.indexOf(kpiRecentTitle),
+      "leading .repo-pulse-activity-sha must precede .repo-pulse-activity-title",
+    );
+    const titlePrefix = kpiRecentTitle.querySelector(".title-prefix");
+    assert.equal(
+      titlePrefix?.textContent,
+      "feat:",
+      "recent activity commit titles must render conventional prefixes via mb.titleNodes",
+    );
     const recentActorWrap = kpiRecentContainer.querySelector(".repo-pulse-activity-actor");
     const fallbackRecentActor = recentActorWrap?.querySelector(".actor-name")?.textContent ?? null;
     const fallbackRecentAvatar = recentActorWrap?.querySelector("img")?.getAttribute("src") ?? null;

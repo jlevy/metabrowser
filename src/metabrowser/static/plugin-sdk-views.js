@@ -1488,6 +1488,37 @@
     return PERSON_GLYPH;
   }
 
+  const AVATAR_ALLOWED_HOSTS = new Set(["avatars.githubusercontent.com"]);
+
+  /**
+   * Validate an avatar URL against the explicit HTTPS avatar host allowlist, rejecting
+   * non-HTTPS schemes, embedded credentials, whitespace, control characters, and arbitrary
+   * external hosts.
+   *
+   * @param {unknown} raw
+   * @returns {string | null}
+   */
+  function safeAvatarUrl(raw) {
+    if (typeof raw !== "string" || !raw || /[\s\p{Cc}]/u.test(raw)) {
+      return null;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol !== "https:" ||
+        parsed.port !== "" ||
+        parsed.username !== "" ||
+        parsed.password !== "" ||
+        !AVATAR_ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())
+      ) {
+        return null;
+      }
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * A person, as every page draws one (docs/design-system.md, "Actor Identity"): an
    * avatar's box, then the bold name in the shell's person-name primitive, `.actor-name`.
@@ -1497,14 +1528,13 @@
    * neutral person glyph where it has none; an avatar that fails to load gives its box to
    * the glyph.
    *
-   * `avatar` is an https address the caller vouches for, as the GitHub plugin vouches for
-   * GitHub's avatars (`avatarUrl` in its pull-page.js); anything else draws the glyph. The
-   * image says nothing the name beside it does not, so its text is empty, and it sends no
-   * referrer and no credentials, its size and privacy attributes set before its `src`.
-   * Requested in anonymous CORS mode, it loads only from a host that sends
-   * `Access-Control-Allow-Origin`, and in a folder served untrusted only from GitHub's
-   * avatar host, which the page's policy admits (capabilities.py, `untrusted_shell_csp`);
-   * any other image shows the glyph.
+   * `avatar` is an https address on the explicit avatar host allowlist
+   * (`avatars.githubusercontent.com`, matching `capabilities.py`'s `untrusted_shell_csp` and
+   * `github/avatars.py`); anything else draws the glyph. The image says nothing the name
+   * beside it does not, so its text is empty, and it sends no referrer and no credentials,
+   * its size and privacy attributes set before its `src`. Requested in anonymous CORS mode,
+   * it loads only from an allowed host that sends `Access-Control-Allow-Origin`; any other
+   * image shows the glyph.
    * When it loads is its placement's, lazy unless the caller asks for eager
    * (docs/design-system.md, "A Repaint Keeps Its Images"). `placeholder: false` draws no box
    * for a person with no avatar, for a dense list row whose avatar comes with its row.
@@ -1517,10 +1547,7 @@
   function actorIdentity(name, options = {}) {
     const identity = document.createElement("span");
     identity.className = `actor-identity${options.className ? ` ${options.className}` : ""}`;
-    const avatar =
-      typeof options.avatar === "string" && options.avatar.startsWith("https://")
-        ? options.avatar
-        : null;
+    const avatar = safeAvatarUrl(options.avatar);
     const avatarSize =
       typeof options.avatarSize === "number" &&
       Number.isFinite(options.avatarSize) &&
@@ -1570,18 +1597,32 @@
 
   /**
    * The same identity as markup, for a view that writes its markup as text, as the Git
-   * panel's commit summary does: the box with the person glyph, then the bold name. A view
-   * with an avatar to show builds `actorIdentity`, whose image can give its box back to the
-   * glyph if it fails.
+   * panel's commit summary and hover tooltip do: the box with a validated avatar image or
+   * the person glyph, then the bold name.
    *
    * @param {string} name
-   * @param {{className?: string, nameClass?: string}} [options]
+   * @param {{avatar?: string | null, loading?: "lazy" | "eager", className?: string,
+   *   nameClass?: string, avatarSize?: number}} [options]
    * @returns {string}
    */
   function actorIdentityHtml(name, options = {}) {
+    const avatar = safeAvatarUrl(options.avatar);
+    const avatarSize =
+      typeof options.avatarSize === "number" &&
+      Number.isFinite(options.avatarSize) &&
+      options.avatarSize > 0
+        ? String(Math.round(options.avatarSize))
+        : "18";
+    const loading = options.loading === "eager" ? "eager" : "lazy";
+    const boxInner =
+      avatar === null
+        ? personGlyph()
+        : `<img class="actor-avatar-image" alt="" width="${avatarSize}" height="${avatarSize}"` +
+          ` loading="${loading}" decoding="async" fetchpriority="low" crossorigin="anonymous"` +
+          ` referrerpolicy="no-referrer" src="${escapeHtml(avatar)}">`;
     return (
       `<span class="actor-identity${options.className ? ` ${escapeHtml(options.className)}` : ""}">` +
-      `<span class="actor-avatar" aria-hidden="true">${personGlyph()}</span>` +
+      `<span class="actor-avatar" aria-hidden="true">${boxInner}</span>` +
       `<strong class="actor-name${options.nameClass ? ` ${escapeHtml(options.nameClass)}` : ""}">` +
       `${escapeHtml(name)}</strong></span>`
     );
