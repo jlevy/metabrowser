@@ -10,7 +10,7 @@ defines the four-tier cadence and where each check runs. This holds
 - **Triggers.** It runs on a push to ``main`` and on every pull request, with no other
   ``branches``, ``paths``, or ``types`` filter.
 - **Jobs.** ``plan``, ``lint`` (``lint-check`` and ``audit``), ``distribution``
-  (``build``), ``demo`` (``demo-check``), ``unit`` (``test-parallel``), ``goldens``
+  (``build``), ``demo`` (``demo-check`` and ``demo-audit``), ``unit`` (``test-parallel``), ``goldens``
   (``test-goldens``), ``serial`` (``test-serial``), ``chrome`` (``test-chrome``),
   ``admitted-git`` (``test-admitted-git``), and ``ci-ok`` exist.
 - **Interpreters.** ``unit``, ``goldens``, and ``serial`` read ``python-version`` from
@@ -119,7 +119,7 @@ CHROME_JOB: Final = "chrome"
 REQUIRED_JOBS: Final = {
     "lint": frozenset({"lint-check", "audit"}),
     "distribution": frozenset({"build"}),
-    "demo": frozenset({"demo-check"}),
+    "demo": frozenset({"demo-check", "demo-audit"}),
     "admitted-git": frozenset({"test-admitted-git"}),
 }
 VERDICT_IF: Final = frozenset({"${{ !cancelled() }}"})

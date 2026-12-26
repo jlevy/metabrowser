@@ -1,9 +1,11 @@
-// The locked vidtk-cli package films, renders, and verifies the scenarios beside this
+// The vendored vidtk submodule films, renders, and verifies the scenarios beside this
 // file. This adapter names each demo, prepares the corpus and demo home (corpus.mjs),
 // serves them with this checkout's `metab`, and hands vidtk the address.
 //
 //   node explorations/gui-demo/demo.mjs --check
 //   node explorations/gui-demo/demo.mjs NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]
+//   node explorations/gui-demo/demo.mjs --render NAME [-- VIDTK_ARGS...]
+//   node explorations/gui-demo/demo.mjs --review [--serve] [--port PORT]
 //   node explorations/gui-demo/demo.mjs --check-ui NAME [--setup] [--github live|cache]
 //   node explorations/gui-demo/demo.mjs --prepare NAME [-- PREPARE_ARGS...]
 //
@@ -26,16 +28,22 @@ import {
   OUT,
   REPO,
   restoreCache,
+  scenarioStem,
   startServer,
 } from "./corpus.mjs";
-import { keepRevealFiles, warmPullViews } from "./warm-pulls.mjs";
+import { serveReviewPage, writeReviewPage } from "./review.mjs";
+import { keepRevealFiles, warmPullComparisons, warmPullViews } from "./warm-pulls.mjs";
 
-/** Resolve the executable declared by the locked npm package, or an explicit local build. */
+/**
+ * Resolve the executable declared by the vendored vidtk submodule, or an explicit local
+ * build via VIDTK_CLI. The submodule lets the demo adapter run the exact vidtk commit
+ * under co-development.
+ */
 function vidtkEntry() {
   if (process.env.VIDTK_CLI) {
     return process.env.VIDTK_CLI;
   }
-  const directory = path.join(REPO, "node_modules", "vidtk-cli");
+  const directory = path.join(REPO, "vendor", "vidtk");
   const manifest = JSON.parse(fs.readFileSync(path.join(directory, "package.json"), "utf8"));
   return path.resolve(directory, manifest.bin.vidtk);
 }
@@ -52,10 +60,10 @@ const LANE_IDLE_MS = 60000;
 const LANE_POLL_MS = 500;
 
 /**
- * @typedef {{scenario: string, set: string[], deliver: string[], about: string}} Demo
+ * @typedef {{scenario: string, set: string[], deliver: string[], pulls?: number[], about: string}} Demo
  *   `scenario` is a file in scenarios/; `set` the `--set` values the demo adds to the
  *   scenario's own settings; `deliver` the deliveries vidtk makes besides the master and
- *   the web MP4.
+ *   the web MP4; `pulls` any pinned pull request numbers whose comparison store setup warms.
  */
 
 /**
@@ -65,37 +73,58 @@ const LANE_POLL_MS = 500;
  */
 export const DEMOS = {
   "quick-macos-frame": {
-    scenario: "quick.md",
+    scenario: "quick.vidtk.md",
     set: [],
-    deliver: ["--webp", "--gif", "--still"],
-    about: "the README take: the native window with its title bar, no overlays",
+    deliver: ["--webp", "--still"],
+    pulls: [974],
+    about: "the hero README demo: studio-framed macOS window with keystroke pills and captions",
+  },
+  "files-macos-frame": {
+    scenario: "files-explore.vidtk.md",
+    set: [],
+    deliver: ["--webp", "--still"],
+    about: "files, Files/Bytes overview, treemap, age grouping, JSON tree, and Mermaid docs",
+  },
+  "pulse-macos-frame": {
+    scenario: "pulse-history.vidtk.md",
+    set: [],
+    deliver: ["--webp", "--still"],
+    about: "repository Pulse, Activity feed, Contributors, and Git commit history",
+  },
+  "pulls-macos-frame": {
+    scenario: "pr-review.vidtk.md",
+    set: [],
+    deliver: ["--webp", "--still"],
+    pulls: [974],
+    about: "Pulls list, # Quick Search, multi-step Guided Review, Docs diff, and Split/Unified",
   },
   "quick-chrome": {
-    scenario: "quick.md",
+    scenario: "quick.vidtk.md",
     set: ["video.backend=chrome", "video.camera.frame=false"],
     deliver: [],
-    about: "the same steps in headless Chrome",
+    pulls: [974],
+    about: "the hero demo in headless Chrome",
   },
   "transitions-chrome": {
-    scenario: "transitions.md",
+    scenario: "transitions.vidtk.md",
     set: [],
     deliver: [],
     about: "the camera comparison on Chrome's screencast",
   },
   "transitions-macos": {
-    scenario: "transitions.md",
+    scenario: "transitions.vidtk.md",
     set: ["video.backend=macos"],
     deliver: [],
     about: "the camera comparison on the macOS window camera",
   },
   "home-macos-frame": {
-    scenario: "home.md",
+    scenario: "home.vidtk.md",
     set: [],
     deliver: ["--still"],
     about: "the home screenshot in the native window",
   },
   "walkthrough-chrome": {
-    scenario: "walkthrough.md",
+    scenario: "walkthrough.vidtk.md",
     set: [],
     deliver: [],
     about: "the longer walk through, in headless Chrome",
@@ -103,7 +132,21 @@ export const DEMOS = {
 };
 
 /** @param {Demo} demo */
-const usesPulls = (demo) => demo.scenario === "quick.md" || demo.scenario === "walkthrough.md";
+const usesPulls = (demo) =>
+  demo.scenario === "quick.vidtk.md" ||
+  demo.scenario === "pr-review.vidtk.md" ||
+  demo.scenario === "pulse-history.vidtk.md" ||
+  demo.scenario === "walkthrough.vidtk.md";
+
+/** @param {Demo} demo */
+const preparesPulls = (demo) =>
+  demo.scenario === "quick.vidtk.md" || demo.scenario === "pr-review.vidtk.md";
+
+/** @param {Demo} demo */
+const warmsLocalRehearsal = (demo) =>
+  preparesPulls(demo) ||
+  demo.scenario === "pulse-history.vidtk.md" ||
+  demo.scenario === "files-explore.vidtk.md";
 
 /** The demo the README embeds: its scenario's `publish` settings name its set. */
 const README_DEMO = "quick-macos-frame";
@@ -284,9 +327,12 @@ async function setupPullCache(name, demo) {
   const server = await startServer({ github: "live" });
   try {
     console.log(`setup: ${name}, unfilmed, against GitHub, served at ${server.base}`);
+    if (demo.pulls?.length) {
+      await warmPullComparisons(server.base, demo.pulls);
+    }
     await unfilmed(demo, server.base, path.join(OUT, name, "setup"));
     await laneIdle(server.base);
-    if (demo.scenario === "quick.md") {
+    if (preparesPulls(demo)) {
       await keepRevealFiles(server.base, path.join(OUT, name, "setup", "track.jsonl"));
     }
   } finally {
@@ -356,7 +402,7 @@ async function make(name, argv, inspectUi = false) {
   const corpus = buildCorpus();
   console.log(`corpus: HEAD at ${corpus.commit.slice(0, 10)}${corpus.created ? " (cloned)" : ""}`);
   const setupTrack = path.join(OUT, name, "setup", "track.jsonl");
-  const preparePulls = demo.scenario === "quick.md";
+  const preparePulls = preparesPulls(demo);
   const setupRequested = ours.includes("--setup");
   if (
     pulls &&
@@ -373,12 +419,13 @@ async function make(name, argv, inspectUi = false) {
     if (!pulls && setupRequested) {
       await unfilmed(demo, server.base, path.join(out, "setup"));
     }
-    if (preparePulls) {
-      // Warm the pull requests the scenario actually opens, including any that differ
-      // from setup's landing.
+    if (warmsLocalRehearsal(demo)) {
+      // Warm server caches (file ages, pulse index, Mermaid/guide/diff renders) before filming.
       const rehearsal = path.join(out, "rehearsal");
       await unfilmed(demo, server.base, rehearsal, ["video.backend=chrome"]);
-      await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
+      if (preparePulls) {
+        await warmPullViews(server.base, path.join(rehearsal, "track.jsonl"), github);
+      }
     }
     // What vidtk's receipt cannot know: the app it filmed and the corpus it served.
     const served = {
@@ -402,6 +449,7 @@ async function make(name, argv, inspectUi = false) {
       ["make", scenario, ...settings, ...demo.deliver, "--out", out, ...passed],
       { env },
     );
+    writeReviewPage(DEMOS);
     process.exitCode = status;
   } finally {
     await server.stop();
@@ -543,7 +591,7 @@ async function release() {
   if (set.location === null) {
     throw new Error("vidtk prepare named no base URL for the release");
   }
-  const recording = path.join(OUT, README_DEMO, path.parse(scenario).name);
+  const recording = path.join(OUT, README_DEMO, scenarioStem(scenario));
   const verified = await vidtk(
     ["verify", `${recording}.take`, `${recording}.master.mp4`, "--still", `${recording}.png`],
     { env },
@@ -615,35 +663,128 @@ async function checkRelease() {
   return status;
 }
 
-const argv = process.argv.slice(2);
-try {
-  if (argv[0] === "--vidtk") {
-    process.exitCode = (await vidtk(argv.slice(1))).status;
-  } else if (argv[0] === "--check") {
-    await checkAll();
-  } else if (argv[0] === "--check-ui" && argv[1] !== undefined && !argv[1].startsWith("-")) {
-    await make(argv[1], argv.slice(2), true);
-  } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
-    const rest = argv.slice(2);
-    await prepare(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
-  } else if (argv[0] === "--release" && argv.length === 1) {
-    await release();
-  } else if (argv[0] === "--check-release" && argv.length === 1) {
-    process.exitCode = await checkRelease();
-  } else if (argv[0] === undefined || argv[0].startsWith("-")) {
-    throw new Error(
-      `usage: demo.mjs --vidtk ARGS... | --check | --prepare NAME [-- PREPARE_ARGS...] |
-` +
-        `       --release | --check-release |
-` +
-        `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
-        `demos: ${Object.keys(DEMOS).join(", ")}\n` +
-        `UI check: demo.mjs --check-ui NAME [--setup] [--github live|cache]`,
-    );
-  } else {
-    await make(argv[0], argv.slice(1));
+/**
+ * Re-render and re-verify an existing take in attic/gui-demo/NAME without re-filming.
+ * Useful for iterating on studio stage framing, overlays, or delivery settings.
+ * @param {string} name @param {string[]} args
+ */
+async function rerender(name, args) {
+  const demo = DEMOS[name];
+  if (demo === undefined) {
+    throw new Error(`no demo "${name}"; the demos are ${Object.keys(DEMOS).join(", ")}`);
   }
-} catch (error) {
-  console.error(/** @type {Error} */ (error).message);
-  process.exit(2);
+  const scenario = path.join(SCENARIOS, demo.scenario);
+  const stem = scenarioStem(demo.scenario);
+  const out = path.join(OUT, name);
+  const take = path.join(out, `${stem}.take`);
+  if (!fs.existsSync(path.join(take, "track.jsonl"))) {
+    throw new Error(`no existing take at ${take}: run \`make demo DEMO=${name}\` first`);
+  }
+  const master = path.join(out, `${stem}.master.mp4`);
+  const web = path.join(out, `${stem}.mp4`);
+  const still = path.join(out, `${stem}.png`);
+  const env = { ...process.env, METABROWSER_DEMO_URL: CHECK_URL };
+  const render = await vidtk(
+    ["render", take, "--profile", "web", "--master", master, "-o", web, ...args],
+    { env },
+  );
+  if (render.status !== 0) {
+    process.exitCode = render.status;
+    return;
+  }
+  const deliverExt = { webp: ".webp", gif: ".gif", webm: ".webm" };
+  let hasStill = false;
+  for (const flag of demo.deliver) {
+    if (flag === "--still") {
+      hasStill = true;
+      const madeStill = await vidtk(["render", take, "--profile", "still", "-o", still, ...args], {
+        env,
+      });
+      if (madeStill.status !== 0) {
+        process.exitCode = madeStill.status;
+        return;
+      }
+      continue;
+    }
+    const profile = flag.replace(/^--/, "");
+    const ext = deliverExt[/** @type {keyof typeof deliverExt} */ (profile)];
+    if (ext !== undefined) {
+      const delivered = await vidtk(
+        [
+          "deliver",
+          master,
+          "--profile",
+          profile,
+          "--settings",
+          scenario,
+          ...setFlags(demo.set),
+          "-o",
+          path.join(out, `${stem}${ext}`),
+          ...args,
+        ],
+        { env },
+      );
+      if (delivered.status !== 0) {
+        process.exitCode = delivered.status;
+        return;
+      }
+    }
+  }
+  const verified = await vidtk(["verify", take, master, ...(hasStill ? ["--still", still] : [])], {
+    env,
+  });
+  writeReviewPage(DEMOS);
+  process.exitCode = verified.status;
+}
+
+const isMain =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(HERE, "demo.mjs");
+
+if (isMain) {
+  const argv = process.argv.slice(2);
+  try {
+    if (argv[0] === "--vidtk") {
+      process.exitCode = (await vidtk(argv.slice(1))).status;
+    } else if (argv[0] === "--check") {
+      await checkAll();
+    } else if (argv[0] === "--render" && argv[1] !== undefined && !argv[1].startsWith("-")) {
+      const rest = argv.slice(2);
+      await rerender(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
+    } else if (argv[0] === "--review") {
+      const rest = argv.slice(1);
+      const serve = rest.includes("--serve");
+      const portIndex = rest.indexOf("--port");
+      const port = portIndex >= 0 && rest[portIndex + 1] ? Number(rest[portIndex + 1]) : undefined;
+      if (serve) {
+        const started = await serveReviewPage(DEMOS, port);
+        console.log(`review gallery serving at ${started.url} (Ctrl+C to stop)`);
+      } else {
+        const written = writeReviewPage(DEMOS);
+        console.log(`wrote ${written}`);
+      }
+    } else if (argv[0] === "--check-ui" && argv[1] !== undefined && !argv[1].startsWith("-")) {
+      await make(argv[1], argv.slice(2), true);
+    } else if (argv[0] === "--prepare" && argv[1] !== undefined && !argv[1].startsWith("-")) {
+      const rest = argv.slice(2);
+      await prepare(argv[1], rest[0] === "--" ? rest.slice(1) : rest);
+    } else if (argv[0] === "--release" && argv.length === 1) {
+      await release();
+    } else if (argv[0] === "--check-release" && argv.length === 1) {
+      process.exitCode = await checkRelease();
+    } else if (argv[0] === undefined || argv[0].startsWith("-")) {
+      throw new Error(
+        `usage: demo.mjs --vidtk ARGS... | --check | --render NAME [-- VIDTK_ARGS...] |\n` +
+          `       --review [--serve] [--port PORT] | --prepare NAME [-- PREPARE_ARGS...] |\n` +
+          `       --release | --check-release |\n` +
+          `       NAME [--setup] [--github live|cache] [-- VIDTK_ARGS...]\n` +
+          `demos: ${Object.keys(DEMOS).join(", ")}\n` +
+          `UI check: demo.mjs --check-ui NAME [--setup] [--github live|cache]`,
+      );
+    } else {
+      await make(argv[0], argv.slice(1));
+    }
+  } catch (error) {
+    console.error(/** @type {Error} */ (error).message);
+    process.exit(2);
+  }
 }

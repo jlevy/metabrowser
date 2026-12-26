@@ -273,22 +273,24 @@ The scenarios, the target map, the corpus and demo home a take serves, and the l
 demos are Metabrowser’s own, in
 [explorations/gui-demo](../explorations/gui-demo/README.md).
 
-The demo targets use the `vidtk` executable from the exact `vidtk-cli` dev dependency in
-the root npm lockfile.
+The demo targets use the `vidtk` executable built from the pinned Git submodule at
+`vendor/vidtk`.
 
 ```shell
 # Check every demo's scenario, and the README's demo block against its declaration,
-# offline through vidtk; CI's demo job runs this.
+# offline through vidtk; CI's demo job runs this alongside `make demo-audit`.
 make demo-check
-# Audit the locked development dependencies, including vidtk.
-make audit
+# Audit the runtime packages vidtk runs.
+make demo-audit
 # Make one demo into attic/gui-demo/NAME; without DEMO, list the demos.
 make demo DEMO=quick-macos-frame
+# Re-render and re-verify an existing take without re-filming.
+make demo-render DEMO=quick-macos-frame
 # Prepare a made demo for publishing ("Publishing a Demo From a Release" below).
 make demo-prepare DEMO=quick-macos-frame DEMO_ARGS='--repo jlevy/metabrowser --tag demos'
 ```
 
-The demo targets install the locked npm dependencies on first use.
+The demo targets initialize and build `vendor/vidtk` on first use.
 For a vidtk command such as `doctor`, run
 `node explorations/gui-demo/demo.mjs --vidtk doctor`.
 
@@ -322,11 +324,14 @@ how to interpret the frame observations.
 
 ### Testing a vidtk Change
 
-To test an upstream change before its release, build vidtk in its own checkout and set
-`VIDTK_CLI` to the absolute path of its built `dist/src/cli/bin.cjs`. Run the relevant
-demo checks through the adapter.
-To adopt a release, update the exact `vidtk-cli` pin and npm lockfile, then check the
-scenarios with `make demo-check`.
+Edit directly inside `vendor/vidtk` on a feature branch; `make vidtk` builds whatever
+commit or working tree is checked out there without moving it.
+Open a linked pull request on `jlevy/vidtk` and pin `vendor/vidtk` to that branch’s
+commit in the Metabrowser pull request (because `jlevy/vidtk` uses merge commits rather
+than squash merges, the pinned commit stays valid when the upstream PR merges).
+Set `VIDTK_CLI` to override the executable path with an external checkout’s built
+`dist/src/cli/bin.cjs`. Run `make demo-check` and `make demo-audit` after updating the
+submodule.
 
 ### Publishing a Demo From a Release
 

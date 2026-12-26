@@ -3,6 +3,7 @@
 # source, Quick Search, the commit history, a pull request's conversation and changes, and
 # the pane that hides for reading. Every key is in docs/reference-keyboard-shortcuts.md, and every
 # target and wait is a name in targets.yaml.
+format: vidtk/v1.0
 title: "A walk through Metabrowser"
 url: $METABROWSER_DEMO_URL
 video:
@@ -114,8 +115,8 @@ steps:
 The walkthrough is the longer of the two demo videos, about a minute and a half, for a
 viewer who has decided to look closer: someone reading the project’s documentation or
 deciding whether to install it.
-Where the [quick click-through](quick.md) shows that Metabrowser browses files and pull
-requests, this one shows each part long enough to see what it is for: a folder’s
+Where the [quick click-through](quick.vidtk.md) shows that Metabrowser browses files and
+pull requests, this one shows each part long enough to see what it is for: a folder’s
 overview and treemap, a rendered document and its source, Quick Search, the commit
 history, a pull request’s conversation and changes, and the pane that hides for reading.
 Like the quick video it must read with the sound off, so each point has a caption.

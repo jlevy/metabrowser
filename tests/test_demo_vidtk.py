@@ -1,4 +1,4 @@
-"""The demo adapter invokes the locked npm CLI or an explicit override."""
+"""The demo adapter invokes the vendored vidtk submodule or an explicit override."""
 
 import json
 import os
@@ -11,13 +11,13 @@ import pytest
 from tests.required_tools import require_git, require_node
 
 
-@pytest.mark.parametrize("override", [False, True], ids=["npm-package", "override"])
+@pytest.mark.parametrize("override", [False, True], ids=["submodule", "override"])
 def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, override: bool) -> None:
     require_node()
     adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo"
     copied = tmp_path / "explorations" / "gui-demo"
     copied.mkdir(parents=True)
-    for name in ("demo.mjs", "corpus.mjs", "warm-pulls.mjs"):
+    for name in ("demo.mjs", "corpus.mjs", "warm-pulls.mjs", "review.mjs"):
         shutil.copyfile(adapter / name, copied / name)
     env = os.environ.copy()
     env.pop("VIDTK_CLI", None)
@@ -25,7 +25,7 @@ def test_vidtk_uses_declared_entry_and_propagates_status(tmp_path: Path, overrid
         entry = tmp_path / "override.cjs"
         env["VIDTK_CLI"] = str(entry)
     else:
-        package = tmp_path / "node_modules" / "vidtk-cli"
+        package = tmp_path / "vendor" / "vidtk"
         package.mkdir(parents=True)
         entry = package / "entry.cjs"
         (package / "package.json").write_text(json.dumps({"bin": {"vidtk": entry.name}}))
@@ -48,12 +48,16 @@ def test_ui_check_keeps_reference_and_take_together(tmp_path: Path, stage: str) 
     adapter = Path(__file__).resolve().parents[1] / "explorations" / "gui-demo" / "demo.mjs"
     shutil.copyfile(adapter, tmp_path / "demo.mjs")
     (tmp_path / "warm-pulls.mjs").write_text(
-        "export const keepRevealFiles = () => {}, warmPullViews = () => {};"
+        "export const keepRevealFiles = () => {}, warmPullComparisons = () => {}, warmPullViews = () => {};"
+    )
+    (tmp_path / "review.mjs").write_text(
+        "export const writeReviewPage = () => '', serveReviewPage = async () => ({ url: '' });"
     )
     (tmp_path / "corpus.mjs").write_text(
         """
         export const HERE = process.cwd(), REPO = HERE, OUT = HERE + "/output";
         export const METAB = HERE + "/demo.mjs";
+        export const scenarioStem = (f) => f.replace(/\\.vidtk\\.(?:md|markdown|ya?ml)$/i, "").replace(/\\.[^.]+$/, "");
         export const buildCorpus = () => ({ commit: "fixture" });
         const forbidPullCache = () => { throw new Error("Local check used the Pulls cache"); };
         export const restoreCache = forbidPullCache;
@@ -237,3 +241,50 @@ def test_quick_demo_prepares_live_revealed_headers(tmp_path: Path) -> None:
         check=True,
         timeout=30,
     )
+
+
+def test_scenario_stem_strips_vidtk_compound_suffixes() -> None:
+    require_node()
+    corpus = (Path(__file__).resolve().parents[1] / "explorations/gui-demo/corpus.mjs").as_uri()
+    result = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "const {scenarioStem}=await import(process.argv[1]); "
+            "console.log(JSON.stringify(['quick.vidtk.md','a/b/tour.vidtk.yaml','vidtk.md','plain.md'].map(scenarioStem)));",
+            corpus,
+        ],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    assert json.loads(result.stdout) == ["quick", "tour", "vidtk", "plain"]
+
+
+def test_review_page_uses_metabrowser_stylesheet_without_color_literals() -> None:
+    require_node()
+    review = (Path(__file__).resolve().parents[1] / "explorations/gui-demo/review.mjs").as_uri()
+    result = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            "const {renderReviewHtml}=await import(process.argv[1]); "
+            "process.stdout.write(renderReviewHtml([], '2026-12-26T00:00:00Z'));",
+            review,
+        ],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    html = result.stdout
+    assert "src/metabrowser/static/styles.css" in html
+    style_start = html.index("<style>")
+    style_end = html.index("</style>", style_start)
+    style_block = html[style_start:style_end]
+    # No local hex, rgb/rgba, hsl/hsla, or oklch literals — all colors come from styles.css tokens.
+    for forbidden in ("#", "rgb(", "rgba(", "hsl(", "hsla(", "oklch("):
+        assert forbidden not in style_block, f"unexpected color literal {forbidden!r} in review.mjs"
+    # No inline font-size pixel literals in review.mjs rules — use type-scale tokens.
+    assert "font-size: 1" not in style_block and "font-size: 2" not in style_block

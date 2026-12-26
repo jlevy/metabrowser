@@ -3,6 +3,7 @@
 # window with its frame. A still, not a video: demo.mjs's DEMOS asks vidtk for the still
 # (`--still`), written under attic/gui-demo, which git ignores, so a retake overwrites no
 # tracked file.
+format: vidtk/v1.0
 title: "Metabrowser"
 url: $METABROWSER_DEMO_URL
 video:

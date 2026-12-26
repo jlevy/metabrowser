@@ -82,10 +82,11 @@ async function settled(base, route) {
   throw new Error(`demo prewarm: ${route} is still refreshing after 120 seconds`);
 }
 
-/** Fill the real cached change tallies around each reveal before keeping the setup cache.
+/** Fill the real cached change tallies and reveal headers before keeping the setup cache.
  * @param {string} base @param {string} track */
 export async function keepRevealFiles(base, track) {
-  for (const route of pullFixtures(track).reveals) {
+  const { headers, reveals } = pullFixtures(track);
+  for (const route of reveals) {
     const { rows } = await request(base, route);
     for (const row of rows) {
       if (row.state === "listed") {
@@ -95,6 +96,7 @@ export async function keepRevealFiles(base, track) {
       await settled(base, `${API}pull-files?number=${row.number}&limit=0`);
     }
   }
+  await warmRevealHeaders(base, headers);
 }
 
 /** Prepare the lightweight headers read when the Pulls tab reveals each selected row.
@@ -103,7 +105,7 @@ export async function keepRevealFiles(base, track) {
 async function warmRevealHeaders(base, numbers) {
   for (let start = 0; start < numbers.length; start += 8) {
     const batch = numbers.slice(start, start + 8);
-    const deadline = Date.now() + 120000;
+    const deadline = Date.now() + 240000;
     let outcome;
     do {
       const { generation } = await request(base, `${API}pulls?state=all&limit=1`);
@@ -126,6 +128,18 @@ async function warmRevealHeaders(base, numbers) {
   }
 }
 
+/**
+ * Ensure the checkout's comparison store holds each pinned pull request's comparison so
+ * Guided Review and Docs open immediately, even on a cold cache.
+ * @param {string} base @param {number[]} numbers
+ */
+export async function warmPullComparisons(base, numbers) {
+  for (const number of numbers) {
+    await request(base, `${API}pull-refresh`, { number, retry: true, comparison: true });
+    await settled(base, `${API}pull?number=${number}`);
+  }
+}
+
 /** Prime the real views on this server, then refresh the records nearest filming time.
  * @param {string} base @param {string} track @param {"cache" | "live"} github */
 export async function warmPullViews(base, track, github) {
@@ -138,7 +152,7 @@ export async function warmPullViews(base, track, github) {
   }
   await warmRevealHeaders(base, headers);
   for (const number of opened) {
-    await request(base, `${API}pull-refresh`, { number, retry: true });
+    await request(base, `${API}pull-refresh`, { number, retry: true, comparison: true });
     await settled(base, `${API}pull?number=${number}`);
   }
 }
