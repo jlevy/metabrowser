@@ -423,6 +423,7 @@ status: 200
   "complete": true,
   "limited": false,
   "truncated": false,
+  "has_issues_enabled": true,
   "refreshing": false
 }
 ? 0

@@ -602,6 +602,7 @@ class IssueSearchEnvelope(TypedDict):
     complete: bool
     limited: bool
     truncated: bool
+    has_issues_enabled: bool
 
 
 def _copy_search_envelope(envelope: IssueSearchEnvelope) -> IssueSearchEnvelope:
@@ -610,6 +611,7 @@ def _copy_search_envelope(envelope: IssueSearchEnvelope) -> IssueSearchEnvelope:
         "complete": envelope["complete"],
         "limited": envelope["limited"],
         "truncated": envelope["truncated"],
+        "has_issues_enabled": envelope["has_issues_enabled"],
     }
 
 
@@ -767,19 +769,28 @@ def _search_title_fts_and_fallback(
 
 def issue_catalog_search(repository: ListedRepository | None, query: str) -> IssueSearchEnvelope:
     """Read recent issues or search local metadata across open and closed issues."""
-    empty = IssueSearchEnvelope(rows=[], complete=False, limited=False, truncated=False)
     if repository is None:
-        return empty
+        return IssueSearchEnvelope(
+            rows=[], complete=False, limited=False, truncated=False, has_issues_enabled=True
+        )
     explicit = query.startswith("#")
     text = query[1:].strip() if explicit else query.strip()
     home_id = _home_identity(repository.home)
     lease_epoch = cache_use_epoch(repository.home)
     query_tag: tuple[object, ...] = ("search", repository.source, query, ISSUES_SEARCH_SCAN_ROWS)
 
-    def run(db: sqlite3.Connection) -> IssueSearchEnvelope:
+    def run(db: sqlite3.Connection) -> IssueSearchEnvelope | None:
         state = select_issue_catalog(db)
         if state is None or state.source != repository.source:
-            return empty
+            return None
+        if not state.has_issues_enabled:
+            return IssueSearchEnvelope(
+                rows=[],
+                complete=True,
+                limited=False,
+                truncated=False,
+                has_issues_enabled=False,
+            )
         overlay_key: _OverlayEntryKey | None = None
         if home_id is not None:
             overlay_key = (
@@ -823,6 +834,7 @@ def issue_catalog_search(repository: ListedRepository | None, query: str) -> Iss
             "complete": complete,
             "limited": limited,
             "truncated": len(rows) > _SEARCH_RESULT_LIMIT,
+            "has_issues_enabled": True,
         }
         if overlay_key is not None:
             _ISSUE_WARM_OVERLAY.put(
@@ -833,12 +845,26 @@ def issue_catalog_search(repository: ListedRepository | None, query: str) -> Iss
             )
         return envelope
 
-    return catalog_read_v9(
+    found = catalog_read_v9(
         repository.home,
         repository.slug,
         run,
-        default=empty,
+        default=None,
         read_opcodes=_SEARCH_READ_OPCODES,
+    )
+    if found is not None:
+        return found
+    from metabrowser.builtin_plugins.github.repo_metadata import cached_has_issues_enabled
+
+    enabled = (
+        cached_has_issues_enabled(repository.home, repository.slug, repository.source) is not False
+    )
+    return IssueSearchEnvelope(
+        rows=[],
+        complete=not enabled,
+        limited=False,
+        truncated=False,
+        has_issues_enabled=enabled,
     )
 
 

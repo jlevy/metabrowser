@@ -80,6 +80,12 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     unconditional_304,
     utc_stamp,
 )
+from metabrowser.builtin_plugins.github.issue_catalog import (
+    ISSUE_CHECKPOINT_OP_KEY,
+    IssueCatalogState,
+    select_issue_catalog,
+)
+from metabrowser.builtin_plugins.github.issue_list import IssueListRow
 from metabrowser.builtin_plugins.github.pull_catalog import (
     CatalogState,
     NewerCatalogError,
@@ -399,6 +405,13 @@ class ActivitySnapshot:
     stacks: tuple[NativeStack, ...] = ()
     stacks_available: bool = False
     pulls_overflow_updated_at: str | None = None
+    has_issues_enabled: bool = True
+    issues_checkpoint: IssueCatalogState | None = None
+    issues_available: bool = False
+    issues_degraded: bool = False
+    issues_limited: bool = False
+    issues_overflow_updated_at: str | None = None
+    issue_rows: tuple[IssueListRow, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1196,13 +1209,13 @@ def _row_status(number: int, head: object, observed_at: object, body: object) ->
 
 def _read_repo_metadata_in_tx(
     db: sqlite3.Connection, *, reader: str, source: str
-) -> tuple[tuple[ReleaseSummary, ...], int | None, int | None, str]:
+) -> tuple[tuple[ReleaseSummary, ...], int | None, int | None, bool, str]:
     row = db.execute(
         "SELECT revision, payload_json FROM repo_metadata WHERE reader = ? AND source = ?",
         (reader, source),
     ).fetchone()
     if row is None:
-        return (), None, None, ""
+        return (), None, None, True, ""
     rev, payload_json = row
     if (
         not isinstance(rev, str)
@@ -1210,15 +1223,16 @@ def _read_repo_metadata_in_tx(
         or not payload_json
         or len(payload_json.encode("utf-8")) > REPO_METADATA_MAX_PAYLOAD_BYTES
     ):
-        return (), None, None, ""
+        return (), None, None, True, ""
     try:
         payload = RepoMetadataPayload.model_validate_json(payload_json)
     except (ValueError, ValidationError):
-        return (), None, None, ""
+        return (), None, None, True, ""
     return (
         payload.releases,
         payload.releases_total,
         payload.repository.standing.open_issues,
+        bool(payload.repository.standing.has_issues_enabled),
         rev,
     )
 
@@ -1377,6 +1391,8 @@ def _read_snapshot_in_tx(
     )
     effective_stamp = _UNWRITTEN.last_refresh(home, source, durable_stamp)
 
+    raw_issue_state: IssueCatalogState | None = select_issue_catalog(db) if version >= 9 else None
+
     active_reader: str | None = forced_reader
     activity_row: RepoActivityRecord | None = None
     if active_reader is not None:
@@ -1407,14 +1423,22 @@ def _read_snapshot_in_tx(
             ).fetchone()
             if attr_row is not None and isinstance(attr_row[0], str) and attr_row[0]:
                 active_reader = attr_row[0]
+        if (
+            active_reader is None
+            and raw_issue_state is not None
+            and raw_issue_state.source == source
+            and raw_issue_state.reader
+        ):
+            active_reader = raw_issue_state.reader
 
     releases: tuple[ReleaseSummary, ...] = ()
     releases_total: int | None = None
     open_issues: int | None = None
+    has_issues_enabled = True
     metadata_revision = ""
     if version >= 7 and active_reader is not None:
-        releases, releases_total, open_issues, metadata_revision = _read_repo_metadata_in_tx(
-            db, reader=active_reader, source=source
+        releases, releases_total, open_issues, has_issues_enabled, metadata_revision = (
+            _read_repo_metadata_in_tx(db, reader=active_reader, source=source)
         )
 
     actor_map: dict[str, Actor] = {}
@@ -1533,6 +1557,60 @@ def _read_snapshot_in_tx(
             open_ready = 0
             open_failing = 0
 
+    issues_checkpoint: IssueCatalogState | None = None
+    issues_available = False
+    issues_degraded = False
+    issues_limited = False
+    issues_overflow_updated_at: str | None = None
+    issue_rows: list[IssueListRow] = []
+
+    if (
+        version >= 9
+        and raw_issue_state is not None
+        and raw_issue_state.source == source
+        and (active_reader is None or raw_issue_state.reader == active_reader)
+    ):
+        issues_checkpoint = raw_issue_state
+        if not raw_issue_state.has_issues_enabled:
+            has_issues_enabled = False
+        try:
+            since_iso = None if since_s is None else format_utc_timestamp(since_s)
+            if since_iso is not None:
+                raw_issues = db.execute(
+                    "SELECT number, updated_at, body FROM issues WHERE updated_at >= ? "
+                    "ORDER BY updated_at DESC, number DESC LIMIT ?",
+                    (since_iso, ACTIVITY_PULLS_SCAN_CAP + 1),
+                ).fetchall()
+            else:
+                raw_issues = db.execute(
+                    "SELECT number, updated_at, body FROM issues "
+                    "ORDER BY updated_at DESC, number DESC LIMIT ?",
+                    (ACTIVITY_PULLS_SCAN_CAP + 1,),
+                ).fetchall()
+            issues_limited = len(raw_issues) > ACTIVITY_PULLS_SCAN_CAP
+            if issues_limited:
+                overflow_ts = raw_issues[ACTIVITY_PULLS_SCAN_CAP][1]
+                if isinstance(overflow_ts, str):
+                    issues_overflow_updated_at = overflow_ts
+            for number, _updated_at, body in raw_issues[:ACTIVITY_PULLS_SCAN_CAP]:
+                if not isinstance(body, str):
+                    continue
+                try:
+                    parsed_issue = IssueListRow.model_validate_json(body)
+                except (ValueError, ValidationError):
+                    continue
+                if parsed_issue.number == number:
+                    issue_rows.append(parsed_issue)
+            issues_available = True
+        except sqlite3.OperationalError as exc:
+            if "interrupted" not in str(exc).lower():
+                raise
+            issues_available = False
+            issues_degraded = True
+            issues_limited = True
+            issues_overflow_updated_at = None
+            issue_rows = []
+
     return ActivitySnapshot(
         active_reader=active_reader,
         activity_row=activity_row,
@@ -1555,6 +1633,13 @@ def _read_snapshot_in_tx(
         profiles_by_cf=profiles_by_cf,
         alias_digest=aliases.digest if include_contributors else "",
         pulls_overflow_updated_at=pulls_overflow_updated_at,
+        has_issues_enabled=has_issues_enabled,
+        issues_checkpoint=issues_checkpoint,
+        issues_available=issues_available,
+        issues_degraded=issues_degraded,
+        issues_limited=issues_limited,
+        issues_overflow_updated_at=issues_overflow_updated_at,
+        issue_rows=tuple(issue_rows),
     )
 
 
@@ -2444,13 +2529,46 @@ def build_activity_envelope(
         "open_failing": snapshot.open_failing if snapshot.pulls_available else 0,
         "limited": snapshot.pulls_limited or pulls_partial,
     }
-    issue_velocity: dict[str, Any] = {
-        "open_total": snapshot.open_issues,
-        "opened": issues_opened,
-        "closed": issues_closed,
-        "bounded": True,
-        "covers_since": payload.events_covers_since if payload is not None else None,
-    }
+    if snapshot.issues_available and snapshot.issues_checkpoint is not None:
+        cat_issues_opened = 0
+        cat_issues_closed = 0
+        for irow in snapshot.issue_rows:
+            if _in_window(
+                irow.created_at, since_s=since_s, now_s=effective_now, unbounded=unbounded
+            ):
+                cat_issues_opened += 1
+            if (
+                irow.state == "closed"
+                and irow.closed_at is not None
+                and _in_window(
+                    irow.closed_at, since_s=since_s, now_s=effective_now, unbounded=unbounded
+                )
+            ):
+                cat_issues_closed += 1
+        issues_partial = (
+            not snapshot.issues_checkpoint.done["all"] or snapshot.issues_checkpoint.backfill_capped
+        )
+        issue_velocity: dict[str, Any] = {
+            "available": True,
+            "has_issues_enabled": snapshot.has_issues_enabled,
+            "open_total": (
+                snapshot.issues_checkpoint.totals["open"] if snapshot.has_issues_enabled else 0
+            ),
+            "opened": cat_issues_opened,
+            "closed": cat_issues_closed,
+            "bounded": snapshot.issues_limited or issues_partial,
+            "covers_since": None,
+        }
+    else:
+        issue_velocity = {
+            "available": False,
+            "has_issues_enabled": snapshot.has_issues_enabled,
+            "open_total": snapshot.open_issues if snapshot.has_issues_enabled else 0,
+            "opened": issues_opened,
+            "closed": issues_closed,
+            "bounded": True,
+            "covers_since": payload.events_covers_since if payload is not None else None,
+        }
 
     branch_pulls: dict[str, list[dict[str, Any]]] = {}
     if branches:
@@ -2478,6 +2596,7 @@ def build_activity_envelope(
     has_any_data = (
         payload is not None
         or snapshot.pulls_available
+        or snapshot.issues_available
         or bool(releases_wire)
         or snapshot.open_issues is not None
     )
@@ -2864,6 +2983,34 @@ def _read_catalog_cache_token(
                 ).fetchall()
             )
 
+        issue_cp_sig: object = None
+        issues_sig: object = None
+        if version >= 9:
+            raw_issue_cp = db.execute(
+                "SELECT version, updated_at, length(body), "
+                "CASE WHEN length(body) <= ? THEN body ELSE NULL END "
+                "FROM repo_ops WHERE key = ?",
+                (_REPO_ACTIVITY_ROW_MAX_BYTES, ISSUE_CHECKPOINT_OP_KEY),
+            ).fetchone()
+            if raw_issue_cp is not None:
+                issue_cp_sig = list(raw_issue_cp)
+                latest_issue_updated = db.execute(
+                    "SELECT updated_at, number FROM issues "
+                    "ORDER BY updated_at DESC, number DESC LIMIT 1"
+                ).fetchone()
+                latest_issue_number = db.execute(
+                    "SELECT number FROM issues ORDER BY number DESC LIMIT 1"
+                ).fetchone()
+                latest_issue_open = db.execute(
+                    "SELECT updated_at, number FROM issues WHERE state = 'open' "
+                    "ORDER BY updated_at DESC, number DESC LIMIT 1"
+                ).fetchone()
+                issues_sig = [
+                    list(latest_issue_updated) if latest_issue_updated is not None else None,
+                    latest_issue_number[0] if latest_issue_number is not None else None,
+                    list(latest_issue_open) if latest_issue_open is not None else None,
+                ]
+
         summary = _CatalogDbProbeSummary(
             static_part={
                 "v": version,
@@ -2874,6 +3021,8 @@ def _read_catalog_cache_token(
                 "status": status_sig,
                 "meta": meta_sig,
                 "contrib": contrib_sig,
+                "issue_cp": issue_cp_sig,
+                "issues": issues_sig,
             },
             act_rows=tuple(act_rows),
             catalog_stamp=catalog_stamp,
@@ -3023,6 +3172,26 @@ def _window_validity_bounds(
         if snapshot.pulls_overflow_updated_at is not None:
             try:
                 overflow_ts = _epoch_of(snapshot.pulls_overflow_updated_at)
+            except ValueError:
+                valid_max = effective_now
+            else:
+                if overflow_ts > effective_now:
+                    valid_max = min(valid_max, overflow_ts - 1)
+                elif overflow_ts >= since_s:
+                    valid_max = min(valid_max, overflow_ts + duration)
+                else:
+                    valid_max = effective_now
+        else:
+            valid_max = effective_now
+    if snapshot.issues_available:
+        for issue_row in snapshot.issue_rows:
+            _bound(issue_row.created_at)
+            _bound(issue_row.closed_at)
+            _bound(issue_row.updated_at)
+    if snapshot.issues_limited:
+        if snapshot.issues_overflow_updated_at is not None:
+            try:
+                overflow_ts = _epoch_of(snapshot.issues_overflow_updated_at)
             except ValueError:
                 valid_max = effective_now
             else:
@@ -4053,14 +4222,175 @@ class GithubActivityUpdateSource:
         )
 
 
+def _issue_actor(
+    row: IssueListRow, profiles_by_cf: Mapping[str, ContributorProfile]
+) -> Actor | None:
+    if not row.author:
+        return None
+    profile = profiles_by_cf.get(row.author.casefold())
+    if profile is not None:
+        return Actor(
+            name=profile.name or profile.login,
+            login=profile.login,
+            avatar_url=avatar_url(profile.avatar_url),
+            is_bot=profile.is_bot,
+            contributor_id=f"gh:{profile.login}",
+        )
+    clean_avatar = avatar_url(row.author_avatar_url)
+    return Actor(
+        name=row.author,
+        login=row.author,
+        avatar_url=clean_avatar,
+        is_bot=row.author_is_bot
+        or row.author.endswith("[bot]")
+        or (clean_avatar is not None and "/in/" in clean_avatar),
+        contributor_id=f"gh:{row.author}",
+    )
+
+
+class IssuesUpdateSource:
+    """``issues`` source for ``GET /api/updates`` backed by cached WAL ``issues`` + contributors."""
+
+    def __init__(self, shared: _SharedUpdatesSnapshot) -> None:
+        self._shared = shared
+
+    @property
+    def id(self) -> str:
+        return "issues"
+
+    @property
+    def kinds(self) -> frozenset[str]:
+        return frozenset({"issue-opened", "issue-closed"})
+
+    async def cache_token(self, query: UpdateSourceRequest) -> str | None:
+        del query
+        return await self._shared.cache_token()
+
+    async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+        snap = await self._shared.read(query)
+        actor_token = _actor_token(snap)
+        if not snap.has_issues_enabled:
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready", reason="issues_disabled"),
+                token=f"disabled:{actor_token}",
+                actor_map=snap.actor_map,
+                actor_aliases=snap.actor_aliases,
+            )
+        if snap.issues_degraded:
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="failed", reason="query_interrupted"),
+                token=f"failed:query_interrupted:{actor_token}",
+                actor_map=snap.actor_map,
+                actor_aliases=snap.actor_aliases,
+            )
+        if not snap.issues_available or snap.issues_checkpoint is None:
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="pending", reason="not_cached"),
+                token=f"pending:{actor_token}",
+                actor_map=snap.actor_map,
+                actor_aliases=snap.actor_aliases,
+            )
+
+        changes: list[UpdateChange] = []
+        issue_source = snap.issues_checkpoint.source.rstrip("/")
+        for row in snap.issue_rows:
+            actor = _issue_actor(row, snap.profiles_by_cf)
+            subject = Reference(type="issue", id=str(row.number))
+            href = f"{issue_source}/issues/{row.number}"
+
+            try:
+                created_at_s = _epoch_of(row.created_at)
+            except ValueError:
+                created_at_s = None
+            if created_at_s is not None and _in_query_bounds(created_at_s, query):
+                changes.append(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=subject,
+                        at=created_at_s,
+                        kind="issue-opened",
+                        title=row.title,
+                        href=href,
+                        actor=actor,
+                        clumping=False,
+                        detail={"number": row.number},
+                        tie_key=f"issue:{row.number}:opened",
+                    )
+                )
+
+            if row.state == "closed" and row.closed_at is not None:
+                try:
+                    closed_at_s = _epoch_of(row.closed_at)
+                except ValueError:
+                    closed_at_s = None
+                if closed_at_s is not None and _in_query_bounds(closed_at_s, query):
+                    changes.append(
+                        UpdateChange(
+                            source_id=self.id,
+                            subject=subject,
+                            at=closed_at_s,
+                            kind="issue-closed",
+                            title=row.title,
+                            href=href,
+                            # Catalog rows carry the issue opener, not the closer.
+                            actor=None,
+                            clumping=False,
+                            detail={
+                                "number": row.number,
+                                **(
+                                    {"state_reason": row.state_reason}
+                                    if row.state_reason is not None
+                                    else {}
+                                ),
+                            },
+                            tie_key=f"issue:{row.number}:closed",
+                        )
+                    )
+
+        checkpoint = snap.issues_checkpoint
+        limited = snap.issues_limited or checkpoint.backfill_capped or not checkpoint.done["all"]
+        covers_since: str | None = None
+        if limited and snap.issue_rows:
+            covers_since = min(row.updated_at for row in snap.issue_rows)
+        token = _short_token(
+            "issues",
+            {
+                "epoch": checkpoint.epoch,
+                "rev": checkpoint.revision,
+                "count": len(changes),
+                "actors": actor_token,
+            },
+        )
+        return UpdateSourceResult(
+            coverage=SourceCoverage(
+                id=self.id,
+                state="ready",
+                covers_since=covers_since,
+                reason="partial" if limited else None,
+            ),
+            changes=tuple(changes),
+            truncated=snap.issues_limited,
+            token=token,
+            actor_map=snap.actor_map,
+            actor_aliases=snap.actor_aliases,
+            supersedes_kinds=frozenset(
+                {("github-activity", "issue-opened"), ("github-activity", "issue-closed")}
+            ),
+        )
+
+
 async def github_update_sources(app: Any) -> tuple[UpdateSource, ...]:
-    """Return ``(PullRequestsUpdateSource, GithubActivityUpdateSource)`` for a GitHub repo, else ``()``."""
+    """Return ``(PullRequestsUpdateSource, IssuesUpdateSource, GithubActivityUpdateSource)``."""
     await ensure_resolved(app)
     repository = served_repository(app)
     if repository is None:
         return ()
     shared = _SharedUpdatesSnapshot(repository)
-    return (PullRequestsUpdateSource(shared), GithubActivityUpdateSource(shared))
+    return (
+        PullRequestsUpdateSource(shared),
+        IssuesUpdateSource(shared),
+        GithubActivityUpdateSource(shared),
+    )
 
 
 __all__ = [
@@ -4082,6 +4412,7 @@ __all__ = [
     "CachedActivityAnswer",
     "EventItem",
     "GithubActivityUpdateSource",
+    "IssuesUpdateSource",
     "NormalizedEventType",
     "PullRequestsUpdateSource",
     "RepoActivityPayload",
