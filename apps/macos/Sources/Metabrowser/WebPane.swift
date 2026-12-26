@@ -61,6 +61,12 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     private let location = NSTextField(labelWithString: "")
     private let copyLink = WebPane.button(title: "Copy Link")
     private let openInBrowser = WebPane.button(title: "Open in Browser")
+    private let errorOverlay = ErrorOverlayBackdropView()
+    private let errorIcon = NSImageView()
+    private let errorTitle = NSTextField(wrappingLabelWithString: "")
+    private let errorSummary = NSTextField(wrappingLabelWithString: "")
+    private let errorLocation = NSTextField(labelWithString: "")
+    private let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
 
     init(isInspectable: Bool) {
         self.isInspectable = isInspectable
@@ -112,8 +118,60 @@ final class WebPane: NSViewController, NSMenuItemValidation {
             page.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         view = root
+        buildErrorOverlay()
         showLocation()
         showHistory()
+    }
+
+    private func buildErrorOverlay() {
+        errorOverlay.translatesAutoresizingMaskIntoConstraints = false
+        errorOverlay.isHidden = true
+
+        errorIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 28, weight: .regular)
+        errorIcon.contentTintColor = .secondaryLabelColor
+
+        errorTitle.font = .systemFont(ofSize: NSFont.systemFontSize(for: .regular) + 2, weight: .semibold)
+        errorTitle.textColor = .labelColor
+        errorTitle.alignment = .center
+        errorTitle.maximumNumberOfLines = 2
+
+        errorSummary.font = .systemFont(ofSize: NSFont.systemFontSize(for: .regular))
+        errorSummary.textColor = .secondaryLabelColor
+        errorSummary.alignment = .center
+        errorSummary.maximumNumberOfLines = 4
+
+        errorLocation.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        errorLocation.textColor = .tertiaryLabelColor
+        errorLocation.lineBreakMode = .byTruncatingMiddle
+        errorLocation.maximumNumberOfLines = 1
+        errorLocation.alignment = .center
+
+        reloadButton.target = self
+        reloadButton.action = #selector(reloadPage(_:))
+        reloadButton.bezelStyle = .rounded
+        reloadButton.controlSize = .regular
+
+        let stack = NSStackView(views: [errorIcon, errorTitle, errorSummary, errorLocation, reloadButton])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.setCustomSpacing(12, after: errorIcon)
+        stack.setCustomSpacing(14, after: errorLocation)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        errorOverlay.addSubview(stack)
+        page.addSubview(errorOverlay)
+        NSLayoutConstraint.activate([
+            errorOverlay.topAnchor.constraint(equalTo: page.topAnchor),
+            errorOverlay.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+            errorOverlay.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+            errorOverlay.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+            stack.centerXAnchor.constraint(equalTo: errorOverlay.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: errorOverlay.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: errorOverlay.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: errorOverlay.trailingAnchor, constant: -32),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+        ])
     }
 
     private static func button(symbol: String, label: String) -> NSButton {
@@ -146,7 +204,10 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         if opening.replacesWebView { dropWebView() }
         let webView = webView ?? makeWebView()
         showLocation()
-        if let load = opening.load { webView.load(URLRequest(url: load)) }
+        if let load = opening.load {
+            hideErrorOverlay()
+            webView.load(URLRequest(url: load))
+        }
     }
 
     /// Gives the web view the keyboard, once the host shows the pane.
@@ -156,6 +217,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     /// if it never loaded, the page the pane was opened on.
     func reload() {
         guard let webView else { return }
+        hideErrorOverlay()
         if let page = state.pageToLoad(hasPage: hasPage) {
             webView.load(URLRequest(url: page))
         } else {
@@ -195,7 +257,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         webView.uiDelegate = ui
         webView.frame = page.bounds
         webView.autoresizingMask = [.width, .height]
-        page.addSubview(webView)
+        page.addSubview(webView, positioned: .below, relativeTo: errorOverlay)
         observations = [
             webView.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.showLocation() } },
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.showHistory() } },
@@ -215,6 +277,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     private func dropWebView() {
         release?.cancel()
         release = nil
+        hideErrorOverlay()
         guard let webView else { return }
         observations = []
         webView.stopLoading()
@@ -296,9 +359,34 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         forward.isEnabled = webView?.canGoForward ?? false
     }
 
-    private func showFailure(_ error: any Error) {
+    private func showFailure(_ error: any Error, url: URL?) {
+        guard let classified = WebPaneError.classify(error, url: url) else { return }
         AppLog.app.error("web pane load failed: \(error, privacy: .public)")
-        location.stringValue = "Could not load this page."
+        let symbolName: String = switch classified.kind {
+        case .offline: "wifi.slash"
+        case .localServerUnreachable: "bolt.horizontal.circle"
+        case .timedOut: "clock.badge.exclamationmark"
+        case .secureConnectionFailed: "lock.slash"
+        case .loadFailed: "exclamationmark.triangle"
+        }
+        errorIcon.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: classified.title)
+        errorTitle.stringValue = classified.title
+        errorSummary.stringValue = classified.summary
+        if let locationText = classified.location, !locationText.isEmpty {
+            errorLocation.stringValue = locationText
+            errorLocation.toolTip = url?.absoluteString
+            errorLocation.isHidden = false
+        } else {
+            errorLocation.stringValue = ""
+            errorLocation.toolTip = nil
+            errorLocation.isHidden = true
+        }
+        reloadButton.title = classified.reloadLabel
+        errorOverlay.isHidden = false
+    }
+
+    private func hideErrorOverlay() {
+        errorOverlay.isHidden = true
     }
 
     // MARK: - Actions, from the header or the main menu
@@ -395,16 +483,43 @@ extension WebPane: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        showLocation()  // in place of a failure the header showed
+        hideErrorOverlay()
+        showLocation()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        hideErrorOverlay()
+        showLocation()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        // A load the policy stopped, or one superseded by the next, is no failure.
-        let error = error as NSError
-        if error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled { showFailure(error) }
+        showFailure(error, url: webView.url ?? state.openedFor)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        showFailure(error, url: webView.url ?? state.openedFor)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if recoveries.allow() { reload() }  // a page that never committed loads again
+    }
+}
+
+/// Solid system-adaptive window background behind `WebPane`'s native error overlay so
+/// Light and Dark appearance changes repaint cleanly without letting a blank white web view
+/// show through.
+private final class ErrorOverlayBackdropView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("unused") }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
     }
 }

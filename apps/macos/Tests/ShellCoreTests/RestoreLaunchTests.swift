@@ -90,4 +90,45 @@ import Testing
         #expect(spawned.count == 2)
         await subject.stop()
     }
+
+    /// An evicted repository whose pre-spawn cache check fails never spawns a server
+    /// (preventing unasked cold clones) and frees the gate for the next server.
+    @Test func anEvictedRepositoryRefusedAtLaunchSpawnsNothingAndFreesItsGate() async {
+        let gate = LaunchGate()
+        await gate.acquire()
+        let spawned = Recorder<Int>()
+        let cached = URL(string: "https://github.com/octo/evicted")!
+        var stillCached = true
+        let subject = supervisor(gate: gate, spawned: spawned)
+        subject.mayLaunch = {
+            SavedSession.admitRoot(cached.absoluteString, local: { _ in .invalid }, isCachedRepository: { _ in stillCached })
+                == .open(cached.absoluteString)
+        }
+        let starting = Task { await subject.start() }
+        #expect(await eventually { subject.state == .starting })
+        stillCached = false
+        gate.release()
+        await starting.value
+        #expect(spawned.count == 0)
+        #expect(subject.launchWasRefused)
+        #expect(subject.state == .stopped)
+        #expect(!gate.isHeld)
+    }
+
+    /// Holding the cold-clone gate (`LaunchLane.cloningRepositories`) never blocks
+    /// launching an already-cached repository mirror on `LaunchLane.repositories`.
+    @Test func aColdCloneHoldingItsGateDoesNotBlockACachedMirror() async {
+        let cloningGate = LaunchGate()
+        let cachedGate = LaunchGate()
+        await cloningGate.acquire()  // slow cold clone in progress on cloningRepositories lane
+        let spawned = Recorder<Int>()
+        let cachedMirror = supervisor(gate: cachedGate, spawned: spawned)
+        await cachedMirror.start()
+        #expect(spawned.count == 1)
+        if case .ready = cachedMirror.state {} else {
+            Issue.record("expected cached mirror to reach .ready while cold-clone gate is held")
+        }
+        await cachedMirror.stop()
+        cloningGate.release()
+    }
 }

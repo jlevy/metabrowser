@@ -303,4 +303,42 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         #expect(DoctorRun.copyableCommand(spec: spec) == spec.commandLine)
         #expect(DoctorRun.display(path) == path)
     }
+
+    @Test func offlineAndNetworkErrorStatesMapToNeutralInfoExcludedFromAttention() throws {
+        let offline = try report(lines("""
+            {
+              "ok": true,
+              "problems": [],
+              "checks": [
+                {"id": "git", "title": "Git", "state": "ok", "summary": "fine"},
+                {"id": "remote", "title": "Remote", "state": "offline", "summary": "Offline mode skipped check."},
+                {"id": "probe", "title": "Probe", "state": "network_error", "summary": "Could not reach host."}
+              ],
+              "github": {
+                "state": "network_error",
+                "message": "gh is signed in as octo-reader; offline mode skipped checking its token.",
+                "remedy": null,
+                "gh_path": "/opt/homebrew/bin/gh",
+                "gh_version": "2.98.0",
+                "gh_minimum": "2.81.0",
+                "account": "octo-reader"
+              }
+            }
+            """))
+        #expect(offline.ok)
+        #expect(offline.rows.map(\.state) == [.ok, .info, .info, .info])
+        #expect(offline.rows.map(\.state.label) == ["ok", "info", "info", "info"])
+        #expect(offline.attentionRows.isEmpty)
+
+        let offlineGithub = try report(lines("""
+            {
+              "ok": true,
+              "problems": [],
+              "checks": [{"id": "git", "title": "Git", "state": "warning", "summary": "old git"}],
+              "github": {"state": "offline", "message": "Offline mode active.", "remedy": null}
+            }
+            """))
+        #expect(offlineGithub.rows.map(\.state) == [.warning, .info])
+        #expect(offlineGithub.attentionRows.map(\.id) == ["git"])
+    }
 }

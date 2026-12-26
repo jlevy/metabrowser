@@ -53,10 +53,11 @@ async def api_cache_layout(_request: Request) -> JSONResponse:
 
 
 async def api_cache_sources(request: Request) -> JSONResponse:
-    """``GET /api/cache/sources`` — one page of sources.
+    """``GET /api/cache/sources`` — one page of sources, or direct ``?url=`` lookups.
 
-    Query parameters: ``limit`` (clamped page size) and ``after`` (the ``next_after``
-    slug of the previous page).
+    Query parameters: ``limit`` (clamped page size), ``after`` (the ``next_after``
+    slug of the previous page), or repeatable ``url`` (bounded O(1) lookup by
+    repository URL without scanning the cache directory).
     """
 
     _refuse_beside_acquired_content()
@@ -64,7 +65,10 @@ async def api_cache_sources(request: Request) -> JSONResponse:
 
     limit = page_limit(request.query_params.get("limit"))
     after = request.query_params.get("after")
-    status, body = await asyncio.to_thread(lambda: sources_response(limit=limit, after=after))
+    urls = request.query_params.getlist("url")
+    status, body = await asyncio.to_thread(
+        lambda: sources_response(limit=limit, after=after, urls=urls or None)
+    )
     return JSONResponse(body, status_code=status)
 
 

@@ -74,9 +74,12 @@ before one exists, windows, menus, the Dock, and file events.
    A root whose path holds a line break is refused, since its name could forge the line.
    A `LaunchGate` lets one server start at a time, because `metab` picks its port by
    probing and binds it later.
-   The app holds two, one for folders and one for repositories, whose port walks start
-   apart (`CLIServeLaunch.repositoryBasePort`, past every port a folder’s walk reaches),
-   so a first clone holds up no folder.
+   The app holds three lanes with pairwise disjoint port walks (`LaunchLane`): folders
+   (`CLIServeLaunch.defaultBasePort`), already-cached repository mirrors
+   (`CLIServeLaunch.repositoryBasePort`, past every port a folder’s walk reaches and
+   skipping `8443`), and uncached repositories performing a first clone
+   (`CLIServeLaunch.cloningRepositoryBasePort`), so a slow cold clone holds up neither
+   local folders nor already-cached mirrors.
 4. **Show.** The window’s `WKWebView` uses the persistent default data store
    (`WebConfiguration.make`), since Metabrowser keeps preferences in host-only cookies.
    The web panes use a store of their own
@@ -87,9 +90,15 @@ before one exists, windows, menus, the Dock, and file events.
    `SupervisorPolicy.healthDeadline`, since a hung server keeps its pid; one that does
    not answer is stopped, and fails.
 6. **Fail.** Every window of the folder shows the reason, the last lines of output, and
-   Retry. Nothing restarts by itself, except a repository whose start failed on GitHub,
-   when the app becomes active ([GitHub Links](#github-links)); after Retry, each window
-   returns to its page on the new port.
+   Retry. Nothing restarts by itself, except a repository whose start failed on GitHub:
+   sign-in and not-found failures recheck when the app becomes active
+   (`ServerFailure.rechecksOnActivation`), and connectivity or transient server errors
+   recheck automatically when `SystemReachability` (`NWPathMonitor` and
+   `NSWorkspace.didWakeNotification` via `ConnectivityStateMachine`) reports the Mac
+   back online, switching interfaces, or waking online
+   (`ServerFailure.rechecksOnReconnect`). Each connectivity or wake transition also
+   pushes `POST /api/source/connectivity` concurrently to all running servers
+   (`ConnectivityClient`). After Retry, each window returns to its page on the new port.
 7. **Stop.** Closing a folder’s last page stops its server: SIGTERM to the process
    group, `SupervisorPolicy.shutdownGrace`, SIGKILL, `killWait`, then SIGKILL to
    anything left in the group.
@@ -287,8 +296,15 @@ and the server, which resolves the link against its mirror, announces the right 
 - **Titles.** Until the server answers `/api/identity`, the window is named for the
   repository (`FolderIdentity.repository`), a cached mirror.
   Only a local folder’s window gets a path menu, whatever identity its port answers.
-- **Not restored.** `FolderWindows.snapshot` leaves a repository’s windows out of the
-  saved session, whose roots are paths that the restore admits again (`RootAdmission`).
+- **Restored when cached.** `FolderWindows.snapshot` saves ready cached repository
+  mirror windows (and background cached mirrors) alongside local folders by storing
+  their canonical URL in `SavedPage.root: String`, keeping `session.json`
+  wire-compatible across dev and release builds.
+  Unready or failed cold clones are excluded.
+  On launch, `FolderWindows.restore` validates repository URLs with
+  `PresentPlan.repositoryURL`, bypasses filesystem `RootAdmission` and `RootActivation`,
+  and gates them through one batch `RepositoryCache.lookUp` check so evicted or missing
+  caches are skipped cleanly and never trigger unasked cold clones.
 - **The version floor.** `RuntimeDiscovery.validate` probes `--present` with
   `--exit-on-eof`, so a `metab` without it is too old at setup
   ([The Version Floor](#the-version-floor)).
@@ -726,6 +742,11 @@ in the pane (bead `mb-4wqh`, which replaced the in-window GitHub view first buil
 - **The pane and its host.** `WebPane` is a view controller that holds the web view
   below a one-line header of Back, Forward, the page’s location (`WebLocation.text`),
   Copy Link, and Open in Browser.
+  Navigation load failures from both `didFailProvisionalNavigation` and `didFail` are
+  classified by `WebPaneError` (ignoring `-999` cancellations and WebKit policy
+  interruptions, and distinguishing local loopback servers from offline remote sites)
+  and rendered in a calm native error overlay with a working **Reload** button that
+  hides automatically when a navigation commits or finishes.
   It holds nothing of what shows it: its host (`WebPaneHost`) closes it and holds itself
   open while the pane shows a panel, so a window could host it as well as a popover.
   It follows the policy of the site of the page it was last opened on, and opening it on
@@ -1015,6 +1036,12 @@ The page is the one any browser opens, and the app handles what WebKit does diff
   in the app’s own content world takes the user’s click on it and the app opens the file
   with Launch Services (`OpenFileRequests`). The page learns that it may draw the link
   from a descriptor the app defines (`HostDescriptor`), which no browser has.
+- **The Cloud Status event-log bridge.** Clicking **Open full logs** in the browser
+  shell’s Cloud Status popover (`static/health-status.js`) posts `{}` to
+  `window.webkit.messageHandlers.metabrowserOpenEventLog`
+  (`WebConfiguration.openEventLogHandlerName`), handled by `EventLogRequests` only for
+  the server’s own main frame (`EventLogRequests.allows`) to open the native Event Log
+  window (`AppDelegate.openEventLog`).
 - **A dropped file** would make WebKit navigate to its `file://` URL, so
   `DropAwareWebView` takes file and folder drops before WebKit sees them and hands them
   to the app (`FileDrop`).

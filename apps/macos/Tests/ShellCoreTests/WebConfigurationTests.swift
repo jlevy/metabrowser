@@ -79,4 +79,68 @@ private final class WindowRequests: NSObject, WKUIDelegate, WKNavigationDelegate
         WebConfiguration.restrict(configuration)
         #expect(!configuration.preferences.javaScriptCanOpenWindowsAutomatically)
     }
+
+    @Test func openEventLogMessageBridgeDeliversOnlyForAppOriginMainFrame() async throws {
+        #expect(WebConfiguration.openEventLogHandlerName == "metabrowserOpenEventLog")
+        #expect(EventLogRequests.handlerName == "metabrowserOpenEventLog")
+
+        let server = try LocalHTTPServer(
+            body: Data(#"<button id="logs" onclick="window.webkit.messageHandlers.metabrowserOpenEventLog.postMessage({})">Logs</button>"#.utf8),
+            contentType: "text/html; charset=utf-8")
+        defer { server.stop() }
+        let url = server.start()
+        let port = try #require(url.port)
+        let policy = NavigationPolicy(origin: URL(string: "http://127.0.0.1:\(port)"))
+
+        let received = Recorder<Bool>()
+        let allowed = Recorder<Bool>()
+        let eventLogs = EventLogRequests { _, frame in
+            received.append(frame.isMainFrame)
+            if EventLogRequests.allows(frame, under: policy) { allowed.append(true) }
+        }
+        let configuration = Self.ephemeral(WebConfiguration.make(openEventLog: eventLogs))
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let requests = WindowRequests()
+        webView.navigationDelegate = requests
+        webView.load(URLRequest(url: url))
+        #expect(await eventually { requests.loaded })
+
+        _ = try await webView.evaluateJavaScript("document.getElementById('logs').click(); 0")
+        #expect(await eventually { received.count == 1 })
+        #expect(allowed.count == 1)
+
+        // Sandboxed opaque origin must be refused by EventLogRequests.allows.
+        let sandboxedServer = try LocalHTTPServer(
+            body: Data(#"<script>window.webkit.messageHandlers.metabrowserOpenEventLog.postMessage({});</script>"#.utf8),
+            contentType: "text/html; charset=utf-8",
+            headers: ["Content-Security-Policy: sandbox allow-scripts"])
+        defer { sandboxedServer.stop() }
+        let sandboxURL = sandboxedServer.start()
+        let sandboxPort = try #require(sandboxURL.port)
+        let sandboxPolicy = NavigationPolicy(origin: URL(string: "http://127.0.0.1:\(sandboxPort)"))
+        let sandboxReceived = Recorder<Bool>()
+        let sandboxAllowed = Recorder<Bool>()
+        let sandboxEventLogs = EventLogRequests { _, frame in
+            sandboxReceived.append(frame.isMainFrame)
+            if EventLogRequests.allows(frame, under: sandboxPolicy) { sandboxAllowed.append(true) }
+        }
+        let sandboxConfig = Self.ephemeral(WebConfiguration.make(openEventLog: sandboxEventLogs))
+        let sandboxView = WKWebView(frame: .zero, configuration: sandboxConfig)
+        let sandboxWatcher = WindowRequests()
+        sandboxView.navigationDelegate = sandboxWatcher
+        sandboxView.load(URLRequest(url: sandboxURL))
+        #expect(await eventually { sandboxReceived.count == 1 })
+        #expect(sandboxAllowed.count == 0)
+        withExtendedLifetime((webView, sandboxView)) {}
+    }
+
+    @Test func weakScriptMessageHandlerDoesNotRetainTarget() {
+        var handler: EventLogRequests? = EventLogRequests { _, _ in }
+        weak let weakHandler = handler
+        let proxy = WeakScriptMessageHandler(handler!)
+        #expect(proxy.target != nil)
+        handler = nil
+        #expect(weakHandler == nil)
+        #expect(proxy.target == nil)
+    }
 }

@@ -178,6 +178,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     // MARK: - Menu actions
 
+    /// Optional override for opening the native Event Log window when requested from the
+    /// page's Cloud Status popover (`EventLogRequests`); defaults to `AppDelegate.openEventLog`.
+    var onOpenEventLog: (() -> Void)?
+
+    /// Opens the native Event Log window when requested by the page's Cloud Status popover.
+    func openEventLogFromPage() {
+        if let onOpenEventLog {
+            onOpenEventLog()
+        } else {
+            (NSApp.delegate as? AppDelegate)?.openEventLog(nil)
+        }
+    }
+
     /// File > Close Folder: closes the folder this window shows, in every window, and
     /// shows another open folder in its place (`FolderWindows.closeFolder`).
     @objc func closeFolder(_ sender: Any?) {

@@ -703,7 +703,7 @@ def test_a_name_or_an_order_is_no_part_of_the_contract(tmp_path: Path) -> None:
     # The app renames the constant that holds a copy.
     unchanged(
         declaration.replace(
-            'swift = "RepositoryCache.pageLimit"', 'swift = "RepositoryCache.limit"'
+            'swift = "RepositoryCache.maxURLFilters"', 'swift = "RepositoryCache.limit"'
         )
     )
 

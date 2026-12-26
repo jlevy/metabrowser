@@ -44,9 +44,15 @@ import WebKit
 
         /// The open session of `root`, or a new one, as `AppDelegate.session(for:)` makes it.
         func session(_ root: URL) -> FolderSession {
-            let key = SessionRoot.folder(root).key
+            session(.folder(root))
+        }
+
+        func session(_ root: SessionRoot, cloning: Bool = false, restoredCached: Bool = false) -> FolderSession {
+            let key = root.key
             if let open = sessions[key] { return open }
-            let session = FolderSession(root: .folder(root), setup: FolderWindowTests.setup, gate: gate, accepted: { nil })
+            let session = FolderSession(
+                root: root, lane: root.lane(cloning: cloning), restoredCached: restoredCached,
+                setup: FolderWindowTests.setup, gate: gate, accepted: { nil })
             session.onPlaceWindow = { [unowned self] in windows.place($0) }
             session.onAllPagesClosed = { [unowned self] closed in
                 sessions[closed.path] = nil
@@ -526,5 +532,81 @@ import WebKit
         let written = try String(contentsOf: harness.store.url, encoding: .utf8)
         #expect(written.contains(#""tabs""#), "the file keeps the key an earlier build reads")
         await harness.closeAll()
+    }
+
+    /// Cached repository mirror windows restore asynchronously after one batch cache lookup,
+    /// while evicted mirrors are skipped cleanly and unready cold clones are never persisted.
+    @Test func cachedMirrorRestoreBatchesCacheLookupAndSkipsEvictedMirrors() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let localURL = try harness.folder("local")
+        let cachedRepo = URL(string: "https://github.com/octo/cached")!
+        let evictedRepo = URL(string: "https://github.com/octo/evicted")!
+        let prPage = try #require(PageAddress(reference: "/pull/19?tab=files"))
+        let saved = SavedSession(windows: [
+            SavedWindow(pages: [SavedPage(root: cachedRepo.absoluteString, page: prPage)], selected: 0, frame: nil),
+            SavedWindow(pages: [SavedPage(root: evictedRepo.absoluteString, page: nil)], selected: 0, frame: nil),
+            SavedWindow(pages: [SavedPage(root: SessionRoot.folder(localURL).key, page: nil)], selected: 0, frame: nil),
+        ])
+        try harness.store.save(saved)
+
+        let lookupCalls = Recorder<[URL]>()
+        let completed = Recorder<Bool>()
+        harness.windows.restore(
+            using: { root in
+                harness.session(root, cloning: false, restoredCached: !root.isLocal)
+            },
+            lookUpRepositories: { urls in
+                lookupCalls.append(urls)
+                return [cachedRepo]
+            },
+            onComplete: {
+                completed.append(true)
+            })
+
+        #expect(await eventually { completed.count == 1 })
+        #expect(lookupCalls.all == [[cachedRepo, evictedRepo]], "exactly one batch cache check")
+        #expect(!harness.windows.isRestoring)
+        let cachedSession = try #require(harness.sessions[cachedRepo.absoluteString])
+        #expect(cachedSession.windows.count == 1)
+        #expect(cachedSession.pages.first?.currentPage == prPage)
+        #expect(harness.sessions[evictedRepo.absoluteString] == nil)
+        #expect(harness.sessions[SessionRoot.folder(localURL).key] != nil)
+
+        // An unready cold clone must not be persisted in session.json, while the cached
+        // mirror and local folder are persisted with their current pages.
+        let unreadyClone = harness.session(
+            .repository(URL(string: "https://github.com/octo/cloning")!), cloning: true, restoredCached: false)
+        harness.windows.place(unreadyClone.makeWindow())
+        let snapshot = harness.windows.snapshot()
+        let savedRoots = Set(snapshot.windows.flatMap { $0.pages.map(\.root) })
+        #expect(savedRoots == [cachedRepo.absoluteString, SessionRoot.folder(localURL).key])
+        let savedMirrorPage = snapshot.windows.flatMap(\.pages).first { $0.root == cachedRepo.absoluteString }
+        #expect(savedMirrorPage?.page == prPage)
+        await harness.closeAll()
+    }
+
+    @Test func systemReachabilityFeedsTransitionsAndDebouncedRecheck() async {
+        let transitions = Recorder<ConnectivityTransition>()
+        let rechecks = Recorder<Bool>()
+        let monitor = SystemReachability(
+            initial: NetworkSnapshot(isSatisfied: false, isConstrained: false, isExpensive: false, interfaceSignature: ""),
+            recheckDelay: .zero,
+            onTransition: { transitions.append($0) },
+            onRecheckFailures: { rechecks.append(true) })
+
+        monitor.handlePathUpdate(
+            NetworkSnapshot(isSatisfied: true, isConstrained: false, isExpensive: false, interfaceSignature: "wifi:en0"))
+        #expect(transitions.count == 1)
+        #expect(transitions.all.first?.payload.hint == .online)
+        #expect(transitions.all.first?.shouldRecheckFailures == true)
+        #expect(await eventually { rechecks.count == 1 })
+
+        monitor.handleWake()
+        #expect(transitions.count == 2)
+        #expect(transitions.all.last?.payload.reason == "wake")
+        #expect(await eventually { rechecks.count == 2 })
+
+        monitor.stop()
     }
 }

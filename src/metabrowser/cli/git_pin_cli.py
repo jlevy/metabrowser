@@ -28,6 +28,7 @@ closed.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import logging
@@ -64,7 +65,7 @@ from metabrowser.cli.selection import (
 from metabrowser.cli.selection_href import selection_view_href
 from metabrowser.cli.serve import serve_until_interrupted, stop_on_interrupt
 from metabrowser.cli.show_cli import git_wire_candidates
-from metabrowser.connectivity import is_manual_offline
+from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.dotenv import load_dotenv_chain
 from metabrowser.errors import CLIError
 from metabrowser.git.process import GitError, GitTimeoutError, GitUnavailableError
@@ -76,6 +77,7 @@ from metabrowser.git.tree_source import (
     split_git_container_wire,
 )
 from metabrowser.mirror_refresh import serve_mirror
+from metabrowser.network_cause import GITHUB_API_HOST
 from metabrowser.normalize import MIRROR_LOCATION_PATHS
 from metabrowser.source import (
     SubjectOpenError,
@@ -87,6 +89,11 @@ from metabrowser.source import (
 from metabrowser.view_routes import VIEW_ROUTE_PREFIX
 
 LOG = logging.getLogger(__name__)
+# Maximum time `metab serve` waits for an uncached PR fetch on an already-cached mirror
+# before binding immediately and letting the browser finish or show offline status (R22).
+# 5 s gives healthy online `gh` + `git fetch` headroom under load while still cutting off
+# 30-60 s blackholed networks before the user abandons startup.
+CLI_SERVE_CACHED_MIRROR_PR_TIMEOUT_S = 5.0
 
 _PIN_CLI_ERRORS = (
     *_ACQUIRE_CLI_ERRORS,
@@ -205,8 +212,17 @@ async def _select(
     if selection.pull_request is not None:
         number = selection.pull_request
         manual_offline = is_manual_offline()
-        fetch: PullRequestFetch = "never" if manual_offline else "if_missing"
-        if not manual_offline and selection.kind != "pull-request":
+        coord = current_connectivity()
+        github_known_offline = (
+            coord is not None and coord.host_state(GITHUB_API_HOST).state == "offline"
+        )
+        # On an already-cached mirror in serve mode, never block CLI startup when offline
+        # or on a blackholed network (R22): bound the online PR fetch tightly and fall back
+        # to serving the cached mirror at `/pull/<n>` so the browser opens immediately.
+        cached_mirror_serve = serving and not published.fetched
+        skip_network = manual_offline or (cached_mirror_serve and github_known_offline)
+        fetch: PullRequestFetch = "never" if skip_network else "if_missing"
+        if not skip_network and selection.kind != "pull-request":
             # A commit inside the pull request that the mirror lacks can be newer than
             # the cached record, and only a refresh fetches refs/pull/<n>/head, which
             # brings it: the one refresh this open makes either way.
@@ -218,9 +234,36 @@ async def _select(
             if serving and fetch != "never"
             else contextlib.nullcontext()
         )
+        timed_out_cached_serve = False
         async with reading:
-            pull = await open_pull_for_cli(
-                published, number, fetch=fetch, anchor=selection.pull_file
+            if cached_mirror_serve and fetch != "never":
+                try:
+                    pull = await asyncio.wait_for(
+                        open_pull_for_cli(
+                            published, number, fetch=fetch, anchor=selection.pull_file
+                        ),
+                        timeout=CLI_SERVE_CACHED_MIRROR_PR_TIMEOUT_S,
+                    )
+                except TimeoutError:
+                    timed_out_cached_serve = True
+                    pull = await open_pull_for_cli(
+                        published, number, fetch="never", anchor=selection.pull_file
+                    )
+            else:
+                pull = await open_pull_for_cli(
+                    published, number, fetch=fetch, anchor=selection.pull_file
+                )
+        if (
+            timed_out_cached_serve
+            and not manual_offline
+            and pull.pin is None
+            and pull.unavailable is not None
+        ):
+            pull = PullOpen(
+                number=pull.number,
+                pin=None,
+                unavailable="not cached yet; loading in the browser once the server starts",
+                file=pull.file,
             )
         head = pull.resolution() if selection.kind == "pull-request" else None
         if head is not None:
