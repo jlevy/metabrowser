@@ -601,7 +601,9 @@ none of its scripts, styles, or activity routes.
   Issues list arrives.
   Two sentences stand for GitHub’s sources together: that the feed is local Git only,
   without a signed-in `gh`, and that GitHub activity refreshes, while the first is on
-  its way.
+  its way. An empty feed says that nothing matches, or that there is no activity, only
+  once every source has answered; until then it names, in the bar’s words, each that has
+  not.
 - **Shared projections, Overview / Contributors handoffs, and counterpart routing.**
   Overview’s `Recent Activity` panel (`repo.recent-activity`) and `Activity` share the
   canonical `"updates"` projection (`window=30d&scope=default`), so opening `Activity`

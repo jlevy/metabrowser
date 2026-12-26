@@ -156,10 +156,24 @@ def test_the_coverage_bar_names_every_source_the_feed_lacks(
         "pure activity-model: fragments, day sections, feed rows, kind counts, actor labels & notices"
     ]
     bars = step["coverageBar"]
-    # The feed itself is as empty for a source nobody read as for one that holds nothing.
-    assert {case["feed"] for case in bars.values()} == {
-        "No matching activity for the current filters."
-    }
+    # The feed is as empty for a source nobody read as for one that holds nothing, so it
+    # says that nothing matches only once every source has answered, and else names each
+    # that has not.
+    for said, case in bars.items():
+        unanswered = {
+            label for label, state in case["sources"].items() if state not in ("ready", "stale")
+        }
+        if not unanswered:
+            assert case["feed"] == "No matching activity for the current filters.", said
+            continue
+        named = {
+            label
+            for phrase in case["feed"].removesuffix(".").split(". ")
+            for ending in (" not loaded yet", " could not be loaded")
+            if phrase.endswith(ending)
+            for label in phrase.removesuffix(ending).split(", ")
+        }
+        assert named == unanswered, said
     signed_out = bars.pop("nobody signed in")
     assert signed_out["bar"] == "Local Git only — sign in with gh for PR and GitHub activity"
     on_its_way = bars.pop("nothing of GitHub fetched, and it is on its way")

@@ -209,7 +209,7 @@ $ node tests/dom/activity-session.js
             "Issues": "pending"
           },
           "bar": "Pull requests since Nov 20, 2026 · Issues not loaded yet",
-          "feed": "No matching activity for the current filters."
+          "feed": "Issues not loaded yet."
         },
         "issues not read, the rest read": {
           "sources": {
@@ -219,7 +219,7 @@ $ node tests/dom/activity-session.js
             "Issues": "failed"
           },
           "bar": "Pull requests since Nov 20, 2026 · Issues could not be loaded",
-          "feed": "No matching activity for the current filters."
+          "feed": "Issues could not be loaded."
         },
         "nothing of GitHub fetched, and nothing on its way": {
           "sources": {
@@ -230,7 +230,7 @@ $ node tests/dom/activity-session.js
             "GitHub activity": "held"
           },
           "bar": "Pull requests, Issues, GitHub activity not loaded yet",
-          "feed": "No matching activity for the current filters."
+          "feed": "Pull requests, Issues, GitHub activity not loaded yet."
         },
         "nothing of GitHub fetched, and it is on its way": {
           "sources": {
@@ -239,7 +239,7 @@ $ node tests/dom/activity-session.js
             "Issues": "pending"
           },
           "bar": "Showing local Git activity while GitHub activity refreshes.",
-          "feed": "No matching activity for the current filters."
+          "feed": "Issues not loaded yet."
         },
         "nobody signed in": {
           "sources": {
@@ -249,7 +249,7 @@ $ node tests/dom/activity-session.js
             "GitHub activity": "failed"
           },
           "bar": "Local Git only — sign in with gh for PR and GitHub activity",
-          "feed": "No matching activity for the current filters."
+          "feed": "Issues not loaded yet. GitHub activity could not be loaded."
         },
         "no repository on GitHub, and Git not read": {
           "sources": {
@@ -257,7 +257,7 @@ $ node tests/dom/activity-session.js
             "Branches and tags": "ready"
           },
           "bar": "Local Git only · Git commits could not be loaded",
-          "feed": "No matching activity for the current filters."
+          "feed": "Git commits could not be loaded."
         }
       }
     },

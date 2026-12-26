@@ -998,9 +998,20 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
   const hasMore = nextAfter !== null;
 
   const hasFilters = Boolean(uiState.kindGroup !== "all" || uiState.actorFilter);
-  const emptyText = hasFilters
-    ? "No matching activity for the current filters."
-    : "No activity in this time window.";
+  // That nothing matches is said only of a feed every source has answered. Until then the
+  // feed says, in the bar's words, which have not: those signed out among them, which the
+  // bar tells by sign-in.
+  const unread = labelsOf((s) => s.state === "failed");
+  const lacking = [
+    ...(awaited ? [`${awaited} not loaded yet.`] : []),
+    ...(unread ? [`${unread} could not be loaded.`] : []),
+  ];
+  const emptyText =
+    lacking.length > 0
+      ? lacking.join(" ")
+      : hasFilters
+        ? "No matching activity for the current filters."
+        : "No activity in this time window.";
 
   const feedError =
     options.updatesError && !updates
