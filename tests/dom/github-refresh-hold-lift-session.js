@@ -10,7 +10,7 @@
 // asked, what `mb.refreshWork` says, and the revalidations the store has armed.
 // `tests/test_github_refresh_hold_lift_session.py` holds the record to its invariants.
 // `cli-ui-github-refresh-hold-lift.tryscript.md` pins the first two parts,
-// `cli-ui-github-refresh-failed-requests.tryscript.md` the third, and
+// `cli-ui-github-refresh-failed-requests.tryscript.md` the third and the fifth, and
 // `cli-ui-github-refresh-reconnects.tryscript.md` the fourth: no part outgrows one console
 // block, and no transcript the length a reviewer can read.
 //
@@ -18,6 +18,7 @@
 //   node tests/dom/github-refresh-hold-lift-session.js failed-jobs      a job starts and then fails
 //   node tests/dom/github-refresh-hold-lift-session.js failed-requests  a request gets no answer
 //   node tests/dom/github-refresh-hold-lift-session.js reconnects       the connection goes and comes back
+//   node tests/dom/github-refresh-hold-lift-session.js refusals         the server refuses the ask
 
 const {
   BACKOFF_MS,
@@ -954,12 +955,79 @@ async function reconnects() {
   return stories;
 }
 
+/**
+ * What a projection asks after the server answers its ask with a refusal: a 409 that
+ * carries no envelope, as a server answers once it serves no GitHub repository, or a
+ * client error, as a server of another version answers a body it does not take.
+ */
+async function refusals() {
+  const stories = [];
+
+  // 26. The page's clock is a minute ahead of the server's, so the hold the server names
+  // has lifted by the page's clock, and the projection asks. The answer carries no
+  // envelope, so the ask stays asked for the hold it was sent under: the reads that follow
+  // while the server names that hold ask nothing, and the first that names none asks.
+  for (const name of NAMES) {
+    const world = createWorld();
+    world.server.holdUntil = LIFT;
+    world.server.lagMs = 60_000;
+    world.server.fail = { method: "POST", status: 409 };
+    const handle = world.store.projection({ name });
+    await settle();
+    world.look(handle);
+    await world.clock.moveTo(LIFT);
+    const atLift = world.look(handle);
+    await world.clock.moveTo(LIFT + 60_000 - 1000);
+    const whileHeld = tally(world.look(handle).asked);
+    await world.clock.moveTo(LIFT + 120_000);
+    stories.push({
+      story: "an answer with no envelope stays asked for the hold it was sent under",
+      name,
+      atLift: atLift.asked,
+      whileHeld,
+      serverLifted: world.look(handle).asked,
+    });
+    handle.release();
+  }
+
+  // 27. The server refuses the automatic ask with a client error. That is its answer, and
+  // a surface that takes the projection again once they have let it go does not send the
+  // ask again, as it does after a 500 or no answer at all (15). A reader's Retry still asks.
+  for (const ref of REFS) {
+    const world = createWorld();
+    world.server.fail = { method: "POST", status: 400 };
+    const surfaces = twoSurfaces(world, ref);
+    await settle();
+    const opened = world.look(surfaces.first);
+    surfaces.release();
+    world.server.fail = null;
+    const back = twoSurfaces(world, ref);
+    await settle();
+    const returned = world.look(back.first);
+    await back.second.refresh();
+    await settle();
+    stories.push({
+      story: "an ask the server refuses is not sent again when a reader comes back",
+      name: ref.name,
+      login: ref.params?.login ?? null,
+      opened: opened.asked,
+      work: opened.work,
+      returned: returned.asked,
+      retried: world.look(back.first).asked.filter((line) => line.includes(" POST ")),
+    });
+    back.release();
+  }
+
+  return stories;
+}
+
 async function main() {
   const parts = {
     holds,
     "failed-jobs": failedJobs,
     "failed-requests": failedRequests,
     reconnects,
+    refusals,
   };
   if (!Object.hasOwn(parts, PART)) {
     throw new Error(`no part ${PART}: one of ${Object.keys(parts).join(", ")}`);

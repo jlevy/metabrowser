@@ -16,7 +16,7 @@ whatever the page's own clock says of it.
 An ask is judged by its own request, so nothing is sent because a request failed: a server
 that cannot answer is read at a widening interval and asked nothing. An ask that got no
 answer is sent once more when a surface takes the projection again, and when the browser's
-connection comes back.
+connection comes back. One the server refused was answered, and is not.
 """
 
 from __future__ import annotations
@@ -55,6 +55,12 @@ def failed_requests() -> dict[str, Any]:
 def reconnects() -> dict[str, Any]:
     """The session's fourth part: the browser loses its connection and has it back."""
     return run_session("github-refresh-hold-lift-session.js", "reconnects")
+
+
+@pytest.fixture(scope="module")
+def refusals() -> dict[str, Any]:
+    """The session's fifth part: the server answers the ask with a refusal."""
+    return run_session("github-refresh-hold-lift-session.js", "refusals")
 
 
 #: Every projection the GitHub sources serve, a contributor's own page among them, and each
@@ -531,6 +537,45 @@ def test_a_retry_pressed_inside_the_failure_notification_is_the_only_ask_that_fo
         assert [_body(retry).get("retry") for retry in retries] == [True] * entry["pressed"], entry
         # The source's own ask is not sent again around them, and nothing is read again.
         assert entry["reads"] == 1 and entry["work"] == "failed" and entry["armed"] == [], entry
+
+
+def test_an_answer_with_no_envelope_stays_asked_for_the_hold_it_was_sent_under(
+    refusals: dict[str, Any],
+) -> None:
+    stories = _stories(
+        refusals, "an answer with no envelope stays asked for the hold it was sent under"
+    )
+    assert {entry["name"] for entry in stories} == set(NAMES)
+    for entry in stories:
+        # The page's clock has passed the hold, so it asks, and the answer carries no envelope.
+        read, ask = entry["atLift"]
+        assert _method(read) == "GET" and _answers([ask]) == ["409"], entry
+        # The server goes on naming that hold: it is read again, and not asked again.
+        assert entry["whileHeld"]["reads"] > 2 and entry["whileHeld"]["asks"] == 0, entry
+        # The first read that names no hold is another hold than the ask was sent under.
+        read, ask = entry["serverLifted"]
+        assert _method(read) == "GET" and _answers([ask]) == ["409"], entry
+
+
+def test_an_ask_the_server_refuses_is_not_sent_again_when_a_reader_comes_back(
+    refusals: dict[str, Any], failed_requests: dict[str, Any]
+) -> None:
+    # After a 500 or no answer at all, the same return sends the ask once more.
+    for entry in _failed_stories(
+        failed_requests, "an ask whose request fails is sent again when a reader comes back"
+    ):
+        assert len(_posts(entry["returned"])) == 1, entry
+    for entry in _told_of_every_projection(
+        refusals, "an ask the server refuses is not sent again when a reader comes back"
+    ):
+        read, ask = entry["opened"]
+        assert _method(read) == "GET" and _answers([ask]) == ["400"], entry
+        assert entry["work"] == "failed", entry
+        # A refusal is the server's answer: taking the projection again asks nothing.
+        assert entry["returned"] == [], entry
+        # A reader's Retry is the reader's own ask, and the server lets it through.
+        (retry,) = entry["retried"]
+        assert _body(retry).get("retry") is True and retry.endswith("-> started"), entry
 
 
 def test_an_ask_the_connection_took_with_it_is_sent_once_it_is_back(

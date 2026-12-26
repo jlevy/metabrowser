@@ -177,9 +177,11 @@ const response = (status, body) => ({
  *
  * While `fail` is set the requests it names get no answer of the routes': the connection
  * is refused, as to a server that has stopped (`status` null), or the server answers that
- * status with no JSON, as it does for an error it did not expect. Neither reaches a job,
- * and the log says which in place of an answer. With `onceRunning` it fails only from the
- * read after one that found the projection's job running.
+ * status with no JSON, as it does for an error it did not expect. A source reads no body
+ * of a 409 and no code of a 400 here: what it does with either, a refusal, does not depend
+ * on them. None reaches a job, and the log says which in place of an answer. With
+ * `onceRunning` it fails only from the read after one that found the projection's job
+ * running.
  *
  * A request `unanswered` names is taken and never answered, and reaches no job; one it
  * names `"body"` is answered as any other, and the body of that answer never arrives.

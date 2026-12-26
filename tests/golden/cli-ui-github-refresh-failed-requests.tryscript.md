@@ -7,8 +7,8 @@ sandbox: false
 What a projection two surfaces hold sends when a request fails: the server has stopped,
 so the connection is refused, or it answers 500. This is the third part of the session
 `cli-ui-github-refresh-hold-lift.tryscript.md` pins, with the same recorded server and
-clock, in a transcript of its own so that each stays short enough to review.
-An ask is judged by its own request (`createStandingAsk` in
+clock, in a transcript of its own so that each stays short enough to review; the fifth
+part follows it. An ask is judged by its own request (`createStandingAsk` in
 `static/plugin-sdk-views.js`), so nothing is sent because a request failed.
 
 An automatic ask whose request fails is not sent again, however long the surfaces hold
@@ -1175,6 +1175,182 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-requests
       "reads": 1,
       "work": "failed",
       "armed": []
+    }
+  ]
+}
+? 0
+```
+
+## The Server Refuses the Ask
+
+The fifth part of the session: the server answers the automatic ask, but with a refusal.
+A refusal is an answer, so the ask is judged as answered.
+A 409 carries no envelope, as the server answers once it serves no GitHub repository, so
+the ask stays asked for the hold it was sent under.
+Here the page’s clock runs a minute ahead of the server’s, so the page asks when the
+hold lifts by its own clock; the reads that follow while the server goes on naming that
+hold ask nothing, and the first that names none asks.
+A client error (400), as a server of another version answers a body it does not take, is
+not sent again when the surfaces take the projection again, as an ask that got a 500 or
+no answer at all is, and a reader’s Retry still asks.
+
+```console
+$ node tests/dom/github-refresh-hold-lift-session.js refusals
+{
+  "stories": [
+    {
+      "story": "an answer with no envelope stays asked for the hold it was sent under",
+      "name": "repo-metadata",
+      "atLift": [
+        "15:10:00 GET /api/plugin/github/repo-metadata",
+        "15:10:00 POST /api/plugin/github/repo-metadata-refresh {} -> 409"
+      ],
+      "whileHeld": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "serverLifted": [
+        "15:11:02 GET /api/plugin/github/repo-metadata",
+        "15:11:02 POST /api/plugin/github/repo-metadata-refresh {} -> 409"
+      ]
+    },
+    {
+      "story": "an answer with no envelope stays asked for the hold it was sent under",
+      "name": "github-activity",
+      "atLift": [
+        "15:10:00 GET /api/plugin/github/activity",
+        "15:10:00 POST /api/plugin/github/activity-refresh {} -> 409"
+      ],
+      "whileHeld": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "serverLifted": [
+        "15:11:02 GET /api/plugin/github/activity",
+        "15:11:02 POST /api/plugin/github/activity-refresh {} -> 409"
+      ]
+    },
+    {
+      "story": "an answer with no envelope stays asked for the hold it was sent under",
+      "name": "github-releases",
+      "atLift": [
+        "15:10:00 GET /api/plugin/github/releases",
+        "15:10:00 POST /api/plugin/github/releases-refresh {} -> 409"
+      ],
+      "whileHeld": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "serverLifted": [
+        "15:11:02 GET /api/plugin/github/releases",
+        "15:11:02 POST /api/plugin/github/releases-refresh {} -> 409"
+      ]
+    },
+    {
+      "story": "an answer with no envelope stays asked for the hold it was sent under",
+      "name": "github-contributors",
+      "atLift": [
+        "15:10:00 GET /api/plugin/github/contributors",
+        "15:10:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> 409"
+      ],
+      "whileHeld": {
+        "reads": 4,
+        "asks": 0,
+        "gaps": [
+          4,
+          8,
+          16
+        ]
+      },
+      "serverLifted": [
+        "15:11:02 GET /api/plugin/github/contributors",
+        "15:11:02 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> 409"
+      ]
+    },
+    {
+      "story": "an ask the server refuses is not sent again when a reader comes back",
+      "name": "repo-metadata",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/repo-metadata",
+        "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> 400"
+      ],
+      "work": "failed",
+      "returned": [],
+      "retried": [
+        "15:00:00 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> started"
+      ]
+    },
+    {
+      "story": "an ask the server refuses is not sent again when a reader comes back",
+      "name": "github-activity",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/activity",
+        "15:00:00 POST /api/plugin/github/activity-refresh {} -> 400"
+      ],
+      "work": "failed",
+      "returned": [],
+      "retried": [
+        "15:00:00 POST /api/plugin/github/activity-refresh {\"retry\":true} -> started"
+      ]
+    },
+    {
+      "story": "an ask the server refuses is not sent again when a reader comes back",
+      "name": "github-releases",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/releases",
+        "15:00:00 POST /api/plugin/github/releases-refresh {} -> 400"
+      ],
+      "work": "failed",
+      "returned": [],
+      "retried": [
+        "15:00:00 POST /api/plugin/github/releases-refresh {\"retry\":true} -> started"
+      ]
+    },
+    {
+      "story": "an ask the server refuses is not sent again when a reader comes back",
+      "name": "github-contributors",
+      "login": null,
+      "opened": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> 400"
+      ],
+      "work": "failed",
+      "returned": [],
+      "retried": [
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> started"
+      ]
+    },
+    {
+      "story": "an ask the server refuses is not sent again when a reader comes back",
+      "name": "github-contributors",
+      "login": "octocat",
+      "opened": [
+        "15:00:00 GET /api/plugin/github/contributors",
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> 400"
+      ],
+      "work": "failed",
+      "returned": [],
+      "retried": [
+        "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"retry\":true,\"selected\":true} -> started"
+      ]
     }
   ]
 }
