@@ -117,6 +117,9 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/github/releases-refresh` | covered | `api --data` | `cli-github-releases.tryscript.md` |
 | `/api/plugin/github/pull-files` | covered | `api` | `cli-github-pull-files.tryscript.md`, `cli-github-pull-files-refresh.txt`, `cli-github-pull-file-anchor.txt` |
 | `/api/plugin/github/pull-files-refresh` | covered | `api` | `cli-github-pull-files.tryscript.md`, `cli-github-pull-files-refresh.txt`, `cli-github-pull-files-failures.txt` |
+| `/api/plugin/github/pull-commits` | covered | `api` | `cli-github-pull-commits.tryscript.md` |
+| `/api/plugin/github/pull-commits-refresh` | covered | `api --data` | `cli-github-pull-commits.tryscript.md` |
+| `/api/plugin/github/pull-commit-comparison` | covered | `api` | `cli-github-pull-commits.tryscript.md` |
 | `/api/plugin/github/pull-files-summary` | covered | `api` | `cli-github-pull-files-summary.txt` |
 | `/api/plugin/github/pull-statuses` | covered | `api` | `cli-github-pull-statuses.txt` |
 | `/api/plugin/github/pulls-prefetch` | covered | `api` | `cli-github-pulls-prefetch.txt` |

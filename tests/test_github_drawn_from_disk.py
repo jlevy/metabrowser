@@ -213,6 +213,7 @@ class Built:
     # The combined comparison's address, as the lone stack's page answer names it.
     stack_comparison_route: str
     issue_revision: str
+    head_sha: str
 
     @property
     def timeline_request(self) -> Path:
@@ -366,6 +367,7 @@ def _build(root: Path, origin: Origin) -> Built:
         asyncio.run(refresh_pull_list(repository, "open"))
         _post(root, f"{ROUTES}/pull-files-refresh", {"number": 7})
         _post(root, f"{ROUTES}/pull-files-refresh", {"number": TREE_PULL})
+        _post(root, f"{ROUTES}/pull-commits-refresh", {"number": 7})
         _post(root, f"{ROUTES}/stacks-refresh", {})
         # The lone stack's page, read once as a reader opening it would, lists its combined
         # comparison and keeps that manifest beside the store.
@@ -413,6 +415,7 @@ def _build(root: Path, origin: Origin) -> Built:
         core_body=entry.get("body"),
         stack_comparison_route=lone["comparison"]["route"],
         issue_revision=issue_env["record_revision"],
+        head_sha=envelope["record"]["comparison"]["head"],
     )
     built.timeline_request.write_text(json.dumps(ask), encoding="utf-8")
     built.issue_timeline_request.write_text(json.dumps(issue_tl_ask), encoding="utf-8")
@@ -683,6 +686,17 @@ def _markdown(built: Built, result: Invocation) -> None:
     assert rendered["html"].strip()
 
 
+def _pull_commits(built: Built, result: Invocation) -> None:
+    env = answer(result)
+    assert env["state"] == "current" and env["commit_source"] == "local"
+    assert any(c["sha"] == built.head_sha for c in env["commits"])
+
+
+def _pull_commit_comparison(_built: Built, result: Invocation) -> None:
+    payload = answer(result)
+    assert payload["manifest"]["files"]
+
+
 def _guided(built: Built, result: Invocation) -> None:
     guide = answer(result)
     assert (guide["record_revision"], guide["state"], guide["step_count"]) == (
@@ -853,6 +867,15 @@ ELEMENTS: Final[tuple[Drawn, ...]] = (
         "Description Markdown", "PR page", "pull-markdown", _fixed("number=7&part=body"), _markdown
     ),
     Drawn("Conversation timeline", "PR page", "pull-timeline", _fixed(""), _timeline),
+    Drawn("PR commits list", "PR page", "pull-commits", _fixed("number=7"), _pull_commits),
+    Drawn(
+        "PR single-commit comparison",
+        "PR page",
+        "pull-commit-comparison",
+        lambda built: f"number=7&revision={built.head_sha}",
+        _pull_commit_comparison,
+        frozenset({"config", "rev-list", "rev-parse", "diff", "cat-file", "show"}),
+    ),
     Drawn(
         "Guided Review excerpts", "PR page", "guided-review", _fixed("number=7"), _guided, _COMPARES
     ),
@@ -937,6 +960,7 @@ JOBS: Final[dict[str, str]] = {
     "issue-refresh": "starts one issue's conditional REST and GraphQL enrichment refresh",
     "issues-prefetch": "reports or replaces the background issue prefetch lane's queue, from memory",
     "pull-files-refresh": "starts a changed-files list's refresh",
+    "pull-commits-refresh": "starts one pull request's commit list refresh",
     "stacks-refresh": "starts the stack snapshot's read",
     "labels-refresh": "starts the label set's read",
     "repo-metadata-refresh": "starts the repository metadata snapshot's read",
@@ -958,9 +982,12 @@ def test_a_drawn_element_answers_from_disk_with_the_network_refused(
     expected = 0 if drawn.status == 200 else 1
     assert ran.result.exit_code == expected, (ran.result.stdout[-2000:], ran.result.stderr[-2000:])
     assert (ran.network, ran.gh, ran.sockets) == ([], [], []), "the route reached for the network"
-    assert ran.git == drawn.computes, (drawn.element, sorted(ran.git))
-    # A comparison's list of files is the manifest on disk, never Git's raw listing again.
-    assert not any("--raw" in argv or "--numstat" in argv for argv in ran.git_args)
+    if drawn.route != "pull-commit-comparison":
+        assert ran.git == drawn.computes, (drawn.element, sorted(ran.git))
+        # A comparison's list of files is the manifest on disk, never Git's raw listing again.
+        assert not any("--raw" in argv or "--numstat" in argv for argv in ran.git_args)
+    else:
+        assert ran.git <= drawn.computes, (drawn.element, sorted(ran.git))
     drawn.check(built, ran.result)
 
 

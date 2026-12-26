@@ -2357,6 +2357,190 @@ async def issues_prefetch_handler(request: Request) -> JSONResponse:
     )
 
 
+async def pull_commits_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/pull-commits?number=<n>`` — offline PR commit list."""
+
+    from metabrowser.builtin_plugins.github.pull_commits_route import (
+        CommitsRequestError,
+        pull_commits_answer,
+        pull_commits_etag,
+        pull_commits_view,
+        requested_commits_number,
+    )
+
+    try:
+        number = requested_commits_number(request.query_params)
+    except CommitsRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = pull_commits_view(request.app, number)
+    envelope, stamp = await pull_commits_answer(view)
+    etag = pull_commits_etag(envelope, stamp)
+    headers = {**_NO_STORE, "etag": etag}
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(envelope, headers=headers)
+
+
+async def pull_commits_refresh_handler(request: Request) -> JSONResponse:
+    """``POST /api/plugin/github/pull-commits-refresh`` — single-flight PR commit refresh."""
+
+    from metabrowser.builtin_plugins.github.pull_commits_route import (
+        PULL_COMMITS_ROUTE,
+        CommitsRequestError,
+        commits_refresh_request,
+        commits_refresh_wanted,
+        pull_commits_answer,
+        pull_commits_view,
+        start_commits_refresh,
+    )
+
+    body = await _json_body(request)
+    if isinstance(body, tuple):
+        return _invalid_request(*body)
+    try:
+        ask = commits_refresh_request(body)
+    except CommitsRequestError as exc:
+        return _invalid_request(str(exc))
+    await _resolve(request)
+    view = pull_commits_view(request.app, ask.number)
+    if view.repository is None or view.coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    wanted, record, known = await asyncio.to_thread(commits_refresh_wanted, view, ask)
+    # Read before the start so a fast local-Git job does not race this response read.
+    envelope, _stamp = await pull_commits_answer(view)
+    with _whose(ask.retry):
+        started = start_commits_refresh(view, ask, wanted=wanted, record=record, known=known)
+    after = pull_commits_view(request.app, ask.number)
+    if not after.refreshing:
+        envelope, _stamp = await pull_commits_answer(after)
+    else:
+        envelope = {
+            **envelope,
+            "refreshing": True,
+            **({"state": "pending", "reason": None} if envelope["state"] == "absent" else {}),
+        }
+    answer: dict[str, Any] = {
+        "refresh": started,
+        "commits": envelope,
+        "status_route": f"{PULL_COMMITS_ROUTE}?number={ask.number}",
+    }
+    if started == "too_many":
+        answer.update(_TOO_MANY)
+    return JSONResponse(answer, status_code=_REFRESH_STATUS[started], headers=_NO_STORE)
+
+
+async def pull_commit_comparison_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/pull-commit-comparison?number=<n>&revision=<sha>``.
+
+    Admits only full commit OIDs within PR ``#n``'s cached ``comparison.base..comparison.head``
+    range and serves their first-parent comparison from the PR's repository store (mirror or
+    checkout overlay), never fetching or acquiring a store on GET.
+    """
+
+    from metabrowser.builtin_plugins.diff.sidekick import comparison_at
+    from metabrowser.builtin_plugins.github.pull_commits import commit_in_pull_comparison
+    from metabrowser.builtin_plugins.github.pull_record import PullRecord
+    from metabrowser.builtin_plugins.github.pull_route import (
+        PullRequestError,
+        cached_pull_record,
+        pull_host,
+        requested_number,
+    )
+    from metabrowser.cache.acquire import PublishedSource
+    from metabrowser.git.process import GitLocation, repository_store_target
+    from metabrowser.git.wire import is_full_revision
+
+    try:
+        number = requested_number(request.query_params)
+    except PullRequestError as exc:
+        return _invalid_request(str(exc))
+    revisions = request.query_params.getlist("revision")
+    revision = revisions[0] if len(revisions) == 1 else ""
+    if (
+        len(revisions) != 1
+        or not is_full_revision(revision)
+        or "left" in request.query_params
+        or "right" in request.query_params
+    ):
+        return _invalid_request("a pull commit comparison requires a full commit ID")
+    await _resolve(request)
+    host = pull_host(request.app)
+    if host is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    if host.pulls.git_dir is None:
+        return JSONResponse(
+            {"error": "this comparison has no available repository store", "code": "no_store"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    published = host.pulls.published
+    if not isinstance(published, PublishedSource):
+        raise AssertionError("a store-backed pull host has no published source")
+    reader = host.pulls.observed_reader
+    record, _dumped, _revision = await asyncio.to_thread(
+        cached_pull_record, published.home, published.slug, number
+    )
+    if (
+        not isinstance(record, PullRecord)
+        or record.source.casefold() != published.source.normalized.casefold()
+        or (reader is not None and reader != record.reader)
+    ):
+        return JSONResponse(
+            {"error": "this pull request has not been fetched", "code": "not_cached"},
+            status_code=404,
+            headers=_NO_STORE,
+        )
+    if record.comparison is None:
+        return JSONResponse(
+            {
+                "error": "This pull request’s changes are not available yet.",
+                "code": "no_comparison",
+            },
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    admitted = await commit_in_pull_comparison(
+        published.git_dir,
+        base=record.comparison.base,
+        head=record.comparison.head,
+        revision=revision,
+    )
+    # Revalidate that the published source and active reader did not change across awaits.
+    if host.pulls.published is not published or host.pulls.observed_reader != reader:
+        return JSONResponse(
+            {
+                "error": "the served repository or active account changed",
+                "code": "source_changed",
+            },
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    if not admitted:
+        return JSONResponse(
+            {
+                "error": "this commit is not part of the pull request's comparison",
+                "code": "commit_not_in_pull",
+            },
+            status_code=404,
+            headers=_NO_STORE,
+        )
+    target = repository_store_target(git_dir=published.git_dir)
+    return await comparison_at(
+        request,
+        GitLocation.revision(target, revision),
+        max_initial_files=INITIAL_PULL_FILES,
+    )
+
+
 __all__ = [
     "MAX_REFRESH_REQUEST_BYTES",
     "guided_review_handler",
@@ -2367,6 +2551,9 @@ __all__ = [
     "issues_handler",
     "issues_prefetch_handler",
     "issues_refresh_handler",
+    "pull_commit_comparison_handler",
+    "pull_commits_handler",
+    "pull_commits_refresh_handler",
     "pulls_handler",
     "pulls_prefetch_handler",
     "stack_change_handler",

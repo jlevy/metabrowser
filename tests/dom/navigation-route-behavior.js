@@ -119,10 +119,17 @@ observe("Checks has its own PR address", [
   pullRoute.parsePull("/pull/7/checks/"),
   pullRoute.pullHistoryAction("/pull/7/checks", null, false),
 ]);
+observe("Commits has its own PR address", [
+  pullRoute.pullHref(7, "commits"),
+  pullRoute.parsePull("/pull/7/commits/"),
+  pullRoute.pullHref(7, "commits", "abcdef0"),
+  pullRoute.parsePull("/pull/7/commits/abcdef0"),
+  pullRoute.pullHistoryAction("/pull/7/commits", null, false),
+]);
 for (const pathname of [
   "/pull/0",
   "/pull/07",
-  "/pull/7/commits",
+  "/pull/7/unknown",
   "/pull/7/commits/x",
   "/pull/7/checks/src/app.py",
   "/pull/7/%63hecks",
@@ -139,7 +146,7 @@ for (const pathname of [
 }
 for (const [number, tab] of [
   [0, ""],
-  [7, "commits"],
+  [7, "unknown"],
 ]) {
   observe(
     `reject invalid pull-request href ${number}/${tab}`,
@@ -518,6 +525,28 @@ function makePullShell(pathname) {
     unwatch();
     shell.host.dispose();
     observe("a removed page watcher gets no disposal notification", pages);
+  }
+
+  {
+    // Navigating between `/pull/<n>/commits/<sha>` and `/pull/<n>/commits` always
+    // routes through `showCommit`, passing `""` so single-commit detail clears cleanly.
+    const commitCalls = [];
+    const shell = makePullShell("/pull/7/commits/abcdef0");
+    const mounted = shell.host.show({ number: 7, tab: "commits", file: "abcdef0" });
+    shell.mounts[0].resolve({
+      ...shell.page(7),
+      land: (route) => commitCalls.push(["land", route.tab, route.file || ""]),
+      showCommit: (sha) => commitCalls.push(["showCommit", sha]),
+    });
+    await mounted;
+    await shell.host.open({ number: 7, tab: "commits", file: "1234567" });
+    await shell.host.open({ number: 7, tab: "commits" });
+    invariant("commits tab routes both single commit and list through showCommit", commitCalls, [
+      ["land", "commits", "abcdef0"],
+      ["showCommit", "1234567"],
+      ["showCommit", ""],
+    ]);
+    shell.host.dispose();
   }
 
   {

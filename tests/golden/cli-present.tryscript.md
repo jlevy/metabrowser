@@ -667,7 +667,7 @@ $ metab open https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456
   "kind": "commit",
   "is_root": false,
   "root": "https://github.com/octo/demo",
-  "page": "/commit/0123456789abcdef0123456789abcdef01234567",
+  "page": "/pull/7/commits/0123456789abcdef0123456789abcdef01234567",
   "handoff": [
     "https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567"
   ],

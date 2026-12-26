@@ -214,7 +214,7 @@ _WEB_URL_SHAPES = [
     ),
     (
         "https://github.com/octo/demo/pull/12/commits",
-        RepositorySelection(kind="pull-request", pull_request=12),
+        RepositorySelection(kind="pull-request", pull_request=12, pull_tab="commits"),
     ),
     (
         "https://github.com/octo/demo/pull/12/commits/abcdef0",

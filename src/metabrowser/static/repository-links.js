@@ -340,8 +340,11 @@
     if (more.length === 0 && tab === "checks") {
       return link.fragment ? null : pullRoute(pull, "checks");
     }
+    if (more.length === 0 && tab === "commits") {
+      return link.fragment ? null : pullRoute(pull, "commits");
+    }
     if (more.length === 1 && tab === "commits") {
-      return commitTarget(more[0], link);
+      return pullCommitTarget(pull, more[0], link);
     }
     return null;
   }
@@ -451,7 +454,28 @@
   }
 
   /**
-   * A commit's page, for `commit/<id>` and `pull/<n>/commits/<id>`, by its full ID only:
+   * One commit within a pull request, `/pull/<n>/commits/<id>`, by its full ID only.
+   *
+   * @param {number} number
+   * @param {string} revision
+   * @param {RepositoryLink} link
+   * @returns {RouteTarget | null}
+   */
+  function pullCommitTarget(number, revision, link) {
+    if (!FULL_REVISION.test(revision) || link.query || link.fragment) {
+      return null;
+    }
+    const sha = revision.toLowerCase();
+    return Object.freeze({
+      kind: "route",
+      href: `/pull/${number}/commits/${sha}`,
+      localization: "pull",
+      pull: Object.freeze({ number, tab: "commits", file: sha, stack: false }),
+    });
+  }
+
+  /**
+   * A commit's page, for `commit/<id>`, by its full ID only:
    * the route refuses anything else (`revision_not_full`). Keep links with a fragment or
    * query on GitHub so they reach the requested location.
    *
@@ -524,7 +548,7 @@
    * A pull request's page, `/pull/<n>`, on *tab*, with an optional comment anchor.
    *
    * @param {number} number
-   * @param {"" | "files" | "checks"} tab
+   * @param {"" | "commits" | "files" | "checks"} tab
    * @param {string} [fragment]
    * @returns {RouteTarget}
    */

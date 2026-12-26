@@ -332,6 +332,7 @@ ADMITTED_GIT_TESTS := \
 	tests/test_github_ref_pulls.py \
 	tests/test_cli_github_ref_pulls_golden.py \
 	tests/test_github_pull_files.py \
+	tests/test_github_pull_commits.py \
 	tests/test_github_pull_files_summary.py \
 	tests/test_github_pull_status_scan.py \
 	tests/test_github_drawn_from_disk.py \

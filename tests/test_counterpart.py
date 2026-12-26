@@ -123,7 +123,7 @@ def test_a_request_without_a_page_is_refused(tmp_path: Path, query: dict[str, st
         "/view",
         "/tree/branch/topic/%2E%2E/README.md",
         "/pull/0",
-        "/pull/7/commits",
+        "/pull/7/commits/nope",
         # A stack's files are its header's Diff summary: it has no Files tab.
         "/stack/7/files",
         "/commit/6df6ba6",

@@ -18,8 +18,8 @@ It claims only ``github.com`` (with or without ``www.``) and
 | ``…/blob/<ref-and-path>[#L10][#L10-L20][#L10C5-L20C8]`` (``?plain=1`` kept) | blob |
 | ``…/commit/<oid>``, ``…/pull/<n>/commits/<oid>`` | commit |
 | ``…/commit/<oid>#diff-<hash>`` | commit, at one file |
-| ``…/pull/<n>[#issuecomment-<id>][#pullrequestreview-<id>][#discussion_r<id>]``, ``…/pull/<n>/commits`` | pull request |
-| ``…/pull/<n>/files`` or ``/changes``, ``…/pull/<n>/checks`` | pull request, on that tab |
+| ``…/pull/<n>[#issuecomment-<id>][#pullrequestreview-<id>][#discussion_r<id>]`` | pull request |
+| ``…/pull/<n>/commits``, ``…/pull/<n>/files`` or ``/changes``, ``…/pull/<n>/checks`` | pull request, on that tab |
 | ``…/pull/<n>/files#diff-<hash>[R12][-R15]``, or ``/changes#…`` | pull request, at one file |
 | ``raw.githubusercontent.com/<o>/<r>/<ref-and-path>`` | blob |
 | ``git@github.com:<o>/<r>.git``, ``ssh://git@github.com/<o>/<r>.git`` (``www.``) | repository |
@@ -658,15 +658,14 @@ def _pull_selection(args: list[str], fragment: str, repo_url: str) -> Repository
         )
     if tail == ["checks"]:
         return RepositorySelection(kind="pull-request", pull_request=number, pull_tab="checks")
-    # The page has no tab for GitHub's Commits, so that URL opens the page itself.
+    if tail == ["commits"]:
+        return RepositorySelection(kind="pull-request", pull_request=number, pull_tab="commits")
     if tail == []:
         return RepositorySelection(
             kind="pull-request",
             pull_request=number,
             comment_anchor=_pull_comment_anchor(fragment),
         )
-    if tail == ["commits"]:
-        return RepositorySelection(kind="pull-request", pull_request=number)
     if len(tail) == 2 and tail[0] == "commits":
         return RepositorySelection(
             kind="commit", commit=_commit_id(tail[1], repo_url), pull_request=number
@@ -787,7 +786,11 @@ class GithubUrlReducer:
                 return f"{clone_url}/commit/{selection.commit}" + _anchored(selection.pull_file)
             case "pull-request":
                 # Guided Review's source on GitHub is the description on Conversation.
-                tab = f"/{selection.pull_tab}" if selection.pull_tab in ("files", "checks") else ""
+                tab = (
+                    f"/{selection.pull_tab}"
+                    if selection.pull_tab in ("files", "checks", "commits")
+                    else ""
+                )
                 url = f"{clone_url}/pull/{selection.pull_request}{tab}"
                 if not tab and selection.comment_anchor:
                     return f"{url}#{selection.comment_anchor}"

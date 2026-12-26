@@ -882,18 +882,15 @@ def _read_scan_stamp_in_tx(db: sqlite3.Connection) -> ScanStamp | None:
         return None
 
 
-def _read_snapshot_in_tx(
+def _resolve_active_reader(
     db: sqlite3.Connection,
     version: int,
     checkpoint: CatalogState | None,
     *,
     home: Path,
     source: str,
-    login: str | None,
-    recent_limit: int,
     forced_reader: str | None = None,
-    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
-) -> ContributorsSnapshot:
+) -> tuple[str | None, str | None, PullRefreshStamp | None, IssueCatalogState | None]:
     ops = _select_refresh_ops(db, source=source) if version >= 5 else []
     latest_op = _latest_op(ops)
     active_hold = _active_durable_hold(ops, now=pull_list.utc_now())
@@ -947,6 +944,29 @@ def _read_snapshot_in_tx(
             active_reader = checkpoint.reader
         if active_reader is None and issue_checkpoint is not None:
             active_reader = issue_checkpoint.reader
+    return active_reader, durable_reader, durable_stamp, issue_checkpoint
+
+
+def _read_snapshot_in_tx(
+    db: sqlite3.Connection,
+    version: int,
+    checkpoint: CatalogState | None,
+    *,
+    home: Path,
+    source: str,
+    login: str | None,
+    recent_limit: int,
+    forced_reader: str | None = None,
+    aliases: ResolvedContributorAliases = EMPTY_CONTRIBUTOR_ALIASES,
+) -> ContributorsSnapshot:
+    active_reader, durable_reader, durable_stamp, issue_checkpoint = _resolve_active_reader(
+        db,
+        version,
+        checkpoint,
+        home=home,
+        source=source,
+        forced_reader=forced_reader,
+    )
 
     attributions_by_oid: dict[str, str | None] = {}
     attributions_by_git_id: dict[str, str] = {}
@@ -1390,6 +1410,113 @@ def read_contributors_snapshot(
             aliases=effective_aliases,
         ),
         default=_empty_snapshot(effective_aliases, login=login),
+        read_opcodes=_CONTRIBUTOR_READ_OPCODES,
+    )
+
+
+def read_commit_attributions_and_profiles(
+    repository: ListedRepository | None,
+    *,
+    oids: Sequence[str],
+    logins: Sequence[str] = (),
+    reader: str | None = None,
+) -> tuple[dict[str, str], dict[str, ContributorProfile]]:
+    """Read only the requested commit OID attributions and contributor profiles (read-only).
+
+    Uses primary-key lookups against ``commit_attributions(reader, oid)`` and
+    ``contributor_profiles(reader, login)`` without scanning ``pulls`` or ``issues``.
+    Returns ``(attributions_by_oid_lower, profiles_by_login_casefold)``.
+    """
+    if repository is None:
+        return {}, {}
+    unique_oids = sorted({o.lower() for o in oids if o})
+    unique_logins = sorted({lg for lg in logins if lg})
+    if not unique_oids and not unique_logins:
+        return {}, {}
+    aliases = _active_aliases(repository)
+
+    def _query(
+        db: sqlite3.Connection, version: int, checkpoint: CatalogState | None
+    ) -> tuple[dict[str, str], dict[str, ContributorProfile]]:
+        if version < 8:
+            return {}, {}
+        active_reader, _durable_reader, _durable_stamp, _issue_cp = _resolve_active_reader(
+            db,
+            version,
+            checkpoint,
+            home=repository.home,
+            source=repository.source,
+            forced_reader=reader,
+        )
+        if active_reader is None:
+            return {}, {}
+
+        attributions: dict[str, str] = {}
+        wanted_logins: dict[str, str] = {lg.casefold(): lg for lg in unique_logins}
+        if unique_oids:
+            for offset in range(0, len(unique_oids), 500):
+                batch = unique_oids[offset : offset + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = db.execute(
+                    "SELECT oid, login, email_hash, status "
+                    "FROM commit_attributions "
+                    f"WHERE reader = ? AND source = ? AND oid IN ({placeholders})",
+                    (active_reader, repository.source, *batch),
+                ).fetchall()
+                for oid, attr_login, email_hash, status in rows:
+                    if not isinstance(oid, str) or not isinstance(status, str):
+                        continue
+                    override = (
+                        aliases.by_email_hash.get(email_hash)
+                        if isinstance(email_hash, str)
+                        else None
+                    )
+                    resolved_login: str | None = None
+                    if override is not None:
+                        resolved_login = override
+                    elif status == "resolved" and isinstance(attr_login, str) and attr_login:
+                        resolved_login = attr_login
+                    if resolved_login is not None:
+                        attributions[oid.lower()] = resolved_login
+                        wanted_logins.setdefault(resolved_login.casefold(), resolved_login)
+
+        profiles: dict[str, ContributorProfile] = {}
+        if wanted_logins:
+            login_list = list(wanted_logins.values())
+            for offset in range(0, len(login_list), 500):
+                batch = login_list[offset : offset + 500]
+                placeholders = ",".join("?" for _ in batch)
+                rows = db.execute(
+                    "SELECT payload_json "
+                    "FROM contributor_profiles "
+                    f"WHERE reader = ? AND source = ? AND login COLLATE NOCASE IN ({placeholders})",
+                    (active_reader, repository.source, *batch),
+                ).fetchall()
+                for (payload_json,) in rows:
+                    if (
+                        not isinstance(payload_json, str)
+                        or not payload_json
+                        or len(payload_json.encode("utf-8")) > _MAX_PROFILE_PAYLOAD_BYTES
+                    ):
+                        continue
+                    try:
+                        profile = ContributorProfile.model_validate_json(payload_json)
+                    except (ValueError, ValidationError):
+                        continue
+                    profiles[profile.login.casefold()] = profile
+
+        if profiles:
+            for oid, attributed in list(attributions.items()):
+                prof = profiles.get(attributed.casefold())
+                if prof is not None:
+                    attributions[oid] = prof.login
+        return attributions, profiles
+
+    return catalog_read_snapshot(
+        repository.home,
+        repository.slug,
+        _query,
+        default=({}, {}),
         read_opcodes=_CONTRIBUTOR_READ_OPCODES,
     )
 
