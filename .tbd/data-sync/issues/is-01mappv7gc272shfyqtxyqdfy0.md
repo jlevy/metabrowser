@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 38
+version: 39
 labels: []
 dependencies: []
 child_order_hints:
@@ -43,7 +43,7 @@ child_order_hints:
   - is-01marhnaw3x8grna5j5hyzmrv8
   - is-01marhnbfs20nv44ftwygxxwe5
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T06:47:25.432Z
+updated_at: 2026-12-26T06:51:33.133Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -51,16 +51,15 @@ Track immediate UI honesty/layout fixes and the systematic specification and imp
 
 Status, 2026-12-26.
 
-Merged to main, CI green at 19312d51b:
+Merged to main:
 - Stack: https://github.com/jlevy/metabrowser/pull/1228 (mb-svt7), https://github.com/jlevy/metabrowser/pull/1229 (mb-1wly), https://github.com/jlevy/metabrowser/pull/1231 (mb-qh1j)
 - https://github.com/jlevy/metabrowser/pull/1233 (mb-bpx2, mb-4yq3, mb-erj9, mb-oy3b), https://github.com/jlevy/metabrowser/pull/1234 (mb-ozr1), https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu)
 - https://github.com/jlevy/metabrowser/pull/1236 (mb-al2p, mb-ktdy, mb-3wyd: each saved-data format in a store of its own, with carry-over)
 
-Open:
-- https://github.com/jlevy/metabrowser/pull/1237 (mb-re7w, mb-fonb, mb-1bv2, mb-alfm, mb-qker, part of mb-daji): CI green, draft until its loop fix is re-reviewed.
+- https://github.com/jlevy/metabrowser/pull/1237 (mb-re7w, mb-fonb, mb-1bv2, mb-alfm, mb-qker, part of mb-daji), merged as 05df6ab6b on top of the GitHub Issues stack
 
-Done locally, each to become a PR in this order after 1237:
-- work/refresh-2: mb-jphr, mb-mt16
+Done locally, each to become a PR in this order:
+- work/refresh-2: mb-jphr, mb-mt16, mb-euc2, mb-v1ei, and an audit of the issues source for the same faults
 - work/cache-tidy: mb-9d6t, mb-x286, mb-4esl (in review)
 - work/pool-close: mb-52ra (being fixed)
 
