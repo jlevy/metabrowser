@@ -12,9 +12,11 @@ strict normalizer validation, pure `describePullWideRow` projections (branches, 
 facets, ghost author, compact mode), in-place atomic facet updates preserving avatar
 `<img>` identity, filter tab switching, and disposal.
 
-Its last two steps open the page under a filter, the second over a route that fails for
-the filter alone, and give, for each change of the list the rows come from, how often
-the page read them, its header, its list, its status, and its foot.
+Its last three steps open the page under a filter, the second over a route that fails
+for the filter alone, and the third over that route beside a list that says a failure of
+its own. They give, for each change of the list the rows come from, how often the page
+read them, its header, its list, its status, and its foot, and in the third how often
+the list’s refresh was asked for.
 The rules it follows have a session of their own,
 `cli-ui-github-filtered-pulls.tryscript.md`.
 
@@ -414,6 +416,28 @@ $ node tests/dom/github-pulls-page-session.js
           "header": "150 matching pull requests",
           "list": "18 rows, #150 v1 to #133 v1",
           "status": ""
+        }
+      ]
+    },
+    {
+      "step": "a filtered page whose read fails beside the list's",
+      "entries": [
+        {
+          "when": "the list says its own failure, and the filter's read fails",
+          "reads": 1,
+          "header": "",
+          "list": "",
+          "status": "The list could not be loaded. [Retry]",
+          "asks": 1
+        },
+        {
+          "when": "Retry, once the route answers",
+          "reads": 1,
+          "header": "150 matching pull requests",
+          "list": "18 rows, #150 v1 to #133 v1",
+          "status": "GitHub could not find this repository or grant access to it. Showing the pull requests last loaded. [Retry]",
+          "foot": "[Load more pull requests]",
+          "asks": 1
         }
       ]
     }

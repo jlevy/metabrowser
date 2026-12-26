@@ -1308,10 +1308,15 @@ export function mountPullsPage(container, _ctx, mb) {
             if (!ctrl) {
               return;
             }
-            const { operation, connection } = ctrl.model();
-            if (operation === null) {
-              // The failure on screen is the filtered window's own.
+            const { connection } = ctrl.model();
+            if ((filteredPulls.snapshot()?.failure ?? null) !== null) {
+              // The failure on screen is the filtered window's own, whatever the list says
+              // (`describeFilteredPulls`). One Retry reads it again, and the list too where
+              // its own refresh failed.
               filteredPulls.retry();
+              if (isFailing(connection) && connection?.action !== "reset_data") {
+                void ctrl.refresh();
+              }
             } else if (connection?.action === "reset_data") {
               void ctrl.resetSavedData();
             } else {

@@ -1856,9 +1856,11 @@ async function main() {
   //     what may be said of it is tests/dom/github-filtered-pulls-session.js; this mounts the
   //     page, whose part is to give the window its controller's word on the list and each
   //     read a deadline, to draw what the window says, and to leave a list with no row alone
-  //     while it is only checked. A second page has a route that fails for the filter alone.
+  //     while it is only checked. A second page has a route that fails for the filter alone,
+  //     and a third has that route fail beside a list that says a failure of its own.
   //     The page's clock and its requests' deadlines are in the step's hands. Each entry's
-  //     `reads` are the filtered reads since the one before it.
+  //     `reads` are the filtered reads since the one before it, and `asks`, where given, the
+  //     asks for the list's refresh.
   {
     const { VISIBLE_METADATA_TIMEOUT_MS } = await import(
       pathToFileURL(path.join(githubDir, "operational-requests.js")).href
@@ -1966,6 +1968,8 @@ async function main() {
     /** @type {(() => void) | null} */
     let letAskThrough = null;
     let holdAsks = false;
+    /** How many times the list's refresh was asked for. */
+    let asks = 0;
     fetchHandler = async (route, init) => {
       const { pathname, searchParams } = new URL(route, "http://localhost");
       if (pathname === "/api/plugin/github/pulls") {
@@ -1989,6 +1993,7 @@ async function main() {
         return reply(pulls(searchParams));
       }
       if (pathname === "/api/plugin/github/pulls-refresh") {
+        asks += 1;
         if (holdAsks) {
           await new Promise((resolve) => {
             letAskThrough = resolve;
@@ -2177,6 +2182,31 @@ async function main() {
     failing.dispose();
     locationObj.search = "";
     steps.push({ step: "a filtered page whose route fails", entries });
+
+    // The list's last refresh failed in a way it says itself over its rows, and the route
+    // fails for the filter: its window has no row, and only its own Retry reads it again.
+    entries = [];
+    fails = true;
+    Object.assign(saved, { generation: 9, state: "stale", refreshing: false });
+    saved.last = {
+      outcome: "not_found_or_private",
+      message: null,
+      reset_at: null,
+      at: new Date(Date.UTC(2026, 11, 19, 12)).toISOString(),
+    };
+    locationObj.search = "?milestone=v1";
+    asks = 0;
+    const beside = pageMod.mountPullsPage(host, {}, mb);
+    await settle(20);
+    say("the list says its own failure, and the filter's read fails", { asks });
+    fails = false;
+    asks = 0;
+    await press("Retry");
+    say("Retry, once the route answers", { asks });
+    beside.dispose();
+    locationObj.search = "";
+    saved.last = undefined;
+    steps.push({ step: "a filtered page whose read fails beside the list's", entries });
 
     Object.assign(sandbox, { setTimeout: pageTimeout, clearTimeout: pageClear, AbortSignal });
   }

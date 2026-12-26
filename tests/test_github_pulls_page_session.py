@@ -417,3 +417,24 @@ def test_a_list_with_no_row_stays_as_it_is_while_it_is_checked(
     asked = filtered["GitHub is asked again"]
     assert asked["asked"] is True
     assert asked["list"] == filtered["every one is closed"]["list"] == "No open pull requests."
+
+
+@pytest.fixture(scope="module")
+def beside(steps: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """What a page under a filter showed whose read fails beside a failure the list says."""
+    entries = steps["a filtered page whose read fails beside the list's"]["entries"]
+    return {entry["when"]: entry for entry in entries}
+
+
+def test_a_filtered_read_that_fails_is_said_whatever_the_list_says(
+    beside: dict[str, dict[str, Any]],
+) -> None:
+    # The list's own failure says its rows are shown, which none of the filter's is.
+    failed = beside["the list says its own failure, and the filter's read fails"]
+    assert (failed["header"], failed["list"]) == ("", "")
+    assert failed["status"] == "The list could not be loaded. [Retry]"
+    # One Retry reads the window again, and asks for the list's refresh too.
+    retried = beside["Retry, once the route answers"]
+    assert (retried["reads"], retried["asks"]) == (1, 1)
+    assert retried["header"] == "150 matching pull requests"
+    assert retried["status"].startswith("GitHub could not find this repository")

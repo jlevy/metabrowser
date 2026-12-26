@@ -15,7 +15,8 @@
 // many walks read more often than something asked them to (the list moved, or the reader
 // opened a filter, wanted more, or pressed Retry), and how many ended with no answer; how
 // often rows at rest were older than the list; and how often what the page said was not
-// true of the catalog its rows were read from, with how often each thing was said.
+// true of the catalog its rows were read from, or kept back a failed read of its own and the
+// Retry that reads it again, with how often each thing was said.
 //
 // `node tests/dom/github-filtered-pulls-session.js` prints the record;
 // tests/test_github_filtered_pulls_session.py holds it to its invariants.
@@ -143,7 +144,9 @@ async function main() {
   const { createFilteredPulls, describeFilteredPulls, MAX_READ_ROWS, UNREAD_FIELDS } = await import(
     pathToFileURL(path.join(github, "filtered-pulls.js")).href
   );
-  const { catalogKey } = await import(pathToFileURL(path.join(github, "pulls-panel.js")).href);
+  const { catalogKey, LAST_LOADED } = await import(
+    pathToFileURL(path.join(github, "pulls-panel.js")).href
+  );
   const { defaultListQuery } = await import(
     pathToFileURL(path.join(github, "github-list-chrome.js")).href
   );
@@ -161,6 +164,11 @@ async function main() {
     retrying: false,
     action: { kind: "activate", label: "Retry", disabled: false },
     details: { at: null },
+  };
+  /** A failure the list says itself over its rows, which no Cloud Status tells. */
+  const NOT_FOUND = {
+    ...UNREACHED,
+    text: `GitHub could not find this repository or grant access to it.${LAST_LOADED}`,
   };
 
   /** One page: the window, its server, the list beside it, and the reads on their way. */
@@ -610,7 +618,15 @@ async function main() {
       unended: 0,
       behind: 0,
       untrue: 0,
-      said: { count: 0, at_least: 0, none: 0, unknown: 0, pending: 0, failure: 0 },
+      said: {
+        count: 0,
+        at_least: 0,
+        none: 0,
+        unknown: 0,
+        pending: 0,
+        failure: 0,
+        failure_beside_the_lists: 0,
+      },
     };
     /** Count what *page* says now, and whether any of it is not so. */
     const judge = (page) => {
@@ -626,6 +642,7 @@ async function main() {
       walk.said.unknown += said.empty?.text.includes("have not been fetched") ? 1 : 0;
       walk.said.pending += pending ? 1 : 0;
       walk.said.failure += failure !== null ? 1 : 0;
+      walk.said.failure_beside_the_lists += failure !== null && list.operation !== null ? 1 : 0;
       const untrue = [
         // A number that did not match, or was not all that might, or no number at all.
         count !== null && count !== `${truth.matched}${truth.whole ? "" : "+"}`,
@@ -640,8 +657,11 @@ async function main() {
         pending && failure !== null && answered(shown),
         // Rows with no word on how many there are, unless they wait to be replaced.
         rows.length > 0 && count === null && !said.replacing,
-        // A failure kept from the reader.
-        failure !== null && said.operation === null,
+        // A failure of the window's own read kept from the reader, whatever the list says, or
+        // with no Retry to read the window again, or that says rows are shown where none is.
+        failure !== null && !retryable(said, shown),
+        failure !== null &&
+          said.operation?.text.endsWith(LAST_LOADED) !== (rows.length > 0 || none),
       ];
       walk.untrue += untrue.some(Boolean) ? 1 : 0;
       // At rest, with no failure to say so, rows older than the list last told of.
@@ -649,6 +669,11 @@ async function main() {
       walk.behind += old && !reading && failure === null ? 1 : 0;
     };
     const answered = (shown) => shown.answer !== null;
+    /** Whether *said* tells the window's own failure, with a Retry held back only while it runs. */
+    const retryable = ({ operation }, { failure, reading }) =>
+      operation?.text.startsWith(failure) === true &&
+      operation.action?.kind === "activate" &&
+      (reading || operation.action.disabled !== true);
     for (let turn = 0; turn < walk.walks; turn += 1) {
       const page = mount();
       const { catalog } = page.server;
@@ -717,9 +742,11 @@ async function main() {
           causing[event]();
           causes += 1;
         } else {
-          // Heard of again: as it was, under a job, or gone stale.
+          // Heard of again: as it was, under a job, gone stale, or with a failure it says itself.
           catalog.stale = random(3) === 0;
-          page.follow({ refreshing: random(2) === 0, failing: random(4) === 0 });
+          const operation = random(4) === 0 ? NOT_FOUND : null;
+          const failing = operation !== null || random(4) === 0;
+          page.follow({ refreshing: random(2) === 0, failing, operation });
         }
         running();
         judge(page);

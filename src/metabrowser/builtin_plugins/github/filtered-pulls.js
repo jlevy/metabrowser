@@ -391,7 +391,10 @@ function emptySentence({ query, answer }, list, whole) {
  * controller has not had an answer yet is as stale as the filter's own answer says. While
  * none cannot be said and a read or the list's own job runs, the rows are pending; once
  * nothing runs, a sentence says what is missing. Under a failure, the list's or the last
- * read's, what was last loaded is all there is, so it stands and nothing is pending.
+ * read's, what was last loaded is all there is, so it stands and nothing is pending. A
+ * failure of the last read is what the status says, whatever the list says of itself, since
+ * only its Retry reads the window again, and it says that the rows last loaded are shown
+ * only where some are, or none is known to match.
  *
  * @param {FilteredPulls} shown
  * @param {ListStanding} list
@@ -425,9 +428,8 @@ export function describeFilteredPulls(shown, list, formatCount) {
     freshness: pending ? "pending" : "current",
     empty: rows.length > 0 || pending ? null : emptySentence(shown, list, whole),
     operation:
-      list.operation ??
-      (failure === null
-        ? null
+      failure === null
+        ? list.operation
         : describeOperationalStatus(
             {
               state: "unavailable",
@@ -438,7 +440,7 @@ export function describeFilteredPulls(shown, list, formatCount) {
               ...(reading ? { retrying: true } : {}),
             },
             holding,
-          )),
+          ),
     canLoadMore: shown.more && !shown.growing,
     loadingMore: shown.growing,
   };

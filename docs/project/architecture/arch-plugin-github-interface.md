@@ -1237,6 +1237,11 @@ One answer speaks only for the rows saved when it was read, so
   the pull requests not fetched yet, or the field that `unknown` names in the answer.
   Under a failure, the list’s or the window’s own, what was last loaded stands, also
   while the list is tried again and where only Cloud Status tells of the failure.
+  A failure of the window’s own read is what the status says, whatever the list says of
+  itself, since only its **Retry** reads the window again; where the list’s refresh
+  failed too, the same press asks for it.
+  It says that the pull requests last loaded are shown only where some are, or where
+  none is known to match.
 
 `tests/dom/github-filtered-pulls-session.js` runs both over random walks of a list that
 grows, changes, fails, and comes back, and compares each count and sentence with what

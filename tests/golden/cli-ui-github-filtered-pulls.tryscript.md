@@ -31,8 +31,9 @@ failure gives the same steps.
 It counts the reads that ran at once, those that failed and were followed by another at
 once, the walks that read more often than something asked them to, those that ended with
 no answer, the rows at rest that were older than the list, and what the page said that
-was not true of the catalog its rows were read from, beside how often each thing was
-said.
+was not true of the catalog its rows were read from, or that kept back a failed read of
+its own and the Retry that reads it again, beside how often each thing was said, as
+`failure_beside_the_lists` for a failed read while the list says a failure of its own.
 
 ```console
 $ node tests/dom/github-filtered-pulls-session.js
@@ -90,10 +91,10 @@ $ node tests/dom/github-filtered-pulls-session.js
     {"when":"opened","asks":["state=open&label=bug&limit=100"],"header":"","list":"skeleton"},
     {"when":"it is answered","header":"13 matching pull requests","list":"13 rows, #39 to #3"},
     {"when":"the list moves, and the read for it has no answer","asks":["state=open&label=bug&limit=100"],"header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The server did not answer. Showing the pull requests last loaded. [Retry]"},
-    {"when":"nor has the list","header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The list's own failure. [Retry]"},
+    {"when":"nor has the list","header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The server did not answer. Showing the pull requests last loaded. [Retry]"},
     {"when":"the list answers again","asks":["state=open&label=bug&limit=100"],"header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The server did not answer. Showing the pull requests last loaded. [Retry, busy]"},
     {"when":"so the filter is read once more","header":"13 matching pull requests","list":"13 rows, #39 to #3"},
-    {"when":"the list stops first, during a read, which has no answer either","asks":["state=open&label=bug&limit=100"],"header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The list's own failure. [Retry]"},
+    {"when":"the list stops first, during a read, which has no answer either","asks":["state=open&label=bug&limit=100"],"header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The server did not answer. Showing the pull requests last loaded. [Retry]"},
     {"when":"the list is back","asks":["state=open&label=bug&limit=100"],"header":"13 matching pull requests","list":"13 rows, #39 to #3","status":"The server did not answer. Showing the pull requests last loaded. [Retry, busy]"},
     {"when":"and so is the filter","header":"13 matching pull requests","list":"13 rows, #39 to #3"},
     {"when":"the list goes and comes with these rows still its own","header":"13 matching pull requests","list":"13 rows, #39 to #3"}
@@ -129,7 +130,7 @@ $ node tests/dom/github-filtered-pulls-session.js
     {"when":"bugs, then a milestone that has no answer","asks":["state=open&label=bug&limit=100","state=open&milestone=v1&limit=100"],"header":"","list":"","status":"The server did not answer. [Retry]"},
     {"when":"the filters are cleared","open":false}
   ],
-  "walk": {"walks":200,"events":8000,"reads":2355,"most_at_once":1,"failed":578,"hasty":0,"unasked":0,"unended":0,"behind":0,"untrue":0,"said":{"count":4400,"at_least":5469,"none":994,"unknown":287,"pending":1467,"failure":3315}},
+  "walk": {"walks":200,"events":8000,"reads":2352,"most_at_once":1,"failed":599,"hasty":0,"unasked":0,"unended":0,"behind":0,"untrue":0,"said":{"count":4580,"at_least":5717,"none":1175,"unknown":167,"pending":1120,"failure":3358,"failure_beside_the_lists":759}},
   "contract": {"most_rows_a_read":1000,"fields":["assignee","milestone","review","comments","reactions"]}
 }
 ? 0
