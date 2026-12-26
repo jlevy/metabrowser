@@ -143,6 +143,29 @@ reflect an earlier head.
 See [Git History and Comparisons](reference-git-history.md) and
 [Pull Requests and Stacks](reference-plugin-github.md).
 
+## Stay Fast Online and Graceful Offline
+
+Separate local server reachability from upstream network reachability.
+When online, fetch and prefetch within rate-limit headroom so cached mirrors, pull
+requests, diffs, and views stay current and foreground transitions feel instant.
+When upstream connectivity drops or degrades—low bandwidth, brief outages, API
+flakiness, captive portals, or laptop sleep and wake—keep every locally saved view
+usable, including cloud mirrors, because Git objects, pull-request catalogs, and static
+assets live on disk.
+
+Never let an upstream outage wipe mounted views, wedge interactive controls, or block
+local reads, search, and diffs.
+Surface connectivity health directly on the Refresh control (online, degraded, or
+offline, with hover details explaining what is current and when data was last fetched)
+so the reader always knows whether they are seeing live or locally saved state.
+Ongoing work to coordinate connectivity, refresh health telemetry, and online/offline
+fault simulation is tracked in the
+[online/offline graceful handling plan](project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md),
+alongside
+[prefetching what each view shows first](project/specs/active/plan-2026-11-30-prefetch-visible-first.md),
+[Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md),
+and [Live Delivery](project/architecture/arch-live-delivery.md).
+
 ## Keep Very Large Diffs Readable
 
 Keep comparisons of 100,000-line files browsable.
