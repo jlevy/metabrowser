@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 64
+version: 67
 labels: []
 dependencies: []
 child_order_hints:
@@ -62,8 +62,10 @@ child_order_hints:
   - is-01mascjcgvvp7z5qdhg2rb9rx3
   - is-01masd8140gpth3kdcetpm48b9
   - is-01masdwbt7nsryzz9pmf6gqyhe
+  - is-01masdyy48n9sfsvgnm3f87rz5
+  - is-01masf1hd06dvjcb47tpcsg85a
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T15:00:35.271Z
+updated_at: 2026-12-26T15:27:21.079Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -81,19 +83,15 @@ Merged to main:
 
 Waiting on the owner: whether saved data of a format unused for 30 days is deleted (mb-kju1, T4 and T5); mb-g4x2 and mb-tqjx are held for that answer. Decisions to review: mb-h6kq, mb-kju1, mb-alfm.
 
-In progress, 2026-12-26:
-- work/refresh-3 (local): mb-xums, mb-ejjm, found in the review of 1239
-- work/cache-tidy-2 (local): mb-9d6t, mb-x286, mb-4esl; second review found one must-fix; lands after the two page branches below
-- work/pool-close-2 (local, on cache-tidy-2): mb-52ra
-- https://github.com/jlevy/metabrowser/pull/1246, draft, in review: mb-uuta, mb-hb77
-- work/issues-refresh (local): mb-3llw, mb-bjsp, mb-c6vy, mb-q43d
-
 Upgrade check, 2026-12-26: saved data survives 19312d51b and v0.18.0 to 05df6ab6b with real builds, 20 kill trials, and the pre-Issues build beside the new one. Its two faults are mb-uuta and mb-hb77.
 
-Plan from the owner, 2026-12-26: this work becomes a formal stack on top of the offline work stack (GitHub stack 1245, top https://github.com/jlevy/metabrowser/pull/1244). Layers, bottom to top:
-1. claude/fixes-1-filtered-pulls: mb-uuta, mb-hb77, mb-t9vc; draft https://github.com/jlevy/metabrowser/pull/1251, linked in stack 1245
-2. claude/fixes-2-refresh-retry: what https://github.com/jlevy/metabrowser/pull/1239 did on main, rebuilt on that stack's shared poller; mb-ybwq
-3. claude/fixes-3-issues-pages: mb-3llw, mb-bjsp, mb-c6vy, mb-q43d
-4. claude/fixes-4-saved-data-in-use: mb-9d6t, mb-x286, mb-4esl
-5. claude/fixes-5-pool-close: mb-52ra
-The earlier branches stay as the record: https://github.com/jlevy/metabrowser/pull/1246 and local work/issues-refresh, work/cache-tidy-2, work/pool-close-2. The offline stack's own branches are not touched. It lacks 1239, so bringing it up to date with main meets 40 conflicts in plugin-sdk-views.js; layer 2 works out that resolution.
+My stack, on top of the offline work stack (both in GitHub stack 1245, whose lower part ends at https://github.com/jlevy/metabrowser/pull/1244). All drafts, each reviewed by an independent agent except layer 2's port:
+1. https://github.com/jlevy/metabrowser/pull/1251: mb-uuta, mb-hb77, mb-t9vc
+2. https://github.com/jlevy/metabrowser/pull/1254: what https://github.com/jlevy/metabrowser/pull/1239 did on main, on that stack's shared poller; mb-ybwq
+3. https://github.com/jlevy/metabrowser/pull/1255: mb-3llw, mb-bjsp, mb-c6vy, mb-q43d, mb-eq1c, mb-2ry6, mb-u5nu
+4. https://github.com/jlevy/metabrowser/pull/1256: mb-4esl, mb-x286, mb-9d6t
+5. claude/fixes-5-pool-close (not up yet): mb-52ra
+
+ci-ok is red on all of them, and will be on 1241 to 1244 at their next push, because the offline work stack conflicts with main from https://github.com/jlevy/metabrowser/pull/1241 up (plugin-sdk-views.js, contributors-identity-stories.js). Owner asked, 2026-12-26: who brings it up to date. Its branches are not touched until then. Fault found in it: mb-wg79.
+
+Record of the work before the stack: https://github.com/jlevy/metabrowser/pull/1246 and local work/* branches. mb-xums and mb-ejjm are paused (local work/refresh-3).
