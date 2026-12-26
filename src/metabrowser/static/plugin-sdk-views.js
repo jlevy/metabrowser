@@ -6957,6 +6957,28 @@
   const GIT_PULSE_POLL_INTERVAL_MS = 200;
   const REPO_METADATA_POLL_INTERVAL_MS = 250;
   const PROJECTION_MAX_POLLS = 120;
+  // How long a GitHub source waits for one answer of its routes: a read of saved data, or
+  // the acknowledgement of an ask, which admits a job and does not wait for it. A request
+  // that is never answered would otherwise keep its surface refreshing until a reload, and
+  // keep `savedGitHubData.reset()`, which waits for the sources it restarts, pending.
+  //
+  // The bound is what the server can take with nothing lost, so that a slow answer is
+  // taken and only a lost one ends here. A request that finds this build's store unborn
+  // waits for another's carry into it (`SEED_READ_WAIT_S`, builtin_plugins/github/
+  // provider_seed.py) or carries the earlier catalog itself, which took a few seconds at
+  // the store's bounds (measured beside that constant), and any read can then wait out
+  // SQLite's busy timeout behind a writer (`BUSY_TIMEOUT_MS`, cache/local_sqlite.py).
+  // `tests/test_github_source_deadline.py` takes the wait from each route's own first
+  // request to such a store and holds this above the two waits together; what is left is
+  // for the carry, a loaded machine, and the transfer.
+  //
+  // Measured 2026-12-26 on the real server over loopback (Linux, 4 CPUs, a catalog of a
+  // few rows): 1,204 answers of the four sources' eight routes took a median of 2.3 ms
+  // and 4.6 ms at the 90th percentile, 8.4 ms beside three busy cores, and the slowest,
+  // the server's first read of the checkout, 70 ms. A catalog of 5,000 pull requests reads
+  // in tens of milliseconds, and in under a second beside heavy list reads
+  // (builtin_plugins/github/operational-requests.js).
+  const GITHUB_SOURCE_REQUEST_TIMEOUT_MS = 30_000;
 
   // Outcomes that indicate an automatic background `POST` should not loop are derived from
   // `REFRESH_OUTCOME_POLICIES` via `isKnownRefreshFailure`. An explicit user `refresh()`
@@ -7000,6 +7022,36 @@
     const maxPolls = deps.maxPolls ?? PROJECTION_MAX_POLLS;
     // The clock a hold lifts by (`autoRefreshHeld`).
     const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+
+    // What a source reads of an ask the server refused with 409 for another reason than a
+    // changed pin: no answer to take, which no JSON body can be mistaken for.
+    const REFUSED = Symbol("refused");
+
+    /**
+     * One request of a GitHub source: *route*'s answer as *read* decodes it, within
+     * `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` or failed. Every request the four GitHub sources
+     * send goes through here, so none waits for good.
+     *
+     * *read* is given the response and returns what the source uses of it, body decoded,
+     * so the deadline covers the body. What the source then does with the answer stays
+     * outside *read*: a request given up on may still be answered. *owner* is the signal
+     * of the run that sent the request, whose abort ends it as an abort. A request past
+     * its deadline rejects with the deadline's `TimeoutError`, which is no abort, so the
+     * run fails as it does when the connection is refused.
+     *
+     * @template T
+     * @param {AbortSignal} owner
+     * @param {string} route
+     * @param {{method: "GET" | "POST", headers: Record<string, string>, body?: string}} init
+     * @param {(response: Response) => T | Promise<T>} read
+     * @returns {Promise<T>}
+     */
+    function githubRequest(owner, route, init, read) {
+      return global.MetabrowserRequestErrors.withRequestDeadline(
+        async (signal) => read(await fetchImpl(route, { ...init, cache: "no-store", signal })),
+        { owner, timeoutMs: GITHUB_SOURCE_REQUEST_TIMEOUT_MS },
+      );
+    }
 
     store.registerType("repository", { scope: "repository" });
     store.registerType("contributor", { scope: "revision" });
@@ -7383,16 +7435,17 @@
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(GET_ROUTE, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            throw new Error(`GET ${GET_ROUTE} failed (${response.status})`);
-          }
-          const payload = await response.json();
+          const payload = await githubRequest(
+            controller.signal,
+            GET_ROUTE,
+            { method: "GET", headers: { Accept: "application/json" } },
+            async (response) => {
+              if (!response.ok) {
+                throw new Error(`GET ${GET_ROUTE} failed (${response.status})`);
+              }
+              return response.json();
+            },
+          );
           if (!disposed && token === runToken) {
             standingAsk.seen(payload);
           }
@@ -7410,28 +7463,32 @@
         activeController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(retry ? { retry: true } : {}),
             },
-            cache: "no-store",
-            body: JSON.stringify(retry ? { retry: true } : {}),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
-            }
-            return null;
-          }
-          if (!response.ok) {
-            throw new Error(`POST ${POST_ROUTE} failed (${response.status})`);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw new Error(`POST ${POST_ROUTE} refused (409 pin_changed)`);
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                throw new Error(`POST ${POST_ROUTE} failed (${response.status})`);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
           const answer =
@@ -8410,17 +8467,18 @@
         const controller = new AbortController();
         activeController = controller;
         try {
-          const response = await fetchImpl(GET_ROUTE, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", GET_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
+          const payload = await githubRequest(
+            controller.signal,
+            GET_ROUTE,
+            { method: "GET", headers: { Accept: "application/json" } },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", GET_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
           if (!disposed && token === runToken) {
             standingAsk.seen(payload);
           }
@@ -8460,29 +8518,33 @@
         activeController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(asSent(body)),
             },
-            cache: "no-store",
-            body: JSON.stringify(asSent(body)),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
-            }
-            return null;
-          }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("POST", POST_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
           const answer =
@@ -9230,29 +9292,33 @@
           headers["If-None-Match"] = lastEtag;
         }
         try {
-          const response = await fetchImpl(GET_ROUTE, {
-            method: "GET",
-            headers,
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (response.status === 304) {
-            const freshEtag = readResponseEtag(response);
-            if (!disposed && token === runToken && freshEtag !== null) {
-              lastEtag = freshEtag;
+          const answer = await githubRequest(
+            controller.signal,
+            GET_ROUTE,
+            { method: "GET", headers },
+            async (response) => {
+              const etag = readResponseEtag(response);
+              if (response.status === 304) {
+                return { notModified: true, etag, payload: undefined };
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", GET_ROUTE, response.status, code);
+              }
+              return { notModified: false, etag, payload: await response.json() };
+            },
+          );
+          if (answer.notModified) {
+            if (!disposed && token === runToken && answer.etag !== null) {
+              lastEtag = answer.etag;
             }
             return { notModified: true, snapshot: lastSnapshot };
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", GET_ROUTE, response.status, code);
-          }
-          const etag = readResponseEtag(response);
-          const payload = await response.json();
+          const payload = answer.payload;
           if (disposed || token !== runToken) {
             return { notModified: false, snapshot: payload };
           }
-          lastEtag = etag;
+          lastEtag = answer.etag;
           standingAsk.seen(payload);
           return { notModified: false, snapshot: payload };
         } finally {
@@ -9272,29 +9338,33 @@
         activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
             },
-            cache: "no-store",
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
-            }
-            return null;
-          }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("POST", POST_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
           const answer =
@@ -9795,30 +9865,34 @@
           headers["If-None-Match"] = lastEtag;
         }
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers,
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (response.status === 304) {
-            const freshEtag = readResponseEtag(response);
-            if (!disposed && token === runToken && after === null && freshEtag !== null) {
-              lastEtag = freshEtag;
+          const answer = await githubRequest(
+            controller.signal,
+            route,
+            { method: "GET", headers },
+            async (response) => {
+              const etag = readResponseEtag(response);
+              if (response.status === 304) {
+                return { notModified: true, etag, payload: undefined };
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return { notModified: false, etag, payload: await response.json() };
+            },
+          );
+          if (answer.notModified) {
+            if (!disposed && token === runToken && after === null && answer.etag !== null) {
+              lastEtag = answer.etag;
             }
             return { notModified: true, snapshot: lastSnapshot };
           }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          const etag = after === null ? readResponseEtag(response) : null;
-          const payload = await response.json();
+          const payload = answer.payload;
           if (disposed || token !== runToken) {
             return { notModified: false, snapshot: payload };
           }
           if (after === null) {
-            lastEtag = etag;
+            lastEtag = answer.etag;
             standingAsk.seen(payload);
           }
           return { notModified: false, snapshot: payload };
@@ -9839,17 +9913,18 @@
         const controller = new AbortController();
         activePageController = controller;
         try {
-          const response = await fetchImpl(route, {
-            method: "GET",
-            headers: { Accept: "application/json" },
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("GET", route, response.status, code);
-          }
-          return await response.json();
+          return await githubRequest(
+            controller.signal,
+            route,
+            { method: "GET", headers: { Accept: "application/json" } },
+            async (response) => {
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("GET", route, response.status, code);
+              }
+              return response.json();
+            },
+          );
         } finally {
           if (activePageController === controller) {
             activePageController = null;
@@ -9866,29 +9941,33 @@
         activePostController = controller;
         const asked = standingAsk.begin(lastSnapshot);
         try {
-          const response = await fetchImpl(POST_ROUTE, {
-            method: "POST",
-            headers: {
-              Accept: "application/json",
-              "content-type": "application/json",
+          const payload = await githubRequest(
+            controller.signal,
+            POST_ROUTE,
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(body),
             },
-            cache: "no-store",
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          if (response.status === 409) {
-            const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
-            if (servedPin !== null) {
-              throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
-            }
-            return null;
-          }
-          if (!response.ok) {
-            const code = await readResponseCode(response);
-            throw makeHttpError("POST", POST_ROUTE, response.status, code);
-          }
-          const payload = await response.json();
-          if (disposed || token !== runToken) {
+            async (response) => {
+              if (response.status === 409) {
+                const servedPin = response.headers?.get?.("x-metabrowser-pin-changed") ?? null;
+                if (servedPin !== null) {
+                  throw makeHttpError("POST", POST_ROUTE, 409, "pin_changed");
+                }
+                return REFUSED;
+              }
+              if (!response.ok) {
+                const code = await readResponseCode(response);
+                throw makeHttpError("POST", POST_ROUTE, response.status, code);
+              }
+              return response.json();
+            },
+          );
+          if (payload === REFUSED || disposed || token !== runToken) {
             return null;
           }
           const answer =

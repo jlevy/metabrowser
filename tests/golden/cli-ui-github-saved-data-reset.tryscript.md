@@ -23,6 +23,9 @@ surface pressed says the reset’s fixed sentence, never the server’s words, w
 button back, and a surface not pressed keeps its own notice.
 A clear that is never answered ends the same way at its deadline, and the next press
 sends another.
+The reset waits for the projections it restarted, so when the server never
+answers one of them, it answers at that request’s deadline: the data was cleared, the
+surface says a failure with its button back, and the next press is sent and answered.
 
 ```console
 $ node tests/dom/github-saved-data-reset-session.js
@@ -438,6 +441,38 @@ $ node tests/dom/github-saved-data-reset-session.js
             "button": "Retry"
           }
         }
+      }
+    },
+    {
+      "step": "a restarted projection never answered ends at its deadline, and the reset answers",
+      "waiting": {
+        "cleared": "not yet",
+        "work": "in_flight",
+        "look": {
+          "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+          "button": "Reset saved data (held)"
+        }
+      },
+      "after": {
+        "cleared": true,
+        "work": "failed",
+        "look": {
+          "message": "Saved GitHub data was written by a newer version of Metabrowser.",
+          "button": "Reset saved data"
+        }
+      },
+      "requests": [
+        "POST /api/plugin/github/cache-clear {}",
+        "POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}",
+        "aborted POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}"
+      ],
+      "again": {
+        "requests": [
+          "POST /api/plugin/github/cache-clear {}",
+          "POST /api/plugin/github/repo-metadata-refresh {\"retry\":true}"
+        ],
+        "work": "idle",
+        "look": null
       }
     }
   ]

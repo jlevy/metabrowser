@@ -1474,6 +1474,28 @@ null when nothing names it.
   is asked nothing until a read succeeds.
   A view’s ask for its rows’ GitHub identities is the view’s own
   ([Contributors](#contributors)).
+- **Every request of a source has a deadline.** Each read and each ask of the four
+  sources is sent through `githubRequest` (`static/plugin-sdk-views.js`), which gives it
+  `GITHUB_SOURCE_REQUEST_TIMEOUT_MS` over `errors.withRequestDeadline`, the body
+  included. A request the server never answers therefore ends as a failed one: the
+  surface says a failure with Retry in place of work on its way, and what follows is
+  what follows a refused connection, nothing by itself and a read that was due retried
+  at the store’s widening interval.
+  The deadline rejects with a `TimeoutError`, which the store takes for a failure, so
+  the run ends `failed` and a view’s ask given up there stays asked
+  ([Contributors](#contributors)); an abort ends a run `superseded`, and a view would
+  put that ask again at every deadline.
+  A surface that goes still ends its request at once.
+  Neither answer waits for GitHub, so the bound is what the server can take to read the
+  store: the comment beside the constant says which waits, and
+  `tests/test_github_source_deadline.py` reads them off the routes and holds the
+  constant above them.
+  `tests/dom/github-source-deadline-session.js`
+  (`cli-ui-github-source-deadline.tryscript.md`) leaves each kind of request unanswered
+  on a recorded clock.
+  The Git projections registered beside these sources send their requests with no
+  deadline of the page’s: their routes run Git, each command under the server’s own
+  timeout.
 
 ## Background Prefetch
 
@@ -1678,9 +1700,12 @@ its tag and member asks and reads again.
 A surface that went unsubscribes.
 A clear the server refuses, or one that never reaches it, asks nothing more, and each
 surface pressed says the fixed sentence, never the server’s words, with its button back.
-A clear under a hold asks under it as any other ask does: a rate limit holds even the
-restart’s retry, so every folder surface says it; any other hold lets the retry past and
-holds only Contributors, whose restart only reads.
+The reset answers once the projections it restarted have, and each of their requests has
+a deadline ([Refresh Holds](#refresh-holds)), so a server that stops answering after the
+clear holds no button: the reset answers at that deadline and the surface says a
+failure. A clear under a hold asks under it as any other ask does: a rate limit holds
+even the restart’s retry, so every folder surface says it; any other hold lets the retry
+past and holds only Contributors, whose restart only reads.
 No surface shows a skeleton then, since nothing is on its way, and each hold’s Retry is
 its notice painter’s button.
 `tests/dom/github-saved-data-reset-session.js`
