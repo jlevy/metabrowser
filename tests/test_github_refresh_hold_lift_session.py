@@ -22,7 +22,9 @@ connection comes back. One the server refused was answered, and is not.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
+from collections.abc import Iterator
 from datetime import datetime
 from itertools import pairwise
 from typing import Any, Final
@@ -90,8 +92,35 @@ def _told_of_every_projection(record: dict[str, Any], story: str) -> list[dict[s
     return stories
 
 
-def _looks(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    return [value for value in entry.values() if isinstance(value, dict) and "asked" in value]
+#: A request as a story logs it when the page sends it: ``"<time> <method> <path> ..."``.
+#: A line that says it was answered late or given up names neither method second.
+_SENT: Final = re.compile(r"\d\d:\d\d:\d\d (?:GET|POST) /")
+
+
+def _request_logs(value: Any) -> Iterator[list[str]]:
+    """Every list of requests in *value*, however a story nests or names it."""
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _request_logs(item)
+    elif isinstance(value, list):
+        if any(isinstance(item, str) and _SENT.match(item) for item in value):
+            yield value
+        else:
+            for item in value:
+                yield from _request_logs(item)
+
+
+def _armed(value: Any) -> Iterator[int]:
+    """How many revalidations each look in *value* found armed."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "armed":
+                yield item if isinstance(item, int) else len(item)
+            else:
+                yield from _armed(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _armed(item)
 
 
 def _method(line: str) -> str:
@@ -660,16 +689,26 @@ def test_a_job_the_connection_was_lost_under_is_followed_to_its_end(
 
 
 def test_no_projection_arms_more_than_one_revalidation_or_reads_in_a_loop(
-    record: dict[str, Any], failed_jobs: dict[str, Any]
+    record: dict[str, Any],
+    failed_jobs: dict[str, Any],
+    failed_requests: dict[str, Any],
+    reconnects: dict[str, Any],
+    refusals: dict[str, Any],
 ) -> None:
-    for entry in [*record["stories"], *failed_jobs["stories"]]:
-        for look in _looks(entry):
-            assert len(look.get("armed", [])) <= 1, entry
+    parts = (record, failed_jobs, failed_requests, reconnects, refusals)
+    for entry in [story for part in parts for story in part["stories"]]:
+        assert all(armed <= 1 for armed in _armed(entry)), entry
+        for asked in _request_logs(entry):
             # At any one time a projection reads at most twice, around its one ask, and
-            # once more for each read that found the job it follows still running.
+            # once more for each read that found the job it follows still running. A
+            # reader's Retry is the reader's own: one story presses three at once.
             at = Counter(
                 (line.split(" ")[0], _method(line))
-                for line in look["asked"]
-                if not line.endswith("-> running")
+                for line in asked
+                if _SENT.match(line)
+                and not line.endswith("-> running")
+                and not (_method(line) == "POST" and _body(line).get("retry") is True)
             )
-            assert all(count <= (2 if method == "GET" else 1) for (_, method), count in at.items())
+            assert all(
+                count <= (2 if method == "GET" else 1) for (_, method), count in at.items()
+            ), entry
