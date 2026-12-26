@@ -1626,7 +1626,9 @@ means is decided in their controllers.
   so. A read on its way holds the next one off, so no poll cuts off Load more.
   Each wait is twice the one before, up to `UNANSWERED_READ_MAX_MS` (`nextReadMs` in
   `operational-requests.js`): a server that cannot answer is met no more often than an
-  idle page meets one that can, and is asked nothing until a read is answered.
+  idle issue’s or pull request’s page reads one that can (`ISSUE_SLOW_POLL_MS`,
+  `SLOW_POLL_MS`), and is asked nothing until a read is answered.
+  An idle Issues list reads nothing at all.
   An answer to anything, a reader’s Refresh included, starts the waits afresh, and Retry
   makes the read the timer would have made.
   A list nobody looks at, on a hidden page or behind another tab, reads nothing and
