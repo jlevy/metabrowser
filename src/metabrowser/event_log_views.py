@@ -100,6 +100,13 @@ LATENCY_EDGES_MS: Final[tuple[float, ...]] = (
 # view of one log shares its table.
 MAX_TABLES_KEPT: Final = 3
 
+# Kinds kept by ``filter=network`` on live event-log views (``/api/event-log/view/*``):
+# background jobs, network subprocesses, connectivity transitions, probes, and browser reports,
+# plus any failed or unfinished HTTP requests (:func:`filter_network`).
+NETWORK_KINDS: Final[frozenset[str]] = frozenset(
+    {"subprocess", "probe", "connectivity", "job", "browser"}
+)
+
 # The longest time a record may claim, in milliseconds: a year. A duration is a span's own
 # length, and a file the log did not write can say anything (1e300), which would put a start
 # before the calendar's first year. A longer one is read as this.
@@ -384,6 +391,7 @@ def _link(
     last: float,
     pids: list[int],
     size: int,
+    mark_orphans: bool = True,
 ) -> Table:
     for item in span_items:
         if item.parent is None:
@@ -393,7 +401,7 @@ def _link(
             continue
         if above in spans:
             item.parent_key = above
-        else:
+        elif mark_orphans:
             item.orphan = True
     _break_circles(span_items, spans)
     depth = _depths(span_items, spans)
@@ -413,6 +421,64 @@ def _link(
         size,
         depth,
         {point.key: point for point in points},
+    )
+
+
+def filter_network(table: Table) -> Table:
+    """Return a derived table keeping :data:`NETWORK_KINDS` and failed or unfinished requests.
+
+    Preserves parent-child nesting among the kept spans without mutating *table*. A span
+    whose parent was an ordinary ``ok`` request becomes a normal root rather than an orphan.
+    """
+
+    kept_spans: dict[str, Item] = {}
+    kept_points: list[Item] = []
+    for item in table.items:
+        if item.kind not in NETWORK_KINDS and not (
+            item.kind == "request" and (item.outcome in FAILURE_OUTCOMES or item.unfinished)
+        ):
+            continue
+        cloned = Item(
+            type=item.type,
+            key=item.key,
+            kind=item.kind,
+            name=item.name,
+            start=item.start,
+            pid=item.pid,
+            line=item.line,
+            event=item.event,
+            span=item.span,
+            parent=item.parent,
+            client=item.client,
+            dur_ms=item.dur_ms,
+            outcome=item.outcome,
+            attrs=dict(item.attrs),
+            opens=item.opens,
+            ended=item.ended,
+            parent_key=None,
+            orphan=False,
+            record=item.record,
+            start_rank=item.start_rank,
+        )
+        if cloned.type == "span":
+            kept_spans[cloned.key] = cloned
+        else:
+            kept_points.append(cloned)
+    all_kept = [*kept_spans.values(), *kept_points]
+    first = min((item.start for item in all_kept), default=table.first)
+    last = table.last if all_kept else first
+    pids = list(dict.fromkeys(item.pid for item in all_kept))
+    return _link(
+        list(kept_spans.values()),
+        kept_points,
+        kept_spans,
+        records=table.records,
+        skipped=table.skipped,
+        first=first,
+        last=last,
+        pids=pids,
+        size=table.size,
+        mark_orphans=False,
     )
 
 
@@ -996,6 +1062,7 @@ __all__ = [
     "MAX_LIMIT",
     "MAX_TABLES_KEPT",
     "MAX_VIEW_BYTES",
+    "NETWORK_KINDS",
     "ORDERS",
     "Item",
     "Table",
@@ -1004,6 +1071,7 @@ __all__ = [
     "by_kind",
     "describe_filter",
     "errors",
+    "filter_network",
     "log_summary",
     "parse_filter",
     "parse_kinds",

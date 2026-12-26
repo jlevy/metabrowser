@@ -9698,3 +9698,339 @@ pre.metabrowser-source-lines.source-excerpt > code {
   padding: 24px var(--content-padding-x);
   color: var(--muted);
 }
+
+/* ── Inline notice link + Cloud Status & Activity popover ───── */
+.notice-inline-link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.notice-inline-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.nav-network-btn {
+  width: auto;
+  padding: 0 6px;
+  gap: 5px;
+  flex: none;
+  position: relative;
+}
+.nav-network-btn[aria-expanded="true"] {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+.nav-network-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  color: var(--muted);
+}
+.nav-network-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.nav-network-btn[data-health="degraded"] .nav-network-icon {
+  color: var(--status-warning-text);
+}
+.nav-network-btn[data-health="offline"] .nav-network-icon,
+.nav-network-btn[data-health="disconnected"] .nav-network-icon {
+  color: var(--status-error-text);
+}
+.nav-network-btn[data-health="offline"] .nav-network-icon::after,
+.nav-network-btn[data-health="disconnected"] .nav-network-icon::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 0;
+  width: 100%;
+  height: 1.5px;
+  background: currentColor;
+  transform: translateY(-50%) rotate(-45deg);
+  pointer-events: none;
+}
+
+/* Non-color status shapes: solid circle (online), 45-degree diamond (degraded),
+   hollow ring (offline), hollow square (disconnected). */
+.nav-network-state-dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  box-sizing: border-box;
+  border-radius: var(--radius-circle);
+  background: var(--status-success-text);
+}
+[data-health="degraded"] > .nav-network-state-dot {
+  border-radius: 0;
+  background: var(--status-warning-text);
+  transform: rotate(45deg);
+}
+[data-health="offline"] > .nav-network-state-dot {
+  border-radius: var(--radius-circle);
+  background: transparent;
+  border: 1.5px solid var(--status-error-text);
+}
+[data-health="disconnected"] > .nav-network-state-dot {
+  border-radius: 0;
+  background: transparent;
+  border: 1.5px solid var(--status-error-text);
+}
+
+.nav-network-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 12px;
+  pointer-events: none;
+}
+.network-status-meter-wide {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 22px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.nav-network-bar {
+  display: block;
+  width: 2px;
+  height: max(1px, calc(var(--nav-network-bar-level, 0) * 100%));
+  background: var(--border);
+  transition: height 120ms ease-out;
+}
+.network-status-meter-wide > .nav-network-bar {
+  flex: 1 1 0;
+  width: auto;
+  max-width: 10px;
+}
+.nav-network-bar[data-kind="local"] {
+  background: var(--muted);
+}
+.nav-network-bar[data-kind="upstream"] {
+  background: var(--status-info-text);
+}
+.nav-network-bar[data-kind="error"] {
+  background: var(--status-error-text);
+}
+
+.network-status-panel {
+  position: fixed;
+  padding: 0;
+  overflow: hidden;
+  font-size: var(--nav-font-size);
+  font-weight: var(--weight-normal);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
+}
+.network-status-panel[hidden],
+.network-status-panel [hidden] {
+  display: none;
+}
+.network-status-header {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--viz-surface-raised);
+}
+.network-status-header-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.network-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--hover-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.network-status-badge[data-health="degraded"] {
+  color: var(--status-warning-text);
+}
+.network-status-badge[data-health="offline"],
+.network-status-badge[data-health="disconnected"] {
+  color: var(--status-error-text);
+}
+.network-status-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.network-status-summary {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.network-status-meter-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.network-status-inflight {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+.network-status-inflight[data-active="true"] {
+  color: var(--status-info-text);
+  font-weight: var(--weight-medium);
+}
+.network-status-subsystems {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.network-status-subsystem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+}
+.network-status-subsystem-name {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.network-status-nav {
+  flex: none;
+  padding: 0 12px;
+  background: var(--viz-surface-raised);
+}
+.network-status-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--bg);
+  container-type: inline-size;
+  overscroll-behavior: contain;
+}
+.network-status-footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--viz-surface-raised);
+}
+.network-status-writer-status {
+  color: var(--muted);
+}
+.network-status-footer-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.network-status-cmd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-block-start: 0;
+}
+.network-status-gh-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-document);
+}
+.network-status-gh-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.network-status-gh-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  color: var(--muted);
+}
+.network-status-gh-value {
+  font-weight: var(--weight-bold);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-gh-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.network-status-gh-cell {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  font-variant-numeric: var(--tabular-numerals);
+}
+th.network-status-gh-cell {
+  color: var(--muted);
+  font-weight: var(--label-font-weight);
+}
+.network-status-gh-num {
+  text-align: end;
+  white-space: nowrap;
+}
+.network-status-full-modal {
+  width: min(92vw, 72rem);
+  max-height: 88vh;
+}
+.network-status-full-host {
+  padding-top: 10px;
+}
+.event-log-live-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+@media (forced-colors: active) {
+  .nav-network-state-dot {
+    background: CanvasText;
+    border-color: CanvasText;
+  }
+  [data-health="offline"] > .nav-network-state-dot,
+  [data-health="disconnected"] > .nav-network-state-dot {
+    background: transparent;
+    border-color: CanvasText;
+  }
+  .nav-network-bar {
+    background: GrayText;
+  }
+  .nav-network-bar[data-kind="local"],
+  .nav-network-bar[data-kind="upstream"],
+  .nav-network-bar[data-kind="error"] {
+    background: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-network-bar {
+    transition: none;
+  }
+}

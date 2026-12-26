@@ -10,7 +10,11 @@
 // requires, whose exports load it on demand as the generic JSONL view loads it
 // ("Declared Dependencies" in docs/plugin-sdk-reference.md).
 
-import { disposeEventLogView, mountEventLogView } from "./event-log-views.js";
+import {
+  createLiveMinibrowser,
+  disposeEventLogView,
+  mountEventLogView,
+} from "./event-log-views.js";
 
 const mb = window.metabrowser;
 if (!mb) {
@@ -45,3 +49,16 @@ mb.registerView("event-log", "raw", {
     rawMounts.delete(container);
   },
 });
+
+/**
+ * Mount a live event-log minibrowser inside *container* (loaded on demand via
+ * `window.metabrowser.plugins.load("event-log")`).
+ *
+ * @param {HTMLElement} container
+ * @param {import("./event-log-views.js").LiveMinibrowserOptions} [options]
+ */
+function mountLiveMinibrowser(container, options) {
+  return createLiveMinibrowser(container, options, mb);
+}
+
+export { mountLiveMinibrowser };

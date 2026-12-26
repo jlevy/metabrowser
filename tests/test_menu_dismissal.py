@@ -27,6 +27,7 @@ WIRED = {
     "chip-menu-panel": "static/filter-controls.js",
     "settings-menu": "static/app.js",
     "root-details-panel": "static/app.js",
+    "network-status-panel": "static/health-status.js",
     "source-ref-selector-panel": "static/source-ref-selector.js",
     "git-ref-menu": "static/plugin-sdk-views.js",
     "counterpart-menu": "static/plugin-sdk-views.js",

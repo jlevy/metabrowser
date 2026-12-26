@@ -43,13 +43,15 @@ the page saw of a failure the server's records name, so they are listed apart, u
 from __future__ import annotations
 
 import asyncio
+import json
 import math
+import os
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 from urllib.parse import urlencode
 
 from starlette.requests import Request
@@ -681,9 +683,244 @@ async def api_event_log_failures(request: Request) -> JSONResponse:
     return JSONResponse(answer)
 
 
+# ── Live event-log views (/api/event-log/view/{timeline,slowest,kinds,errors}) ──
+
+LIVE_VIEW_DEFAULT_LIMIT: Final = 40
+LIVE_VIEW_FILTERS: Final[tuple[str, ...]] = ("network", "all")
+LiveViewName = Literal["timeline", "slowest", "kinds", "errors"]
+_LIVE_VIEW_COMMON_PARAMS: Final[frozenset[str]] = frozenset(
+    {"filter", "limit", "kind", "outcome", "name", "q", "client", "cause", "min_ms", "file"}
+)
+_LIVE_VIEW_TIMELINE_PARAMS: Final[frozenset[str]] = _LIVE_VIEW_COMMON_PARAMS | frozenset(
+    {"parent", "offset", "order", "focus"}
+)
+_LIVE_VIEW_UNREADABLE: Final = (ValueError, OverflowError, RecursionError)
+
+
+def _open_span_lines() -> bytes:
+    """Encode this process's live in-memory open spans as synthetic ``open`` JSONL records."""
+
+    spans = [
+        s for s in event_log.open_spans() if s.kind != "loop" or s.age_ms >= event_log.OPEN_AFTER_MS
+    ]
+    if not spans:
+        return b""
+    now_iso = datetime.now(UTC).isoformat(timespec="milliseconds")[:-6] + "Z"
+    pid = os.getpid()
+    encoded: list[bytes] = []
+    for s in spans:
+        rec: dict[str, Any] = {
+            "v": event_log.SCHEMA_VERSION,
+            "ts": now_iso,
+            "event": "open",
+            "kind": s.kind,
+            "name": s.name,
+            "span": s.span,
+            "dur_ms": s.age_ms,
+            "pid": pid,
+        }
+        if s.parent is not None:
+            rec["parent"] = s.parent
+        if s.client is not None:
+            rec["client"] = s.client
+        if s.attrs:
+            rec["attrs"] = dict(s.attrs)
+        encoded.append(
+            json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str).encode(
+                "utf-8", errors="backslashreplace"
+            )
+            + b"\n"
+        )
+    return b"".join(encoded)
+
+
+def read_live_view(
+    view: LiveViewName,
+    params: dict[str, str],
+    *,
+    state: Path,
+    directory: Path,
+) -> tuple[int, dict[str, Any]]:
+    """Build one live event-log view from the active segment plus live in-memory open spans.
+
+    Blocking and bounded to one segment (``MAX_FILE_BYTES + MAX_LINE_BYTES``).
+    """
+
+    from metabrowser import event_log_views as views
+    from metabrowser import home
+
+    allowed = _LIVE_VIEW_TIMELINE_PARAMS if view == "timeline" else _LIVE_VIEW_COMMON_PARAMS
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return 400, {
+            "error": f"unknown parameter {', '.join(unknown)}",
+            "code": "invalid_query",
+        }
+    filter_mode = params.get("filter") or "all"
+    if filter_mode not in LIVE_VIEW_FILTERS:
+        return 400, {
+            "error": f"filter must be among {', '.join(LIVE_VIEW_FILTERS)}; not {filter_mode}",
+            "code": "invalid_query",
+        }
+    requested_file = params.get("file") or None
+    if requested_file is not None and event_log.parse_file_name(requested_file) is None:
+        return 400, {
+            "error": "This file name is not an event log file.",
+            "code": "invalid_query",
+        }
+
+    filter_params = dict(params)
+    if filter_params.get("q") and not filter_params.get("name"):
+        filter_params["name"] = filter_params["q"]
+
+    try:
+        query = views.parse_filter(filter_params)
+        offset, limit = views.parse_page(params, default_limit=LIVE_VIEW_DEFAULT_LIMIT)
+        order = views.parse_order(params.get("order")) if view == "timeline" else "oldest"
+    except views.ViewError as exc:
+        return exc.status, {
+            "error": str(exc),
+            "code": exc.code,
+            **({"detail": exc.detail} if exc.detail else {}),
+        }
+
+    health = event_log.health()
+    writing = event_log.current_file()
+    writing_name = (
+        health.segment
+        if health.writer == "recording" and writing is not None and writing.parent == directory
+        else None
+    )
+    files = event_log.list_files(directory)
+    listed = {f.name for f in files}
+    current = writing_name if writing_name in listed else None
+    chosen = requested_file or current or (files[0].name if files else None)
+
+    data = b""
+    if chosen is not None:
+        if chosen not in listed:
+            return 404, {
+                "error": "This log file was not found.",
+                "code": "event_log_file_missing",
+            }
+        try:
+            data = home.read_private_file_bounded(
+                state,
+                f"{event_log.EVENTS_DIRECTORY}/{chosen}",
+                max_bytes=event_log.MAX_FILE_BYTES + event_log.MAX_LINE_BYTES,
+                shared="refuse",
+            )
+        except FileNotFoundError:
+            return 404, {
+                "error": "This log file was not found.",
+                "code": "event_log_file_missing",
+            }
+        except (home.PrivateStorageError, home.PrivateFileTooLargeError, OSError) as exc:
+            return 409, {
+                "error": "This log could not be read.",
+                "code": "event_log_unreadable",
+                "detail": str(exc),
+            }
+
+    include_open = requested_file is None or requested_file == writing_name
+    extra = _open_span_lines() if include_open else b""
+    if extra:
+        combined = data + (b"\n" if data and not data.endswith(b"\n") else b"") + extra
+    else:
+        combined = data
+
+    try:
+        table = views.build_table(combined)
+        if filter_mode == "network":
+            table = views.filter_network(table)
+        if view == "timeline":
+            answer = views.timeline(
+                table,
+                query,
+                parent=params.get("parent") or None,
+                offset=offset,
+                limit=limit,
+                order=order,
+                focus=params.get("focus") or None,
+            )
+        elif view == "slowest":
+            answer = views.slowest(table, query, limit=limit)
+        elif view == "kinds":
+            answer = views.by_kind(table, query)
+        else:
+            answer = views.errors(table, query.kinds)
+    except views.ViewError as exc:
+        return exc.status, {
+            "error": str(exc),
+            "code": exc.code,
+            **({"detail": exc.detail} if exc.detail else {}),
+        }
+    except _LIVE_VIEW_UNREADABLE as exc:
+        return 422, {
+            "error": "This log could not be read.",
+            "code": "unreadable_event_log",
+            "detail": f"{type(exc).__name__}: {exc}",
+        }
+
+    answer["log"]["continues"] = False
+    answer["file"] = chosen
+    answer["filter"] = filter_mode
+    return 200, answer
+
+
+async def _api_event_log_view(request: Request, view: LiveViewName) -> JSONResponse:
+    try:
+        state, directory = event_log.log_directory()
+    except ValueError as exc:
+        return JSONResponse(
+            {
+                "error": "The activity log directory is not configured.",
+                "code": "event_log_unconfigured",
+                "detail": str(exc),
+            },
+            status_code=409,
+        )
+    status, answer = await asyncio.to_thread(
+        read_live_view,
+        view,
+        dict(request.query_params),
+        state=state,
+        directory=directory,
+    )
+    return JSONResponse(answer, status_code=status)
+
+
+async def api_event_log_view_timeline(request: Request) -> JSONResponse:
+    """Live Timeline view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "timeline")
+
+
+async def api_event_log_view_slowest(request: Request) -> JSONResponse:
+    """Live Latency view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "slowest")
+
+
+async def api_event_log_view_kinds(request: Request) -> JSONResponse:
+    """Live By kind view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "kinds")
+
+
+async def api_event_log_view_errors(request: Request) -> JSONResponse:
+    """Live Errors view of the running server's event log and in-memory open spans."""
+
+    return await _api_event_log_view(request, "errors")
+
+
 EVENT_LOG_ROUTES = [
     Route("/api/event-log", api_event_log),
     Route("/api/event-log/failures", api_event_log_failures),
+    Route("/api/event-log/view/timeline", api_event_log_view_timeline),
+    Route("/api/event-log/view/slowest", api_event_log_view_slowest),
+    Route("/api/event-log/view/kinds", api_event_log_view_kinds),
+    Route("/api/event-log/view/errors", api_event_log_view_errors),
     # What a page saw: its slow and pending requests, freezes, and late waits. Spelled out,
     # as devtools/check_parity.py reads registrations; it is event_log_reports.REPORT_ROUTE,
     # which tests/test_event_log_reports.py posts to through the application.
@@ -695,15 +932,23 @@ __all__ = [
     "DEFAULT_LIMIT",
     "EVENT_LOG_ROUTES",
     "FAILURE_OUTCOMES",
+    "LIVE_VIEW_DEFAULT_LIMIT",
+    "LIVE_VIEW_FILTERS",
     "MAX_LIMIT",
     "FailureTally",
+    "LiveViewName",
     "Query",
     "QueryError",
     "choices",
     "api_event_log",
     "api_event_log_failures",
+    "api_event_log_view_errors",
+    "api_event_log_view_kinds",
+    "api_event_log_view_slowest",
+    "api_event_log_view_timeline",
     "parse_moment",
     "parse_query",
+    "read_live_view",
     "read_log",
     "record_time",
     "summarize_failures",

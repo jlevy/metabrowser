@@ -2135,6 +2135,55 @@
   }
 
   /**
+   * Build an inline operational notice using the shell's shared `.notice-row` +
+   * `.notice[data-severity]` primitive and at most one `.btn` primary action.
+   *
+   * @param {{
+   *   severity?: "warning" | "error" | "neutral",
+   *   text: string,
+   *   actionLabel?: string | null,
+   *   onAction?: (() => void) | null,
+   *   linkLabel?: string | null,
+   *   onLink?: (() => void) | null,
+   *   doc?: Document,
+   * }} options
+   * @returns {HTMLDivElement}
+   */
+  function renderInlineNotice(options) {
+    const doc = options.doc ?? document;
+    const severity = options.severity ?? "warning";
+    const row = doc.createElement("div");
+    row.className = "notice-row";
+    const box = doc.createElement("div");
+    box.className = "notice";
+    if (severity !== "neutral") {
+      box.setAttribute("data-severity", severity);
+    }
+    box.setAttribute("role", severity === "error" ? "alert" : "status");
+    box.append(doc.createTextNode(options.text));
+    if (options.linkLabel && typeof options.onLink === "function") {
+      const onLink = options.onLink;
+      const link = doc.createElement("button");
+      link.type = "button";
+      link.className = "notice-inline-link";
+      link.textContent = options.linkLabel;
+      link.addEventListener("click", () => onLink());
+      box.append(doc.createTextNode(" "), link);
+    }
+    row.append(box);
+    if (options.actionLabel && typeof options.onAction === "function") {
+      const onAction = options.onAction;
+      const action = doc.createElement("button");
+      action.type = "button";
+      action.className = "btn";
+      action.textContent = options.actionLabel;
+      action.addEventListener("click", () => onAction());
+      row.append(action);
+    }
+    return row;
+  }
+
+  /**
    * The partial-content banner, mounted before the content.
    *
    * @param {Record<string, any> | null | undefined} data
@@ -6261,6 +6310,52 @@
       };
     }
 
+    /**
+     * Register a plugin or subsystem health provider with the shell's health monitor
+     * (`static/health-status.js`). Registrations that arrive before `shell-tools` mounts
+     * `MetabrowserNetworkStatus` are queued on `Symbol.for("metabrowser.pendingHealthProviders")`
+     * and drained once the monitor starts.
+     *
+     * @param {string} partId
+     * @param {() => unknown} fn
+     * @returns {() => void}
+     */
+    function registerHealthProvider(partId, fn) {
+      if (typeof partId !== "string" || !partId || typeof fn !== "function") {
+        throw new TypeError("registerHealthProvider requires a partId and provider function");
+      }
+      const host =
+        /** @type {{ MetabrowserNetworkStatus?: { monitor?: { registerProvider?: (id: string, provider: () => unknown) => () => void } } }} */ (
+          /** @type {unknown} */ (global)
+        );
+      const registerLive = host.MetabrowserNetworkStatus?.monitor?.registerProvider;
+      if (typeof registerLive === "function") {
+        return registerLive(partId, fn);
+      }
+      const queueKey = Symbol.for("metabrowser.pendingHealthProviders");
+      const bag = /** @type {Record<symbol, Set<any> | undefined>} */ (
+        /** @type {unknown} */ (global)
+      );
+      let queue = bag[queueKey];
+      if (!queue) {
+        queue = new Set();
+        bag[queueKey] = queue;
+      }
+      const entry = {
+        partId,
+        fn,
+        release: /** @type {(() => void) | null} */ (null),
+        cancelled: false,
+      };
+      queue.add(entry);
+      return () => {
+        entry.cancelled = true;
+        queue.delete(entry);
+        entry.release?.();
+        entry.release = null;
+      };
+    }
+
     function loadListModule() {
       if (typeof deps.loadListModule === "function") {
         return deps.loadListModule();
@@ -6331,6 +6426,7 @@
      *   isVisible(): boolean,
      *   notifyConnectivity(online: boolean): void,
      *   notifyVisibility(visible: boolean): void,
+     *   registerHealthProvider(partId: string, fn: () => unknown): () => void,
      * }} */
     const api = Object.freeze({
       get,
@@ -6350,6 +6446,7 @@
       restartProjections,
       scope: () => Object.freeze({ revision: revisionScope, repository: repositoryScope }),
       registerRefreshPart,
+      registerHealthProvider,
       mountList,
       prefetchList,
       isOnline,
@@ -11545,6 +11642,7 @@
     langForExtension: langForExtension,
     langForPath: langForPath,
     partialNoticeHtml: partialNoticeHtml,
+    renderInlineNotice: renderInlineNotice,
     renderIndexProgress,
     renderSourceView: renderSourceView,
     renderTextLoadMoreFooter: renderTextLoadMoreFooter,

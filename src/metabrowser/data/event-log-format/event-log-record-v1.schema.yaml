@@ -1,0 +1,83 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: EventLogRecord
+description: >-
+  Schema for one JSON Lines record written by metabrowser.event_log
+  (events-<UTC start>-p<pid>-<segment>.jsonl, schema version 1).
+type: object
+additionalProperties: false
+required:
+  - v
+  - ts
+  - event
+  - kind
+  - name
+  - pid
+properties:
+  v:
+    type: integer
+    const: 1
+    description: Record schema version. Readers skip lines with any other version.
+  ts:
+    type: string
+    pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
+    description: UTC timestamp to millisecond precision when the record was written.
+  event:
+    type: string
+    enum:
+      - start
+      - end
+      - open
+      - mark
+    description: Lifecycle stage of the span or point-in-time mark.
+  kind:
+    type: string
+    enum:
+      - request
+      - job
+      - subprocess
+      - browser
+      - lifecycle
+      - loop
+      - probe
+      - connectivity
+    description: Category of work recorded by this line.
+  name:
+    type: string
+    description: Human-readable operation name (e.g. 'GET /api/tree', 'gh api', 'connectivity.transition').
+  span:
+    type: integer
+    minimum: 1
+    description: Process-unique span identifier, omitted on point-in-time marks and browser reports.
+  parent:
+    type: integer
+    minimum: 1
+    description: Span identifier of the enclosing parent span within the same process.
+  client:
+    type: string
+    pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$'
+    description: Browser page or request correlation identifier from x-metabrowser-client.
+  dur_ms:
+    type: number
+    minimum: 0
+    description: Monotonic duration in milliseconds (on end records) or age so far (on open records).
+  outcome:
+    type: string
+    enum:
+      - ok
+      - failed
+      - timeout
+      - cancelled
+      - abandoned
+      - never_completed
+    description: Terminal outcome recorded when a span or browser wait ends.
+  pid:
+    type: integer
+    minimum: 0
+    description: Operating-system process identifier of the server that wrote the record.
+  attrs:
+    type: object
+    additionalProperties: true
+    description: >-
+      Kind-specific redacted attributes (such as status, bytes, req_bytes, stdout_bytes,
+      response_body_bytes, cause, host, address, network, query, phases, args, error,
+      failure, failure_message, or dropped_bytes when trimmed past MAX_LINE_BYTES).

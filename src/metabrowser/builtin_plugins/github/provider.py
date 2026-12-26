@@ -16,9 +16,12 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import TYPE_CHECKING, Any, Final
+import sys
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from metabrowser import network_cause
+from metabrowser.builtin_plugins.github import gh_budget, pull_list_probe
 from metabrowser.builtin_plugins.github.gh import (
     ENVIRONMENT_TOKENS,
     GhError,
@@ -36,7 +39,7 @@ from metabrowser.builtin_plugins.github.gh_status import (
 )
 from metabrowser.builtin_plugins.github.pull_file_anchor import pull_file_for_anchor
 from metabrowser.builtin_plugins.github.pulls import PullDataError, open_pull_request
-from metabrowser.builtin_plugins.github.served_pull import ServedPulls
+from metabrowser.builtin_plugins.github.served_pull import ServedPull, ServedPulls
 from metabrowser.builtin_plugins.github.urls import (
     CANONICAL_HOST,
     GithubCounterpartHost,
@@ -46,9 +49,14 @@ from metabrowser.builtin_plugins.github.urls import (
 from metabrowser.cache.acquire import AcquisitionError, RemoteAccessError
 from metabrowser.cache.free_space import refuse_unless_it_fits
 from metabrowser.cache.origin import RemoteFailureState
-from metabrowser.cache.providers import PullRequestUnavailableError
+from metabrowser.cache.providers import (
+    ProviderHealthContext,
+    PullRequestUnavailableError,
+    SubsystemHealth,
+)
 from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.git.wire import is_full_revision
+from metabrowser.mirror_refresh import mirror_session, refresh_coordinator
 from metabrowser.repository_context import RepositoryContext
 
 if TYPE_CHECKING:
@@ -375,6 +383,166 @@ class GithubProvider:
         from metabrowser.builtin_plugins.github.activity import github_update_sources
 
         return await github_update_sources(app)
+
+    def health_summary(self, context: ProviderHealthContext) -> SubsystemHealth | None:
+        """Build the ``github`` subsystem row for ``GET /api/health`` from memory alone.
+
+        Reads only in-memory ``ConnectivityCoordinator``, ``gh_budget``,
+        ``kept_github_status()``, ``ListProbe``, and ``ServedPull`` state; never spawns
+        ``gh`` or reads from disk.
+        """
+
+        coord = context.connectivity
+        mirror = mirror_session(context.app)
+        coordinator = refresh_coordinator(context.app)
+        list_probes = pull_list_probe.active_probes(coordinator)
+
+        pulls_sets: list[ServedPulls] = []
+        is_github_mirror = False
+        if mirror is not None:
+            origin = (
+                getattr(mirror.mirror, "canonical_origin", None) or mirror.mirror.display.origin
+            )
+            if isinstance(origin, str) and parse_repository_url(origin) is not None:
+                is_github_mirror = True
+            if isinstance(mirror.pull_requests, ServedPulls):
+                is_github_mirror = True
+                pulls_sets.append(mirror.pull_requests)
+
+        is_github_repo = (
+            context.repository_url is not None
+            and parse_repository_url(context.repository_url) is not None
+        )
+        checkout_mod = sys.modules.get("metabrowser.builtin_plugins.github.checkout")
+        if checkout_mod is not None:
+            pulls_map = getattr(checkout_mod, "_PULLS", None)
+            lock = getattr(checkout_mod, "_LOCK", None)
+            if isinstance(pulls_map, dict) and lock is not None:
+                with lock:
+                    for state in pulls_map.values():
+                        held_set = getattr(state, "pulls", None)
+                        if isinstance(held_set, ServedPulls):
+                            pulls_sets.append(held_set)
+
+        host_tracked = False
+        host_view = None
+        if coord is not None:
+            snap_hosts = coord.snapshot().get("hosts", {})
+            if network_cause.GITHUB_API_HOST in snap_hosts:
+                host_tracked = True
+                host_view = coord.host_state(network_cause.GITHUB_API_HOST)
+
+        if not (is_github_mirror or is_github_repo or host_tracked or list_probes or pulls_sets):
+            return None
+
+        now = datetime.now(UTC)
+        manual_offline = coord.manual_offline if coord is not None else is_manual_offline()
+        reset_at = gh_budget.held_until(now)
+        status = kept_github_status()
+
+        held_pulls: list[ServedPull] = [
+            pull for pulls_set in pulls_sets for pull in pulls_set.held_pulls()
+        ]
+        ok_stamps: list[str] = []
+        if host_view is not None and host_view.last_ok_at is not None:
+            ok_stamps.append(host_view.last_ok_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        refreshing = False
+        latest_failed_probe: tuple[str, network_cause.NetworkCause | None] | None = None
+
+        for probe in list_probes:
+            if probe.probing:
+                refreshing = True
+            if probe.checked_at is not None:
+                ok_stamps.append(probe.checked_at)
+            if probe.last_probe_outcome == "ok" and probe.last_probe_at is not None:
+                ok_stamps.append(probe.last_probe_at)
+            elif (
+                probe.last_probe_outcome == "failed"
+                and probe.last_probe_at is not None
+                and (latest_failed_probe is None or probe.last_probe_at > latest_failed_probe[0])
+            ):
+                latest_failed_probe = (probe.last_probe_at, probe.last_probe_cause)
+
+        for pull in held_pulls:
+            if pull.refreshing or pull.probing:
+                refreshing = True
+            if pull.probed_at is not None:
+                ok_stamps.append(pull.probed_at)
+            if pull.fetched_at is not None:
+                ok_stamps.append(pull.fetched_at)
+            if pull.last_probe_outcome == "ok" and pull.last_probe_at is not None:
+                ok_stamps.append(pull.last_probe_at)
+            elif (
+                pull.last_probe_outcome == "failed"
+                and pull.last_probe_at is not None
+                and (latest_failed_probe is None or pull.last_probe_at > latest_failed_probe[0])
+            ):
+                latest_failed_probe = (pull.last_probe_at, pull.last_probe_cause)
+            if (
+                reset_at is None
+                and pull.last is not None
+                and pull.last["outcome"] == "rate_limited"
+                and pull.last["reset_at"] is not None
+            ):
+                reset_at = pull.last["reset_at"]
+
+        last_ok_at = max(ok_stamps) if ok_stamps else None
+        consecutive_failures = host_view.consecutive_failures if host_view is not None else 0
+        probe_failure_active = latest_failed_probe is not None and (
+            last_ok_at is None or latest_failed_probe[0] >= last_ok_at
+        )
+        if probe_failure_active and consecutive_failures == 0:
+            consecutive_failures = 1
+
+        level: Literal["online", "degraded", "offline"]
+        summary: str
+        if manual_offline:
+            level = "offline"
+            summary = "Offline mode is on. GitHub updates are paused."
+        elif host_view is not None and host_view.state == "offline":
+            level = "offline"
+            summary = "GitHub could not be reached. Showing saved pull requests until the connection returns."
+        elif reset_at is not None or (host_view is not None and host_view.cause == "rate_limited"):
+            level = "degraded"
+            summary = (
+                "GitHub rate limit reached. Automatic updates will resume when the limit resets."
+            )
+        elif host_view is not None and host_view.state == "degraded":
+            level = "degraded"
+            summary = "GitHub returned an error. Showing saved data while retrying."
+        elif probe_failure_active and latest_failed_probe is not None:
+            if latest_failed_probe[1] in network_cause.TRANSPORT_CAUSES:
+                level = "offline"
+                summary = (
+                    "GitHub could not be reached. Showing saved data until the connection returns."
+                )
+            else:
+                level = "degraded"
+                summary = "GitHub updates are having trouble. Showing saved data while retrying."
+        elif status is not None and status.state in SIGN_IN_STATES:
+            level = "degraded"
+            summary = "GitHub CLI needs setup before pull requests can update."
+        elif status is not None and status.state == "missing_scope":
+            level = "degraded"
+            summary = "GitHub CLI can read public repositories only."
+        elif status is not None and status.state == "network_error":
+            level = "offline"
+            summary = (
+                "GitHub could not be reached. Showing saved data until the connection returns."
+            )
+        else:
+            level = "online"
+            summary = "GitHub is reachable."
+
+        return SubsystemHealth(
+            id="github",
+            level=level,
+            summary=summary,
+            last_ok_at=last_ok_at,
+            refreshing=refreshing,
+            reset_at=reset_at,
+            consecutive_failures=consecutive_failures,
+        )
 
     def repository_context(
         self, source_url: str, *, revision: str, branch: str | None

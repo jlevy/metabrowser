@@ -40,6 +40,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict
 
+from metabrowser import network_cause
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pulls
 from metabrowser.builtin_plugins.github.pull_catalog import read_pull_status
 from metabrowser.builtin_plugins.github.pull_freshness import (
@@ -60,8 +61,10 @@ from metabrowser.builtin_plugins.github.pull_status_store import (
     write_check_probes,
 )
 from metabrowser.cache.locks import run_lock_section
+from metabrowser.connectivity import current_connectivity
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshAsk, RefreshCoordinator
+from metabrowser.network_cause import NetworkCause
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -403,6 +406,27 @@ def probe_inputs(
     )
 
 
+def _probe_failure_cause(exc: Exception) -> NetworkCause | None:
+    """Extract a :data:`NetworkCause` from a failed GitHub probe exception."""
+
+    for candidate in (exc, exc.__cause__):
+        raw = getattr(candidate, "cause", None)
+        if isinstance(raw, str) and raw in network_cause.CAUSES:
+            return raw
+    if isinstance(exc, pulls.PullDataError):
+        mapping: dict[str, NetworkCause] = {
+            "rate_limited": "rate_limited",
+            "server_error": "server_error",
+            "not_logged_in": "not_signed_in",
+            "not_found_or_private": "not_found",
+        }
+        if exc.state in mapping:
+            return mapping[exc.state]
+        if exc.state == "network_error":
+            return network_cause.classify(str(exc)) or "connect_failed"
+    return network_cause.classify(str(exc))
+
+
 @dataclass(eq=False)
 class ServedPull:
     """One pull request: its source, number, record time, and last refresh.
@@ -475,6 +499,10 @@ class ServedPull:
     # :data:`MERGEABLE_SETTLE_S` is counted from it.
     _mergeability_asked: tuple[str, datetime] | None = field(default=None, repr=False)
     _probe_task: asyncio.Future[None] | None = field(default=None, repr=False)
+    # R9 probe telemetry surfaced in ``GET /api/health`` so outages flip status in seconds.
+    last_probe_outcome: Literal["ok", "failed"] | None = field(default=None, repr=False)
+    last_probe_cause: NetworkCause | None = field(default=None, repr=False)
+    last_probe_at: str | None = field(default=None, repr=False)
     # When the record held was last read in full, and when a full read was last tried:
     # :data:`FULL_REFRESH_S` is measured from these. A read of the status alone moves
     # neither. A record another writer published counts as read in full when this server
@@ -918,6 +946,13 @@ class ServedPull:
             # Nothing waits on a probe's result but this record's freshness: any failure,
             # GitHub's or a bug's, leaves the record to the window cadence for a window,
             # where a raised error would answer each 5 s ask with a 500 and no backoff.
+            cause = _probe_failure_cause(exc)
+            self.last_probe_outcome = "failed"
+            self.last_probe_cause = cause
+            self.last_probe_at = _stamp(now)
+            coord = current_connectivity()
+            if coord is not None and cause is not None:
+                coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if self.fetched_at == record.fetched_at:
                 self._probe_failed = now
             if mergeability:
@@ -929,6 +964,12 @@ class ServedPull:
             else:
                 log.exception("probing pull request %s failed", self.number)
             return
+        self.last_probe_outcome = "ok"
+        self.last_probe_cause = None
+        self.last_probe_at = _stamp(now)
+        coord = current_connectivity()
+        if coord is not None:
+            coord.record_success(network_cause.GITHUB_API_HOST)
         # The issue as GitHub has it now, whichever record this probe ran beside, and the
         # head's checks as it saw them, whichever record of that head is held.
         self._issue_seen = found.seen
@@ -1508,6 +1549,11 @@ class ServedPulls:
         if pull is not None:
             self._kept.move_to_end(number)
         return pull
+
+    def held_pulls(self) -> tuple[ServedPull, ...]:
+        """All pull request states currently held in memory, without mutating LRU order."""
+
+        return tuple(self._kept.values())
 
     async def companion(self, number: int) -> ServedPull:
         from metabrowser.builtin_plugins.github.pull_catalog import read_catalog

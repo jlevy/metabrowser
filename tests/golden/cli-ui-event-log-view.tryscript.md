@@ -61,7 +61,8 @@ $ node tests/dom/event-log-view-session.js
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcome chips": [
       "ok",

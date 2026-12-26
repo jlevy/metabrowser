@@ -65,6 +65,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Final, Literal
 from weakref import WeakKeyDictionary
 
+from metabrowser import network_cause
 from metabrowser.builtin_plugins.github import gh_budget, pull_list
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
@@ -82,7 +83,9 @@ from metabrowser.builtin_plugins.github.served_pull import (
     may_probe,
     track_probe,
 )
+from metabrowser.connectivity import current_connectivity
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshCoordinator
+from metabrowser.network_cause import NetworkCause
 
 if TYPE_CHECKING:
     from metabrowser.builtin_plugins.github.pull_list import ListedRepository
@@ -217,6 +220,27 @@ def _issue_catalog_fresh_through(repository: ListedRepository, stamp: str) -> bo
     return False
 
 
+def _probe_failure_cause(exc: Exception) -> NetworkCause | None:
+    """Extract a :data:`NetworkCause` from a failed GitHub list probe exception."""
+
+    for candidate in (exc, exc.__cause__):
+        raw = getattr(candidate, "cause", None)
+        if isinstance(raw, str) and raw in network_cause.CAUSES:
+            return raw
+    if isinstance(exc, PullDataError):
+        mapping: dict[str, NetworkCause] = {
+            "rate_limited": "rate_limited",
+            "server_error": "server_error",
+            "not_logged_in": "not_signed_in",
+            "not_found_or_private": "not_found",
+        }
+        if exc.state in mapping:
+            return mapping[exc.state]
+        if exc.state == "network_error":
+            return network_cause.classify(str(exc)) or "connect_failed"
+    return network_cause.classify(str(exc))
+
+
 @dataclass(eq=False)
 class ListProbe:
     """One repository's list probe: its ETag, what it last found, and when it may run."""
@@ -248,6 +272,10 @@ class ListProbe:
     _failed: datetime | None = field(default=None, repr=False)
     _task: asyncio.Future[None] | None = field(default=None, repr=False)
     _attended: float | None = field(default=None, repr=False)
+    # R9 probe telemetry surfaced in ``GET /api/health`` so outages flip status in seconds.
+    last_probe_outcome: Literal["ok", "failed"] | None = field(default=None, repr=False)
+    last_probe_cause: NetworkCause | None = field(default=None, repr=False)
+    last_probe_at: str | None = field(default=None, repr=False)
 
     def attend(self, at: float) -> bool:
         """Whether a visible pull request page's ask at monotonic *at* may ask for the list.
@@ -381,12 +409,25 @@ class ListProbe:
             # Nothing waits on a probe but the catalog's freshness: any failure leaves the
             # scan to its window cadence for a window, as a failed record probe does.
             self._failed = now
+            cause = _probe_failure_cause(exc)
+            self.last_probe_outcome = "failed"
+            self.last_probe_cause = cause
+            self.last_probe_at = utc_stamp(now)
+            coord = current_connectivity()
+            if coord is not None and cause is not None:
+                coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if isinstance(exc, PullDataError):
                 log.debug("probing the pull requests of %s failed: %s", repository.source, exc)
             else:
                 log.exception("probing the pull requests of %s failed", repository.source)
             return
         self._failed = None
+        self.last_probe_outcome = "ok"
+        self.last_probe_cause = None
+        self.last_probe_at = utc_stamp(now)
+        coord = current_connectivity()
+        if coord is not None:
+            coord.record_success(network_cause.GITHUB_API_HOST)
         if outcome == "unchanged":
             # When the probe asked, not when it ended: GitHub may change while it runs.
             # Less the lists' lag while the pulls page may still hide a change.
@@ -530,6 +571,14 @@ def checked_at(coordinator: RefreshCoordinator | None, source: str) -> str | Non
     return probe.checked_at if probe is not None else None
 
 
+def active_probes(coordinator: RefreshCoordinator | None) -> tuple[ListProbe, ...]:
+    """All in-memory list probes under *coordinator*, without creating any."""
+
+    if coordinator is None:
+        return ()
+    return tuple(_PROBES.get(coordinator, {}).values())
+
+
 __all__ = [
     "LIST_PROBE_FLOOR_S",
     "LIST_PROBE_S",
@@ -538,6 +587,7 @@ __all__ = [
     "PULLS_LAG_S",
     "ListProbe",
     "ListProbeOutcome",
+    "active_probes",
     "checked_at",
     "list_probe",
     "probe_path",

@@ -102,7 +102,8 @@ status: 200
       "browser",
       "lifecycle",
       "loop",
-      "probe"
+      "probe",
+      "connectivity"
     ],
     "outcomes": [
       "ok",

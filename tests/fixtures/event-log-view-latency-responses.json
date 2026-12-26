@@ -13,7 +13,8 @@
             "browser",
             "lifecycle",
             "loop",
-            "probe"
+            "probe",
+            "connectivity"
           ],
           "outcomes": [
             "ok",
@@ -1266,7 +1267,8 @@
             "browser",
             "lifecycle",
             "loop",
-            "probe"
+            "probe",
+            "connectivity"
           ],
           "outcomes": [
             "ok",

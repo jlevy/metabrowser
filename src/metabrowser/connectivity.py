@@ -44,7 +44,7 @@ from datetime import UTC, datetime
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
-from metabrowser import network_cause
+from metabrowser import event_log, network_cause
 from metabrowser.network_cause import (
     PROBE_INTERVAL_S,
     PROBE_TIMEOUT_S,
@@ -156,6 +156,7 @@ class ConnectivityEvent:
     host: str | None
     state: ConnectivityState
     recovery_epoch: int
+    cause: NetworkCause | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,6 +319,15 @@ class ConnectivityCoordinator:
     def _notify(self, event: ConnectivityEvent | None) -> None:
         if event is None:
             return
+        event_log.mark(
+            "connectivity",
+            "connectivity.transition",
+            event=event.kind,
+            state=event.state,
+            recovery_epoch=event.recovery_epoch,
+            **({"host": event.host} if event.host is not None else {}),
+            **({"cause": event.cause} if event.cause is not None else {}),
+        )
         with self._lock:
             listeners = list(self._listeners)
         for callback in listeners:
@@ -593,6 +603,7 @@ class ConnectivityCoordinator:
                             host=norm,
                             state=target_state,
                             recovery_epoch=self._recovery_epoch,
+                            cause=effective_cause,
                         )
                         if target_state != prev_state
                         else None
