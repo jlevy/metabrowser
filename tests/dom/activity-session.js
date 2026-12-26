@@ -1220,6 +1220,16 @@ async function main() {
         ],
         {},
       ],
+      // The Issues source says how the catalog's last refresh ended while none is saved.
+      [
+        "nobody signed in, and Issues were asked for",
+        [
+          ...local,
+          source("issues", "failed", "not_logged_in"),
+          source("github-activity", "failed", "not_logged_in"),
+        ],
+        {},
+      ],
       [
         "no repository on GitHub, and Git not read",
         [source("commits", "failed", "source_failed"), source("refs", "ready")],

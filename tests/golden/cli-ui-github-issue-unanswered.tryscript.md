@@ -636,8 +636,8 @@ the page has an issue to show or not, and GitHub is asked nothing meanwhile.
 The page says what failed and offers Retry, which reads again at once (`read`), where
 the button of a refresh that failed asks GitHub (`refresh`). A server that takes longer
 to answer than the page’s fast poll waits is not cut off.
-The reader’s ask is answered with the issue as a read is: no read is sent while it is
-on its way, and a read sent before it that fails meanwhile leaves no failure beside the
+The reader’s ask is answered with the issue as a read is: no read is sent while it is on
+its way, and a read sent before it that fails meanwhile leaves no failure beside the
 issue it brings.
 
 ```console

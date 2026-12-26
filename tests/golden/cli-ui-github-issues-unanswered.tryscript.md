@@ -1565,8 +1565,8 @@ $ node tests/dom/github-issues-unanswered-session.js held
 
 An ask that is answered, or that fails, says nothing of what a read could not read.
 The rows of the filter before stay off the page under one whose own read failed until
-that read is answered, and its count with them, as when the list's own ask arrives
-after its reader picked a label.
+that read is answered, and its count with them, as when the list’s own ask arrives after
+its reader picked a label.
 Load more that brought no answer is made again after an answered ask.
 Once a read has failed, a job the answer before it named is not taken to run, so a
 Refresh that fails after it leaves its Retry ready.

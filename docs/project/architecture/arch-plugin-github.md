@@ -1617,9 +1617,8 @@ means is decided in their controllers.
   has one button, which reads again then and asks GitHub after a refresh that failed
   (`remedy` in `describeIssue`). Its ask is answered with the issue as a read is, so no
   read is sent while one is on its way, and its answer ends the failure of a read sent
-  before it. The Commits tab (`mountPullCommitsView` in
-  `pull-commits-view.js`) says whether its read or its ask failed, and its Retry makes
-  that request again.
+  before it. The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says
+  whether its read or its ask failed, and its Retry makes that request again.
 - **A route that raised is a request with no answer.** The dispatcher answers such a
   route, and one that refuses with a 5xx, with HTTP 200 and a `plugin_error` body
   ([Data Hooks](arch-plugin-system.md#data-hooks-and-plugin-files)). `routeStatus` in

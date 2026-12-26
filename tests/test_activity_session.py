@@ -174,8 +174,9 @@ def test_the_coverage_bar_names_every_source_the_feed_lacks(
             for label in phrase.removesuffix(ending).split(", ")
         }
         assert named == unanswered, said
-    signed_out = bars.pop("nobody signed in")
-    assert signed_out["bar"] == "Local Git only — sign in with gh for PR and GitHub activity"
+    for said in ("nobody signed in", "nobody signed in, and Issues were asked for"):
+        signed_out = bars.pop(said)
+        assert signed_out["bar"] == "Local Git only — sign in with gh for PR and GitHub activity"
     on_its_way = bars.pop("nothing of GitHub fetched, and it is on its way")
     assert on_its_way["bar"] == "Showing local Git activity while GitHub activity refreshes."
     for said, case in bars.items():

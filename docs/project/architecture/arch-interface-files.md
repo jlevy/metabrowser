@@ -597,8 +597,11 @@ none of its scripts, styles, or activity routes.
   fetched as for one that holds nothing, so the coverage bar names, from the states in
   `/api/updates` (`SourceCoverage`), every source not loaded yet and every one that
   could not be loaded.
-  It speaks of the feed as last read, which is not read again when the pull request or
-  Issues list arrives.
+  The pull request and Issues sources with nothing saved are not loaded yet until their
+  catalog’s last refresh fails, and then could not be loaded with its outcome: each
+  reads its catalog’s refresh stamp (`catalog_stamp` and `issue_list_stamp` in
+  `ActivitySnapshot`). It speaks of the feed as last read, which is not read again when
+  the pull request or Issues list arrives.
   Two sentences stand for GitHub’s sources together: that the feed is local Git only,
   without a signed-in `gh`, and that GitHub activity refreshes, while the first is on
   its way. An empty feed says that nothing matches, or that there is no activity, only
