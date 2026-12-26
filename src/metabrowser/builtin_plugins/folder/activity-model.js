@@ -952,22 +952,39 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
           SIGNED_OUT_OUTCOMES.has(s.reason),
       ));
 
-  /** @type {string | null} */
-  let coverageSummary = null;
+  // A source without an answer leaves the feed empty of its rows, which is not to say that
+  // there are none: the bar names it. It speaks of this feed, for a list that has arrived
+  // since is in no feed read before it.
+  /** @param {(source: ActivitySourceItem) => boolean} chosen */
+  const labelsOf = (chosen) =>
+    coverage
+      .filter(chosen)
+      .map((s) => s.label)
+      .join(", ");
+  const awaited = labelsOf((s) => s.state === "pending" || s.state === "held");
+  const failed = labelsOf((s) => s.state === "failed" && !SIGNED_OUT_OUTCOMES.has(s.reason ?? ""));
+  /** @type {string[]} */
+  const said = [];
   if (!isGithub) {
-    coverageSummary = "Local Git only";
+    said.push("Local Git only");
   } else if (ghSignedOut) {
-    coverageSummary = "Local Git only — sign in with gh for PR and GitHub activity";
+    said.push("Local Git only — sign in with gh for PR and GitHub activity");
   } else {
-    const bounds = coverage
-      .filter((s) => s.coversSinceLabel !== null)
-      .map((s) => `${s.label} since ${s.coversSinceLabel}`);
-    if (bounds.length > 0) {
-      coverageSummary = bounds.join(" · ");
-    } else if (options.githubInFlight === true) {
-      coverageSummary = "Showing local Git activity while GitHub activity refreshes.";
+    for (const s of coverage) {
+      if (s.coversSinceLabel !== null) {
+        said.push(`${s.label} since ${s.coversSinceLabel}`);
+      }
+    }
+    if (said.length === 0 && options.githubInFlight === true) {
+      said.push("Showing local Git activity while GitHub activity refreshes.");
+    } else if (awaited) {
+      said.push(`${awaited} not loaded yet`);
     }
   }
+  if (failed) {
+    said.push(`${failed} could not be loaded`);
+  }
+  const coverageSummary = said.length > 0 ? said.join(" · ") : null;
 
   const feedRows = Object.freeze(
     /** @type {MetabrowserObjectRecord[]} */ (

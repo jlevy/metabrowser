@@ -90,6 +90,11 @@ function createMiniDocument() {
             frag.childNodes.push(child);
           }
         },
+        // The list's skeletons, which a slow machine gets to see, are put in one by one.
+        appendChild(child) {
+          frag.childNodes.push(child);
+          return child;
+        },
       };
       return frag;
     },
@@ -1168,6 +1173,72 @@ async function main() {
       { isGithub: true, githubInFlight: true },
     );
 
+    // What the coverage bar says for each answer a source can give: a source nobody has
+    // fetched, or that could not be read, leaves the feed empty of its rows.
+    const source = (id, state, reason = null, coversSince = null) => ({
+      id,
+      state,
+      covers_since: coversSince,
+      reason,
+    });
+    const local = [source("commits", "ready"), source("refs", "ready")];
+    const pulls = source("pull-requests", "ready", null, "2026-11-20T00:00:00Z");
+    const coverageBar = {};
+    for (const [said, sources, options] of [
+      ["all read", [...local, source("issues", "ready"), source("github-activity", "ready")], {}],
+      [
+        "issues not fetched, the rest read",
+        [...local, pulls, source("issues", "pending", "not_cached")],
+        {},
+      ],
+      [
+        "issues not read, the rest read",
+        [...local, pulls, source("issues", "failed", "query_interrupted")],
+        {},
+      ],
+      [
+        "nothing of GitHub fetched, and nothing on its way",
+        [
+          ...local,
+          source("pull-requests", "pending", "not_cached"),
+          source("issues", "pending", "not_cached"),
+          source("github-activity", "held", "budget_floor"),
+        ],
+        {},
+      ],
+      [
+        "nothing of GitHub fetched, and it is on its way",
+        [...local, source("issues", "pending", "not_cached")],
+        { githubInFlight: true },
+      ],
+      [
+        "nobody signed in",
+        [
+          ...local,
+          source("issues", "pending", "not_cached"),
+          source("github-activity", "failed", "not_logged_in"),
+        ],
+        {},
+      ],
+      [
+        "no repository on GitHub, and Git not read",
+        [source("commits", "failed", "source_failed"), source("refs", "ready")],
+        { isGithub: false },
+      ],
+    ]) {
+      const { feed } = activityModel.describeActivityView(
+        sampleUpdatesPage1({ rows: [], counts_by_kind: {}, next_after: null, sources }),
+        null,
+        { window: "30d", scope: "default", kindGroup: "issues", actorFilter: null },
+        { isGithub: true, ...options },
+      );
+      coverageBar[said] = {
+        sources: Object.fromEntries(feed.coverage.map((s) => [s.label, s.state])),
+        bar: feed.coverageSummary,
+        feed: feed.emptyText,
+      };
+    }
+
     steps.push({
       step: "pure activity-model: fragments, day sections, feed rows, kind counts, actor labels & notices",
       parsedFragments,
@@ -1222,6 +1293,7 @@ async function main() {
         coverageSummary: inFlightDesc.feed.coverageSummary,
         showNotice: inFlightDesc.githubNotice.show,
       },
+      coverageBar,
     });
   }
 

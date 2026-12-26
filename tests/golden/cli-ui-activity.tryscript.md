@@ -176,7 +176,7 @@ $ node tests/dom/activity-session.js
         "actionKind": "reset_data"
       },
       "heldGithubActivity": {
-        "coverageSummary": null,
+        "coverageSummary": "GitHub activity not loaded yet",
         "notice": {
           "show": true,
           "severity": "warning",
@@ -189,6 +189,76 @@ $ node tests/dom/activity-session.js
       "inFlightGithubActivity": {
         "coverageSummary": "Showing local Git activity while GitHub activity refreshes.",
         "showNotice": false
+      },
+      "coverageBar": {
+        "all read": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "ready",
+            "GitHub activity": "ready"
+          },
+          "bar": null,
+          "feed": "No matching activity for the current filters."
+        },
+        "issues not fetched, the rest read": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "ready",
+            "Issues": "pending"
+          },
+          "bar": "Pull requests since Nov 20, 2026 · Issues not loaded yet",
+          "feed": "No matching activity for the current filters."
+        },
+        "issues not read, the rest read": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "ready",
+            "Issues": "failed"
+          },
+          "bar": "Pull requests since Nov 20, 2026 · Issues could not be loaded",
+          "feed": "No matching activity for the current filters."
+        },
+        "nothing of GitHub fetched, and nothing on its way": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Pull requests": "pending",
+            "Issues": "pending",
+            "GitHub activity": "held"
+          },
+          "bar": "Pull requests, Issues, GitHub activity not loaded yet",
+          "feed": "No matching activity for the current filters."
+        },
+        "nothing of GitHub fetched, and it is on its way": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "pending"
+          },
+          "bar": "Showing local Git activity while GitHub activity refreshes.",
+          "feed": "No matching activity for the current filters."
+        },
+        "nobody signed in": {
+          "sources": {
+            "Git commits": "ready",
+            "Branches and tags": "ready",
+            "Issues": "pending",
+            "GitHub activity": "failed"
+          },
+          "bar": "Local Git only — sign in with gh for PR and GitHub activity",
+          "feed": "No matching activity for the current filters."
+        },
+        "no repository on GitHub, and Git not read": {
+          "sources": {
+            "Git commits": "failed",
+            "Branches and tags": "ready"
+          },
+          "bar": "Local Git only · Git commits could not be loaded",
+          "feed": "No matching activity for the current filters."
+        }
       }
     },
     {
