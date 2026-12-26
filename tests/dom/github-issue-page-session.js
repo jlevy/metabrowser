@@ -955,6 +955,7 @@ async function main() {
       return 1;
     },
     cancel: () => {},
+    now: () => Date.now(),
   });
   listCtrl.start({ shown: true });
   await new Promise((r) => setTimeout(r, 10));

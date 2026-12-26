@@ -1589,9 +1589,8 @@ means is decided in their controllers.
   answer does; after any other failure it is the reader’s own ask.
   Load more that brought no answer (`readMore`) is such a read: the rows and the cursor
   stay, and the window after them is what Retry, and then the list itself, reads again.
-  The first ask is owed until a read is answered, so a first read that failed does not
-  lose it. Rows stay under a failure while they answer the chosen filter: those of
-  another, whose own read ended without an answer, are not shown under it.
+  Rows stay under a failure while they answer the chosen filter: those of another, whose
+  own read ended without an answer, are not shown under it.
   Clearing the saved data ends the list’s requests, which is no failure.
   The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says whether its
   read or its ask failed, and its Retry makes that request again.
@@ -1617,25 +1616,36 @@ means is decided in their controllers.
   it ends: past `QUICK_POLLS` reads, every `UNANSWERED_READ_MAX_MS`, for a job that
   fetches GitHub’s pages can outlast them.
 - **An ask that brought nothing is made again in time.** A pull request’s page and an
-  issue’s page each ask by themselves for a record that has gone stale, and their
-  envelopes name no hold.
-  `automatic-asks.js` is the one rule for when either asks again (`nextAskAt`): a
-  freshness window (`fresh_for_s`) after the later of its last ask and the last attempt
-  that failed, within which the server starts no other; after a rate limit, once it
-  lifts (`rateLimitLifts`); and after a failure only the reader can mend, not before
-  their own Refresh (`asksHeldUntil`). An issue’s page leaves to its reader every
-  failure the SDK’s policies pause a watch for (`shouldPauseRefreshWatch`), a repository
-  GitHub does not show among them.
-  A page decides it on a read that was answered, a `304` too, since a probe that failed
-  leaves nothing in the answer to change.
-  So nothing is sent because a request ended, and a server that cannot answer is asked
-  nothing. An issue’s page forgets its last ask once that has brought a current issue or
-  another revision of it, and asks at once for what goes stale after.
+  issue’s page each ask by themselves for a record that has gone stale, and the Issues
+  list for the refresh it is owed: from its opening, and from its reader’s Refresh,
+  until an answer calls it current and names no failure (`refreshOwed`). Their envelopes
+  name no hold. `automatic-asks.js` is the one rule for when each asks again
+  (`nextAskAt`): a freshness window (`fresh_for_s`) after the later of its last ask and
+  the last attempt that failed, within which the server starts no other; after a rate
+  limit, once it lifts (`rateLimitLifts`); and after a failure only the reader can mend,
+  not before their own Refresh (`asksHeldUntil`). The list and an issue’s page leave to
+  their reader every failure the SDK’s policies pause a watch for
+  (`shouldPauseRefreshWatch`), a repository GitHub does not show among them.
+  Each decides it on a read that was answered, a `304` too, since an ask that failed may
+  leave nothing in the answer to change.
+  So nothing is sent because a request ended, a server that cannot answer is asked
+  nothing, and a first read that failed does not lose the first ask.
+  A list that goes stale once it has been current is its reader’s to refresh.
+  An issue’s page forgets its last ask once that has brought a current issue or another
+  revision of it, and asks at once for what goes stale after.
   An issue that is not saved is fetched by the page that opened it: an attempt that
   failed leaves the next to the reader’s Fetch, as on a pull request’s page, and an ask
   that left no attempt behind is made again.
   The Commits tab asks by itself once for each head it shows, and an ask that failed
   leaves the next to the reader’s Retry.
+- **A late answer undoes nothing.** The list has one read on its way at a time, each in
+  place of the one before (`activeRead`), so a poll never puts the first rows back over
+  those Load more has brought.
+  A read sent before an ask was answered, and answered after, knows of no job the ask
+  started and no failure it found: the list keeps what the read brought and reads again
+  (`answeredAsks`). An ask that started nothing leaves the rows Load more has brought.
+  An issue’s page lets such a read go, for the answer to its ask holds all a read’s
+  would.
 - **Every request has a deadline that ends it.** The list’s views send theirs through
   `issuesRequest`, under the plugin’s allowance for metadata
   (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), and an issue’s page its
@@ -1647,7 +1657,8 @@ means is decided in their controllers.
   connection back, and what waits for its end goes on.
 
 `tests/dom/github-issues-unanswered-session.js`
-(`cli-ui-github-issues-unanswered.tryscript.md`),
+(`cli-ui-github-issues-unanswered.tryscript.md` and
+`cli-ui-github-issues-again.tryscript.md`),
 `tests/dom/github-issue-unanswered-session.js`
 (`cli-ui-github-issue-unanswered.tryscript.md`), and the part `unanswered` of
 `tests/dom/github-pull-commits-session.js` (`cli-ui-github-pull-commits.tryscript.md`)

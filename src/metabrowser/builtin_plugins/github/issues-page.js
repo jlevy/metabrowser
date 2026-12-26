@@ -694,6 +694,7 @@ export function mountIssuesPage(container, _ctx, mb) {
       request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),

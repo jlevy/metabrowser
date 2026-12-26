@@ -183,6 +183,7 @@ const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
     },
     schedule: () => 1,
     cancel: () => {},
+    now: () => Date.now(),
     isVisible: () => true,
   });
   ctrl.start({ shown: true });

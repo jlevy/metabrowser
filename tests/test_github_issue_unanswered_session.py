@@ -143,6 +143,13 @@ def test_a_change_after_an_ask_that_succeeded_is_asked_for_at_once(asks: dict[st
     assert later - earlier < FRESHNESS_WINDOW_S, story
 
 
+def test_a_refresh_is_followed_to_its_end_past_an_older_answer(asks: dict[str, Any]) -> None:
+    """A read sent before the refresh began knows nothing of it, and arrives after it has."""
+    story = asks["a read is on its way when the reader presses Refresh"]
+    assert story["pressed"]["refreshing"], story
+    assert story["at_last"]["issue"] != story["pressed"]["issue"], story
+
+
 def test_an_issue_that_can_be_refreshed_is_asked_for_no_more_often(asks: dict[str, Any]) -> None:
     story = asks["ten minutes with nothing wrong"]["ten_minutes"]
     assert _paced(_asked_at(story), until=2 * FIVE_MINUTES_S), story

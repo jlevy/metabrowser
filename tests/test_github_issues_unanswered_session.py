@@ -2,16 +2,19 @@
 
 ``tests/dom/github-issues-unanswered-session.js`` runs the production ``/issues`` page and
 Issues panel against a recorded server on a recorded clock, and
-``cli-ui-github-issues-unanswered.tryscript.md`` pins its record. These tests hold the
+``cli-ui-github-issues-unanswered.tryscript.md`` and
+``cli-ui-github-issues-again.tryscript.md`` pin its record. These tests hold the
 record to what must be true however its details change: a list no answer has given is
 neither counted nor said to be empty; a request with no answer, whichever it was and
 however it got none, is said with a Retry; Retry leads to the list once the server
 answers; nothing is asked of GitHub before a read is answered; every request has a
 deadline; rows read for one filter are never shown under another whose read failed; Load
 more that failed keeps the rows and is made again; clearing the saved data is no failure;
-and a read that brought no answer is followed by another, each wait longer than the last up
-to the bound ``operational-requests.js`` names, while somebody looks, and by no ask of
-GitHub.
+a read that brought no answer is followed by another, each wait longer than the last up to
+the bound ``operational-requests.js`` names, while somebody looks, and by no ask of GitHub;
+an answer that arrives late undoes nothing a later one brought; and a refresh that failed is
+asked for again once a window, never sooner because something ended, unless asking again
+would not mend it.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from typing import Any, Final
 
 import pytest
 
+from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
 from tests.golden_harness import run_session
 
 SESSION: Final = "github-issues-unanswered-session.js"
@@ -55,6 +59,12 @@ def polls() -> dict[str, Any]:
     return run_session(SESSION, "polls")
 
 
+@pytest.fixture(scope="module")
+def asks() -> dict[str, Any]:
+    """What the list asks GitHub for by itself, once an ask has brought it nothing."""
+    return run_session(SESSION, "asks")
+
+
 def _constant_ms(module: str, name: str) -> int:
     source = (PLUGIN / module).read_text(encoding="utf-8")
     found = re.search(rf"^(?:export )?const {name} = ([\d_]+);", source, re.MULTILINE)
@@ -78,6 +88,11 @@ def _scenes(value: object) -> Iterator[Scene]:
 def _sent(scene: Scene) -> list[re.Match[str]]:
     found = [_SENT.match(line) for line in scene["asked"]]
     return [match for match in found if match]
+
+
+def _asked_at(scene: Scene) -> list[float]:
+    """The second each ask of a long wait was sent."""
+    return [float(second) for second in scene["asks_at_s"].split()]
 
 
 def _says_a_failure(scene: Scene) -> bool:
@@ -274,9 +289,28 @@ def test_no_poll_cuts_off_load_more(polls: dict[str, Any]) -> None:
         assert not entry["at_last"].get("notice"), entry
 
 
+def test_a_refresh_is_followed_to_its_end_past_an_older_answer(polls: dict[str, Any]) -> None:
+    """A read sent before the job began finds none, and says so once the job runs."""
+    for entry in polls["a read is on its way when Refresh starts a job"]:
+        late, *followed = entry["at_last"]["asked"]
+        assert "the answer arrives" in late, entry
+        assert len(followed) == 2, entry
+        assert "Refreshing" not in entry["at_last"]["counts"], entry
+
+
+def test_a_poll_on_its_way_does_not_undo_load_more(polls: dict[str, Any]) -> None:
+    for entry in polls["a poll is on its way when Load more is pressed"]:
+        assert any("given up" in line for line in entry["pressed"]["asked"]), entry
+        # The next poll is of the rows loaded so far, which the page shows a part of.
+        assert [match[4] for match in _sent(entry["at_last"])] == ["open, the first 150"], entry
+        assert entry["at_last"]["rows"] == entry["pressed"]["rows"], entry
+
+
 def test_nothing_is_read_while_nobody_looks(polls: dict[str, Any]) -> None:
     for entry in polls["nothing is answered while nobody looks"]:
-        assert entry["unseen"]["asked"] == [], entry
+        ended = [line for line in entry["unseen"]["asked"] if "given up" in line]
+        assert len(ended) == (entry["fault"] == "never answered"), entry
+        assert _sent(entry["unseen"]) == [], "a read that ends out of sight is the last"
         assert [match[2] for match in _sent(entry["seen"])] == ["GET"], entry
 
 
@@ -284,3 +318,87 @@ def test_a_list_with_nothing_to_wait_for_sends_nothing(polls: dict[str, Any]) ->
     for entry in polls["a list with nothing to wait for"]:
         assert entry["an_hour_later"]["asked"] == [], entry
         assert entry["an_hour_later"]["rows"] == entry["opened"]["rows"], entry
+
+
+def test_a_refresh_that_failed_is_asked_for_once_a_window_until_one_succeeds(
+    asks: dict[str, Any],
+) -> None:
+    unreached = asks["GitHub cannot be reached for five minutes"]
+    unanswered = asks["the ask brings no answer for five minutes"]
+    for entry in (
+        *unreached,
+        *unanswered,
+        *asks["the reader refreshes a current list"],
+    ):
+        waited, mended = entry["while_it_cannot"], entry["at_last"]
+        seconds = [*_asked_at(waited), *_asked_at(mended)]
+        assert len(seconds) >= 5, entry
+        # The job that failed took a poll or two, and the window is counted from its end.
+        for earlier, later in pairwise(seconds):
+            assert FRESHNESS_WINDOW_S <= later - earlier < FRESHNESS_WINDOW_S + 5, entry
+        assert _says_a_failure(waited), entry
+        assert len(_asked_at(mended)) == 1, entry
+        assert mended["rows"], entry
+        assert not mended.get("notice"), entry
+
+
+def test_an_ask_is_decided_by_one_read_and_followed_only_while_a_job_runs(
+    asks: dict[str, Any],
+) -> None:
+    for entry in asks["the ask brings no answer for five minutes"]:
+        waited = entry["while_it_cannot"]
+        assert waited["reads"] == len(_asked_at(waited)), entry
+    for entry in asks["GitHub cannot be reached for five minutes"]:
+        waited = entry["while_it_cannot"]
+        assert waited["reads"] == 3 * len(_asked_at(waited)), entry
+
+
+def test_a_list_that_opens_after_a_failure_asks_once_and_then_in_time(
+    asks: dict[str, Any],
+) -> None:
+    for entry in asks["a list opens after a refresh that failed"]:
+        at_once = "POST" in [match[2] for match in _sent(entry["opened"])]
+        # A current list has nothing to ask for until the server lets the failure go. One
+        # that is not asks at once, whoever had to mend what failed: they may have.
+        assert at_once is (entry["the_list"] != "is current"), entry
+        later = _asked_at(entry["at_last"])
+        assert later == ([] if entry["the_list"].startswith("is old") else [FRESHNESS_WINDOW_S])
+        assert entry["at_last"]["rows"], entry
+        assert not entry["at_last"].get("notice"), entry
+
+
+def test_what_asking_again_would_not_mend_is_asked_about_once(asks: dict[str, Any]) -> None:
+    for entry in asks["asking again would not mend what failed"]:
+        assert _asked_at(entry["ten_minutes"]) == [0], entry
+        assert entry["ten_minutes"]["notice"], entry
+        # The reader's own Refresh is answered, whatever failed before.
+        assert entry["refreshed"]["rows"], entry
+        assert not entry["refreshed"].get("notice"), entry
+
+
+def test_a_rate_limit_is_waited_out(asks: dict[str, Any]) -> None:
+    for entry in asks["GitHub limits the rate"]:
+        assert _asked_at(entry["until_then"]) == [0], entry
+        [asked] = _asked_at(entry["once_it_lifts"])
+        assert entry["for_s"] <= asked < entry["for_s"] + 5, entry
+        assert not entry["once_it_lifts"].get("notice"), entry
+
+
+def test_an_ask_that_starts_nothing_keeps_the_rows_loaded(asks: dict[str, Any]) -> None:
+    for entry in asks["Refresh starts nothing"]:
+        assert not [line for line in entry["pressed"]["asked"] if "given up" in line], entry
+        assert entry["at_last"]["rows"].startswith("150, "), entry
+
+
+def test_nothing_is_asked_while_nobody_looks(asks: dict[str, Any]) -> None:
+    for entry in asks["nobody looks once a refresh has failed"]:
+        # A short absence leaves the next ask due when it was.
+        assert len(_asked_at(entry["a_window_later"])) == 1, entry
+        assert entry["unseen"]["asked"] == [], entry
+        assert [match[2] for match in _sent(entry["seen"])][:2] == ["GET", "POST"], entry
+        assert entry["seen"]["rows"], entry
+
+
+def test_choosing_a_filter_asks_github_for_nothing(asks: dict[str, Any]) -> None:
+    for entry in asks["another filter is chosen"]:
+        assert [match[2] for match in _sent(entry["chosen"])] == ["GET"], entry

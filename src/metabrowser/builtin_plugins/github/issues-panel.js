@@ -7,7 +7,13 @@
 // refresh until `metabrowser:overview-primary-settled`, and calls `issuesNav.onIssuesDisabled()`
 // immediately if GitHub reports `has_issues_enabled === false`.
 
-import { refreshRefusedText, savedDataCopy, unavailableText } from "./copy.js";
+import { nextAskAt } from "./automatic-asks.js";
+import {
+  refreshRefusedText,
+  savedDataCopy,
+  shouldPauseRefreshWatch,
+  unavailableText,
+} from "./copy.js";
 import {
   defaultListQuery,
   describeListEmptyState,
@@ -34,6 +40,8 @@ export const MAX_ISSUE_PREFETCH_NUMBERS = 16;
 const WINDOW_ROWS = 100;
 const MAX_POLL_WINDOW_ROWS = 1000;
 const POLL_INTERVAL_MS = 1_500;
+// The longest delay a browser's timer takes. One past it fires at once.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 const PREFETCH_DEBOUNCE_MS = 150;
 const HIDDEN_START_FALLBACK_MS = 2_000;
 const AGE_RETELL_MS = 60_000;
@@ -105,6 +113,7 @@ export function issuesRequest(mb, owner) {
  *   request: (method: "GET" | "POST", route: string, options?: {etag?: string | null, body?: unknown, signal?: AbortSignal}) => Promise<{status: number, etag: string | null, body: any}>,
  *   schedule: (fn: () => void, delayMs: number) => unknown,
  *   cancel: (handle: unknown) => void,
+ *   now: () => number,
  *   isVisible: () => boolean,
  *   formatInteger?: (value: number) => string,
  *   onFilterChanged?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
@@ -169,9 +178,16 @@ export function createIssuesController(deps, initial = {}) {
   // The query the answer held was read for, as the server was sent it; null before any.
   /** @type {string | null} */
   let heldQuery = null;
-  // The first answer of a list that is absent or stale asks for its refresh. It is owed
-  // until a read is answered, so a first read that failed does not lose it.
-  let firstAskDue = false;
+  // Whether the list is owed a refresh, which it asks for by itself: from its opening, and
+  // from an ask of its reader's, until an answer calls it current and names no failure. A
+  // list that goes stale after that is the reader's to refresh.
+  let refreshOwed = false;
+  // When this list last asked, for itself or its reader, by `deps.now()`.
+  /** @type {number | null} */
+  let askedAt = null;
+  // The server's window (`fresh_for_s`): no automatic ask starts another attempt within one
+  // of an attempt that failed. Until an answer has named it, none is made again.
+  let freshForS = Number.POSITIVE_INFINITY;
   // Requests of the list's own that its views say are on their way: each ask, and the read
   // a reader's Retry sent.
   let asking = 0;
@@ -183,10 +199,17 @@ export function createIssuesController(deps, initial = {}) {
   let shown = false;
   let disposed = false;
   let surfaces = 0;
-  let readGeneration = 0;
+  // The read of the list on its way, or null: of the window from the top, or of the one
+  // after the rows held (`more`). There is one at a time, each in place of the one before,
+  // so an answer is never put over a later one's.
+  /** @type {{abort: AbortController, more: boolean, answeredAsks: number} | null} */
+  let activeRead = null;
   // Reads in a row that brought no answer, which is how far the next is put off.
   let unansweredReads = 0;
   let askGeneration = 0;
+  // The asks answered so far. A read sent before one of them, and answered after, knows
+  // nothing of what it started or found.
+  let answeredAsks = 0;
   /** @type {unknown} */
   let pollTimer = null;
   /** @type {unknown} */
@@ -195,10 +218,6 @@ export function createIssuesController(deps, initial = {}) {
   let lastPrefetchKey = null;
   /** @type {string | null} */
   let prefetchedGeneration = null;
-  /** @type {AbortController | null} */
-  let activeReadAbort = null;
-  /** @type {AbortController | null} */
-  let activeMoreAbort = null;
   /** @type {Set<() => void>} */
   const listeners = new Set();
 
@@ -296,12 +315,45 @@ export function createIssuesController(deps, initial = {}) {
   }
 
   /**
-   * Arm the list's next read by itself, if it waits for one and somebody looks at it. Every
-   * read ends here, however it ended, so one failed poll does not end the polling.
+   * When the list asks by itself for the refresh it is owed, in ms: at once for a list it
+   * has never asked for that is not current, and otherwise a window after the last ask or
+   * failure (`nextAskAt`). Infinity while it is owed none or a job runs, and once it has
+   * asked about a failure that asking again does not mend.
+   */
+  function nextAsk() {
+    if (
+      !refreshOwed ||
+      refreshing ||
+      !hasIssuesEnabled ||
+      reason === "not_github" ||
+      (askedAt !== null && shouldPauseRefreshWatch(lastRefresh?.outcome ?? ""))
+    ) {
+      return Number.POSITIVE_INFINITY;
+    }
+    return nextAskAt(
+      { fresh_for_s: freshForS, last_refresh: /** @type {any} */ (lastRefresh) },
+      askedAt ?? (listState === "current" ? Number.NEGATIVE_INFINITY : null),
+    );
+  }
+
+  /**
+   * Arm the list's next read by itself, if it waits for one or has an ask to come, and
+   * somebody looks at it. Every read ends here, however it ended, so one failed poll does
+   * not end the polling. An ask is decided by the read made when it is due, once that is
+   * answered, so a server that cannot answer is asked nothing.
    */
   function scheduleRead() {
     clearPoll();
-    if (disposed || reading() || !awaitsRead() || !deps.isVisible() || (surfaces === 0 && !shown)) {
+    const waitMs = awaitsRead()
+      ? nextReadMs(POLL_INTERVAL_MS, unansweredReads)
+      : Math.max(POLL_INTERVAL_MS, nextAsk() - deps.now());
+    if (
+      disposed ||
+      activeRead !== null ||
+      waitMs === Number.POSITIVE_INFINITY ||
+      !deps.isVisible() ||
+      (surfaces === 0 && !shown)
+    ) {
       return;
     }
     pollTimer = deps.schedule(
@@ -309,7 +361,7 @@ export function createIssuesController(deps, initial = {}) {
         pollTimer = null;
         void readAgain();
       },
-      nextReadMs(POLL_INTERVAL_MS, unansweredReads),
+      Math.min(MAX_TIMER_DELAY_MS, waitMs),
     );
   }
 
@@ -322,16 +374,30 @@ export function createIssuesController(deps, initial = {}) {
     return error?.more ? readMore() : readWindow({ keepEtag: true, fromPoll: true });
   }
 
-  /** Whether a read of the list is on its way. Its end plans the next. */
-  function reading() {
-    return activeReadAbort !== null || activeMoreAbort !== null;
+  /** Somebody looks at the list again: what came due meanwhile is read now. */
+  function resume() {
+    if (!started || disposed || activeRead !== null) {
+      return;
+    }
+    if (awaitsRead() || nextAsk() <= deps.now()) {
+      void readAgain();
+    } else {
+      scheduleRead();
+    }
   }
 
-  /** Somebody looks at the list again: what it waited to read is read now. */
-  function resume() {
-    if (started && !disposed && !reading() && awaitsRead()) {
-      void readAgain();
-    }
+  /** Begin a read, in place of the one on its way and of the next the list would send. */
+  function beginRead(/** @type {boolean} */ more) {
+    endRead();
+    activeRead = { abort: new AbortController(), more, answeredAsks };
+    return activeRead;
+  }
+
+  /** Let the read on its way go, if there is one: nothing it brings is used. */
+  function endRead() {
+    clearPoll();
+    activeRead?.abort.abort();
+    activeRead = null;
   }
 
   /** The query as the server is sent it, without the window's size: what an answer is for. */
@@ -339,8 +405,11 @@ export function createIssuesController(deps, initial = {}) {
     return formatListQueryParams("issue", query).toString();
   }
 
-  /** @param {Record<string, any>} body @param {{append?: boolean}} [opts] */
-  function applyEnvelope(body, opts = {}) {
+  /**
+   * @param {Record<string, any>} body
+   * @param {NonNullable<typeof activeRead>} [read] The read that brought it, if one did.
+   */
+  function applyEnvelope(body, read) {
     resetError = null;
     error = null;
     unansweredReads = 0;
@@ -369,7 +438,8 @@ export function createIssuesController(deps, initial = {}) {
       listState = body.state;
     }
     reason = typeof body.reason === "string" ? body.reason : null;
-    refreshing = body.refreshing === true;
+    refreshing =
+      body.refreshing === true || (read !== undefined && read.answeredAsks !== answeredAsks);
     backfillCapped = body.backfill_capped === true;
     complete = body.complete === true;
     matched =
@@ -390,6 +460,13 @@ export function createIssuesController(deps, initial = {}) {
     }
     lastRefresh =
       body.last_refresh && typeof body.last_refresh === "object" ? body.last_refresh : null;
+    if (typeof body.fresh_for_s === "number") {
+      freshForS = body.fresh_for_s;
+    }
+    const failed = lastRefresh !== null && lastRefresh.outcome !== "succeeded";
+    if (listState === "current" && !refreshing && !failed) {
+      refreshOwed = false;
+    }
     refreshTiming =
       body.refresh_timing &&
       typeof body.refresh_timing === "object" &&
@@ -399,7 +476,8 @@ export function createIssuesController(deps, initial = {}) {
     nextAfter = typeof body.next_after === "string" ? body.next_after : null;
 
     const incoming = Array.isArray(body.rows) ? body.rows : [];
-    if (opts.append) {
+    const append = read?.more === true;
+    if (append) {
       for (const row of incoming) {
         if (typeof row?.number === "number" && !objectsByNumber.has(row.number)) {
           rows.push(row);
@@ -426,7 +504,7 @@ export function createIssuesController(deps, initial = {}) {
           updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
           title: typeof row.title === "string" ? row.title : undefined,
         })),
-        { append: opts.append === true || hasActiveListFilters("issue", query) },
+        { append: append || hasActiveListFilters("issue", query) },
       );
     }
     if (deps.objects && incoming.length > 0) {
@@ -459,50 +537,45 @@ export function createIssuesController(deps, initial = {}) {
     if (disposed) {
       return;
     }
-    const mine = ++readGeneration;
-    clearPoll();
-    activeReadAbort?.abort();
-    activeMoreAbort?.abort();
-    activeMoreAbort = null;
-    const controller = new AbortController();
-    activeReadAbort = controller;
+    const mine = beginRead(false);
     const limit = opts.fromPoll
       ? Math.min(MAX_POLL_WINDOW_ROWS, Math.max(WINDOW_ROWS, rows.length))
       : WINDOW_ROWS;
     const params = formatListQueryParams("issue", query, { limit });
     const route = `${ISSUES_API_ROUTE}?${params.toString()}`;
+    let answered = false;
     try {
       const res = await deps.request("GET", route, {
         etag: opts.keepEtag ? etag : null,
-        signal: controller.signal,
+        signal: mine.abort.signal,
       });
-      if (disposed || mine !== readGeneration) {
+      if (activeRead !== mine) {
         return;
       }
       if (res.status === 304) {
+        answered = true;
         unansweredReads = 0;
         if (error !== null) {
           error = null;
           notify();
         }
       } else if (res.status === 200 && res.body && typeof res.body === "object") {
+        answered = true;
         etag = res.etag;
-        applyEnvelope(res.body, { append: false });
-        const first = firstAskDue;
-        firstAskDue = false;
-        if (first && (listState === "absent" || listState === "stale") && !refreshing) {
-          void requestRefresh({ background: !shown });
-        }
+        applyEnvelope(res.body, mine);
       } else {
         readUnanswered(unavailableText("The list"));
       }
     } catch {
-      if (!disposed && mine === readGeneration) {
+      if (activeRead === mine) {
         readUnanswered("The server did not answer.");
       }
     } finally {
-      if (mine === readGeneration) {
-        activeReadAbort = null;
+      if (activeRead === mine) {
+        activeRead = null;
+        if (answered && nextAsk() <= deps.now()) {
+          void requestRefresh({ background: !shown });
+        }
         scheduleRead();
       }
     }
@@ -513,6 +586,8 @@ export function createIssuesController(deps, initial = {}) {
     if (disposed || !hasIssuesEnabled || reason === "not_github") {
       return;
     }
+    refreshOwed = true;
+    askedAt = deps.now();
     const mine = ++askGeneration;
     resetError = null;
     asking += 1;
@@ -537,11 +612,10 @@ export function createIssuesController(deps, initial = {}) {
           applyEnvelope(res.body.issues);
           return;
         }
+        answeredAsks += 1;
         notify();
-        if (refreshing) {
-          scheduleRead();
-        } else {
-          void readWindow({ keepEtag: false });
+        if (!refreshing && activeRead === null) {
+          void readAgain();
         }
       } else {
         const code = typeof res.body?.code === "string" ? res.body.code : null;
@@ -555,6 +629,7 @@ export function createIssuesController(deps, initial = {}) {
       asking -= 1;
       if (!disposed) {
         notify();
+        scheduleRead();
       }
     }
   }
@@ -581,16 +656,11 @@ export function createIssuesController(deps, initial = {}) {
     if (disposed) {
       return;
     }
-    clearPoll();
     // A read or an ask on its way is of the data now cleared: its end says nothing of the
     // list.
-    readGeneration += 1;
+    endRead();
     askGeneration += 1;
     unansweredReads = 0;
-    activeReadAbort?.abort();
-    activeReadAbort = null;
-    activeMoreAbort?.abort();
-    activeMoreAbort = null;
     etag = null;
     heldQuery = null;
     nextAfter = null;
@@ -656,18 +726,14 @@ export function createIssuesController(deps, initial = {}) {
   }
 
   /**
-   * Read the window that follows the rows held, in place of a read of it already on its
-   * way. One that brings no answer leaves the rows and the cursor as they are, so the same
-   * window is what is read again.
+   * Read the window that follows the rows held. One that brings no answer leaves the rows
+   * and the cursor as they are, so the same window is what is read again.
    */
   async function readMore() {
     if (disposed || nextAfter === null) {
       return;
     }
-    clearPoll();
-    activeMoreAbort?.abort();
-    const mine = new AbortController();
-    activeMoreAbort = mine;
+    const mine = beginRead(true);
     notify();
     const params = formatListQueryParams("issue", query, {
       limit: WINDOW_ROWS,
@@ -676,8 +742,8 @@ export function createIssuesController(deps, initial = {}) {
     const route = `${ISSUES_API_ROUTE}?${params.toString()}`;
     let moved = false;
     try {
-      const res = await deps.request("GET", route, { signal: mine.signal });
-      if (activeMoreAbort !== mine) {
+      const res = await deps.request("GET", route, { signal: mine.abort.signal });
+      if (activeRead !== mine) {
         return;
       }
       if (res.status === 409 && res.body?.code === "catalog_stale") {
@@ -685,17 +751,17 @@ export function createIssuesController(deps, initial = {}) {
         etag = null;
         moved = true;
       } else if (res.status === 200 && res.body && typeof res.body === "object") {
-        applyEnvelope(res.body, { append: true });
+        applyEnvelope(res.body, mine);
       } else {
         readUnanswered(unavailableText("The list"), true);
       }
     } catch {
-      if (activeMoreAbort === mine) {
+      if (activeRead === mine) {
         readUnanswered("The server did not answer.", true);
       }
     } finally {
-      if (activeMoreAbort === mine) {
-        activeMoreAbort = null;
+      if (activeRead === mine) {
+        activeRead = null;
         notify();
         if (moved) {
           void readWindow({ keepEtag: false });
@@ -708,7 +774,7 @@ export function createIssuesController(deps, initial = {}) {
 
   /** The reader wants the rows after the last one, which one read on its way brings. */
   async function reachedEnd() {
-    if (activeMoreAbort === null) {
+    if (activeRead?.more !== true) {
       await readMore();
     }
   }
@@ -756,7 +822,8 @@ export function createIssuesController(deps, initial = {}) {
       return;
     }
     started = true;
-    firstAskDue = true;
+    refreshOwed = true;
+    askedAt = null;
     void readWindow({ keepEtag: false });
   }
 
@@ -872,8 +939,8 @@ export function createIssuesController(deps, initial = {}) {
       source,
       hasIssuesEnabled,
       refreshing: working,
-      loadingMore: activeMoreAbort !== null,
-      canLoadMore: nextAfter !== null && activeMoreAbort === null,
+      loadingMore: activeRead?.more === true,
+      canLoadMore: nextAfter !== null && activeRead?.more !== true,
       backfillCapped,
       complete,
       matched: another ? null : matched,
@@ -930,12 +997,8 @@ export function createIssuesController(deps, initial = {}) {
     dispose() {
       disposed = true;
       unsubscribeSavedData();
-      clearPoll();
+      endRead();
       clearPrefetch();
-      activeReadAbort?.abort();
-      activeReadAbort = null;
-      activeMoreAbort?.abort();
-      activeMoreAbort = null;
       listeners.clear();
     },
   });
@@ -984,6 +1047,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       request: issuesRequest(mb, signal),
       schedule: (fn, delayMs) => window.setTimeout(fn, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
+      now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
       formatInteger: (value) =>
         typeof mb.formatInteger === "function" ? mb.formatInteger(value) : String(value),

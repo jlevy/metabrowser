@@ -571,6 +571,26 @@ $ node tests/dom/github-issue-unanswered-session.js
       "can_refresh": true
     }
   },
+  "a read is on its way when the reader presses Refresh": {
+    "pressed": {
+      "asked": [
+        " 31 s ask, as the reader -> started",
+        " 31 s given up: read"
+      ],
+      "state": "stale",
+      "issue": "Issue, edition 1",
+      "refreshing": true,
+      "can_refresh": false
+    },
+    "at_last": {
+      "asked": [
+        " 32 s read -> current"
+      ],
+      "state": "current",
+      "issue": "Issue, edition 2",
+      "can_refresh": true
+    }
+  },
   "ten minutes with nothing wrong": {
     "ten_minutes": {
       "reads": 20,

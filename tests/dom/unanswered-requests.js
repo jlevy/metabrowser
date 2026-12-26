@@ -52,6 +52,8 @@ function recordRequests({ clock, bounded }) {
     /** How each request `faulty` picks goes without an answer, or null while none does. */
     fault: /** @type {string | null} */ (null),
     faulty: (_request) => true,
+    /** How many seconds the answer to a request takes. It says how things were when sent. */
+    late: (_request) => 0,
     log: /** @type {{at: number, line: string}[]} */ ([]),
     note(line) {
       const at = (clock.now() - from) / 1000;
@@ -60,6 +62,28 @@ function recordRequests({ clock, bounded }) {
     /** Note *what* was sent under *signal*, saying so if no deadline ends it. */
     sent(what, signal, outcome) {
       server.note(`${what}${bounded(signal) ? "" : " (no deadline)"} -> ${outcome}`);
+    },
+    /** What `fetch` gives for a request *answered* so: at once, or `late` seconds after. */
+    answer(request, what, signal, answered) {
+      const seconds = server.late(request);
+      if (seconds === 0) {
+        return Promise.resolve(answered);
+      }
+      return new Promise((resolve, reject) => {
+        const arrives = clock.setTimeout(() => {
+          server.note(`the answer arrives: ${what}`);
+          resolve(answered);
+        }, seconds * 1000);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clock.clearTimeout(arrives);
+            server.note(`given up: ${what}`);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
     },
     /** What `fetch` gives for a request with no answer, or null when the routes have one. */
     unanswered(request, what, signal) {

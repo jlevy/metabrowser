@@ -878,6 +878,8 @@ export function createIssueController(deps, options) {
             ? /** @type {IssueEnvelope} */ (answer.issue)
             : null;
         if (returnedIssue !== null) {
+          // A read still on its way was sent before this, and says less.
+          inflight?.abort();
           const merged =
             returnedIssue.record_held === true && envelope?.record
               ? { ...returnedIssue, record: envelope.record }

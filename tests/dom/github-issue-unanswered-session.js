@@ -28,6 +28,8 @@ const JOB_MS = 800;
 const MINUTES = 60;
 /** Past the page's first ask and the job it starts. */
 const FIRST_ASK_ENDS_S = 5;
+/** Past the page's first slow read, half a second after its first ask, by less than one. */
+const SLOW_READ_SENT_S = 31;
 /** Past the deadline of an ask never answered. */
 const ASK_ENDS_S = 31;
 /** Past the poll that finds an ask due, and its job: at most this long after a window. */
@@ -140,7 +142,8 @@ function createServer({ clock, bounded }) {
     const what = method === "GET" ? "read" : body.retry ? "ask, as the reader" : "ask by itself";
     const signal = init.signal ?? null;
     const say = (outcome) => server.sent(what, signal, outcome.replace("_", " "));
-    const none = server.unanswered({ method, route }, what, signal);
+    const request = { method, route };
+    const none = server.unanswered(request, what, signal);
     if (none !== null) {
       return none;
     }
@@ -168,10 +171,10 @@ function createServer({ clock, bounded }) {
     };
     if (init.headers?.["If-None-Match"] === etag) {
       say("304");
-      return response(304, null, headers);
+      return server.answer(request, what, signal, response(304, null, headers));
     }
     say(answer.state);
-    return response(200, answer, headers);
+    return server.answer(request, what, signal, response(200, answer, headers));
   }
 
   return Object.assign(server, { endJob, fetch });
@@ -441,6 +444,21 @@ async function asks({ clock, open }) {
       const again = told.look();
       told.close();
       return { first, again };
+    })(),
+    "a read is on its way when the reader presses Refresh": await (async () => {
+      const told = await open();
+      await told.pass(FIRST_ASK_ENDS_S);
+      told.server.late = ({ method }) => (method === "GET" ? 1 : 0);
+      await told.pass(SLOW_READ_SENT_S - FIRST_ASK_ENDS_S);
+      told.look();
+      changed(told.server);
+      told.server.late = () => 0;
+      await told.refresh();
+      const pressed = told.look();
+      await told.pass(FIRST_ASK_ENDS_S);
+      const at_last = told.look();
+      told.close();
+      return { pressed, at_last };
     })(),
     "ten minutes with nothing wrong": await (async () => {
       const told = await open();
