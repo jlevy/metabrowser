@@ -1774,8 +1774,10 @@ def test_a_write_that_waited_for_a_use_of_the_catalog_says_to_retry_and_names_no
             asyncio.run(refresh_pull_list(repository, "all", retry=True))
     assert caught.value.state == "cache_unwritable"
     message = str(caught.value)
-    assert message.startswith("the pull-request list could not be written to the cache: ")
-    assert message.endswith(". Retry in a moment") and "cache-clear" not in message
+    assert message == (
+        "the pull-request list could not be written to the cache: the saved data stayed in "
+        "use. Retry in a moment"
+    )
     assert asyncio.run(refresh_pull_list(repository, "all", retry=True)).cached["all"] == 2
 
 
