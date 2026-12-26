@@ -68,7 +68,6 @@ import sqlite3
 import threading
 import unicodedata
 import uuid
-import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
@@ -81,6 +80,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 
 from metabrowser import sqlite_access
 from metabrowser.builtin_plugins.github import provider_seed
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, ends_at, left_s
 from metabrowser.builtin_plugins.github.pull_list import (
     ListedRepository,
     PullListRow,
@@ -106,6 +106,8 @@ from metabrowser.cache.local_sqlite import (
     EmptyDatabaseError,
     NotSqliteDatabaseError,
     OversizedUnrecoveredWalError,
+    ReadRaceError,
+    ReadTurnError,
     UnownedLogError,
     run_retried_read,
 )
@@ -907,13 +909,17 @@ def _database_at(
     read_opcodes: int = 100_000,
     private_copy: bool = True,
     in_place: bool = False,
+    turn_until: float | None = None,
 ) -> Generator[sqlite3.Connection]:
     """:func:`_database` for the catalog at *relative* below *home*.
 
     This build's own, or the one another version keeps, which only a read ever opens
     (:func:`_look_at_candidate`, :func:`_read`). *private_copy* false reads it only where
-    it stands, and *in_place* reads a log nobody owns where it stands before it copies
-    (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`).
+    it stands, *in_place* reads a log nobody owns where it stands before it copies, and
+    *turn_until* is how long a read waits for another thread of this process to be done
+    with it (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`):
+    with none given, until the wait it is in ends (:mod:`.catalog_wait`), or as long as
+    the pool lets a read made alone.
     """
     try:
         if write:
@@ -936,6 +942,7 @@ def _database_at(
                 inspect_header=_inspect_catalog_header,
                 private_copy=private_copy,
                 in_place=in_place,
+                turn_until=ends_at() if turn_until is None else turn_until,
             ) as connection:
                 yield connection
     except NotSqliteDatabaseError as exc:
@@ -972,95 +979,53 @@ def _read[T](
     stand in: for a check of the cache, which looks at every source and must write to
     none. *stand_in* false lets it be born and reads only this build's own: for a
     question about the catalog a write is about to touch.
+
+    A catalog in use, this build's or the one that would stand in, that was not read in
+    the time a read waits raises :class:`~metabrowser.cache.local_sqlite.ReadRaceError`
+    and is logged here, since most callers answer it as they answer no catalog. In a wait
+    that several reads share (:mod:`.catalog_wait`), every wait here ends when that one
+    does, and it raises :class:`~.catalog_wait.CatalogBusyError`, which none of them does.
     """
 
     def attempt() -> T:
         return run_retried_read(
-            lambda: _database(home, slug, write=False, read_opcodes=read_opcodes), fn
+            lambda: _database(home, slug, write=False, read_opcodes=read_opcodes),
+            fn,
+            deadline=ends_at(),
         )
 
+    def answer() -> T:
+        try:
+            return attempt()
+        except FileNotFoundError:
+            if not carry:
+                raise
+            born = _born(
+                home, slug, wait_s=lambda: left_s(provider_seed.SEED_READ_WAIT_S), creating=False
+            )
+            standing = (
+                provider_seed.stand_in(home, slug, look=_look_where_it_stands)
+                if stand_in and not born
+                else None
+            )
+            if not born and standing is None:
+                raise
+        if standing is None:
+            return attempt()
+        try:
+            return _read_at(home, standing.catalog, fn, read_opcodes=read_opcodes, in_place=True)
+        except (NewerCatalogError, UnknownCatalogError, CatalogUnusableError) as exc:
+            # What stood in when it was looked at no longer does, and it is not this
+            # build's catalog to refuse: this build's store has none.
+            raise FileNotFoundError(errno.ENOENT, "the catalog does not exist") from exc
+
     try:
-        return attempt()
-    except FileNotFoundError:
-        if not carry:
+        return answer()
+    except ReadRaceError as exc:
+        log.info("the catalog of %s is in use and was not read: %s", slug, exc)
+        if ends_at() is None:
             raise
-        born = _born(home, slug, wait_s=provider_seed.SEED_READ_WAIT_S, creating=False)
-        standing = (
-            provider_seed.stand_in(home, slug, look=_look_where_it_stands)
-            if stand_in and not born
-            else None
-        )
-        if not born and standing is None:
-            raise
-    if standing is None:
-        return attempt()
-    try:
-        return _read_at(home, standing.catalog, fn, read_opcodes=read_opcodes, in_place=True)
-    except (NewerCatalogError, UnknownCatalogError, CatalogUnusableError) as exc:
-        # What stood in when it was looked at no longer does, and it is not this
-        # build's catalog to refuse: this build's store has none.
-        raise FileNotFoundError(errno.ENOENT, "the catalog does not exist") from exc
-
-
-class _Turn:
-    """One thread's turn at a catalog another version keeps (:func:`_alone_at`)."""
-
-    __slots__ = ("__weakref__", "lock")
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-
-
-# A turn for each catalog a thread is at or waits for, and for no other: one is dropped
-# when the last thread lets go of it.
-_turns_guard = threading.Lock()
-_turns: weakref.WeakValueDictionary[tuple[str, str], _Turn] = weakref.WeakValueDictionary()
-
-
-def _no_turns_in_a_child() -> None:
-    # A turn another thread held at the fork would never be given up in the child.
-    global _turns_guard, _turns
-    _turns_guard = threading.Lock()
-    _turns = weakref.WeakValueDictionary()
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_no_turns_in_a_child)
-
-
-@contextlib.contextmanager
-def _alone_at(home: Path, relative: str) -> Generator[None]:
-    """Hold this process's one turn at the catalog another version keeps at *relative*.
-
-    Every read this build makes of such a catalog holds it: the look, the copy, and a
-    read that answers from it. A read of a catalog this process has not opened looks at
-    its files first, which opens and closes descriptors on them, and closing any
-    descriptor of a file drops every lock the process holds on that file. Among those
-    are SQLite's own, under a connection another thread has open on the same catalog
-    while its owner is live, and they are what keeps that owner's checkpoint from moving
-    pages under the read. A read so robbed answers wrongly once; a carry would keep a
-    copy torn between two moments for good. So no thread looks at one while another
-    reads it.
-
-    Measured 2026-12-25 on SQLite 3.55.0 and Linux: a reader's open transaction stops
-    its live owner's ``wal_checkpoint(TRUNCATE)`` (busy), and no longer does once the
-    reader's process has opened and closed a descriptor on the catalog, its log, and
-    the log's index (the checkpoint then completes and empties the log).
-
-    Reads of this build's own catalog take no such turn. Once this process has written
-    it, the pool keeps one connection to it and looks at no file
-    (:mod:`metabrowser.cache.local_sqlite`). Before that, two of this process's reads of
-    it can cross in the same way, as on every build before this one, and what such a
-    read answers is not kept.
-    """
-
-    key = (str(home), relative)
-    with _turns_guard:
-        turn = _turns.get(key)
-        if turn is None:
-            turn = _turns[key] = _Turn()
-    with turn.lock:
-        yield
+        raise CatalogBusyError from exc
 
 
 def _read_at[T](
@@ -1071,24 +1036,30 @@ def _read_at[T](
     read_opcodes: int = 100_000,
     private_copy: bool = True,
     in_place: bool = False,
+    turn_until: float | None = None,
 ) -> T:
     """Run *fn* on a read connection to a catalog another version keeps, at *relative*.
 
-    The connection and the retries of :func:`_read`, and nothing of its birth, as the
-    one thread of this process that is at that catalog (:func:`_alone_at`).
+    The connection and the retries of :func:`_read`, and nothing of its birth. A read
+    given *turn_until* is a carry's, which tries a catalog again by its own count, so
+    its retries are the pool's and do not go on until a shared wait ends. The pool
+    reads a catalog this process has not written as the one thread that is at it
+    (:meth:`~metabrowser.cache.local_sqlite.LocalSqlitePool.read_connection`), which is every
+    read of another version's and, until this process first writes it, of this build's.
     """
-    with _alone_at(home, relative):
-        return run_retried_read(
-            lambda: _database_at(
-                home,
-                relative,
-                write=False,
-                read_opcodes=read_opcodes,
-                private_copy=private_copy,
-                in_place=in_place,
-            ),
-            fn,
-        )
+    return run_retried_read(
+        lambda: _database_at(
+            home,
+            relative,
+            write=False,
+            read_opcodes=read_opcodes,
+            private_copy=private_copy,
+            in_place=in_place,
+            turn_until=turn_until,
+        ),
+        fn,
+        deadline=ends_at() if turn_until is None else None,
+    )
 
 
 def _write_tx[T](home: Path, slug: str, fn: Callable[[sqlite3.Connection], T]) -> T:
@@ -1605,7 +1576,11 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
     """Prepare an existing v1/v3/v4/v5/v6/v7/v8 cache locally. Return whether the current schema is ready.
 
     It asks about this build's own catalog, which the upgrade then writes, and never
-    about an earlier store a read would answer from.
+    about an earlier store a read would answer from. A catalog that no read can tell the
+    contents of until something opens it for writing
+    (:class:`~metabrowser.cache.local_sqlite.UnownedLogError`: its writer died inside a
+    transaction, for one) is opened so here, whatever its version. So the list a crash
+    left is there at the next read of it, and a refresh finds it before it asks GitHub.
     """
     try:
 
@@ -1619,6 +1594,8 @@ def upgrade_catalog(repository: ListedRepository) -> bool:
         ready, should_upgrade = _read(repository.home, repository.slug, inspect, stand_in=False)
         if ready or not should_upgrade:
             return ready
+    except UnownedLogError as exc:
+        log.info("the catalog of %s is opened for writing to be read: %s", repository.slug, exc)
     except (FileNotFoundError, CatalogUnusableError, OversizedUnrecoveredWalError):
         # The normal publication path initializes a missing or unusable cache.
         return False
@@ -2540,7 +2517,7 @@ def _bear(home: Path, slug: str) -> None:
     fails, creates nothing, and leaves the store unborn.
     """
 
-    _born(home, slug, wait_s=DIR_LOCK_TIMEOUT_S, creating=True)
+    _born(home, slug, wait_s=lambda: DIR_LOCK_TIMEOUT_S, creating=True)
 
 
 def _initialize_path(home: Path, slug: str) -> None:
@@ -2553,7 +2530,7 @@ def _initialize_path(home: Path, slug: str) -> None:
     LOCAL_SQLITE_POOL.ensure_initialized(home, _relative(slug), _empty_catalog)
 
 
-def _born(home: Path, slug: str, *, wait_s: float, creating: bool) -> bool:
+def _born(home: Path, slug: str, *, wait_s: Callable[[], float], creating: bool) -> bool:
     """Let this build's store be born, and say whether it has a catalog to read now.
 
     :func:`~.provider_seed.ensure_born` with what a catalog is: which one this build can
@@ -2597,15 +2574,24 @@ def _candidate_busy(exc: sqlite3.Error | OSError) -> provider_seed.CarryDeferred
     The candidate's owner is writing it or holds it locked, a journal lies beside it
     that cannot be rolled back in a copy, or its files cannot be opened or read: each is
     :class:`~.provider_seed.CandidateBusyError`, which counts against the candidate while
-    its files stay as they are. Two are conditions of this process and count against
-    nothing: no memory is ``None``, for the caller to raise as it is, and no room is
-    a plain :class:`~.provider_seed.CarryDeferredError`.
+    its files stay as they are. Three are conditions of this process and count against
+    nothing. No memory is ``None``, for the caller to raise as it is. No room is a plain
+    :class:`~.provider_seed.CarryDeferredError`. A read that waited its time for another
+    thread of this process to be done with the candidate
+    (:class:`~metabrowser.cache.local_sqlite.ReadTurnError`) is a
+    :class:`~.provider_seed.CarryWaitsError`: a copy being made of a large catalog holds
+    its turn that long, the candidate is as good as it was, and the wait ends by itself.
 
     The reason given is a sentence of this module's. It reaches a reader in a refresh's
     message, and the exception's text can name a file below the home, so the exception
     is the caller's cause and no part of the sentence.
     """
 
+    if isinstance(exc, ReadTurnError):
+        return provider_seed.CarryWaitsError(
+            errno.EAGAIN,
+            "what an earlier version saved is still being read and cannot be carried over yet",
+        )
     if isinstance(exc, sqlite3.Error):
         code: object = getattr(exc, "sqlite_errorcode", None)
         primary = code & 0xFF if type(code) is int else None
@@ -2644,7 +2630,7 @@ def _fetched(state: CatalogState | None) -> provider_seed.Carriable:
 
 
 def _look_at_candidate(
-    home: Path, relative: str
+    home: Path, relative: str, until: float
 ) -> provider_seed.Carriable | provider_seed.Unread | None:
     """Whether this build can carry the catalog at *relative*, and when its list was fetched.
 
@@ -2656,12 +2642,17 @@ def _look_at_candidate(
     transaction and left its journal: it is read from its copy
     (:func:`_stage_candidate`), never from one in the temporary folder, so nothing but
     the candidate is touched here and a failure is the candidate's alone
-    (:func:`_candidate_busy`).
+    (:func:`_candidate_busy`). The look waits until *until* for another thread of this
+    process to be done with the candidate (:func:`~.provider_seed.ensure_born`).
     """
 
     try:
         state = _read_at(
-            home, relative, lambda db: _state(db, allow_previous=True), private_copy=False
+            home,
+            relative,
+            lambda db: _state(db, allow_previous=True),
+            private_copy=False,
+            turn_until=until,
         )
     except UnownedLogError:
         return provider_seed.UNREAD
@@ -2702,7 +2693,7 @@ def _look_where_it_stands(home: Path, relative: str) -> provider_seed.Carriable 
 
 
 def _stage_candidate(
-    home: Path, candidate: provider_seed.Candidate, staged: str
+    home: Path, candidate: provider_seed.Candidate, staged: str, until: float
 ) -> provider_seed.Carriable | None:
     """Write the catalog *candidate* names to the file *staged*, as it stands, and say what it is.
 
@@ -2724,22 +2715,23 @@ def _stage_candidate(
     the caller's to remove. The pool says whose a failure of the copy is. One of
     reading the candidate is raised as :func:`_candidate_busy` has it. One of writing
     the copy is this build's own: :class:`~.provider_seed.CarryDeferredError` when the
-    disk has no room, and any other as it is.
+    disk has no room, and any other as it is. The copy waits until *until* for another
+    thread of this process to be done with the candidate.
     """
 
     target = home / staged
     try:
-        with _alone_at(home, candidate.catalog):
-            LOCAL_SQLITE_POOL.copy_database(
-                home,
-                candidate.catalog,
-                staged,
-                max_bytes=provider_seed.SEED_CATALOG_MAX_BYTES,
-                admit=lambda db: _state(db, allow_previous=True),
-                value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
-                cache_kib=_CATALOG_CACHE_KIB,
-                inspect_header=_inspect_catalog_header,
-            )
+        LOCAL_SQLITE_POOL.copy_database(
+            home,
+            candidate.catalog,
+            staged,
+            max_bytes=provider_seed.SEED_CATALOG_MAX_BYTES,
+            admit=lambda db: _state(db, allow_previous=True),
+            value_max_bytes=_CATALOG_VALUE_MAX_BYTES,
+            cache_kib=_CATALOG_CACHE_KIB,
+            inspect_header=_inspect_catalog_header,
+            turn_until=until,
+        )
     except _NOT_CARRIED:
         return None
     except CopyTargetError as exc:

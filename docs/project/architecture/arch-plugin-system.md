@@ -363,7 +363,9 @@ and the measurements behind them are
   `sqlite_access.py`, run cold `0 -> 1` `O_NOFOLLOW` admission before SQLite opens a
   descriptor, and perform hot per-call privacy checks through FD-free
   `PrivateDirectory.verify_entry` so no extra `open()` or `close()` drops SQLite’s WAL
-  POSIX locks.
+  POSIX locks. Reads of a database the process keeps no pooled connection to, copies of
+  its files, and snapshots look at its files first, and take turns within the process
+  for the same reason.
 - **Evidence.** `tests/test_sqlite_guest_access.py` runs each case of
   `tests/sqlite_guest_scenarios.py` with a real owner in another process, as an
   unprivileged user, and compares the folder before and after;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import signal
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from metabrowser.cache.local_sqlite import (
     DirLockTimeoutError,
     OversizedUnrecoveredWalError,
     ReadRaceError,
+    ReadTurnError,
     UnownedLogError,
 )
 from metabrowser.home import PrivateStorageError, ensure_private_directory, open_private_file
@@ -1345,29 +1347,100 @@ def test_copy_database_leaves_alone_a_journal_that_names_another_file(
     assert not Path(f"{home / target}-journal").exists()
 
 
+def _waited_for_nobody(_seconds: float) -> None:
+    raise AssertionError("the read waited, and nobody is at the database")
+
+
+@pytest.mark.parametrize("asking", [{}, {"private_copy": False}, {"in_place": True}], ids=str)
 @pytest.mark.usefixtures("leases_released", "settled")
-def test_a_read_that_may_not_copy_says_the_journal_is_unowned(
-    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+def test_a_read_of_a_database_its_writer_died_in_does_not_say_it_is_in_use(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, asking: dict[str, Any]
 ) -> None:
-    """Only a caller that copies the database hears it; every other read waits as for a writer."""
+    """A journal whose writer is gone is not waited for, whatever the read asks.
+
+    While the writer lives its database is in use, and a read says so when its tries
+    end. Killed, it leaves a journal that only an open that may write rolls back, so no
+    wait ends that state: a read says at once that nobody owns the journal, and changes
+    nothing. The next write is such an open, and what was last committed is read after it.
+    """
 
     home, relative, _target = theirs
-    monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
-
-    def count(db: sqlite3.Connection) -> int:
-        return db.execute("SELECT count(*) FROM made").fetchone()[0]
-
-    with (
-        left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED),
-        pytest.raises(ReadRaceError),
-    ):
-        LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
+    with monkeypatch.context() as brief:
+        brief.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
+        with (
+            left_in_the_middle_of_a_write(home / relative, _NEVER_COMMITTED),
+            pytest.raises(ReadRaceError),
+        ):
+            LOCAL_SQLITE_POOL.read(home, relative, _made_in, **asking)
     before = _fingerprint(home)
-    with pytest.raises(UnownedLogError):
-        LOCAL_SQLITE_POOL.read(home, relative, count, private_copy=False)
-    with pytest.raises(ReadRaceError):
-        LOCAL_SQLITE_POOL.read(home, relative, count)
+    with monkeypatch.context() as waits:
+        waits.setattr(local_sqlite, "_sleep_cancelable", _waited_for_nobody)
+        with pytest.raises(UnownedLogError):
+            LOCAL_SQLITE_POOL.read(home, relative, _made_in, **asking)
     assert _fingerprint(home) == before
+
+    LOCAL_SQLITE_POOL.write_transaction(
+        home, relative, lambda db: db.execute("INSERT INTO made VALUES (7)")
+    )
+    assert LOCAL_SQLITE_POOL.read(home, relative, _made_in, **asking) == [0, 1, 2, 7]
+
+
+@pytest.mark.usefixtures("leases_released", "settled")
+def test_a_writer_that_ends_as_it_is_looked_for_is_not_taken_for_a_dead_one(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A journal seen, and then no lock, is a commit that ended in between.
+
+    A writer takes its journal away before it lets its lock go. A read that saw the
+    first and then no lock reads again, and answers what the writer committed.
+    """
+
+    home, relative, _target = theirs
+    journal = Path(f"{home / relative}-journal")
+    os.close(os.open(journal, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    journal.write_bytes(sqlite_access.JOURNAL_MAGIC)
+    asked: list[int] = []
+
+    def ends(main_fd: int) -> bool:
+        asked.append(main_fd)
+        journal.unlink()
+        return False
+
+    monkeypatch.setattr(sqlite_access, "_held_for_writing", ends)
+    assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == [0, 1, 2]
+    assert len(asked) == 1
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_read_with_no_room_for_its_private_copy_does_not_say_the_database_is_in_use(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The temporary folder's disk is not the database's owner, and no wait for one frees it.
+
+    A stopped server leaves a log that is read from a private copy until this process
+    first writes. With no room for that copy a read says so at once, and the write,
+    which needs none, is made: from then on the database is read where it stands.
+    """
+
+    home, relative, _target = theirs
+
+    def full(_obs: sqlite_access.Observation, _scratch: Path) -> Path:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    with _left(home, relative, "left by an owner that was killed, with rows in the log") as rows:
+        monkeypatch.setattr(sqlite_access, "_private_copy", full)
+        with monkeypatch.context() as waits:
+            waits.setattr(local_sqlite, "_sleep_cancelable", _waited_for_nobody)
+            with pytest.raises(UnownedLogError) as told:
+                LOCAL_SQLITE_POOL.read(home, relative, _made_in)
+        assert told.value.errno == errno.ENOSPC
+        LOCAL_SQLITE_POOL.write_transaction(
+            home,
+            relative,
+            lambda db: db.execute("INSERT INTO made VALUES (7)"),
+            admit_write=lambda _db: None,
+        )
+        assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == sorted([*rows, 7])
 
 
 @pytest.mark.usefixtures("leases_released")
@@ -1398,3 +1471,573 @@ def test_copy_database_makes_the_copy_again_when_the_source_changed_under_it(
         monkeypatch.setattr(local_sqlite, "_READ_RETRY_BUDGET_S", 0.05)
         with pytest.raises(ReadRaceError):
             LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)
+
+
+# ── One thread at a time at a database the pool keeps no connection to ───────────────
+#
+# Looking at a database's files opens and closes descriptors on them, and closing any
+# descriptor of a file drops every lock the process holds on that file, SQLite's among
+# them. A read beside a live owner counts on those locks: they keep the owner's
+# checkpoint from moving pages the read has yet to fetch. So the looks one process takes
+# at a database it has not written take turns.
+
+# An owner with a table of its own in the log and nothing of `made` there, so that a read
+# begun now fetches `made` from the main file. Asked, it commits a row to `made` and
+# checkpoints as far as the readers it can see allow.
+_AT_WORK = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=0.2)
+assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("CREATE TABLE beside (n)")
+print("ready", flush=True)
+sys.stdin.readline()
+db.execute("INSERT INTO made VALUES (100)")
+print(*db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone(), flush=True)
+sys.stdin.readline()
+"""
+
+
+def _copied(home: Path, relative: str, target: str) -> list[int]:
+    LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20)
+    return _made(home / target)
+
+
+def _exported(home: Path, relative: str, _target: str) -> list[int]:
+    destination = home.parent / "exported.sqlite3"
+    LOCAL_SQLITE_POOL.export_snapshot(home, relative, destination)
+    return _made(destination)
+
+
+def _written(home: Path, relative: str, _target: str) -> list[int]:
+    LOCAL_SQLITE_POOL.write_transaction(
+        home, relative, lambda db: db.execute("INSERT INTO made VALUES (7)")
+    )
+    return LOCAL_SQLITE_POOL.read(home, relative, _made_in)
+
+
+# Every look the pool takes at a database it keeps no connection to, with the rows found.
+_LOOKS: dict[str, Callable[[Path, str, str], list[int]]] = {
+    "a read": lambda home, relative, _target: LOCAL_SQLITE_POOL.read(home, relative, _made_in),
+    "a copy": _copied,
+    "a snapshot": _exported,
+}
+
+
+def _in_a_thread(answers: dict[str, Any], name: str, act: Callable[[], object]) -> threading.Thread:
+    """Start a thread of this test's scope that leaves what *act* answers or raises at *name*."""
+
+    def run() -> None:
+        try:
+            answers[name] = act()
+        except BaseException as exc:
+            answers[name] = exc
+
+    thread = threading.Thread(target=bound_cache_worker(run), name=name, daemon=True)
+    thread.start()
+    return thread
+
+
+@pytest.mark.parametrize(
+    ("second", "meanwhile"),
+    [*((look, "nothing else") for look in _LOOKS), ("a read", "the pool is asked to close it")],
+)
+@pytest.mark.usefixtures("leases_released")
+def test_a_read_is_one_moment_whatever_else_its_process_looks_at_meanwhile(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, second: str, meanwhile: str
+) -> None:
+    """A read beside a live owner answers as of when it began, with a second look under way.
+
+    The read begins, and has yet to fetch the table it will answer with. Another thread
+    then looks at the database, the owner commits a row to that table and checkpoints,
+    and the read fetches the table. It answers without the row: the owner's checkpoint
+    left that page in the log, because the read's locks were still held. The second
+    look, made once the read is done, finds the row. A close of the database asked for
+    in between changes none of it, though the pool then keeps the two under two slots.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 40.0)  # the test is no race
+    reading, go = threading.Event(), threading.Event()
+    answers: dict[str, Any] = {}
+
+    def held(db: sqlite3.Connection) -> list[int]:
+        db.execute("BEGIN")
+        db.execute("SELECT count(*) FROM beside").fetchone()
+        reading.set()
+        assert go.wait(30)
+        return _made_in(db)
+
+    owner = subprocess.Popen(
+        [sys.executable, "-c", _AT_WORK, str(home / relative)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    threads: list[threading.Thread] = []
+    try:
+        assert owner.stdout is not None and owner.stdin is not None
+        assert owner.stdout.readline().strip() == "ready", owner.communicate(timeout=10)
+        read = lambda: LOCAL_SQLITE_POOL.read(home, relative, held)
+        threads.append(_in_a_thread(answers, "first", read))
+        try:
+            assert reading.wait(10), answers
+            if meanwhile == "the pool is asked to close it":
+                close = lambda: LOCAL_SQLITE_POOL.close_database(home, relative)
+                threads.append(_in_a_thread(answers, "close", close))
+                threads[-1].join(0.2)  # long enough to have begun; it ends with the read
+            look = lambda: _LOOKS[second](home, relative, target)
+            threads.append(_in_a_thread(answers, "second", look))
+            threads[-1].join(0.5)  # long enough to have looked, were it not waiting its turn
+            owner.stdin.write("\n")
+            owner.stdin.flush()
+            assert len(owner.stdout.readline().split()) == 3, owner.communicate(timeout=10)
+        finally:
+            go.set()
+            for thread in threads:
+                thread.join(10)
+    finally:
+        owner.kill()
+        owner.communicate(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+    answers.pop("close", None)
+    assert answers == {"first": [0, 1, 2], "second": [0, 1, 2, 100]}
+
+
+@pytest.mark.parametrize("second", _LOOKS)
+@pytest.mark.usefixtures("leases_released")
+def test_a_look_that_cannot_have_its_turn_says_the_database_is_in_use(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """The wait for a turn ends, and a look that gave up holds nothing up afterwards.
+
+    A read that its database's owner holds up would otherwise hold every later look of
+    the process behind it, one after another. Once the first is done the database is
+    read again, and written: a look that gave up is no longer counted among the reads a
+    writer's first open waits for.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.2)
+    reading, done = threading.Event(), threading.Event()
+    answers: dict[str, Any] = {}
+
+    def held(db: sqlite3.Connection) -> list[int]:
+        reading.set()
+        assert done.wait(30)
+        return _made_in(db)
+
+    first = _in_a_thread(answers, "first", lambda: LOCAL_SQLITE_POOL.read(home, relative, held))
+    try:
+        assert reading.wait(10), answers
+        with pytest.raises(ReadRaceError):
+            _LOOKS[second](home, relative, target)
+    finally:
+        done.set()
+        first.join(10)
+    assert answers == {"first": [0, 1, 2]}
+    assert _LOOKS[second](home, relative, target) == [0, 1, 2]
+
+    def write() -> list[int]:
+        LOCAL_SQLITE_POOL.write_transaction(
+            home, relative, lambda db: db.execute("INSERT INTO made VALUES (7)")
+        )
+        return LOCAL_SQLITE_POOL.read(home, relative, _made_in)
+
+    _in_a_thread(answers, "writer", write).join(10)
+    assert answers.get("writer") == [0, 1, 2, 7]
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_read_inside_a_read_on_one_thread_does_not_wait_for_itself(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Taking turns added no way for a thread to hold itself up.
+
+    Such a read is one a caller must not make, since its look robs the read around it
+    as another thread's would. It answered before reads took turns, and still does.
+    """
+
+    home, relative, _target = theirs
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.2)
+
+    def outer(db: sqlite3.Connection) -> tuple[list[int], list[int]]:
+        return _made_in(db), LOCAL_SQLITE_POOL.read(home, relative, _made_in)
+
+    assert LOCAL_SQLITE_POOL.read(home, relative, outer) == ([0, 1, 2], [0, 1, 2])
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_read_that_meets_the_pool_closing_its_connection_reads_the_database(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A database closed a moment ago is there, and is read, with no look outside a turn.
+
+    The read comes for a database this process has written, just before the pool has a
+    connection to it, and finds one when it goes to count itself among the reads with
+    none. The pool closes that connection before the read can use it. The read starts
+    over and answers.
+    """
+
+    home, relative, _target = theirs
+    LOCAL_SQLITE_POOL.write_transaction(
+        home, relative, lambda db: db.execute("INSERT INTO made VALUES (7)")
+    )
+    pool = type(LOCAL_SQLITE_POOL)
+    lookup, enter = pool._lookup_slot, pool._enter_ephemeral_read  # pyright: ignore[reportPrivateUsage]
+    staged: list[str] = []
+
+    def not_yet(self: Any, home: Path, relative_path: str) -> Any:
+        if not staged:
+            staged.append("the read came before the connection")
+            return None
+        return lookup(self, home, relative_path)
+
+    def then_closed(self: Any, home: Path, relative_path: str, until: float | None) -> Any:
+        slot = enter(self, home, relative_path, until)
+        if slot is None and len(staged) == 1:
+            staged.append("the connection was closed under the read")
+            self.close_database(home, relative_path)
+        return slot
+
+    monkeypatch.setattr(pool, "_lookup_slot", not_yet)
+    monkeypatch.setattr(pool, "_enter_ephemeral_read", then_closed)
+    assert LOCAL_SQLITE_POOL.read(home, relative, _made_in) == [0, 1, 2, 7]
+    assert len(staged) == 2
+
+
+# ── A writer's first open, and the looks it waits for ────────────────────────────────────
+
+# A writer's connection is the pool's first to a database, and the process then counts on
+# its locks: another process must not begin a write under it. A look at the files that
+# ends once the writer has them drops those locks. So a writer's first open waits for
+# every look under way and for every one in line for its turn.
+
+# Another process beside a database this process has open. Asked "held", it says whether
+# a live connection holds the log's index, which is what this product asks before it
+# takes a log for one nobody owns. Asked anything else, it says whether a write could
+# begin there now.
+_BESIDE = """
+import sqlite3, sys
+from pathlib import Path
+from metabrowser import sqlite_access
+
+database = Path(sys.argv[1])
+print("ready", flush=True)
+for asked in sys.stdin:
+    if asked.strip() == "held":
+        index = sqlite_access.sidecar(database, "-shm")
+        print("held" if sqlite_access._shm_in_use(index) else "free", flush=True)
+        continue
+    db = sqlite3.connect(database, isolation_level=None, timeout=0)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as error:
+        print("busy" if "locked" in str(error) else repr(error), flush=True)
+    else:
+        db.execute("ROLLBACK")
+        print("began", flush=True)
+    finally:
+        db.close()
+"""
+
+
+@contextlib.contextmanager
+def _beside(database: Path) -> Generator[Callable[[str], str]]:
+    """Another process beside *database* (:data:`_BESIDE`), and how to ask it."""
+
+    other = subprocess.Popen(
+        [sys.executable, "-W", "ignore::DeprecationWarning", "-c", _BESIDE, str(database)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert other.stdout is not None and other.stdin is not None
+        answers, asks = other.stdout, other.stdin
+        assert answers.readline().strip() == "ready", other.communicate(timeout=10)
+
+        def ask(what: str) -> str:
+            asks.write(what + "\n")
+            asks.flush()
+            return answers.readline().strip()
+
+        yield ask
+    finally:
+        other.kill()
+        other.communicate(timeout=10)
+
+
+@contextlib.contextmanager
+def _held_open(
+    answers: dict[str, Any], name: str, use: Callable[[Callable[[sqlite3.Connection], None]], Any]
+) -> Generator[threading.Event]:
+    """A thread named *name* with a use of a database open from here until the block ends.
+
+    *use* is given what to run on the connection. The block is given the event that says
+    the use has its connection, which it may have yet to wait for.
+    """
+
+    there, go = threading.Event(), threading.Event()
+
+    def held(_db: sqlite3.Connection) -> None:
+        there.set()
+        assert go.wait(40)
+
+    thread = _in_a_thread(answers, name, lambda: use(held))
+    try:
+        yield there
+    finally:
+        go.set()
+        thread.join(10)
+    assert not thread.is_alive()
+
+
+def _writing(home: Path, relative: str, answers: dict[str, Any]) -> Any:
+    """A thread with a write of the database open, row 50 written and not yet committed."""
+
+    def use(held: Callable[[sqlite3.Connection], None]) -> None:
+        def write(db: sqlite3.Connection) -> None:
+            db.execute("INSERT INTO made VALUES (50)")
+            held(db)
+
+        LOCAL_SQLITE_POOL.write_transaction(home, relative, write)
+
+    return _held_open(answers, "the writer", use)
+
+
+def _reading(home: Path, relative: str, answers: dict[str, Any]) -> Any:
+    """A thread with a read of the database open."""
+
+    return _held_open(
+        answers, "the reader", lambda held: LOCAL_SQLITE_POOL.read(home, relative, held)
+    )
+
+
+def _stopped(
+    monkeypatch: pytest.MonkeyPatch, step: str, who: str
+) -> tuple[threading.Event, threading.Event]:
+    """Stop the thread named *who* as it first comes to *step*.
+
+    A function of the pool's module, or with a dot before it a step of the pool itself
+    that takes no pool. Says when the thread is there, and is told when it may go on.
+    """
+
+    owner: Any = type(LOCAL_SQLITE_POOL) if step.startswith(".") else local_sqlite
+    real = getattr(owner, step.removeprefix("."))
+    there, go = threading.Event(), threading.Event()
+
+    def stopped(*args: Any, **kwargs: Any) -> Any:
+        if threading.current_thread().name == who and not there.is_set():
+            there.set()
+            assert go.wait(40)
+        return real(*args, **kwargs)
+
+    replacement = staticmethod(stopped) if step.startswith(".") else stopped
+    monkeypatch.setattr(owner, step.removeprefix("."), replacement)
+    return there, go
+
+
+def _in_line(monkeypatch: pytest.MonkeyPatch, who: str) -> threading.Event:
+    """Says when the thread named *who* has come for its turn, which it then waits for."""
+
+    there, go = _stopped(monkeypatch, "._take_turn", who)
+    go.set()  # it is the turn that holds the thread, and nothing here
+    return there
+
+
+def _first_open_waits(home: Path, relative: str) -> bool:
+    """Whether a writer's first open of the database is waiting for the looks it counts."""
+
+    slot = LOCAL_SQLITE_POOL._lookup_slot(home, relative)  # pyright: ignore[reportPrivateUsage]
+    return slot is not None and slot.writer_opening and slot.ephemeral_reads > 0
+
+
+def _comes(condition: Callable[[], bool]) -> bool:
+    """Whether *condition* comes to hold within ten seconds, asked every few milliseconds."""
+
+    until = time.monotonic() + 10.0
+    while not condition():
+        if time.monotonic() >= until:
+            return False
+        time.sleep(0.005)
+    return True
+
+
+@pytest.mark.parametrize("looks", _LOOKS)
+@pytest.mark.usefixtures("leases_released")
+def test_a_writers_first_open_waits_for_a_look_at_the_files(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, looks: str
+) -> None:
+    """A writer opens the pool's first connection only once no look is under way.
+
+    A read, a copy or a snapshot is stopped as it looks at the files, and a write comes
+    whose connection would be the pool's first. It waits for the look. So when the look
+    goes on, no connection of the process is on the files it opens and closes, and the
+    writer that follows has its lock: another process cannot begin a write under it.
+    Before 2026-12-26 a snapshot was not among the looks a writer waits for.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 40.0)  # the test is no race
+    there, go = _stopped(monkeypatch, "_observe_cold_under_private_directory", "the look")
+    answers: dict[str, Any] = {}
+    with _beside(home / relative) as ask:
+        look = _in_a_thread(answers, "the look", lambda: _LOOKS[looks](home, relative, target))
+        try:
+            assert there.wait(10), answers
+            with _writing(home, relative, answers) as writing:
+                # Until the writer waits for the look, or has opened in spite of it.
+                assert _comes(lambda: writing.is_set() or _first_open_waits(home, relative))
+                go.set()
+                assert writing.wait(10), answers
+                look.join(10)
+                assert ask("begin") == "busy"
+        finally:
+            go.set()
+            look.join(10)
+    assert not look.is_alive()
+    assert answers == {"the look": [0, 1, 2], "the writer": None}
+
+
+@pytest.mark.usefixtures("leases_released")
+def test_a_writers_first_open_waits_for_a_read_in_line_for_its_turn(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read is among those a writer's first open waits for before it has its turn.
+
+    One read is open, a second is in line behind it, and a write comes whose connection
+    would be the pool's first. When the first read ends the second is answered, and only
+    then does the writer open. Were a read counted once it had its turn, the writer
+    would open first and the read would wait for that open with the turn in hand: the
+    reads behind it would give up on a turn nobody reads under, for as long as the open
+    took.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 40.0)  # the test is no race
+    order: list[str] = []
+    observe = local_sqlite._observe_cold_under_private_directory  # pyright: ignore[reportPrivateUsage]
+
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        if kwargs["write"]:
+            order.append("the writer opens")
+        return observe(*args, **kwargs)
+
+    def answered(db: sqlite3.Connection) -> list[int]:
+        order.append("the read in line is answered")
+        return _made_in(db)
+
+    monkeypatch.setattr(local_sqlite, "_observe_cold_under_private_directory", observed)
+    in_line = _in_line(monkeypatch, "in line")
+    answers: dict[str, Any] = {}
+    threads: list[threading.Thread] = []
+    with _reading(home, relative, answers) as reading:
+        assert reading.wait(10), answers
+        read = lambda: LOCAL_SQLITE_POOL.read(home, relative, answered)
+        threads.append(_in_a_thread(answers, "in line", read))
+        assert in_line.wait(10), answers
+        write = lambda: _written(home, relative, target)
+        threads.append(_in_a_thread(answers, "the writer", write))
+        assert _comes(lambda: _first_open_waits(home, relative)), answers
+    for thread in threads:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in threads)
+    assert order == ["the read in line is answered", "the writer opens"]
+    assert answers == {"the reader": None, "in line": [0, 1, 2], "the writer": [0, 1, 2, 7]}
+
+
+def _copied_until(home: Path, relative: str, target: str, until: float) -> list[int]:
+    LOCAL_SQLITE_POOL.copy_database(home, relative, target, max_bytes=1 << 20, turn_until=until)
+    return _made(home / target)
+
+
+# The looks whose caller says until when they wait for their turn, with the rows found.
+_LOOKS_UNTIL: dict[str, Callable[[Path, str, str, float], list[int]]] = {
+    "a read": lambda home, relative, _target, until: LOCAL_SQLITE_POOL.read(
+        home, relative, _made_in, turn_until=until
+    ),
+    "a copy": _copied_until,
+}
+
+
+@pytest.mark.parametrize("looks", _LOOKS_UNTIL)
+@pytest.mark.usefixtures("leases_released")
+def test_a_look_waits_for_its_turn_until_the_time_its_caller_gives(
+    theirs: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, looks: str
+) -> None:
+    """A caller with a wait of its own to keep to says until when, and the pool's is not used.
+
+    The pool's own wait is nothing here. A look given a time that has passed gives up
+    at once behind a read. One given time is in line until that read ends, and then
+    answers. And with nothing in its way a look is made whatever the time.
+    """
+
+    home, relative, target = theirs
+    monkeypatch.setattr(local_sqlite, "COLD_READ_TURN_WAIT_S", 0.0)
+    in_line = _in_line(monkeypatch, "the look")
+    look = _LOOKS_UNTIL[looks]
+    answers: dict[str, Any] = {}
+    with _reading(home, relative, answers) as reading:
+        assert reading.wait(10), answers
+        with pytest.raises(ReadTurnError):
+            look(home, relative, target, time.monotonic() - 1.0)
+        later = lambda: look(home, relative, target, time.monotonic() + 40.0)
+        waiting = _in_a_thread(answers, "the look", later)
+        assert in_line.wait(10), answers
+    waiting.join(10)
+    assert answers == {"the reader": None, "the look": [0, 1, 2]}
+    assert look(home, relative, target, time.monotonic() - 1.0) == [0, 1, 2]
+
+
+_FORKS_BESIDE_A_READ = """
+import os, sys, threading
+from pathlib import Path
+from metabrowser.cache import local_sqlite
+from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
+
+home, relative = Path(sys.argv[1]), sys.argv[2]
+local_sqlite.COLD_READ_TURN_WAIT_S = 0.2
+reading, done = threading.Event(), threading.Event()
+
+
+def held(db):
+    reading.set()
+    done.wait(20)
+
+
+def count(db):
+    return db.execute("SELECT count(*) FROM made").fetchone()[0]
+
+
+reader = threading.Thread(target=lambda: LOCAL_SQLITE_POOL.read(home, relative, held))
+reader.start()
+assert reading.wait(10)
+pid = os.fork()
+if pid == 0:
+    try:
+        os._exit(0 if LOCAL_SQLITE_POOL.read(home, relative, count) == 3 else 2)
+    except BaseException:
+        os._exit(3)
+_, status = os.waitpid(pid, 0)
+done.set()
+reader.join(10)
+assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, f"child status {status}"
+LOCAL_SQLITE_POOL.close_all()
+print("fork-ok")
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires POSIX fork")
+def test_a_child_forked_beside_a_read_has_turns_of_its_own(theirs: tuple[Path, str, str]) -> None:
+    """The thread that had the turn in the parent is not in the child to give it up."""
+
+    home, relative, _target = theirs
+    script = [sys.executable, "-W", "ignore::DeprecationWarning", "-c", _FORKS_BESIDE_A_READ]
+    done = subprocess.run(
+        [*script, str(home), relative], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert done.returncode == 0, f"stdout={done.stdout}\nstderr={done.stderr}"
+    assert done.stdout.strip() == "fork-ok"

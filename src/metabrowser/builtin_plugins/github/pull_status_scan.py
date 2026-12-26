@@ -80,6 +80,7 @@ from weakref import WeakKeyDictionary
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from metabrowser.builtin_plugins.github import gh_budget, gh_lanes, pull_list
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
 from metabrowser.builtin_plugins.github.gh_lists import (
     READ_FAILURES,
     PullDataError,
@@ -843,20 +844,28 @@ def scanning(coordinator: RefreshCoordinator | None, source: str) -> bool:
 
 
 async def scan_ended_at(
-    repository: ListedRepository | None, coordinator: RefreshCoordinator | None
+    repository: ListedRepository | None,
+    coordinator: RefreshCoordinator | None,
+    *,
+    until: float | None = None,
 ) -> str | None:
     """When *repository*'s last scan ended, the ``at`` of the later of its stamp on disk and
     the one this process's last scan left (:meth:`StatusScan.latest`); ``None`` before any.
 
     The list's ask answers it (``status_scan_at``), so a page learns that a scan ended since
     it last asked whoever started it: the ask, another page's, or a look at the mirror after
-    an ask had answered (:func:`_look_job`). One small bounded file read, off the loop.
+    an ask had answered (:func:`_look_job`). One small bounded file read, off the loop,
+    which waits for a catalog in use until *until*, the answer's (:mod:`.catalog_wait`):
+    the stamp on disk is then not known, and the one this process left stands.
     """
 
     if repository is None or coordinator is None:
         return None
     scan = status_scan(coordinator, repository.source)
-    latest = scan.latest(await asyncio.to_thread(_scan_inputs, repository))
+    kept: ScanStamp | None = None
+    with contextlib.suppress(CatalogBusyError), one_wait(until):
+        kept = await asyncio.to_thread(_scan_inputs, repository)
+    latest = scan.latest(kept)
     return None if latest is None else latest.at
 
 
@@ -884,6 +893,7 @@ async def ask_status_scan(
     git_dir: Path | None,
     retry: bool = False,
     changed: bool = False,
+    until: float | None = None,
 ) -> ScanStart:
     """Start the scan when it is due (:func:`scan_due`), or join the one running.
 
@@ -894,6 +904,8 @@ async def ask_status_scan(
     (:meth:`StatusScan.latest`), and never waits on Git: when nothing else is due and a
     moved base would be, it starts a look at the mirror in *git_dir* as a job of its own
     and answers ``not_due``, and the look starts the scan once it finds a base moved.
+    A catalog in use until *until*, when the answer's wait ends (:mod:`.catalog_wait`),
+    does not say when the last scan ran, so none is started: the next ask decides.
     Never raises: whatever goes wrong here is logged and answered ``not_due``, so the
     list's answer stands.
     """
@@ -906,9 +918,10 @@ async def ask_status_scan(
     try:
         if coordinator.running(scan.key):
             return "joined"
-        kept_stamp, persisted_hold_until = await asyncio.to_thread(
-            _scan_inputs_with_hold, repository
-        )
+        with one_wait(until):
+            kept_stamp, persisted_hold_until = await asyncio.to_thread(
+                _scan_inputs_with_hold, repository
+            )
         stamp = scan.latest(kept_stamp)
         if coordinator.running(scan.key):
             return "joined"
@@ -927,6 +940,8 @@ async def ask_status_scan(
         if _look_due(scan, stamp, git_dir, persisted_hold_until=persisted_hold_until):
             look = partial(_look_job, repository, coordinator, scan, reader, git_dir)
             coordinator.start(scan.look_key, look, network=False)
+        return "not_due"
+    except CatalogBusyError:
         return "not_due"
     except Exception:
         log.exception("starting the status scan of %s failed", repository.source)

@@ -37,6 +37,7 @@ from metabrowser.builtin_plugins.github.catalog_query import (
     empty_facets,
     query_pulls_catalog,
 )
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError, one_wait
 from metabrowser.builtin_plugins.github.checkout import served_checkout
 from metabrowser.builtin_plugins.github.gh_lists import PullDataError, utc_stamp
 from metabrowser.builtin_plugins.github.pull_catalog import (
@@ -370,10 +371,14 @@ class ListFound:
     unknown: tuple[str, ...] = ()
 
 
+@one_wait()
 def read_catalog_window(view: ListView, window: ListWindow) -> ListFound | None:
     """What *view*'s envelope for *window* is built from, or ``None`` with no repository.
 
     Blocking: the stamp and one indexed window, preparing a legacy index on first use.
+    :class:`~.catalog_wait.CatalogBusyError` when the catalog was in use for as long as
+    an answer waits: what a list holds is not known then, and a window with no rows would
+    say it holds none.
     """
 
     repository = view.repository
@@ -650,6 +655,7 @@ def scan_is_due(stamp: PullRefreshStamp | None, probe: ListProbe | None, *, now:
     ) > timedelta(seconds=window)
 
 
+@one_wait()
 def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     """What *ask* is due to start. Blocking and bounded; never contacts GitHub.
 
@@ -657,6 +663,9 @@ def refresh_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     a probe found GitHub ahead of the catalog, ``scan`` for the job when only its delta scan
     is due by age, ``backfill`` when only the backfill past every reader's prefix is, ``probe``
     when only a list probe is due, which the route then runs, and ``False`` for nothing.
+
+    Raises :class:`~.catalog_wait.CatalogBusyError` for a catalog in use that was not
+    read: one that read as no catalog would make the job due, for a list the cache holds.
     """
 
     repository = view.repository
@@ -744,6 +753,7 @@ async def probe_list(view: ListView) -> ListRefreshWanted:
     return "changed" if probe.saw is not None else False
 
 
+@one_wait()
 def _attended_wanted(view: ListView, ask: RefreshRequest) -> ListRefreshWanted:
     repository = view.repository
     assert repository is not None
@@ -765,6 +775,9 @@ async def _attend(view: ListView) -> None:
                 wanted = await probe_list(view)
             if wanted:
                 start_refresh(view, ask, wanted=wanted)
+    except CatalogBusyError:
+        # In use and not read, which the read logged: the page's next ask attends again.
+        return
     except Exception:
         # Nothing waits on this but the catalog's freshness, and the page's own ask must
         # still be answered.

@@ -52,6 +52,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, 
 
 from metabrowser.builtin_plugins.github import gh_budget, pull_list, pull_list_route
 from metabrowser.builtin_plugins.github.avatars import AvatarUrl, AvatarUrl80, avatar_url
+from metabrowser.builtin_plugins.github.catalog_wait import decide_again
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
     gh_graphql,
@@ -1987,9 +1988,11 @@ async def refresh_contributors(
     effective_logins = await asyncio.to_thread(_effective_batch_logins, repository, ask)
     if not ask.sample_oids and not effective_logins:
         return
-    if not retry and not await asyncio.to_thread(refresh_wanted, repository, ask):
-        return
-    if retry and await asyncio.to_thread(_rate_hold, repository) is not None:
+
+    def wanted() -> bool:
+        return _rate_hold(repository) is None if retry else refresh_wanted(repository, ask)
+
+    if not await decide_again(wanted):
         return
     if gh_budget.connectivity_defer(retry=ask.bypasses_floor):
         return

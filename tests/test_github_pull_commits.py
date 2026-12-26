@@ -822,9 +822,7 @@ def test_commit_jobs_are_scoped_per_coordinator(tmp_path: Path) -> None:
         view_b = PullCommitsView(
             number=2, repository=repo, coordinator=coord_b, refreshing=False, git_dir=None
         )
-        started = start_commits_refresh(
-            view_b, CommitsRefreshRequest(number=2), wanted=True, record=None, known=None
-        )
+        started = start_commits_refresh(view_b, CommitsRefreshRequest(number=2), wanted=True)
         assert started == "started"
         assert f"github-pull-commits:{CANONICAL}:1" in _COMMIT_JOBS[coord_a]
 

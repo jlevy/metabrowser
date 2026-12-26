@@ -564,8 +564,9 @@ Properties of this protocol:
   look at a database opens and closes its files.
   Two threads at one candidate could so let its owner checkpoint under a copy being
   made, and that copy would be kept.
-  `_alone_at` in `pull_catalog.py` gives each candidate one reader at a time within the
-  process, and records the measurement.
+  The pool gives every database its process has not written one reader at a time within
+  the process, a candidate among them (`_Turn` in `cache/local_sqlite.py`, which records
+  the measurements).
 - **A judgment passes a candidate over; a moment does not:** A candidate is refused only
   for what it is: newer, not a database, damaged, too large, not this build’s shape, or
   cleared. A refused candidate is remembered for the process by its files’ identity,
@@ -610,7 +611,10 @@ each is handled to leave a reader with no less of the list than that version sho
   the candidate was being read is `CandidateBusyError`. One of writing the copy is this
   build’s own, since `LocalSqlitePool.copy_database` says which side failed: no room on
   the disk is `CarryDeferredError`, and a wait for the store’s lock that runs out is
-  `DirLockTimeoutError`.
+  `DirLockTimeoutError`. A wait for another thread of this process to be done with the
+  candidate that runs out is `CarryWaitsError`, which `CandidateBusyError` is a kind of:
+  both end with nobody doing anything, and a write waits for that thread as long as for
+  the store’s lock.
 - **The wait for a candidate is bounded:** An owner that gets on with its write changes
   its files. A candidate that cannot be read on `SEED_ATTEMPTS` tries in a row, and is
   the same files each time, has no owner or one that is stalled: a server frozen inside
@@ -737,8 +741,15 @@ These are the cases where someone is worse off than with one shared catalog:
   the earlier store where it stands, and the carry is made once that has passed.
   The store shown meanwhile is the best that can be read at that moment, which is a
   lesser one while the best is being written.
-  A refresh in that time ends `cache_unwritable`. A reader who follows that notice’s
-  advice and resets gets the list from GitHub instead.
+  Where none can be read because the best is in use, by its owner writing it on every
+  try or by another thread, the lists of pull requests and of issues say so and are read
+  again, and do not answer as for a repository never fetched (`CatalogBusyError`). One
+  its owner holds locked past the busy timeout may stay so for good, so it reads as
+  nothing saved, and a refresh is due.
+  A refresh in that time ends `cache_unwritable`. Where what it waited for ends by
+  itself, the notice says to retry and names no command.
+  Otherwise a reader who follows that notice’s advice and resets gets the list from
+  GitHub instead.
 - **A Reset in another version:** Reset clears the store of the version that runs it.
   One pressed in a released version, which keeps `pulls/`, does not reach a store this
   build has already carried into, and this build’s Reset leaves `pulls/` as it is, so

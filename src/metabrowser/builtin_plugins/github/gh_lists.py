@@ -21,6 +21,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ValidationError
 
+from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError
 from metabrowser.builtin_plugins.github.gh import (
     GhError,
     GhOutputTooLargeError,
@@ -29,6 +30,7 @@ from metabrowser.builtin_plugins.github.gh import (
     gh_account,
     gh_api,
 )
+from metabrowser.builtin_plugins.github.provider_seed import CarryWaitsError
 from metabrowser.builtin_plugins.github.pull_record import (
     API_PAGE_SIZE,
     MAX_REFRESH_MESSAGE_CHARS,
@@ -38,6 +40,7 @@ from metabrowser.builtin_plugins.github.pull_record import (
     RefreshFailureOutcome,
     RefreshOutcome,
 )
+from metabrowser.cache.local_sqlite import ReadRaceError
 
 log = logging.getLogger(__name__)
 
@@ -131,18 +134,34 @@ def _with_instructions(head: str, diagnostic: str, tail: str) -> str:
     return head + told + tail
 
 
+# What a write, or a read it goes on from, raises that waited its time for a use of the
+# cache which ends by itself: one of what an earlier version saved, or one of this
+# build's own catalog.
+_WAITED: Final = (CarryWaitsError, CatalogBusyError, ReadRaceError)
+
+
 def cache_unwritable(
     what: str, exc: BaseException, *, source: str, checkout: bool
 ) -> PullDataError:
-    """``cache_unwritable`` for *what*, saying why and the command that clears the cache."""
+    """``cache_unwritable`` for *what*, saying why and the command that clears the cache.
 
+    A write that waited for a use of the cache (:data:`_WAITED`) names no command: the
+    wait ends by itself, and clearing would throw away what is saved for nothing. A
+    cache cleared meanwhile is never carried into either, so a list the write was
+    waiting to carry would be fetched from GitHub instead.
+    """
+
+    if isinstance(exc, _WAITED):
+        tail = ". Retry in a moment"
+    else:
+        tail = (
+            f". To clear the GitHub cache of {_name(source)}, "
+            f"{_run_clear(source, checkout=checkout)}, then retry"
+        )
     return PullDataError(
         "cache_unwritable",
         _with_instructions(
-            f"{what} could not be written to the cache: ",
-            cache_failure_reason(exc),
-            f". To clear the GitHub cache of {_name(source)}, "
-            f"{_run_clear(source, checkout=checkout)}, then retry",
+            f"{what} could not be written to the cache: ", cache_failure_reason(exc), tail
         ),
     )
 

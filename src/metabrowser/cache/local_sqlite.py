@@ -20,7 +20,9 @@ directly. It enforces five invariants by construction:
    ``sqlite3.connect`` when zero connections exist in this process; hot per-call checks
    verify privacy and ``(st_dev, st_ino)`` via FD-free
    :meth:`metabrowser.home.PrivateDirectory.verify_entry` (zero file opens or closes while
-   connected).
+   connected). Reads of a database with no pooled connection take turns within the
+   process (:class:`_Turn`), one thread looking at its files and keeping its turn until
+   its connection is closed, so the same holds between them.
 4. **Four-case read-only and zero-side-effect GET WAL matrix.** Active pooled databases
    reuse the pooled read connection; quiescent WAL files open ``?mode=ro&immutable=1`` with
    pre/post validation; live external dirty WALs open ``?mode=ro`` (falling through on
@@ -59,6 +61,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -108,6 +111,32 @@ _CANCELABLE_BUSY_SLICE_MS: Final = 50
 # Only waited when a cold immutable read observes a fresh mtime within this window.
 _RACY_MTIME_S: Final = 0.02
 _READ_RETRY_BUDGET_S: Final = 1.5
+# How long a read of a database this process has no pooled connection to waits for
+# another thread's read of it to end (:class:`_Turn`), after which it is a read that
+# could not be made now (:class:`ReadTurnError`). As long as a connection waits for
+# another process's lock, which is the wait that holds such a read up: the read that
+# waits on the database's owner is let go by that timeout, and the reads behind it wait
+# for it no longer than it waited itself.
+#
+# Measured 2026-12-26 on SQLite 3.55.0 and Linux, with a catalog whose pending lock a
+# process held for good and three waves of eight list reads two seconds apart. Before
+# reads took turns every read failed 5.0 s after it began. With this bound each failed
+# within 8.0 s, and the last 10.0 s after the first began. With no bound they failed
+# one after another, 5.0 s to 116 s after they began. Where nothing holds a read up,
+# eight threads reading one such catalog at once took about 5 ms a read at the median,
+# against 10 to 30 ms before they took turns: about 30 on 4 CPUs at a load near 1, and
+# about 10 at a load near 5.
+#
+# The bound is not set for a queue of reads that each cost much, and such a queue can
+# outlast it with no owner in the way. A store left with its log by a stopped server is
+# read through a private copy of all of it (case 4 of read_connection) until this
+# process first writes it, one copy for a read and one read at a time. Measured the
+# same day on 4 CPUs at a load of 2.4 to 2.8 with a store of 60.3 MiB, near the most a
+# private copy is made of: one read alone took 42 ms; of 64 begun at once the last was
+# answered after 2.7 s; of 128, after 5.0 s, and 1 to 4 gave up; of 160, 122 were
+# answered and 38 gave up. A read that gives up says the database is in use, which its
+# caller must not take for a database that holds nothing.
+COLD_READ_TURN_WAIT_S: Final = BUSY_TIMEOUT_MS / 1000.0
 # The oldest SQLite on which reading an unowned log where it stands was measured
 # (2026-12-25, and on 3.55.0; `tests/test_local_sqlite_wal.py` holds what was seen). Asked
 # to open a log's index read-only (`readonly_shm=1`), SQLite since 3.22.0 does not
@@ -146,6 +175,7 @@ _READONLY_SQLITE_CODES: Final = frozenset(
     {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_PERM, sqlite3.SQLITE_CANTOPEN}
 )
 _READONLY_OS_ERRNOS: Final = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+_NO_ROOM_ERRNOS: Final = frozenset({errno.ENOSPC, errno.EDQUOT})
 
 
 class NotSqliteDatabaseError(ValueError):
@@ -165,9 +195,11 @@ class UnownedLogError(OSError):
 
     A write-ahead log with frames that no live connection holds, or that this process
     may not join the holder of: a read then goes through a private copy, and a caller
-    that asked for none hears this. Or a rollback journal whose writer died inside its
-    transaction: only a connection that may write rolls it back, so a caller that asked
-    for no private copy hears this too, and every other read waits as for a writer.
+    that asked for none hears this, as does one whose copy the temporary folder has no
+    room for. Or a rollback journal whose writer died inside its transaction: only a
+    connection that may write rolls it back, so every read hears this. No wait ends
+    either state, so it is raised at once and is not the database in use
+    (:class:`ReadRaceError`): the next write ends it, by opening the database.
     """
 
 
@@ -191,6 +223,15 @@ class ReadRaceError(sqlite3.OperationalError):
     """A lock-free read met a writer's changes on every try until its retry budget ended.
 
     It says the database's owner is writing, and nothing about what the database holds.
+    """
+
+
+class ReadTurnError(ReadRaceError):
+    """A read waited its time for another that this process has open.
+
+    :data:`COLD_READ_TURN_WAIT_S`, or as long as its caller said. The database is in
+    use, as for any :class:`ReadRaceError`, but by this process: it says nothing about
+    the database's owner, nor about what the database holds.
     """
 
 
@@ -690,8 +731,13 @@ def _observe_cold_under_private_directory(
                     os.close(side_fd)
             if journal_live and (wal is None or wal.size <= sqlite_access.WAL_HEADER_BYTES):
                 # Asked after the journal was seen: a writer that began since holds its
-                # lock before it writes a journal, so one that is alive is seen here.
-                journal_unowned = not sqlite_access._held_for_writing(main_fd)  # pyright: ignore[reportPrivateUsage]
+                # lock before it writes a journal, so one that is alive is seen here. One
+                # that ended since took its journal away before it let its lock go, so
+                # the journal has no writer only if it is still there.
+                journal_unowned = (
+                    not sqlite_access._held_for_writing(main_fd)  # pyright: ignore[reportPrivateUsage]
+                    and _stat_path(sqlite_access.sidecar(db_path, "-journal")) == journal
+                )
         finally:
             os.close(main_fd)
 
@@ -1101,12 +1147,60 @@ def _close_reader_cleanly(
 type PoolKey = tuple[int, int, str]
 
 
+class _Turn:
+    """One thread's turn at a database this process has no pooled connection to.
+
+    A look at such a database opens and closes descriptors on its files, and closing
+    any descriptor of a file drops every lock the process holds on that file. Among
+    those are SQLite's own, under a connection another thread has open on the same
+    database beside its live owner. They are what keeps that owner's checkpoint from
+    moving pages under the read, and what tells a process that opens the database
+    after its owner died that the log's index is in use and not its to rebuild. A read
+    so robbed answers from two moments, and a copy would keep them for good. So one
+    thread at a time is at such a database, from before it looks at the files until
+    the connection it opens is closed: a read, a copy of the files, and a snapshot,
+    each counted among the reads a writer's first open waits for
+    (:meth:`LocalSqlitePool._enter_ephemeral_read`).
+
+    Measured on SQLite 3.55.0 and Linux. 2026-12-25: a reader's open transaction
+    stops its live owner's ``wal_checkpoint(TRUNCATE)`` (busy), and no longer does
+    once the reader's process has opened and closed a descriptor on the database,
+    its log, and the log's index. 2026-12-26, through the GitHub catalog's list read
+    with no turn taken: held between its state and its rows while the process read
+    the catalog once more, it answered the state of one publication with the rows of
+    a later one after the owner's passive checkpoint, after the owner closed, and
+    after the owner was killed and the next process to open the catalog rebuilt the
+    log's index; three threads reading as fast as they could beside an owner writing
+    170 rows a second got 7 such answers in 65,160.
+
+    The wait for a turn is bounded, by :data:`COLD_READ_TURN_WAIT_S` or by the time
+    its caller gives (*turn_until* of :meth:`LocalSqlitePool.read_connection`). The
+    lock is reentrant, so a read of a database inside a read of it on one thread is let
+    in, as it was before reads took turns. A caller must not make one all the same: the
+    inner look robs the outer read as another thread's would, and once the database is
+    pooled such a read waits for itself.
+
+    A writer's first open and the closing of a slot's pooled connections hold no turn.
+    They are kept from reads by the slot's own counts, and a slot that is being closed
+    is replaced at once (:meth:`LocalSqlitePool._slot_for`), so the counts of the one
+    say nothing to the users of the other: a look can still meet a pooled connection
+    that is being closed, and a writer's first open a read begun under the slot it
+    replaced.
+    """
+
+    __slots__ = ("__weakref__", "lock")
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+
+
 @dataclass(eq=False, slots=True)
 class _DatabaseSlot:
     key: PoolKey
     home_path: Path
     relative_path: str
     db_path: Path
+    turn: _Turn
     state_lock: threading.Lock = field(default_factory=threading.Lock)
     cond: threading.Condition = field(init=False)
     writer_lock: threading.Lock = field(default_factory=threading.Lock)
@@ -1145,6 +1239,10 @@ class LocalSqlitePool:
     def __init__(self) -> None:
         self._pool_lock = threading.Lock()
         self._slots: dict[PoolKey, _DatabaseSlot] = {}
+        # The turn at each database a slot or a thread has hold of, and at no other: by
+        # the pool's key and not only on a slot, which is replaced while a read begun
+        # under it is still open.
+        self._turns: weakref.WeakValueDictionary[PoolKey, _Turn] = weakref.WeakValueDictionary()
 
     @staticmethod
     def _record_scope(slot: _DatabaseSlot) -> None:
@@ -1164,6 +1262,7 @@ class LocalSqlitePool:
                     home_path=home,
                     relative_path=relative_path,
                     db_path=home / relative_path,
+                    turn=self._turn_for(key),
                 )
                 self._slots[key] = slot
             return slot
@@ -1190,6 +1289,33 @@ class LocalSqlitePool:
         while not lock.acquire(timeout=0.02):
             if abandon.is_set():
                 raise cache_locks.LockWaitAbandonedError("abandoned waiting for SQLite connection")
+
+    def _turn_for(self, key: PoolKey) -> _Turn:
+        """The turn at the database *key* names. The caller holds the pool's lock."""
+        turn = self._turns.get(key)
+        if turn is None:
+            turn = self._turns[key] = _Turn()
+        return turn
+
+    @staticmethod
+    def _take_turn(turn: _Turn, until: float | None = None) -> None:
+        """Wait for *turn* until *until*, or :data:`COLD_READ_TURN_WAIT_S` with none given.
+
+        :class:`ReadTurnError` ends the wait, so the reads behind one that a busy owner
+        holds up are not held without end, and no thread waits forever on a turn
+        whatever else it holds. A turn that is free is taken whatever the time.
+        """
+        abandon = _current_abandon()
+        if until is None:
+            until = time.monotonic() + COLD_READ_TURN_WAIT_S
+        while True:
+            left = max(0.0, until - time.monotonic())
+            if turn.lock.acquire(timeout=left if abandon is None else min(left, 0.02)):
+                return
+            if abandon is not None and abandon.is_set():
+                raise cache_locks.LockWaitAbandonedError("abandoned waiting for SQLite connection")
+            if time.monotonic() >= until:
+                raise ReadTurnError("another read of the database is still open in this process")
 
     def _close_slot(self, slot: _DatabaseSlot, *, checkpoint: bool = True) -> None:
         """Wait for active users/ephemeral reads to finish, then close pooled handles."""
@@ -1287,6 +1413,8 @@ class LocalSqlitePool:
                 slot.reader = None
         self._slots = {}
         self._pool_lock = threading.Lock()
+        # A turn another thread held at the fork would never be given up in the child.
+        self._turns = weakref.WeakValueDictionary()
 
     # ── Maintenance helpers ─────────────────────────────────────────────────────
 
@@ -1559,32 +1687,52 @@ class LocalSqlitePool:
         """Export a self-contained single-file SQLite snapshot via ``VACUUM INTO``."""
         destination.parent.mkdir(parents=True, exist_ok=True)
         staged = destination.parent / f".{destination.name}.{secrets.token_hex(8)}.snap"
-        slot = self._lookup_slot(home, relative_path)
+        # Counted among the reads with no pooled connection, with the database's turn, as
+        # a read is. None where the pool has a connection to it, or there is no home.
+        slot = self._enter_ephemeral_read(home, relative_path)
         try:
-            if slot is not None and slot.writer is not None:
-                with self.write_connection(
-                    home,
-                    relative_path,
-                    value_max_bytes=value_max_bytes,
-                    cache_kib=cache_kib,
-                ) as conn:
-                    previous_attached = conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 1)
-                    try:
-                        conn.execute("VACUUM INTO ?", (str(staged),))
-                    finally:
-                        conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, previous_attached)
-            else:
-                # Cold path: read-only connection without query_only=ON can run VACUUM INTO
-                # without modifying the source database.
-                _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
-                _validate_header(obs.header, write=False, inspect_header=None)
-                if obs.journal_kind == "wal" and obs.wal_has_frames and not obs.shm_in_use:
-                    with tempfile.TemporaryDirectory(prefix="metab-wal-snap-") as tmp:
-                        scratch = Path(tmp)
-                        os.chmod(scratch, PRIVATE_DIRECTORY_MODE)
-                        copied = sqlite_access._private_copy(obs, scratch)  # pyright: ignore[reportPrivateUsage]
+            try:
+                if slot is None and os.path.lexists(home):
+                    with self.write_connection(
+                        home,
+                        relative_path,
+                        value_max_bytes=value_max_bytes,
+                        cache_kib=cache_kib,
+                    ) as conn:
+                        previous_attached = conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 1)
+                        try:
+                            conn.execute("VACUUM INTO ?", (str(staged),))
+                        finally:
+                            conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, previous_attached)
+                else:
+                    # Cold path: read-only connection without query_only=ON can run VACUUM
+                    # INTO without modifying the source database. With no home there is
+                    # no file to look at, and the look says what is missing.
+                    _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
+                    _validate_header(obs.header, write=False, inspect_header=None)
+                    if obs.journal_kind == "wal" and obs.wal_has_frames and not obs.shm_in_use:
+                        with tempfile.TemporaryDirectory(prefix="metab-wal-snap-") as tmp:
+                            scratch = Path(tmp)
+                            os.chmod(scratch, PRIVATE_DIRECTORY_MODE)
+                            copied = sqlite_access._private_copy(obs, scratch)  # pyright: ignore[reportPrivateUsage]
+                            conn = sqlite3.connect(
+                                copied.as_uri() + "?mode=ro",
+                                uri=True,
+                                isolation_level=None,
+                                cached_statements=_CACHED_STATEMENTS,
+                            )
+                            try:
+                                conn.execute("VACUUM INTO ?", (str(staged),))
+                            finally:
+                                conn.close()
+                    else:
+                        mode = (
+                            "?mode=ro"
+                            if (obs.wal_has_frames and obs.shm_in_use)
+                            else "?mode=ro&immutable=1"
+                        )
                         conn = sqlite3.connect(
-                            copied.as_uri() + "?mode=ro",
+                            (home / relative_path).as_uri() + mode,
                             uri=True,
                             isolation_level=None,
                             cached_statements=_CACHED_STATEMENTS,
@@ -1593,22 +1741,9 @@ class LocalSqlitePool:
                             conn.execute("VACUUM INTO ?", (str(staged),))
                         finally:
                             conn.close()
-                else:
-                    mode = (
-                        "?mode=ro"
-                        if (obs.wal_has_frames and obs.shm_in_use)
-                        else "?mode=ro&immutable=1"
-                    )
-                    conn = sqlite3.connect(
-                        (home / relative_path).as_uri() + mode,
-                        uri=True,
-                        isolation_level=None,
-                        cached_statements=_CACHED_STATEMENTS,
-                    )
-                    try:
-                        conn.execute("VACUUM INTO ?", (str(staged),))
-                    finally:
-                        conn.close()
+            finally:
+                if slot is not None:
+                    self._leave_ephemeral_read(slot)
             os.chmod(staged, PRIVATE_FILE_MODE)
             os.replace(staged, destination)
         except BaseException:
@@ -1631,6 +1766,7 @@ class LocalSqlitePool:
         deadline: float | None = None,
         private_copy: bool = True,
         in_place: bool = False,
+        turn_until: float | None = None,
     ) -> T:
         """Execute *fn* on a read-only connection, retrying lock-free validation races."""
         return run_retried_read(
@@ -1644,6 +1780,7 @@ class LocalSqlitePool:
                 deadline=deadline,
                 private_copy=private_copy,
                 in_place=in_place,
+                turn_until=turn_until,
             ),
             fn,
             deadline=deadline,
@@ -1662,6 +1799,7 @@ class LocalSqlitePool:
         deadline: float | None = None,
         private_copy: bool = True,
         in_place: bool = False,
+        turn_until: float | None = None,
     ) -> Generator[sqlite3.Connection]:
         """Yield a read-only connection following the four-case read-only WAL matrix.
 
@@ -1680,9 +1818,18 @@ class LocalSqlitePool:
           stands, through an index of it that SQLite builds in its own memory, which
           writes and creates nothing beside the database and has no bound on its size;
           the copy is made only where that cannot be done. That is for a caller that
-          reads another owner's database, as the one thread of its process that is at
-          it: closing any other descriptor of the files would drop the lock that
-          keeps an arriving writer's checkpoint from under the read.
+          reads another owner's database and must write nothing beside it.
+
+        A database whose writer died inside a transaction and left its rollback journal
+        is none of these: :class:`UnownedLogError`, whatever the caller asked for.
+
+        Cases 2 to 4 are read as the one thread of this process that is at the database
+        (:class:`_Turn`): closing any other descriptor of its files would drop the lock
+        that keeps a writer's checkpoint from under the read. The read waits for its
+        turn until *turn_until*, a time of the monotonic clock, or for
+        :data:`COLD_READ_TURN_WAIT_S` when none is given, and then raises
+        :class:`ReadTurnError`: for a caller that has a wait of its own to keep to, as
+        one that waits as long for a lock on the same store.
         """
         # Try Case 1 first when a slot already exists with an active pooled connection.
         while True:
@@ -1800,6 +1947,7 @@ class LocalSqlitePool:
             deadline=deadline,
             private_copy=private_copy,
             in_place=in_place,
+            turn_until=turn_until,
         ) as conn:
             yield conn
 
@@ -1816,41 +1964,45 @@ class LocalSqlitePool:
         deadline: float | None,
         private_copy: bool,
         in_place: bool,
+        turn_until: float | None,
     ) -> Generator[sqlite3.Connection]:
         """Run cold ``0 -> 1`` read-only admission and open under Case 2, Case 3, or Case 4."""
         # First observe cold while checking whether a slot exists (and registering an
         # ephemeral read guard so no writer opens and takes locks while our ephemeral FD closes).
-        slot = self._enter_ephemeral_read(home, relative_path)
+        slot = self._enter_ephemeral_read(home, relative_path, turn_until)
         if slot is None:
-            # Either a pooled connection became active while we waited (recurse to Case 1),
-            # or home does not exist yet (let cold admission produce the path-free error).
-            existing = self._lookup_slot(home, relative_path)
-            if existing is not None and existing.has_pooled_connection():
-                with self.read_connection(
-                    home,
-                    relative_path,
-                    read_opcodes=read_opcodes,
-                    value_max_bytes=value_max_bytes,
-                    cache_kib=cache_kib,
-                    inspect_header=inspect_header,
-                    deadline=deadline,
-                    private_copy=private_copy,
-                    in_place=in_place,
-                ) as conn:
-                    yield conn
-                return
-            _observe_cold_under_private_directory(home, relative_path, write=False)
-            raise FileNotFoundError("the database file does not exist")
+            if not os.path.lexists(home):
+                # No home yet: let cold admission produce the path-free error.
+                _observe_cold_under_private_directory(home, relative_path, write=False)
+                raise FileNotFoundError("the database file does not exist")
+            # A pooled connection became active while we waited: start over, to read
+            # through it (Case 1), or cold after all where it has been closed since. A
+            # look at the files from here would be outside this read's turn, and would
+            # say of a database closed a moment ago that it does not exist.
+            with self.read_connection(
+                home,
+                relative_path,
+                read_opcodes=read_opcodes,
+                value_max_bytes=value_max_bytes,
+                cache_kib=cache_kib,
+                inspect_header=inspect_header,
+                deadline=deadline,
+                private_copy=private_copy,
+                in_place=in_place,
+                turn_until=turn_until,
+            ) as conn:
+                yield conn
+            return
 
         try:
             _, obs = _observe_cold_under_private_directory(home, relative_path, write=False)
             _validate_header(obs.header, write=False, inspect_header=inspect_header)
 
             # Wait briefly if a rollback journal is live. One whose writer died is rolled
-            # back only by a connection that may write, which no read here is: a caller
-            # that copies the database itself hears that, and any other waits.
+            # back only by a connection that may write, which no read here is, so no wait
+            # ends it.
             if obs.journal_live:
-                if obs.journal_unowned and not private_copy:
+                if obs.journal_unowned:
                     raise UnownedLogError(
                         errno.EAGAIN, "the database's journal cannot be read where it stands"
                     )
@@ -1978,8 +2130,14 @@ class LocalSqlitePool:
         finally:
             self._leave_ephemeral_read(slot)
 
-    def _enter_ephemeral_read(self, home: Path, relative_path: str) -> _DatabaseSlot | None:
-        """Reserve an ephemeral cold read on *relative_path*, or return None if now pooled."""
+    def _enter_ephemeral_read(
+        self, home: Path, relative_path: str, until: float | None = None
+    ) -> _DatabaseSlot | None:
+        """Reserve an ephemeral cold read on *relative_path*, or return None if now pooled.
+
+        The read has the database's turn (:class:`_Turn`) until it is left, and waits for
+        it until *until* (:meth:`_take_turn`).
+        """
         try:
             slot = self._slot_for(home, relative_path)
         except OSError:
@@ -1989,17 +2147,35 @@ class LocalSqlitePool:
         with slot.cond:
             while slot.writer_opening and not slot.retired:
                 slot.cond.wait(timeout=0.05)
-            if slot.retired:
-                return self._enter_ephemeral_read(home, relative_path)
-            if slot.has_pooled_connection():
-                return None
-            slot.ephemeral_reads += 1
-            return slot
+            retired = slot.retired
+            if not retired:
+                if slot.has_pooled_connection():
+                    return None
+                slot.ephemeral_reads += 1
+        if retired:
+            # Started over with nothing of the closed slot in hand, which its users need
+            # to leave it.
+            return self._enter_ephemeral_read(home, relative_path, until)
+        # Counted before it waits for its turn, so that no thread waits for a writer's
+        # first open with the turn in hand, and that open waits for the reads in line
+        # as it does for the one that is open.
+        try:
+            self._take_turn(slot.turn, until)
+        except BaseException:
+            with slot.cond:
+                slot.ephemeral_reads -= 1
+                slot.cond.notify_all()
+            raise
+        return slot
 
     def _leave_ephemeral_read(self, slot: _DatabaseSlot) -> None:
-        with slot.cond:
-            slot.ephemeral_reads -= 1
-            slot.cond.notify_all()
+        try:
+            slot.turn.lock.release()
+        finally:
+            # Whatever the turn said: a writer's first open waits for this count.
+            with slot.cond:
+                slot.ephemeral_reads -= 1
+                slot.cond.notify_all()
 
     @staticmethod
     def _wait_racy_window(obs: sqlite_access.Observation) -> sqlite_access.Observation:
@@ -2088,6 +2264,8 @@ class LocalSqlitePool:
             try:
                 copied = sqlite_access._private_copy(obs, scratch)  # pyright: ignore[reportPrivateUsage]
             except OSError as exc:
+                if exc.errno in _NO_ROOM_ERRNOS:
+                    raise UnownedLogError(exc.errno, "no room for a private copy") from exc
                 raise _RetryableReadError("source changed while making private WAL copy") from exc
             # Ensure copied files are owner-writable inside scratch so SQLite can build db-shm
             # even when source files were 0400 inside a 0500 directory.
@@ -2131,6 +2309,7 @@ class LocalSqlitePool:
         value_max_bytes: int = sqlite_access.VALUE_MAX_BYTES,
         cache_kib: int = DEFAULT_CACHE_KIB,
         inspect_header: Callable[[bytes], None] | None = None,
+        turn_until: float | None = None,
     ) -> Literal["pages", "files"]:
         """Leave in *target_relative* a copy of the database at *relative_path*, as of one moment.
 
@@ -2161,7 +2340,9 @@ class LocalSqlitePool:
         or one that may have been, and says nothing about the source. Every other error
         is of reading the source: :class:`CopyTooLargeError` for one past *max_bytes*,
         :class:`ReadRaceError` when it kept changing under the copy or its files could
-        not be read, and whatever *admit* or opening it raises.
+        not be read, and whatever *admit* or opening it raises. *turn_until* is how
+        long the copy waits for another thread of this process to be done with the
+        source, as for :meth:`read_connection`.
         """
         target = home / target_relative
 
@@ -2221,6 +2402,7 @@ class LocalSqlitePool:
                     cache_kib=cache_kib,
                     inspect_header=inspect_header,
                     private_copy=False,
+                    turn_until=turn_until,
                 ) as db:
                     copy_pages(db)
             except UnownedLogError:
@@ -2231,6 +2413,7 @@ class LocalSqlitePool:
                     target_relative,
                     max_bytes=max_bytes,
                     inspect_header=inspect_header,
+                    turn_until=turn_until,
                 )
                 return "files"
             return "pages"
@@ -2245,15 +2428,17 @@ class LocalSqlitePool:
         *,
         max_bytes: int,
         inspect_header: Callable[[bytes], None] | None,
+        turn_until: float | None,
     ) -> None:
         """:meth:`copy_database` for a database whose log no connection reads in place.
 
-        Its own look at the source, under its own guard against a writer of this
-        process: the main file goes first, as in a private copy, because a checkpoint
-        during the copy moves only pages the log still holds, so the pair is consistent
-        unless the log restarts, which the look after the copy sees.
+        Its own look at the source, in its own turn at it and under its own guard
+        against a writer of this process: the main file goes first, as in a private
+        copy, because a checkpoint during the copy moves only pages the log still holds,
+        so the pair is consistent unless the log restarts, which the look after the copy
+        sees.
         """
-        slot = self._enter_ephemeral_read(home, relative_path)
+        slot = self._enter_ephemeral_read(home, relative_path, turn_until)
         if slot is None:
             # This process opened the database meanwhile, or the home is gone: the next
             # try reads it in place, or says what is missing.
@@ -2536,6 +2721,10 @@ class LocalSqlitePool:
                 ) as conn:
                     admit_write(conn)
                 return
+            except UnownedLogError:
+                # No room for that copy. The caller's transaction checks before it writes,
+                # as it does for a database that stays busy below.
+                return
             except _RetryableReadError:
                 if time.monotonic() >= deadline:
                     return
@@ -2700,6 +2889,7 @@ __all__ = [
     "NotSqliteDatabaseError",
     "OversizedUnrecoveredWalError",
     "ReadRaceError",
+    "ReadTurnError",
     "UnownedLogError",
     "run_retried_read",
 ]
