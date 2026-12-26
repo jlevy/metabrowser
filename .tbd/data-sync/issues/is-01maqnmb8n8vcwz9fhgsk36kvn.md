@@ -5,7 +5,7 @@ title: A second read of the GitHub catalog can drop another thread's SQLite lock
 kind: bug
 status: in_progress
 priority: 3
-version: 6
+version: 7
 delegate: claude-code@vm
 labels: []
 dependencies: []
@@ -13,7 +13,7 @@ parent_id: is-01mappv7gc272shfyqtxyqdfy0
 hold: null
 hold_until: null
 created_at: 2026-12-25T22:37:32.309Z
-updated_at: 2026-12-26T09:38:57.555Z
+updated_at: 2026-12-26T11:03:48.180Z
 started_at: 2026-12-26T01:07:52.623Z
 ---
 Reported 2026-12-25 by the author of https://github.com/jlevy/metabrowser/pull/1236 from a SQLite check; not yet reproduced against a real server. POSIX file locks belong to the process, so when one thread opens and closes a database file to look at it, the locks of a read another thread has open on that file are dropped. On main this can cross on the unpooled catalog read: one answer could be wrong, and nothing wrong is saved. PR 1236 makes its reads of an earlier version's store take turns, and leaves this path as it is. First reproduce it, then audit every place that opens a database file outside the pool.
@@ -32,3 +32,5 @@ Decision: fix in the pool. Unpooled reads of one database take turns within a pr
 Review, 2026-12-26: ready, no must-fix. Before the PR: an expired turn wait must not read as not_cached (S1), a write waits for the turn as long as for the store's lock (S2), a test for counting before waiting (S3), a snapshot is counted (S4). It now goes ahead of the refresh fixes.
 
 2026-12-26, later: rebased on main 05df6ab6b with all four points answered; local branch work/cache-tidy-2. A catalog in use is now answered 503 cache_busy, not "nothing saved". Second review running before the PR.
+
+Second review, 2026-12-26: one must-fix. The Issues list and the filtered Pull requests page take the busy answer (plugin_error) for a list, so this branch lands after mb-3llw and mb-uuta, which add the guard. Also being fixed: a double wait per list answer, page HTML waiting on a store in use, a dead writer's journal read as in use for good, and clear-the-cache advice for this build's own store.
