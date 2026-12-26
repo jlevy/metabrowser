@@ -52,6 +52,7 @@ KNOWN_ROLES = frozenset(
         "recent-stale-note",
         "git-history-summary",
         "github-pulls-status",
+        "github-issues-status",
     }
 )
 COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -203,7 +204,26 @@ def test_every_metadata_line_carries_the_one_component() -> None:
         assert f'className = "{role} nav-metadata nav-metadata-note";' in app, role
     pulls = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
     assert 'h("p", { class: "github-pulls-status nav-metadata" })' in pulls
+    issues = (GITHUB / "issues-panel.js").read_text(encoding="utf-8")
+    assert 'statusEl.className = "github-issues-status nav-metadata";' in issues
     assert _line_roles() >= KNOWN_ROLES, KNOWN_ROLES - _line_roles()
+
+
+def test_no_nav_metadata_band_receives_raw_text_directly() -> None:
+    """Every `#nav-metadata-*` band holds `.nav-metadata` children, never raw band text."""
+
+    raw_band_write = re.compile(
+        r"""(?:host\.metadata|metadataEl|nav\.metadata|getElementById\(\s*["']nav-metadata-[^"']+["']\s*\))\s*\.\s*(?:textContent|innerHTML)\s*="""
+    )
+    offenders: list[str] = []
+    for source in SOURCES:
+        text = source.read_text(encoding="utf-8")
+        for match in raw_band_write.finditer(text):
+            offenders.append(f"{source.relative_to(REPO)}: {match.group(0)}")
+    assert not offenders, (
+        "Mount a `.nav-metadata` child inside `#nav-metadata-*` instead of writing directly to "
+        "the band:\n  " + "\n  ".join(offenders)
+    )
 
 
 def test_only_the_component_styles_a_metadata_line_by_its_class() -> None:

@@ -488,6 +488,72 @@ icon_catalog:
       y: 2.0
       width: 20.0
       height: 20.0
+  - id: messageSquare
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Comment count cue on an issue or pull request list row
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: message-square
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 19.0
+  - id: milestone
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Milestone cue on an issue or pull request list row
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: milestone
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 3.0
+      width: 20.0
+      height: 19.0
+  - id: listTodo
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Sub-issue progress cue on an issue list row
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
+    ink: '`--muted`'
+    size: '`--icon-glyph`'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: list-todo
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 3.0
+      y: 5.0
+      width: 18.0
+      height: 14.0
   - id: checkCheck
     table: git-and-github-objects
     source: Plugin
@@ -2369,6 +2435,28 @@ icon_catalog:
     meaning: Removes an Activity tab’s active contributor filter, at the end of its chip
     defined_in:
     - builtin_plugins/folder/activity-view.js
+    ink: '`--muted`, `--text` on hover'
+    size: '`--toggle-chevron-size`'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: stroke
+    upstream:
+      family: lucide
+      id: x
+    view_box: 0 0 24 24
+    stroke_width: 2.0
+    ink_bounds:
+      x: 6.0
+      y: 6.0
+      width: 12.0
+      height: 12.0
+  - id: LIST_CLEAR_GLYPH
+    table: ui-chrome-and-actions
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Clears a GitHub issues or pull requests list’s search query, at the end of its input
+    defined_in:
+    - builtin_plugins/github/github-list-chrome.js
     ink: '`--muted`, `--text` on hover'
     size: '`--toggle-chevron-size`'
     usages:

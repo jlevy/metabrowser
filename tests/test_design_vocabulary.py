@@ -1863,6 +1863,7 @@ _TOGGLE_SOURCES: dict[str, str] = {
     "agents/agent-log.js": "marks a chip of its groupHtml in place",
     "folder/treemap.js": "marks a chip of its groupHtml in place",
     "github/pulls-panel.js": "marks a chip of its groupHtml in place",
+    "github/issues-panel.js": "marks a chip of its groupHtml in place",
     "shell-keymap.js": "reads a filter menu's checked row to focus it, and renders none",
 }
 _TOGGLE_ARIA = re.compile(
@@ -2914,6 +2915,8 @@ _PULL_NUMBERS = frozenset(
         ".github-pull-number",
         ".github-pulls-number",
         ".github-pull-wide-number",
+        ".github-issue-wide-number",
+        ".github-issue-row-number",
         ".github-pull-stack-position",
         ".github-pull-stack-member-position",
         ".github-pull-stack-member-number",
@@ -5792,3 +5795,44 @@ def test_design_principles_for_dividers_multiline_icons_and_link_gap() -> None:
     lead = styles_rules[".mb-object-slot-lead"]
     assert lead.get("align-self") == "start"
     assert lead.get("min-height") == "1lh"
+
+
+def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
+    """Structural gates for Issues sidebar chrome, row alignment, and static GitHub pills."""
+
+    github_dir = REPO_ROOT / BUILTIN_PLUGINS / "github"
+    issues_panel = _strip_js_comments((github_dir / "issues-panel.js").read_text(encoding="utf-8"))
+    # Sidebar filter bars must use the shared chip-group filter controls, never `.tab-bar`.
+    assert "tab-bar" not in issues_panel, (
+        "issues-panel.js must use mb.filterControls.groupHtml inside .nav-toolbar-row, not .tab-bar"
+    )
+    assert "nav-toolbar-row" in issues_panel
+    assert "controls.groupHtml" in issues_panel
+    assert "mb.countPartsNodes" in issues_panel
+
+    # Static GitHub pills must use compact chrome tokens without duplicate declarations.
+    github_css = github_dir / "styles.css"
+    raw_rules = _rules_of(github_css)
+    pill_selectors = (
+        ".github-label-overflow",
+        ".github-issue-type-pill",
+        ".github-review-decision-pill",
+    )
+    for selector in pill_selectors:
+        matches = [decls for sel, decls in raw_rules if sel == selector]
+        assert len(matches) == 1, f"{selector} must be declared once in github/styles.css"
+        decls = matches[0]
+        assert decls.get("border-radius") == "var(--radius-chrome)", (selector, decls)
+        assert decls.get("block-size") == "var(--compact-chip-height)", (selector, decls)
+
+    # Sidebar issue rows are borderless nav rows with row-1 icon grid alignment.
+    github_rules = dict(raw_rules)
+    issue_row = github_rules[".github-issues-row"]
+    assert "border" not in issue_row, "sidebar issue rows must not render card borders"
+    assert issue_row.get("border-left") == "2px solid transparent"
+    row_top = github_rules[".github-issues-row-top"]
+    assert row_top.get("display") == "grid"
+    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr)"
+    assert row_top.get("align-items") == "start"
+    row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
+    assert row_icon.get("height") == "1lh"

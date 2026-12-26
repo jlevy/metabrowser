@@ -543,6 +543,50 @@ try {
   );
   await measure("pulls updated");
   await measureRules("pulls updated");
+
+  // Issues tab: shares the exact `.nav-toolbar-row` filter chrome, `.nav-metadata` band
+  // inset/height/bold numerals, and line-1 state icon centering with Pulls and Files.
+  await click('.nav-tab-bar [data-tab="issues"]');
+  await waitFor(`document.getElementById("nav-toolbar-issues")?.hidden === false`);
+  await waitFor(`document.querySelector(".github-issues-row") !== null`);
+  await measure("issues updated");
+  await measureRules("issues updated");
+  const issuesChrome = await evaluate(`(() => {
+    const toolbar = document.getElementById("nav-toolbar-issues");
+    const rowTop = document.querySelector(".github-issues-row-top");
+    const icon = rowTop?.querySelector(".github-issue-state-icon");
+    const title = rowTop?.querySelector(".github-issues-row-title");
+    const range = document.createRange();
+    if (title) range.selectNodeContents(title);
+    const firstLine = [...range.getClientRects()].find((r) => r.width > 0 && r.height > 0);
+    const iconBox = icon?.getBoundingClientRect();
+    const iconMid = iconBox ? iconBox.top + iconBox.height / 2 : null;
+    const lineMid = firstLine ? firstLine.top + firstLine.height / 2 : null;
+    return {
+      hasToolbarRow: toolbar?.querySelector(".nav-toolbar-row") !== null,
+      hasTabBar: toolbar?.querySelector(".tab-bar") !== null,
+      iconLineDeltaPx: iconMid !== null && lineMid !== null ? Math.abs(iconMid - lineMid) : null,
+      iconHeightPx: iconBox ? iconBox.height : null,
+      titleLineHeightPx: title ? parseFloat(getComputedStyle(title).lineHeight) : null,
+    };
+  })()`);
+  check(
+    "issues: sidebar toolbar uses .nav-toolbar-row and never .tab-bar",
+    issuesChrome.hasToolbarRow === true && issuesChrome.hasTabBar === false,
+    JSON.stringify(issuesChrome),
+  );
+  check(
+    "issues: state icon centers vertically on the first title line",
+    issuesChrome.iconLineDeltaPx !== null &&
+      issuesChrome.iconLineDeltaPx <= 2.5 &&
+      issuesChrome.iconHeightPx !== null &&
+      issuesChrome.titleLineHeightPx !== null &&
+      Math.abs(issuesChrome.iconHeightPx - issuesChrome.titleLineHeightPx) <= 1.5,
+    JSON.stringify(issuesChrome),
+  );
+  // Switch back to Pulls before the failure scenario mutates fake gh.
+  await click('.nav-tab-bar [data-tab="pulls"]');
+  await waitFor(`document.getElementById("nav-toolbar-pulls")?.hidden === false`);
   await waitFor(`(() => {
     const button = document.querySelector('#nav-refresh');
     button.dispatchEvent(new Event('pointerover'));
@@ -650,7 +694,9 @@ try {
 // to the front.
 check(
   "the header was read on every tab",
-  ["files", "commits", "pulls loading", "pulls updated"].every((name) => name in headers),
+  ["files", "commits", "pulls loading", "pulls updated", "issues updated"].every(
+    (name) => name in headers,
+  ),
   Object.keys(headers).join(", "),
 );
 for (const [name, header] of Object.entries(headers)) {
@@ -749,6 +795,14 @@ for (const [width, measured] of [
       count.text.replace(" · ,", " · ") ===
         `${count.numbers[0].text} pull requests · ${count.numbers[1].text} open`,
     JSON.stringify(count),
+  );
+  const issuesCount = measured["issues updated"]?.lines[0];
+  check(
+    `issues updated (${width}): numbers are bold in one line`,
+    issuesCount?.numbers.length >= 1 &&
+      issuesCount.numbers.every((number) => number.weight === "700") &&
+      issuesCount.lines === 1,
+    JSON.stringify(issuesCount),
   );
 }
 // The pending tallies of Files and Commits sit alike in their lines.

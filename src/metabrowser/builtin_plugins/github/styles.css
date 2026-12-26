@@ -2616,6 +2616,10 @@
   margin-block: var(--nav-metadata-padding-y);
   margin-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px)) var(--content-padding-x);
 }
+.github-pulls-page .mb-object-row--wide-row {
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+}
 .github-pulls-page-body {
   display: flex;
   flex-direction: column;
@@ -2639,18 +2643,30 @@
   width: 20px;
   height: 20px;
 }
-.github-pull-wide-number {
+.github-pull-wide-number,
+.github-issue-wide-number,
+.github-issue-row-number {
   flex: none;
-  color: var(--muted);
+  color: var(--text);
   font-weight: var(--pull-number-weight);
   font-variant-numeric: var(--tabular-numerals);
   white-space: nowrap;
 }
-.github-pull-wide-title-text {
+.github-pull-wide-title-text,
+.github-issue-wide-title-text {
   min-width: 0;
   overflow: hidden;
+  color: var(--text);
+  font-weight: var(--weight-bold);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.github-issue-wide-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
 }
 .github-pull-wide-labels {
   display: inline-flex;
@@ -2699,4 +2715,273 @@
 .github-pulls-filter-count {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
+}
+
+/* ── Shared GitHub list toolbar (`/issues` and `/pulls`) ─────────────────────────────────── */
+
+.github-list-toolbar-host {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.github-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--content-padding-x);
+  padding-inline-start: calc(var(--content-padding-x) + var(--reading-inset, 0px));
+}
+.github-list-search-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 20rem;
+  align-items: center;
+  min-width: 180px;
+}
+.github-list-search-input {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 26px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tag);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  font: inherit;
+}
+.github-list-search-input:focus {
+  outline: none;
+  border-color: var(--link);
+}
+.github-list-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+.github-list-search-clear:hover {
+  color: var(--text);
+}
+.github-list-search-clear > svg {
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+  display: block;
+}
+.github-list-search-clear[hidden] {
+  display: none;
+}
+.github-list-filters {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.github-list-density-group {
+  margin-left: auto;
+}
+
+/* ── Shared row metadata pills, assignees, comments, and compact density ─────────────────── */
+
+.github-label-overflow {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  color: var(--muted);
+  font-size: var(--git-ref-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+}
+.github-issue-type-pill,
+.github-review-decision-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  font-size: var(--git-ref-font-size);
+  font-weight: var(--weight-medium);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  white-space: nowrap;
+}
+.github-review-decision-pill[data-review-tone="approved"] {
+  border-color: color-mix(in oklch, var(--status-success-text) 40%, var(--border));
+  color: var(--status-success-text);
+}
+.github-review-decision-pill[data-review-tone="changes"] {
+  border-color: color-mix(in oklch, var(--status-error-text) 40%, var(--border));
+  color: var(--status-error-text);
+}
+.github-review-decision-pill[data-review-tone="required"] {
+  border-color: color-mix(in oklch, var(--status-warning-text) 40%, var(--border));
+  color: var(--status-warning-text);
+}
+.github-issue-type-pill[hidden],
+.github-review-decision-pill[hidden] {
+  display: none;
+}
+.github-milestone-pill,
+.github-sub-issues-cue,
+.github-comment-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+.github-milestone-pill[hidden],
+.github-sub-issues-cue[hidden],
+.github-comment-count[hidden] {
+  display: none;
+}
+.github-inline-meta-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.github-inline-meta-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.github-assignee-stack {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.github-assignee-stack[hidden] {
+  display: none;
+}
+.github-assignee-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: -4px;
+  overflow: hidden;
+  border: 1px solid var(--bg);
+  border-radius: var(--radius-circle);
+  background: var(--sidebar-bg);
+  color: var(--muted);
+  font-weight: var(--weight-bold);
+}
+.github-assignee-avatar:first-child {
+  margin-left: 0;
+}
+.github-assignee-avatar > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.github-assignee-overflow {
+  margin-left: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+}
+.github-age-verb {
+  color: var(--muted);
+  margin-right: 0.3em;
+}
+.github-role-badge {
+  margin-left: 4px;
+}
+
+/* ── Compact density modifier on `/issues` and `/pulls` ──────────────────────────────────── */
+
+.github-pulls-page[data-density="compact"] .mb-object-row {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* ── Issues sidebar panel (`issues-panel.js`) ────────────────────────────────────────────── */
+
+.github-issues-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.github-issues-entry {
+  min-width: 0;
+}
+.github-issues-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: var(--ui-row-height);
+  padding: 4px 12px 4px 10px;
+  border-left: 2px solid transparent;
+  color: var(--text);
+  font-size: var(--nav-font-size);
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-user-select: var(--toggle-user-select);
+  user-select: var(--toggle-user-select);
+}
+.github-issues-row:hover {
+  background: var(--hover-bg);
+}
+.github-issues-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  background: var(--hover-bg);
+}
+.github-issues-row.selected {
+  background: var(--highlight-bg);
+  border-left-color: var(--highlight-bar);
+}
+/* Mirror `.github-pulls-heading`: dedicated icon slot and 1lh height so the state glyph
+   centers against the first line of wrapping titles. */
+.github-issues-row-top {
+  display: grid;
+  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--github-pull-row-gap);
+  min-width: 0;
+}
+.github-issues-row-top > .github-issue-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1lh;
+}
+.github-issues-row-title {
+  min-width: 0;
+  color: var(--text);
+  font-weight: var(--weight-bold);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.github-issues-row-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: var(--github-pull-row-text-column);
+  color: var(--muted);
+}
+.github-issues-row-age {
+  margin-left: auto;
 }

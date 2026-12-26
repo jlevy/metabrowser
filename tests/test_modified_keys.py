@@ -211,6 +211,13 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
         ),
         Listener("Enter in a table's Search, which asks at once", None, via=("onSearchKey",)),
     ),
+    "builtin_plugins/github/github-list-chrome.js": (
+        Listener(
+            "Enter and Escape in the Issues/Pulls list search input",
+            _GUARD,
+            unmounted="search input handler only intercepts unmodified Enter and Escape",
+        ),
+    ),
     "builtin_plugins/github/pull-page.js": (
         Listener(
             "the stack menu's trigger and rows",
