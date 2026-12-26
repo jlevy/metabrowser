@@ -3,15 +3,20 @@ type: is
 id: is-01mapq0679xq2tdn1xc4xjvmja
 title: "Address PR #1204 reviews A, C (Quick Search, activity cache token & velocity)"
 kind: task
-status: open
+status: closed
 priority: 1
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gv981qj12njsytmqckv4s
+review: null
 created_at: 2026-12-25T13:42:14.504Z
-updated_at: 2026-12-25T13:56:52.868Z
+updated_at: 2026-12-26T05:26:13.980Z
+closed_at: 2026-12-26T05:26:13.980Z
+close_reason: "Merged to main in Stack #1205 (#1200-#1204, merge commit 5ab513f274173d28dcd39cd5fe971477f7abd64e)"
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes
