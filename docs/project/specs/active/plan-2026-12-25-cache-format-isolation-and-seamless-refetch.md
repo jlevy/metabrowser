@@ -635,9 +635,8 @@ each is handled to leave a reader with no less of the list than that version sho
 - **A refresh stops before it asks GitHub for the list:** `bear_store` raises what the
   first write would have, so the refresh ends `cache_unwritable` with the reason and
   asks for no page of the list.
-  The scan of statuses that a refresh starts still asks for its first page, as it does
-  in any cache that refuses writes, and keeps none of it; the process remembers how that
-  scan ended, which spaces the next.
+  The scan of statuses that a refresh starts is not stopped with it, a known limit that
+  [What an Upgrade Still Loses](#what-an-upgrade-still-loses) describes.
 - **A question about this build’s own catalog reads no other:** `catalog_refusal` and
   `upgrade_catalog` ask about the catalog a write would touch.
 
@@ -689,7 +688,12 @@ These are the cases where someone is worse off than with one shared catalog:
   The pages that read a payload, a pull request’s record and changed files among them,
   read as not cached until the store is born, where that version showed them from its
   own directory. A read falls back to another version’s catalog and never to its blob
-  directory ([When the Store Cannot Be Born](#when-the-store-cannot-be-born)).
+  directory ([When the Store Cannot Be Born](#when-the-store-cannot-be-born)). A refresh
+  of such a page asks GitHub for the pull request, as it did in that version, and can
+  keep none of the answer, so the page goes on reading as not cached where that version
+  went on showing what it had saved.
+  This is a known limit, accepted in review: the list is what a reader of a cache that
+  cannot be written keeps, and the pages come back when the store is born.
 - **A catalog that is not carried:** One larger than `SEED_CATALOG_MAX_BYTES` with its
   log, and one holding a row or status that this build’s models refuse.
   The list is fetched from GitHub, as for a repository first visited, and neither stands
@@ -740,6 +744,17 @@ These are the cases where someone is worse off than with one shared catalog:
 - **A change to how the shapes are read:** A change to the reading in
   `tests/test_github_provider_shapes.py` that moves the digest moves every build’s store
   once, at the cost of one carry for each repository.
+
+**A known limit that loses nothing:** While the store cannot be born, a refresh asks for
+no page of the list, but the scan of statuses it starts still asks GitHub for its first
+page and can keep none of it.
+A version before provider stores asked for that page, and for a page of the list as
+well, in a cache that refused writes (`tests/golden/cli-github-pulls-failures.txt`), so
+a refresh here asks for less than it did and for one request more than it can use.
+The process remembers how the scan ended, which spaces the next one, and
+`tests/golden/cli-github-pulls-read-where-kept.txt` shows the request.
+Stopping the scan where the list is stopped was accepted in review as not part of this
+phase.
 
 **Why the rest of the payloads is not carried here:** A payload costs its file, not its
 size, and a store keeps a handful for every pull request a reader opened, so carrying

@@ -22,11 +22,13 @@
   or a later one. A **Reset saved data** in one version does not clear what another
   version has already copied into its own store: each version clears its own.
   While the copy cannot be made, in a cache directory that cannot be written or on a
-  disk with no room, the earlier version’s list is shown from where that version keeps
-  it, a pull request’s own page reads as not cached, and a refresh ends
-  `cache_unwritable` without asking GitHub for the list.
-  Until old stores are collected, each version that opened a repository keeps its own
-  copy of that repository’s GitHub data.
+  disk with no room, the earlier version’s list of pull requests is shown from where
+  that version keeps it, but not the pull-request pages it saved: a pull request’s own
+  page and its changed files read as not cached until the copy can be made, where the
+  earlier version went on showing them.
+  A refresh of the list in that time ends `cache_unwritable` without asking GitHub for
+  the list. Until old stores are collected, each version that opened a repository keeps
+  its own copy of that repository’s GitHub data.
 
 - A pull-request catalog that is well formed but is not the shape its version names is
   no longer replaced with an empty one: it is kept, the refresh ends `unknown_cache`,
