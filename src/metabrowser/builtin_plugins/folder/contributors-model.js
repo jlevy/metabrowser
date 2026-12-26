@@ -688,8 +688,12 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * - An ask that ended with no answer of its own, superseded by a reader's Retry or
  *   aborted with its projection, was never judged: it is forgotten, and `revisit` lets the
  *   view ask again.
- * - A request that failed stays asked, so a server that cannot answer is not asked in a
- *   loop; the view's notice offers Retry.
+ * - A request that failed stays asked for the hold it was sent under, so a server that
+ *   cannot answer is not asked in a loop; the view's notice offers Retry.
+ *
+ * How an ask ended is what the projection says of that run (`refreshRun`), never what the
+ * handle shows when the ask settles: the projection's other subscribers are told first,
+ * and another view's ask may be on its way by then.
  *
  * The tab in view asks as a visible page. A view kept behind another tab asks
  * speculatively, from the share kept for work nobody is looking at (`gh_budget.py`), which
@@ -697,7 +701,7 @@ export function collectEnrichmentTargets(gitRows, ghSnapshot, options = {}) {
  * view asks again as the page the reader is looking at. The server alone knows which
  * targets a job took, so nothing here records them.
  *
- * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error" | "refresh">} handle
+ * @param {Pick<MetabrowserProjectionHandle, "get" | "freshness" | "error" | "refreshRun">} handle
  * @param {Pick<MetabrowserPublicSdk, "refreshWork" | "autoRefreshHeld">} sdk
  * @param {{revisit: () => void}} options `revisit` repaints the view, which asks again
  */
@@ -736,35 +740,28 @@ export function createIdentityAsk(handle, sdk, options) {
       }
       const mine = { question, hold, answered: false };
       last = mine;
-      const unjudged = () => {
-        if (last === mine) {
-          last = null;
-          options.revisit();
-        }
-      };
-      handle
-        .refresh({
+      void handle
+        .refreshRun({
           sample_oids: [...targets.sampleOids],
           logins: [...targets.logins],
           ...(view.inView ? {} : { speculative: true }),
         })
-        .then(
-          (answer) => {
-            if (answer === undefined) {
-              unjudged();
-            } else if (last === mine) {
-              mine.hold = holdNamed(answer);
-              mine.answered = true;
-            }
-          },
-          () => {
-            if (sdk.refreshWork(handle).state !== "failed") {
-              unjudged();
-            } else if (last === mine) {
-              mine.answered = true;
-            }
-          },
-        );
+        .then((run) => {
+          if (last !== mine) {
+            return;
+          }
+          if (run.ended === "superseded") {
+            last = null;
+            options.revisit();
+            return;
+          }
+          // An answer names its own hold. A request that failed names none, and stays
+          // asked for the hold it was sent under.
+          if (run.ended === "applied") {
+            mine.hold = holdNamed(run.snapshot);
+          }
+          mine.answered = true;
+        });
     },
     /** Forget what was asked, so the next `want` asks whatever its rows lack. */
     forget() {

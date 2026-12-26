@@ -5,6 +5,9 @@ Contributors tab or Overview panel makes of the recorded contributors server, an
 scene of a story prints the lines since the scene before. The checks here are the rules
 both surfaces share, since both ask through ``createIdentityAsk`` in
 ``builtin_plugins/folder/contributors-model.js``.
+
+Only reads the server answered are folded into one line with a count. A request the routes
+never judged has a line of its own, so counting those lines counts the requests.
 """
 
 from __future__ import annotations
@@ -17,17 +20,24 @@ from typing import Any, Final, Literal
 Scene = dict[str, Any]
 Story = list[Scene]
 
+# How a request ends that the contributors routes never judged: the server is stopped,
+# something in front of it answers in its place, or the route raised.
+_LOST: Final = r"gets (?P<lost>no answer)|-> (?P<refused>HTTP 500|plugin_error)"
 _PAGE_POST: Final = re.compile(
     r"^\+[\d.]+s POST (?P<body>\{.*\}) "
     r"(?:-> (?P<verdict>started|joined|not_due)"
-    r"|is (?P<fate>on its way|abandoned before it arrives))$"
+    r"|is (?P<fate>on its way|abandoned before it arrives)"
+    rf"|{_LOST})$"
 )
 _READ: Final = re.compile(r"^\+[\d.]+s GET contributors -> (?P<said>[^(]*)")
+_LOST_READ: Final = re.compile(rf"^\+(?P<at>[\d.]+)s GET contributors (?:{_LOST})$")
 _GITHUB: Final = re.compile(
     r"^\+[\d.]+s GitHub is asked about (?P<targets>\[.*\]) and answers(?P<failed> HTTP 500)?$"
 )
 
-Fate = Literal["started", "joined", "not_due", "on its way", "abandoned"]
+Unjudged = Literal["no answer", "HTTP 500", "plugin_error"]
+Fate = Literal["started", "joined", "not_due", "on its way", "abandoned", Unjudged]
+UNJUDGED: Final[tuple[Unjudged, ...]] = ("no answer", "HTTP 500", "plugin_error")
 
 
 @dataclass(frozen=True)
@@ -59,9 +69,17 @@ def page_posts(scene: Scene) -> list[PagePost]:
         match = _PAGE_POST.match(line)
         if match is None:
             continue
-        fate = match["verdict"] or ("abandoned" if "abandoned" in match["fate"] else "on its way")
+        fate = match["verdict"] or match["lost"] or match["refused"]
+        if fate is None:
+            fate = "abandoned" if "abandoned" in match["fate"] else "on its way"
         posts.append(PagePost(json.loads(match["body"]), fate))  # type: ignore[arg-type]
     return posts
+
+
+def lost_reads(scene: Scene) -> list[float]:
+    """When each read of the snapshot in *scene* went unanswered, in seconds of the session."""
+
+    return [float(match["at"]) for match in map(_LOST_READ.match, scene["asked"]) if match]
 
 
 def github_answers(scene: Scene) -> list[tuple[list[str], bool]]:

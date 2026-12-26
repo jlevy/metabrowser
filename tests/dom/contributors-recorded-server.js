@@ -13,22 +13,30 @@
 //   meet, and null while a job runs. A commit GitHub does not have is remembered and
 //   never listed.
 // - A POST (`refresh_verdict`, `start_refresh`) that names nothing is `not_due`. While a
-//   job runs every ask is `joined`, and that job reads only what its own ask named. A
-//   held ask is `not_due`, and so is one with nothing due. Any other is `started`.
+//   job runs every ask is `joined`, and that job reads only what its own ask named; the
+//   answer's envelope shows the job it joined. A held ask is `not_due`, and so is one
+//   with nothing due. Any other is `started`.
 // - Holds (`refresh_hold`, `gh_budget.py`): a failed job backs automatic asks off for one
 //   freshness window; over the hourly ceiling they are refused with no time named; a
 //   speculative ask is refused without a hold once its share is spent. A reader's `retry`
 //   passes all three.
 // - Due targets (`filter_due_targets`): a commit GitHub answered for is not asked for
 //   again, linked or not, nor one it lacked within the freshness window, unless `retry`.
+//   A profile is asked for again once it is stale (`_is_profile_stale`), an hour after it
+//   was fetched, which the envelope says of it and is `stale` for.
 // - A contributor's own `selected` lookup (`start_refresh`, `_is_refreshing`) is a job of
 //   its own beside the batch job: it joins only a lookup of the same contributor, passes
 //   every hold as a reader's ask does, and reads that contributor's profile. Every envelope
 //   but another contributor's says `refreshing` while it runs.
 // - A job that reaches a failing GitHub writes nothing but its failure.
+// - A route that raises answers HTTP 200 with the dispatcher's `plugin_error` body
+//   (`_plugin_error_response` in `plugin_loader/static_assets.py`, read off the real
+//   server on 2026-12-26): the server answers no plugin route with a 5xx. A request to a
+//   stopped server gets no answer, which Chromium's `fetch` rejects with a `TypeError`.
 //
 // A request this server cannot answer as the real one does fails the session: `asked`
-// throws what went wrong, since a view swallows a failed request.
+// throws what went wrong, since a view swallows a failed request. So does a page that
+// asks without end (`BURST_CAP`).
 
 const ROUTE = "/api/plugin/github/contributors";
 const REFRESH_ROUTE = `${ROUTE}-refresh`;
@@ -39,6 +47,13 @@ const T0 = Date.parse("2026-12-20T15:00:00Z");
 // failed job backs automatic asks off, and how long a commit GitHub lacked is remembered.
 // `tests/test_contributors_session.py` holds this copy to the server's constant.
 const FRESHNESS_WINDOW_MS = 60_000;
+// How long a profile stays fresh (`CONTRIBUTOR_PROFILES_TTL_S` in `settings.py`), held to
+// the server's constant by the same test.
+const PROFILE_TTL_MS = 3_600_000;
+// A page that asks again as each request fails asks without end, and the recorded clock
+// moves only when a story moves it. More requests than this at one instant fail the
+// session, and the request over the cap is never answered, which is what ends the loop.
+const BURST_CAP = 20;
 // Pull request counts the Pulls catalog saved, for an author who is none of a session's
 // contributors: what makes an envelope `stale` before any identity is known.
 const PULL_COUNTS = { contributor: { open: 2, merged: 0, closed: 0, total: 2, reviews: null } };
@@ -168,6 +183,16 @@ function createContributorsServer(clock, github, options = {}) {
     shareSpent: false,
     /** How far the server's clock is behind the session's. */
     lagMs: 0,
+    /** The contributors routes raise, and each answers the dispatcher's `plugin_error`. */
+    raising: false,
+    /**
+     * What becomes of a request on its way to the server: null for nothing; "no answer"
+     * when the server is stopped; "HTTP 500" when something in front of it answers in
+     * its place, as a proxy does, since the server itself never answers these routes so.
+     *
+     * @type {null | "no answer" | "HTTP 500"}
+     */
+    lost: null,
   };
   /** @type {Map<string, string | null>} */
   const byOid = new Map();
@@ -195,6 +220,9 @@ function createContributorsServer(clock, github, options = {}) {
   const log = [];
   /** @type {{arrived: Promise<void>, arrive: () => void} | null} */
   let delayed = null;
+  // The requests made at one instant of the clock, counted against `BURST_CAP`.
+  let burstAt = Number.NaN;
+  let burst = 0;
 
   const serverNow = () => clock.now() - server.lagMs;
 
@@ -227,12 +255,16 @@ function createContributorsServer(clock, github, options = {}) {
       : null;
   };
 
+  /** @param {string} fetchedAt when a profile was fetched */
+  const profileStale = (fetchedAt) => serverNow() - Date.parse(fetchedAt) >= PROFILE_TTL_MS;
+
   /** @param {string | null} [login] the contributor whose page asks, or null for none */
   const envelope = (login = null) => {
     const refreshing = jobs.has(BATCH) || (login === null ? jobs.size > 0 : jobs.has(login));
     const hold = refreshing ? null : automaticHold();
     const hasRows = byOid.size > 0 || profiles.size > 0;
     const failed = lastRefresh !== null && lastRefresh.outcome !== "succeeded";
+    const anyStale = [...profiles.values()].some(profileStale);
     if (!hasRows && byGitId.size === 0 && !pullCounts) {
       return {
         state: "absent",
@@ -252,7 +284,7 @@ function createContributorsServer(clock, github, options = {}) {
         recent_pulls: [],
       };
     }
-    const freshness = hasRows && !failed ? "current" : "stale";
+    const freshness = hasRows && !failed && !anyStale ? "current" : "stale";
     return {
       state: freshness,
       reason: null,
@@ -283,7 +315,7 @@ function createContributorsServer(clock, github, options = {}) {
             public_repos: null,
             created_at: null,
             fetched_at: fetchedAt,
-            stale: false,
+            stale: profileStale(fetchedAt),
           },
         ]),
       ),
@@ -384,7 +416,10 @@ function createContributorsServer(clock, github, options = {}) {
       const lackedAt = lacked.get(oid);
       return lackedAt === undefined || retry || serverNow() >= lackedAt + FRESHNESS_WINDOW_MS;
     });
-    const dueLogins = logins.filter((login) => retry || !profiles.has(login));
+    const dueLogins = logins.filter((login) => {
+      const fetchedAt = profiles.get(login);
+      return retry || fetchedAt === undefined || profileStale(fetchedAt);
+    });
     if (dueOids.length === 0 && dueLogins.length === 0) {
       return "not_due";
     }
@@ -402,17 +437,24 @@ function createContributorsServer(clock, github, options = {}) {
   server.fetch = async (url, init = {}) => {
     const { pathname, search, searchParams } = new URL(String(url), "http://localhost");
     const method = init.method ?? "GET";
-    if (method === "GET" && pathname === ROUTE) {
-      const env = envelope(searchParams.get("login"));
-      note(`GET contributors${search} -> ${said(env)}`, true);
-      return response(200, env);
-    }
-    if (method !== "POST" || pathname !== REFRESH_ROUTE) {
+    const reads = method === "GET" && pathname === ROUTE;
+    if (!reads && (method !== "POST" || pathname !== REFRESH_ROUTE)) {
       return null;
     }
-    const body = JSON.parse(String(init.body));
-    const asked = `POST ${shortOids(JSON.stringify(body))}`;
-    if (delayed !== null) {
+    const body = reads ? null : JSON.parse(String(init.body));
+    const asked = reads ? `GET contributors${search}` : `POST ${shortOids(JSON.stringify(body))}`;
+    if (clock.now() !== burstAt) {
+      burstAt = clock.now();
+      burst = 0;
+    }
+    burst += 1;
+    if (burst > BURST_CAP) {
+      if (burst === BURST_CAP + 1) {
+        server.fail(new Error(`more than ${BURST_CAP} requests at ${since(clock.now())}: a loop`));
+      }
+      return new Promise(() => {});
+    }
+    if (!reads && delayed !== null) {
       const { arrived } = delayed;
       delayed = null;
       note(`${asked} is on its way`);
@@ -424,6 +466,41 @@ function createContributorsServer(clock, github, options = {}) {
         note(`${asked} is abandoned before it arrives`);
         throw new DOMException("The request was aborted.", "AbortError");
       }
+    }
+    // What the request meets where it arrives, which a server stopped since it was sent
+    // is not there to answer.
+    if (server.lost === "no answer") {
+      note(`${asked} gets no answer`);
+      throw new TypeError("Failed to fetch");
+    }
+    if (server.lost === "HTTP 500") {
+      note(`${asked} -> HTTP 500`);
+      return {
+        ok: false,
+        status: 500,
+        headers: { get: () => null },
+        json: async () => {
+          throw new SyntaxError("Unexpected token 'I', \"Internal S\"... is not valid JSON");
+        },
+      };
+    }
+    if (server.raising) {
+      note(`${asked} -> plugin_error`);
+      return response(200, {
+        type: "plugin_error",
+        plugin: "github",
+        route: reads ? "contributors" : "contributors-refresh",
+        error: "Could not load this view's data.",
+        detail: "RuntimeError: the route raised",
+        warning:
+          "Metabrowser returned a degraded plugin warning instead of a server 500. " +
+          "Check the server log for the traceback.",
+      });
+    }
+    if (reads) {
+      const env = envelope(searchParams.get("login"));
+      note(`GET contributors${search} -> ${said(env)}`, true);
+      return response(200, env);
     }
     const verdict = judge(body);
     note(`${asked} -> ${verdict}`);
@@ -481,6 +558,7 @@ module.exports = {
   BOB,
   FAE,
   FRESHNESS_WINDOW_MS,
+  PROFILE_TTL_MS,
   T0,
   gitIdOf,
   knownToGitHub,

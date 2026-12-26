@@ -7,13 +7,17 @@
 ``static/plugin-sdk-views.js`` browserlessly, and
 ``tests/golden/cli-ui-contributors.tryscript.md`` pins its record. Its ``identities``
 part tells what the tab asks GitHub about its rows' accounts, as stories against
-``tests/dom/contributors-recorded-server.js``.
+``tests/dom/contributors-recorded-server.js``, and its ``failures`` part what the tab and
+Overview's panel ask together when requests fail.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +26,16 @@ import pytest
 from metabrowser.builtin_plugins.github.contributors import ContributorsEnvelope
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S
+from metabrowser.settings import CONTRIBUTOR_PROFILES_TTL_S
 from tests.contributor_identity_stories import (
+    UNJUDGED,
+    PagePost,
     Story,
     assert_asks_follow_the_view,
     assert_nothing_is_asked_under_a_hold,
     assert_one_answer_never_repeats_its_ask,
     github_answers,
+    lost_reads,
     page_posts,
     waits_for_github,
 )
@@ -376,8 +384,9 @@ def stories() -> dict[str, Story]:
 
     record = run_session(SESSION.name, "identities")
     # The recorded server's copy of the window a failed job backs off for and an absent
-    # commit is remembered for.
+    # commit is remembered for, and of how long a profile stays fresh.
     assert record["freshnessWindowSeconds"] == FRESHNESS_WINDOW_S
+    assert record["profileFreshSeconds"] == CONTRIBUTOR_PROFILES_TTL_S
     return {story["story"]: story["scenes"] for story in record["stories"]}
 
 
@@ -402,7 +411,12 @@ def test_the_mark_is_mounted_exactly_while_the_tab_waits_for_github(
 ) -> None:
     for name, story in stories.items():
         mounted = [scene["identitiesOnTheirWay"] for scene in story]
-        assert mounted == waits_for_github(story), name
+        # It waits for an account some row lacks, until it gives up and its notice says so.
+        waits = [
+            waiting and len(_identities(scene)) < len(scene["rows"]) and scene["notice"] is None
+            for scene, waiting in zip(story, waits_for_github(story), strict=True)
+        ]
+        assert mounted == waits, name
     assert any(any(scene["identitiesOnTheirWay"] for scene in story) for story in stories.values())
 
 
@@ -447,13 +461,23 @@ def test_the_tab_asks_again_when_a_failed_jobs_backoff_lifts(stories: dict[str, 
     assert any("held" in line for line in behind[1]["asked"])
 
 
+# The one story with three askers of one account: the page's own ask for a stale profile,
+# speculative wherever the tab is (`autoRefreshTargets`), the tab's, and the open
+# profile's. The rules of one view's asks are not theirs; the story's own test holds them.
+THREE_ASKERS = (
+    "an hour on a profile is stale: the tab asks for that one account as a batch, "
+    "which is no reader's choice"
+)
+
+
 def test_stories_ask_as_the_view_says_and_never_under_a_hold_or_twice(
     stories: dict[str, Story],
 ) -> None:
-    for story in stories.values():
-        assert_asks_follow_the_view(story)
+    for name, story in stories.items():
         assert_nothing_is_asked_under_a_hold(story)
-        assert_one_answer_never_repeats_its_ask(story)
+        if name != THREE_ASKERS:
+            assert_asks_follow_the_view(story)
+            assert_one_answer_never_repeats_its_ask(story)
     hidden, opened = stories[
         "behind another tab the ask is speculative, and in view it is the reader's page asking"
     ]
@@ -479,6 +503,57 @@ def test_an_ask_another_job_dropped_or_the_page_abandoned_is_sent_again(
         assert _identities(stories[name][-1]) == ["Alice @octo-alice", "Bob [Unlinked]"], name
 
 
+def test_an_ask_other_pages_jobs_keep_dropping_ends_as_a_job_that_never_ends_does(
+    stories: dict[str, Story],
+) -> None:
+    *joining, after = stories[
+        "other pages keep the repository busy: the tab's ask is sent again after each job, "
+        "and the wait ends as it does for a job that never ends"
+    ]
+    waiting, spent, later = stories[
+        "a job that never ends: the tab stops waiting, says so, and offers Retry"
+    ]
+    for scene in joining:
+        # Sent once more for each job that dropped it, when a read has shown that job ended.
+        assert [post.fate for post in page_posts(scene)] == ["on its way", "joined"]
+    assert len({post.targets for scene in joining for post in page_posts(scene)}) == 1
+    # Its polls are spent when one job's would be, and the tab says the same of both waits.
+    assert joining[-1]["asked"][-1].split()[0] == spent["asked"][-1].split()[0]
+    assert joining[-2]["notice"] is None and waiting["notice"] is None
+    assert joining[-1]["notice"] == spent["notice"] and spent["notice"].endswith("[Retry]")
+    # Nothing follows either: the ask stays asked, and Retry is the reader's.
+    assert page_posts(after) == [] and later["asked"] == []
+    assert after["notice"] == later["notice"] == spent["notice"]
+
+
+def test_a_readers_refresh_that_joins_the_open_contributors_lookup_is_not_sent_again(
+    stories: dict[str, Story],
+) -> None:
+    _answered, refreshed = stories[
+        "a reader's Refresh joins the lookup of the contributor they have open, "
+        "and is not sent again"
+    ]
+    chosen = [post for post in page_posts(refreshed) if post.body.get("selected") is True]
+    # The lookup it joined reads what it asked for, so nothing of it is left to send.
+    assert [post.fate for post in chosen] == ["joined"]
+    assert [targets for targets, _ in github_answers(refreshed)].count(["octo-alice"]) == 1
+
+
+def test_only_a_contributors_open_profile_says_a_reader_chose_them(
+    stories: dict[str, Story],
+) -> None:
+    opened, answered = stories[THREE_ASKERS]
+    asks = page_posts(opened)
+    assert {post.targets for post in asks} == {json.dumps({"logins": ["octo-alice"]})}
+    # The page's own ask, refused; the tab's, a batch though it names one account and no
+    # commit; and her open profile's, the one a reader chose.
+    assert [
+        (post.body.get("speculative", False), post.body.get("selected", False), post.fate)
+        for post in asks
+    ] == [(True, False, "not_due"), (False, False, "started"), (False, True, "started")]
+    assert page_posts(answered) == []
+
+
 def test_a_commit_github_lacks_is_asked_about_once_until_a_reader_looks_again(
     stories: dict[str, Story],
 ) -> None:
@@ -502,3 +577,90 @@ def test_a_commit_github_lacks_is_asked_about_once_until_a_reader_looks_again(
     # A reader's Refresh does not wait for the window.
     refreshed = stories["a reader's Refresh asks about a commit pushed since at once"][-1]
     assert "Fae @octo-fae" in refreshed["rows"]
+
+
+@pytest.fixture(scope="module")
+def failures() -> dict[str, Story]:
+    """What Overview's panel and the tab ask, on the page's one projection, when requests fail.
+
+    The recorded server fails the session when a page asks without end, so a view that
+    takes a failed request for its cue to ask again fails every test that reads this.
+    """
+
+    record = run_session(SESSION.name, "failures")
+    return {story["story"]: story["scenes"] for story in record["stories"]}
+
+
+def _unjudged(*scenes: dict[str, Any]) -> list[PagePost]:
+    """The asks in *scenes* that the routes never judged."""
+
+    return [post for scene in scenes for post in page_posts(scene) if post.fate in UNJUDGED]
+
+
+def _is_the_tabs(post: PagePost) -> bool:
+    """Whether the tab sent *post*: Fae is its row alone, and Overview lists the other two."""
+
+    return any(oid.startswith("fae") for oid in post.body.get("sample_oids", []))
+
+
+def test_neither_view_asks_again_when_its_request_fails(failures: dict[str, Story]) -> None:
+    for name, story in failures.items():
+        asked = Counter(post.targets for post in _unjudged(*story))
+        # Each view's question is its own, and is put once however its request ends.
+        assert asked and set(asked.values()) == {1}, (name, asked)
+        assert len(asked) <= 2, (name, asked)
+        # The view in front asks as the reader's page and the other speculatively.
+        for scene in story:
+            for post in page_posts(scene):
+                in_front = _is_the_tabs(post) is scene["inView"]
+                assert (post.body.get("speculative") is True) is (not in_front), (name, post)
+        assert _identities(story[-1]) == ["Alice @octo-alice", "Bob [Unlinked]"], name
+
+
+def test_a_server_that_stops_costs_each_view_one_request(failures: dict[str, Story]) -> None:
+    asking = failures["the server stops as Overview asks: each view's ask fails once"]
+    running = failures["the server stops while a job runs: each view's request fails once"]
+    for story in (asking, running):
+        *_before, stopped, later, _back = story
+        # The tab says so and offers Retry, and nothing is requested until someone acts.
+        assert stopped["notice"] is not None and stopped["notice"].endswith("[Retry]")
+        assert later["asked"] == [] and later["notice"] == stopped["notice"]
+        assert not later["identitiesOnTheirWay"]
+    # Overview's ask, and the tab's, which Overview's failure made way for.
+    assert (len(lost_reads(asking[1])), len(_unjudged(asking[1]))) == (0, 2)
+    # The read of the job Overview's ask started, and the ask the tab then made.
+    assert (len(lost_reads(running[2])), len(_unjudged(running[2]))) == (1, 1)
+
+
+def test_a_hold_that_lifts_with_no_server_is_asked_about_once_by_each_view(
+    failures: dict[str, Story],
+) -> None:
+    gone = failures[
+        "no server answers when a hold lifts: each view asks once, then the page only reads"
+    ]
+    proxied = failures[
+        "a proxy answers HTTP 500 when a hold lifts: each view asks once, then the page only reads"
+    ]
+    for story in (gone, proxied):
+        _opened, lifted, waiting, answered = story
+        assert len(_unjudged(lifted)) == 2 and len(lost_reads(lifted)) == 1
+        # While nothing answers, the page only reads, and waits longer before each read.
+        assert len(lost_reads(waiting)) == len(waiting["asked"]) > 1
+        read_at = lost_reads(lifted) + lost_reads(waiting)
+        waits = [later - earlier for earlier, later in pairwise(read_at)]
+        assert all(longer > wait for wait, longer in pairwise(waits)), waits
+        # A read that is answered names no hold, so the views ask again.
+        assert [post.fate for post in page_posts(answered)] == ["started", "started"]
+    # A request that fails is a request that fails, whatever it met on its way.
+    how = re.compile(r" (?:gets no answer|-> HTTP 500)$")
+    assert [[how.sub(" fails", line) for line in scene["asked"]] for scene in gone] == [
+        [how.sub(" fails", line) for line in scene["asked"]] for scene in proxied
+    ]
+
+
+def test_routes_that_raise_are_asked_once_by_each_view(failures: dict[str, Story]) -> None:
+    opened, later, _back = failures[
+        "the routes raise: the page takes the server's plugin_error for an answer"
+    ]
+    assert [post.fate for post in _unjudged(opened)] == ["plugin_error", "plugin_error"]
+    assert later["asked"] == []

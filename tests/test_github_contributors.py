@@ -1967,6 +1967,10 @@ def test_targeted_single_profile_click_uses_dedicated_key_and_readers_own_budget
             headers={"origin": "http://testserver"},
         )
         assert batch_2.status_code == 202 and batch_2.json()["refresh"] == "joined"
+        # An ask that joins is shown the job it joined, which a page follows to its end
+        # before it sends an ask that job dropped again (`github-contributors` in
+        # static/plugin-sdk-views.js).
+        assert batch_2.json()["contributors"]["refreshing"] is True
 
         # So does a batch of one login and no commit: its shape does not make it a click.
         batch_3 = client.post(
@@ -1975,6 +1979,7 @@ def test_targeted_single_profile_click_uses_dedicated_key_and_readers_own_budget
             headers={"origin": "http://testserver"},
         )
         assert batch_3.status_code == 202 and batch_3.json()["refresh"] == "joined"
+        assert batch_3.json()["contributors"]["refreshing"] is True
 
         # Meanwhile, an explicit targeted single-profile click uses its OWN coordinator key
         # (does NOT join or starve behind the background batch) and runs as readers_own/visible!
@@ -2032,6 +2037,7 @@ def test_targeted_login_jobs_are_bounded_and_cleaned_up_on_completion_and_forget
             headers={"origin": "http://testserver"},
         )
         assert joined.status_code == 202 and joined.json()["refresh"] == "joined"
+        assert joined.json()["contributors"]["refreshing"] is True
 
         # Another distinct targeted login past MAX_CONTRIBUTOR_LOGIN_JOBS is refused with 429 too_many.
         refused = client.post(

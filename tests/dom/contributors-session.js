@@ -7,7 +7,9 @@
 //
 // `node tests/dom/contributors-session.js` prints one JSON record, and
 // `node tests/dom/contributors-session.js identities` prints the stories of
-// `contributors-identity-stories.js`: what the tab asks GitHub about its rows' accounts.
+// `contributors-identity-stories.js`: what the tab asks GitHub about its rows' accounts,
+// and `node tests/dom/contributors-session.js failures` those of requests that fail, with
+// Overview's panel mounted beside the tab.
 // `tests/test_contributors_session.py` holds both to invariants and
 // `tests/golden/cli-ui-contributors.tryscript.md` pins the transcripts.
 
@@ -15,10 +17,10 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
-const { runIdentityStories } = require("./contributors-identity-stories.js");
+const { runFailureStories, runIdentityStories } = require("./contributors-identity-stories.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
-// Which record to print: the session's steps, or the `identities` stories.
+// Which record to print: the session's steps, or the `identities` or `failures` stories.
 const PART = process.argv[2] ?? "steps";
 
 const emitWarning = process.emitWarning;
@@ -734,15 +736,17 @@ async function main() {
   const viewMod = await import(pathToFileURL(viewFile).href);
   const pulseMod = await import(pathToFileURL(pulsePanelFile).href);
 
-  if (PART === "identities") {
-    const identities = await runIdentityStories({
+  if (PART === "identities" || PART === "failures") {
+    const tell = PART === "identities" ? runIdentityStories : runFailureStories;
+    const told = await tell({
       assert,
       createMiniDocument,
       viewMod,
+      pulseMod,
       gitEnv: SAMPLE_GIT_ENV,
       gitDetail: SAMPLE_GIT_DETAIL,
     });
-    process.stdout.write(`${JSON.stringify(identities, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(told, null, 2)}\n`);
     return;
   }
   assert.equal(PART, "steps", `unknown part ${PART}`);

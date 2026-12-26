@@ -8523,9 +8523,10 @@
           // its own ask named (`start_refresh` in builtin_plugins/github/contributors.py).
           // So once the job it joined has ended this ask is sent again, for the server to
           // judge on its own. A contributor's own lookup joins only a job for that same
-          // contributor, which reads what it asked for. Each send follows a wait and
-          // counts as a poll, so a server that is always busy ends the wait as a job that
-          // never ends does.
+          // contributor, which reads what it asked for. An ask is sent again only when a
+          // poll has shown the job it joined ended, so each send follows a wait and spends
+          // one of the run's polls: a server that is always busy ends the wait as a job
+          // that never ends does (`pollUntilSettled`).
           const joinsOnlyItsOwn = asSent(body).selected === true;
           for (;;) {
             const started = await postRefresh(token, body);
@@ -8540,21 +8541,12 @@
               return fallback;
             }
             const env = /** @type {Record<string, unknown>} */ (started.contributors);
-            const dropped = started.refresh === "joined" && !joinsOnlyItsOwn;
             // Poll until settled so explicit callers awaiting refresh(options) see updated data.
             const settled = env.refreshing === true ? await pollUntilSettled(token, env) : null;
             if (disposed || token !== runToken) {
               return settled ?? env;
             }
-            if (dropped && pollCount < maxPolls) {
-              pollCount += 1;
-              if (settled === null) {
-                // The job ended as this ask joined it.
-                await pollWait();
-                if (disposed || token !== runToken) {
-                  return env;
-                }
-              }
+            if (settled !== null && started.refresh === "joined" && !joinsOnlyItsOwn) {
               continue;
             }
             if (settled !== null) {

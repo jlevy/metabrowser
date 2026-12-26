@@ -1234,19 +1234,32 @@ read-only caches.
   `builtin_plugins/folder/contributors-model.js`) for the commits and logins their rows
   still lack (`collectEnrichmentTargets`, the selected contributor’s first, so a capped
   batch always names the row a reader chose).
-  A question is sent once for each hold its answers name, so the answer to one POST
-  never starts the next, and a view answered with a failed job asks again when that
-  job’s backoff lifts; nothing is sent while a job runs or a hold stands.
-  The view in view asks as the reader’s page; one kept behind another tab asks
-  `speculative`, from the share for work nobody is looking at, and asks afresh when it
-  comes into view, since a refusal from that share alone names no hold.
+  A question is put once, and again only when the snapshot names another hold than the
+  answer to it did, so the answer to one POST never starts the next, and a view answered
+  with a failed job asks again when that job’s backoff lifts; nothing is sent while a
+  job runs or a hold stands.
+  How an ask ended is what the projection says of that run (`refreshRun`,
+  [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
+  taken, a request that failed stays asked for the hold it was sent under, and only an
+  ask another overtook is forgotten and put again.
+  The handle’s state at that moment cannot say, because both surfaces hold one
+  projection and its subscribers are told before the asker is: read there, each view’s
+  failed request looked like the other’s ask on its way, and the two sent theirs again
+  without end. The view in view asks as the reader’s page; one kept behind another tab
+  asks `speculative`, from the share for work nobody is looking at, and asks afresh when
+  it comes into view, since a refusal from that share alone names no hold.
   A batch that `joined` a running job was dropped, because a job reads only what its own
   ask named, so the `"github-contributors"` source (`static/plugin-sdk-views.js`) sends
-  it again when that job ends; a contributor’s own lookup joins only a job for the same
-  contributor. The browser keeps no record of which targets a job took: the server alone
-  knows. The `identities` parts of `tests/dom/contributors-session.js` and
+  it again once a poll shows that job ended; a contributor’s own lookup joins only a job
+  for the same contributor.
+  Each such send follows a wait and spends one of the run’s polls
+  (`PROJECTION_MAX_POLLS`), so a repository that other pages keep busy ends the wait as
+  a job that never ends does, with the notice and Retry.
+  The browser keeps no record of which targets a job took: the server alone knows.
+  The `identities` parts of `tests/dom/contributors-session.js` and
   `tests/dom/repo-pulse-session.js` run both surfaces against
-  `tests/dom/contributors-recorded-server.js`, which answers as these routes do.
+  `tests/dom/contributors-recorded-server.js`, which answers as these routes do, and the
+  `failures` part of the first mounts both on one projection and fails their requests.
 - **Unlinked is GitHub’s answer, never the lack of one.** A row reads **Unlinked** only
   where `attributions_by_oid` holds null under its sample commit.
   A row with no key there is `unknown` (`ContributorIdentity`): not asked yet, being
