@@ -456,6 +456,12 @@ class GithubProvider:
         refreshing = False
         latest_failed_probe: tuple[str, network_cause.NetworkCause | None] | None = None
 
+        current_epoch = coord.recovery_epoch if coord is not None else 0
+        recovered_stamp = (
+            coord.recovered_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if coord is not None and coord.recovered_at is not None
+            else None
+        )
         for probe in list_probes:
             if probe.probing:
                 refreshing = True
@@ -466,6 +472,7 @@ class GithubProvider:
             elif (
                 probe.last_probe_outcome == "failed"
                 and probe.last_probe_at is not None
+                and probe.last_probe_epoch >= current_epoch
                 and (latest_failed_probe is None or probe.last_probe_at > latest_failed_probe[0])
             ):
                 latest_failed_probe = (probe.last_probe_at, probe.last_probe_cause)
@@ -482,6 +489,7 @@ class GithubProvider:
             elif (
                 pull.last_probe_outcome == "failed"
                 and pull.last_probe_at is not None
+                and pull.last_probe_epoch >= current_epoch
                 and (latest_failed_probe is None or pull.last_probe_at > latest_failed_probe[0])
             ):
                 latest_failed_probe = (pull.last_probe_at, pull.last_probe_cause)
@@ -494,9 +502,13 @@ class GithubProvider:
                 reset_at = pull.last["reset_at"]
 
         last_ok_at = max(ok_stamps) if ok_stamps else None
+        effective_stamps: list[str] = list(ok_stamps)
+        if recovered_stamp is not None:
+            effective_stamps.append(recovered_stamp)
+        effective_ok_at = max(effective_stamps) if effective_stamps else None
         consecutive_failures = host_view.consecutive_failures if host_view is not None else 0
         probe_failure_active = latest_failed_probe is not None and (
-            last_ok_at is None or latest_failed_probe[0] >= last_ok_at
+            effective_ok_at is None or latest_failed_probe[0] > effective_ok_at
         )
         if probe_failure_active and consecutive_failures == 0:
             consecutive_failures = 1

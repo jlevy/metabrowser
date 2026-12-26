@@ -766,16 +766,17 @@ async def refresh_pull_list(
                 observed_at=failed.at,
                 unknown_reset=exc.reset_at is None,
             )
-        await run_lock_section(
-            partial(
-                write_list_refresh,
-                repository.home,
-                repository.slug,
-                "all",
-                failed,
-                persist=source_claimed,
+        if not (is_manual_offline() and outcome == "network_error"):
+            await run_lock_section(
+                partial(
+                    write_list_refresh,
+                    repository.home,
+                    repository.slug,
+                    "all",
+                    failed,
+                    persist=source_claimed,
+                )
             )
-        )
         if outcome != exc.state:
             raise PullDataError(outcome, message, reset_at=reset_at) from exc
         raise

@@ -4834,7 +4834,10 @@
     const isOnline =
       typeof deps.isOnline === "function"
         ? deps.isOnline
-        : () => global.navigator?.onLine !== false;
+        : () =>
+            global.navigator?.onLine !== false &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (/** @type {unknown} */ (global))
+              .__mbManualOffline !== true;
     const isVisible =
       typeof deps.isVisible === "function"
         ? deps.isVisible
@@ -11248,8 +11251,11 @@
   const savedGitHubData = createSavedDataReset(objects);
 
   if (typeof global.addEventListener === "function") {
-    global.addEventListener("online", () => objects.notifyConnectivity(true));
+    global.addEventListener("online", () => objects.notifyConnectivity(objects.isOnline()));
     global.addEventListener("offline", () => objects.notifyConnectivity(false));
+    global.addEventListener("metabrowser:connectivity", () =>
+      objects.notifyConnectivity(objects.isOnline()),
+    );
   }
   if (typeof global.document?.addEventListener === "function") {
     global.document.addEventListener("visibilitychange", () => {

@@ -3920,7 +3920,9 @@ export function mountStackPage(container, ctx, mb) {
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => window.navigator?.onLine !== false,
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       since: () => shown.drawn?.key ?? null,
       render(model) {
         applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
@@ -3955,34 +3957,55 @@ export function mountStackPage(container, ctx, mb) {
   // The browser's network came or went: the freshness note says "Offline" while a member's
   // record is behind and none can be refreshed, as a pull request's page does. The
   // browserless sessions' window has no event target; a browser's always does.
+  const handleStackConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (!listening.signal.aborted) {
+      connectionGeneration += 1;
+      activityConfirmed = false;
+      paintHeader();
+      void paintBody();
+      const resumed = controller.onConnectivityChange();
+      if (nowOnline) {
+        if (docsChanged === null) {
+          docsFor = "";
+        }
+        void resumed.then(() => {
+          if (
+            !listening.signal.aborted &&
+            globalThis.navigator?.onLine !== false &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline !==
+              true &&
+            activityConfirmed &&
+            error === null
+          ) {
+            paintHeader();
+            void paintBody();
+          }
+        });
+      }
+    }
+  };
   for (const type of ["online", "offline"]) {
     window.addEventListener?.(
       type,
       () => {
-        if (!listening.signal.aborted) {
-          connectionGeneration += 1;
-          activityConfirmed = false;
-          paintHeader();
-          void paintBody();
-          const resumed = controller.onConnectivityChange();
-          if (type === "online") {
-            void resumed.then(() => {
-              if (
-                !listening.signal.aborted &&
-                globalThis.navigator?.onLine !== false &&
-                activityConfirmed &&
-                error === null
-              ) {
-                paintHeader();
-                void paintBody();
-              }
-            });
-          }
-        }
+        handleStackConnectivity(
+          type === "online" &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+        );
       },
       { signal: listening.signal },
     );
   }
+  window.addEventListener?.(
+    "metabrowser:connectivity",
+    () => {
+      handleStackConnectivity(
+        window.navigator?.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      );
+    },
+    { signal: listening.signal },
+  );
 
   /** @param {string} next */
   function setTab(next) {

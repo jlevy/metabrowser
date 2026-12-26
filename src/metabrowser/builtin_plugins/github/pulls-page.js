@@ -608,7 +608,9 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => window.navigator?.onLine !== false,
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatCount: (count) => mb.formatInteger(count),
       render() {},
       markCurrent() {},
@@ -629,8 +631,30 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
   }
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     window.addEventListener("focus", controller.onFocus, { signal });
-    window.addEventListener("online", controller.onOnline, { signal });
+    window.addEventListener(
+      "online",
+      () => {
+        if (/** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true) {
+          controller.onOnline();
+        }
+      },
+      { signal },
+    );
     window.addEventListener("offline", controller.onOffline, { signal });
+    window.addEventListener(
+      "metabrowser:connectivity",
+      () => {
+        const nowOnline =
+          window.navigator?.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
+        if (nowOnline) {
+          controller.onOnline();
+        } else {
+          controller.onOffline();
+        }
+      },
+      { signal },
+    );
     window.addEventListener("pagehide", controller.pause, { signal });
     window.addEventListener("pageshow", controller.resume, { signal });
   }

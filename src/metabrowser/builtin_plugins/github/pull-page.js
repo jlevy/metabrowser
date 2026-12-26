@@ -10614,7 +10614,9 @@ export function mountPullPage(container, ctx, mb) {
       cancelTimeline();
       return;
     }
-    const isBrowserOnline = globalThis.navigator?.onLine !== false;
+    const isBrowserOnline =
+      globalThis.navigator?.onLine !== false &&
+      /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true;
     const providerAllowed = isBrowserOnline && controller.timelineAllowed();
     if (held.read && (held.read.cachedOnly || providerAllowed)) {
       return;
@@ -10865,7 +10867,9 @@ export function mountPullPage(container, ctx, mb) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => globalThis.navigator?.onLine !== false,
+      isOnline: () =>
+        globalThis.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       ownsChanges: () => onDiffRoute(),
       ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {
@@ -10974,34 +10978,50 @@ export function mountPullPage(container, ctx, mb) {
     { signal: listening.signal },
   );
   // The browserless sessions' window has no event target; a browser's always does.
+  const handleConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (listening.signal.aborted) {
+      return;
+    }
+    if (!nowOnline) {
+      cancelTimeline();
+      controller.onConnectivityChange();
+      return;
+    }
+    if (docsChanged === null) {
+      docsFor = "";
+    }
+    if (commitTimeline !== null && commitTimeline.projection === null) {
+      commitTimeline.settled = false;
+      commitTimeline.cacheMiss = false;
+    }
+    controller.onConnectivityChange();
+    if (shown !== null) {
+      askDocs(shown);
+    }
+    followTimeline();
+  };
   for (const type of ["online", "offline"]) {
     window.addEventListener?.(
       type,
       () => {
-        if (listening.signal.aborted) {
-          return;
-        }
-        if (type === "offline") {
-          cancelTimeline();
-          controller.onConnectivityChange();
-          return;
-        }
-        if (docsChanged === null) {
-          docsFor = "";
-        }
-        if (commitTimeline !== null && commitTimeline.projection === null) {
-          commitTimeline.settled = false;
-          commitTimeline.cacheMiss = false;
-        }
-        controller.onConnectivityChange();
-        if (shown !== null) {
-          askDocs(shown);
-        }
-        followTimeline();
+        handleConnectivity(
+          type === "online" &&
+            /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+        );
       },
       { signal: listening.signal },
     );
   }
+  window.addEventListener?.(
+    "metabrowser:connectivity",
+    () => {
+      handleConnectivity(
+        navigator.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      );
+    },
+    { signal: listening.signal },
+  );
   window.addEventListener?.(
     "hashchange",
     () => {

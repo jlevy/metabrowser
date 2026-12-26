@@ -6925,7 +6925,9 @@ export function mountPullsPanel(container, ctx, mb) {
       },
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => window.navigator?.onLine !== false,
+      isOnline: () =>
+        window.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       formatCount: (count) => mb.formatInteger(count),
       retellAges: tellAges,
       refreshDetailChanged: updateRefreshTooltip,
@@ -7613,24 +7615,32 @@ export function mountPullsPanel(container, ctx, mb) {
       startPanelWork(panelShown);
     }, HIDDEN_PREFETCH_CEILING_MS);
   }
+  const notifyPanelConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (nowOnline) {
+      controller.onOnline();
+    } else {
+      controller.onOffline();
+    }
+    for (const tree of trees.values()) {
+      tree.controller.onConnectivityChange?.();
+    }
+  };
   window.addEventListener(
     "online",
-    () => {
-      controller.onOnline();
-      for (const tree of trees.values()) {
-        tree.controller.onConnectivityChange?.();
-      }
-    },
+    () =>
+      notifyPanelConnectivity(
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
     { signal },
   );
+  window.addEventListener("offline", () => notifyPanelConnectivity(false), { signal });
   window.addEventListener(
-    "offline",
-    () => {
-      controller.onOffline();
-      for (const tree of trees.values()) {
-        tree.controller.onConnectivityChange?.();
-      }
-    },
+    "metabrowser:connectivity",
+    () =>
+      notifyPanelConnectivity(
+        window.navigator?.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
     { signal },
   );
   showFileOwner(nav.current, nav.file ?? null);

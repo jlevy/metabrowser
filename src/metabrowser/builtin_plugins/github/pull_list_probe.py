@@ -83,7 +83,7 @@ from metabrowser.builtin_plugins.github.served_pull import (
     may_probe,
     track_probe,
 )
-from metabrowser.connectivity import current_connectivity
+from metabrowser.connectivity import current_connectivity, is_manual_offline
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshCoordinator
 from metabrowser.network_cause import NetworkCause
 
@@ -277,6 +277,7 @@ class ListProbe:
     last_probe_outcome: Literal["ok", "failed"] | None = field(default=None, repr=False)
     last_probe_cause: NetworkCause | None = field(default=None, repr=False)
     last_probe_at: str | None = field(default=None, repr=False)
+    last_probe_epoch: int = field(default=0, repr=False)
 
     def attend(self, at: float) -> bool:
         """Whether a visible pull request page's ask at monotonic *at* may ask for the list.
@@ -315,11 +316,20 @@ class ListProbe:
             "network_error", utc_stamp(self._failed)
         ):
             return False
+        coord = current_connectivity()
+        if coord is not None:
+            coord.check_wake()
+            if (coord.recovered_at is not None and self._failed < coord.recovered_at) or (
+                self.last_probe_outcome == "failed" and self.last_probe_epoch < coord.recovery_epoch
+            ):
+                return False
         return now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
 
     def issue_due(self, now: datetime) -> bool:
         """Whether the shared probe may start for an Issues ask at *now*."""
 
+        if gh_budget.connectivity_would_defer():
+            return False
         gap = max(self.gap_s(), FULL_REFRESH_S) if gh_budget.over_ceiling(now) else self.gap_s()
         return not (
             self.probing
@@ -348,6 +358,8 @@ class ListProbe:
         ceiling (:func:`.gh_budget.over_ceiling`).
         """
 
+        if gh_budget.connectivity_would_defer():
+            return False
         # Over the process's own ceiling, probes slow to the full-read interval.
         gap = max(self.gap_s(), FULL_REFRESH_S) if gh_budget.over_ceiling(now) else self.gap_s()
         return not (
@@ -407,6 +419,8 @@ class ListProbe:
                 raise
 
     async def _run(self, repository: ListedRepository) -> None:
+        if is_manual_offline():
+            return
         now = pull_list.utc_now()
         if gh_budget.connectivity_defer(retry=False):
             return
@@ -424,6 +438,11 @@ class ListProbe:
         try:
             outcome = await self._ask(repository, now)
         except Exception as exc:
+            # Explicit manual offline mode is not a transport failure: never poison probe
+            # failure latches or host health when Work offline short-circuits a probe.
+            if is_manual_offline():
+                log.debug("skipped list probe failure for %s in offline mode", repository.source)
+                return
             # Nothing waits on a probe but the catalog's freshness: any failure leaves the
             # scan to its window cadence for a window, as a failed record probe does.
             self._failed = now
@@ -431,10 +450,11 @@ class ListProbe:
                 isinstance(exc, PullDataError) and exc.state == "network_error"
             )
             cause = _probe_failure_cause(exc)
+            coord = current_connectivity()
             self.last_probe_outcome = "failed"
             self.last_probe_cause = cause
             self.last_probe_at = utc_stamp(now)
-            coord = current_connectivity()
+            self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
             if coord is not None and cause is not None:
                 coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if isinstance(exc, PullDataError):
@@ -444,10 +464,11 @@ class ListProbe:
             return
         self._failed = None
         self._failed_is_network = False
+        coord = current_connectivity()
         self.last_probe_outcome = "ok"
         self.last_probe_cause = None
         self.last_probe_at = utc_stamp(now)
-        coord = current_connectivity()
+        self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
         if coord is not None:
             coord.record_success(network_cause.GITHUB_API_HOST)
         if outcome == "unchanged":

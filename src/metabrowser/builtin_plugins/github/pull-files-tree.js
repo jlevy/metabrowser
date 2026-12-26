@@ -690,7 +690,10 @@ export function createFileTreeController(deps, options) {
   let openedAt = null;
 
   const online = () =>
-    deps.isOnline !== undefined ? deps.isOnline() : globalThis.navigator?.onLine !== false;
+    deps.isOnline !== undefined
+      ? deps.isOnline()
+      : globalThis.navigator?.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (globalThis).__mbManualOffline !== true;
 
   function live() {
     return expanded && shown && !disposed && deps.isVisible();

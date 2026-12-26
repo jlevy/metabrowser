@@ -1833,6 +1833,9 @@ class StoreSession:
         try:
             tip = await self.mirror.origin_tip(ref)
         except Exception as exc:
+            if self._is_manual_offline():
+                log.debug("skipped origin probe failure for %s in offline mode", ref)
+                return "held"
             # Nothing waits on a probe but the page's freshness, so any failure only holds
             # the next one for a window.
             log.debug("could not probe %s at the origin", ref, exc_info=True)
@@ -2610,6 +2613,8 @@ class MirrorSession(StoreSession):
             ):
                 # Asked for here, not when the job was started: a job waiting its turn
                 # holds nothing the set's bound could drop.
+                if self._is_manual_offline():
+                    return
                 companion = await pulls.companion(number)
                 asks = self._coordinator.asks(key)
 

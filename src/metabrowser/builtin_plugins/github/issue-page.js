@@ -1761,7 +1761,9 @@ export function mountIssuePage(container, ctx, mb) {
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
       isVisible: () => document.visibilityState === "visible",
-      isOnline: () => navigator.onLine !== false,
+      isOnline: () =>
+        navigator.onLine !== false &&
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       render(model) {
         shown = model;
         if (model.isPullRequest && model.redirectTo && !redirected) {
@@ -1796,14 +1798,29 @@ export function mountIssuePage(container, ctx, mb) {
   );
 
   document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
-  window.addEventListener("online", () => controller.onVisibility(), { signal });
+  const handleIssueConnectivity = (/** @type {boolean} */ nowOnline) => {
+    if (nowOnline) {
+      controller.onVisibility();
+    } else if (shown) {
+      paintHeader(controller.snapshot());
+    }
+  };
   window.addEventListener(
-    "offline",
-    () => {
-      if (shown) {
-        paintHeader(controller.snapshot());
-      }
-    },
+    "online",
+    () =>
+      handleIssueConnectivity(
+        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
+    { signal },
+  );
+  window.addEventListener("offline", () => handleIssueConnectivity(false), { signal });
+  window.addEventListener(
+    "metabrowser:connectivity",
+    () =>
+      handleIssueConnectivity(
+        navigator.onLine !== false &&
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+      ),
     { signal },
   );
   window.addEventListener(

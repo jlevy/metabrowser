@@ -1944,6 +1944,7 @@ async def api_source_connectivity(request: Request) -> JSONResponse:
     if coord is None:
         coord = ConnectivityCoordinator()
         request.app.state.connectivity = coord
+    previously_manual = coord.manual_offline
     previously_failing = coord.failing_hosts() if parsed.hint == "online" else ()
     snapshot = coord.apply_hint(
         hint=parsed.hint,
@@ -1951,8 +1952,14 @@ async def api_source_connectivity(request: Request) -> JSONResponse:
         manual_offline=parsed.manual_offline,
         reason=parsed.reason,
     )
-    if parsed.hint == "online" and not coord.manual_offline and previously_failing:
-        coord.schedule_canary_probes(previously_failing)
+    leaving_manual = previously_manual and not coord.manual_offline
+    if not coord.manual_offline:
+        if parsed.hint == "online" and previously_failing:
+            coord.schedule_canary_probes(previously_failing)
+        elif leaving_manual:
+            tracked_hosts = tuple(snapshot.get("hosts", {}).keys())
+            if tracked_hosts:
+                coord.schedule_canary_probes(tracked_hosts)
     return JSONResponse(snapshot, status_code=200)
 
 
