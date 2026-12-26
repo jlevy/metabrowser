@@ -10245,20 +10245,28 @@ pre.metabrowser-source-lines.source-excerpt > code {
   color: var(--status-error-text);
   font-weight: var(--weight-medium);
 }
+/* Live bandwidth tallies reserve fixed inline widths with tabular numerals so changing
+   values never shift neighboring icons, arrows, or labels horizontally. */
 .network-status-bandwidth {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
   white-space: nowrap;
   margin-inline-start: auto;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-bw-down,
+.network-status-bw-up {
+  display: inline-block;
+  inline-size: 10.5ch;
+  text-align: end;
+  font-weight: var(--weight-medium);
 }
 .network-status-bw-down {
   color: var(--meter-bw-down-text);
-  font-weight: var(--weight-medium);
 }
 .network-status-bw-up {
   color: var(--meter-bw-up-text);
-  font-weight: var(--weight-medium);
 }
 .network-status-bw-down[data-zero="true"],
 .network-status-bw-up[data-zero="true"] {
@@ -10266,8 +10274,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
   font-weight: var(--weight-normal);
 }
 .network-status-bw-totals {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
   color: var(--muted);
   font-weight: var(--weight-normal);
+}
+.network-status-bw-total-down,
+.network-status-bw-total-up {
+  display: inline-block;
+  inline-size: 8.5ch;
+  text-align: end;
 }
 .network-status-subsystems {
   display: flex;
@@ -10303,28 +10320,56 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-footer {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   padding: 8px 12px;
   border-top: 1px solid var(--border);
   background: var(--viz-surface-raised);
 }
+.network-status-footer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .network-status-writer-status {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--label-font-size);
+  white-space: nowrap;
+}
+.network-status-log-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--label-font-size);
+}
+.network-status-log-path-text {
+  font-family: var(--font-mono);
+  font-size: var(--label-font-size);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.network-status-path-copy {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 2px;
   color: var(--muted);
 }
 .network-status-footer-actions {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
   gap: 8px;
-}
-.network-status-cmd-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-block-start: 0;
 }
 .network-status-gh-strip {
   display: flex;

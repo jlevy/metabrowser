@@ -19,7 +19,6 @@
 (() => {
   const HEALTH_ROUTE = "/api/health";
   const CONNECTIVITY_ROUTE = "/api/source/connectivity";
-  const FAILURES_ROUTE = "/api/event-log/failures";
   const GH_REQUESTS_ROUTE = "/api/plugin/github/gh-requests";
 
   // Centralized activity-meter timing settings so bucket quantization, live speed window,
@@ -84,7 +83,7 @@
    *   connectivity?: ConnectivitySnapshot,
    *   subsystems?: ReadonlyArray<HealthSubsystem>,
    *   activity?: ActivitySnapshot,
-   *   event_log?: { state?: string, summary?: string },
+   *   event_log?: { state?: string, summary?: string, directory?: string },
    * }} ServerHealthSnapshot
    * @typedef {{
    *   sseState?: SseState,
@@ -112,7 +111,7 @@
    *     constrained: boolean,
    *     recovery_epoch: number,
    *   }>,
-   *   eventLog: Readonly<{ state: string, summary: string }>,
+   *   eventLog: Readonly<{ state: string, summary: string, directory: string | null }>,
    * }} DescribedHealth
    * @typedef {{
    *   local: number,
@@ -257,7 +256,6 @@
    *   fetch?: typeof fetch,
    *   loadEventLogPlugin?: () => Promise<EventLogPluginExports>,
    *   githubEnabled?: boolean,
-   *   openCommand?: string,
    * }} MountNetworkStatusDeps
    */
 
@@ -503,11 +501,17 @@
     const eventLogSummary =
       typeof eventLogRaw?.summary === "string" && eventLogRaw.summary
         ? eventLogRaw.summary
-        : eventLogState === "off"
-          ? "Event recording is off."
+        : eventLogState === "off" || eventLogState === "disabled"
+          ? "Activity log is turned off."
           : eventLogState === "paused"
-            ? "Event recording is paused."
-            : "Recording activity events.";
+            ? "Activity log is paused."
+            : eventLogState === "failed"
+              ? "Activity log is unavailable."
+              : "";
+    const eventLogDirectory =
+      typeof eventLogRaw?.directory === "string" && eventLogRaw.directory.trim()
+        ? eventLogRaw.directory.trim()
+        : null;
 
     let label = "Online";
     let ariaLabel = "Network and logs (online)";
@@ -581,6 +585,7 @@
       eventLog: Object.freeze({
         state: eventLogState,
         summary: eventLogSummary,
+        directory: eventLogDirectory,
       }),
     });
   }
@@ -2266,7 +2271,8 @@
     inflightChip.dataset.active = "false";
     legendEl.append(legendItems, inflightChip);
 
-    // Live speed (last 10 s, colored) + muted 60 s totals + hover details.
+    // Live speed (last 10 s, colored) + muted 60 s totals + hover details — each numeric
+    // cell reserves a fixed inline width with tabular numerals so live updates never shift.
     const totalsEl = makeEl(doc, "div", "network-status-meter-totals");
     const legendSummaryEl = makeEl(doc, "span", "network-status-legend-summary", [
       `${DEFAULT_WINDOW_S}s: Idle`,
@@ -2275,13 +2281,22 @@
     bwDownEl.dataset.zero = "true";
     const bwUpEl = makeEl(doc, "span", "network-status-bw-up", ["↑ 0 B/s"]);
     bwUpEl.dataset.zero = "true";
-    const bwTotalsEl = makeEl(doc, "span", "network-status-bw-totals", [
-      `${DEFAULT_WINDOW_S}s ↓ 0 B ↑ 0 B`,
+    const bwTotalsLabelEl = makeEl(doc, "span", "network-status-bw-totals-window", [
+      `${DEFAULT_WINDOW_S}s`,
     ]);
+    const bwTotalDownEl = makeEl(doc, "span", "network-status-bw-total-down", ["↓ 0 B"]);
+    const bwTotalUpEl = makeEl(doc, "span", "network-status-bw-total-up", ["↑ 0 B"]);
+    const bwTotalsEl = makeEl(doc, "span", "network-status-bw-totals", [
+      bwTotalsLabelEl,
+      bwTotalDownEl,
+      bwTotalUpEl,
+    ]);
+    // Order left -> right from slower rolling totals to fastest live 10 s speed so the
+    // readout aligns with the chart's time axis above it.
     const bandwidthEl = makeEl(doc, "span", "network-status-bandwidth", [
+      bwTotalsEl,
       bwDownEl,
       bwUpEl,
-      bwTotalsEl,
     ]);
     totalsEl.append(legendSummaryEl, bandwidthEl);
 
@@ -2334,48 +2349,37 @@
 
     // ── Sticky Footer ────────────────────────────────────────────────────────────
     const footer = makeEl(doc, "div", "network-status-footer");
+    const footerMeta = makeEl(doc, "div", "network-status-footer-meta");
     const writerStatus = makeEl(doc, "span", "network-status-writer-status");
-    const footerActions = makeEl(doc, "div", "network-status-footer-actions");
+    writerStatus.hidden = true;
 
+    const logPathCode = makeEl(doc, "code", "network-status-log-path-text");
+    const pathCopyBtn = /** @type {HTMLButtonElement} */ (
+      makeEl(doc, "button", "icon-btn network-status-path-copy")
+    );
+    pathCopyBtn.type = "button";
+    pathCopyBtn.dataset.mbCopy = "text";
+    pathCopyBtn.dataset.mbCopyText = "";
+    pathCopyBtn.dataset.mbCopyLabel = "Copy log folder path";
+    pathCopyBtn.dataset.tipText = "Copy log folder path";
+    pathCopyBtn.setAttribute("aria-label", "Copy log folder path");
+    if (win.MetabrowserIcons?.copy) {
+      pathCopyBtn.innerHTML = win.MetabrowserIcons.copy;
+    } else {
+      pathCopyBtn.textContent = "Copy";
+    }
+    mb?.ownDelegate?.(pathCopyBtn);
+    const logPathWrap = makeEl(doc, "span", "network-status-log-path", [logPathCode, pathCopyBtn]);
+    logPathWrap.hidden = true;
+    footerMeta.append(writerStatus, logPathWrap);
+
+    const footerActions = makeEl(doc, "div", "network-status-footer-actions");
     const openFullBtn = /** @type {HTMLButtonElement} */ (
       makeEl(doc, "button", "btn network-status-full-btn", ["Open full logs"])
     );
     openFullBtn.type = "button";
-
-    const jsonLink = /** @type {HTMLAnchorElement} */ (
-      makeEl(doc, "a", "network-status-json-link", ["Failures JSON"])
-    );
-    jsonLink.setAttribute("href", FAILURES_ROUTE);
-    jsonLink.setAttribute("target", "_blank");
-    jsonLink.setAttribute("rel", "noopener");
-
-    const openCommand =
-      deps.openCommand ??
-      win.METABROWSER_SETTINGS?.EVENT_REPORTS?.open_command ??
-      "metab --event-log";
-    const cmdCode = makeEl(doc, "code", "", [openCommand]);
-    const cmdCopyBtn = /** @type {HTMLButtonElement} */ (
-      makeEl(doc, "button", "icon-btn network-status-cmd-copy")
-    );
-    cmdCopyBtn.type = "button";
-    cmdCopyBtn.dataset.mbCopy = "text";
-    cmdCopyBtn.dataset.mbCopyText = openCommand;
-    cmdCopyBtn.dataset.mbCopyLabel = "Copy command";
-    cmdCopyBtn.dataset.tipText = "Copy command";
-    cmdCopyBtn.setAttribute("aria-label", "Copy command");
-    if (win.MetabrowserIcons?.copy) {
-      cmdCopyBtn.innerHTML = win.MetabrowserIcons.copy;
-    } else {
-      cmdCopyBtn.textContent = "Copy";
-    }
-    mb?.ownDelegate?.(cmdCopyBtn);
-    const cmdPill = makeEl(doc, "span", "event-log-details-open network-status-cmd-pill", [
-      cmdCode,
-      cmdCopyBtn,
-    ]);
-
-    footerActions.append(openFullBtn, jsonLink, cmdPill);
-    footer.append(writerStatus, footerActions);
+    footerActions.append(openFullBtn);
+    footer.append(footerMeta, footerActions);
 
     panel.append(header, tabNav, body, footer);
     doc.body?.append(panel);
@@ -2810,7 +2814,9 @@
       bwDownEl.dataset.zero = model.rateBytesInPerSec > 0 ? "false" : "true";
       bwUpEl.textContent = model.rateOutLabel;
       bwUpEl.dataset.zero = model.rateBytesOutPerSec > 0 ? "false" : "true";
-      bwTotalsEl.textContent = model.totalsLabel;
+      bwTotalsLabelEl.textContent = `${model.windowSeconds}s`;
+      bwTotalDownEl.textContent = model.bytesInLabel;
+      bwTotalUpEl.textContent = model.bytesOutLabel;
       bandwidthEl.dataset.tipText = model.bandwidthTip;
       bandwidthEl.setAttribute("aria-label", model.bandwidthTip);
     }
@@ -2920,7 +2926,26 @@
         subsystemsEl.replaceChildren();
       }
 
-      writerStatus.textContent = snap.eventLog.summary;
+      const writerUnhealthy =
+        snap.eventLog.state !== "recording" && snap.eventLog.state !== "ready";
+      if (writerUnhealthy && snap.eventLog.summary) {
+        writerStatus.textContent = snap.eventLog.summary;
+        writerStatus.hidden = false;
+      } else {
+        writerStatus.textContent = "";
+        writerStatus.hidden = true;
+      }
+      if (snap.eventLog.directory) {
+        logPathCode.textContent = snap.eventLog.directory;
+        logPathCode.dataset.tipText = `Activity logs folder: ${snap.eventLog.directory}`;
+        pathCopyBtn.dataset.mbCopyText = snap.eventLog.directory;
+        logPathWrap.hidden = false;
+      } else {
+        logPathCode.textContent = "";
+        delete logPathCode.dataset.tipText;
+        pathCopyBtn.dataset.mbCopyText = "";
+        logPathWrap.hidden = true;
+      }
     }
 
     function closePanel() {

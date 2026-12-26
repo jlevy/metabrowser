@@ -229,6 +229,11 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["inflightText"] == "3 active"
     assert step["legendOnline"]["inflightTip"] == "1 remote · 2 local active"
     assert step["legendOnline"]["summary"].startswith("60s:")
+    assert step["legendOnline"]["bwOrder"] == [
+        "network-status-bw-totals",
+        "network-status-bw-down",
+        "network-status-bw-up",
+    ]
     assert step["legendOnline"]["bwDown"].startswith("↓ ") and step["legendOnline"][
         "bwDown"
     ].endswith("/s")
@@ -237,6 +242,13 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     )
     assert step["legendOnline"]["bwTotals"].startswith("60s ↓ ")
     assert "60s total:" in step["legendOnline"]["bwTip"]
+    assert step["legendOnline"]["footer"] == {
+        "writerHidden": True,
+        "logPath": "~/.local/state/metabrowser/events",
+        "hasFailuresJsonLink": False,
+        "hasCliPill": False,
+        "hasOpenFullBtn": True,
+    }
     assert step["legendOnline"]["wideDividerCount"] == 0
     assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 2s):")
     assert step["legendOnline"]["wideLiveSegments"] == {
@@ -278,8 +290,12 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     assert step["liveRequests"] == [
         {"route": "errors", "params": {"filter": "network", "limit": "40"}},
         {"route": "slowest", "params": {"filter": "network", "limit": "40"}},
-        {"route": "slowest", "params": {"filter": "all", "limit": "40"}},
-        {"route": "timeline", "params": {"filter": "all", "limit": "40"}},
+        {"route": "slowest", "params": {"kind": "probe", "filter": "network", "limit": "40"}},
+        {"route": "slowest", "params": {"kind": "probe", "filter": "all", "limit": "40"}},
+        {
+            "route": "timeline",
+            "params": {"kind": "probe", "order": "newest", "filter": "all", "limit": "40"},
+        },
     ]
     assert step["liveViewChanges"] == ["latency", "timeline"]
     assert step["liveFilterChanges"] == ["all"]

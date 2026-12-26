@@ -403,6 +403,146 @@ def test_live_event_log_views_include_open_spans_and_network_filter(
         sink.close()
 
 
+def test_filter_network_excludes_local_git_jobs_and_freezes_while_keeping_upstream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``filter=network`` shares ``event_log.is_network_subprocess`` / ``is_network_job``
+    with ``ActivityMeter`` so local ``git`` CLI actions, healthy local background jobs, and
+    local browser UI freezes stay out of network views while upstream work stays nested.
+    """
+    assert event_log.is_network_subprocess("gh api", {"host": "api.github.com"})
+    assert event_log.is_network_subprocess("git fetch", {"args": ["fetch", "origin"]})
+    assert event_log.is_network_subprocess("git ls-remote", {"args": ["ls-remote", "origin"]})
+    assert event_log.is_network_subprocess("git remote", {"args": ["remote", "prune", "origin"]})
+    assert not event_log.is_network_subprocess(
+        "git remote", {"args": ["remote", "get-url", "origin"]}
+    )
+    assert not event_log.is_network_subprocess("git remote", {"args": ["remote", "-v"]})
+    assert not event_log.is_network_subprocess("git diff", {"args": ["diff", "HEAD"]})
+    assert not event_log.is_network_subprocess("git rev-parse", {"args": ["rev-parse", "HEAD"]})
+    assert not event_log.is_network_subprocess("git cat-file", {"args": ["cat-file", "-t", "HEAD"]})
+    assert event_log.is_network_job("mirror_refresh._pull_job", {"key": "demo", "network": False})
+    assert not event_log.is_network_job("git.pulse_prepare", {"key": "demo"})
+
+    root = tmp_path / "folder"
+    root.mkdir()
+    state, directory = _state_dir(tmp_path)
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+
+    sink = event_log.EventLog(directory, state)
+    try:
+        with event_log.installed(sink), TestClient(server.app) as client:
+            # Purely local Git CLI subprocesses (both ok and routine exit-128 ref checks).
+            with event_log.span("subprocess", "git diff", attrs={"args": ["diff", "HEAD"]}):
+                pass
+            with event_log.span(
+                "subprocess", "git rev-parse", attrs={"args": ["rev-parse", "--verify", "x"]}
+            ) as local_miss:
+                local_miss.end("failed", exit=128)
+            with event_log.span(
+                "subprocess", "git remote", attrs={"args": ["remote", "get-url", "origin"]}
+            ):
+                pass
+            # Purely local background jobs.
+            with (
+                event_log.span("job", "git.pulse_prepare", attrs={"key": "demo"}),
+                event_log.span("subprocess", "git for-each-ref", attrs={"args": ["for-each-ref"]}),
+            ):
+                pass
+            with event_log.span("job", "comparison_cache.manifest", attrs={"key": "demo"}):
+                pass
+            # Local browser freeze and healthy local fetch report.
+            event_log.report(
+                "end", "render blocked", client="p1", dur_ms=610.0, outcome="ok", attrs={}
+            )
+            event_log.report(
+                "end", "fetch /api/tree", client="p1-1", dur_ms=2500.0, outcome="ok", attrs={}
+            )
+
+            # Real network activity: RefreshCoordinator job (network=False), ad-hoc job
+            # wrapping gh, git fetch, git remote prune, failed browser fetch, and late wait.
+            with event_log.span(
+                "job",
+                "mirror_refresh.MirrorSession._pull_job",
+                attrs={"key": "demo:pull/1", "network": False},
+            ):
+                with event_log.span("subprocess", "git cat-file", attrs={"args": ["cat-file"]}):
+                    pass
+                with event_log.span("subprocess", "git fetch", attrs={"args": ["fetch", "origin"]}):
+                    pass
+            with (
+                event_log.span("job", "gh_status.check"),
+                event_log.span("subprocess", "gh auth", attrs={"host": "api.github.com"}),
+            ):
+                pass
+            with event_log.span(
+                "subprocess", "git remote", attrs={"args": ["remote", "prune", "origin"]}
+            ):
+                pass
+            event_log.report(
+                "end",
+                "fetch /api/plugin/github/pulls",
+                client="p1-2",
+                dur_ms=4200.0,
+                outcome="failed",
+                attrs={},
+            )
+            event_log.report(
+                "end", "wait diff_summary", client="p1", dur_ms=11000.0, outcome="ok", attrs={}
+            )
+
+            # ActivityMeter must have counted ONLY the 3 upstream subprocesses (git fetch,
+            # gh auth, git remote prune), NEVER local git diff / rev-parse / cat-file / get-url.
+            snap = event_log.activity_snapshot()
+            upstream_total = sum(b[0] + b[1] for b in snap["buckets"])
+            assert upstream_total == 3
+
+            net_kinds = client.get("/api/event-log/view/kinds?filter=network").json()
+            net_names = {entry["name"] for group in net_kinds["kinds"] for entry in group["names"]}
+            for excluded in (
+                "git diff",
+                "git rev-parse",
+                "git for-each-ref",
+                "git cat-file",
+                "git.pulse_prepare",
+                "comparison_cache.manifest",
+                "render blocked",
+                "fetch /api/tree",
+            ):
+                assert excluded not in net_names, f"{excluded} leaked into filter=network"
+            for kept in (
+                "mirror_refresh.MirrorSession._pull_job",
+                "git fetch",
+                "gh_status.check",
+                "gh auth",
+                "git remote",
+                "fetch /api/plugin/github/pulls",
+                "wait diff_summary",
+            ):
+                assert kept in net_names, f"{kept} missing from filter=network"
+            # Only git remote prune (count=1) survived, not git remote get-url.
+            sub_group = next(g for g in net_kinds["kinds"] if g["kind"] == "subprocess")
+            remote_row = next(n for n in sub_group["names"] if n["name"] == "git remote")
+            assert remote_row["count"] == 1
+
+            # Under filter=all, local git commands, local jobs, and local browser reports appear.
+            all_kinds = client.get("/api/event-log/view/kinds?filter=all").json()
+            all_names = {entry["name"] for group in all_kinds["kinds"] for entry in group["names"]}
+            for present in (
+                "git diff",
+                "git rev-parse",
+                "git for-each-ref",
+                "git.pulse_prepare",
+                "comparison_cache.manifest",
+                "render blocked",
+                "fetch /api/tree",
+            ):
+                assert present in all_names
+    finally:
+        sink.close()
+
+
 # ── R9 Probe Telemetry (StoreSession, ServedPull, ListProbe) ─────
 
 

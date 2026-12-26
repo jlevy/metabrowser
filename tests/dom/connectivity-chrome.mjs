@@ -697,6 +697,52 @@ try {
     }
     inflight.textContent = origInflightText;
 
+    // Measure fixed width on all 4 bandwidth readouts across short vs wide values (<= 0.5 px shift).
+    const bwTotalsEl = totals?.querySelector(".network-status-bw-totals");
+    const bwTotalDownEl = totals?.querySelector(".network-status-bw-total-down");
+    const bwTotalUpEl = totals?.querySelector(".network-status-bw-total-up");
+    const bwDownEl = totals?.querySelector(".network-status-bw-down");
+    const bwUpEl = totals?.querySelector(".network-status-bw-up");
+    const measureFixedWidth = (el, samples) => {
+      if (!el) return { min: 0, max: 99 };
+      const orig = el.textContent;
+      let min = Infinity;
+      let max = 0;
+      for (const s of samples) {
+        el.textContent = s;
+        const w = el.getBoundingClientRect().width;
+        if (w < min) min = w;
+        if (w > max) max = w;
+      }
+      el.textContent = orig;
+      return {
+        min: Math.round(min * 10) / 10,
+        max: Math.round(max * 10) / 10,
+        drift: Math.round((max - min) * 10) / 10,
+      };
+    };
+    const bwWidths = {
+      totalDown: measureFixedWidth(bwTotalDownEl, ["↓ 0 B", "↓ 999.9 KB"]),
+      totalUp: measureFixedWidth(bwTotalUpEl, ["↑ 0 B", "↑ 999.9 KB"]),
+      down: measureFixedWidth(bwDownEl, ["↓ 0 B/s", "↓ 999.9 KB/s"]),
+      up: measureFixedWidth(bwUpEl, ["↑ 0 B/s", "↑ 999.9 KB/s"]),
+    };
+    const btRect = bwTotalsEl?.getBoundingClientRect();
+    const bdRect = bwDownEl?.getBoundingClientRect();
+    const buRect = bwUpEl?.getBoundingClientRect();
+    const totalsLeftOfSpeed = Boolean(
+      btRect && bdRect && buRect && btRect.right <= bdRect.left + 1 && bdRect.right <= buRect.left + 1,
+    );
+    const writerEl = panel.querySelector(".network-status-writer-status");
+    const logPathText = panel.querySelector(".network-status-log-path-text")?.textContent?.trim() ?? "";
+    const footerClean = {
+      writerHidden: Boolean(writerEl && writerEl.hidden),
+      hasLogPath: logPathText.length > 0,
+      hasFailuresJsonLink: panel.querySelector('a[href="/api/event-log/failures"]') !== null,
+      hasCliPill: panel.querySelector(".network-status-cmd-pill") !== null,
+      hasOpenFullBtn: Boolean(fullBtn),
+    };
+
     return {
       badgeHasCloud: badge.querySelector(".nav-network-icon svg") !== null,
       badgeHasDot: badge.querySelector(".nav-network-state-dot") !== null,
@@ -714,12 +760,17 @@ try {
       liveBarWidth: Math.round(wideLiveBar.getBoundingClientRect().width * 10) / 10,
       inflightBelowMeterRow: iRect.top >= mRect.bottom - 1,
       inflightWidths: widths,
+      bwWidths,
+      totalsLeftOfSpeed,
+      footerClean,
       legendVisible: Boolean(legend && legend.getBoundingClientRect().height > 0),
       legendSwatchCount: legend?.querySelectorAll(".network-status-legend-item").length ?? 0,
       legendSummary: totals?.querySelector(".network-status-legend-summary")?.textContent?.trim() ?? "",
-      bwDown: totals?.querySelector(".network-status-bw-down")?.textContent?.trim() ?? "",
-      bwUp: totals?.querySelector(".network-status-bw-up")?.textContent?.trim() ?? "",
-      bwTotals: totals?.querySelector(".network-status-bw-totals")?.textContent?.trim() ?? "",
+      bwDown: bwDownEl?.textContent?.trim() ?? "",
+      bwUp: bwUpEl?.textContent?.trim() ?? "",
+      bwTotals: bwTotalsEl
+        ? Array.from(bwTotalsEl.children, (el) => el.textContent?.trim() ?? "").join(" ")
+        : "",
       onlineSwatchColor: localSwatch ? getComputedStyle(localSwatch).backgroundColor : "",
       wideLiveTip: wideLiveBar?.dataset.tipText ?? "",
       panelHeight: Math.round(panel.getBoundingClientRect().height * 10) / 10,
@@ -727,7 +778,7 @@ try {
     };
   })()`);
   check(
-    "popover header: grouped left controls, full-width wide meter with unboxed separated regular live bar, fixed-width activity pill below bars, 10s speed + muted 60s totals, nearly full height",
+    "popover header: grouped left controls, full-width wide meter with unboxed separated regular live bar, fixed-width activity + bandwidth tallies (60s left, 10s right), minimal footer, nearly full height",
     popoverHeaderVisuals.badgeHasCloud &&
       !popoverHeaderVisuals.badgeHasDot &&
       popoverHeaderVisuals.offlineBesideBadge &&
@@ -745,6 +796,16 @@ try {
       Math.abs(
         popoverHeaderVisuals.inflightWidths.Idle - popoverHeaderVisuals.inflightWidths["3 active"],
       ) <= 0.5 &&
+      popoverHeaderVisuals.bwWidths.totalDown.drift <= 0.5 &&
+      popoverHeaderVisuals.bwWidths.totalUp.drift <= 0.5 &&
+      popoverHeaderVisuals.bwWidths.down.drift <= 0.5 &&
+      popoverHeaderVisuals.bwWidths.up.drift <= 0.5 &&
+      popoverHeaderVisuals.totalsLeftOfSpeed &&
+      popoverHeaderVisuals.footerClean.writerHidden &&
+      popoverHeaderVisuals.footerClean.hasLogPath &&
+      !popoverHeaderVisuals.footerClean.hasFailuresJsonLink &&
+      !popoverHeaderVisuals.footerClean.hasCliPill &&
+      popoverHeaderVisuals.footerClean.hasOpenFullBtn &&
       popoverHeaderVisuals.legendVisible &&
       popoverHeaderVisuals.legendSwatchCount === 3 &&
       popoverHeaderVisuals.legendSummary.startsWith("60s:") &&
@@ -758,14 +819,38 @@ try {
     popoverHeaderVisuals,
   );
 
-  // Switch live scope to "All activity" so Timeline renders recorded local request spans,
-  // and verify internal scrolling in a short viewport without clipping header or footer.
-  await evaluate(`(() => {
-    const allBtn = document.querySelector(
-      '#network-status-panel .event-log-live-bar [data-filter-value="all"]'
+  // On a local Git checkout with no remote, "Network only" (default) must NOT leak local
+  // git CLI subprocesses into Timeline, and live Timeline must default to "Newest first".
+  const networkOnlyTimeline = await evaluate(`(() => {
+    const names = Array.from(
+      document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row-name"),
+      (el) => el.textContent?.trim() ?? "",
     );
-    allBtn?.click();
+    const newestChip = document.querySelector(
+      '#network-status-panel .event-log-filters [data-chip-key="event-log-order"][data-chip-value="newest"]',
+    );
+    return {
+      leakedGitNames: names.filter((n) => n.startsWith("git ")),
+      newestChecked: newestChip?.getAttribute("aria-checked") === "true",
+    };
   })()`);
+  check(
+    "live Timeline under Network only excludes local git CLI rows and defaults to Newest first",
+    networkOnlyTimeline.leakedGitNames.length === 0 && networkOnlyTimeline.newestChecked,
+    networkOnlyTimeline,
+  );
+
+  // Switch live scope to "All activity" so Timeline renders recorded local request and git spans,
+  // and verify internal scrolling in a short viewport without clipping header or footer.
+  const clickedAll = await evaluate(`(() => {
+    const allBtn = document.querySelector(
+      '#network-status-panel .event-log-live-bar [data-chip-value="all"]'
+    );
+    if (!allBtn) return false;
+    allBtn.click();
+    return true;
+  })()`);
+  check("live scope bar has an All activity chip and switches cleanly", clickedAll === true);
   await waitFor(
     `document.querySelectorAll("#network-status-panel .network-status-event-log .event-log-row").length > 0`,
   );

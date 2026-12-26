@@ -1143,7 +1143,11 @@ async function stepMountedControl() {
               in_flight: { upstream: 0, local: 0, names: [] },
               buckets: [[0, 0, 2, 0, 4096]],
             },
-            event_log: { state: "ready", summary: "Recording activity events." },
+            event_log: {
+              state: "recording",
+              summary: "Recording server activity.",
+              directory: "~/.local/state/metabrowser/events",
+            },
           },
           { "x-activity-slot": "201", "x-activity-slot-offset-ms": "100" },
         );
@@ -1165,7 +1169,11 @@ async function stepMountedControl() {
               [1, 2, 1, 4096, 1024],
             ],
           },
-          event_log: { state: "ready", summary: "Recording activity events." },
+          event_log: {
+            state: "recording",
+            summary: "Recording server activity.",
+            directory: "~/.local/state/metabrowser/events",
+          },
         },
         { "x-activity-slot": "200", "x-activity-slot-offset-ms": "100" },
       );
@@ -1297,10 +1305,21 @@ async function stepMountedControl() {
     inflightText: panel.querySelector(".network-status-inflight")?.textContent,
     inflightTip: panel.querySelector(".network-status-inflight")?.dataset.tipText,
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
+    bwOrder: panel.querySelector(".network-status-bandwidth")?.children.map((el) => el.className),
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
-    bwTotals: panel.querySelector(".network-status-bw-totals")?.textContent,
+    bwTotals: panel
+      .querySelector(".network-status-bw-totals")
+      ?.children.map((el) => el.textContent)
+      .join(" "),
     bwTip: panel.querySelector(".network-status-bandwidth")?.dataset.tipText,
+    footer: {
+      writerHidden: panel.querySelector(".network-status-writer-status")?.hidden === true,
+      logPath: panel.querySelector(".network-status-log-path-text")?.textContent ?? "",
+      hasFailuresJsonLink: panel.querySelector('a[href="/api/event-log/failures"]') !== null,
+      hasCliPill: panel.querySelector(".network-status-cmd-pill") !== null,
+      hasOpenFullBtn: panel.querySelector(".network-status-full-btn") !== null,
+    },
     wideDividerCount: panel.querySelectorAll(
       ".network-status-meter-wide .nav-network-meter-divider",
     ).length,
@@ -1347,7 +1366,10 @@ async function stepMountedControl() {
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
-    bwTotals: panel.querySelector(".network-status-bw-totals")?.textContent,
+    bwTotals: panel
+      .querySelector(".network-status-bw-totals")
+      ?.children.map((el) => el.textContent)
+      .join(" "),
   };
 
   // Open full logs overlay, verify modal appended to body, then close via Escape.
@@ -1568,6 +1590,11 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     );
     await settle();
     handle.setView("slowest");
+    await settle();
+    // Pick a Kind filter on Latency, toggle Network only -> All activity, and switch to
+    // Timeline: shared filters must survive re-mounts (regression guard for acquireShared).
+    const filtersHost = host.querySelector(".event-log-filters");
+    boundHandlers.get(filtersHost).onChange("event-log-kind", "probe", "many");
     await settle();
     const liveBar = host.querySelector(".event-log-live-bar");
     boundHandlers.get(liveBar).onChange("event-log-live-filter", "all", "one");

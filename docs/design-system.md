@@ -2391,15 +2391,19 @@ nearly full viewport height consistently across all tabs, grouping the status ba
 24-bar activity meter (`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S` = 2 s per
 bar: 23 gliding completed history bars plus 1 unboxed regular live bar separated by a
 clean gap that glides whole into the history belt on rollover), a 3-swatch legend paired
-with a fixed-width active/idle pill below the bars, a rolling telemetry row showing
-colored live received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`)
-transfer speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) beside muted `ACTIVITY_WINDOW_S`
-(60 s) totals and hover details, active subsystem summaries, an embedded live event-log
-minibrowser (`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
-`GET /api/event-log/view/*`), a GitHub API summary tab, and an **Open full logs**
-overlay. Diagnostics, transport causes, late waits, and logs live in
-`#network-status-panel` rather than inline **Details** disclosures injected into content
-headers or footers.
+with a fixed-width active/idle pill below the bars, a rolling telemetry row ordered from
+slower rolling `ACTIVITY_WINDOW_S` (60 s) muted totals on the left to colored live
+received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`) transfer
+speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) on the right with hover details, active
+subsystem summaries, an embedded live event-log minibrowser (`mountLiveMinibrowser` in
+`builtin_plugins/event_log/index.js`, reading `GET /api/event-log/view/*`), a GitHub API
+summary tab, and a minimal footer showing the subtle log folder location beside **Open
+full logs** (no CLI command or raw JSON dump link, and writer status only when paused or
+unavailable). Live-updating readouts — active-task badges, transfer speeds, and rolling
+totals — reserve fixed inline widths with tabular numerals (`--tabular-numerals`) so
+changing values never shift neighboring icons or labels.
+Diagnostics, transport causes, late waits, and logs live in `#network-status-panel`
+rather than inline **Details** disclosures injected into content headers or footers.
 
 ### Continuing Partial Content
 

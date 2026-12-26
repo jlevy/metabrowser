@@ -241,10 +241,13 @@ ACTIVITY_BUCKET_S: Final[int] = 2
 ACTIVITY_RATE_WINDOW_S: Final[int] = 10
 ACTIVITY_WINDOW_S: Final[int] = 60
 ACTIVITY_IN_FLIGHT_NAMES_LIMIT: Final[int] = 8
-# Git subprocess names that perform upstream network I/O rather than local repository reads.
+# Git subprocess names that always perform upstream network I/O rather than local repository reads.
 _UPSTREAM_GIT_NAMES: Final[frozenset[str]] = frozenset(
-    {"git fetch", "git ls-remote", "git clone", "git pull", "git push", "git remote"}
+    {"git fetch", "git ls-remote", "git clone", "git pull", "git push"}
 )
+# Subcommands of ``git remote`` that contact the remote server (as opposed to local
+# metadata reads/writes such as ``get-url``, ``set-url``, ``add``, ``remove``, or ``-v``).
+_UPSTREAM_GIT_REMOTE_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"prune", "update", "show"})
 # Request path prefixes excluded from request-span logging and ActivityMeter counting so
 # polling health or inspecting live logs never creates self-observation feedback loops.
 _QUIET_HEALTH_PREFIXES: Final[tuple[str, ...]] = (
@@ -257,6 +260,63 @@ def _nonneg_int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
+def _is_upstream_git_remote(attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``git remote`` subprocess contacts the remote server.
+
+    ``git remote prune``, ``git remote update``, and ``git remote show`` (without ``-n``)
+    hit the remote; ``git remote -v``, ``get-url``, ``set-url``, ``add``, ``remove``,
+    ``rename``, and bare ``git remote`` only read or edit local config. When ``args`` is
+    absent (e.g. a synthetic span), treat it as upstream.
+    """
+
+    args = attrs.get("args")
+    if not isinstance(args, list):
+        return True
+    rest = [a for a in args[1:] if isinstance(a, str)]
+    sub = next((a for a in rest if not a.startswith("-")), None)
+    if sub not in _UPSTREAM_GIT_REMOTE_SUBCOMMANDS:
+        return False
+    return not (sub == "show" and ("-n" in rest or "--no-query" in rest))
+
+
+def is_network_subprocess(name: str, attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``subprocess`` span performs upstream network I/O rather than local CLI work.
+
+    Single source of truth shared by :class:`ActivityMeter` and
+    :func:`metabrowser.event_log_views.filter_network` so local ``git`` reads
+    (``git diff``, ``git rev-parse``, ``git cat-file``, ``git for-each-ref``, etc.) never
+    leak into upstream meters or ``filter=network`` views.
+    """
+
+    if attrs.get("network") is True:
+        return True
+    host = attrs.get("host")
+    if isinstance(host, str) and host:
+        return True
+    if name == "gh" or name.startswith("gh ") or name in _UPSTREAM_GIT_NAMES:
+        return True
+    if name == "git remote":
+        return _is_upstream_git_remote(attrs)
+    return False
+
+
+def is_network_job(name: str, attrs: Mapping[str, Any]) -> bool:
+    """Whether a ``job`` span belongs to an origin/remote refresh workflow.
+
+    ``RefreshCoordinator`` tags every origin/GitHub refresh job with ``"network"`` in
+    *attrs* (where ``False`` means the job acquires a concurrency slot lazily or runs a
+    short conditional probe, not that it is a local-only job). Purely local background
+    jobs (such as ``git.pulse_prepare``, ``file_ages.read``, or
+    ``comparison_cache.manifest``) carry neither ``"network"`` nor ``"host"``.
+    """
+
+    del name
+    if "network" in attrs:
+        return True
+    host = attrs.get("host")
+    return isinstance(host, str) and bool(host)
+
+
 def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> ActivityCategory | None:
     """Classify a span for :class:`ActivityMeter`, avoiding double-counting parent jobs."""
 
@@ -264,14 +324,8 @@ def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> ActivityCa
         return "local"
     if kind == "probe":
         return "upstream"
-    if kind == "subprocess":
-        if attrs.get("network") is True:
-            return "upstream"
-        host = attrs.get("host")
-        if isinstance(host, str) and host:
-            return "upstream"
-        if name == "gh" or name.startswith("gh ") or name in _UPSTREAM_GIT_NAMES:
-            return "upstream"
+    if kind == "subprocess" and is_network_subprocess(name, attrs):
+        return "upstream"
     return None
 
 
@@ -1875,6 +1929,8 @@ __all__ = [
     "enabled_by_environment",
     "enter_activity",
     "health",
+    "is_network_job",
+    "is_network_subprocess",
     "leave_activity",
     "off_reason",
     "quiet_request",

@@ -521,10 +521,22 @@ $ node tests/dom/health-status-session.js
         "inflightText": "3 active",
         "inflightTip": "1 remote · 2 local active",
         "summary": "60s: 2 local · 1 API · 2 errors",
+        "bwOrder": [
+          "network-status-bw-totals",
+          "network-status-bw-down",
+          "network-status-bw-up"
+        ],
         "bwDown": "↓ 461 B/s",
         "bwUp": "↑ 102 B/s",
         "bwTotals": "60s ↓ 4.5 KB ↑ 1.0 KB",
         "bwTip": "Live speed (10s): ↓ 461 B/s received · ↑ 102 B/s sent — 60s total: 4.5 KB received · 1.0 KB sent",
+        "footer": {
+          "writerHidden": true,
+          "logPath": "~/.local/state/metabrowser/events",
+          "hasFailuresJsonLink": false,
+          "hasCliPill": false,
+          "hasOpenFullBtn": true
+        },
         "wideDividerCount": 0,
         "wideLiveTip": "Now (live 2s): 1 local · 1 API · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
         "wideLiveSegments": {
@@ -602,6 +614,15 @@ $ node tests/dom/health-status-session.js
         {
           "route": "slowest",
           "params": {
+            "kind": "probe",
+            "filter": "network",
+            "limit": "40"
+          }
+        },
+        {
+          "route": "slowest",
+          "params": {
+            "kind": "probe",
             "filter": "all",
             "limit": "40"
           }
@@ -609,6 +630,8 @@ $ node tests/dom/health-status-session.js
         {
           "route": "timeline",
           "params": {
+            "kind": "probe",
+            "order": "newest",
             "filter": "all",
             "limit": "40"
           }

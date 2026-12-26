@@ -46,6 +46,8 @@ import {
  *   liveFilter?: LiveEventLogFilter,
  *   liveLimit?: number,
  *   liveKey?: string,
+ *   liveOrder?: Order,
+ *   onOrderChange?: (order: Order) => void,
  *   onShowInTimeline?: (key: string) => void,
  *   readLiveView?: (
  *     route: string,
@@ -650,7 +652,7 @@ export function mountEventLogView(container, ctx, mb, view) {
   /** @type {{kinds: string[], outcomes: string[], edges: number[]}} */
   let vocabulary = { kinds: [], outcomes: [], edges: [] };
   /** @type {Order} */
-  let order = "oldest";
+  let order = ctx.liveOrder ?? (live ? "newest" : "oldest");
   /** @type {TimelineState} */
   let timeline = createTimeline(order);
   /** @type {Record<string, unknown>} */
@@ -1466,6 +1468,7 @@ export function mountEventLogView(container, ctx, mb, view) {
       onChange(key, value) {
         if (key === FILTER_ORDER && view === "timeline") {
           order = value === "newest" ? "newest" : "oldest";
+          ctx.onOrderChange?.(order);
           filtersChanged();
           return;
         }
@@ -1550,7 +1553,13 @@ export function createLiveMinibrowser(container, options, mb) {
   let currentView = normalizeLiveView(opts.view);
   /** @type {LiveEventLogFilter} */
   let currentFilter = opts.filter === "all" ? "all" : "network";
+  /** @type {Order} */
+  let currentOrder = "newest";
   let disposed = false;
+  // Hold one reference to the shared state for the minibrowser's whole lifetime so
+  // switching tabs, toggling Network only / All activity, refreshing, or clicking
+  // "Show in timeline" never drops active Kind/Outcome/At-least filters or focus.
+  acquireShared(liveKey);
 
   const showFilterToggle = opts.showFilterToggle !== false;
   const bar = showFilterToggle ? make("div", "event-log-live-bar") : null;
@@ -1586,6 +1595,10 @@ export function createLiveMinibrowser(container, options, mb) {
       liveFilter: currentFilter,
       liveLimit: limit,
       liveKey,
+      liveOrder: currentOrder,
+      onOrderChange: (nextOrder) => {
+        currentOrder = nextOrder;
+      },
       readLiveView: opts.readLiveView,
       onShowInTimeline: () => {
         if (currentView !== "timeline") {
@@ -1660,6 +1673,7 @@ export function createLiveMinibrowser(container, options, mb) {
       disposed = true;
       unbindFilter?.();
       disposeEventLogView(host);
+      releaseShared(liveKey);
       container.replaceChildren();
     },
   });

@@ -171,7 +171,9 @@ end here may have ended there (`log.continues`).
 
 The same four views are also served live for the running server’s active segment
 combined with in-memory open spans, with optional `filter=network` scoping
-(`NETWORK_KINDS` in `event_log_views.py`):
+(`filter_network` in `event_log_views.py`, sharing `is_network_subprocess` and
+`is_network_job` from `event_log.py` so local `git` CLI reads, healthy local background
+jobs, and local browser UI freezes stay out of network-scoped views):
 
 ```shell
 metab api '/api/event-log/view/errors?filter=network'
@@ -189,8 +191,9 @@ at its newest segment, or `metab logs open` to present it in the macOS app or a 
 passing `--event-log` to `metab api`, `metab show`, `metab walk`, or `metab check`
 inspects the same directory, and the macOS app’s Help menu has Open Event Log, which
 opens the log’s own directory in a window of its own, and not in Open Recent.
-The Cloud Status popover’s footer offers **Open full logs**, a **Failures JSON** link to
-`/api/event-log/failures`, and a copyable `open_command` pill.
+The Cloud Status popover’s footer shows the log directory path with a copy button
+(revealing writer status only when recording is paused, failed, or disabled) and an
+**Open full logs** button.
 
 A server whose folder holds the events directory, such as `metab serve ~`, writes its
 log as usual, except that a request for something inside the directory is not recorded:
@@ -245,12 +248,12 @@ Clicking `#nav-network-btn` defaults to the **Errors** tab whenever health is de
 offline, or disconnected, and embeds `mountLiveMinibrowser`
 (`builtin_plugins/event_log/index.js`) over
 `GET /api/event-log/view/{errors,timeline,kinds,slowest}` (defaulting to
-`filter=network` via `NETWORK_KINDS` in `event_log_views.py`, with a toggle to
-`filter=all`), displaying live in-memory open spans, grouped failure causes,
-connectivity transitions, latest probes, and this page’s own `browser` reports
-conforming to `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`.
-The popover’s footer links directly to `/api/event-log/failures`, copies the settings’
-`open_command` ([Browsing the Log](#browsing-the-log)), and opens a full-viewport log
+`filter=network` via `filter_network` in `event_log_views.py` and newest-first Timeline
+order, with a toggle to `filter=all`), displaying live in-memory open spans, grouped
+failure causes, connectivity transitions, latest probes, and this page’s failed/pending
+`browser` reports conforming to
+`src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`. The popover’s
+footer displays the log directory path with a copy button and opens a full-viewport log
 overlay via **Open full logs**.
 
 To read what one page saw from a terminal, take its ID from a request’s

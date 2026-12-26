@@ -19,7 +19,7 @@ env:
   GIT_AUTHOR_DATE: "2020-01-01T00:00:00Z"
   GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z"
 before: >-
-  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES METABROWSER_OFFLINE &&
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES METABROWSER_OFFLINE METABROWSER_STATE_DIR XDG_STATE_HOME &&
   mkdir -p plainroot checkout &&
   printf 'hello\n' > plainroot/README.md &&
   cd checkout &&
@@ -80,8 +80,9 @@ status: 200
     }
   ],
   "activity": {
-    "bucket_s": 1,
-    "window_s": 30,
+    "bucket_s": 2,
+    "rate_window_s": 10,
+    "window_s": 60,
     "in_flight": {
       "upstream": 0,
       "local": 0,
@@ -302,7 +303,8 @@ status: 200
   },
   "event_log": {
     "state": "disabled",
-    "summary": "Activity log is turned off."
+    "summary": "Activity log is turned off.",
+    "directory": "~/.local/state/metabrowser/events"
   }
 }
 ? 0
@@ -346,8 +348,9 @@ status: 200
     }
   ],
   "activity": {
-    "bucket_s": 1,
-    "window_s": 30,
+    "bucket_s": 2,
+    "rate_window_s": 10,
+    "window_s": 60,
     "in_flight": {
       "upstream": 0,
       "local": 0,
@@ -568,7 +571,8 @@ status: 200
   },
   "event_log": {
     "state": "disabled",
-    "summary": "Activity log is turned off."
+    "summary": "Activity log is turned off.",
+    "directory": "~/.local/state/metabrowser/events"
   }
 }
 ? 0

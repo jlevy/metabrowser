@@ -13,6 +13,7 @@ import hashlib
 import json
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from starlette.requests import Request
@@ -349,6 +350,17 @@ async def _watcher_subsystem(app: Any) -> SubsystemHealth | None:
     }
 
 
+def _display_log_directory() -> str:
+    """Human-readable log directory path (``~/...`` under home), zero disk I/O."""
+
+    _, events_dir = event_log.log_directory()
+    try:
+        rel = events_dir.relative_to(Path.home())
+        return f"~/{rel.as_posix()}"
+    except ValueError:
+        return str(events_dir)
+
+
 def _event_log_summary() -> tuple[dict[str, str], SubsystemHealth]:
     el = event_log.health()
     state: EventLogState
@@ -375,7 +387,7 @@ def _event_log_summary() -> tuple[dict[str, str], SubsystemHealth]:
     level: Literal["online", "degraded", "offline"] = (
         "degraded" if state in ("paused", "failed") else "online"
     )
-    top_block = {"state": state, "summary": summary}
+    top_block = {"state": state, "summary": summary, "directory": _display_log_directory()}
     subsystem: SubsystemHealth = {
         "id": "event_log",
         "level": level,
