@@ -6648,8 +6648,9 @@
   // ── Reset saved data ────────────────────────────────────────────────────────
 
   // The remedy the policies above name `reset_data`, for saved data this version cannot read
-  // (`newer_cache`, `unknown_cache`). The clear discards everything the GitHub plugin keeps
-  // for the repository (`cache_clear_handler` in builtin_plugins/github/sidekick.py), so it
+  // (`newer_cache`, `unknown_cache`). The clear discards everything this version of the
+  // GitHub plugin keeps for the repository, and leaves what another version keeps in a
+  // store of its own (`cache_clear_handler` in builtin_plugins/github/sidekick.py), so it
   // is one action of the page, whichever surface offered it: Overview, Pulse, Activity, and
   // Contributors (builtin_plugins/folder/github-notice.js), the Pulls tab and `/pulls`
   // (pulls-panel.js), and a pull request's page (pull-page.js) all press this one.

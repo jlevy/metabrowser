@@ -4,7 +4,8 @@ Two 1-point batched GraphQL queries (``ContributorCommitProfiles`` and
 ``ContributorUserProfiles``, sharing ``fragment ContributorUserFields on User``) resolve
 up to :data:`~metabrowser.settings.CONTRIBUTOR_PROFILE_BATCH_SIZE` commit OIDs or logins
 per query into ``commit_attributions`` and ``contributor_profiles`` inside the unified
-per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``, ``CATALOG_SCHEMA = 8``).
+per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`).
 ``ContributorUserProfiles`` uses ``repositoryOwner(login:)`` rather than top-level
 ``user(login:)`` so deleted, renamed, or bot handles return ``null`` without raising a
 batch-aborting GraphQL ``NOT_FOUND`` error.

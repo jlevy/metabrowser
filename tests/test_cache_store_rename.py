@@ -39,6 +39,7 @@ from metabrowser.cache.lender import read_alternates
 from metabrowser.cache.paths import (
     REPOSITORY_STORES,
     SOURCES,
+    legacy_pulls_directory,
     source_directory,
     source_record,
     store_directory,
@@ -234,7 +235,9 @@ def test_an_old_home_has_its_sources_renamed_and_their_records_rewritten(
         source: (home / SOURCES / legacy_slug(source)).stat().st_ino
         for source in SOURCES_OF_THE_HOME
     }
-    pulls = home / SOURCES / legacy_slug(FLASK_HTTPS) / "pulls"
+    # What a provider of that time kept in a source: its directory, under the old name.
+    kept = Path(legacy_pulls_directory(FLASK_HTTPS.slug)).name
+    pulls = home / SOURCES / legacy_slug(FLASK_HTTPS) / kept
     pulls.mkdir()
     (pulls / "1.json").write_text("{}")
     assert all(is_f02_slug(name) for name in _source_names(home))
@@ -252,7 +255,7 @@ def test_an_old_home_has_its_sources_renamed_and_their_records_rewritten(
         assert isinstance(record, RepositorySource)
         assert record.slug == source.slug and record.id == source.id
         assert record.created_at == "2026-09-17T12:00:00Z"
-    assert (home / source_directory(FLASK_HTTPS.slug) / "pulls/1.json").read_text() == "{}"
+    assert (home / legacy_pulls_directory(FLASK_HTTPS.slug) / "1.json").read_text() == "{}"
     # The alias, which names the store by identity, is untouched and still resolves.
     assert (home / source_record(FLASK_HTTPS.slug, "store-alias.yml")).is_file()
 

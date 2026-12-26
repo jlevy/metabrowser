@@ -9,8 +9,9 @@ snapshots, rendered Markdown diffs, background prefetch, the page’s comparison
 repository metadata and releases (`repo_metadata.py`), contributors (`contributors.py`),
 unified refresh outcomes (`REFRESH_OUTCOMES` in `pull_record.py`, re-exported by
 `gh_lists.py`) and browser policy table (`REFRESH_OUTCOME_POLICIES` in
-`static/plugin-sdk-views.js` / `window.metabrowser`), `newer_cache` compatibility
-refusal and **Reset saved data** recovery, and pull requests beside a served checkout.
+`static/plugin-sdk-views.js` / `window.metabrowser`), a provider store for each provider
+format (`provider_format.py`), `newer_cache` compatibility refusal and **Reset saved
+data** recovery, and pull requests beside a served checkout.
 Pulls, pull-request pages, and stack rows show readiness from the same operational
 status model. Real-browsing request measurements and tuning remain in the
 [merge readiness plan](../specs/active/plan-2026-11-26-pull-request-merge-readiness.md).
@@ -229,13 +230,21 @@ records the live runs.
 
 ## Files Beside a Source
 
-Every entry under `sources/<slug>/pulls/` is disposable and carries its own schema
-version. None holds the source-alias lock: ordinary reads and writes serialize through
-SQLite WAL (`cache/local_sqlite.py`) and content-addressed blobs
-(`cache/provider_blobs.py`), leaving `source_alias_lock` to core Git store acquisition
-and layout migration alone.
+Every entry of the build’s provider store, `sources/<slug>/provider/<format-id>/`
+([Provider Stores](arch-storage-and-data-flow.md#provider-stores)), is disposable and
+carries its own schema version.
+The format id names every shape the build persists there (`provider_format.py`), so a
+build with other shapes keeps another store and the two never open one file.
+A store that has never held anything is born from the best store another version keeps
+for the repository (`provider_seed.py`): its first read carries that store’s catalog and
+most recent payloads, so a new version opens with what the one before it saved.
+Until it can be born, as in a cache that cannot be written, a read answers from that
+store’s catalog where it stands.
+None holds the source-alias lock: ordinary reads and writes serialize through SQLite WAL
+(`cache/local_sqlite.py`) and content-addressed blobs (`cache/provider_blobs.py`),
+leaving `source_alias_lock` to core Git store acquisition and layout migration alone.
 
-- **The catalog and operational tables** live in `sources/<slug>/pulls/catalog.sqlite3`
+- **The catalog and operational tables** live in the store’s `catalog.sqlite3`
   (`CATALOG_SCHEMA` in `pull_catalog.py`), a SQLite WAL database managed through
   `LOCAL_SQLITE_POOL` (`cache/local_sqlite.py`). Catalog pages commit rows, counts, and
   resume cursors in one `BEGIN IMMEDIATE` transaction; `pull_status`, `pull_ops` (per-PR
@@ -243,18 +252,18 @@ and layout migration alone.
   `repo_metadata` (per-reader repository standing and recent releases), and `blob_meta`
   (pointer rows for Tier 2 blobs) commit in short `BEGIN IMMEDIATE` transactions without
   ever touching `checkpoint` or bumping `checkpoint.revision`. `pull_catalog.py`’s
-  docstring says when a catalog this release cannot use is replaced.
-- **The Tier 2 blobs** live under `sources/<slug>/pulls/blobs/<h[0:2]>/<h>.json`,
-  written through Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes
-  and `fsync`s a private temporary file in `blobs/.tmp/` outside any SQLite transaction
-  and publishes it into its 256-bucket path with no-replace rename plus an ABA
-  `utimensat` mtime guard on deduplication; Step 2 verifies caller CAS preconditions and
-  upserts `blob_meta` (plus any paired operational row such as `pull_ops` or
-  `pull_status`) in one atomic SQLite `BEGIN IMMEDIATE` transaction; Step 3 unlinks any
-  replaced unreferenced blob best-effort, with bounded grace-period orphan GC
-  (`ORPHAN_GRACE_S`, `GC_MAX_UNLINKS_PER_SWEEP`) on maintenance/write paths and never on
-  `GET`. Reads validate `blob_meta` and SHA-256 with zero filesystem side effects; a
-  blob another schema wrote is fetched again, never migrated.
+  docstring says which catalog a writer replaces: only one SQLite cannot read.
+- **The Tier 2 blobs** live under the store’s `blobs/<h[0:2]>/<h>.json`, written through
+  Model 3 `ProviderBlobStore` (`cache/provider_blobs.py`): Step 1 writes and `fsync`s a
+  private temporary file in `blobs/.tmp/` outside any SQLite transaction and publishes
+  it into its 256-bucket path with no-replace rename plus an ABA `utimensat` mtime guard
+  on deduplication; Step 2 verifies caller CAS preconditions and upserts `blob_meta`
+  (plus any paired operational row such as `pull_ops` or `pull_status`) in one atomic
+  SQLite `BEGIN IMMEDIATE` transaction; Step 3 unlinks any replaced unreferenced blob
+  best-effort, with bounded grace-period orphan GC (`ORPHAN_GRACE_S`,
+  `GC_MAX_UNLINKS_PER_SWEEP`) on maintenance/write paths and never on `GET`. Reads
+  validate `blob_meta` and SHA-256 with zero filesystem side effects; a blob another
+  schema wrote is fetched again, never migrated.
 - **The prepared manifests** beside a store are written atomically without a lock: each
   pull request has one, so a comparison of it at another pair replaces it and costs only
   a later miss (`pull_manifest.py`).
@@ -436,8 +445,8 @@ has the rules.
   What the probes of a head’s checks last saw, each page’s ETag and a digest of what a
   status keeps of it, lives in `pull_ops('check_probes', <n>)` (`CheckProbes`), since
   the GraphQL read has no ETag to probe with.
-  Both are in the `pulls` directory, so [clearing the cache](#clearing-the-cache)
-  removes them, and a checkout without a store keeps them as it keeps its catalog.
+  Both are in the provider store, so [clearing the cache](#clearing-the-cache) removes
+  them, and a checkout without a Git store keeps them as it keeps its catalog.
 - **Serving.** The pull envelope carries `status`, `checks`, and `readiness` beside
   `record`, and `status_unavailable` while the last read had failed.
   Each names its head, and the verdict judges a status only for the head and base of the
@@ -713,12 +722,43 @@ FD-free `PrivateDirectory.verify_entry` checks; a cold read opens a quiescent WA
 `?mode=ro&immutable=1` and pre/post validation, a live WAL whose `-shm` has an active
 writer with `?mode=ro`, and an unrecovered or unwritable dirty WAL from a bounded
 private temporary copy (`COPY_MAX_BYTES`), leaving the cache directory untouched on
-every `GET`. Readers and writers admit only declared table and index layouts.
-A catalog a newer release wrote declares it, in `user_version` (checked in the SQLite
-file header before opening), the checkpoint’s schema, or a row’s projection, and is left
-as it is with the refresh ending `newer_cache`, because several builds can share one
-cache. One whose versions cannot all be read safely ends `unknown_cache`. One an earlier
-release wrote, of a version `_UPGRADES` names and with exactly its schema, is brought to
+every `GET` but one: the first read of a store that has never held anything, which
+carries what another version kept into it, as below.
+Readers and writers admit only declared table and index layouts.
+The catalog a build opens is the one in its own provider store, which only builds of its
+provider format write.
+What another version saved for the repository is in another directory, so it is never
+refused, upgraded, or replaced where it stands, and is only ever read.
+A build whose own store has never held anything carries the best of them on its first
+read or write (`ensure_born` in `provider_seed.py`): a private copy that the catalog’s
+own `_upgrade` brings to `CATALOG_SCHEMA` and whose every list row and status this
+build’s models accept, published without replacing under the store’s maintenance
+`DirLock` (`tests/test_github_provider_seed.py`, `cli-github-pulls-carried.txt`). The
+copy of a store that reads where it stands is taken inside one validated read.
+A store left with its write-ahead log, which is how a stopped server leaves it, or with
+the journal of a writer that died, is copied as its files, and SQLite recovers the copy
+(`LocalSqlitePool.copy_database`). The checkpoint comes with it, so the list shows when
+the earlier version fetched it and is refreshed from where that version left it.
+A store this build cannot use, because a newer version wrote it, it is damaged, or it
+holds a row these models refuse, is passed over and never touched, and the build answers
+as for a repository first visited and fetches its own list
+(`tests/test_github_provider_store.py`, `cli-github-pulls-other-stores.txt`). One that
+cannot be read on `SEED_ATTEMPTS` tries in a row, and is the same files each time, is
+passed over too, so no earlier store keeps this build out of its own for good.
+While the store cannot be born, in a cache that cannot be written, on a disk with no
+room for the copy, or while another process holds the store’s lock, a read answers from
+the best earlier catalog where it stands and writes nothing (`stand_in`), a page that
+needs a payload reads as not cached, and a refresh ends `cache_unwritable` before it
+asks GitHub for a page of the list (`bear_store`;
+`cli-github-pulls-read-where-kept.txt`). A check of the cache (`metab doctor` and the
+cache commands) reads each store as it stands and carries nothing.
+Inside its own store the checks below answer a file that damage or another program
+changed. A catalog that declares a newer version, in `user_version` (checked in the
+SQLite file header before opening), the checkpoint’s schema, or a row’s projection, is
+left as it is with the refresh ending `newer_cache`. One whose versions cannot all be
+read safely, or whose tables are not exactly the ones its version names, is left as it
+is too and ends `unknown_cache`, where **Reset saved data** clears it.
+One of an earlier version that `_UPGRADES` names, with exactly its schema, is brought to
 `CATALOG_SCHEMA` (WAL) in place, preserving cached rows and needing no GitHub access, by
 the first writer in a single transaction.
 A v1 upgrade adds the activity indexes, `pull_status`, the operational, metadata,
@@ -730,12 +770,14 @@ each filter can resume in update order; v3, v4, and v5 upgrades preserve existin
 statuses, operational rows, and blob metadata in place (switching v3 to WAL), backfill
 the scalar columns and `pulls_fts` from `pulls.body`, add `repo_metadata`,
 `commit_attributions`, and `contributor_profiles`, and sweep superseded legacy
-flat/sidecar JSON files in `pulls/` after commit without resetting coverage; v6 and v7
-upgrades add the missing metadata and contributor tables in place while un-upgraded v6
-and v7 caches remain read-only searchable on `GET` with zero disk mutations.
-Anything else a writer cannot use is replaced with an empty catalog under the catalog’s
-`DirLock`. The module docstring gives each case, and `tests/test_github_pull_list.py`
-pins the shape each version names.
+flat/sidecar JSON files in the store’s directory after commit without resetting
+coverage; v6 and v7 upgrades add the missing metadata and contributor tables in place
+while un-upgraded v6 and v7 caches remain read-only searchable on `GET` with zero disk
+mutations. Only a file SQLite cannot read as a database (it is empty, is no SQLite file,
+or SQLite reports it damaged) is replaced with an empty catalog, under the catalog’s
+`DirLock`, and its list is fetched again.
+The module docstring gives each case, and `tests/test_github_pull_list.py` pins the
+shape each version names.
 
 **Reading.** `GET pulls` answers an indexed window of up to `MAX_WINDOW` rows below the
 `after` row, each projected by `project_pull_list_row` (`pull_list.py`) to the canonical
@@ -1531,14 +1573,24 @@ failure:
 
 ## Clearing the Cache
 
-`POST cache-clear` takes an empty object and removes every entry of the source’s `pulls`
-directory (`clear_pulls` in `pull_record.py`), including `catalog.sqlite3` (with its WAL
+`POST cache-clear` takes an empty object and removes every entry of the build’s provider
+store (`clear_pulls` in `pull_record.py`), including `catalog.sqlite3` (with its WAL
 sidecars, statuses, operational tables, and `blob_meta`) and `blobs/`, closing pooled
-SQLite connections and clearing process-local fallback caches under the source’s
+SQLite connections and clearing process-local fallback caches under the store’s
 maintenance `DirLock`; each is fetched again when next wanted.
-The source’s own records, its store, and the store’s manifest bank stay.
+The one entry it leaves is the record that it ran, `format.json` (`StoreBirth` in
+`provider_seed.py`), written under the same lock before anything is removed.
+A store with that record is born and empty, so nothing is carried into it again, and a
+list fetched before the latest Reset any store of the source records is carried into no
+store: what a reader cleared is fetched from GitHub, in this version and in a later one.
+What another version of Metabrowser saved for the repository stays, in `pulls/` or in
+another format’s store, as do the source’s own records, its Git store, and that store’s
+manifest bank.
+A Reset run in another version likewise clears that version’s store alone,
+and does not reach one this build has already carried into.
 The `cache_unwritable`, `newer_cache`, and `unknown_cache` messages name it as the
-command to paste (`cache_clear_command` in `gh_lists.py`).
+command to paste (`cache_clear_command` in `gh_lists.py`), and so does the remedy
+`metab doctor` gives for a catalog it cannot read (`cache/compatibility.py`).
 
 In the browser, **Reset saved data** is the page’s one reset,
 `window.metabrowser.savedGitHubData` (`createSavedDataReset` in

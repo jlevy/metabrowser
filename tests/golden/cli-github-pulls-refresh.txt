@@ -1512,7 +1512,7 @@ status: 200
 }
 --- stderr ---
 --- gh ---
-## Clearing the repository's GitHub cache removes every file the plugin keeps for it, and nothing of the source or its store; the list is then not cached until a refresh fetches it again.
+## Clearing the repository's GitHub cache removes every file the plugin keeps for it but the record that it was cleared, and nothing of the source or its store; the list is then not cached until a refresh fetches it again.
 # metab api /api/plugin/github/cache-clear -C https://github.com/octo/demo --data -
 exit: 0
 --- stdout ---

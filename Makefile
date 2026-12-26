@@ -456,6 +456,7 @@ GOLDEN_DRIVERS := \
 	tests/test_app_contract_golden.py \
 	tests/test_diff_comparison_cache.py \
 	tests/test_agents_mapping_golden.py \
+	tests/test_github_provider_shapes.py \
 	tests/test_github_browsing_benchmark.py
 
 # `make golden-update ONLY='<file>...'` runs these steps on only what ONLY names:

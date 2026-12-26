@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from metabrowser.builtin_plugins.github import gh_status
+from metabrowser.builtin_plugins.github.gh_lists import cache_clear_command
 from metabrowser.builtin_plugins.github.gh_status import (
     GH_MINIMUM_LABEL,
     INSTALL_PAGE,
@@ -21,6 +22,12 @@ from metabrowser.builtin_plugins.github.gh_status import (
     gh_upgrade_fix,
 )
 from metabrowser.cache.free_space import FREE_SPACE_RESERVE_ENV, FREE_SPACE_RESERVE_MB
+from metabrowser.cache.paths import (
+    SOURCES,
+    legacy_pulls_catalog,
+    source_directory,
+    source_pulls_catalog,
+)
 from metabrowser.cli import doctor
 from metabrowser.cli.doctor import (
     CHECKOUT_PROJECT,
@@ -45,6 +52,7 @@ from metabrowser.cli.doctor import (
 from metabrowser.cli.present import MINIMUM_METAB_KEY, DoctorOpenIn
 from metabrowser.git.process import GIT_DOWNLOAD_PAGE, git_upgrade_remedy
 from metabrowser.tool_install import Remedy, install_method
+from tests.provider_store_support import ANOTHER_FORMAT, catalog_of_format, snapshot
 
 
 @pytest.mark.parametrize(
@@ -448,6 +456,33 @@ def test_doctor_flags_future_recent_targets_and_ignores_damaged(
     assert "recent-targets.yml" not in dict(damaged.details)
 
 
+def _plant_catalog(cache: Path, relative: str, variant: str) -> Path:
+    """A private catalog at *relative* below *cache* that this release does not read.
+
+    ``future`` declares a schema past this release's, and ``unknown`` a journal format
+    SQLite does not have, so its versions cannot be read.
+    """
+
+    import sqlite3
+    from contextlib import closing
+
+    catalog = cache / relative
+    catalog.parent.mkdir(parents=True, mode=0o700)
+    for parent in (cache, *(p for p in catalog.parents if cache in p.parents)):
+        parent.chmod(0o700)
+    with closing(sqlite3.connect(catalog)) as db, db:
+        if variant == "future":
+            db.execute("PRAGMA user_version = 99")
+        else:
+            db.execute("CREATE TABLE t(x)")
+    if variant == "unknown":
+        raw = bytearray(catalog.read_bytes())
+        raw[18:20] = b"\x03\x03"
+        catalog.write_bytes(raw)
+    catalog.chmod(0o600)
+    return catalog
+
+
 @pytest.mark.parametrize(
     ("variant", "expected_status", "expected_snippet"),
     [
@@ -462,41 +497,62 @@ def test_doctor_flags_incompatible_pull_catalog_without_modifying_it(
     expected_status: str,
     expected_snippet: str,
 ) -> None:
-    import sqlite3
-    from contextlib import closing
+    """A catalog in this build's own store that it cannot read is a problem, with a remedy.
+
+    The remedy clears this build's data for the repository. It never names
+    ``metab cache clean --source``, which removes the source whole, and with it what every
+    other version of Metabrowser saved there.
+    """
 
     monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE)
     cache = tmp_path / "cache"
     slug = "octo-demo-0123456789a"
-    pulls = cache / "sources" / slug / "pulls"
-    pulls.mkdir(parents=True, mode=0o700)
-    for parent in (cache, cache / "sources", cache / "sources" / slug, pulls):
-        parent.chmod(0o700)
-    catalog = pulls / "catalog.sqlite3"
-    with closing(sqlite3.connect(catalog)) as db, db:
-        if variant == "future":
-            db.execute("PRAGMA user_version = 99")
-        else:
-            db.execute("CREATE TABLE t(x)")
-    if variant == "unknown":
-        raw = bytearray(catalog.read_bytes())
-        raw[18:20] = b"\x03\x03"
-        catalog.write_bytes(raw)
-    catalog.chmod(0o600)
-    before = catalog.read_bytes()
+    catalog = _plant_catalog(cache, source_pulls_catalog(slug), variant)
+    before = snapshot(catalog.parent)
     _storage(monkeypatch, tmp_path / "home", METABROWSER_CACHE_DIR=str(cache))
 
     check = cache_check()
     assert check.state == "problem"
-    detail = dict(check.details)[f"{slug}/pulls/catalog.sqlite3"]
+    # The finding names the file it is about, below the sources.
+    (detail,) = (value for name, value in check.details if cache / SOURCES / name == catalog)
     assert detail.startswith(f"{expected_status}:")
     assert expected_snippet in detail
     assert check.remedy is not None
-    assert "Upgrade Metabrowser" in check.remedy.text
-    assert f"metab cache clean --source {slug} --apply" in check.remedy.text
-    assert catalog.read_bytes() == before
-    assert not (pulls / "catalog.sqlite3-wal").exists()
-    assert not (pulls / "catalog.sqlite3-shm").exists()
+    assert "Reset saved data" in check.remedy.text
+    assert cache_clear_command("", checkout=True) in check.remedy.text
+    assert "cache clean" not in check.remedy.text
+    assert slug in check.remedy.text
+    assert snapshot(catalog.parent) == before
+
+
+@pytest.mark.parametrize("variant", ["future", "unknown"])
+@pytest.mark.parametrize("owner", ["an earlier release", "another format"])
+def test_doctor_does_not_report_or_touch_a_store_this_build_does_not_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variant: str, owner: str
+) -> None:
+    """What another version of Metabrowser keeps for a source is not this build's finding.
+
+    It is in a store of its own, which this build never opens: the directory the releases
+    before provider stores used, or the store of another provider format.
+    """
+
+    monkeypatch.setattr(doctor, "volume_free_bytes", lambda _directory: _RESERVE)
+    cache = tmp_path / "cache"
+    slug = "octo-demo-0123456789a"
+    relative = (
+        legacy_pulls_catalog(slug)
+        if owner == "an earlier release"
+        else catalog_of_format(slug, ANOTHER_FORMAT)
+    )
+    catalog = _plant_catalog(cache, relative, variant)
+    before = snapshot(cache / source_directory(slug))
+    _storage(monkeypatch, tmp_path / "home", METABROWSER_CACHE_DIR=str(cache))
+
+    check = cache_check()
+    assert check.state == "ok", check.lines()
+    assert not any(slug in name or slug in value for name, value in check.details)
+    assert catalog.is_file()
+    assert snapshot(cache / source_directory(slug)) == before
 
 
 def test_doctor_clean_config_and_cache_have_no_compatibility_detail_rows(

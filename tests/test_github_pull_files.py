@@ -68,6 +68,11 @@ from metabrowser.builtin_plugins.github.pull_list import (
     write_pull_files,
 )
 from metabrowser.builtin_plugins.github.pull_record import PullRefreshStamp, RefreshOutcome
+from metabrowser.cache.paths import (
+    source_provider_stores,
+    source_pulls_catalog,
+    source_pulls_directory,
+)
 from metabrowser.mirror_refresh import MAX_PULL_JOBS, RefreshCoordinator
 from tests.cache_home_fixture import (
     FixtureSource,
@@ -172,12 +177,13 @@ def test_github_list_succeeds_for_a_source_with_no_store_and_runs_no_git(
     assert not git_log.exists()
     assert not list((home / "repos").iterdir())
     added = {path for path in tmp_path.rglob("*") if path not in before}
-    pulls = home / "sources" / SOURCE.slug / "pulls"
+    pulls = home / source_pulls_directory(SOURCE.slug)
     blob = blob_path(home, SOURCE.slug, PULL_FILES_BLOB_KIND, str(TREE_PULL))
     assert blob is not None
     expected = {
+        home / source_provider_stores(SOURCE.slug),
         pulls,
-        pulls / "catalog.sqlite3",
+        home / source_pulls_catalog(SOURCE.slug),
         pulls / "blobs",
         pulls / "blobs" / ".tmp",
         blob.parent,

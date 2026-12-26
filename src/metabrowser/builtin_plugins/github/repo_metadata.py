@@ -4,9 +4,9 @@ One 1-point GraphQL query (``RepoPulseMeta``) fetches the repository's standing 
 (stars, forks, watchers, visibility, archived/template/fork/parent, description,
 homepage URL, license, topics, exact open issue and pull-request counts, default branch
 commit and CI rollup state, latest release, and recent releases) into the ``repo_metadata``
-table of the unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``,
-``CATALOG_SCHEMA = 7``). Oversized release descriptions (``>= 4096`` JSON-escaped UTF-8
-bytes) spill their full text to Tier 2
+table of the unified per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`). Oversized release descriptions
+(``>= 4096`` JSON-escaped UTF-8 bytes) spill their full text to Tier 2
 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore` under
 ``kind="release-notes"``, reader-scoped ``entity_key="<reader>:release-<safe_id>"``,
 committed atomically pointer-last inside the same SQLite ``BEGIN IMMEDIATE`` transaction
@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import pull_list
+from metabrowser.builtin_plugins.github import provider_format, pull_list
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -145,7 +145,7 @@ _COMMIT_MAX_ATTEMPTS: Final = 4
 RELEASE_NOTES_BLOB_KIND: Final = "release-notes"
 RELEASE_NOTES_OWNER_METADATA: Final = "repo_metadata"
 RELEASE_NOTES_OWNER_RELEASES: Final = "repo_releases"
-REPO_METADATA_SCHEMA_VERSION: Final = 1
+REPO_METADATA_SCHEMA_VERSION: Final = provider_format.REPO_METADATA_SCHEMA_VERSION
 
 _COMMIT_SHA_RE: Final = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 _SAFE_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

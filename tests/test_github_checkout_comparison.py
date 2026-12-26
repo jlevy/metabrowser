@@ -17,6 +17,12 @@ from metabrowser.builtin_plugins.github.pull_record import (
     write_pull_refresh,
 )
 from metabrowser.cache.identity import name_suffixes
+from metabrowser.cache.paths import (
+    SOURCES,
+    legacy_pulls_directory,
+    source_pulls_catalog,
+    source_pulls_directory,
+)
 from tests.checkout_replica import fingerprint
 from tests.github_checkout_support import fresh_checkout_state as fresh_checkout_state
 from tests.github_checkout_support import pub_api as _api
@@ -161,9 +167,12 @@ def test_visible_core_preparation_leaves_checkout_git_and_full_records_untouched
     assert answer["core_preview"]["comparison_state"] == "not_started"
     assert answer["core_preview"]["pull"]["body"] == entry["body"]
     assert _calls(git_log) == [] and fingerprint(checkout) == before
-    assert not list(home.glob("sources/*/pulls/7.json"))
-    for source_dir in (home / "sources").iterdir():
-        assert blob_path(home, source_dir.name, PULL_RECORD_BLOB_KIND, "7") is None
+    for source_dir in (home / SOURCES).iterdir():
+        slug = source_dir.name
+        # No record: not as a blob, and not as the file earlier releases kept.
+        for directory in (source_pulls_directory(slug), legacy_pulls_directory(slug)):
+            assert not (home / directory / "7.json").exists()
+        assert blob_path(home, slug, PULL_RECORD_BLOB_KIND, "7") is None
 
 
 @pytest.mark.usefixtures("fresh_checkout_state")
@@ -200,9 +209,13 @@ def test_publication_rebinds_checkout_records_to_the_claimed_slug(
     assert after["record"]["pull"]["number"] == 10
     assert _api(checkout, route, None, request).payload()["record"] == after["record"]
     assert _api(other, route, None, request).payload()["record"] == after["record"]
-    catalogs = list(home.glob("sources/*/pulls/catalog.sqlite3"))
-    assert len(catalogs) == 1 and len(catalogs[0].parents[1].name.rpartition("-")[2]) == 19
-    claimed_slug = catalogs[0].parents[1].name
+    listed = [
+        source.name
+        for source in (home / SOURCES).iterdir()
+        if (home / source_pulls_catalog(source.name)).is_file()
+    ]
+    assert len(listed) == 1 and len(listed[0].rpartition("-")[2]) == 19
+    claimed_slug = listed[0]
     assert blob_path(home, claimed_slug, PULL_RECORD_BLOB_KIND, "10") is not None
 
 

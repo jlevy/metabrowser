@@ -4,10 +4,10 @@ A pull request's record carries each label's color, but a record or a core cache
 label colors names its labels alone. Such a record is fetched again once, after its page
 has painted it, and a core in that shape is drawn until its record arrives. This set
 colors those chips by name from first paint (``mb-varu``): one bounded snapshot of
-``repos/<owner>/<repo>/labels``, every page with its ETag, at
-``sources/<slug>/pulls/labels.json``, published under the source-alias lock and read
-lock-free with a size bound. It persists across restarts and is cleared with the rest of
-the plugin's cache.
+``repos/<owner>/<repo>/labels``, every page with its ETag, kept as one blob of the
+source's provider store (:data:`LABELS_BLOB_KIND`), committed with its pointer row and
+read lock-free with a size bound. It persists across restarts and is cleared with the
+rest of the plugin's cache.
 
 Reads never contact GitHub. The set is read on demand, by a job of its own under
 :func:`labels_job_key`, which ``POST github/labels-refresh`` starts or joins. A pull

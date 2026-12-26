@@ -71,7 +71,7 @@ from metabrowser.builtin_plugins.github.repo_metadata import (
     release_notes_entity_key,
 )
 from metabrowser.cache.local_sqlite import LOCAL_SQLITE_POOL
-from metabrowser.cache.paths import source_pulls_blobs, source_pulls_directory
+from metabrowser.cache.paths import source_pulls_blobs, source_pulls_catalog, source_pulls_directory
 from metabrowser.cache.provider_blobs import blob_relative_path
 from metabrowser.server import app
 from metabrowser.settings import (
@@ -390,9 +390,7 @@ def test_future_catalog_schema_refused_as_newer_cache_without_gh_calls(
 ) -> None:
     seed_catalog(repository, [head_item(7, "feat/one", "Feature one", state="open")])
     db_path = _catalog_db_path(repository)
-    LOCAL_SQLITE_POOL.close_database(
-        repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-    )
+    LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
     pull_catalog.clear_warm_overlay()
     with contextlib.closing(sqlite3.connect(db_path)) as db, db:
         db.execute(f"PRAGMA user_version={CATALOG_SCHEMA + 1}")
@@ -432,7 +430,7 @@ def test_readonly_chmod_500_v5_v6_v7_v8_caches_leave_zero_wal_or_shm_side_effect
         downgrade(repository)
 
     pulls_dir = repository.home / source_pulls_directory(repository.slug)
-    relative = f"sources/{repository.slug}/pulls/catalog.sqlite3"
+    relative = source_pulls_catalog(repository.slug)
     LOCAL_SQLITE_POOL.close_database(repository.home, relative)
     pull_catalog.clear_warm_overlay()
 
@@ -1350,9 +1348,7 @@ def test_xss_url_avatar_sanitization_spilled_notes_beyond_10_and_multi_owner_pru
         new_path.write_bytes(poisoned_bytes)
         new_path.chmod(0o600)
         db_path = _catalog_db_path(served_repo)
-        LOCAL_SQLITE_POOL.close_database(
-            served_repo.home, f"sources/{served_repo.slug}/pulls/catalog.sqlite3"
-        )
+        LOCAL_SQLITE_POOL.close_database(served_repo.home, source_pulls_catalog(served_repo.slug))
         with contextlib.closing(sqlite3.connect(db_path)) as db, db:
             db.execute(
                 "UPDATE blob_meta SET blob_sha256 = ?, byte_size = ? "
@@ -1464,9 +1460,7 @@ def test_unwritten_metadata_failure_for_another_account_never_leaks_preview_rele
     if os.name == "posix":
         pulls_dir = repository.home / source_pulls_directory(repository.slug)
         db_path = _catalog_db_path(repository)
-        LOCAL_SQLITE_POOL.close_database(
-            repository.home, f"sources/{repository.slug}/pulls/catalog.sqlite3"
-        )
+        LOCAL_SQLITE_POOL.close_database(repository.home, source_pulls_catalog(repository.slug))
         pull_catalog.clear_warm_overlay()
         _install_gh(
             tmp_path,

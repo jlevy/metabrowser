@@ -82,8 +82,9 @@ an API envelope; the path stays on the exception for the CLI to print.
 A malformed environment override and a layout from a newer release are refused with
 remedies of their own.
 `cache/compatibility.py` registers versioned stores (`VersionedStore`) so `metab doctor`
-and `metab cache list` report incompatible stores without mutating them, and plugin data
-hooks surface `FutureLayoutFormatError` as HTTP 409 with code `future_format`
+and `metab cache list` report incompatible stores without mutating them, a provider
+catalog only in the store of the running build’s own format, and plugin data hooks
+surface `FutureLayoutFormatError` as HTTP 409 with code `future_format`
 (`plugin_loader/static_assets.py`). A root other users can read refuses cache hits as
 well as new acquisitions.
 A root the current user cannot write can still serve cached sources by opening the
@@ -110,9 +111,11 @@ It refuses acquisitions that need to write.
     source.yml
     state.yml
     store-alias.yml
-    pulls/                      provider SQLite WAL catalog and blobs/
+    provider/<format id>/       this version's provider store: SQLite WAL catalog and blobs/
       catalog.sqlite3           catalog, pull_status, pull_ops, repo_ops, blob_meta, repo_metadata, commit_attributions, contributor_profiles
       blobs/<h[0:2]>/<h>.json   Model 3 content-addressed Tier 2 JSON blobs
+      format.json               the record that a Reset emptied the store
+    pulls/                      the same, as versions before provider stores keep it; only read
   repos/<store key>/            one per Git database
     repository.git/
     store.yml
@@ -217,7 +220,7 @@ empty; a source left under its old name stays in `sources/`, listed among its
 unrecognised entries.
 A pull request’s file list is computed again the first time it is opened after the move,
 because a kept pull request manifest names its store by absolute path and no longer
-matches; `change-sizes/` and a source’s `pulls/` records hold no path and are kept
+matches; `change-sizes/` and a source’s provider records hold no path and are kept
 (`mb-u0n3`).
 
 The migration is the first write to the home after an upgrade, so that first open needs
@@ -401,7 +404,9 @@ processes.
 
 ### Provider Records
 
-`sources/<slug>/pulls/` (`catalog.sqlite3` and `blobs/`), a store’s
+A source’s provider stores, `sources/<slug>/provider/<format-id>/` (`catalog.sqlite3`,
+`blobs/`, and the Reset record `format.json`, one store for each provider format,
+[Provider Stores](arch-storage-and-data-flow.md#provider-stores)), a store’s
 `github-pull-manifests/`, and its `github-pull-manifest-<slot>.epoch` files belong to
 the GitHub plugin and are not SoftSchema contracts.
 `cache/provider_blobs.py` implements the reusable Model 3 (Write-Ahead Blob,

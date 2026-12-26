@@ -8,8 +8,9 @@ points and preserves the content-derived ``revision``), stepping down ``per_page
 Tier 2 :class:`~metabrowser.cache.provider_blobs.ProviderBlobStore`
 (``kind="repo_releases"``, ``entity_key="<reader>"``) paired with a lightweight
 operational/stamp row in ``repo_ops`` (``key="repo_releases:<reader>"``) inside the
-unified per-source WAL database (``sources/<slug>/pulls/catalog.sqlite3``) without
-bumping ``CATALOG_SCHEMA``.
+unified per-source WAL database, the catalog of this build's provider store
+(:func:`~metabrowser.cache.paths.source_pulls_catalog`), without bumping
+``CATALOG_SCHEMA``.
 
 Oversized release bodies (``>= 4096`` JSON-escaped UTF-8 bytes) spill to the exact same
 ``kind="release-notes"``, ``entity_key="<reader>:release-<safe_id>"`` Tier 2 blob
@@ -44,7 +45,7 @@ from typing import Any, Final, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
-from metabrowser.builtin_plugins.github import pull_list, repo_metadata
+from metabrowser.builtin_plugins.github import provider_format, pull_list, repo_metadata
 from metabrowser.builtin_plugins.github.avatars import avatar_url
 from metabrowser.builtin_plugins.github.checkout import claim_source
 from metabrowser.builtin_plugins.github.gh import (
@@ -154,7 +155,7 @@ from metabrowser.storage_lease import cache_use_epoch
 
 RELEASES_ROUTE: Final = "/api/plugin/github/releases"
 REPO_RELEASES_BLOB_KIND: Final = "repo_releases"
-REPO_RELEASES_SCHEMA_VERSION: Final = 1
+REPO_RELEASES_SCHEMA_VERSION: Final = provider_format.REPO_RELEASES_SCHEMA_VERSION
 REPO_RELEASES_FRESH_FOR_S: Final[float] = REPO_RELEASES_TTL_S
 # Tier 2 blob ceiling matching ``pull_labels.MAX_LABELS_BYTES`` (4 MiB): 1,000 releases
 # with oversized descriptions (>= 4 KiB) spilled to ``release-notes`` blobs fit comfortably
