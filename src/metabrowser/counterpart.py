@@ -112,6 +112,7 @@ from metabrowser.view_routes import (
     decode_safe_stack_route,
     decode_safe_view_path,
     decode_tree_route,
+    parse_issues_selection,
     parse_pulls_selection,
 )
 
@@ -164,7 +165,16 @@ REASONS: Final[tuple[CounterpartReason, ...]] = (
 )
 
 type PageKind = Literal[
-    "file", "folder", "root", "pull", "pull_file", "commit", "commit_file", "pulls", "stack"
+    "file",
+    "folder",
+    "root",
+    "pull",
+    "pull_file",
+    "commit",
+    "commit_file",
+    "pulls",
+    "issues",
+    "stack",
 ]
 
 
@@ -211,6 +221,7 @@ PAGES: Final[dict[PageKind, PageCounterpart]] = {
         "/commit/<sha>/<path>", "commit/<sha>#diff-<hash>", ("not_on_origin",)
     ),
     "pulls": PageCounterpart("/pulls", "pulls", ()),
+    "issues": PageCounterpart("/issues", "issues", ()),
     # GitHub's page of a native stack draws every member's changes together, as the stack's
     # page does on each of its tabs and at each file of its Changes.
     "stack": PageCounterpart(
@@ -262,7 +273,7 @@ class _Page:
     ``inside_file`` marks a pin's address of an entry inside a container file.
     """
 
-    kind: Literal["view", "pull", "pull_file", "commit", "commit_file", "pulls", "stack"]
+    kind: Literal["view", "pull", "pull_file", "commit", "commit_file", "pulls", "issues", "stack"]
     path: tuple[bytes, ...] = ()
     logical: str = ""
     inside_file: bool = False
@@ -349,6 +360,8 @@ async def page_counterpart(
             url = host.web_url(clone_url, selection)
         elif parsed.kind == "stack":
             url = host.stack_url(clone_url, parsed.number)
+        elif parsed.kind == "issues":
+            url = host.issues_url(clone_url)
         else:
             url = host.pulls_url(clone_url)
     if url is None:
@@ -379,6 +392,8 @@ def _parse(
         return _Page("view", path=tree.path, logical=logical, source=tree.source)
     if parse_pulls_selection(page) is not False:
         return _Page("pulls")
+    if parse_issues_selection(page) is not False:
+        return _Page("issues")
     try:
         raw = page.encode("utf-8")
     except UnicodeEncodeError:
@@ -466,7 +481,7 @@ async def _selection(
     from metabrowser.cache.urls import RepositorySelection
 
     match page.kind:
-        case "pulls" | "stack":
+        case "pulls" | "issues" | "stack":
             return None
         case "pull":
             # GitHub has no Docs tab: its documents are among the files it changes.

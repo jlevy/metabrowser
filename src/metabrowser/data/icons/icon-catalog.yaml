@@ -422,6 +422,72 @@ icon_catalog:
       y: 3.0
       width: 18.0
       height: 18.0
+  - id: circleDot
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An open issue
+    defined_in:
+    - builtin_plugins/github/issue-state.js
+    ink: '`--github-issue-open`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-dot
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleCheck
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An issue closed as completed
+    defined_in:
+    - builtin_plugins/github/issue-state.js
+    ink: '`--github-issue-completed`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-check
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: circleSlash
+    table: git-and-github-objects
+    source: Plugin
+    loading_tier: on-demand
+    meaning: An issue closed as not planned
+    defined_in:
+    - builtin_plugins/github/issue-state.js
+    ink: '`--github-issue-not-planned`'
+    size: '`--icon-glyph` in a row; `1em` of the page’s title'
+    usages:
+    - git-and-github-objects
+    upstream:
+      family: lucide
+      id: circle-slash
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
   - id: checkCheck
     table: git-and-github-objects
     source: Plugin

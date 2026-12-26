@@ -7,8 +7,21 @@
   const MAIN_TABS = [
     { id: "files", label: "Files", key: "f" },
     { id: "pulls", label: "Pulls", key: "p" },
+    { id: "issues", label: "Issues", key: "i" },
     { id: "git", label: "Commits", key: "h" },
   ];
+
+  /** @param {string} pathname */
+  function isIssueAddress(pathname) {
+    if (pathname === "/issues") {
+      return true;
+    }
+    const routes = window.MetabrowserIssueRoute;
+    if (routes) {
+      return routes.parseIssue(pathname) !== null;
+    }
+    return /^\/issue\/[1-9][0-9]{0,9}\/?$/.test(pathname);
+  }
 
   // The bare letter alone, as every shortcut is: Shift changes nothing.
   /** @param {string} key @returns {Parameters<Window["MetabrowserKeyboardShortcuts"]["describeBindings"]>[0]} */
@@ -43,6 +56,9 @@
     }
     if (how.routes.parseCommit(pathname)) {
       return "git";
+    }
+    if (isIssueAddress(pathname)) {
+      return "issues";
     }
     return how.isPullAddress(pathname) ? "pulls" : null;
   }
@@ -283,8 +299,10 @@
       tabTargets.delete(panelId);
       button?.remove();
       container?.remove();
-      // Its toolbar goes with it, or the hidden slot keeps the last tally.
+      // Its toolbar and metadata band go with it, or the orphaned band loses its hidden
+      // toolbar sibling and becomes permanently visible under every remaining tab.
       document.getElementById(`nav-toolbar-${panelId}`)?.remove();
+      document.getElementById(`nav-metadata-${panelId}`)?.remove();
       // Never leave the nav with no active tab: if the panel being removed
       // was the visible one, fall back to Files.
       if (wasActive) {
@@ -354,18 +372,15 @@
       filesLandingRoute =
         panelId === "files" ? (keepSaved ? "tab" : route === "tab" ? "open" : route) : null;
       activateNavPanel(panelId);
-      if (panelId === "pulls") {
+      if (panelId === "pulls" || panelId === "issues") {
         const scroller = document.getElementById("tree-content");
         const shown = scroller?.scrollTop;
-        window.MetabrowserPullsNav?.routeChanged({ preserveScroll: keepSaved });
+        if (panelId === "pulls") {
+          window.MetabrowserPullsNav?.routeChanged({ preserveScroll: keepSaved });
+        } else {
+          window.MetabrowserIssuesNav?.routeChanged({ preserveScroll: keepSaved });
+        }
         if (scroller && keepSaved && scroller.scrollTop !== shown) {
-          // Marking the selected PR can reveal its row over the panel's saved scroll, so a
-          // scroll the marking moved is put back. One it did not move is left alone: the
-          // saved scroll is already back (`activateNavPanel`), and the panel, shown, has kept
-          // the row a reveal placed in view from it (pulls-panel.js, `keptPlace`). Set again
-          // over that, it moved the list from under the row wherever the rows stood at other
-          // heights than when it was saved, as stacks read while the reader was away regroup
-          // them, and the panel, taking it for the reader's scroll, let the row go out of view.
           scroller.scrollTop = /** @type {number} */ (scroll);
         }
       }
@@ -400,7 +415,11 @@
       // (pulls-panel.js, landOnTop).
       const listed =
         saved?.href ??
-        (panelId === "pulls" ? "/pulls" : window.MetabrowserNavigationRoute.href({ path: "" }));
+        (panelId === "pulls"
+          ? "/pulls"
+          : panelId === "issues"
+            ? "/issues"
+            : window.MetabrowserNavigationRoute.href({ path: "" }));
       const onList = panelId === "pulls" && (listed === "/pulls" || listed.startsWith("/pulls?"));
       const top = onList ? (window.MetabrowserPullsNav?.landingHref?.() ?? null) : null;
       const href = top ?? listed;
@@ -471,7 +490,13 @@
         pulls !== undefined &&
         (pulls.parsePull(pathname) ?? pulls.parseStack(pathname) ?? pulls.parsePulls(pathname)) !==
           null;
-      const opens = panelId === "git" ? hasGitPanel() : panelId === "pulls" && pullPage;
+      const issuePage = isIssueAddress(pathname);
+      const opens =
+        panelId === "git"
+          ? hasGitPanel()
+          : panelId === "pulls"
+            ? pullPage
+            : panelId === "issues" && issuePage;
       if (panelId === null || !opens || !tabButton(panelId)) {
         return false;
       }
@@ -506,7 +531,10 @@
      * @param {() => void} show
      */
     function land(panelId, href, state, show) {
-      if (panelId === "pulls" && window.METABROWSER_TREE_SOURCE !== undefined) {
+      if (
+        (panelId === "pulls" || panelId === "issues") &&
+        window.METABROWSER_TREE_SOURCE !== undefined
+      ) {
         window.location.assign(href);
         return;
       }
@@ -518,6 +546,9 @@
       show();
       if (panelId !== "pulls") {
         window.MetabrowserPullsNav?.routeChanged();
+      }
+      if (panelId !== "issues") {
+        window.MetabrowserIssuesNav?.routeChanged();
       }
       void deps.restore().catch((error) => {
         console.error("Could not restore main navigation tab", error);

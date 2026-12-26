@@ -1338,6 +1338,14 @@ status: 200
       "kind": "browser"
     },
     {
+      "path": "/issues",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
       "path": "/pull/{rest:path}",
       "methods": [
         "GET",
@@ -1394,7 +1402,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 125
+  "count": 126
 }
 ? 0
 ```

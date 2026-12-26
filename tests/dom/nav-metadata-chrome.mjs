@@ -494,12 +494,16 @@ try {
       verdict.failures.slice(0, 6).join("\n"),
     );
     check(
-      `the tab bar, ${set} fonts: wraps at the narrowest pane, Commits under Files and Pulls`,
+      `the tab bar, ${set} fonts: wraps at the narrowest pane, Issues and Commits under Files and Pulls`,
       JSON.stringify(
         linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
           l.units.map((u) => u.name),
         ),
-      ) === JSON.stringify([["files", "pulls"], ["git"]]),
+      ) ===
+        JSON.stringify([
+          ["files", "pulls"],
+          ["issues", "git"],
+        ]),
     );
     wrapped[`tabs, ${set}`] = verdict.oneLineFrom;
   }

@@ -1150,12 +1150,19 @@
   --github-pull-draft: oklch(49.5% 0.0215 252);
   --github-pull-merged: oklch(56.3% 0.207 296);
   --github-pull-closed: oklch(55.2% 0.205 26);
+  /* Issue states share GitHub's hues with Pulls: open green, completed purple, not-planned gray. */
+  --github-issue-open: oklch(52.4% 0.14 148);
+  --github-issue-completed: oklch(56.3% 0.207 296);
+  --github-issue-not-planned: oklch(49.5% 0.0215 252);
 }
 [data-theme="dark"] {
   --github-pull-open: oklch(69.5% 0.18 148);
   --github-pull-draft: oklch(67.7% 0.0155 252);
   --github-pull-merged: oklch(68.8% 0.178 296);
   --github-pull-closed: oklch(66.5% 0.2 26);
+  --github-issue-open: oklch(69.5% 0.18 148);
+  --github-issue-completed: oklch(68.8% 0.178 296);
+  --github-issue-not-planned: oklch(67.7% 0.0155 252);
 }
 .github-pull-badge[data-state="open"],
 .github-pull-state-icon[data-state="open"] {
@@ -1173,23 +1180,38 @@
 .github-pull-state-icon[data-state="closed"] {
   color: var(--github-pull-closed);
 }
-/* A Pulls row's icon in the tree's icon slot, at the app's one glyph size. */
-.github-pull-state-icon {
+.github-issue-badge[data-state="open"],
+.github-issue-state-icon[data-state="open"] {
+  color: var(--github-issue-open);
+}
+.github-issue-badge[data-state="completed"],
+.github-issue-state-icon[data-state="completed"] {
+  color: var(--github-issue-completed);
+}
+.github-issue-badge[data-state="not_planned"],
+.github-issue-state-icon[data-state="not_planned"] {
+  color: var(--github-issue-not-planned);
+}
+/* A Pulls or Issues row's icon in the tree's icon slot, at the app's one glyph size. */
+.github-pull-state-icon,
+.github-issue-state-icon {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   width: var(--tree-icon-slot);
 }
-.github-pull-state-icon svg {
+.github-pull-state-icon svg,
+.github-issue-state-icon svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
 }
-/* PR titles, list rows, status labels and stack links use the shell's text-adjacent
+/* PR and issue titles, list rows, status labels and stack links use the shell's text-adjacent
    optical alignment. Only ink moves; slots, badges and their hit targets do not.
    Badge glyphs align via --badge-icon-vertical-align instead of translate, and standalone
    20x20 wide-row cells sit already centered with no offset. */
 .github-pull-state-icon > svg,
+.github-issue-state-icon > svg,
 .github-pull-readiness-icon > svg,
 .github-pull-stack-icon > svg {
   translate: 0 var(--text-icon-offset-y);

@@ -54,7 +54,7 @@ render_runtime = "client"
 kind = "sqlite-store"
 id = "info"
 label = "Info"
-key = "i"
+key = "d"
 container_class = "content-body sqlite-info-host"
 render_runtime = "client"
 

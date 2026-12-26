@@ -761,99 +761,122 @@
    *
    * @returns {Promise<void>}
    */
+  /** @type {Promise<void> | null} */
+  let initPromise = null;
+
   async function init() {
+    if (current !== null) {
+      return;
+    }
+    if (initPromise !== null) {
+      return initPromise;
+    }
     const shell = window.MetabrowserShell;
     const assets = window.MetabrowserAssets;
-    if (current !== null || !shell || !assets) {
+    if (!shell || !assets) {
       return;
     }
-    if (!window.MetabrowserPullRoute) {
-      await assets.ensureAsset("pull-route");
+    const run = (async () => {
+      if (!window.MetabrowserPullRoute) {
+        await assets.ensureAsset("pull-route");
+      }
+      if (current !== null) {
+        return;
+      }
+      const routes = window.MetabrowserPullRoute;
+      const sdk = window.metabrowser;
+      if (!routes) {
+        return;
+      }
+      const nav = createPullsNav({
+        routes,
+        checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
+        location: () => window.location,
+        // A switch to the tab before the list held a pull request (main-tabs.js, openMainTab).
+        landing: () =>
+          window.location.pathname === "/pulls" && window.history.state?.pullsLanding === true,
+        pushHref: (href) => {
+          window.history.pushState(null, "", href);
+          shell.rememberMainTabAddress();
+        },
+        activeTab: () =>
+          document.querySelector(".nav-tab-bar .tab-btn.active")?.getAttribute("data-tab") ?? null,
+        registerPanel: shell.registerNavPanel,
+        activate: shell.activateNavPanel,
+        loadView: async (kind) => {
+          await sdk.ensureKindAssets(kind);
+          return sdk.getRegisteredView(kind, kind);
+        },
+        container: () => document.getElementById("tab-pulls"),
+        toolbar: () => document.getElementById("nav-toolbar-pulls"),
+        metadata: () => document.getElementById("nav-metadata-pulls"),
+        operationalStatus: () => document.getElementById("nav-operational-status"),
+        refreshParts: () => window.MetabrowserRefreshPlan?.plan() ?? null,
+        scrollRoot: () => document.getElementById("tree-content"),
+        openPull: (route) =>
+          shell.openPullRequest(route).catch((error) => {
+            console.error("metabrowser pulls tab: the pull request could not open", error);
+          }),
+        // The page host the shell made, which pull-route.js keeps for what sits beside the pane.
+        pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
+        stackFor: (number) => routes.attachedHost()?.stackFor?.(number) ?? null,
+        schedulePrefetch: (callback) =>
+          sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+        cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
+        showFailure(container) {
+          const said = document.createElement("p");
+          said.className = "github-pulls-empty";
+          said.setAttribute("role", "alert");
+          said.textContent = "Could not load the pull requests. Reload the page to try again.";
+          container.replaceChildren(said);
+        },
+      });
+      current = nav;
+      bindShortcuts(shell.shortcuts());
+      nav.start();
+      const container = document.getElementById("tab-pulls");
+      listening = new AbortController();
+      const { signal } = listening;
+      container?.addEventListener(
+        "focusin",
+        (event) => {
+          const scope = scopeOf(event.target);
+          if (scope !== null && scope !== activeScope) {
+            leaveScope();
+            deactivateScope = boundShortcuts?.activateScope(scope) ?? null;
+            activeScope = scope;
+          }
+        },
+        { signal },
+      );
+      container?.addEventListener(
+        "focusout",
+        (event) => {
+          if (scopeOf(/** @type {FocusEvent} */ (event).relatedTarget) !== activeScope) {
+            leaveScope();
+          }
+        },
+        { signal },
+      );
+      container?.addEventListener(
+        "keyup",
+        (event) => {
+          if (WALK_KEYS.has(/** @type {KeyboardEvent} */ (event).key)) {
+            nav.released();
+          }
+        },
+        { signal },
+      );
+      window.addEventListener("popstate", () => nav.routeChanged(), { signal });
+    })();
+    initPromise = run;
+    try {
+      await run;
+    } finally {
+      if (initPromise === run) {
+        initPromise = null;
+      }
     }
-    const routes = window.MetabrowserPullRoute;
-    const sdk = window.metabrowser;
-    if (!routes) {
-      return;
-    }
-    const nav = createPullsNav({
-      routes,
-      checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
-      location: () => window.location,
-      // A switch to the tab before the list held a pull request (main-tabs.js, openMainTab).
-      landing: () =>
-        window.location.pathname === "/pulls" && window.history.state?.pullsLanding === true,
-      pushHref: (href) => {
-        window.history.pushState(null, "", href);
-        shell.rememberMainTabAddress();
-      },
-      activeTab: () =>
-        document.querySelector(".nav-tab-bar .tab-btn.active")?.getAttribute("data-tab") ?? null,
-      registerPanel: shell.registerNavPanel,
-      activate: shell.activateNavPanel,
-      loadView: async (kind) => {
-        await sdk.ensureKindAssets(kind);
-        return sdk.getRegisteredView(kind, kind);
-      },
-      container: () => document.getElementById("tab-pulls"),
-      toolbar: () => document.getElementById("nav-toolbar-pulls"),
-      metadata: () => document.getElementById("nav-metadata-pulls"),
-      operationalStatus: () => document.getElementById("nav-operational-status"),
-      refreshParts: () => window.MetabrowserRefreshPlan?.plan() ?? null,
-      scrollRoot: () => document.getElementById("tree-content"),
-      openPull: (route) =>
-        shell.openPullRequest(route).catch((error) => {
-          console.error("metabrowser pulls tab: the pull request could not open", error);
-        }),
-      // The page host the shell made, which pull-route.js keeps for what sits beside the pane.
-      pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
-      stackFor: (number) => routes.attachedHost()?.stackFor?.(number) ?? null,
-      schedulePrefetch: (callback) => sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
-      cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
-      showFailure(container) {
-        const said = document.createElement("p");
-        said.className = "github-pulls-empty";
-        said.setAttribute("role", "alert");
-        said.textContent = "Could not load the pull requests. Reload the page to try again.";
-        container.replaceChildren(said);
-      },
-    });
-    current = nav;
-    bindShortcuts(shell.shortcuts());
-    nav.start();
-    const container = document.getElementById("tab-pulls");
-    listening = new AbortController();
-    const { signal } = listening;
-    container?.addEventListener(
-      "focusin",
-      (event) => {
-        const scope = scopeOf(event.target);
-        if (scope !== null && scope !== activeScope) {
-          leaveScope();
-          deactivateScope = boundShortcuts?.activateScope(scope) ?? null;
-          activeScope = scope;
-        }
-      },
-      { signal },
-    );
-    container?.addEventListener(
-      "focusout",
-      (event) => {
-        if (scopeOf(/** @type {FocusEvent} */ (event).relatedTarget) !== activeScope) {
-          leaveScope();
-        }
-      },
-      { signal },
-    );
-    container?.addEventListener(
-      "keyup",
-      (event) => {
-        if (WALK_KEYS.has(/** @type {KeyboardEvent} */ (event).key)) {
-          nav.released();
-        }
-      },
-      { signal },
-    );
-    window.addEventListener("popstate", () => nav.routeChanged(), { signal });
   }
 
   /** End the tab and everything it holds: the view, the keys, and the listeners. */

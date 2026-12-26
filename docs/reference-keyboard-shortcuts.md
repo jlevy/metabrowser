@@ -21,8 +21,9 @@ work.
 | `\` | Hide or show the navigation pane | Always |
 | `F` | The Files tab | Always |
 | `P` | The Pulls tab | The Pulls tab is shown, for a GitHub repository |
+| `I` | The Issues tab | The Issues tab is shown, for a GitHub repository with Issues enabled |
 | `H` | The Commits tab: commit History | The served folder is a Git repository’s root, or a repository opened by its URL |
-| `J` or `K` | Down or up a row | A tree, Commits, Pulls, changed-file, or table row has focus |
+| `J` or `K` | Down or up a row | A tree, Commits, Pulls, Issues, changed-file, or table row has focus |
 | `Control-N` or `Control-P` | Next or previous item one level up: the pull requests of a stack | A pull request in a stack is open, outside text fields, on macOS and iOS |
 | `U` | Up: the parent folder | A file, or a folder below the root, is shown |
 | `W` | Open the branch or tag chooser below Files and Commits | A repository opened by its URL, or a folder that is a repository’s root, is shown |
@@ -35,7 +36,7 @@ work.
 | `L` | Latency | An event log is shown |
 | `B` | By kind | An event log is shown |
 | `E` | Errors | An event log is shown |
-| `I` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
+| `D` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
 | `O` | Overview | A folder is shown |
 | `L` | Pulse | A Git repository’s root is shown |
 | `Y` | Activity | A Git repository’s root is shown |

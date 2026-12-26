@@ -21,6 +21,9 @@ COMMIT_ROUTE_PREFIX = "/commit/"
 PULL_ROUTE_PREFIX = "/pull/"
 # The list of a repository's pull requests, with `?state=` for a filter, as on GitHub.
 PULLS_ROUTE = "/pulls"
+ISSUE_ROUTE_PREFIX = "/issue/"
+# The list of a repository's issues, with `?state=` for a filter, as on GitHub.
+ISSUES_ROUTE = "/issues"
 # `/pull/<n>` is the PR's front page: Guided Review when its description carries a guide,
 # Conversation otherwise. Every tab also has its own address, Conversation's among them,
 # so a link to a guided review's Conversation names it (pull-page.js, `shownTab`).
@@ -463,6 +466,52 @@ def format_pulls_href(state: str | None = None) -> str:
     """Return the list's address, ``/pulls`` or ``/pulls?state=<list>``."""
 
     return PULLS_ROUTE if state is None else f"{PULLS_ROUTE}?state={quote(state, safe='')}"
+
+
+def parse_issues_selection(selection: str) -> str | None | Literal[False]:
+    """The list an ``/issues[?state=<list>]`` selection names.
+
+    ``None`` is the route with no filter, and ``False`` is not this route at all. Which
+    lists exist is the list route's to say, so a name it does not have is refused there.
+    """
+
+    path, _, query = selection.partition("?")
+    if path != ISSUES_ROUTE:
+        return False
+    names = parse_qs(query).get("state", [])
+    return names[0] if names else None
+
+
+def format_issues_href(state: str | None = None) -> str:
+    """Return the issues list address, ``/issues`` or ``/issues?state=<list>``."""
+
+    return ISSUES_ROUTE if state is None else f"{ISSUES_ROUTE}?state={quote(state, safe='')}"
+
+
+def format_issue_href(number: int) -> str:
+    """Return the canonical address of an issue detail page, ``/issue/<n>``."""
+
+    if _PULL_NUMBER.fullmatch(str(number)) is None:
+        raise ValueError("issue route requires a positive issue number")
+    return f"{ISSUE_ROUTE_PREFIX}{number}"
+
+
+def decode_safe_issue_route(raw_path: bytes) -> int | None:
+    """Decode an issue page address ``/issue/<n>[/]`` into its issue number, or ``None``."""
+
+    prefix = ISSUE_ROUTE_PREFIX.encode()
+    if not raw_path.startswith(prefix):
+        return None
+    segments = raw_path[len(prefix) :].split(b"/")
+    if len(segments) == 2 and segments[-1] == b"":
+        segments.pop()
+    if len(segments) != 1:
+        return None
+    try:
+        number = segments[0].decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return parse_pull_number(number)
 
 
 def _validate_logical_segments(segments: list[str], *, native: bool = False) -> None:

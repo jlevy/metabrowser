@@ -52,6 +52,7 @@ $ node tests/dom/refresh-plan-session.js
         "page",
         "files",
         "pulls",
+        "issues",
         "git",
         "origin"
       ],
@@ -66,6 +67,7 @@ $ node tests/dom/refresh-plan-session.js
             "refs",
             "page",
             "pulls",
+            "issues",
             "git",
             "origin"
           ]
@@ -80,6 +82,7 @@ $ node tests/dom/refresh-plan-session.js
             "refs",
             "page",
             "pulls",
+            "issues",
             "git",
             "origin"
           ]
@@ -94,6 +97,7 @@ $ node tests/dom/refresh-plan-session.js
           "hidden": [
             "refs",
             "pulls",
+            "issues",
             "git",
             "origin"
           ]
@@ -108,6 +112,7 @@ $ node tests/dom/refresh-plan-session.js
           "hidden": [
             "refs",
             "files",
+            "issues",
             "git",
             "origin"
           ]
@@ -122,6 +127,7 @@ $ node tests/dom/refresh-plan-session.js
           "hidden": [
             "refs",
             "page",
+            "issues",
             "git",
             "origin"
           ]
@@ -137,6 +143,7 @@ $ node tests/dom/refresh-plan-session.js
             "page",
             "files",
             "pulls",
+            "issues",
             "origin"
           ]
         },
@@ -151,6 +158,7 @@ $ node tests/dom/refresh-plan-session.js
             "refs",
             "page",
             "pulls",
+            "issues",
             "origin"
           ]
         },
@@ -164,6 +172,7 @@ $ node tests/dom/refresh-plan-session.js
           "hidden": [
             "page",
             "pulls",
+            "issues",
             "git",
             "origin"
           ]
@@ -185,6 +194,8 @@ $ node tests/dom/refresh-plan-session.js
         "refs settles",
         "files starts",
         "files settles",
+        "issues starts",
+        "issues settles",
         "git starts",
         "git settles",
         "origin starts",
@@ -209,6 +220,8 @@ $ node tests/dom/refresh-plan-session.js
         "page settles",
         "pulls starts",
         "pulls settles",
+        "issues starts",
+        "issues settles",
         "git starts",
         "git settles",
         "origin starts",
@@ -217,7 +230,7 @@ $ node tests/dom/refresh-plan-session.js
     },
     {
       "step": "a released part is not run, and a stale release keeps the newer refresh",
-      "parts": "source, refs, files, git, origin",
+      "parts": "source, refs, files, issues, git, origin",
       "events": [
         "waits",
         "source starts",
@@ -227,6 +240,8 @@ $ node tests/dom/refresh-plan-session.js
         "offered",
         "refs starts",
         "refs settles",
+        "issues starts",
+        "issues settles",
         "git, provided again, starts",
         "git starts",
         "git settles",
@@ -257,6 +272,8 @@ $ node tests/dom/refresh-plan-session.js
         "page settles",
         "pulls starts",
         "pulls settles",
+        "issues starts",
+        "issues settles",
         "git starts",
         "git settles",
         "origin starts",

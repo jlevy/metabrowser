@@ -30,6 +30,7 @@ const staticDir = path.join(repoRoot, "src/metabrowser/static");
 const RESERVED_SHELL_KEYS = Object.freeze({
   f: null,
   p: null,
+  i: null,
   h: null,
   t: null,
   j: null,

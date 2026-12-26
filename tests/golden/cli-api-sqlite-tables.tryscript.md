@@ -44,7 +44,7 @@ show: app.db
 route: /view/app.db
 object: file app.db
 kind: sqlite
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: binary envelope; size=1298432
 ? 0
 ```
@@ -55,7 +55,7 @@ show: app.db/~6f72646572206974656d73
 route: /view/app.db/~6f72646572206974656d73
 object: file app.db/~6f72646572206974656d73
 kind: sqlite
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=app.db inner=~6f72646572206974656d73
 ? 0
 ```
@@ -66,7 +66,7 @@ show: History/items
 route: /view/History/items
 object: file History/items
 kind: sqlite
-views: table (default, key V), schema (key S), info (key I)
+views: table (default, key V), schema (key S), info (key D)
 model: text envelope; size=0 content_bytes=0 content_truncated=False container=History inner=items
 ? 0
 ```

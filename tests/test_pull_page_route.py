@@ -302,11 +302,12 @@ def test_nothing_in_the_pages_stylesheet_can_reach_another_page() -> None:
     themes = (":root", '[data-theme="dark"]')
     for theme in themes:
         for declaration in rules[theme].split(";"):
-            assert declaration.strip() == "" or declaration.strip().startswith("--github-pull-")
+            stripped = declaration.strip()
+            assert stripped == "" or stripped.startswith(("--github-pull-", "--github-issue-"))
     assert [
         selector
         for selector in rules
-        if not selector.startswith(".github-pull") and selector not in themes
+        if not selector.startswith(".github-") and selector not in themes
     ] == []
 
 
