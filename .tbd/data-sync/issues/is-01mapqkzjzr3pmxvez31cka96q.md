@@ -5,8 +5,12 @@ title: Review online/offline design review and author strictly additive plan spe
 kind: task
 status: in_progress
 priority: 1
-version: 5
+version: 7
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1238
+    at: 2026-12-26T10:40:06.645Z
 delegate: antigravity-0b744282@spud10.local
 labels: []
 dependencies:
@@ -16,7 +20,11 @@ parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 hold: null
 hold_until: null
 created_at: 2026-12-25T13:53:03.070Z
-updated_at: 2026-12-25T19:09:19.338Z
+updated_at: 2026-12-26T10:40:24.312Z
 started_at: 2026-12-25T18:50:07.675Z
 ---
 Independently review docs/project/reviews/review-2026-12-25-offline-online-graceful-handling.md, verify/challenge all proposed architectural pillars (A1-A8) and findings (R1-R35) against current main, resolve open design decisions and open measurements, and produce a formal plan spec (docs/project/specs/active/plan-YYYY-MM-DD-online-offline-graceful-handling.md) designed as a strictly additive, robustness-improving PR stack starting with the lightweight fault-injection harness.
+
+## Notes
+
+Implemented on branch oo-01-plan-and-harness -> PR #1238 (Stack #1245, layer 2/7). CI (ci-ok) green and guided-review verified ready; awaiting human review and merge.

@@ -5,18 +5,22 @@ title: "Handoff: online/offline graceful handling design review, strictly additi
 kind: task
 status: open
 priority: 1
-version: 6
+version: 8
 spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1232
     at: 2026-12-25T13:57:19.348Z
+  - kind: other
+    url: https://github.com/jlevy/metabrowser/stacks/1245
+    title: "GitHub Stack #1245"
+    at: 2026-12-26T10:40:06.286Z
 labels:
   - handoff
 dependencies: []
 parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 created_at: 2026-12-25T13:54:40.340Z
-updated_at: 2026-12-25T19:09:18.949Z
+updated_at: 2026-12-26T10:40:09.822Z
 ---
 # Handoff: Online Performance & Offline Graceful Handling (Review, Plan Spec, Fault-Injection Harness, and Strictly Additive Implementation Stack)
 
@@ -123,3 +127,7 @@ updated_at: 2026-12-25T19:09:18.949Z
 
 - **Decisions to settle in the spec:** (1) Always-visible 6 px green pip on `#nav-refresh` vs. quiet-when-green chrome; (2) explicit `--offline` / Work Offline semantics and UI entry point; (3) dedicated `GET /api/health` + SSE `health.update` vs. enriching `/api/source/status`; (4) bounded local `/api/plugin/github/avatar` disk proxy vs. client-only `personGlyph()` fallback; (5) exact stack boundaries (recommended: 5–6 strictly additive PRs starting with Phase 0A harness).
 - **Measurements before bounding constants:** (1) 25-member GraphQL core batches & 2-concurrent GitHub prefetch against a real large repo (`tests/test_github_browsing_benchmark.py`); (2) `network_cause.probe()` latency over corporate HTTP proxies and macOS wake transitions; (3) OKLCH dark-theme contrast of status pips against `--sidebar-bg` in Chrome and `WKWebView`; (4) golden/contract impact in `tests/test_macos_app_pins.py` and `devtools/check_parity.py`.
+
+## Notes
+
+Picked up and implemented end-to-end in GitHub Stack #1245 (PRs #1232, #1238, #1240, #1241, #1242, #1243, #1244). All 7 PRs CI-green (ci-ok) with verified guided reviews; left open until stack merges.
