@@ -1617,9 +1617,11 @@ def test_a_read_its_owner_holds_off_gives_up_saying_what_held_it_up(
     """
 
     home, relative, _target = theirs
-    with owned_by_another_process(home / relative, _ONE_MORE, reads_held_off=True):
-        with pytest.raises(ReadRaceError) as gave_up:
-            LOCAL_SQLITE_POOL.read(home, relative, _made_in, turn_until=time.monotonic())
+    with (
+        owned_by_another_process(home / relative, _ONE_MORE, reads_held_off=True),
+        pytest.raises(ReadRaceError) as gave_up,
+    ):
+        LOCAL_SQLITE_POOL.read(home, relative, _made_in, turn_until=time.monotonic())
     last = gave_up.value.__cause__
     assert isinstance(last, local_sqlite._RetryableReadError)  # pyright: ignore[reportPrivateUsage]
     assert str(gave_up.value).endswith(str(last))
