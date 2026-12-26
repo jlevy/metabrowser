@@ -218,6 +218,13 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="search input handler only intercepts unmodified Enter and Escape",
         ),
     ),
+    "builtin_plugins/github/pull-commits-view.js": (
+        Listener(
+            "Escape returning from single-commit diff to the PR commits list",
+            _GUARD,
+            unmounted="document Escape handler only intercepts unmodified Escape in single-commit view",
+        ),
+    ),
     "builtin_plugins/github/pull-page.js": (
         Listener(
             "the stack menu's trigger and rows",

@@ -413,7 +413,7 @@ async function heldTabKeys(page) {
       : `opened the ${route?.tab || "conversation"} route`;
   };
   const live = () =>
-    ["conversation", "docs", "files", "checks"].filter((id) =>
+    ["conversation", "commits", "docs", "files", "checks"].filter((id) =>
       registry.isLive(`plugin.github.pull.tab.${id}`),
     );
   // Where the tab column is: out of the page, in it but inert, or in it and live.
@@ -467,8 +467,8 @@ async function heldTabKeys(page) {
   assert.equal(whileHeld.tabColumn, "live", "the header does not wait for the body");
   assert.deepEqual(
     whileHeld.live,
-    ["conversation", "docs", "files", "checks"],
-    "all four while held",
+    ["conversation", "commits", "docs", "files", "checks"],
+    "all five while held",
   );
   assert.equal(whileHeld.stackMenus, 1, "the header paints its stack menu while the body waits");
   assert.notEqual(whileHeld.stackKeys, "none", "Control-N and Control-P are live while held");
@@ -495,8 +495,8 @@ async function heldTabKeys(page) {
   };
   assert.deepEqual(
     released.live,
-    ["conversation", "docs", "files", "checks"],
-    "all four at release",
+    ["conversation", "commits", "docs", "files", "checks"],
+    "all five at release",
   );
   assert.equal(released.stackMenus, 1, "the stack menu stays at release");
   assert.equal(

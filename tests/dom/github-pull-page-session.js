@@ -1705,7 +1705,7 @@ async function main() {
   // A tab the page does not have, which the route's grammar never sends: taken, it would
   // select neither tab above the conversation it shows. Asked for at the start or later,
   // the page stays on a tab it has.
-  const unknownTab = createPage(runtime, { number: 7, tab: "commits" });
+  const unknownTab = createPage(runtime, { number: 7, tab: "unknown" });
   unknownTab.server.pull = recorded.absent;
   steps.push(
     await unknownTab.step("a page opened on a tab it does not have shows the conversation", () =>
@@ -1714,7 +1714,7 @@ async function main() {
   );
   steps.push(
     await unknownTab.step("a tab it does not have is not taken later", async () =>
-      unknownTab.controller.setTab("commits"),
+      unknownTab.controller.setTab("unknown"),
     ),
   );
 

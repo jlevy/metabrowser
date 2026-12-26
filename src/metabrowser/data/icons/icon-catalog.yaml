@@ -2478,8 +2478,9 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: on-demand
-    meaning: Return to the parent table or table catalog
+    meaning: Return to the parent table, table catalog, or pull request commit list
     defined_in:
+    - builtin_plugins/github/pull-commits-view.js
     - builtin_plugins/table/table-view.js
     ink: The link’s
     size: The link’s

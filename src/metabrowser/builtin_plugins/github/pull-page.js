@@ -408,7 +408,15 @@ const TIMELINE_ROUTE = "/api/plugin/github/pull-timeline";
 // Give a transient queue or provider failure one chance to clear while the reader stays.
 export const TIMELINE_RETRY_MS = 1000;
 // Guided Review leads, when the description carries a guide: it is the author's reading order.
-export const TABS = Object.freeze(["guided", "", "conversation", "docs", "files", "checks"]);
+export const TABS = Object.freeze([
+  "guided",
+  "",
+  "conversation",
+  "commits",
+  "docs",
+  "files",
+  "checks",
+]);
 /** How far a title may overhang its two-line box and still be whole: its descenders. */
 const TITLE_OVERHANG_PX = 4;
 /**
@@ -422,6 +430,7 @@ const TITLE_OVERHANG_PX = 4;
 const PULL_TABS = Object.freeze([
   Object.freeze({ id: "guided", label: "Guided Review", key: "r" }),
   Object.freeze({ id: "", label: "Conversation", key: "c" }),
+  Object.freeze({ id: "commits", label: "Commits", key: "m" }),
   Object.freeze({ id: "docs", label: "Docs", key: "d" }),
   Object.freeze({ id: "files", label: "Changes", key: "g" }),
   Object.freeze({ id: "checks", label: "Checks", key: "e" }),
@@ -5699,7 +5708,7 @@ export function mountPullPage(container, ctx, mb) {
   let firstPaint = null;
   let firstPaintSpent = false;
   /** What the body last painted: another tab's content is never held on screen. */
-  /** @type {"none" | "loading" | "conversation" | "checks" | "files" | "guided"} */
+  /** @type {"none" | "loading" | "conversation" | "commits" | "checks" | "files" | "guided"} */
   let bodyShows = "none";
   /**
    * The Guided Review tab while it shows: the guide's view once its module loads, and the
@@ -7442,6 +7451,12 @@ export function mountPullPage(container, ctx, mb) {
       const checksCount = model.checks ? model.checks.items.length : null;
       const tabCounts = /** @type {Record<string, number | null>} */ ({
         "": convCount && convCount > 0 ? convCount : null,
+        commits:
+          model.pull?.commits !== null &&
+          model.pull?.commits !== undefined &&
+          model.pull.commits > 0
+            ? model.pull.commits
+            : null,
         files: knownFilesCount !== null && knownFilesCount > 0 ? knownFilesCount : null,
         checks: checksCount !== null && checksCount > 0 ? checksCount : null,
       });
@@ -9398,6 +9413,89 @@ export function mountPullPage(container, ctx, mb) {
   /** The changed file an address or the Pulls tab asked to see, until the diff can show it. */
   /** @type {string | null} */
   let wantedFile = null;
+  /** The PR commit hash `/pull/<n>/commits/<sha>` asked to show, or "" for the commit list. */
+  let wantedCommit = (() => {
+    const match =
+      typeof window !== "undefined" && typeof window.location?.pathname === "string"
+        ? window.location.pathname.match(
+            /^\/pull\/([1-9][0-9]{0,9})\/commits\/([0-9a-f]{7,64})\/?$/i,
+          )
+        : null;
+    return match && Number(match[1]) === number ? match[2].toLowerCase() : "";
+  })();
+  /** @type {{view: ReturnType<typeof import("./pull-commits-view.js").mountPullCommitsView> | null, claim: number, headSha: string}} */
+  const commitsMount = { view: null, claim: 0, headSha: "" };
+
+  function disposeCommitsView() {
+    commitsMount.claim += 1;
+    commitsMount.view?.dispose();
+    commitsMount.view = null;
+    commitsMount.headSha = "";
+  }
+
+  /**
+   * Lazily mount `pull-commits-view.js` for `/pull/<n>/commits` and `/pull/<n>/commits/<sha>`.
+   *
+   * @param {PullModel} model
+   */
+  function paintCommits(model) {
+    const nextHeadSha = model.pull?.headSha ?? "";
+    if (commitsMount.view !== null) {
+      const headChanged = commitsMount.headSha !== "" && nextHeadSha !== commitsMount.headSha;
+      commitsMount.headSha = nextHeadSha;
+      commitsMount.view.showCommit(wantedCommit);
+      if (headChanged) {
+        void commitsMount.view.reload();
+      }
+      return;
+    }
+    commitsMount.headSha = nextHeadSha;
+    const claim = ++commitsMount.claim;
+    const host = h("div", { class: "github-pull-commits-host" });
+    body.replaceChildren(host);
+    void import("./pull-commits-view.js").then(
+      ({ mountPullCommitsView }) => {
+        if (listening.signal.aborted || commitsMount.claim !== claim || shown?.tab !== "commits") {
+          return;
+        }
+        commitsMount.view = mountPullCommitsView(host, {
+          number,
+          mb,
+          signal: listening.signal,
+          initialCommitSha: wantedCommit,
+          onOpenCommit: (sha) => {
+            wantedCommit = sha;
+            void open({ number, tab: "commits", file: sha });
+          },
+          onBackToList: () => {
+            wantedCommit = "";
+            void open({ number, tab: "commits" });
+          },
+          onOpenAllChanges: () => {
+            void open({ number, tab: "files" });
+          },
+          getPullRoutes: () =>
+            shown?.comparison
+              ? {
+                  image_route: shown.comparison.image_route,
+                  rendered_route: shown.comparison.rendered_route,
+                }
+              : null,
+          changesDrawing: CHANGES_DRAWING,
+        });
+      },
+      () => {
+        if (!listening.signal.aborted && commitsMount.claim === claim) {
+          host.replaceChildren(
+            h("p", { class: "github-pull-quiet", role: "status" }, [
+              "Could not load the commits view.",
+            ]),
+          );
+        }
+      },
+    );
+    void model;
+  }
 
   /**
    * Go to a file of the mounted diff. docs/project/architecture/arch-diff-pipeline.md,
@@ -10024,6 +10122,12 @@ export function mountPullPage(container, ctx, mb) {
     if (model.tab !== "guided" || model.pull === null) {
       disposeGuided();
     }
+    if (model.tab !== "commits" || model.pull === null) {
+      disposeCommitsView();
+    }
+    if (model.tab !== "commits") {
+      wantedCommit = "";
+    }
     if (model.tab !== "files") {
       wantedFile = null;
     }
@@ -10096,6 +10200,18 @@ export function mountPullPage(container, ctx, mb) {
       paintGuided(model);
       return;
     }
+    if (model.tab === "commits") {
+      const key = JSON.stringify(["commits", model.number, model.pull.headSha ?? "", wantedCommit]);
+      if (key !== bodyKey) {
+        bodyKey = key;
+        bodyShows = "commits";
+        discussion = null;
+        texts.clear();
+        observer?.disconnect();
+        paintCommits(model);
+      }
+      return;
+    }
     if (model.tab === "checks") {
       const key = JSON.stringify([
         "checks",
@@ -10154,7 +10270,12 @@ export function mountPullPage(container, ctx, mb) {
     if (firstPaintSpent || model.textRevision === null || pull === null) {
       return null;
     }
-    if (bodyShows === "files" || bodyShows === "checks" || bodyShows === "guided") {
+    if (
+      bodyShows === "files" ||
+      bodyShows === "commits" ||
+      bodyShows === "checks" ||
+      bodyShows === "guided"
+    ) {
       // A reader's own tab switch, from content that is not the conversation: paint now.
       firstPaintSpent = true;
       return null;
@@ -10799,6 +10920,8 @@ export function mountPullPage(container, ctx, mb) {
     resolveReady();
     filesRefresh = null;
     wantedFile = null;
+    wantedCommit = "";
+    disposeCommitsView();
     listening.abort();
     refreshDetailListeners.clear();
     // The handoff keeps the texts on screen, but their links' cards are this page's.
@@ -10884,9 +11007,17 @@ export function mountPullPage(container, ctx, mb) {
         }
         return;
       }
+      const clearedCommit = next === "commits" && wantedCommit !== "";
+      if (next === "commits") {
+        wantedCommit = "";
+      }
       const changed = controller.snapshot().tab !== shownTabFor(next, shown?.pull?.text ?? null);
       controller.setTab(next);
-      if (changed) {
+      if (clearedCommit) {
+        bodyKey = "";
+        commitsMount.view?.showCommit("");
+      }
+      if (changed || clearedCommit) {
         place?.keeper.land();
       }
       rememberLanded();
@@ -10900,13 +11031,35 @@ export function mountPullPage(container, ctx, mb) {
      * @param {{tab: string, file?: string}} route
      */
     land(route) {
+      if (route.tab === "commits") {
+        wantedCommit = (route.file ?? "").trim().toLowerCase();
+      } else {
+        wantedCommit = "";
+      }
       controller.setTab(route.tab);
+      if (route.tab === "commits" && commitsMount.view !== null) {
+        commitsMount.view.showCommit(wantedCommit);
+      }
       place?.keeper.land();
-      wantedFile = place?.keeper.snapshot().holding ? null : (route.file ?? null);
+      wantedFile =
+        route.tab === "files" && !place?.keeper.snapshot().holding ? (route.file ?? null) : null;
       landFile();
       rememberLanded();
       if (shown?.tab === "" && window.location.hash) {
         scrollToCommentFragment(body, mb, listening.signal);
+      }
+    },
+    /**
+     * Show one commit of this pull request (`/pull/<n>/commits/<sha>`), or the commit list
+     * when *sha* is empty.
+     *
+     * @param {string} sha
+     */
+    showCommit(sha) {
+      wantedCommit = (sha ?? "").trim().toLowerCase();
+      controller.setTab("commits");
+      if (commitsMount.view !== null) {
+        commitsMount.view.showCommit(wantedCommit);
       }
     },
     /** History is about to leave this entry: write its place now. */

@@ -2273,6 +2273,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "github/metadata-rail.js": (
         '{ class: "section-disclosure-trigger disclosure-toggle github-rail-narrow-summary" }',
     ),
+    "github/pull-commits-view.js": (
+        'class: "action-btn disclosure-toggle github-commit-body-toggle"',
+    ),
     "github/stack-page.js": (
         '"summary-toggle github-pull-stack-members-toggle disclosure-toggle collapsed"',
     ),
