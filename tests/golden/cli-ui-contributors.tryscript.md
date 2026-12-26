@@ -1297,6 +1297,7 @@ $ node tests/dom/contributors-session.js identities
           "when": "the server is back and GitHub is not: the reader refreshes",
           "inView": true,
           "asked": [
+            "+0.00s the reader refreshes the page",
             "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
             "+0.25s GET contributors -> stale, a job is running (7 times, the last at +1.75s)",
             "+2.00s GitHub is asked about [\"a11ce00\",\"b0b0000\",\"fae0000\"] and answers HTTP 500",
@@ -1594,6 +1595,7 @@ $ node tests/dom/contributors-session.js failures
           "when": "the server is back, and the reader refreshes",
           "inView": true,
           "asked": [
+            "+62.00s the reader refreshes the page",
             "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
             "+62.00s GET contributors?login=octo-alice&recent_limit=10 -> current, a job is running (8 times, the last at +63.75s)",
             "+62.25s GET contributors -> current, a job is running (7 times, the last at +63.75s)",
@@ -1827,7 +1829,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1847,7 +1850,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1868,7 +1872,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"

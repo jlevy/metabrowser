@@ -1010,9 +1010,9 @@ async function runReaderStories(session) {
         await settle();
         scenes.push(tab.look("the server stops as the tab asks"));
         tab.server.lost = null;
-        await tab.press();
+        await tab.refresh();
         await tab.clock.advance(2500);
-        scenes.push(tab.look("the server is back, and the reader presses Retry"));
+        scenes.push(tab.look("the server is back, and the reader refreshes"));
         await tab.clock.advance(FRESHNESS_WINDOW_MS);
         scenes.push(tab.look("the server's freshness window passes"));
       },

@@ -874,13 +874,17 @@ def test_a_retry_leaves_the_tabs_question_asked(reader: dict[str, Story]) -> Non
     ]
     lost = _standing(stopped)[-1]
     assert lost.fate == "no answer"
-    assert stopped["notice"] is not None and stopped["notice"].endswith("[Retry]")
-    # Retry asks GitHub about the same commit, which it still lacks. Nothing the server
+    # Tier 1 suppresses the inline banner over rendered local Git rows and reports
+    # disconnection to Cloud Status; header Refresh asks GitHub again with retry=True.
+    assert stopped["notice"] is None
+    assert stopped.get("health", "").startswith("offline:")
+    # Refresh asks GitHub about the same commit, which it still lacks. Nothing the server
     # says has changed, so the tab's own question, the same one, is not put again.
     (retry,) = page_posts(retried)
     assert (retry.targets, retry.body.get("retry"), retry.fate) == (lost.targets, True, "started")
     assert github_answers(retried) == [(retry.body["sample_oids"], True)]
     assert retried["rows"] == ["Fae"] and retried["notice"] is None
+    assert retried.get("health") is None
     assert page_posts(later) == [] and later["rows"] == ["Fae"]
 
 
