@@ -13,7 +13,8 @@ was answered, what `mb.refreshWork` says, and the revalidation the store has arm
 A warm-up refused by its own speculative share is answered with the page’s own hold,
 none, so the page that opens next asks.
 A held projection asks nothing until its hold’s time, then reads and makes the automatic
-ask it held. An answer that still names a time already due, as from a server whose clock
+ask it held. So does one whose ask is answered with a hold that began while the ask was
+on its way. An answer that still names a time already due, as from a server whose clock
 is behind, or a read that fails, is read again after a wait (`REVALIDATION_RETRY_MS`)
 that doubles to a bound (`REVALIDATION_RETRY_MAX_MS`), and a server that keeps naming a
 time a moment ahead is read no faster.
@@ -22,9 +23,9 @@ The hourly ceiling, which names no time, is read again only when a surface takes
 projection.
 The one timer lives while a surface holds the projection and for the run that
 armed it, and a lift on a hidden page waits until the page is shown.
-A contributor’s own lookup is sent whatever the hold, for the server to judge.
-A lift asks speculatively only when every surface holding the projection took it so, and
-a hold weeks ahead waits as long as the platform’s timer can count
+A contributor’s own page sends its first lookup whatever the hold, for the server to
+judge. A lift asks speculatively only when every surface holding the projection took it
+so, and a hold weeks ahead waits as long as the platform’s timer can count
 (`MAX_TIMER_DELAY_MS`), then reads once and waits again.
 
 ```console
@@ -198,6 +199,33 @@ $ node tests/dom/github-refresh-hold-lift-session.js
           "15:10:00 GET /api/plugin/github/contributors",
           "15:10:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
           "15:10:00 GET /api/plugin/github/contributors"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a hold that begins while the ask is on its way is asked at when it lifts",
+      "name": "repo-metadata",
+      "held": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/repo-metadata -> takes 1 s",
+          "15:00:01 answered GET /api/plugin/github/repo-metadata",
+          "15:00:01 POST /api/plugin/github/repo-metadata-refresh {} -> takes 1 s",
+          "15:00:02 answered POST /api/plugin/github/repo-metadata-refresh {} -> not_due"
+        ],
+        "work": "held",
+        "said": "GitHub rate limit reached. Next attempt after 3:10 PM.",
+        "armed": [
+          "2026-12-20T15:10:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:10:00 GET /api/plugin/github/repo-metadata",
+          "15:10:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "15:10:00 GET /api/plugin/github/repo-metadata"
         ],
         "work": "idle",
         "said": null,
@@ -578,9 +606,14 @@ A job that fails leaves a backoff.
 Nothing is asked while it stands, and when it lifts the projection reads and makes the
 ask it made before, once, for as long as jobs fail; a job that ends well is the last.
 This holds for each source’s own ask and for a contributor’s own page.
-A reader’s Retry is sent whatever hold stands, and when its job fails too the projection
-asks by itself at the lift of the backoff that failure left, not at the earlier one’s. A
-warm-up whose job failed asks again as a warm-up.
+A job GitHub refuses for a few seconds (`Retry-After`) leaves a rate limit and, behind
+it, the backoff: the projection reads when the limit lifts and asks when the backoff
+does. So does a contributor’s own page, though the server would let its lookup through a
+backoff. A reader’s Retry is sent whatever hold stands, and when its job fails too the
+projection asks by itself at the lift of the backoff that failure left, not at the
+earlier one’s. A Retry that gets no answer leaves the backoff standing, and the
+projection asks when that lifts.
+A warm-up whose job failed asks again as a warm-up.
 A server whose clock is behind goes on naming the backoff at its time: the projection
 reads again after a wait and asks only once the server names none.
 A backoff that lifts while no surface holds the projection arms no timer, and the
@@ -871,6 +904,146 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-jobs
       }
     },
     {
+      "story": "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+      "name": "repo-metadata",
+      "login": null,
+      "refused": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/repo-metadata",
+          "15:00:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "15:00:00 GET /api/plugin/github/repo-metadata",
+          "15:00:03 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "held",
+        "said": "Waiting before asking GitHub again. Next attempt after 3:03 PM.",
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/repo-metadata",
+          "15:03:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "15:03:00 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+      "name": "github-activity",
+      "login": null,
+      "refused": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/activity",
+          "15:00:00 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:00:00 GET /api/plugin/github/activity",
+          "15:00:03 GET /api/plugin/github/activity"
+        ],
+        "work": "held",
+        "said": "Waiting before asking GitHub again. Next attempt after 3:03 PM.",
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/activity",
+          "15:03:00 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:03:00 GET /api/plugin/github/activity"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+      "name": "github-releases",
+      "login": null,
+      "refused": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/releases",
+          "15:00:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:00:00 GET /api/plugin/github/releases",
+          "15:00:03 GET /api/plugin/github/releases"
+        ],
+        "work": "held",
+        "said": "Waiting before asking GitHub again. Next attempt after 3:03 PM.",
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/releases",
+          "15:03:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:03:00 GET /api/plugin/github/releases"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+      "name": "github-contributors",
+      "login": null,
+      "refused": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/contributors",
+          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "15:00:00 GET /api/plugin/github/contributors",
+          "15:00:03 GET /api/plugin/github/contributors"
+        ],
+        "work": "held",
+        "said": "Waiting before asking GitHub again. Next attempt after 3:03 PM.",
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/contributors",
+          "15:03:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "15:03:00 GET /api/plugin/github/contributors"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+      "name": "github-contributors",
+      "login": "octocat",
+      "refused": {
+        "asked": [
+          "15:00:00 GET /api/plugin/github/contributors",
+          "15:00:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+          "15:00:00 GET /api/plugin/github/contributors",
+          "15:00:03 GET /api/plugin/github/contributors"
+        ],
+        "work": "held",
+        "said": "Waiting before asking GitHub again. Next attempt after 3:03 PM.",
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/contributors",
+          "15:03:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"selected\":true} -> started",
+          "15:03:00 GET /api/plugin/github/contributors"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
       "story": "a reader's Retry that fails is asked for again when its backoff lifts",
       "name": "repo-metadata",
       "retried": {
@@ -996,6 +1169,102 @@ $ node tests/dom/github-refresh-hold-lift-session.js failed-jobs
           "15:03:30 GET /api/plugin/github/contributors",
           "15:03:30 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
           "15:03:30 GET /api/plugin/github/contributors"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a reader's Retry that gets no answer leaves the backoff's lift to be asked at",
+      "name": "repo-metadata",
+      "retried": {
+        "asked": [
+          "15:00:30 POST /api/plugin/github/repo-metadata-refresh {\"retry\":true} -> no answer"
+        ],
+        "work": "failed",
+        "said": null,
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/repo-metadata",
+          "15:03:00 POST /api/plugin/github/repo-metadata-refresh {} -> started",
+          "15:03:00 GET /api/plugin/github/repo-metadata"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a reader's Retry that gets no answer leaves the backoff's lift to be asked at",
+      "name": "github-activity",
+      "retried": {
+        "asked": [
+          "15:00:30 POST /api/plugin/github/activity-refresh {\"retry\":true} -> no answer"
+        ],
+        "work": "failed",
+        "said": null,
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/activity",
+          "15:03:00 POST /api/plugin/github/activity-refresh {} -> started",
+          "15:03:00 GET /api/plugin/github/activity"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a reader's Retry that gets no answer leaves the backoff's lift to be asked at",
+      "name": "github-releases",
+      "retried": {
+        "asked": [
+          "15:00:30 POST /api/plugin/github/releases-refresh {\"retry\":true} -> no answer"
+        ],
+        "work": "failed",
+        "said": null,
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/releases",
+          "15:03:00 POST /api/plugin/github/releases-refresh {} -> started",
+          "15:03:00 GET /api/plugin/github/releases"
+        ],
+        "work": "idle",
+        "said": null,
+        "armed": []
+      }
+    },
+    {
+      "story": "a reader's Retry that gets no answer leaves the backoff's lift to be asked at",
+      "name": "github-contributors",
+      "retried": {
+        "asked": [
+          "15:00:30 POST /api/plugin/github/contributors-refresh {\"retry\":true,\"logins\":[\"octocat\"]} -> no answer"
+        ],
+        "work": "failed",
+        "said": null,
+        "armed": [
+          "2026-12-20T15:03:00Z"
+        ]
+      },
+      "lifted": {
+        "asked": [
+          "15:03:00 GET /api/plugin/github/contributors",
+          "15:03:00 POST /api/plugin/github/contributors-refresh {\"logins\":[\"octocat\"],\"speculative\":true} -> started",
+          "15:03:00 GET /api/plugin/github/contributors"
         ],
         "work": "idle",
         "said": null,

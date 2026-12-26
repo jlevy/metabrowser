@@ -6733,7 +6733,9 @@
    *   clock has passed is read again (`REVALIDATION_RETRY_MS`) and is not asked again.
    * - An answer whose job is running (`refreshing`) is judged by the first envelope that
    *   says the job has ended (`seen`): the hold that envelope names is the answer's, none
-   *   after a job that ended well and the backoff after one that failed.
+   *   after a job that ended well and the backoff after one that failed. A failure whose
+   *   backoff has lifted by then names none either, so it is not asked for again: the page
+   *   must see the job end while that backoff stands.
    * - An ask is judged by its own request and nothing else. Whoever ends a run before the
    *   answer says so as it does (`abandon`), and that ask is forgotten and due again. A
    *   request that failed stays asked for the hold it was sent under, so a server that
@@ -6810,6 +6812,10 @@
         if (last?.state === "sent") {
           last = null;
         }
+      },
+      /** Whether an ask is on record, so that the next is the page's own, not a reader's. */
+      asked() {
+        return last !== null;
       },
       /** Forget what was asked, so the ask is due again. */
       forget() {
@@ -8306,11 +8312,15 @@
           return null;
         }
         const rec = /** @type {Record<string, unknown>} */ (snapshot);
-        // A contributor's own page asks for that contributor as a reader would, which the
-        // server alone judges: only an automatic ask waits for a hold.
+        // A contributor's own page first asks as the reader who opened it, which the server
+        // alone judges. What it asks again by itself waits for every hold, as an automatic
+        // ask does: sent as the reader's own too (`asSent`), it would pass the backoff that
+        // the failure before it left.
         if (
           rec.refreshing === true ||
-          (targetLogin ? refreshPaused(rec) : autoRefreshHeld(rec, { nowMs: now() }))
+          (targetLogin && !standingAsk.asked()
+            ? refreshPaused(rec)
+            : autoRefreshHeld(rec, { nowMs: now() }))
         ) {
           return null;
         }

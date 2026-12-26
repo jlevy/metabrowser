@@ -46,8 +46,8 @@ def failed_requests() -> dict[str, Any]:
     return run_session("github-refresh-hold-lift-session.js", "failed-requests")
 
 
-#: Every projection the third part covers, a contributor's own page among them, and
-#: each way a request fails there: the server has stopped, or answers 500.
+#: Every projection the GitHub sources serve, a contributor's own page among them, and each
+#: way a request fails in the third part: the server has stopped, or answers 500.
 PROJECTIONS: Final = {(name, None) for name in NAMES} | {("github-contributors", "octocat")}
 FAILED_REQUESTS: Final = {(*ref, how) for ref in PROJECTIONS for how in ("no answer", "500")}
 
@@ -129,6 +129,22 @@ def test_a_hold_asks_nothing_until_its_time_then_reads_and_asks(record: dict[str
         assert _method(lifted["asked"][0]) == "GET", entry
         assert [post.endswith("-> started") for post in _posts(lifted["asked"])] == [True], entry
         assert lifted["work"] != "held" and lifted["armed"] == [], entry
+
+
+def test_a_hold_that_begins_while_the_ask_is_on_its_way_is_asked_at_when_it_lifts(
+    record: dict[str, Any],
+) -> None:
+    (entry,) = _stories(
+        record, "a hold that begins while the ask is on its way is asked at when it lifts"
+    )
+    held, lifted = entry["held"], entry["lifted"]
+    # The read named no hold, so the page asked, and only the answer names the one begun since.
+    assert held["asked"][-1].endswith("-> not_due"), entry
+    assert held["work"] == "held" and held["armed"] == [record["lift"]], entry
+    # That is the hold the ask was answered with, so its lift is read and asked at once.
+    assert _method(lifted["asked"][0]) == "GET", entry
+    assert _answers(lifted["asked"]) == ["started"], entry
+    assert lifted["work"] == "idle" and lifted["armed"] == [], entry
 
 
 @pytest.mark.parametrize(
@@ -275,6 +291,30 @@ def test_a_job_that_fails_is_asked_for_again_once_for_each_lift(
         assert later["asked"] == [] and later["armed"] == [], entry
 
 
+def test_a_job_refused_for_a_few_seconds_is_asked_for_again_only_once_its_backoff_lifts(
+    failed_jobs: dict[str, Any],
+) -> None:
+    stories = _stories(
+        failed_jobs,
+        "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+    )
+    assert {(entry["name"], entry["login"]) for entry in stories} == PROJECTIONS
+    for entry in stories:
+        refused, lifted = entry["refused"], entry["lifted"]
+        # The rate limit lifts long before the backoff behind it. The page reads then and asks
+        # nothing, a contributor's own too, whose lookup the server would let through.
+        (ask,) = _posts(refused["asked"])
+        last = refused["asked"][-1]
+        assert _method(last) == "GET", entry
+        assert _seconds(last.split(" ")[0]) > _seconds(ask.split(" ")[0]), entry
+        assert refused["work"] == "held" and len(refused["armed"]) == 1, entry
+        # When the backoff lifts it reads, and makes the ask it first made, once.
+        assert _method(lifted["asked"][0]) == "GET", entry
+        assert _answers(lifted["asked"]) == ["started"], entry
+        assert _body(_posts(lifted["asked"])[0]) == _body(ask), entry
+        assert lifted["work"] == "idle" and lifted["armed"] == [], entry
+
+
 def test_a_readers_retry_passes_a_backoff_and_its_failure_is_asked_again_at_its_lift(
     failed_jobs: dict[str, Any],
 ) -> None:
@@ -291,6 +331,25 @@ def test_a_readers_retry_passes_a_backoff_and_its_failure_is_asked_again_at_its_
         assert retried["work"] == "held" and len(retried["armed"]) == 1, entry
         assert at_first["asked"] == [] and at_first["armed"] == retried["armed"], entry
         # At the later one's lift the page asks by itself, once, as it does unprompted.
+        assert _method(lifted["asked"][0]) == "GET", entry
+        (ask,) = _posts(lifted["asked"])
+        assert "retry" not in _body(ask) and ask.endswith("-> started"), entry
+        assert lifted["work"] == "idle" and lifted["armed"] == [], entry
+
+
+def test_a_readers_retry_that_gets_no_answer_leaves_the_backoffs_lift_to_be_asked_at(
+    failed_jobs: dict[str, Any],
+) -> None:
+    stories = _stories(
+        failed_jobs, "a reader's Retry that gets no answer leaves the backoff's lift to be asked at"
+    )
+    assert {entry["name"] for entry in stories} == set(NAMES)
+    for entry in stories:
+        retried, lifted = entry["retried"], entry["lifted"]
+        # The Retry failed, and the backoff it was sent under stands and is waited for.
+        assert _answers(retried["asked"]) == ["no answer"], entry
+        assert retried["work"] == "failed" and len(retried["armed"]) == 1, entry
+        # At that backoff's lift the page reads, and then asks by itself, once.
         assert _method(lifted["asked"][0]) == "GET", entry
         (ask,) = _posts(lifted["asked"])
         assert "retry" not in _body(ask) and ask.endswith("-> started"), entry

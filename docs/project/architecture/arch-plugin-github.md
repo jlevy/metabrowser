@@ -1291,6 +1291,9 @@ read-only caches.
   question is put again where it names a row the Refresh could not (`refreshForReader`),
   so a contributor past the first batch whose commit GitHub lacked is asked about again
   and not left until the tab next comes into view.
+  That question carries no `retry`, so the server skips a commit while GitHub’s answer
+  that it lacks it is younger than `ABSENT_COMMIT_FRESH_FOR_S`: a Refresh sooner than
+  that leaves the row as it is.
   A Refresh that failed forgets nothing, and Overview’s Refresh names every row it has.
   How an ask ended is what the projection says of that run (`refreshRun`,
   [the object store](arch-object-model.md#browser-object-store-mbobjects)): an answer is
@@ -1455,8 +1458,10 @@ null when nothing names it.
   (`describeContributorsView`). Both take the envelope’s stamp and say its time as the
   reader’s clock does (`nextAttemptTime`), so no surface formats it or prints the ISO
   string. `mb.autoRefreshHeld` is the one gate that stops an automatic POST under a hold,
-  and only an automatic one: the server alone judges a reader’s own ask, a contributor’s
-  targeted lookup among them.
+  and only an automatic one: the server alone judges a reader’s own ask, the first
+  lookup of a contributor’s own page among them.
+  What that page asks again by itself stops at the gate too, because the server would
+  let a `selected` lookup through the `backoff` its last failure left.
 - **A hold is read again when it lifts.** `autoRefreshHeld` counts a hold only until its
   `retry_at` on the caller’s clock (the sources’ injectable `now`). Each GitHub source
   names its snapshot’s `revalidateAt` (`holdLiftsAt`), and the object store reads it
@@ -1471,6 +1476,11 @@ null when nothing names it.
   read after a lift asks again, whether the server held the ask or started a job that
   failed and left a `backoff`. An answer whose job runs is judged by the first envelope
   that says the job ended.
+  That envelope must be read while the `backoff` stands, since one read after the lift
+  names no hold. So the page does not ask again after a failure it first reads of later
+  than that, as when the reader was elsewhere meanwhile, nor after a job it stopped
+  following, one that outlasted the polls (`PROJECTION_MAX_POLLS`) or was lost with the
+  server; there it takes a Retry or a reload.
   The same answer names the same hold, so the answer to one POST never starts the next,
   and a server that goes on naming a hold the page’s clock has passed is read again and
   not asked again. An ask is judged by its own request alone: one aborted before its

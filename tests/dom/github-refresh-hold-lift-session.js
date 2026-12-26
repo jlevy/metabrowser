@@ -31,6 +31,12 @@ const {
 
 const PART = process.argv[2] ?? "holds";
 
+/** Every projection the GitHub sources serve, a contributor's own page among them. */
+const REFS = [
+  ...NAMES.map((name) => ({ name })),
+  { name: "github-contributors", params: { login: "octocat" } },
+];
+
 /** What a projection asks while the server holds its automatic ask, and when it lifts. */
 async function holds() {
   const stories = [];
@@ -69,6 +75,29 @@ async function holds() {
       name,
       held,
       before,
+      lifted: world.look(handle),
+    });
+    handle.release();
+  }
+
+  // 2b. A rate limit begins while the ask is on its way, after a read that named no hold.
+  // The ask's answer names it, and so it is asked at when it lifts.
+  {
+    const world = createWorld();
+    world.server.answerAfterMs = 1000;
+    const handle = world.store.projection({ name: "repo-metadata" });
+    await settle();
+    await world.clock.moveTo(T0 + 1000);
+    world.server.holdUntil = LIFT;
+    world.server.reason = "rate_limit";
+    await world.clock.moveTo(T0 + 2000);
+    world.server.answerAfterMs = 0;
+    const held = world.look(handle);
+    await world.clock.moveTo(LIFT);
+    stories.push({
+      story: "a hold that begins while the ask is on its way is asked at when it lifts",
+      name: "repo-metadata",
+      held,
       lifted: world.look(handle),
     });
     handle.release();
@@ -316,10 +345,7 @@ async function failedJobs() {
 
   // 10. A job that starts and then fails leaves a backoff. Nothing is asked while it
   // stands, one ask follows each lift, and a job that ends well is the last of them.
-  for (const ref of [
-    ...NAMES.map((name) => ({ name })),
-    { name: "github-contributors", params: { login: "octocat" } },
-  ]) {
+  for (const ref of REFS) {
     const world = createWorld();
     world.server.jobsFail = true;
     world.server.runningReads = 1;
@@ -347,6 +373,30 @@ async function failedJobs() {
     handle.release();
   }
 
+  // 10b. GitHub refuses the job for three seconds (`Retry-After`), which leaves a rate
+  // limit and, behind it, the backoff. The projection reads when the limit lifts and waits
+  // for the backoff. So does a contributor's own page, whose every ask says a reader
+  // selected the contributor and would pass the backoff if it were sent.
+  for (const ref of REFS) {
+    const world = createWorld();
+    world.server.jobsFail = true;
+    world.server.retryAfterMs = 3000;
+    const handle = world.store.projection(ref);
+    await settle();
+    await world.clock.moveTo(T0 + BACKOFF_MS - 1000);
+    const refused = world.look(handle);
+    world.server.jobsFail = false;
+    await world.clock.moveTo(T0 + BACKOFF_MS);
+    stories.push({
+      story: "a job GitHub refuses for a few seconds is asked for again once its backoff lifts",
+      name: ref.name,
+      login: ref.params?.login ?? null,
+      refused,
+      lifted: world.look(handle),
+    });
+    handle.release();
+  }
+
   // 11. A reader's Retry is sent whatever hold stands. The job it starts fails too, and
   // the backoff that job left is the one whose lift is asked at.
   for (const name of NAMES) {
@@ -368,6 +418,31 @@ async function failedJobs() {
       name,
       retried,
       atFirstBackoff,
+      lifted: world.look(handle),
+    });
+    handle.release();
+  }
+
+  // 11b. A Retry that gets no answer leaves the backoff standing. It stays asked for the
+  // hold it was sent under, that backoff, so the lift is asked at all the same.
+  for (const name of NAMES) {
+    const world = createWorld();
+    world.server.jobsFail = true;
+    const handle = world.store.projection({ name });
+    await settle();
+    world.look(handle);
+    await world.clock.moveTo(T0 + 30_000);
+    world.server.jobsFail = false;
+    world.server.fail = { method: "POST", status: null };
+    await handle.refresh().catch(() => {});
+    await settle();
+    const retried = world.look(handle);
+    world.server.fail = null;
+    await world.clock.moveTo(T0 + BACKOFF_MS);
+    stories.push({
+      story: "a reader's Retry that gets no answer leaves the backoff's lift to be asked at",
+      name,
+      retried,
       lifted: world.look(handle),
     });
     handle.release();
@@ -446,11 +521,6 @@ async function failedJobs() {
 const FAILURES = [
   { how: "no answer", status: null },
   { how: "500", status: 500 },
-];
-/** Every projection the GitHub sources serve, a contributor's own page among them. */
-const REFS = [
-  ...NAMES.map((name) => ({ name })),
-  { name: "github-contributors", params: { login: "octocat" } },
 ];
 
 /**

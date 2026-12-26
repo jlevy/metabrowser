@@ -163,7 +163,10 @@ const response = (status, body) => ({
  * A job an ask starts is found running by the next `runningReads` reads, and then has
  * ended: with fresh data, or, while `jobsFail`, with GitHub unavailable, which leaves the
  * snapshot as it was and a backoff of `BACKOFF_MS` from then (`snapshot_verdict` in
- * builtin_plugins/github/repository_snapshot.py). An ask that meets a running job joins it.
+ * builtin_plugins/github/repository_snapshot.py). With `retryAfterMs` GitHub refuses such a
+ * job with a rate limit that lifts that long after (`Retry-After`), and the envelope names
+ * that limit first and then what is left of the backoff. An ask that meets a running job
+ * joins it.
  *
  * While `fail` is set the requests it names get no answer of the routes': the connection
  * is refused, as to a server that has stopped (`status` null), or the server answers that
@@ -193,6 +196,7 @@ function createWorld({ deadlines = false } = {}) {
     speculativeSpent: false,
     failedReads: 0,
     jobsFail: false,
+    retryAfterMs: 0,
     runningReads: 0,
     /** @type {{method: "GET" | "POST" | "any", status: number | null, onceRunning?: boolean} | null} */
     fail: null,
@@ -205,8 +209,12 @@ function createWorld({ deadlines = false } = {}) {
   const refreshed = new Set();
   /** @type {Map<string, {reads: number, fails: boolean, found: boolean}>} each one's job */
   const jobs = new Map();
-  /** @type {Map<string, number>} when each projection's last job failed, by the server */
-  const failedAt = new Map();
+  /**
+   * The stamp each projection's last job left, while that job failed.
+   *
+   * @type {Map<string, {outcome: string, message: string, reset_at: string | null, at: string}>}
+   */
+  const failures = new Map();
   /** @type {Set<() => void>} */
   const shownCallbacks = new Set();
   const page = { visible: true };
@@ -232,38 +240,40 @@ function createWorld({ deadlines = false } = {}) {
         ? { reason: server.reason, retry_at: iso(server.holdUntil) }
         : null;
     // A rate limit outranks the backoff a failed job left, which outranks the budget's.
-    const failed = failedAt.get(name);
-    return held?.reason !== "rate_limit" && failed !== undefined && serverNow < failed + BACKOFF_MS
-      ? { reason: "backoff", retry_at: iso(failed + BACKOFF_MS) }
-      : held;
+    const failed = failures.get(name);
+    if (held?.reason === "rate_limit" || failed === undefined) {
+      return held;
+    }
+    if (failed.reset_at !== null && serverNow < Date.parse(failed.reset_at)) {
+      return { reason: "rate_limit", retry_at: failed.reset_at };
+    }
+    const backoffLifts = Date.parse(failed.at) + BACKOFF_MS;
+    return serverNow < backoffLifts ? { reason: "backoff", retry_at: iso(backoffLifts) } : held;
   };
   /** What *name*'s route answers now, its job *running* or ended, past the cursor *after*. */
-  const current = (name, running = false, after = null) => {
-    const failed = failedAt.get(name);
-    return envelope(name, {
+  const current = (name, running = false, after = null) =>
+    envelope(name, {
       fresh: refreshed.has(name),
       refreshing: running,
       hold: automaticHold(name),
       page: server.releasesPaged ? (after === null ? "first" : "second") : null,
-      last:
-        failed === undefined
-          ? SUCCEEDED
-          : {
-              outcome: "github_unavailable",
-              message: "GitHub answered HTTP 500",
-              reset_at: null,
-              at: iso(failed),
-            },
+      last: failures.get(name) ?? SUCCEEDED,
     });
-  };
   /** End *name*'s job: its data is fresh, or its failure is stamped at a whole second. */
   const endJob = (name) => {
     const job = jobs.get(name);
     jobs.delete(name);
     if (job.fails) {
-      failedAt.set(name, Math.floor((clock.now() - server.lagMs) / 1000) * 1000);
+      const at = Math.floor((clock.now() - server.lagMs) / 1000) * 1000;
+      const limited = server.retryAfterMs > 0;
+      failures.set(name, {
+        outcome: limited ? "rate_limited" : "github_unavailable",
+        message: limited ? "GitHub's API rate limit is exhausted" : "GitHub answered HTTP 500",
+        reset_at: limited ? iso(at + server.retryAfterMs) : null,
+        at: iso(at),
+      });
     } else {
-      failedAt.delete(name);
+      failures.delete(name);
       refreshed.add(name);
     }
   };
@@ -365,12 +375,13 @@ function createWorld({ deadlines = false } = {}) {
       return response(202, { refresh: "joined", [key]: current(name, true) });
     }
     const readersOwn = body?.retry === true || body?.selected === true;
+    const hold = automaticHold(name);
     const refused =
       body?.speculative === true && server.speculativeSpent
         ? { reason: "self_ceiling", retry_at: null }
-        : readersOwn && server.reason !== "rate_limit"
+        : readersOwn && hold?.reason !== "rate_limit"
           ? null
-          : automaticHold(name);
+          : hold;
     if (refused !== null) {
       log.push(`${asked} -> not_due`);
       return response(200, { refresh: "not_due", [key]: current(name) });
