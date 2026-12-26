@@ -1408,8 +1408,12 @@ Every button belongs to one role-specific primitive:
 
 | Role | Primitive |
 | --- | --- |
-| Labelled action | `.btn` |
+| Labelled action | `.btn` (add `.btn-primary` for one emphasized action beside neutral buttons) |
 | Icon-only action | `.icon-btn` |
+| Bordered text entry | `.field-input` (single-line) and `.field-textarea` (multiline) |
+| Bordered card or panel surface | `.panel-card` with `.panel-card-head` and `.panel-card-body` |
+| Vertical hairline between toolbar groups | `.toolbar-divider` |
+| Scrollable standalone page using `styles.css` | `body.standalone-page` |
 | Filter value or filter menu | `.chip` and its variants, with `.chip-clear` the quiet reset ([Filter Controls](#filter-controls)) |
 | Exclusive choice among labelled values | `.chip-group[data-select="one"]` |
 | Menu row or segmented menu choice | `.menu-item` or `.menu-seg` |
