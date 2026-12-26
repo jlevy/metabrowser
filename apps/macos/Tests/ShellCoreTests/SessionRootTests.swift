@@ -47,16 +47,39 @@ private let repository = URL(string: "https://github.com/jlevy/tbd")!
     }
 
     /// One value gives a session its gate and its port walk (A12), and the lanes' walks
-    /// never meet, nor does the repositories' reach 8443 (B7).
+    /// never meet, nor does any repository lane reach 8443 (B7). Cold clones take a lane of
+    /// their own (`cloningRepositories`) so they never block already-cached mirrors.
     @Test func aRepositoryWalksPortsNoFolderWalks() {
-        #expect(!LaunchLane.folders.ports.overlaps(LaunchLane.repositories.ports))
+        let lanes = LaunchLane.allCases
+        #expect(lanes == [.folders, .repositories, .cloningRepositories])
+        for (i, first) in lanes.enumerated() {
+            for second in lanes[(i + 1)...] {
+                #expect(!first.ports.overlaps(second.ports), "\(first) overlaps \(second)")
+            }
+        }
         #expect(LaunchLane.folders.ports == 8411..<8443)
         #expect(LaunchLane.repositories.ports == 8475..<8507)
+        #expect(LaunchLane.cloningRepositories.ports == 8507..<8539)
         #expect(!LaunchLane.repositories.ports.contains(8443))
-        #expect(SessionRoot.folder(URL(filePath: "/tmp/notes")).lane == .folders)
-        #expect(SessionRoot.repository(repository).lane == .repositories)
+        #expect(!LaunchLane.cloningRepositories.ports.contains(8443))
+        let folder = SessionRoot.folder(URL(filePath: "/tmp/notes"))
+        let repo = SessionRoot.repository(repository)
+        #expect(folder.lane == .folders)
+        #expect(folder.lane(cloning: true) == .folders)
+        #expect(repo.lane == .repositories)
+        #expect(repo.lane(cloning: false) == .repositories)
+        #expect(repo.lane(cloning: true) == .cloningRepositories)
         #expect(LaunchLane.folders.basePort == CLIServeLaunch.defaultBasePort)
         #expect(LaunchLane.repositories.basePort == CLIServeLaunch.repositoryBasePort)
+        #expect(LaunchLane.cloningRepositories.basePort == CLIServeLaunch.cloningRepositoryBasePort)
+    }
+
+    @Test func savedRootKeysRoundTripToSessionRoot() {
+        #expect(SessionRoot.fromSavedRoot("/tmp/notes") == .folder(URL(filePath: "/tmp/notes", directoryHint: .isDirectory)))
+        #expect(SessionRoot.fromSavedRoot(repository.absoluteString) == .repository(repository))
+        #expect(SessionRoot.fromSavedRoot("https://github.com/jlevy/tbd/pull/12") == nil)
+        #expect(SessionRoot.fromSavedRoot("https://example.com/jlevy/tbd") == nil)
+        #expect(SessionRoot.fromSavedRoot("relative/path") == nil)
     }
 
     @Test func aRepositoryLogNeverSharesAFoldersName() {

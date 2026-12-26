@@ -31,6 +31,11 @@ final class FolderWindows {
     private var shownCount: UInt64 = 0
     /// The restore's server starts, while it has roots to start.
     private var restoreRun: RestoreRun?
+    /// In-flight async batch cache check for restored repository mirrors.
+    private var restoreTask: Task<Void, Never>?
+    /// True while launch restore awaits batch `RepositoryCache` verification for saved
+    /// repository windows before placing them.
+    private(set) var isRestoring = false
     private var pendingSave: Task<Void, Never>?
     /// Saving starts once the last session has been restored or passed over, so a quit
     /// before then cannot replace it with an empty one, and stops at the quit's save, so
@@ -239,15 +244,16 @@ final class FolderWindows {
 
     // MARK: - The saved session
 
-    /// The folder windows now, front first, each with its page, then the folders open in
-    /// the background, the one shown most recently first.
+    /// The folder and ready cached-mirror windows now, front first, each with its page,
+    /// then the persistable folders and cached mirrors open in the background, the one
+    /// shown most recently first.
     ///
-    /// A repository's windows are left out: the saved session names folders by path
-    /// (`SavedPage.root`), and its restore admits each path again (`RootAdmission`), which
-    /// a repository's URL is not.
+    /// Ready cached repositories store their canonical URL in `SavedPage.root` (keeping the
+    /// `session.json` wire format unchanged across dev and release builds); unready or
+    /// failed cold clones are excluded.
     func snapshot() -> SavedSession {
         var owners: [ObjectIdentifier: (session: FolderSession, controller: BrowserWindowController)] = [:]
-        for session in openSessions() where session.isLocal {
+        for session in openSessions() where session.isPersistableInSession {
             for controller in session.windows {
                 if let window = controller.window { owners[ObjectIdentifier(window)] = (session, controller) }
             }
@@ -266,7 +272,7 @@ final class FolderWindows {
                 selected: 0, frame: window.frameDescriptor))
         }
         let background = openFolders.byRecency.compactMap { path -> SavedPage? in
-            guard let session = sessionForKey(path), session.isLocal, session.isInBackground,
+            guard let session = sessionForKey(path), session.isPersistableInSession, session.isInBackground,
                   let page = session.pages.first
             else { return nil }
             return SavedPage(root: session.path, page: page.currentPage)
@@ -308,6 +314,20 @@ final class FolderWindows {
 
     // MARK: - Restore
 
+    /// Cancels an in-flight async restore (e.g. when quitting before cache lookup finishes),
+    /// leaving `isRecording` false so `session.json` is never overwritten with an empty session.
+    func cancelRestore() {
+        restoreTask?.cancel()
+        restoreTask = nil
+        isRestoring = false
+    }
+
+    /// Convenience local-folder restore entry point for tests and callers without
+    /// repository mirror sessions.
+    func restore(using makeSession: @escaping (URL) -> FolderSession?) {
+        restore(using: { root in makeSession(root.url) })
+    }
+
     /// Recreates the last session's windows, unless Settings turned that off, and starts
     /// their servers one at a time, the front window's first (`RestoreQueue`).
     ///
@@ -316,20 +336,43 @@ final class FolderWindows {
     /// one window per tab: the one it showed at its frame and in front, the others placed
     /// behind it as new windows are, each loading its page once it is brought forward.
     ///
-    /// - Parameter makeSession: the folder's session, made without a window or a server,
-    ///   or nil if the folder cannot be served or there is no runtime; also asked, later,
-    ///   for the folder a selected window's saved path leads to (`RestoreRun`).
-    func restore(using makeSession: @escaping (URL) -> FolderSession?) {
-        defer { isRecording = true }
-        guard preferences.restoresLastSession else { return }
+    /// When the saved session contains repository mirror URLs (`PresentPlan.repositoryURL`),
+    /// restore runs one asynchronous batch `lookUpRepositories` check against
+    /// `RepositoryCache` before creating windows so evicted or missing caches are skipped
+    /// cleanly and never trigger unasked cold clones on launch.
+    ///
+    /// - Parameters:
+    ///   - makeSession: the session for a restored `SessionRoot`, made without a window or a
+    ///     server, or nil if the root cannot be served or there is no runtime; also asked,
+    ///     later, for the folder a selected window's saved path leads to (`RestoreRun`).
+    ///   - lookUpRepositories: batch cache lookup returning only canonical repository URLs
+    ///     currently published in `metab`'s cache.
+    ///   - onComplete: called once restore has finished placing windows (synchronously when
+    ///     there are no saved repository URLs, or after the batch cache check completes).
+    func restore(
+        using makeSession: @escaping (SessionRoot) -> FolderSession?,
+        lookUpRepositories: @escaping ([URL]) async -> Set<URL> = { _ in [] },
+        onComplete: (() -> Void)? = nil
+    ) {
+        guard preferences.restoresLastSession else {
+            isRecording = true
+            onComplete?()
+            return
+        }
         let saved: SavedSession
         do {
-            guard let loaded = try store.load() else { return }
+            guard let loaded = try store.load() else {
+                isRecording = true
+                onComplete?()
+                return
+            }
             saved = loaded
         } catch {
             // The next save replaces the unreadable file with the windows of this launch.
             AppLog.app.error(
                 "could not read the saved session at \(self.store.url.path(percentEncoded: false), privacy: .public), so none is restored: \(error, privacy: .public)")
+            isRecording = true
+            onComplete?()
             return
         }
         // Cut to the budget before anything is resolved or built, then resolve each root
@@ -339,18 +382,45 @@ final class FolderWindows {
             AppLog.app.error(
                 "the saved session has \(saved.windows.count) window(s) and \(saved.pageCount) page(s); restoring the front \(limited.windows.count) and \(limited.pageCount), the restore budget")
         }
+        let repositoryURLs = limited.repositoryURLs
+        if repositoryURLs.isEmpty {
+            finishRestore(limited: limited, cachedRepositories: [], makeSession: makeSession)
+            onComplete?()
+            return
+        }
+        isRestoring = true
+        restoreTask?.cancel()
+        restoreTask = Task { [weak self] in
+            let cached = await lookUpRepositories(repositoryURLs)
+            guard !Task.isCancelled, let self else { return }
+            self.restoreTask = nil
+            self.isRestoring = false
+            self.finishRestore(limited: limited, cachedRepositories: cached, makeSession: makeSession)
+            onComplete?()
+        }
+    }
+
+    private func finishRestore(
+        limited: SavedSession,
+        cachedRepositories: Set<URL>,
+        makeSession: @escaping (SessionRoot) -> FolderSession?
+    ) {
+        defer { isRecording = true }
         let home = self.home
-        let admitted = limited.admitted { RootAdmission.admit($0, home: home) }
+        let admitted = limited.admitted(
+            local: { RootAdmission.admit($0, home: home) },
+            cachedRepositories: cachedRepositories)
         // A session left with folders in the background and no window shows one of them.
         let session = admitted.session.withFrontWindow
         if session.pageCount < limited.pageCount {
             AppLog.app.info(
-                "not restoring \(limited.pageCount - session.pageCount) page(s) whose folders are gone or whose saved paths are not canonical")
+                "not restoring \(limited.pageCount - session.pageCount) page(s) whose folders are gone, whose caches were evicted, or whose saved paths are not canonical")
         }
         // Sessions first, so the folders open in the order the windows stand in, then the
         // background folders' (`SavedSession.roots`); the windows are then built back to front.
         for root in session.roots {
-            _ = makeSession(URL(filePath: root, directoryHint: .isDirectory))
+            guard let sessionRoot = SessionRoot.fromSavedRoot(root) else { continue }
+            _ = makeSession(sessionRoot)
         }
         var front: BrowserWindowController?
         // Back to front, so that each window ordered in lands in front of the ones behind it.
@@ -358,7 +428,9 @@ final class FolderWindows {
             var made: [BrowserWindowController] = []
             var shown: BrowserWindowController?
             for (pageIndex, saved) in savedWindow.pages.enumerated() {
-                guard let folder = makeSession(URL(filePath: saved.root, directoryHint: .isDirectory)) else {
+                guard let sessionRoot = SessionRoot.fromSavedRoot(saved.root),
+                      let folder = makeSession(sessionRoot)
+                else {
                     AppLog.app.error("not restoring a window of \(saved.root, privacy: .public): it cannot be served")
                     continue
                 }
@@ -376,7 +448,9 @@ final class FolderWindows {
         // Folders in the background reopen with a page each and no window; each starts
         // when a window first shows it (`RestoreQueue`).
         for saved in session.background {
-            guard let folder = makeSession(URL(filePath: saved.root, directoryHint: .isDirectory)) else {
+            guard let sessionRoot = SessionRoot.fromSavedRoot(saved.root),
+                  let folder = makeSession(sessionRoot)
+            else {
                 AppLog.app.error("not restoring \(saved.root, privacy: .public) in the background: it cannot be served")
                 continue
             }
@@ -388,13 +462,22 @@ final class FolderWindows {
         }
         let run = RestoreRun(
             queue, folder: { [weak self] in self?.sessionForKey($0) },
-            admit: { RootAdmission.admit($0, home: home) },
-            movePages: { [weak self] in self?.movePages(of: $0, to: $1, making: makeSession) ?? false })
+            admit: {
+                SavedSession.admitRoot(
+                    $0,
+                    local: { RootAdmission.admit($0, home: home) },
+                    isCachedRepository: cachedRepositories.contains)
+            },
+            movePages: { [weak self] in
+                self?.movePages(of: $0, to: $1, making: { makeSession(.folder($0)) }) ?? false
+            })
         run.onEvent = { [weak self] in self?.restoreChanged($0) }
         restoreRun = run
         AppLog.app.info(
             "restoring \(session.windows.count) window(s) and \(session.background.count) folder(s) in the background: \(queue.pending.count) server(s) to start, \(queue.deferred.count) waiting to be shown")
-        front?.window?.makeKeyAndOrderFront(nil)
+        if NSApp.keyWindow == nil {
+            front?.window?.makeKeyAndOrderFront(nil)
+        }
         startRestoredServers()
     }
 

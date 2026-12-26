@@ -144,13 +144,14 @@ nonisolated enum ContractGolden {
         "recent-clear",
         "identity/folder", "identity/under-home", "identity/checkout", "identity/mirror",
         "source-status/folder", "source-status/mirror", "source-link/repository", "source-link/elsewhere",
+        "source-connectivity/hint",
         "present-dry-run/repository", "present-dry-run/pull-request", "present-dry-run/issue",
         "present-dry-run/commit", "present-dry-run/tree", "present-dry-run/file",
         "present-dry-run/refused",
-        "cache-sources/none", "cache-sources/held", "cache-sources/first-page", "cache-sources/next-page",
+        "cache-sources/none", "cache-sources/held", "cache-sources/batch",
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
-        "doctor/clean", "doctor/as-the-app", "acquire/in-terminal",
+        "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
     ]
 
     @Test func everyScenarioOfTheGoldenIsReadHere() {
@@ -397,6 +398,20 @@ nonisolated enum ContractGolden {
         #expect(SourceLink.read(status: 502, body: fetchFailed) == .fetchFailed(outcome: "origin_unavailable"))
     }
 
+    @Test func connectivityHintPostsToRunningServer() throws {
+        let hint = try block("source-connectivity/hint")
+        #expect(hint.exit == 0)
+        #expect(Array(hint.words.prefix(2)) == ["api", "/" + ConnectivityClient.route])
+        #expect(hint.words.contains("--data"))
+        let origin = try #require(URL(string: "http://127.0.0.1:\(LaunchLane.folders.basePort)"))
+        let payload = ConnectivityHintPayload(hint: .online, constrained: false, reason: "wake")
+        let request = ConnectivityClient.request(baseURL: origin, payload: payload)
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.path == "/" + ConnectivityClient.route)
+        #expect(String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            == #"{"constrained":false,"hint":"online","reason":"wake"}"#)
+    }
+
     // MARK: - Links
 
     @Test func aLinkResolvesToEachKindTheAppKnows() throws {
@@ -431,38 +446,31 @@ nonisolated enum ContractGolden {
 
     // MARK: - The cache
 
-    @Test func theCacheIsAskedPageByPage() throws {
+    @Test func theCacheIsAskedByURL() throws {
         let folder = ContractGolden.sandbox + "/support"
-        // The golden's cache holds `demo`, under two addresses, and lists `alpha`, which
-        // it never published.
+        // The golden's cache holds `demo` (published), lists `alpha` (unattached), and
+        // lacks `absent`.
         let listedOnly = try #require(URL(string: "https://github.com/octo/alpha"))
+        let absent = try #require(URL(string: "https://github.com/octo/absent"))
         let none = try block("cache-sources/none")
-        #expect(none.words == RepositoryCache.arguments(folder: folder, after: nil))
-        #expect(RepositoryCache.read(none.result, looking: demo) == .end)
+        #expect(none.words == RepositoryCache.arguments(for: [demo], folder: folder))
+        #expect(RepositoryCache.read(none.result, looking: demo) == .notCached)
 
         let held = try block("cache-sources/held")
-        #expect(held.words == RepositoryCache.arguments(folder: folder, after: nil))
-        #expect(RepositoryCache.read(held.result, looking: demo) == .found)
-        // Listed, and not published: a link to it still asks before it clones.
-        #expect(RepositoryCache.read(held.result, looking: listedOnly) == .end)
+        #expect(held.words == RepositoryCache.arguments(for: [demo], folder: folder))
+        #expect(RepositoryCache.read(held.result, looking: demo) == .cached)
 
-        // The golden asks for a page shorter than the app's, to show a cursor.
-        func short(_ arguments: [String]) -> [String] {
-            arguments.map { $0.replacingOccurrences(of: "limit=\(RepositoryCache.pageLimit)", with: "limit=2") }
-        }
-        let first = try block("cache-sources/first-page")
-        #expect(first.words == short(RepositoryCache.arguments(folder: folder, after: nil)))
-        guard case .next(let cursor) = RepositoryCache.read(first.result, looking: demo) else {
-            Issue.record("a short page gave no cursor")
-            return
-        }
-        #expect(cursor == ContractGolden.opaque)
-        let next = try block("cache-sources/next-page")
-        #expect(next.words == short(RepositoryCache.arguments(folder: folder, after: cursor)))
-        #expect(RepositoryCache.read(next.result, looking: demo) == .found)
+        let batch = try block("cache-sources/batch")
+        let requested = [listedOnly, demo, absent]
+        #expect(batch.words == RepositoryCache.arguments(for: requested, folder: folder))
+        let answers = RepositoryCache.read(batch.result, looking: requested)
+        // Listed, and not published: a link to it still asks before it clones.
+        #expect(answers[listedOnly] == .notCached)
+        #expect(answers[demo] == .cached)
+        #expect(answers[absent] == .notCached)
 
         let future = try block("cache-sources-future-format")
-        #expect(future.words == RepositoryCache.arguments(folder: folder, after: nil))
+        #expect(future.words == RepositoryCache.arguments(for: [demo], folder: folder))
         #expect(future.exit == 1)
         guard case .futureFormat(let found, let supported, let message) = RepositoryCache.read(future.result, looking: demo) else {
             Issue.record("a future-format cache was not decoded as .futureFormat")
@@ -514,6 +522,17 @@ nonisolated enum ContractGolden {
         #expect(report.ok && report.hasChecks)
         #expect(report.rows.map(\.id) == ids)
         #expect(report.rows.allSatisfy { $0.state == .ok && $0.remedy == nil })
+
+        let offline = try block("doctor/offline")
+        #expect(offline.words == spec.arguments)
+        guard case .report(let offlineReport) = DoctorRun.answer(offline.result) else {
+            Issue.record("an offline report was not read")
+            return
+        }
+        #expect(offlineReport.ok && offlineReport.hasChecks)
+        #expect(offlineReport.rows.map(\.id) == ids)
+        #expect(offlineReport.rows.last?.state == .info)
+        #expect(offlineReport.attentionRows.isEmpty)
 
         let app = try block("doctor/as-the-app")
         #expect(app.words == spec.arguments)

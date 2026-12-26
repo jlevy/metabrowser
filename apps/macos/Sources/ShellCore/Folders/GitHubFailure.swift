@@ -60,6 +60,17 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
             case .noGitHubCLI, .notFoundWithoutGitHubCLI, .network, .rateLimited, .serverError: false
             }
         }
+
+        /// Whether the app retries the server when network connectivity returns or the Mac
+        /// wakes (`ConnectivityTransition.shouldRecheckFailures`): true for connectivity
+        /// and transient GitHub server errors, false for permanent sign-in, setup, missing
+        /// repository, or rate-limit refusals.
+        public var rechecksOnReconnect: Bool {
+            switch self {
+            case .network, .serverError: true
+            case .notSignedIn, .noGitHubCLI, .notFound, .notFoundWithoutGitHubCLI, .rateLimited: false
+            }
+        }
     }
 
     /// One command that helps, and what it does.
@@ -167,6 +178,9 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
     /// Whether the app starts the server again when it becomes active (`Kind`).
     public var rechecksOnActivation: Bool { kind.rechecksOnActivation }
 
+    /// Whether the app retries the server when network connectivity returns or the Mac wakes (`Kind`).
+    public var rechecksOnReconnect: Bool { kind.rechecksOnReconnect }
+
     /// The commands that fix it, or show what is wrong, in the order to run them.
     public var steps: [Step] {
         let signIn = Step(purpose: "Sign in to GitHub:", command: "gh auth login --hostname github.com")
@@ -219,4 +233,8 @@ extension ServerFailure {
     /// would not show the repository, which a sign-in in Terminal can fix
     /// (`GitHubFailure.Kind.rechecksOnActivation`). Any other failure waits for Retry.
     public var rechecksOnActivation: Bool { gitHub?.rechecksOnActivation ?? false }
+
+    /// Whether the app retries the server when network connectivity returns or the Mac wakes
+    /// (`GitHubFailure.Kind.rechecksOnReconnect`).
+    public var rechecksOnReconnect: Bool { gitHub?.rechecksOnReconnect ?? false }
 }

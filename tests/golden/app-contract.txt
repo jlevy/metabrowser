@@ -365,6 +365,12 @@ status: 200
 --- stderr ---
 --- contract ---
 source-status/folder
+# metab api /api/source/connectivity --root <ROOT>/served --data <ROOT>/connectivity.json
+exit: 0
+--- stdout ---
+--- stderr ---
+--- contract ---
+source-connectivity/hint
 # metab serve file://<ROOT>/origin.git --no-open --exit-on-eof --host 127.0.0.1 --port 8475
 exit: 0
 --- stdout ---
@@ -543,42 +549,20 @@ exit: 3
 --- stderr ---
 --- contract ---
 present-dry-run/refused
-# metab api '/api/cache/sources?limit=100' --root <ROOT>/support --json
+# metab api '/api/cache/sources?url=https://github.com/octo/demo' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
-  "sources": [],
-  "next_after": null
+  "sources": []
 }
 --- stderr ---
 --- contract ---
 cache-sources/none
-# metab api '/api/cache/sources?limit=100' --root <ROOT>/support --json
+# metab api '/api/cache/sources?url=https://github.com/octo/demo' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
   "sources": [
-    {
-      "identity": {
-        "display_url": "https://github.com/octo/alpha"
-      },
-      "publication": "<other>",
-      "problems": []
-    },
-    {
-      "identity": {
-        "display_url": "https://github.com/octo/beta"
-      },
-      "publication": "published",
-      "problems": []
-    },
-    {
-      "identity": {
-        "display_url": "git@github.com:octo/demo.git"
-      },
-      "publication": "published",
-      "problems": []
-    },
     {
       "identity": {
         "display_url": "https://github.com/octo/demo"
@@ -586,13 +570,12 @@ exit: 0
       "publication": "published",
       "problems": []
     }
-  ],
-  "next_after": null
+  ]
 }
 --- stderr ---
 --- contract ---
 cache-sources/held
-# metab api '/api/cache/sources?limit=2' --root <ROOT>/support --json
+# metab api '/api/cache/sources?url=https://github.com/octo/alpha&url=https://github.com/octo/demo&url=https://github.com/octo/absent' --root <ROOT>/support --json
 exit: 0
 --- stdout ---
 {
@@ -606,43 +589,17 @@ exit: 0
     },
     {
       "identity": {
-        "display_url": "https://github.com/octo/beta"
-      },
-      "publication": "published",
-      "problems": []
-    }
-  ],
-  "next_after": "<opaque>"
-}
---- stderr ---
---- contract ---
-cache-sources/first-page
-# metab api '/api/cache/sources?limit=2&after=<opaque>' --root <ROOT>/support --json
-exit: 0
---- stdout ---
-{
-  "sources": [
-    {
-      "identity": {
-        "display_url": "git@github.com:octo/demo.git"
-      },
-      "publication": "published",
-      "problems": []
-    },
-    {
-      "identity": {
         "display_url": "https://github.com/octo/demo"
       },
       "publication": "published",
       "problems": []
     }
-  ],
-  "next_after": null
+  ]
 }
 --- stderr ---
 --- contract ---
-cache-sources/next-page
-# metab api '/api/cache/sources?limit=100' --root <ROOT>/support --json
+cache-sources/batch
+# metab api '/api/cache/sources?url=https://github.com/octo/demo' --root <ROOT>/support --json
 exit: 1
 --- stdout ---
 {
@@ -918,6 +875,246 @@ exit: 0
 --- stderr ---
 --- contract ---
 doctor/clean
+# FAKE_GH_STATUS=offline metab doctor --json
+exit: 0
+--- stdout ---
+{
+  "ok": true,
+  "problems": [],
+  "checks": [
+    {
+      "id": "plugins",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "open_in",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "metab",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "git",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "config",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "cache",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "event_log",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    }
+  ],
+  "github": {
+    "state": "network_error",
+    "message": "<text>",
+    "remedy": null,
+    "gh_path": "<text>",
+    "gh_version": "<text>",
+    "gh_minimum": "<text>",
+    "account": "<text>"
+  }
+}
+--- stderr ---
+--- contract ---
+doctor/offline
 # METABROWSER_DOCTOR_APP=<ROOT>/Metabrowser.app FAKE_GH_STATUS=signed-out metab doctor --json
 exit: 1
 --- stdout ---

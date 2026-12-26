@@ -13,7 +13,7 @@ private final class TestFolder: RestoredFolder, ManagedServer {
     init(root: String, runtime: @escaping () -> RuntimeSetup?, served: Recorder<String>, gate: LaunchGate? = nil) {
         self.root = root
         let launch = CLIServeLaunch()
-        let url = URL(filePath: root, directoryHint: .isDirectory)
+        let url = PresentPlan.repositoryURL(root) ?? URL(filePath: root, directoryHint: .isDirectory)
         let spec = { (setup: RuntimeSetup) in launch.spec(serving: url, with: setup, inherited: [:], logURL: nil) }
         var policy = SupervisorPolicy()
         policy.startupTimeout = startupCeiling
@@ -65,10 +65,19 @@ private final class RestoreHarness {
     private(set) var deferredAtLaunch: Set<String> = []
     private(set) var run: RestoreRun!
 
-    init(_ saved: SavedSession, home: String, gated: Set<String> = []) {
+    init(
+        _ saved: SavedSession, home: String, gated: Set<String> = [],
+        cachedRepositories: Set<URL> = []
+    ) {
         self.gated = gated
         self.home = home
-        let admitted = saved.admitted { RootAdmission.admit($0, home: home) }
+        let admit: (String) -> RootAdmission = { root in
+            SavedSession.admitRoot(
+                root,
+                local: { RootAdmission.admit($0, home: home) },
+                isCachedRepository: cachedRepositories.contains)
+        }
+        let admitted = saved.admitted(admit)
         deferredAtLaunch = admitted.deferred
         for root in admitted.session.windows.flatMap({ $0.pages.map(\.root) }) {
             pages.append(root)
@@ -77,7 +86,7 @@ private final class RestoreHarness {
         run = RestoreRun(
             RestoreQueue(admitted.session, isProtected: admitted.deferred.contains),
             folder: { [unowned self] in self.folder($0) },
-            admit: { RootAdmission.admit($0, home: home) },
+            admit: admit,
             movePages: { [unowned self] in self.movePages($0, to: $1) })
         run.onEvent = { [unowned self] in self.events.append($0) }
     }
@@ -223,6 +232,27 @@ private func window(_ roots: [String], selected: Int = 0) -> SavedSession {
         #expect(restore.served.all == [folders.notes, folders.b])
         await restore.stopAll()
     }
+
+    @Test func cachedRepositoriesRestoreAlongsideFoldersWhileEvictedRepositoriesAreSkipped() async throws {
+        let folders = try Folders()
+        defer { folders.remove() }
+        let cached = URL(string: "https://github.com/octo/cached")!
+        let evicted = URL(string: "https://github.com/octo/evicted")!
+        let restore = RestoreHarness(
+            window([folders.notes, cached.absoluteString, evicted.absoluteString, folders.b]),
+            home: folders.home,
+            cachedRepositories: [cached])
+        await restore.run.start()
+        #expect(restore.served.all == [folders.notes, cached.absoluteString, folders.b])
+        #expect(restore.folder(evicted.absoluteString) == nil)
+        #expect(restore.events.isEmpty)
+
+        // Selecting and restarting a restored repository never redirects or touches local paths.
+        await restore.select(cached.absoluteString)
+        #expect(await restore.restart(cached.absoluteString) == .launched)
+        #expect(restore.served.all == [folders.notes, cached.absoluteString, folders.b, cached.absoluteString])
+        await restore.stopAll()
+    }
 }
 
 /// A restored root that waited under the path it was saved with, and now leads to another
@@ -353,6 +383,22 @@ private func window(_ roots: [String], selected: Int = 0) -> SavedSession {
     @Test func aFolderThatCannotBeServedIsNotJoined() {
         let resolved = RootActivation.resolve("/x", canonicalPath: { _ in "/y\nServing" }, isFolder: { _ in true })
         #expect(resolved == nil)
+    }
+
+    @Test func aRepositoryURLBypassesFilesystemResolution() {
+        var touchedFilesystem = false
+        let resolved = RootActivation.resolve(
+            "https://github.com/octo/demo",
+            canonicalPath: { path in
+                touchedFilesystem = true
+                return path + "/elsewhere"
+            },
+            isFolder: { _ in
+                touchedFilesystem = true
+                return true
+            })
+        #expect(resolved == nil)
+        #expect(!touchedFilesystem)
     }
 }
 

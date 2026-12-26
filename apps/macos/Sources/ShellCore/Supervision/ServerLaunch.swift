@@ -66,6 +66,10 @@ public nonisolated struct CLIServeLaunch: ServerLaunch {
     /// with `SO_REUSEADDR`, so a service of the user's on `*:8443` would stop answering on
     /// `127.0.0.1` while a repository's window is open, and the two would share an origin.
     public static let repositoryBasePort = defaultBasePort + 2 * portSearchCount
+    /// Where uncached repositories performing a first clone walk from: immediately after
+    /// cached repositories (`8507..<8539` today), behind their own `LaunchGate` so a slow
+    /// cold clone never blocks launching an already-cached mirror or a local folder.
+    public static let cloningRepositoryBasePort = repositoryBasePort + portSearchCount
     public static let host = "127.0.0.1"
     /// The flag that ends a server when its stdin closes. `RuntimeDiscovery.validate`
     /// passes it with `--version`, so setup refuses a `metab` built before the flag rather
