@@ -841,8 +841,18 @@
      measured at 57 px in Chrome 152 across panes and light/dark themes, so async
      `/api/counterpart` arrival shifts nothing beside the title. */
   --view-header-counterpart-width: 57px;
-  /* Tab bars (.tab-bar / .tab-btn) land at --section-bar-height (30px). */
+  /* Tab bars (.tab-bar / .tab-btn) land at --section-bar-height (30px).
+     --file-tab-padding-x is the roomy horizontal padding when the host pane is wide
+     (>= 480px: normal main views and wide nav columns); --tab-compact-padding-x is
+     the floor in narrow panes (<= 240px), with 2.5cqi scaling continuously between
+     them inside @container tab-host (width < 480px) so widening a pane is strictly
+     monotonic and never re-wraps a tab bar. Measured in headless Chrome (2026-12-26,
+     tests/dom/nav-metadata-chrome.mjs): all four nav tabs (FILES, PULLS, ISSUES,
+     COMMITS) fit on one line from 219 px in Clean fonts, and from 247 px on macOS
+     (264 px on Linux CI) in System fonts. */
   --file-tab-padding-x: 12px;
+  --tab-compact-padding-x: 6px;
+  --tab-padding-x: var(--file-tab-padding-x);
   --file-tab-padding-y: 4px;
   --file-tab-align-adjust: 3px;
   --file-tab-padding-top: calc(var(--file-tab-padding-y) + var(--file-tab-align-adjust));
@@ -3036,6 +3046,10 @@ html.theme-anim .menu {
   background: var(--sidebar-bg);
   position: relative;
   z-index: var(--z-pane);
+  /* Named `tab-host` so `.tab-bar` inside the nav column scales its horizontal
+     tab padding contextually with the pane's width (docs/design-system.md, "The Tab Bar").
+     No `position: fixed` floating UI lives inside `.tree-pane`. */
+  container: tab-host / inline-size;
 }
 /* The navigation frame and Files list keep their first font for this page.
    A late Source Sans response cannot reposition the tabs, folder menu, or filter bar. */
@@ -3827,10 +3841,12 @@ html[data-prose-font="sans"] .kpress-prose h2,
   position: relative;
   /* The KPress document viewport. Named `kpress-doc` so KPress's own
      `@container kpress-doc` TOC rules react to the pane's width (the window
-     also holds the file tree, so viewport queries would lie). The pane also
-     carries `data-kpress-viewport` (set in server.py) so KPress's toc.js
-     resolves it as the scroll root. No transform here; see .preview-frame. */
-  container: kpress-doc / inline-size;
+     also holds the file tree, so viewport queries would lie), and `tab-host`
+     so any `.tab-bar` inside a narrowed main view shares the same contextual
+     horizontal tab padding. The pane also carries `data-kpress-viewport` (set
+     in server.py) so KPress's toc.js resolves it as the scroll root. No
+     transform here; see .preview-frame. */
+  container: kpress-doc tab-host / inline-size;
 }
 /* The main page's focus ring, on the frame over the pane rather than on the pane: the
    pane's own outline, inset, paints under a positioned box in it with a ground of its
@@ -4267,6 +4283,16 @@ html[data-prose-font="sans"] .kpress-prose h2,
 
 /* ── Tab bar ─────────────────────────────────────────────────── */
 
+/* Contextual horizontal tab padding, registered as a length so `2.5cqi` resolves
+   on the direct children of `.tree-pane` and `.preview-pane` (where `cqi` is the
+   `tab-host` pane's own width, never a nested container such as `.folder-overview-host`)
+   and inherits down in resolved pixels to every `.tab-bar` inside. */
+@property --tab-padding-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 12px;
+}
+
 .tab-bar {
   display: flex;
   gap: 0;
@@ -4276,7 +4302,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   padding-left: calc(var(--content-padding-x) + var(--reading-inset, 0px));
 }
 .tab-btn {
-  padding: var(--file-tab-padding-top) var(--file-tab-padding-x) var(--file-tab-padding-bottom);
+  padding: var(--file-tab-padding-top) var(--tab-padding-x) var(--file-tab-padding-bottom);
   border: none;
   background: transparent;
   font-size: var(--label-font-size);
@@ -4332,23 +4358,34 @@ a.tab-btn {
    the shadow is the additive cue. */
 .tab-bar.nav-tab-bar {
   /* Cancel the tab's own horizontal padding so the *label* sits on the
-     column inset. Left-padding the bar instead would inset the label
-     twice. */
-  padding-left: calc(var(--pane-header-padding-x) - var(--file-tab-padding-x));
+     column inset at every pane width (both compact and roomy). Left-padding
+     the bar instead would inset the label twice. */
+  padding-left: calc(var(--pane-header-padding-x) - var(--tab-padding-x));
   /* A pane too narrow for every tab wraps the bar between tabs, as the toolbars
      under it wrap (`.nav-toolbar-row`), rather than cutting the last tab off at the
      pane's edge. A tab is its own line, its padding its spacing, so a wrapped tab
      sits a tab's height under the one above it, on the same inset: the 1 px row
      gap gives back the 1 px each tab lends the bar's rule (`.tab-btn`'s
      `margin-bottom`), so a tab above does not lay its underline over the tab
-     below. Measured in headless Chrome on 2026-11-15: FILES, PULLS, COMMITS fit
-     one line from a 196 px pane in the default font set and from 216 px in the
-     system set, and the narrowest pane, 179 px, cut COMMITS by 16 and 36 px. */
+     below. */
   flex-wrap: wrap;
   row-gap: 1px;
   position: relative;
   z-index: 1;
   transition: box-shadow var(--transition-fast);
+}
+/* Contextual horizontal tab padding (docs/design-system.md, "The Tab Bar"):
+   inside any `tab-host` container narrower than 480 px (such as the left nav
+   column at its default 300 px width or a narrowed main view), scale tab
+   padding continuously from --tab-compact-padding-x up to --file-tab-padding-x
+   at 2.5 cqi (continuous at 480 px where 2.5 cqi = 12 px). Applied on direct
+   children of the host panes so `2.5cqi` always resolves against `tab-host`
+   before inheriting as a resolved length into nested containers. Typical main
+   views (>= 480 px) and wide nav columns keep the full --file-tab-padding-x. */
+@container tab-host (width < 480px) {
+  :is(.tree-pane, .preview-pane) > * {
+    --tab-padding-x: clamp(var(--tab-compact-padding-x), 2.5cqi, var(--file-tab-padding-x));
+  }
 }
 /* A tab bar in the main view (docs/design-system.md, "View Headers"): on the view's
    ground, --bg, its rule the one rule under the header block, a file's or a folder's

@@ -409,6 +409,151 @@ try {
     stacking,
   );
 
+  // Contextual tab density (docs/design-system.md, "The Tab Bar"): run while on Files so
+  // `#preview-pane > .tab-bar` is mounted. Inside both `tab-host` panes (`.tree-pane` and
+  // `.preview-pane`), horizontal tab padding is compact in narrow panes, expands to
+  // `--file-tab-padding-x` in wide panes, stays continuous inside nested inline-size
+  // containers (registered `@property --tab-padding-x`), and keeps every nav tab row's
+  // leading label pinned on `--pane-header-padding-x`.
+  // `navigationController.start()` / `renderFile()` mounts `#preview-pane > .tab-bar`
+  // asynchronously after `.tree-summary` lands, so wait for the main tab bar to commit.
+  await waitFor(`document.querySelector("#preview-pane > .tab-bar .tab-btn") !== null`);
+  const tabDensity = await evaluate(
+    `(() => {
+    const navPane = document.querySelector(".tree-pane");
+    const previewPane = document.getElementById("preview-pane");
+    const savedNav = [navPane.style.width, navPane.style.minWidth];
+    const savedPreview = [previewPane.style.flex, previewPane.style.width, previewPane.style.maxWidth];
+    const rootStyle = getComputedStyle(document.documentElement);
+    const compactPx = parseFloat(rootStyle.getPropertyValue("--tab-compact-padding-x"));
+    const fullPx = parseFloat(rootStyle.getPropertyValue("--file-tab-padding-x"));
+    const insetPx = parseFloat(rootStyle.getPropertyValue("--pane-header-padding-x"));
+    const sampleNav = (widthPx) => {
+      navPane.style.minWidth = "0";
+      navPane.style.width = widthPx + "px";
+      const bar = document.querySelector(".nav-tab-bar");
+      const barLeft = bar.getBoundingClientRect().left;
+      const tabs = [...bar.querySelectorAll(".tab-btn")];
+      const first = tabs[0];
+      const firstStyle = getComputedStyle(first);
+      const padLeft = parseFloat(firstStyle.paddingLeft);
+      const padRight = parseFloat(firstStyle.paddingRight);
+      const labelLeft = first.getBoundingClientRect().left + padLeft - barLeft;
+      const firstTop = first.getBoundingClientRect().top;
+      const wrappedFirst = tabs.find((el) => el.getBoundingClientRect().top > firstTop + 1) ?? null;
+      const wrappedLabelLeft = wrappedFirst
+        ? wrappedFirst.getBoundingClientRect().left +
+          parseFloat(getComputedStyle(wrappedFirst).paddingLeft) -
+          barLeft
+        : null;
+      return { padLeft, padRight, labelLeft, wrappedLabelLeft };
+    };
+    const narrow = sampleNav(180);
+    const defaultWidth = sampleNav(300);
+    const wide = sampleNav(520);
+    navPane.style.width = savedNav[0];
+    navPane.style.minWidth = savedNav[1];
+    const mainTab = document.querySelector("#preview-pane > .tab-bar .tab-btn");
+    const mainWide = mainTab
+      ? {
+          paneWidth: previewPane.clientWidth,
+          padLeft: parseFloat(getComputedStyle(mainTab).paddingLeft),
+          padRight: parseFloat(getComputedStyle(mainTab).paddingRight),
+        }
+      : null;
+    // Probe continuity across the 480px boundary inside a nested inline-size container
+    // (mirroring .folder-overview-host around .tab-bar.structured-excerpt-tabs).
+    const nestedOuter = document.createElement("div");
+    nestedOuter.style.cssText = "container-type: inline-size; padding-inline: 40px;";
+    const nestedBar = document.createElement("div");
+    nestedBar.className = "tab-bar";
+    const nestedBtn = document.createElement("button");
+    nestedBtn.className = "tab-btn";
+    nestedBtn.textContent = "Nested";
+    nestedBar.append(nestedBtn);
+    nestedOuter.append(nestedBar);
+    previewPane.append(nestedOuter);
+    const setPreviewWidth = (px) => {
+      previewPane.style.flex = "0 0 " + px + "px";
+      previewPane.style.width = px + "px";
+      previewPane.style.maxWidth = px + "px";
+    };
+    setPreviewWidth(360);
+    const mainNarrow = mainTab
+      ? {
+          paneWidth: previewPane.clientWidth,
+          padLeft: parseFloat(getComputedStyle(mainTab).paddingLeft),
+          padRight: parseFloat(getComputedStyle(mainTab).paddingRight),
+        }
+      : null;
+    setPreviewWidth(479);
+    const nestedAt479 = parseFloat(getComputedStyle(nestedBtn).paddingLeft);
+    const mainAt479 = mainTab ? parseFloat(getComputedStyle(mainTab).paddingLeft) : null;
+    nestedOuter.remove();
+    previewPane.style.flex = savedPreview[0];
+    previewPane.style.width = savedPreview[1];
+    previewPane.style.maxWidth = savedPreview[2];
+    return {
+      compactPx,
+      fullPx,
+      insetPx,
+      narrow,
+      defaultWidth,
+      wide,
+      mainWide,
+      mainNarrow,
+      nestedAt479,
+      mainAt479,
+    };
+  })()`,
+  );
+  check(
+    "contextual tab density: narrow nav pane uses compact padding and keeps column inset on both rows",
+    near(tabDensity.narrow.padLeft, tabDensity.compactPx) &&
+      near(tabDensity.narrow.padRight, tabDensity.compactPx) &&
+      near(tabDensity.narrow.labelLeft, tabDensity.insetPx) &&
+      tabDensity.narrow.wrappedLabelLeft !== null &&
+      near(tabDensity.narrow.wrappedLabelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.narrow),
+  );
+  check(
+    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping column inset",
+    tabDensity.defaultWidth.padLeft > tabDensity.compactPx + 0.5 &&
+      tabDensity.defaultWidth.padLeft < tabDensity.fullPx - 0.5 &&
+      near(tabDensity.defaultWidth.padLeft, tabDensity.defaultWidth.padRight) &&
+      near(tabDensity.defaultWidth.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.defaultWidth),
+  );
+  check(
+    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and keeps column inset",
+    near(tabDensity.wide.padLeft, tabDensity.fullPx) &&
+      near(tabDensity.wide.padRight, tabDensity.fullPx) &&
+      near(tabDensity.wide.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.wide),
+  );
+  check(
+    "contextual tab density: wide main-view tab bar is mounted and keeps full --file-tab-padding-x",
+    tabDensity.mainWide !== null &&
+      tabDensity.mainWide.paneWidth >= 480 &&
+      near(tabDensity.mainWide.padLeft, tabDensity.fullPx) &&
+      near(tabDensity.mainWide.padRight, tabDensity.fullPx),
+    JSON.stringify(tabDensity.mainWide),
+  );
+  check(
+    "contextual tab density: narrowed main-view tab bar scales padding contextually below --file-tab-padding-x",
+    tabDensity.mainNarrow !== null &&
+      tabDensity.mainNarrow.paneWidth < 480 &&
+      tabDensity.mainNarrow.padLeft > tabDensity.compactPx + 0.5 &&
+      tabDensity.mainNarrow.padLeft < tabDensity.fullPx - 0.5 &&
+      near(tabDensity.mainNarrow.padLeft, tabDensity.mainNarrow.padRight),
+    JSON.stringify(tabDensity.mainNarrow),
+  );
+  check(
+    "contextual tab density: nested inline-size container inherits resolved tab-host padding without snapping at 479px",
+    tabDensity.mainAt479 !== null && near(tabDensity.nestedAt479, tabDensity.mainAt479),
+    JSON.stringify({ nestedAt479: tabDensity.nestedAt479, mainAt479: tabDensity.mainAt479 }),
+  );
+
   await click('.nav-tab-bar [data-tab="git"]');
   // The click opens Commits once Git discovery registers it, and the server ships its slot
   // with a count span, so wait for the slot to be the one in front.
@@ -493,18 +638,27 @@ try {
       verdict.failures.length === 0,
       verdict.failures.slice(0, 6).join("\n"),
     );
-    check(
-      `the tab bar, ${set} fonts: wraps at the narrowest pane, Issues and Commits under Files and Pulls`,
-      JSON.stringify(
-        linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
-          l.units.map((u) => u.name),
-        ),
-      ) ===
-        JSON.stringify([
-          ["files", "pulls"],
-          ["issues", "git"],
-        ]),
+    const narrowLines = linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
+      l.units.map((u) => u.name),
     );
+    if (set === "clean") {
+      // Clean uses the vendored sidebar font, so its narrowest-pane break is cross-platform.
+      check(
+        `the tab bar, ${set} fonts: wraps at the narrowest pane, Commits under Files, Pulls, and Issues`,
+        JSON.stringify(narrowLines) === JSON.stringify([["files", "pulls", "issues"], ["git"]]),
+        JSON.stringify(narrowLines),
+      );
+    } else {
+      // System font metrics vary by OS (e.g. SF Pro on macOS vs DejaVu/Liberation on Linux),
+      // so hold the cross-platform invariant: two ordered rows with Files first and Commits last.
+      check(
+        `the tab bar, ${set} fonts: wraps cleanly onto two ordered rows at the narrowest pane`,
+        narrowLines.length === 2 &&
+          JSON.stringify(narrowLines.flat()) ===
+            JSON.stringify(["files", "pulls", "issues", "git"]),
+        JSON.stringify(narrowLines),
+      );
+    }
     wrapped[`tabs, ${set}`] = verdict.oneLineFrom;
   }
   await evaluate(`document.documentElement.setAttribute("data-app-font", "clean")`);

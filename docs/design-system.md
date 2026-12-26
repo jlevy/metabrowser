@@ -3614,6 +3614,18 @@ new tab keep working.
 `a.tab-btn` states what a `<button>` gets from the browser, so the two render as one
 tab.
 
+Tab spacing adapts contextually to the width of the pane that holds the bar rather than
+forking a separate compact tab component.
+`.tree-pane` and `.preview-pane` register as `tab-host` inline-size containers in
+`static/styles.css`. `--tab-padding-x` is registered via `@property` as an inherited
+length defaulting on `:root` to `--file-tab-padding-x`; inside a narrow `tab-host`, a
+container query scales `--tab-padding-x` on direct children of `.tree-pane` and
+`.preview-pane` continuously down to `--tab-compact-padding-x` so nested inline-size
+containers inherit the resolved host-pane length and narrow sidebars or narrowed main
+views keep adjacent tabs tight without jumping or re-wrapping as a divider is dragged.
+`.tab-bar.nav-tab-bar` cancels `var(--tab-padding-x)` in its left padding so the first
+tab’s label stays on `--pane-header-padding-x` across every width.
+
 Files and Pulls each keep their last selection and navigation scroll position.
 A reader who switches to one returns to that tab’s destination, or to its default on the
 first visit. Pulls’ default is its top pull request, the first row its list draws, as
