@@ -8,9 +8,10 @@ record to what must be true however its details change: a list no answer has giv
 neither counted nor said to be empty; a filter's matches among issues not all saved are a
 lower bound; a request with no answer, whichever it was and however it got none, is said
 with a Retry; Retry leads to the list once the server answers; nothing is asked of GitHub
-before a read is answered; every request has a
-deadline; rows read for one filter are never shown under another whose read failed; Load
-more that failed keeps the rows and is made again; clearing the saved data is no failure;
+before a read is answered; every request has a deadline; rows read for one filter are never
+shown under another whose read failed, whatever else is answered before it is; Load more
+that failed keeps the rows and is made again, an ask answered meanwhile or not; a job is
+not taken to run once a read has failed; clearing the saved data is no failure;
 a read that brought no answer is followed by another, each wait longer than the last up to
 the bound ``operational-requests.js`` names, while somebody looks, and by no ask of GitHub;
 an answer that arrives late undoes nothing a later one brought; and a refresh that failed is
@@ -52,6 +53,12 @@ def first() -> dict[str, Any]:
 def held() -> dict[str, Any]:
     """A later request of the list's own brings no answer, or the saved data is cleared."""
     return run_session(SESSION, "held")
+
+
+@pytest.fixture(scope="module")
+def meanwhile() -> dict[str, Any]:
+    """A read brings no answer, and then an ask of the list's own is answered or fails."""
+    return run_session(SESSION, "meanwhile")
 
 
 @pytest.fixture(scope="module")
@@ -152,10 +159,15 @@ def test_a_filter_says_that_none_match_only_of_every_issue_github_counts(
 
 
 def test_loading_rows_are_drawn_beside_a_failure_only_while_retry_waits(
-    first: dict[str, Any], held: dict[str, Any], polls: dict[str, Any], asks: dict[str, Any]
+    first: dict[str, Any],
+    held: dict[str, Any],
+    meanwhile: dict[str, Any],
+    polls: dict[str, Any],
+    asks: dict[str, Any],
 ) -> None:
     # Loading rows say that a request is on its way: one that failed has ended the wait.
-    scenes = [scene for record in (first, held, polls, asks) for scene in _scenes(record)]
+    records = (first, held, meanwhile, polls, asks)
+    scenes = [scene for record in records for scene in _scenes(record)]
     for scene in scenes:
         if scene.get("loading_rows") and "notice" in scene:
             assert scene.get("retry") == "waiting", scene
@@ -180,6 +192,16 @@ def test_a_request_with_no_answer_is_said_with_a_retry(
             assert _says_a_failure(entry["failed"]), entry
     for entry in held["a filter's read brings no answer"]:
         assert _says_a_failure(entry["closed"]), entry
+
+
+def test_a_job_is_not_taken_to_run_once_a_read_has_failed(meanwhile: dict[str, Any]) -> None:
+    """What the answer before the failure said of it is not known now, so Retry is ready."""
+    story = meanwhile["a poll and then the reader's Refresh bring no answer while a job runs"]
+    assert {entry["view"] for entry in story} == set(VIEWS)
+    for entry in story:
+        assert _says_a_failure(entry["polled"]), entry
+        assert [match[2] for match in _sent(entry["failed"])] == ["POST"], entry
+        assert _says_a_failure(entry["failed"]), entry
 
 
 def test_retry_leads_to_the_list_once_the_server_answers(first: dict[str, Any]) -> None:
@@ -236,12 +258,51 @@ def test_load_more_that_failed_keeps_the_rows_and_is_made_again(held: dict[str, 
             assert not entry[mended].get("notice"), entry
 
 
-def test_no_filter_shows_the_rows_of_another(held: dict[str, Any]) -> None:
+def test_load_more_that_failed_is_made_again_after_an_ask_is_answered(
+    meanwhile: dict[str, Any],
+) -> None:
+    """An ask's answer is no answer to the window Load more did not bring."""
+    story = meanwhile["Load more brings no answer, and then an ask is answered"]
+    assert {entry["view"] for entry in story} == set(VIEWS)
+    for entry in story:
+        [missed] = _sent(entry["failed"])
+        assert " after #" in missed[4], entry
+        reads = [match[4] for match in _sent(entry["at_last"]) if match[2] == "GET"]
+        assert reads[:1] == [missed[4]], entry
+        assert not entry["at_last"].get("notice"), entry
+
+
+def test_no_filter_shows_the_rows_of_another(
+    held: dict[str, Any], meanwhile: dict[str, Any]
+) -> None:
+    """Until the chosen filter's own read is answered, whatever else is answered meanwhile."""
     for entry in held["a filter's read brings no answer"]:
         assert "rows" not in entry["closed"], entry
         assert "last loaded" not in entry["closed"]["notice"], entry
         assert entry["open_again"]["rows"], entry
         assert not entry["open_again"].get("notice"), entry
+    stories = meanwhile["an ask ends after a filter's read brought no answer"]
+    assert {(entry["view"], entry["ask"]) for entry in stories} == {
+        (view, ask) for view in VIEWS for ask in ("answered", "fails")
+    }
+    label = meanwhile["a label's read brings no answer while the list's own ask is on its way"]
+    ended = [
+        *((entry["asked"], entry["read"]) for entry in stories),
+        (label["answered"], label["read"]),
+    ]
+    for scene, read in ended:
+        assert any(match[2] == "POST" for match in _sent(scene)) or any(
+            "the answer arrives: POST" in line for line in scene["asked"]
+        ), scene
+        assert "rows" not in scene, scene
+        assert "matching" not in (scene.get("counts") or ""), scene
+        assert "last loaded" not in (scene.get("notice") or ""), scene
+        if "notice" not in scene:
+            # The job the ask started runs, and the filter's read follows.
+            fetching = scene.get("in_place_of_rows") == "Fetching issues…"
+            assert scene.get("loading_rows") or fetching, scene
+        assert read["rows"], read
+        assert not read.get("notice"), read
 
 
 def test_a_read_the_reader_replaced_is_no_failure(held: dict[str, Any]) -> None:

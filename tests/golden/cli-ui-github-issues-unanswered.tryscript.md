@@ -1560,3 +1560,246 @@ $ node tests/dom/github-issues-unanswered-session.js held
 }
 ? 0
 ```
+
+## What a Failed Read Leaves Once an Ask Ends
+
+An ask that is answered, or that fails, says nothing of what a read could not read.
+The rows of the filter before stay off the page under one whose own read failed until
+that read is answered, and its count with them, as when the list's own ask arrives
+after its reader picked a label.
+Load more that brought no answer is made again after an answered ask.
+Once a read has failed, a job the answer before it named is not taken to run, so a
+Refresh that fails after it leaves its Retry ready.
+
+```console
+$ node tests/dom/github-issues-unanswered-session.js meanwhile
+{
+  "Load more brings no answer, and then an ask is answered": [
+    {
+      "view": "page",
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> answered 500"
+        ],
+        "counts": "250 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "18, #260 to #243"
+      },
+      "at_last": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> started",
+          "1.5 s GET issues open after #161 -> current"
+        ],
+        "counts": "250 issues·Refreshing…",
+        "rows": "18, #260 to #243"
+      }
+    },
+    {
+      "view": "panel",
+      "failed": {
+        "asked": [
+          "  0 s GET issues open after #161 -> answered 500"
+        ],
+        "counts": "251 issues · ,250 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "100, #260 to #161"
+      },
+      "at_last": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> started",
+          "1.5 s GET issues open after #161 -> current"
+        ],
+        "counts": "251 issues · ,250 open",
+        "rows": "200, #260 to #61"
+      }
+    }
+  ],
+  "an ask ends after a filter's read brought no answer": [
+    {
+      "view": "page",
+      "ask": "answered",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "asked": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "Refreshing…",
+        "loading_rows": true
+      },
+      "read": {
+        "asked": [
+          "1.5 s GET issues closed -> current",
+          "  3 s GET issues closed -> current"
+        ],
+        "counts": "1 issue",
+        "rows": "#9"
+      }
+    },
+    {
+      "view": "page",
+      "ask": "fails",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "asked": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> answered 500"
+        ],
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "read": {
+        "asked": [
+          "  3 s GET issues closed -> current"
+        ],
+        "counts": "1 issue",
+        "rows": "#9"
+      }
+    },
+    {
+      "view": "panel",
+      "ask": "answered",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "asked": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> started"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "in_place_of_rows": "Fetching issues…"
+      },
+      "read": {
+        "asked": [
+          "1.5 s GET issues closed -> current",
+          "  3 s GET issues closed -> current"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "rows": "#9"
+      }
+    },
+    {
+      "view": "panel",
+      "ask": "fails",
+      "closed": {
+        "asked": [
+          "  0 s GET issues closed -> answered 500"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The list could not be loaded.",
+        "retry": "ready"
+      },
+      "asked": {
+        "asked": [
+          "  0 s POST issues-refresh by the reader -> answered 500"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "notice": "The refresh could not be started.",
+        "retry": "ready"
+      },
+      "read": {
+        "asked": [
+          "  3 s GET issues closed -> current"
+        ],
+        "counts": "3 issues · ,1 closed",
+        "rows": "#9"
+      }
+    }
+  ],
+  "a label's read brings no answer while the list's own ask is on its way": {
+    "opened": {
+      "asked": [
+        "  0 s GET issues open -> stale",
+        "  0 s POST issues-refresh by itself -> started"
+      ],
+      "counts": "2 issues·Refreshing…",
+      "rows": "#12 #11"
+    },
+    "labelled": {
+      "asked": [
+        "  0 s GET issues open labelled bug -> answered 500"
+      ],
+      "counts": "Refreshing…",
+      "notice": "The list could not be loaded.",
+      "retry": "waiting",
+      "loading_rows": true
+    },
+    "answered": {
+      "asked": [
+        "  1 s the answer arrives: POST issues-refresh by itself"
+      ],
+      "counts": "Refreshing…",
+      "loading_rows": true
+    },
+    "read": {
+      "asked": [
+        "2.5 s GET issues open labelled bug -> stale"
+      ],
+      "counts": "2 matching issues·Refreshing…",
+      "rows": "#12 #11"
+    }
+  },
+  "a poll and then the reader's Refresh bring no answer while a job runs": [
+    {
+      "view": "page",
+      "polled": {
+        "asked": [
+          "1.5 s GET issues open -> answered 500"
+        ],
+        "counts": "2 issues",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  2 s POST issues-refresh by the reader -> answered 500"
+        ],
+        "counts": "2 issues",
+        "notice": "The refresh could not be started. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    },
+    {
+      "view": "panel",
+      "polled": {
+        "asked": [
+          "1.5 s GET issues open -> answered 500"
+        ],
+        "counts": "3 issues · ,2 open",
+        "notice": "The list could not be loaded. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      },
+      "failed": {
+        "asked": [
+          "  2 s POST issues-refresh by the reader -> answered 500"
+        ],
+        "counts": "3 issues · ,2 open",
+        "notice": "The refresh could not be started. Showing the issues last loaded.",
+        "retry": "ready",
+        "rows": "#12 #11"
+      }
+    }
+  ]
+}
+? 0
+```

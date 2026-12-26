@@ -14,6 +14,7 @@
 //
 //   node tests/dom/github-issues-unanswered-session.js        the first read, and Retry
 //   node tests/dom/github-issues-unanswered-session.js held   an ask, Load more, a filter, a reset
+//   node tests/dom/github-issues-unanswered-session.js meanwhile  an ask after a failed read
 //   node tests/dom/github-issues-unanswered-session.js polls  how often it reads again
 //   node tests/dom/github-issues-unanswered-session.js asks   when it asks GitHub again
 
@@ -196,7 +197,13 @@ function createServer({ clock, bounded }) {
     if (method === "POST") {
       const refresh = ask(body.retry === true);
       say(refresh.replace("_", " "));
-      return response(refresh === "not_due" ? 200 : 202, { refresh, issues: envelope(state, 0) });
+      const answer = { refresh, issues: envelope(state, 0) };
+      return server.answer(
+        request,
+        asked,
+        signal,
+        response(refresh === "not_due" ? 200 : 202, answer),
+      );
     }
     const answer = envelope(state, limit, after, labels);
     if (running > 0) {
@@ -646,6 +653,107 @@ async function held({ open }) {
 }
 
 /**
+ * What a read that brought no answer leaves once another request of the list's own ends:
+ * an ask answered, or one that failed too.
+ */
+async function meanwhile({ open }) {
+  const saved = (server) => {
+    server.saved = true;
+  };
+  return {
+    // An ask's answer is no answer to Load more, which the list then reads again by itself.
+    "Load more brings no answer, and then an ask is answered": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, (server) => {
+          server.saved = true;
+          server.open = 250;
+        });
+        told.look();
+        told.server.fault = "answered 500";
+        told.server.faulty = ({ after }) => after !== null;
+        await told.more();
+        const failed = told.look();
+        told.server.fault = null;
+        await told.refresh();
+        await told.pass(POLL_S);
+        const at_last = told.look();
+        told.close();
+        stories.push({ view, failed, at_last });
+      }
+      return stories;
+    })(),
+    // An ask's answer, or its failure, says nothing of the rows of a filter whose own read
+    // failed: those held from the filter before stay off the page until that read is
+    // answered.
+    "an ask ends after a filter's read brought no answer": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        for (const ask of ["answered", "fails"]) {
+          const told = await open(view, saved);
+          told.look();
+          told.server.fault = "answered 500";
+          told.server.faulty = ({ method, state }) =>
+            method === "POST" ? ask === "fails" : state === "closed";
+          await told.choose("closed");
+          const closed = told.look();
+          await told.refresh();
+          const asked = told.look();
+          told.server.fault = null;
+          await told.pass(WIDEST_WAIT_S);
+          const read = told.look();
+          told.close();
+          stories.push({ view, ask, closed, asked, read });
+        }
+      }
+      return stories;
+    })(),
+    // The page asks by itself for a stale list as it opens, and its reader picks a label
+    // before the answer arrives.
+    "a label's read brings no answer while the list's own ask is on its way": await (async () => {
+      const told = await open("page", (server) => {
+        server.saved = true;
+        server.savedAt -= 2 * WINDOW_MS;
+        server.late = ({ method }) => (method === "POST" ? 1 : 0);
+      });
+      const opened = told.look();
+      told.server.fault = "answered 500";
+      told.server.faulty = ({ method }) => method === "GET";
+      await told.label("bug");
+      const labelled = told.look();
+      await told.pass(1);
+      const answered = told.look();
+      told.server.fault = null;
+      await told.pass(POLL_S);
+      const read = told.look();
+      told.close();
+      return { opened, labelled, answered, read };
+    })(),
+    // What the last read said of a job is not known once it failed: an ask that fails after
+    // it leaves nothing on its way, and its Retry is ready.
+    "a poll and then the reader's Refresh bring no answer while a job runs": await (async () => {
+      const stories = [];
+      for (const view of ["page", "panel"]) {
+        const told = await open(view, (server) => {
+          server.saved = true;
+          server.jobReads = 3;
+        });
+        await told.refresh();
+        told.look();
+        told.server.fault = "answered 500";
+        await told.pass(POLL_S);
+        const polled = told.look();
+        await told.refresh();
+        const failed = told.look();
+        told.close();
+        stories.push({ view, polled, failed });
+      }
+      return stories;
+    })(),
+  };
+}
+
+/**
  * What a long run of requests comes to: the reads, the asks, and the seconds from the end
  * of one read, answered or given up, to the next.
  */
@@ -1087,7 +1195,7 @@ async function asks({ clock, open }) {
   };
 }
 
-const PARTS = { first, held, polls, asks };
+const PARTS = { first, held, meanwhile, polls, asks };
 
 async function main() {
   const tell = PARTS[process.argv[2] ?? "first"];

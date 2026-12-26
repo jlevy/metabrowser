@@ -171,12 +171,18 @@ export function createIssuesController(deps, initial = {}) {
   /** @type {string | null} */
   let resetError = null;
   // The list's last request to the server, when it brought no answer to use: an ask that
-  // could not start, or a read, with the query it was for, that was refused, answered with
-  // an error, or never answered. `more` tells a read of the window after the rows held from
-  // one of the list as it stands. The words are the Pulls tab's for the same failures. The
-  // next request answered clears it.
-  /** @type {{text: string, unread: string | null, more: boolean} | null} */
+  // could not start, or a read that was refused, answered with an error, or never answered
+  // (`read`). The words are the Pulls tab's for the same failures. The next request
+  // answered clears it.
+  /** @type {{text: string, read: boolean} | null} */
   let error = null;
+  // The last read that brought no answer, by the query it was for as the server is sent it,
+  // until a read is answered or the saved data is cleared. `more` tells a read of the window
+  // after the rows held from one of the list as it stands. It is kept apart from `error`,
+  // which an ask's answer clears, so that nothing else answered meanwhile brings the rows
+  // of another query back under one whose read failed (`holdsAnother`).
+  /** @type {{query: string, more: boolean} | null} */
+  let unread = null;
   // The query the answer held was read for, as the server was sent it; null before any.
   /** @type {string | null} */
   let heldQuery = null;
@@ -373,7 +379,7 @@ export function createIssuesController(deps, initial = {}) {
    * and only if they have changed.
    */
   function readAgain() {
-    return error?.more ? readMore() : readWindow({ keepEtag: true, fromPoll: true });
+    return unread?.more ? readMore() : readWindow({ keepEtag: true, fromPoll: true });
   }
 
   /** Somebody looks at the list again: what came due meanwhile is read now. */
@@ -414,6 +420,7 @@ export function createIssuesController(deps, initial = {}) {
   function applyEnvelope(body, read) {
     resetError = null;
     error = null;
+    unread = null;
     unansweredReads = 0;
     heldQuery = serverQuery();
     if (typeof body.source === "string") {
@@ -531,7 +538,8 @@ export function createIssuesController(deps, initial = {}) {
   /** @param {string} text @param {boolean} [more] */
   function readUnanswered(text, more = false) {
     unansweredReads += 1;
-    error = { text, unread: serverQuery(), more };
+    error = { text, read: true };
+    unread = { query: serverQuery(), more };
     notify();
   }
 
@@ -558,8 +566,9 @@ export function createIssuesController(deps, initial = {}) {
       if (res.status === 304) {
         answered = true;
         unansweredReads = 0;
-        if (error !== null) {
+        if (error !== null || unread !== null) {
           error = null;
+          unread = null;
           notify();
         }
       } else if (res.status === 200 && res.body && typeof res.body === "object") {
@@ -622,11 +631,11 @@ export function createIssuesController(deps, initial = {}) {
         }
       } else {
         const code = typeof res.body?.code === "string" ? res.body.code : null;
-        error = { text: refreshRefusedText("The refresh", code), unread: null, more: false };
+        error = { text: refreshRefusedText("The refresh", code), read: false };
       }
     } catch {
       if (!disposed && mine === askGeneration) {
-        error = { text: "The refresh request failed.", unread: null, more: false };
+        error = { text: "The refresh request failed.", read: false };
       }
     } finally {
       asking -= 1;
@@ -645,7 +654,7 @@ export function createIssuesController(deps, initial = {}) {
     if (model().connection?.action === "reset_data") {
       return resetSavedData();
     }
-    if (error === null || error.unread === null) {
+    if (error === null || !error.read) {
       return requestRefresh({ retry: true, background: false });
     }
     asking += 1;
@@ -676,6 +685,7 @@ export function createIssuesController(deps, initial = {}) {
     resetError = null;
     reason = null;
     error = null;
+    unread = null;
     matched = null;
     fetched = 0;
     total = null;
@@ -860,8 +870,7 @@ export function createIssuesController(deps, initial = {}) {
    * chosen filter's name.
    */
   function holdsAnother() {
-    const unread = error?.unread ?? null;
-    return unread !== null && unread === serverQuery() && heldQuery !== unread;
+    return unread !== null && unread.query === serverQuery() && heldQuery !== unread.query;
   }
 
   function shownRows() {
@@ -875,8 +884,9 @@ export function createIssuesController(deps, initial = {}) {
     // `connection` says what failed.
     const state = another || (listState === "pending" && error !== null) ? "absent" : listState;
     const held = shownRows();
-    // A job the last read named is known to run only while the list can be read.
-    const working = asking > 0 || (refreshing && (error === null || error.unread === null));
+    // A job the last answer named is known to run only while the list can be read, or once
+    // an ask answered after the read that failed.
+    const working = asking > 0 || (refreshing && (unread === null || error === null));
     // What matches among the saved issues is all that matches only once they are every issue
     // of the state GitHub counts, the rule of the Pulls page's filtered rows
     // (`describeFilteredPulls`): until then a count of matches is a lower bound, and none

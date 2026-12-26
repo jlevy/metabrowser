@@ -1601,12 +1601,17 @@ means is decided in their controllers.
   match. A read that was refused, answered with an error, or never answered, and an ask
   that could not start, are the model’s `error`. Both views say it as their operational
   status with Retry, in the Pulls tab’s words, and the next request that is answered
-  clears it. Retry reads again what was not read, and asks GitHub only as a first read’s
-  answer does; after any other failure it is the reader’s own ask.
+  clears it. What a read could not read is kept apart from it (`unread`), and only a read
+  that is answered, or clearing the saved data, clears that.
+  Retry reads again what was not read, and asks GitHub only as a first read’s answer
+  does; after any other failure it is the reader’s own ask.
   Load more that brought no answer (`readMore`) is such a read: the rows and the cursor
   stay, and the window after them is what Retry, and then the list itself, reads again.
   Rows stay under a failure while they answer the chosen filter: those of another, whose
-  own read ended without an answer, are not shown under it.
+  own read ended without an answer, are not shown under it until that read is answered,
+  whatever else is answered meanwhile.
+  Once a read has failed, a job the answer before it named is not taken to run until an
+  ask or a read is answered.
   Clearing the saved data ends the list’s requests, which is no failure.
   An issue’s page says that a read of it failed, with an issue to show or without, and
   has one button, which reads again then and asks GitHub after a refresh that failed
