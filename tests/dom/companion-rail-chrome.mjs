@@ -104,7 +104,7 @@ const RUN = `async () => {
     const sticky = document.createElement("div");
     sticky.className = "github-sticky-slot";
     sticky.innerHTML =
-      '<div class="github-sticky-header" hidden><span class="github-sticky-icon">●</span><span class="github-sticky-title">Sample pull request</span><span class="github-sticky-number">#1</span></div>';
+      '<div class="github-sticky-header" hidden><span class="github-sticky-icon">●</span><span class="github-sticky-title">Sample pull request</span><span class="github-sticky-number">#1</span><span class="github-sticky-subtitle">Open · 1 comment</span></div>';
     const header = document.createElement("div");
     header.className = "github-pull-header page-header page-reading-column";
     header.innerHTML = '<h1 class="page-heading">Sample pull request</h1>';
@@ -128,7 +128,9 @@ const RUN = `async () => {
     const rail = renderMetadataRail(
       {
         kind: "pull",
-        reviewers: [{ login: "bob", state: "APPROVED" }],
+        reviewers: [
+          { login: "very-long-reviewer-login-thirtyninechar", state: "CHANGES_REQUESTED" },
+        ],
         assignees: [{ login: "alice" }],
         projects: [{ title: "Companion Rail Harmonization Roadmap Tracking Project" }],
         milestone: {
@@ -136,7 +138,13 @@ const RUN = `async () => {
           open_issues: 1,
           closed_issues: 4,
         },
-        development: [{ number: 42, title: "Linked issue", state: "open" }],
+        development: [
+          {
+            number: 42,
+            title: "Fix test_companion_rails_and_vertical_rhythm_share_one_contract failure",
+            state: "open",
+          },
+        ],
         participants: [{ login: "alice" }, { login: "bob" }],
       },
       { mb },
@@ -212,13 +220,47 @@ const RUN = `async () => {
   const headerAlignLeft =
     shortPr.header.querySelector(".page-heading").getBoundingClientRect().left -
     centered.firstCardLeft;
-  const stickyHeaderEl = shortPr.host.querySelector(".github-sticky-header");
-  stickyHeaderEl.hidden = false;
+  // Real scroll test for sticky bar pinning + symmetric collapsed-nav alignment (B3)
+  pane.replaceChildren(longPr.host);
+  const longStickyEl = longPr.host.querySelector(".github-sticky-header");
+  longStickyEl.hidden = false;
+  pane.scrollTop = 600;
   await waitFrames();
-  const stickyAlignLeft =
-    shortPr.host.querySelector(".github-sticky-icon").getBoundingClientRect().left -
-    centered.firstCardLeft;
-  stickyHeaderEl.hidden = true;
+  const paneRectScrolled = pane.getBoundingClientRect();
+  const longCardRect = longPr.body.firstElementChild.getBoundingClientRect();
+  const longRailRect = longPr.railSlot.getBoundingClientRect();
+  const longStickyRect = longStickyEl.getBoundingClientRect();
+  const stickyPinned = {
+    topDelta: longStickyRect.top - paneRectScrolled.top,
+    iconLeftDelta:
+      longStickyEl.querySelector(".github-sticky-icon").getBoundingClientRect().left -
+      longCardRect.left,
+    subtitleRightDelta:
+      longStickyEl.querySelector(".github-sticky-subtitle").getBoundingClientRect().right -
+      longRailRect.right,
+  };
+  pane.scrollTop = 0;
+  longStickyEl.hidden = true;
+
+  // Stack page (.github-pull.github-pull-stack-page with direct .github-pull > .github-pull-body, B2)
+  const stackHost = document.createElement("div");
+  stackHost.className = "content-body github-pull-host github-pull github-pull-stack-page";
+  stackHost.setAttribute("data-active-view", "true");
+  const stackHeader = document.createElement("div");
+  stackHeader.className = "github-pull-header page-header page-reading-column";
+  stackHeader.innerHTML = '<h1 class="page-heading">Sample stack</h1>';
+  const stackBody = document.createElement("div");
+  stackBody.className = "github-pull-body page-reading-column";
+  stackBody.innerHTML = '<section class="page-card github-pull-card">Layer 1</section>';
+  stackHost.append(stackHeader, stackBody);
+  pane.replaceChildren(stackHost);
+  await waitFrames();
+  const stackHeaderLeft = stackHeader.querySelector(".page-heading").getBoundingClientRect().left;
+  const stackCardLeft = stackBody.firstElementChild.getBoundingClientRect().left;
+  const stackCentered = {
+    headerVsCardLeft: stackHeaderLeft - stackCardLeft,
+    leftMargin: stackCardLeft - pane.getBoundingClientRect().left,
+  };
 
   // 2b. Issue page (.github-issue-page with .github-detail-shell > .github-detail-layout)
   const issueHost = document.createElement("div");
@@ -286,11 +328,18 @@ const RUN = `async () => {
   pane.style.maxWidth = "320px";
   await waitFrames();
   const summaryEl320 = shortPr.rail.querySelector(".github-rail-narrow-summary");
-  const narrow320 = {
+  const narrow320Closed = {
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
     summaryRight: summaryEl320.getBoundingClientRect().right,
     paneContentRight: pane.getBoundingClientRect().left + pane.clientWidth,
   };
+  disclosure.open = true;
+  await waitFrames();
+  const narrow320 = {
+    ...narrow320Closed,
+    expandedOverflowPx: pane.scrollWidth - pane.clientWidth,
+  };
+  disclosure.open = false;
   pane.style.flex = "";
   pane.style.width = "";
   pane.style.maxWidth = "";
@@ -306,6 +355,7 @@ const RUN = `async () => {
   const pr72TabRect = shortPr.tabCol.getBoundingClientRect();
   const pr72RailSlot = shortPr.railSlot;
   const pr72ProjectTitle = shortPr.rail.querySelector(".github-rail-item-title");
+  const pr72ReviewerActor = shortPr.rail.querySelector(".github-rail-row > .actor-identity");
   const prWide140 = {
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
     headerContentRight:
@@ -314,6 +364,7 @@ const RUN = `async () => {
     cardRight: pr72CardRect.right,
     railLeft: pr72RailSlot.getBoundingClientRect().left,
     railOverflowPx: pr72RailSlot.scrollWidth - pr72RailSlot.clientWidth,
+    reviewerActorOverflowPx: pr72ReviewerActor.scrollWidth - pr72ReviewerActor.clientWidth,
     projectTitleWhiteSpace: getComputedStyle(pr72ProjectTitle).whiteSpace,
   };
   document.documentElement.style.setProperty("--doc-max-chars", String(${DOC_MAX_CHARS}));
@@ -411,7 +462,9 @@ const RUN = `async () => {
     rem,
     wideShort,
     wideLong,
-    centered: { leftMargin, rightMargin, headerAlignLeft, stickyAlignLeft },
+    centered: { leftMargin, rightMargin, headerAlignLeft },
+    stickyPinned,
+    stackCentered,
     issueCentered,
     narrowClosed,
     narrowOpen,
@@ -487,12 +540,23 @@ try {
     JSON.stringify(m.wideShort),
   );
   check(
-    "collapsed-nav wide PR centers reading column + companion rail + sticky bar symmetrically via --reading-unit",
+    "collapsed-nav wide PR centers reading column + companion rail symmetrically via --reading-unit",
     near(m.centered.leftMargin, m.centered.rightMargin, 1.0) &&
       m.centered.leftMargin > 40 &&
-      near(m.centered.headerAlignLeft, 0, 1.0) &&
-      near(m.centered.stickyAlignLeft, 0, 1.0),
+      near(m.centered.headerAlignLeft, 0, 1.0),
     JSON.stringify(m.centered),
+  );
+  check(
+    "scrolled collapsed-nav PR pins sticky header at top of pane aligned symmetrically between cardLeft and railRight (B3)",
+    near(m.stickyPinned.topDelta, 0, 1.0) &&
+      near(m.stickyPinned.iconLeftDelta, 0, 1.0) &&
+      near(m.stickyPinned.subtitleRightDelta, 0, 1.5),
+    JSON.stringify(m.stickyPinned),
+  );
+  check(
+    "collapsed-nav Stack page aligns direct .github-pull > .github-pull-body with its centered header (B2)",
+    near(m.stackCentered.headerVsCardLeft, 0, 1.0) && m.stackCentered.leftMargin > 40,
+    JSON.stringify(m.stackCentered),
   );
   check(
     "wide Issue page shares identical companion rail geometry, zero vertical stretch, and --reading-unit centering",
@@ -520,18 +584,20 @@ try {
     JSON.stringify({ closed: m.narrowClosed, open: m.narrowOpen }),
   );
   check(
-    "narrow 320px PR disclosure truncates long summary bits with zero horizontal pane overflow (A2)",
+    "narrow 320px PR disclosure (closed and expanded) truncates/wraps long bits, identifiers, and logins with zero horizontal pane overflow (A2, B4)",
     m.narrow320.paneOverflowPx <= 0 &&
+      m.narrow320.expandedOverflowPx <= 0 &&
       m.narrow320.summaryRight <= m.narrow320.paneContentRight + 1.0,
     JSON.stringify(m.narrow320),
   );
   check(
-    "wide 72rem PR at 140 chars caps header and tab bar to cardRight and truncates long milestone/project titles inside rail (A4, A5)",
+    "wide 72rem PR at 140 chars caps header and tab bar to cardRight and contains long milestone/project/entity/reviewer items inside rail (A4, A5, B4)",
     m.prWide140.paneOverflowPx <= 0 &&
       m.prWide140.headerContentRight <= m.prWide140.cardRight + 1.0 &&
       m.prWide140.tabBarRight <= m.prWide140.cardRight + 1.0 &&
       near(m.prWide140.railLeft - m.prWide140.cardRight, 3 * m.rem, 1.5) &&
       m.prWide140.railOverflowPx <= 1 &&
+      m.prWide140.reviewerActorOverflowPx <= 1 &&
       m.prWide140.projectTitleWhiteSpace === "nowrap",
     JSON.stringify(m.prWide140),
   );

@@ -3020,6 +3020,12 @@
 
 /* ── Shared Conversation, Sticky Bar, Reactions, Disclosures & Companion Rail ───────────── */
 
+.github-sticky-slot {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
 .github-detail-shell {
   display: flex;
   flex-direction: column;
@@ -3064,9 +3070,13 @@
   }
 }
 
-.github-pull > .github-sticky-slot,
+.github-pull > .github-sticky-slot {
+  margin-inline: var(--reading-inset, 0px);
+}
+
 .github-pull > .github-pull-header,
 .github-pull > .page-reading-column:has(> .tab-bar),
+.github-pull > .github-pull-body,
 .github-pull > .github-detail-layout,
 .github-pull > .github-detail-shell {
   margin-inline-start: var(--reading-inset, 0px);
@@ -3228,6 +3238,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3244,8 +3255,16 @@
 
 .github-rail-row > .actor-identity {
   min-width: 0;
+  overflow: hidden;
   font-weight: var(--weight-medium);
   color: var(--text);
+}
+
+.github-rail-row > .actor-identity > .actor-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .github-rail-item-title {
@@ -3294,6 +3313,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .github-rail-sublabel {
@@ -3333,9 +3353,6 @@
 }
 
 .github-sticky-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3503,6 +3520,17 @@
 
 .github-entity-mention-title {
   font-weight: var(--weight-bold);
+}
+
+.github-metadata-rail .github-entity-mention,
+.github-metadata-rail .github-entity-mention-link {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.github-metadata-rail .github-entity-mention-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .github-entity-mention-link:hover .github-entity-mention-title {
