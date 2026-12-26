@@ -90,6 +90,21 @@ route = "pulls-refresh"
 sidekick = "metabrowser.builtin_plugins.github.sidekick:pulls_refresh_handler"
 methods = ["POST"]
 
+# A filtered, sorted window of the repository's GitHub Issues catalog (open, closed, or
+# all) with facets, exact remote totals, and typed freshness, or Quick Search completions.
+# GET is strictly offline and runs no Git; catalog background work is started separately.
+[[data_hook]]
+route = "issues"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_handler"
+methods = ["GET"]
+
+# Start or join resumable Issues catalog warming (all open issues plus bounded newest-first
+# closed backfill), sharing the conditional /issues?per_page=1 probe with Pulls.
+[[data_hook]]
+route = "issues-refresh"
+sidekick = "metabrowser.builtin_plugins.github.sidekick:issues_refresh_handler"
+methods = ["POST"]
+
 # Optional native stack membership. Reads never discover tooling or contact GitHub.
 [[data_hook]]
 route = "stacks"

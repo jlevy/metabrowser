@@ -81,6 +81,7 @@ from tests.required_tools import needs_git
 from tests.test_cache_acquire import _allow_installed_git
 
 RECORDING = "github-pulls-panel-responses.json"
+FAILURES_RECORDING = "github-pulls-failures-responses.json"
 WINDOW_RECORDING = "github-pulls-catalog-window-responses.json"
 PREFIX_RECORDING = "github-pulls-catalog-prefix-responses.json"
 TRANSCRIPT = "cli-ui-github-pulls-panel.tryscript.md"
@@ -121,12 +122,21 @@ def _session_tags(recorded: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stored_once(recorded: dict[str, Any]) -> dict[str, Any]:
-    """*recorded* with each distinct window of rows written once; see the module docstring."""
+    """*recorded* with each distinct window of rows and facets written once; see the module docstring."""
 
     holder: dict[str, str] = {}
+    facet_holder: dict[str, str] = {}
     for name, answer in recorded.items():
         body = answer["body"]
-        if not isinstance(body, dict) or not isinstance(body.get("rows"), list) or not body["rows"]:
+        if not isinstance(body, dict):
+            continue
+        if isinstance(body.get("facets"), dict):
+            fkey = json.dumps(body["facets"], sort_keys=True)
+            if fkey in facet_holder:
+                body["facets"] = {"same_as": facet_holder[fkey]}
+            else:
+                facet_holder[fkey] = name
+        if not isinstance(body.get("rows"), list) or not body["rows"]:
             continue
         key = json.dumps(body["rows"])
         if key in holder:
@@ -595,15 +605,17 @@ def test_recording_is_what_a_served_mirror_answers(
     stored = _stored_once(recorded)
     windows = {name: answer for name, answer in stored.items() if name.startswith("large_")}
     prefix = {name: answer for name, answer in stored.items() if name.startswith("moved_")}
+    failures = {name: answer for name, answer in stored.items() if name.startswith("failed ")}
     lifecycle = {
         name: answer
         for name, answer in stored.items()
-        if name not in windows and name not in prefix
+        if name not in windows and name not in prefix and name not in failures
     }
-    assert len(lifecycle) + len(windows) + len(prefix) == len(stored)
+    assert len(lifecycle) + len(windows) + len(prefix) + len(failures) == len(stored)
     # Fixture metadata: provider work observed during the real server session, not API fields.
     lifecycle["provider_calls"] = provider_calls
     check_recording(RECORDING, lifecycle, transcript=TRANSCRIPT, indent=1)
+    check_recording(FAILURES_RECORDING, failures, transcript=TRANSCRIPT, indent=1)
     check_recording(WINDOW_RECORDING, windows, transcript=TRANSCRIPT, indent=1)
     check_recording(PREFIX_RECORDING, prefix, transcript=TRANSCRIPT, indent=1)
 
@@ -629,7 +641,7 @@ def test_a_held_key_asks_for_no_row_it_passes() -> None:
 def test_the_recording_holds_every_failure_the_plan_names() -> None:
     """Each typed state of the plan's table has a recorded answer the session plays."""
 
-    recording = read_recording(RECORDING)
+    recording = read_recording(FAILURES_RECORDING)
     for name in (
         "gh_missing",
         "gh_too_old",

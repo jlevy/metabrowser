@@ -3,13 +3,15 @@ tests/test_github_provider_shapes.py reads them. The digest is PROVIDER_SHAPES i
 src/metabrowser/builtin_plugins/github/provider_format.py, an input of the
 provider format's id: a store is shared only by builds with these shapes.
 
-shapes e6563e3aaade81f423649d7fb98022bd018c41f7df29873ba5ff1ade53ee1030
+shapes 9588cd6754e8c67c28271b6afe0eace0fabba4d458867d299e95fcef951dacae
 
 Kept, each with every model it holds:
 
   activity.RepoActivityPayload: a repository's activity, in its record
   contributors.ContributorProfile: a contributor's profile row
   contributors._ContributorsRefreshOp: the outcome of a contributors refresh
+  issue_catalog.IssueCatalogState: the issues catalog's checkpoint
+  issue_list.IssueListRow: an issue's row in the list
   provider_seed.StoreBirth: the record that a store was reset, format.json
   pull_catalog.CatalogRefreshTiming: how long a list refresh took
   pull_catalog.CatalogState: the catalog's checkpoint
@@ -103,6 +105,58 @@ contributors._ContributorsRefreshOp
   source: str
   stamp: pull_record.PullRefreshStamp
 
+issue_catalog.IssueCatalogState
+  config extra='forbid'
+  backfill_capped: bool = False
+  backfill_cursor: str | none = None
+  cached: dict[str, int] = (made when absent)
+  count_at: str
+  covered: dict[str, int] = (made when absent)
+  cursors: dict[str, str | none] = (made when absent)
+  delta_cursor: str | none = None
+  delta_started: bool = False
+  delta_started_at: str | none = None
+  delta_watermark: str | none = None
+  done: dict[str, bool] = (made when absent)
+  epoch: str = (made when absent)
+  fetched_at: str
+  generations: dict[str, int] = (made when absent)
+  has_issues_enabled: bool = True
+  prefix_heads: dict[str, tuple[str, int] | none] = (made when absent)
+  projection_version: int {ge=0, le=1} = 1
+  reader: str
+  repository_id: str
+  revision: int = 0
+  schema_version: literal[1] = 1
+  source: str
+  totals: dict[str, int] = (made when absent)
+  truncated: bool = False
+  watermark: str | none = None
+  checked after by _valid_checkpoint
+
+issue_list.IssueListRow
+  config extra='forbid'
+  assignees: tuple[metabrowser.objects.common.Actor, ...] {max_length=10} = ()
+  author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none = None
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] | none = None
+  author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
+  closed_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none = None
+  comments_count: int {ge=0} = 0
+  created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  issue_type: metabrowser.objects.common.IssueTypeSummary | none = None
+  labels: tuple[metabrowser.objects.common.Label, ...] {max_length=100} = ()
+  locked: bool = False
+  milestone: metabrowser.objects.common.MilestoneSummary | none = None
+  number: int {ge=1, le=9999999999}
+  pinned: bool = False
+  reactions_count: int {ge=0} = 0
+  state: literal['open', 'closed']
+  state_reason: literal['completed', 'not_planned', 'reopened', 'duplicate'] | none = None
+  sub_issues: metabrowser.objects.common.SubIssuesSummary | none = None
+  title: str {max_length=1024}
+  updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+
 metabrowser.objects.common.Actor
   config extra='forbid'
   avatar_url: str | none = None
@@ -117,6 +171,12 @@ metabrowser.objects.common.IssueTypeSummary
   description: (str | none) {max_length=512} = None
   name: str {max_length=128, min_length=1}
 
+metabrowser.objects.common.Label
+  config extra='forbid'
+  color: str {pattern='^[0-9a-f]{6}$'} | none = None
+  description: str | none = None
+  name: str {min_length=1}
+
 metabrowser.objects.common.MilestoneSummary
   config extra='forbid'
   closed_issues: (int | none) {ge=0} = None
@@ -125,6 +185,13 @@ metabrowser.objects.common.MilestoneSummary
   open_issues: (int | none) {ge=0} = None
   state: literal['open', 'closed']
   title: str {max_length=256, min_length=1}
+
+metabrowser.objects.common.SubIssuesSummary
+  config extra='forbid'
+  completed: int {ge=0}
+  percent_completed: int {ge=0, le=100}
+  total: int {ge=0}
+  checked after by _completed_within_total
 
 provider_seed.StoreBirth
   config extra='forbid'
@@ -154,7 +221,7 @@ pull_catalog.CatalogState
   fetched_at: str
   generations: dict[str, int] = (made when absent)
   prefix_heads: dict[str, tuple[str, int] | none] = (made when absent)
-  projection_version: int {ge=0, le=2} = 0
+  projection_version: int {ge=0, le=3} = 0
   reader: str
   repository_id: str
   revision: int = 0
@@ -260,21 +327,29 @@ pull_list.PullFileRow
 
 pull_list.PullListRow
   config extra='forbid'
+  assignees: tuple[metabrowser.objects.common.Actor, ...] {max_length=10} = ()
   author: str {pattern='^[A-Za-z0-9][A-Za-z0-9_\\[\\]-]{0,99}$'} | none
+  author_association: literal['owner', 'member', 'collaborator', 'contributor', 'first_timer', 'first_time_contributor', 'mannequin', 'none'] | none = None
   author_avatar_url: (str | none) {BeforeValidator avatar_url} = None
+  author_is_bot: bool = False
   base_ref: str {max_length=256}
   closed_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none
+  comments_count: int {ge=0} = 0
   created_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
   draft: bool
   head_oid: str {pattern='^[0-9a-f]{40}(?:[0-9a-f]{24})?$'} | none = None
   head_ref: str {max_length=256}
   head_repository: str {max_length=256} | none
-  labels: tuple[str {max_length=64}, ...] {max_length=100}
+  labels: tuple[metabrowser.objects.common.Label, ...] {max_length=100} = ()
   merged_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'} | none
+  milestone: metabrowser.objects.common.MilestoneSummary | none = None
   number: int {ge=1, le=9999999999}
+  reactions_count: int {ge=0} = 0
+  review_decision: literal['approved', 'changes_requested', 'review_required'] | none = None
   state: literal['open', 'closed']
   title: str {max_length=1024}
   updated_at: str {pattern='^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$'}
+  checked before by _coerce_legacy_labels on labels
 
 pull_record.Comparison
   config extra='forbid'

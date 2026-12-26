@@ -850,6 +850,21 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/github/issues",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugin/github/issues-refresh",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/github/labels",
       "methods": [
         "GET",
@@ -1379,7 +1394,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 123
+  "count": 125
 }
 ? 0
 ```

@@ -25,6 +25,7 @@ const recorded = Object.assign(
   {},
   ...[
     "github-pulls-panel-responses.json",
+    "github-pulls-failures-responses.json",
     "github-pulls-catalog-window-responses.json",
     "github-pulls-catalog-prefix-responses.json",
   ].map((name) => JSON.parse(fs.readFileSync(path.join(repoRoot, "tests/fixtures", name), "utf8"))),
@@ -39,6 +40,9 @@ const answers = Object.values(recorded).filter((answer) => answer.body?.rows !==
 const whole = answers.map((answer) => heldRows(answer.body.rows));
 for (const [index, answer] of answers.entries()) {
   answer.body.rows = whole[index];
+  if (answer.body.facets && typeof answer.body.facets.same_as === "string") {
+    answer.body.facets = recorded[answer.body.facets.same_as].body.facets;
+  }
 }
 const panelPath = path.join(repoRoot, "src/metabrowser/builtin_plugins/github/pulls-panel.js");
 // A list of changed files as the route answered it, for the row whose page is shown.

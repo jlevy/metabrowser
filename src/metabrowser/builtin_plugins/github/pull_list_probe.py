@@ -185,6 +185,38 @@ def _catalog_holds(repository: ListedRepository, first: FirstRow) -> bool:
     return row is not None and row.updated_at == first[1]
 
 
+def _issue_catalog_holds(
+    repository: ListedRepository, first: FirstRow
+) -> Literal["holds", "stale", "absent"]:
+    """Whether the Issues catalog of *repository* holds *first*, is behind it, or is absent."""
+    from metabrowser.builtin_plugins.github.issue_catalog import issue_catalog_member
+
+    state, row = issue_catalog_member(repository.home, repository.slug, first[0] if first else 1)
+    if state is None or state.source != repository.source:
+        return "absent"
+    if first is None:
+        return "holds" if state.totals["all"] == 0 else "stale"
+    return "holds" if (row is not None and row.updated_at == first[1]) else "stale"
+
+
+def _issue_catalog_fresh_through(repository: ListedRepository, stamp: str) -> bool:
+    """Whether the Issues catalog was synced at or past *stamp* (when a PR is newest)."""
+    from metabrowser.builtin_plugins.github.issue_catalog import read_issue_catalog
+
+    state = read_issue_catalog(repository.home, repository.slug)
+    if state is None or state.source != repository.source:
+        return False
+    # Prefer GitHub-to-GitHub server timestamps when available; only fall back to local
+    # ``fetched_at`` (with a lag/clock-skew margin) on repositories with zero issues.
+    if state.watermark is not None:
+        return state.watermark >= stamp
+    if state.totals["all"] == 0:
+        return pull_list.parse_stamp(state.fetched_at) - timedelta(
+            seconds=PULLS_LAG_S
+        ) >= pull_list.parse_stamp(stamp)
+    return False
+
+
 @dataclass(eq=False)
 class ListProbe:
     """One repository's list probe: its ETag, what it last found, and when it may run."""
@@ -195,6 +227,11 @@ class ListProbe:
     checked_at: str | None = None
     # A row the catalog lacks that no scan has been started for: a scan is due at once.
     saw: tuple[FirstRow] | None = field(default=None, repr=False)
+    # Parallel observation state for the Issues catalog, updated by the same conditional
+    # ``/issues?per_page=1`` probe with zero extra HTTP requests.
+    issue_checked_at: str | None = None
+    issue_saw: tuple[FirstRow] | None = field(default=None, repr=False)
+    _issue_scanned_for: tuple[FirstRow] | None = field(default=None, repr=False)
     # The ETag of each page's last answer, by path.
     _etags: dict[str, str] = field(default_factory=dict[str, str], repr=False)
     # The row the issues page's last ``200`` gave, and whether it is a pull request; and
@@ -234,6 +271,28 @@ class ListProbe:
         return self.checked_at is not None and now - pull_list.parse_stamp(
             self.checked_at
         ) <= timedelta(seconds=FRESHNESS_WINDOW_S)
+
+    def issue_vouches(self, now: datetime) -> bool:
+        """Whether the shared probe vouched for the Issues catalog within a freshness window."""
+
+        return self.issue_checked_at is not None and now - pull_list.parse_stamp(
+            self.issue_checked_at
+        ) <= timedelta(seconds=FRESHNESS_WINDOW_S)
+
+    def issue_due(self, now: datetime) -> bool:
+        """Whether the shared probe may start for an Issues ask at *now*."""
+
+        gap = max(self.gap_s(), FULL_REFRESH_S) if gh_budget.over_ceiling(now) else self.gap_s()
+        return not (
+            self.probing
+            or self.issue_saw is not None
+            or gh_budget.held_until(now) is not None
+            or (
+                self._failed is not None
+                and now - self._failed <= timedelta(seconds=FRESHNESS_WINDOW_S)
+            )
+            or (self._attempt is not None and now - self._attempt < timedelta(seconds=gap))
+        )
 
     def gap_s(self) -> float:
         """The least gap to the next probe: the floor, doubled for each paid idle probe
@@ -378,6 +437,8 @@ class ListProbe:
             self._pulls_settled = False
         assert self._newest is not None
         row, is_pull = self._newest
+        issue_newest_row = row
+        issue_is_pull = is_pull
         if row is not None and not is_pull:
             # An issue is newest, and a pull request may have changed just before it: the
             # pulls page says. Its answer may run ``PULLS_LAG_S`` behind such a change, so
@@ -393,6 +454,30 @@ class ListProbe:
                     self._newest_pull = (newest_pull[0],)
             assert self._newest_pull is not None
             row = self._newest_pull[0]
+        # Update Issues catalog observation from the same /issues?per_page=1 response.
+        issue_changed = False
+        if issue_newest_row is None or not issue_is_pull:
+            issue_held = (issue_newest_row,)
+            issue_status = await asyncio.to_thread(
+                _issue_catalog_holds, repository, issue_newest_row
+            )
+            if issue_status == "holds":
+                self._issue_scanned_for = None
+                if self.issue_checked_at is None or now > pull_list.parse_stamp(
+                    self.issue_checked_at
+                ):
+                    self.issue_checked_at = utc_stamp(now)
+            elif issue_status == "stale" and self._issue_scanned_for != issue_held:
+                self.issue_saw = issue_held
+                issue_changed = True
+        elif await asyncio.to_thread(_issue_catalog_fresh_through, repository, issue_newest_row[1]):
+            self._issue_scanned_for = None
+            if self.issue_checked_at is None or now > pull_list.parse_stamp(self.issue_checked_at):
+                self.issue_checked_at = utc_stamp(now)
+        else:
+            # A newer PR may mask an issue updated just before it; clear any earlier vouch
+            # so scan_is_due falls back to FRESHNESS_WINDOW_S instead of FULL_REFRESH_S.
+            self.issue_checked_at = None
         held = (row,)
         if await asyncio.to_thread(_catalog_holds, repository, row):
             self._scanned_for = None
@@ -402,7 +487,9 @@ class ListProbe:
         else:
             self.saw = held
             outcome = "changed"
-        self._paid_idle = self._paid_idle + 1 if paid and outcome != "changed" else 0
+        self._paid_idle = (
+            self._paid_idle + 1 if paid and outcome != "changed" and not issue_changed else 0
+        )
         return outcome
 
     def scan_started(self) -> None:
@@ -410,6 +497,12 @@ class ListProbe:
 
         if self.saw is not None:
             self._scanned_for, self.saw = self.saw, None
+
+    def issue_scan_started(self) -> None:
+        """An Issues delta scan starts now: the issue change a probe saw has had its scan."""
+
+        if self.issue_saw is not None:
+            self._issue_scanned_for, self.issue_saw = self.issue_saw, None
 
 
 _PROBES: WeakKeyDictionary[RefreshCoordinator, dict[str, ListProbe]] = WeakKeyDictionary()

@@ -39,7 +39,10 @@ process.emitWarning = (warning, ...rest) => {
 };
 const fixture = (name) =>
   JSON.parse(fs.readFileSync(path.join(root, "tests/fixtures", name), "utf8"));
-const panelRecorded = fixture("github-pulls-panel-responses.json");
+const panelRecorded = {
+  ...fixture("github-pulls-panel-responses.json"),
+  ...fixture("github-pulls-failures-responses.json"),
+};
 const pullRecorded = fixture("github-pull-page-responses.json");
 const stackRecorded = fixture("github-stack-responses.json");
 const NUMBER = pullRecorded.current.body.number;
@@ -53,6 +56,12 @@ const SUCCEEDED = { outcome: "succeeded", message: null, reset_at: null, at: AT 
 function listAnswer(name) {
   const body = structuredClone(panelRecorded[name].body);
   body.rows = Array.isArray(body.rows) ? body.rows.map((row) => JSON.parse(row)) : [];
+  if (body.facets && typeof body.facets === "object" && typeof body.facets.same_as === "string") {
+    const ref = panelRecorded[body.facets.same_as];
+    if (ref?.body?.facets) {
+      body.facets = structuredClone(ref.body.facets);
+    }
+  }
   return body;
 }
 

@@ -1286,6 +1286,9 @@ def publish_repo_metadata(
             continue
         if committed:
             _UNWRITTEN.written(repository)
+            from metabrowser.builtin_plugins.github.catalog_query import _clear_caches_for_source
+
+            _clear_caches_for_source(str(home), slug)
             for replaced_sha, old_mtime in replaced_blobs:
                 unlink_unreferenced_blob_best_effort(
                     home,
