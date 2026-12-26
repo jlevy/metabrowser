@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 34
+version: 35
 labels: []
 dependencies: []
 child_order_hints:
@@ -40,26 +40,25 @@ child_order_hints:
   - is-01marfj8h3knyen1a3hhpq10dj
   - is-01marfj967da4p1wz8r8f8m062
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T06:10:47.623Z
+updated_at: 2026-12-26T06:40:50.290Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
 ## Notes
 
-Root cause observed 2026-12-25 in live event log events-20261225T132345Z-p4947-000.jsonl: concurrent newer build wrote catalog schema 9 into shared cache while this branch reads up to schema 8, producing newer_cache across repo_metadata, contributors, pull_list, pull_record, and pull_files. Immediate UI fix implemented on mb-qh1j (Stack #1230 layer 3). Remaining: design spec (mb-3wyd), seamless refetch + multi-version cache isolation (mb-9oao), and full loading-honesty audit (mb-bpx2).
+Status, 2026-12-26.
 
+Merged to main, CI green at 19312d51b:
+- Stack: https://github.com/jlevy/metabrowser/pull/1228 (mb-svt7), https://github.com/jlevy/metabrowser/pull/1229 (mb-1wly), https://github.com/jlevy/metabrowser/pull/1231 (mb-qh1j)
+- https://github.com/jlevy/metabrowser/pull/1233 (mb-bpx2, mb-4yq3, mb-erj9, mb-oy3b), https://github.com/jlevy/metabrowser/pull/1234 (mb-ozr1), https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu)
+- https://github.com/jlevy/metabrowser/pull/1236 (mb-al2p, mb-ktdy, mb-3wyd: each saved-data format in a store of its own, with carry-over)
 
-Status, 2026-12-25 20:30 UTC.
+Open:
+- https://github.com/jlevy/metabrowser/pull/1237 (mb-re7w, mb-fonb, mb-1bv2, mb-alfm, mb-qker, part of mb-daji): CI green, draft until its loop fix is re-reviewed.
 
-Merged to main, CI green at b58ec20d4:
-- https://github.com/jlevy/metabrowser/pull/1228 (mb-svt7), https://github.com/jlevy/metabrowser/pull/1229 (mb-1wly), https://github.com/jlevy/metabrowser/pull/1231 (mb-qh1j, one Reset saved data for every view)
-- https://github.com/jlevy/metabrowser/pull/1233 (mb-bpx2, mb-4yq3, mb-erj9, mb-oy3b: loading placeholders only while work is in flight)
-- https://github.com/jlevy/metabrowser/pull/1234 (mb-ozr1: test race that turned main red)
+Done locally, each to become a PR in this order after 1237:
+- work/refresh-2: mb-jphr, mb-mt16
+- work/cache-tidy: mb-9d6t, mb-x286, mb-4esl (in review)
+- work/pool-close: mb-52ra (being fixed)
 
-Not merged:
-- https://github.com/jlevy/metabrowser/pull/1235 (mb-e3uu): on hold for a technical ruling; see that bead.
-- Cache isolation Phase 1 and the carry-over of older saved data (mb-al2p, mb-ktdy): draft https://github.com/jlevy/metabrowser/pull/1236 holds the committed half; see those beads.
-
-Not started: mb-tqjx, mb-g4x2, mb-f6f6, mb-6f7f, mb-mt16, mb-yy3a, mb-bt1x, mb-2pyo.
-Decisions for the maintainer: mb-h6kq, mb-kju1.
-Lesson: three wrong conclusions in mb-e3uu came from test stubs that answer unlike the server. Claims about behaviour now have to say whether they were seen in a rig, against the real server, or in a real browser.
+Waiting on the owner: whether saved data of a format unused for 30 days is deleted (mb-kju1, T4 and T5); mb-g4x2 and mb-tqjx are held for that answer. Decisions to review: mb-h6kq, mb-kju1, mb-alfm.
