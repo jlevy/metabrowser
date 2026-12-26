@@ -1572,9 +1572,9 @@ null when nothing names it.
 
 ## Unanswered Requests
 
-The Issues list and an issue’s page read their own routes instead of an object-store
-projection, so what a request of theirs that brings no answer means is decided in their
-controllers.
+The Issues list, an issue’s page, and a pull request’s Commits tab read their own routes
+instead of an object-store projection, so what a request of theirs that brings no answer
+means is decided in their controllers.
 
 - **What was not read is not said to be empty.** The Issues list
   (`createIssuesController` in `issues-panel.js`, one for the `/issues` page and one for
@@ -1591,6 +1591,8 @@ controllers.
   lose it. Rows stay under a failure while they answer the chosen filter: those of
   another, whose own read ended without an answer, are not shown under it.
   Clearing the saved data ends the list’s requests, which is no failure.
+  The Commits tab (`mountPullCommitsView` in `pull-commits-view.js`) says whether its
+  read or its ask failed, and its Retry makes that request again.
 - **An unanswered read is read again, ever less often.** Every read of the list ends by
   arming the next it waits for (`scheduleRead`), so a poll that failed does not end the
   polling, and a list whose job ended meanwhile is current soon after the server can say
@@ -1601,6 +1603,9 @@ controllers.
   makes the read the timer would have made.
   A list nobody looks at, on a hidden page or behind another tab, reads nothing and
   reads at once when it is looked at again.
+  The Commits tab reads by the same rule (its own `scheduleRead`), and reads a job until
+  it ends: past `QUICK_POLLS` reads, every `UNANSWERED_READ_MAX_MS`, for a job that
+  fetches GitHub’s pages can outlast them.
 - **An ask that brought nothing is made again in time.** A pull request’s page and an
   issue’s page each ask by themselves for a record that has gone stale, and their
   envelopes name no hold.
@@ -1619,18 +1624,24 @@ controllers.
   An issue that is not saved is fetched by the page that opened it: an attempt that
   failed leaves the next to the reader’s Fetch, as on a pull request’s page, and an ask
   that left no attempt behind is made again.
+  The Commits tab asks by itself once for each head it shows, and an ask that failed
+  leaves the next to the reader’s Retry.
 - **Every request has a deadline that ends it.** The list’s views send theirs through
   `issuesRequest`, under the plugin’s allowance for metadata
   (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), and an issue’s page its
   own through `issueRequest`, under the record’s (`RECORD_RESPONSE_TIMEOUT_MS`), each
   with the body included.
+  The Commits tab’s (`COMMITS_RESPONSE_TIMEOUT_MS`) is longer, for the server may first
+  run Git to list a pull request it holds locally.
   The deadline ends the request itself, so one the server never answers gives its
   connection back, and what waits for its end goes on.
 
 `tests/dom/github-issues-unanswered-session.js`
-(`cli-ui-github-issues-unanswered.tryscript.md`) and
+(`cli-ui-github-issues-unanswered.tryscript.md`),
 `tests/dom/github-issue-unanswered-session.js`
-(`cli-ui-github-issue-unanswered.tryscript.md`) tell each case on a recorded clock.
+(`cli-ui-github-issue-unanswered.tryscript.md`), and the part `unanswered` of
+`tests/dom/github-pull-commits-session.js` (`cli-ui-github-pull-commits.tryscript.md`)
+tell each case on a recorded clock.
 
 ## Background Prefetch
 

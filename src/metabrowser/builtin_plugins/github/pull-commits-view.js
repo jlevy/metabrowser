@@ -19,14 +19,30 @@ import {
   isPlainClick,
   pullAge,
 } from "./github-ui.js";
+import { nextReadMs, UNANSWERED_READ_MAX_MS } from "./operational-requests.js";
 
 export const PULL_COMMITS_ROUTE = "/api/plugin/github/pull-commits";
 export const PULL_COMMITS_REFRESH_ROUTE = "/api/plugin/github/pull-commits-refresh";
 export const PULL_COMMIT_COMPARISON_ROUTE = "/api/plugin/github/pull-commit-comparison";
 
+// How often a job that saves the list is read. One that only runs Git ends soon, so the
+// first reads come quickly. One that reads GitHub's pages can outlast QUICK_POLLS of them,
+// which take over a minute, and is then read every `UNANSWERED_READ_MAX_MS` until it ends.
 const POLL_BASE_MS = 350;
 const POLL_MAX_MS = 2000;
-const MAX_POLL_STEPS = 40;
+const QUICK_POLLS = 40;
+// How long the view waits for one answer of its routes. Neither waits for GitHub: a read
+// answers from what is saved, and an ask once its job is admitted. What either can wait
+// for is the store (`SEED_READ_WAIT_S`, provider_seed.py, and `BUSY_TIMEOUT_MS`,
+// cache/local_sqlite.py) and the Git that lists a pull request held locally
+// (`LOCAL_COMMITS_TIMEOUT_S`, pull_commits.py), which an ask that starts no job can run
+// twice. `tests/test_github_pull_commits.py` counts Git's runs on each route and holds
+// this above all of them together.
+//
+// Measured 2026-12-26 (Linux, 4 CPUs, a load of 7): with no list saved, 600 answers of each
+// route on the real server took 59 ms at most. Git took 3 s to list 180 commits of this
+// repository, so the first read of a long pull request takes seconds with nothing lost.
+const COMMITS_RESPONSE_TIMEOUT_MS = 60_000;
 const FULL_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const SHA1_EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const SHA256_EMPTY_TREE = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
@@ -603,15 +619,18 @@ export function mountPullCommitsView(host, options) {
   let etag = "";
   let selectedSha = (options.initialCommitSha ?? "").trim().toLowerCase();
   let refreshAsked = false;
-  /** @type {string | null} */
-  let postErrorNotice = null;
+  // What the last request failed at, and what the reader's Retry does about it.
+  /** @type {{notice: string, again: () => void} | null} */
+  let failed = null;
   let disposed = false;
-  /** @type {ReturnType<typeof setTimeout> | null} */
+  // The view's one request on its way, which ends when another is sent.
+  /** @type {{asks: boolean, end: AbortController} | null} */
+  let sent = null;
+  // The reads in a row that brought no answer.
+  let unanswered = 0;
+  /** @type {number | null} */
   let pollTimer = null;
-  let pollSteps = 0;
-  let requestSeq = 0;
-  /** @type {AbortController | null} */
-  let activeGetAbort = null;
+  let polls = 0;
   /** @type {{dispose?: () => void} | null} */
   let diffHandle = null;
   let diffCommitSha = "";
@@ -663,11 +682,21 @@ export function mountPullCommitsView(host, options) {
       },
       { signal: abort.signal },
     );
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        clearPoll();
+        if (!document.hidden && sent === null && awaitsRead()) {
+          void fetchCommits();
+        }
+      },
+      { signal: abort.signal },
+    );
   }
 
   function clearPoll() {
     if (pollTimer !== null) {
-      clearTimeout(pollTimer);
+      window.clearTimeout(pollTimer);
       pollTimer = null;
     }
   }
@@ -874,10 +903,7 @@ export function mountPullCommitsView(host, options) {
    */
   function buildListView(desc) {
     const root = h("div", { class: "page-reading-column github-pull-commits-page" });
-    if (
-      postErrorNotice === null &&
-      (desc.state === "pending" || (envelope?.refreshing && desc.total === 0))
-    ) {
+    if (desc.total === 0 && awaitsList(desc)) {
       listRowCache.clear();
       root.append(
         h("div", { class: "github-commits-status", role: "status" }, [
@@ -887,20 +913,18 @@ export function mountPullCommitsView(host, options) {
       return root;
     }
 
-    const activeNotice = postErrorNotice ?? desc.noticeText;
+    const activeNotice = failed?.notice ?? desc.noticeText;
     const isFailure =
-      postErrorNotice !== null ||
+      failed !== null ||
       Boolean(envelope?.last_refresh && envelope.last_refresh.outcome !== "succeeded");
     if (activeNotice) {
       /** @type {Array<Node | string | null>} */
       const parts = [activeNotice];
-      if (desc.canRetry || postErrorNotice !== null) {
+      if (desc.canRetry || failed !== null) {
         const retryBtn = h("button", { type: "button", class: "btn github-commits-retry-btn" }, [
           isFailure ? "Retry" : envelope?.state === "absent" ? "Fetch commits" : "Retry",
         ]);
-        retryBtn.addEventListener("click", () => {
-          void triggerRefresh(true);
-        });
+        retryBtn.addEventListener("click", retry);
         parts.push(" ", retryBtn);
       }
       root.append(
@@ -1137,7 +1161,7 @@ export function mountPullCommitsView(host, options) {
     detailHeaderSlot = headerSlot;
     root.append(headerSlot);
 
-    if (desc.state === "pending" && desc.selected === null && postErrorNotice === null) {
+    if (desc.selected === null && desc.state !== "current" && awaitsList(desc)) {
       root.append(
         h("div", { class: "page-reading-column github-commits-status", role: "status" }, [
           mb.createLoadingProgress("missing", "Reading commit"),
@@ -1148,24 +1172,22 @@ export function mountPullCommitsView(host, options) {
 
     if (desc.selected === null) {
       const msg =
-        postErrorNotice ??
+        failed?.notice ??
         (desc.missingSelectedSha
           ? "This commit is not part of this pull request."
           : (desc.noticeText ?? "Commit details are not available yet."));
       const retryBtn =
-        postErrorNotice !== null
+        failed !== null
           ? h("button", { class: "btn github-pull-retry", type: "button" }, ["Retry"])
           : null;
-      if (retryBtn !== null) {
-        retryBtn.addEventListener("click", () => void triggerRefresh(true));
-      }
+      retryBtn?.addEventListener("click", retry);
       root.append(
         h("div", { class: "page-reading-column" }, [
           h(
             "div",
             {
               class: "notice github-pull-notice",
-              "data-severity": postErrorNotice ? "error" : "warning",
+              "data-severity": failed !== null ? "error" : "warning",
               role: "status",
             },
             [h("span", {}, [msg]), retryBtn ? " " : null, retryBtn],
@@ -1222,8 +1244,8 @@ export function mountPullCommitsView(host, options) {
       const headChecks = envelope?.head_checks ?? null;
       const listSig = JSON.stringify([
         desc.state,
-        envelope?.refreshing ?? false,
-        postErrorNotice,
+        awaitsList(desc),
+        failed?.notice,
         desc.noticeText,
         desc.cappedNote,
         desc.canRetry,
@@ -1265,143 +1287,180 @@ export function mountPullCommitsView(host, options) {
     }
   }
 
-  function schedulePoll() {
+  /**
+   * Whether a request or a job is bringing the list, with no failure to say instead.
+   *
+   * @param {PullCommitsViewDescription} desc
+   */
+  function awaitsList(desc) {
+    return (
+      failed === null &&
+      (desc.state === "pending" || envelope?.refreshing === true || sent?.asks === true)
+    );
+  }
+
+  /** Whether the list has a read to wait for: an answer at all, or the end of its job. */
+  function awaitsRead() {
+    return unanswered > 0 || envelope?.refreshing === true;
+  }
+
+  /**
+   * Arm the next read the list waits for. Every request of the view ends in it, so one with
+   * no answer ends no polling, and only a page somebody looks at reads.
+   */
+  function scheduleRead() {
     clearPoll();
-    if (disposed || pollSteps >= MAX_POLL_STEPS) {
+    if (disposed || document.hidden || !awaitsRead()) {
       return;
     }
-    const delay = Math.min(POLL_MAX_MS, POLL_BASE_MS * 2 ** Math.min(pollSteps, 3));
-    pollSteps += 1;
-    pollTimer = setTimeout(() => {
-      pollTimer = null;
-      void fetchCommits();
-    }, delay);
+    const pollMs =
+      polls < QUICK_POLLS
+        ? Math.min(POLL_MAX_MS, POLL_BASE_MS * 2 ** polls)
+        : UNANSWERED_READ_MAX_MS;
+    polls += 1;
+    pollTimer = window.setTimeout(
+      () => {
+        pollTimer = null;
+        void fetchCommits();
+      },
+      nextReadMs(pollMs, unanswered),
+    );
+  }
+
+  /**
+   * Send the view's next request, in place of the one on its way and of the read that
+   * waits. Its deadline ends the request itself, its body included.
+   *
+   * @param {string} route
+   * @param {{method: "GET" | "POST", headers: Record<string, string>, body?: string}} init
+   * @returns {Promise<{status: number, etag: string, body: any} | null | undefined>} The
+   *   answer, null when there was none, or undefined once another request or the view's end
+   *   has taken its place.
+   */
+  async function send(route, init) {
+    clearPoll();
+    sent?.end.abort();
+    const own = { asks: init.method === "POST", end: new AbortController() };
+    sent = own;
+    const answer = await mb.errors
+      .withRequestDeadline(
+        async (signal) => {
+          const response = await fetch(route, { ...init, cache: "no-store", signal });
+          return {
+            status: response.status,
+            etag: response.headers.get("etag") ?? "",
+            body: response.ok ? await response.json() : null,
+          };
+        },
+        { owner: own.end.signal, timeoutMs: COMMITS_RESPONSE_TIMEOUT_MS },
+      )
+      .catch(() => null);
+    if (disposed || sent !== own) {
+      return undefined;
+    }
+    sent = null;
+    return answer;
   }
 
   /**
    * Request a single-flight refresh of PR `#n`'s commits list.
    *
-   * @param {boolean} [retry]
+   * @param {boolean} [asReader]
    */
-  async function triggerRefresh(retry = false) {
+  async function triggerRefresh(asReader = false) {
     if (disposed) {
       return;
     }
     refreshAsked = true;
-    pollSteps = 0;
-    postErrorNotice = null;
-    activeGetAbort?.abort();
-    activeGetAbort = null;
-    const seq = ++requestSeq;
-    try {
-      const response = await fetch(PULL_COMMITS_REFRESH_ROUTE, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ number, ...(retry ? { retry: true } : {}) }),
-        signal: abort.signal,
-      });
-      if (disposed || seq !== requestSeq) {
-        return;
-      }
-      if (response.ok) {
-        const body = await response.json();
-        if (disposed || seq !== requestSeq) {
-          return;
-        }
-        if (body && typeof body === "object" && body.commits) {
-          // Clear cached ETag so the next conditional GET never matches a pre-refresh response.
-          etag = "";
-          envelope = /** @type {PullCommitsEnvelope} */ (body.commits);
-          paint();
-        }
-        if (body?.refresh === "started" || body?.refresh === "joined" || envelope?.refreshing) {
-          schedulePoll();
-        }
-      } else {
-        postErrorNotice =
-          response.status === 429
-            ? "Too many requests are running; try again shortly."
-            : "Could not start refreshing commits; try again.";
-        paint();
-      }
-    } catch {
-      if (!disposed && seq === requestSeq && !abort.signal.aborted && envelope === null) {
-        postErrorNotice = "Could not start refreshing commits; try again.";
-        paint();
-      }
+    polls = 0;
+    failed = null;
+    const asked = send(PULL_COMMITS_REFRESH_ROUTE, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ number, ...(asReader ? { retry: true } : {}) }),
+    });
+    paint();
+    const answer = await asked;
+    if (answer === undefined) {
+      return;
     }
+    if (answer?.body?.commits) {
+      // Clear cached ETag so the next conditional GET never matches a pre-refresh response.
+      etag = "";
+      envelope = /** @type {PullCommitsEnvelope} */ (answer.body.commits);
+      unanswered = 0;
+    } else {
+      failed = {
+        notice:
+          answer?.status === 429
+            ? "Too many requests are running; try again shortly."
+            : "Could not start refreshing commits; try again.",
+        again: () => void triggerRefresh(true),
+      };
+    }
+    paint();
+    scheduleRead();
   }
 
   async function fetchCommits() {
     if (disposed) {
       return;
     }
-    activeGetAbort?.abort();
-    const getAbort = new AbortController();
-    activeGetAbort = getAbort;
-    const onParentAbort = () => getAbort.abort();
-    abort.signal.addEventListener("abort", onParentAbort, { once: true });
-    const seq = ++requestSeq;
-    try {
-      /** @type {Record<string, string>} */
-      const headers = {};
-      if (etag) {
-        headers["if-none-match"] = etag;
-      }
-      const route = `${PULL_COMMITS_ROUTE}?number=${encodeURIComponent(String(number))}`;
-      const response = await fetch(route, {
-        method: "GET",
-        headers,
-        cache: "no-store",
-        signal: getAbort.signal,
-      });
-      if (disposed || seq !== requestSeq) {
-        return;
-      }
-      if (response.status === 200) {
-        etag = response.headers.get("etag") ?? "";
-        postErrorNotice = null;
-        envelope = /** @type {PullCommitsEnvelope} */ (await response.json());
-        if (disposed || seq !== requestSeq) {
-          return;
-        }
-        paint();
-      } else if (response.status !== 304 && envelope === null) {
-        postErrorNotice = "Could not load pull request commits.";
-        paint();
-      }
-      resolveSettled();
-      if (envelope !== null) {
-        if (envelope.refreshing) {
-          schedulePoll();
-        } else if (
-          !refreshAsked &&
-          envelope.reason !== "not_github" &&
-          (envelope.state === "absent" || envelope.state === "stale")
-        ) {
-          void triggerRefresh(false);
-        }
-      }
-    } catch {
-      if (!disposed && seq === requestSeq && !getAbort.signal.aborted && envelope === null) {
-        postErrorNotice = "Could not load pull request commits.";
-        paint();
-      }
-      resolveSettled();
-    } finally {
-      abort.signal.removeEventListener("abort", onParentAbort);
-      if (activeGetAbort === getAbort) {
-        activeGetAbort = null;
-      }
+    const answer = await send(
+      `${PULL_COMMITS_ROUTE}?number=${encodeURIComponent(String(number))}`,
+      { method: "GET", headers: etag ? { "if-none-match": etag } : {} },
+    );
+    if (answer === undefined) {
+      return;
+    }
+    if (answer?.status === 200) {
+      etag = answer.etag;
+      envelope = /** @type {PullCommitsEnvelope} */ (answer.body);
+    }
+    if (answer?.status === 200 || answer?.status === 304) {
+      unanswered = 0;
+      failed = null;
+    } else {
+      unanswered += 1;
+      failed = { notice: "Could not load pull request commits.", again: readAgain };
+    }
+    paint();
+    resolveSettled();
+    if (
+      failed === null &&
+      envelope !== null &&
+      !envelope.refreshing &&
+      !refreshAsked &&
+      envelope.reason !== "not_github" &&
+      (envelope.state === "absent" || envelope.state === "stale")
+    ) {
+      void triggerRefresh(false);
+    } else {
+      scheduleRead();
+    }
+  }
+
+  /** The reader's Retry of a read: the read the timer would have made, shown on its way. */
+  function readAgain() {
+    failed = null;
+    const read = fetchCommits();
+    paint();
+    void read;
+  }
+
+  /** What the notice's button does: again what failed, or else ask for the list. */
+  function retry() {
+    if (failed !== null) {
+      failed.again();
+    } else {
+      void triggerRefresh(true);
     }
   }
 
   function reload() {
     refreshAsked = false;
     etag = "";
-    pollSteps = 0;
-    clearPoll();
+    polls = 0;
     return fetchCommits();
   }
 
@@ -1411,8 +1470,8 @@ export function mountPullCommitsView(host, options) {
     }
     disposed = true;
     clearPoll();
-    activeGetAbort?.abort();
-    activeGetAbort = null;
+    sent?.end.abort();
+    sent = null;
     disposeCommitDiff();
     listRowCache.clear();
     abort.abort();

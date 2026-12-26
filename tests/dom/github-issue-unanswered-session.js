@@ -17,13 +17,10 @@ const { pathToFileURL } = require("node:url");
 const { createClock, iso, settle } = require("./github-refresh-recorded-server.js");
 const { clockDeadlines } = require("./request-deadlines.js");
 const { createSdkSandbox } = require("./sdk-sandbox.js");
+const { FAULTS, recordRequests, response, UNFINISHED } = require("./unanswered-requests.js");
 
 const githubDir = path.resolve(__dirname, "../../src/metabrowser/builtin_plugins/github");
 
-/** The ways a server that cannot answer is met. */
-const FAULTS = ["refused", "answered 500", "never answered"];
-/** The one more there is for what an answer carries: its body never ends. */
-const UNFINISHED = "never finished";
 /** How long an answer of the recorded server is fresh, and an attempt that failed holds. */
 const WINDOW_MS = 60_000;
 /** How long a refresh job of the recorded server runs. */
@@ -42,22 +39,16 @@ const NEXT_ASK_ENDS_S = 95;
  * `changed`. An ask by itself for a changed issue starts a job, and for an old one a probe,
  * which leaves no trace when it fails; within a window of an attempt that failed, and under
  * a rate limit, it is not due. `github` is how GitHub answers either: with the issue, or as
- * the outcome an attempt ends with. While `fault` is set, the requests `faulty` names get
- * no answer of the routes'.
+ * the outcome an attempt ends with.
  */
 function createServer({ clock, bounded }) {
-  const server = {
+  const server = Object.assign(recordRequests({ clock, bounded }), {
     github: "answers",
     limitLifts: Number.NaN,
-    /** @type {string | null} */
-    fault: null,
-    faulty: (_request) => true,
-    log: /** @type {{at: number, method: string, line: string}[]} */ ([]),
-    from: clock.now(),
     saved: true,
     changed: false,
     checkedAt: clock.now() - 10 * WINDOW_MS,
-  };
+  });
   let revision = 1;
   let running = false;
   /** @type {{outcome: string, message: null, reset_at: string | null, at: string} | null} */
@@ -138,25 +129,6 @@ function createServer({ clock, bounded }) {
     return "started";
   }
 
-  const response = (status, body, etag = null) => ({
-    ok: status >= 200 && status < 300,
-    status,
-    headers: {
-      get: (name) =>
-        name === "etag"
-          ? etag
-          : name === "x-metabrowser-verified" && server.saved
-            ? `fetch ${iso(server.checkedAt)}`
-            : null,
-    },
-    json: async () => {
-      if (body === undefined) {
-        throw new SyntaxError("Unexpected token 'S', \"Server got \"... is not valid JSON");
-      }
-      return body;
-    },
-  });
-
   async function fetch(url, init = {}) {
     const method = init.method ?? "GET";
     const route = String(url).replace("/api/plugin/github/", "").split("?")[0];
@@ -167,31 +139,10 @@ function createServer({ clock, bounded }) {
     const body = init.body ? JSON.parse(String(init.body)) : null;
     const what = method === "GET" ? "read" : body.retry ? "ask, as the reader" : "ask by itself";
     const signal = init.signal ?? null;
-    const note = (line) => {
-      const at = (clock.now() - server.from) / 1000;
-      server.log.push({ at, method, line: `${String(at).padStart(4)} s ${line}` });
-    };
-    const say = (outcome) =>
-      note(`${what}${bounded(signal) ? "" : " (no deadline)"} -> ${outcome.replace("_", " ")}`);
-    if (server.fault !== null && server.faulty({ method, route })) {
-      say(server.fault);
-      if (server.fault === "refused") {
-        throw new TypeError("Failed to fetch");
-      }
-      if (server.fault === "answered 500") {
-        return response(500, undefined);
-      }
-      const nothing = new Promise((_resolve, reject) => {
-        signal?.addEventListener(
-          "abort",
-          () => {
-            note(`given up: ${what}`);
-            reject(signal.reason);
-          },
-          { once: true },
-        );
-      });
-      return server.fault === UNFINISHED ? { ...response(200), json: () => nothing } : nothing;
+    const say = (outcome) => server.sent(what, signal, outcome.replace("_", " "));
+    const none = server.unanswered({ method, route }, what, signal);
+    if (none !== null) {
+      return none;
     }
     if (method === "POST") {
       const refresh = ask(body.retry === true);
@@ -211,12 +162,16 @@ function createServer({ clock, bounded }) {
       answer.record_revision,
       answer.last_refresh,
     ]);
+    const headers = {
+      etag,
+      ...(server.saved ? { "x-metabrowser-verified": `fetch ${iso(server.checkedAt)}` } : {}),
+    };
     if (init.headers?.["If-None-Match"] === etag) {
       say("304");
-      return response(304, null, etag);
+      return response(304, null, headers);
     }
     say(answer.state);
-    return response(200, answer, etag);
+    return response(200, answer, headers);
   }
 
   return Object.assign(server, { endJob, fetch });
@@ -277,7 +232,7 @@ async function createTeller() {
       /** The same of a long wait: its reads counted, and the second of each ask. */
       sum() {
         const sent = server.log.splice(0).filter(({ line }) => !line.includes("given up"));
-        const asks = sent.filter(({ method }) => method === "POST");
+        const asks = sent.filter(({ line }) => line.includes(" ask"));
         return {
           reads: sent.length - asks.length,
           asks_at_s: asks.map(({ at }) => at).join(" "),

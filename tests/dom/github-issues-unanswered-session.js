@@ -17,9 +17,8 @@
 
 const { collectByClass, makeIssueObject, openPage } = require("./github-issues-page-session.js");
 const { createClock, settle } = require("./github-refresh-recorded-server.js");
+const { FAULTS, recordRequests, response } = require("./unanswered-requests.js");
 
-/** The three ways a server that cannot answer is met. */
-const FAULTS = ["refused", "answered 500", "never answered"];
 /** Past the deadline of a request never answered, so a scene after it sees its end. */
 const REQUEST_ENDS_S = 11;
 /** Past the list's next poll while a job runs. */
@@ -35,22 +34,16 @@ const JOB_ENDS_S = 5;
  * nobody counted. A job is found running by the next `jobReads` reads and has then saved
  * the list, or, while `jobsFail`, could not reach GitHub. `open` is how many open issues
  * there are, which a read gets a window of; `closed` is how many closed ones GitHub counts,
- * and how many of them a job has read. While `fault` is set, the requests `faulty` names get
- * no answer of the routes'.
+ * and how many of them a job has read.
  */
 function createServer({ clock, bounded }) {
-  const server = {
+  const server = Object.assign(recordRequests({ clock, bounded }), {
     saved: false,
     jobReads: 1,
     jobsFail: false,
     open: 2,
     closed: { github: 1, read: 1 },
-    /** @type {string | null} */
-    fault: null,
-    faulty: (_request) => true,
-    log: /** @type {string[]} */ ([]),
-    from: clock.now(),
-  };
+  });
   let running = 0;
   /** @type {Record<string, unknown> | null} */
   let failure = null;
@@ -115,19 +108,6 @@ function createServer({ clock, bounded }) {
     };
   }
 
-  const response = (status, body, etag = null) => ({
-    ok: status >= 200 && status < 300,
-    status,
-    headers: { get: (name) => (name === "etag" ? etag : null) },
-    json: async () => {
-      if (body === undefined) {
-        throw new SyntaxError("Unexpected token 'S', \"Server got \"... is not valid JSON");
-      }
-      return body;
-    },
-  });
-  const seconds = () => `${String((clock.now() - server.from) / 1000).padStart(3)} s`;
-
   async function fetch(url, init = {}) {
     const method = init.method ?? "GET";
     const { pathname, searchParams } = new URL(String(url), "http://localhost");
@@ -139,34 +119,16 @@ function createServer({ clock, bounded }) {
     if (route === "cache-clear") {
       server.saved = false;
       running = 0;
-      server.log.push(`${seconds()} the saved data is cleared`);
+      server.note("the saved data is cleared");
       return response(200, {});
     }
     const body = init.body ? JSON.parse(String(init.body)) : null;
     const asked = `${method} ${route} ${method === "GET" ? state : body.retry ? "by the reader" : "by itself"}`;
     const signal = init.signal ?? null;
-    const say = (outcome) =>
-      server.log.push(
-        `${seconds()} ${asked}${bounded(signal) ? "" : " (no deadline)"} -> ${outcome}`,
-      );
-    if (server.fault !== null && server.faulty({ method, route, state })) {
-      say(server.fault);
-      if (server.fault === "refused") {
-        throw new TypeError("Failed to fetch");
-      }
-      if (server.fault === "answered 500") {
-        return response(500, undefined);
-      }
-      return new Promise((_resolve, reject) => {
-        signal?.addEventListener(
-          "abort",
-          () => {
-            server.log.push(`${seconds()} given up: ${asked}`);
-            reject(signal.reason);
-          },
-          { once: true },
-        );
-      });
+    const say = (outcome) => server.sent(asked, signal, outcome);
+    const none = server.unanswered({ method, route, state }, asked, signal);
+    if (none !== null) {
+      return none;
     }
     if (method === "POST") {
       const joined = running > 0;
@@ -194,10 +156,10 @@ function createServer({ clock, bounded }) {
     const etag = JSON.stringify([answer.state, answer.refreshing, state, limit, after]);
     if (init.headers?.["if-none-match"] === etag) {
       say("304");
-      return response(304, null, etag);
+      return response(304, null, { etag });
     }
     say(answer.state);
-    return response(200, answer, etag);
+    return response(200, answer, { etag });
   }
 
   return Object.assign(server, { fetch });
@@ -334,7 +296,7 @@ async function createTeller() {
       const button = retryButton();
       const rows = view.rows();
       return {
-        asked: server.log.splice(0),
+        asked: server.log.splice(0).map(({ line }) => line),
         counts: view.counts() || undefined,
         notice: told ? text(collectByClass(told, "mb-refreshing-muted")[0]) : undefined,
         retry: button && (button.getAttribute("aria-disabled") === "true" ? "waiting" : "ready"),

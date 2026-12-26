@@ -30,9 +30,9 @@ $ node tests/dom/github-issue-unanswered-session.js
       "the_issue": "was changed",
       "first": {
         "asked": [
-          "   0 s read -> stale",
-          " 0.5 s ask by itself -> started",
-          " 1.5 s read -> stale"
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> started",
+          "1.5 s read -> stale"
         ],
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -59,8 +59,8 @@ $ node tests/dom/github-issue-unanswered-session.js
       "the_issue": "is old",
       "first": {
         "asked": [
-          "   0 s read -> stale",
-          " 0.5 s ask by itself -> not due"
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> not due"
         ],
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -87,8 +87,8 @@ $ node tests/dom/github-issue-unanswered-session.js
       "fault": "refused",
       "first": {
         "asked": [
-          "   0 s read -> stale",
-          " 0.5 s ask by itself -> refused"
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> refused"
         ],
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -114,8 +114,8 @@ $ node tests/dom/github-issue-unanswered-session.js
       "fault": "answered 500",
       "first": {
         "asked": [
-          "   0 s read -> stale",
-          " 0.5 s ask by itself -> answered 500"
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> answered 500"
         ],
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -141,9 +141,9 @@ $ node tests/dom/github-issue-unanswered-session.js
       "fault": "never answered",
       "first": {
         "asked": [
-          "   0 s read -> stale",
-          " 0.5 s ask by itself -> never answered",
-          "  30 s read -> 304",
+          "  0 s read -> stale",
+          "0.5 s ask by itself -> never answered",
+          " 30 s read -> 304",
           "30.5 s given up: ask by itself"
         ],
         "state": "stale",
@@ -337,9 +337,9 @@ $ node tests/dom/github-issue-unanswered-session.js
   "it opens after nobody was signed in": {
     "opened": {
       "asked": [
-        "   0 s read -> stale",
-        " 0.5 s ask by itself -> started",
-        " 1.5 s read -> current"
+        "  0 s read -> stale",
+        "0.5 s ask by itself -> started",
+        "1.5 s read -> current"
       ],
       "state": "current",
       "issue": "Issue, edition 2",
@@ -456,7 +456,7 @@ $ node tests/dom/github-issue-unanswered-session.js
       },
       "back": {
         "asked": [
-          " 605 s read -> 304",
+          "605 s read -> 304",
           "605.5 s ask by itself -> started",
           "606.5 s read -> current"
         ],
@@ -477,7 +477,7 @@ $ node tests/dom/github-issue-unanswered-session.js
       },
       "back": {
         "asked": [
-          " 605 s read -> 304",
+          "605 s read -> 304",
           "605.5 s ask by itself -> started",
           "606.5 s read -> current"
         ],
@@ -490,9 +490,9 @@ $ node tests/dom/github-issue-unanswered-session.js
   "it changes again soon after the page's ask": {
     "first": {
       "asked": [
-        "   0 s read -> stale",
-        " 0.5 s ask by itself -> started",
-        " 1.5 s read -> current"
+        "  0 s read -> stale",
+        "0.5 s ask by itself -> started",
+        "1.5 s read -> current"
       ],
       "state": "current",
       "issue": "Issue, edition 2",
@@ -501,8 +501,8 @@ $ node tests/dom/github-issue-unanswered-session.js
     "again": {
       "asked": [
         "31.5 s read -> stale",
-        "  32 s ask by itself -> started",
-        "  33 s read -> current"
+        " 32 s ask by itself -> started",
+        " 33 s read -> current"
       ],
       "state": "current",
       "issue": "Issue, edition 3",
