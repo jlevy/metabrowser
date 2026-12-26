@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 51
+version: 53
 labels: []
 dependencies: []
 child_order_hints:
@@ -52,8 +52,9 @@ child_order_hints:
   - is-01mas1s5darfgh224vss9ed4qr
   - is-01mas1s610gjpb0qbg9w3d9dyc
   - is-01mas1s6n9yxt8180vv3kv3m43
+  - is-01mas897k39c7tk3hbnyv6w4wp
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T12:05:51.136Z
+updated_at: 2026-12-26T13:23:32.077Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -75,7 +76,7 @@ In progress, 2026-12-26:
 - work/refresh-3 (local): mb-xums, mb-ejjm, found in the review of 1239
 - work/cache-tidy-2 (local): mb-9d6t, mb-x286, mb-4esl; second review found one must-fix; lands after the two page branches below
 - work/pool-close-2 (local, on cache-tidy-2): mb-52ra
-- work/pulls-filter-honesty (local): mb-uuta, mb-hb77
+- https://github.com/jlevy/metabrowser/pull/1246, draft, in review: mb-uuta, mb-hb77
 - work/issues-refresh (local): mb-3llw, mb-bjsp, mb-c6vy, mb-q43d
 
 Upgrade check, 2026-12-26: saved data survives 19312d51b and v0.18.0 to 05df6ab6b with real builds, 20 kill trials, and the pre-Issues build beside the new one. Its two faults are mb-uuta and mb-hb77.
