@@ -299,6 +299,8 @@ const CHECKOUT_NOT_LISTED =
  *   count_at: string | null,
  *   limit: number,
  *   next_after: number | null,
+ *   matched?: number | null,
+ *   unknown?: string[],
  *   position?: number | null,
  *   rows: Record<string, any>[],
  * }} PullsEnvelope

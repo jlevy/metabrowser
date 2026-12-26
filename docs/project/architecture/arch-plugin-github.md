@@ -119,7 +119,8 @@ for a lane no page asks for, so it cannot take that part between a page’s asks
 It also waits while the backfill has pages the budget admits
 (`pull_cores._backfill_first`). The backfill past every reader’s prefix reserves
 nothing, since Quick Search across every state and the ref chooser’s pull requests by
-branch are complete only once it is, and it costs a point a page once per catalog epoch.
+branch are complete only once it is, and it costs a point a page once per catalog epoch,
+and once more for a list an earlier version filled.
 What is on screen is never refused for the share, so it keeps the rest of the ceiling.
 `GET pulls-prefetch` reports the ceiling and the share and what the hour has used of
 each under `governor.ceiling`, beside the governor’s other state.
@@ -671,14 +672,33 @@ GraphQL errors, including partial data with HTTP 200, never advance a checkpoint
 Each page commits its rows, extracted scalar columns, `pulls_fts` updates, counts, and
 cursor in one short `BEGIN IMMEDIATE` WAL transaction, a checkpoint revision rejects a
 superseded publisher, and no network work runs inside the transaction.
-Once a descending-order backfill completes (`done["all"]`) with at least
-`POST_BACKFILL_VACUUM_MIN_ROWS` cached rows, `pull_list_refresh.py` calls
+Once the descending-order backfill has no page left to read (`backfill_due`) with at
+least `POST_BACKFILL_VACUUM_MIN_ROWS` cached rows, `pull_list_refresh.py` calls
 `vacuum_catalog_after_backfill` (`pull_catalog.py`) to run a one-shot `VACUUM` and
 `TRUNCATE` checkpoint under the source’s maintenance `DirLock`, reclaiming left-side
 B-tree split bloat and recording the vacuumed epoch in `repo_ops`
 (`CATALOG_VACUUM_OP_KEY`) without touching `checkpoint` or repeating for that epoch.
 A pull request’s [status](#operational-status) is written the same way, into a table of
 its own, and moves no row, checkpoint, or generation.
+
+**Rows an earlier version saved.** A row holds the fields its projection read
+(`CATALOG_PROJECTION` in `pull_catalog.py`), so the rows of a catalog that is carried or
+upgraded from an earlier version, which **Admission** below describes, lack every field
+a later projection added.
+The backfill reads such a list again, once, from its first page.
+That pass is background work with the budget, lane, and saved cursor of any other
+backfill, so a refresh that stops or is killed part way resumes where it stood, and a
+list the earlier version left part way is completed first and then read again.
+No pull request is missing meanwhile, so `done` stands, `complete` stays true, and
+whatever reads only fields that every projection held is answered as before.
+A query of a field the rows lack is not answered from them, since a filter for a value
+would match none of them and a filter for none would match them all.
+`CatalogState.rows_projection` tells from the checkpoint alone which projection every
+row is known to have, and `unanswered` in `catalog_query.py` holds, for each parameter,
+the projection that first read its field.
+A parameter for a field that a later projection adds belongs there too:
+`tests/test_github_pull_list.py` answers every parameter from an earlier version’s rows
+and from the same list read again, and fails one that differs without saying so.
 
 **Probing.** `pull_list_probe.py` asks GitHub whether the catalog is behind with one
 conditional request for the issue or pull request updated last (`probe_path`), which
@@ -791,6 +811,15 @@ return its row and its zero-based position in All, capped at `limit`. A per-filt
 `generation` changes when existing content or the leading prefix changes, not when older
 pages are appended, so a client replaces a held window only after collecting one under a
 single source, reader, and generation.
+
+A query that filters or sorts (`catalog_query.py`) answers a window of the cached rows
+that match it, and in `matched` how many of them do, which is how many exist only when
+the list is whole (`complete`). Where an earlier version’s rows cannot answer it,
+`matched` is `null`, which is not zero, `unknown` names the parameters, and no row is
+returned; a facet those rows cannot list is `null`, which is not empty.
+`cli-github-pulls-earlier-rows.txt` shows both through `metab api`, before and after the
+list is read again.
+
 With `q`, the same route is Quick Search’s completion list across every state
 (`catalog_search`): a number uses the number index, `#` alone lists the newest, and text
 queries `pulls_fts` in native descending `rowid` order with escaped token-prefix syntax

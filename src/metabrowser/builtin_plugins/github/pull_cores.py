@@ -386,7 +386,9 @@ def _backfill_first(
     The backfill reads :data:`~.pull_catalog.PAGE_SIZE` rows a point and the walk
     :data:`~.pull_catalog.MAX_CATALOG_MEMBERS`, and Quick Search across every state and the
     ref chooser's pull requests by branch are complete only once the backfill is
-    (``done["all"]``). With the two first come in speculative work's share, a cold catalog
+    (``done["all"]``), as a filter on a field an earlier projection's rows lack is answered
+    only once it has read them again (:attr:`~.pull_catalog.CatalogState.backfill_due`).
+    With the two first come in speculative work's share, a cold catalog
     of 5,000 rows read its backfill in about an hour in review A2's model of #761, and in
     73 s with the walk held. So while the backfill has pages, the walk waits. A budget
     that refuses the backfill (:func:`.pull_list_refresh.backfill_admitted`) refuses the
@@ -396,7 +398,7 @@ def _backfill_first(
     it no longer than the failure itself does (:func:`failure_held`).
     """
 
-    if catalog is None or catalog.done["all"]:
+    if catalog is None or not catalog.backfill_due:
         return False
     return (
         listed is None

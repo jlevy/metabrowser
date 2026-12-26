@@ -221,7 +221,9 @@ exactly when they agree on all of it.
   beside it (`ensure_born` in
   `src/metabrowser/builtin_plugins/github/provider_seed.py`). The rows are there with or
   without a network, at the age they were fetched, and the other version’s files are
-  only read. A carry never runs on the event loop or from a check of the cache.
+  only read. A query of a field that version did not read is answered as not known until
+  the list has been read again ([The Catalog](arch-plugin-github.md#the-catalog)). A
+  carry never runs on the event loop or from a check of the cache.
   `tests/test_github_provider_seed.py` holds it to that, and
   `cli-github-pulls-carried.txt` shows a first read offline through `metab api`.
 - **Until a store can be born, reads answer from the one before it.** In a cache this
@@ -267,7 +269,7 @@ The exact DDL tuples live in `_SCHEMA` (and `_EXPECTED_SCHEMAS`, versioned by
 
 | Table | Primary Key | Secondary Indexes | Moves `checkpoint.revision` | Role |
 | --- | --- | --- | --- | --- |
-| `checkpoint` | `id=1` | None | Owns revision | `CatalogState` JSON: source, `repository_id`, `reader`, `epoch`, `revision`, per-filter totals, cursors, coverage, and backfill completion flags. |
+| `checkpoint` | `id=1` | None | Owns revision | `CatalogState` JSON: source, `repository_id`, `reader`, `epoch`, `revision`, per-filter totals, cursors, coverage, backfill completion flags, and the projection its pages are read under. |
 | `pulls` | `number` | `pulls_updated_number`, `pulls_state_updated_number`, `pulls_head_repo_number`, `pulls_author_number` | Yes (atomic with `checkpoint`) | One row per pull request: indexed scalar columns (`state`, `updated_at`, `title`, `author`, `head_repository`, `head_ref`, `draft`, `merged_at`) and summary JSON `body`. Serves list windows, `ref_pulls` branch lookups, and per-author queries. |
 | `pulls_fts` | `rowid = pulls.number` | External-content FTS5 (`title`, `author`, `head_ref`, `unicode61`) | Maintained inside `_commit` (zero triggers) | Fast Quick Search while remaining compatible with `SQLITE_DBCONFIG_DEFENSIVE` and `PRAGMA trusted_schema = OFF`. |
 | `pull_status` | `number` | None | No (decoupled) | Newest operational merge-readiness observation per pull request (`head`, `observed_at`, `PullStatus` JSON), decoupled so finishing CI checks never churn list generations or Conversation views. |
@@ -438,8 +440,8 @@ Key concurrency invariants from first principles:
 - **Warm RAM overlay and post-backfill `VACUUM`:** Hot catalog reads (`catalog_window`,
   `catalog_heads`, `catalog_search`) check a bounded per-process `(epoch, revision)` RAM
   overlay (`_WARM_OVERLAY_MAX_ENTRIES`, `_WARM_OVERLAY_MAX_ROWS` in `pull_catalog.py`),
-  and descending backfills run a one-shot `VACUUM` under `DirLock` once `done["all"]`
-  crosses `POST_BACKFILL_VACUUM_MIN_ROWS`.
+  and a descending backfill that has no page left to read runs a one-shot `VACUUM` under
+  `DirLock` on a catalog of `POST_BACKFILL_VACUUM_MIN_ROWS` rows or more.
 
 ## Immutability Tiers and Schema Evolution
 

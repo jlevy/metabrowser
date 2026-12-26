@@ -16,7 +16,7 @@ import sqlite3
 import threading
 import unicodedata
 from collections import Counter, OrderedDict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, TypedDict, cast
@@ -131,10 +131,16 @@ class IssueTypeFacet(TypedDict):
 
 
 class CatalogFacets(TypedDict, total=False):
+    """What a list's rows hold, for its filter menus.
+
+    ``assignees`` and ``milestones`` are ``None`` where the catalog's rows cannot say:
+    rows of a projection that did not read them (:data:`_PULL_FACETS_SINCE`).
+    """
+
     authors: list[str]
     labels: list[LabelFacet]
-    assignees: list[str]
-    milestones: list[str]
+    assignees: list[str] | None
+    milestones: list[str] | None
     types: list[IssueTypeFacet]
 
 
@@ -203,6 +209,72 @@ class CatalogQueryResult:
     matched: int
     facets: CatalogFacets | None
     position: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnansweredQuery:
+    """A query the catalog's rows cannot answer yet, in place of a count that would mislead.
+
+    ``unknown`` names the parameters, as the grammar does, that read a field the rows do
+    not hold (:func:`unanswered`). It holds no rows and no count: which rows match is not
+    known, and none is not the answer.
+    """
+
+    unknown: tuple[str, ...]
+    facets: CatalogFacets | None
+
+
+# What a pull-request row must hold for a parameter to be answered, as the row projection
+# (``pull_catalog.CATALOG_PROJECTION``) that first read it: projection 3 read assignees,
+# milestone, review decision, and the comment and reaction counts
+# (``pull_list.PullListRow``). A parameter not named here reads what every row has held.
+# A row of an earlier projection decodes with those fields at their defaults, where a
+# filter for a value matches no such row and a filter for ``none`` matches every one, so
+# the parameter has no answer until the list has been read again (:func:`unanswered`).
+# Each filter is named with how a query holds it; a sort is named by its value.
+_PULL_FILTERS_SINCE: Final[tuple[tuple[str, Callable[[CatalogFilterQuery], object], int], ...]] = (
+    ("assignee", lambda query: query.assignee, 3),
+    ("milestone", lambda query: query.milestone, 3),
+    ("review", lambda query: query.review, 3),
+)
+_PULL_SORTS_SINCE: Final[Mapping[SortField, int]] = {"comments": 3, "reactions": 3}
+# And the facets that list what the rows hold of those fields.
+_PULL_FACETS_SINCE: Final[Mapping[Literal["assignees", "milestones"], int]] = {
+    "assignees": 3,
+    "milestones": 3,
+}
+
+
+def unanswered(query: CatalogFilterQuery, projection: int) -> tuple[str, ...]:
+    """The parameters of *query* that rows of *projection* cannot answer, sorted.
+
+    Empty for rows of this build's projection, and for any query of what every projection
+    held: state, substate, author, label, ``q``, and the creation and update orders. An
+    issue's catalog has had one projection, so no issue query is named.
+    """
+
+    if query.entity != "pull":
+        return ()
+    named = [
+        name
+        for name, held, since in _PULL_FILTERS_SINCE
+        if projection < since and held(query) is not None
+    ]
+    if projection < _PULL_SORTS_SINCE.get(query.sort, 0):
+        named.append("sort")
+    return tuple(sorted(named))
+
+
+def _known_facets(facets: CatalogFacets, projection: int) -> CatalogFacets:
+    """*facets* with ``None`` for each list that rows of *projection* cannot give."""
+
+    unread = [name for name, since in _PULL_FACETS_SINCE.items() if projection < since]
+    if not unread:
+        return facets
+    known = facets.copy()
+    for name in unread:
+        known[name] = None
+    return known
 
 
 def _parse_int(value: str, maximum: int, label: str, *, zero: bool = False) -> int:
@@ -579,11 +651,13 @@ def _home_identity(home: Path) -> tuple[int, int] | None:
 
 
 def _copy_facets(facets: CatalogFacets) -> CatalogFacets:
+    # The cache holds what was computed from the rows; ``None`` is written by
+    # :func:`_known_facets` for one catalog's answer, after this copy.
     copied: CatalogFacets = {
         "authors": list(facets.get("authors", ())),
         "labels": [dict(item) for item in facets.get("labels", ())],  # type: ignore[misc]
-        "assignees": list(facets.get("assignees", ())),
-        "milestones": list(facets.get("milestones", ())),
+        "assignees": list(facets.get("assignees") or ()),
+        "milestones": list(facets.get("milestones") or ()),
     }
     if "types" in facets:
         copied["types"] = [dict(item) for item in facets["types"]]  # type: ignore[misc]
@@ -1129,12 +1203,17 @@ def query_pulls_catalog(
     slug: str,
     source: str,
     query: CatalogFilterQuery,
-) -> tuple[CatalogState | None, CatalogQueryResult | None]:
-    """Execute one filtered/sorted Pull Requests catalog window strictly read-only."""
+) -> tuple[CatalogState | None, CatalogQueryResult | UnansweredQuery | None]:
+    """Execute one filtered/sorted Pull Requests catalog window strictly read-only.
+
+    A query of a field the catalog's rows do not hold yet, in a catalog an earlier
+    version filled, is :class:`UnansweredQuery` and reads no row. Every other query of
+    that catalog is answered as from any, since its list is whole.
+    """
 
     def run(
         db: sqlite3.Connection, user_version: int, state: CatalogState | None
-    ) -> tuple[CatalogState | None, CatalogQueryResult | None]:
+    ) -> tuple[CatalogState | None, CatalogQueryResult | UnansweredQuery | None]:
         if state is None or state.source != source:
             return None, None
         # Un-upgraded v1-v8 catalogs lack v9 pulls columns (`created_at`, `labels_text`,
@@ -1158,6 +1237,8 @@ def query_pulls_catalog(
             if query.limit > 0
             else None
         )
+        if facets is not None:
+            facets = _known_facets(facets, state.rows_projection)
         if query.at is not None:
             found = db.execute(
                 "SELECT updated_at, body FROM pulls WHERE number = ?", (query.at,)
@@ -1184,6 +1265,9 @@ def query_pulls_catalog(
                 position=int(position),
             )
 
+        unknown = unanswered(query, state.rows_projection)
+        if unknown:
+            return state, UnansweredQuery(unknown, facets)
         generation = _cursor_generation(state, query)
         overlay_key = None
         if not query.has_filters and query.limit > 0:
@@ -1354,6 +1438,7 @@ __all__ = [
     "SortField",
     "SortOrder",
     "StaleCursorError",
+    "UnansweredQuery",
     "clear_facet_cache",
     "compute_facets",
     "decode_cursor",
@@ -1362,4 +1447,5 @@ __all__ = [
     "parse_catalog_query",
     "query_issues_catalog",
     "query_pulls_catalog",
+    "unanswered",
 ]
