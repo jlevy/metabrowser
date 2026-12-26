@@ -5,7 +5,7 @@ title: Cache schema mismatch and seamless refetch recovery workflows
 kind: epic
 status: open
 priority: 1
-version: 45
+version: 46
 labels: []
 dependencies: []
 child_order_hints:
@@ -49,7 +49,7 @@ child_order_hints:
   - is-01marsx3sbmg27cmp9sn4dh5c6
   - is-01marsx4d12vvsw17d10wn7f55
 created_at: 2026-12-25T13:39:31.979Z
-updated_at: 2026-12-26T09:11:28.929Z
+updated_at: 2026-12-26T09:12:03.878Z
 ---
 Track immediate UI honesty/layout fixes and the systematic specification and implementation of cache format mismatch isolation and seamless automatic refetch across Metabrowser.
 
@@ -64,9 +64,13 @@ Merged to main:
 
 - https://github.com/jlevy/metabrowser/pull/1237 (mb-re7w, mb-fonb, mb-1bv2, mb-alfm, mb-qker, part of mb-daji), merged as 05df6ab6b on top of the GitHub Issues stack
 
-Done locally, each to become a PR in this order:
-- work/refresh-2: mb-jphr, mb-mt16, mb-euc2, mb-v1ei, and an audit of the issues source for the same faults
-- work/cache-tidy: mb-9d6t, mb-x286, mb-4esl (in review)
-- work/pool-close: mb-52ra (being fixed)
-
 Waiting on the owner: whether saved data of a format unused for 30 days is deleted (mb-kju1, T4 and T5); mb-g4x2 and mb-tqjx are held for that answer. Decisions to review: mb-h6kq, mb-kju1, mb-alfm.
+
+In progress, 2026-12-26:
+- https://github.com/jlevy/metabrowser/pull/1239, draft, in review: mb-jphr, mb-mt16, mb-euc2, mb-v1ei
+- work/cache-tidy (local): mb-9d6t, mb-x286, mb-4esl; reviewed, small fixes going in
+- work/pool-close (local): mb-52ra
+- work/pulls-filter-honesty (local): mb-uuta, mb-hb77
+- work/issues-refresh (local): mb-3llw, mb-bjsp, mb-c6vy, mb-q43d
+
+Upgrade check, 2026-12-26: saved data survives 19312d51b and v0.18.0 to 05df6ab6b with real builds, 20 kill trials, and the pre-Issues build beside the new one. Its two faults are mb-uuta and mb-hb77.
