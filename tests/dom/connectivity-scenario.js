@@ -2912,6 +2912,1222 @@ async function scenarioSdkViewsProjections() {
   };
 }
 
+/** Scenario 9: Browser shell offline resilience invariants (`R1`, `R16`, `R17`, `R19`, `R20`, `R33`). */
+async function scenarioShellOfflineResilienceInvariants() {
+  const appSource = fs.readFileSync(resolveProductionPath("static/app.js"), "utf8");
+  const liftAppFn = (/** @type {string} */ name) => {
+    const match = appSource.match(
+      new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, "m"),
+    );
+    assert.ok(match, `expected to extract ${name} from app.js`);
+    return match[0];
+  };
+
+  // ── R1: failTree targets #tab-files (never #tree-content) and preserves mounted rows on refresh ──
+  {
+    const harness = createConnectivityHarness({ planeA: "refused" });
+    const tabFiles = {
+      id: "tab-files",
+      innerHTML: "",
+      hasRows: false,
+      querySelector(/** @type {string} */ sel) {
+        return sel === ".tree-item" && this.hasRows ? { className: "tree-item" } : null;
+      },
+    };
+    const tabPulls = { id: "tab-pulls", innerHTML: '<div class="pulls-row">#7</div>' };
+    const tabGit = { id: "tab-git", innerHTML: '<div class="git-row">abc1234</div>' };
+    const treeContent = {
+      id: "tree-content",
+      get innerHTML() {
+        return `${tabFiles.innerHTML}${tabPulls.innerHTML}${tabGit.innerHTML}`;
+      },
+      set innerHTML(_value) {
+        throw new Error("R1 violation: failTree must never overwrite #tree-content");
+      },
+    };
+    const nodes = new Map([
+      ["tree-content", treeContent],
+      ["tab-files", tabFiles],
+      ["tab-pulls", tabPulls],
+      ["tab-git", tabGit],
+    ]);
+    const ctx = vm.createContext({
+      console: { warn() {}, error() {}, log() {} },
+      document: { getElementById: (/** @type {string} */ id) => nodes.get(id) ?? null },
+      fetch: harness.fetch,
+      _perf: { measureAsync: (_name, fn) => fn() },
+      _rootTreeRequestsInFlight: 0,
+      filesPanelUsesGroupedSource: () => false,
+      renderInitialTreeRows() {},
+      treeUrl: () => "/api/tree",
+    });
+    vm.runInContext(liftAppFn("loadTree"), ctx, { filename: "app.js:loadTree" });
+
+    // Cold load failure: writes exact error into #tab-files only; sibling tabs survive.
+    await ctx.loadTree();
+    assert.ok(
+      tabFiles.innerHTML.includes("Could not load files. Reload the page to try again."),
+      "R1: cold load failure renders exact copy in #tab-files",
+    );
+    assert.equal(tabPulls.innerHTML, '<div class="pulls-row">#7</div>', "R1: #tab-pulls intact");
+    assert.equal(tabGit.innerHTML, '<div class="git-row">abc1234</div>', "R1: #tab-git intact");
+
+    // Mounted refresh failure (`reconcileMountedRoot: true`) with rendered rows preserves DOM.
+    tabFiles.innerHTML = '<div class="tree-item" data-path="README.md">README.md</div>';
+    tabFiles.hasRows = true;
+    await ctx.loadTree({ reconcileMountedRoot: true });
+    assert.equal(
+      tabFiles.innerHTML,
+      '<div class="tree-item" data-path="README.md">README.md</div>',
+      "R1: mounted refresh failure preserves rendered rows",
+    );
+  }
+
+  // ── R16: rereadFiles marks fileNeedsRevalidate (skips git_revision) & unreachable keeps cached ──
+  {
+    const harness = createConnectivityHarness();
+    const ctx = harness.createBrowserContext();
+    loadProductionScript("static/navigation.js", ctx);
+    const nav = ctx.MetabrowserNavigationRoute;
+
+    // 1. Working-tree rereadFiles preserves fileCache and marks keys in fileNeedsRevalidate.
+    const fileCache = new Map([["README.md", { kind: "markdown", path: "README.md" }]]);
+    const reval = nav.createFileRevalidationTracker(32);
+    const rereadCtx = vm.createContext({
+      window: { METABROWSER_SOURCE_KIND: "filesystem" },
+      document: { getElementById: () => ({ dataset: { activeView: "source" } }) },
+      subtreeCache: { clear() {} },
+      fileCache,
+      fileNeedsRevalidate: reval,
+      loadTree: () => Promise.resolve(),
+      filesPanelUsesRecentSource: () => false,
+      loadRecent() {},
+      currentRecentFilterCursor: () => ({}),
+      previewPane: { snapshot: () => ({ owner: "file", path: "README.md" }) },
+      selectFile: () => Promise.resolve(),
+    });
+    vm.runInContext(`${liftAppFn("isGitRevisionSource")}\n${liftAppFn("rereadFiles")}`, rereadCtx, {
+      filename: "app.js:rereadFiles",
+    });
+    await rereadCtx.rereadFiles();
+    assert.equal(fileCache.has("README.md"), true, "R16: fileCache kept intact across rereadFiles");
+    assert.equal(reval.has("README.md"), true, "R16: working-tree file marked for revalidation");
+
+    // 2. Pinned git_revision skips file revalidation on unchanged commit.
+    const gitReval = nav.createFileRevalidationTracker(32);
+    rereadCtx.window.METABROWSER_SOURCE_KIND = "git_revision";
+    rereadCtx.fileNeedsRevalidate = gitReval;
+    await rereadCtx.rereadFiles();
+    assert.equal(fileCache.has("README.md"), true, "R16: git_revision keeps fileCache");
+    assert.equal(
+      gitReval.has("README.md"),
+      false,
+      "R16: git_revision skips revalidating immutable cached file",
+    );
+
+    // 3. settleFileSelectionFailure keeps cached preview when unreachable instead of wiping with error.
+    const pane = nav.createPreviewPaneLifecycle();
+    const claim = pane.claim("file", { folder: false, path: "README.md" });
+    let kept = 0;
+    let showedError = 0;
+    let markedReval = 0;
+    const outcome = nav.settleFileSelectionFailure({
+      cached: true,
+      claim,
+      error: nav.requestFailure(new TypeError("Failed to fetch")),
+      isCurrent: () => true,
+      markForRevalidation: () => {
+        markedReval += 1;
+      },
+      pane,
+      path: "README.md",
+      keepCached: () => {
+        kept += 1;
+      },
+      showError: () => {
+        showedError += 1;
+      },
+    });
+    assert.equal(outcome.status, "unreachable");
+    assert.equal(kept, 1, "R16: unreachable cached file invokes keepCached");
+    assert.equal(showedError, 0, "R16: unreachable cached file never wipes pane with showError");
+    assert.equal(markedReval, 1, "R16: cached file marked for revalidation on reconnect");
+    assert.equal(pane.reconnected()?.path, "README.md", "R16: reconnect retries revalidation");
+  }
+
+  // ── R17: plugin-sdk rejects & removes failed elements, evicts caches, retries cleanly ──
+  {
+    const harness = createConnectivityHarness();
+    const ctx = harness.createBrowserContext();
+    /** @type {any[]} */
+    const headChildren = [];
+    const createdElements = [];
+    ctx.document.head = {
+      append(/** @type {any} */ el) {
+        el.connected = true;
+        headChildren.push(el);
+      },
+    };
+    ctx.document.createElement = (/** @type {string} */ tagName) => {
+      /** @type {Map<string, Function[]>} */
+      const listeners = new Map();
+      /** @type {Map<string, string>} */
+      const attrs = new Map();
+      const el = {
+        tagName: tagName.toUpperCase(),
+        connected: false,
+        setAttribute(/** @type {string} */ k, /** @type {string} */ v) {
+          attrs.set(k, v);
+        },
+        getAttribute(/** @type {string} */ k) {
+          return attrs.get(k) ?? null;
+        },
+        addEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
+          const list = listeners.get(type) ?? [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        emit(/** @type {string} */ type) {
+          for (const fn of listeners.get(type) ?? []) {
+            fn({ type, target: el });
+          }
+        },
+        remove() {
+          el.connected = false;
+          const idx = headChildren.indexOf(el);
+          if (idx >= 0) {
+            headChildren.splice(idx, 1);
+          }
+        },
+      };
+      createdElements.push(el);
+      return el;
+    };
+    ctx.console = { ...console, error() {}, warn() {} };
+    for (const dep of [
+      "static/request-error.js",
+      "static/formatters.js",
+      "static/inventory-scope.js",
+      "static/resource-context.js",
+      "static/view-state.js",
+      "static/navigation.js",
+      "static/plugin-sdk.js",
+    ]) {
+      loadProductionScript(dep, ctx);
+    }
+    ctx.metabrowser.renderSourceView = () => {};
+    ctx.MetabrowserAssets = { ensureAsset: () => Promise.resolve() };
+    const host = ctx.MetabrowserPluginHost;
+    host.configureAssets({
+      plugins: {
+        demo: {
+          name: "demo",
+          styles: ["/plugin-static/demo/styles.css"],
+          scripts: ["/plugin-static/demo/helper.js"],
+          module: "data:text/javascript,export const ok = true;",
+        },
+      },
+      kinds: { demo: ["demo"] },
+    });
+
+    let unhandled = 0;
+    const onUnhandled = () => {
+      unhandled += 1;
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      // First load fails on stylesheet error event: both stylesheet and preload removed, caches evicted.
+      const firstLoad = host.loadPluginsForKind("demo");
+      await harness.settle();
+      const firstStyle = createdElements.find(
+        (el) => el.tagName === "LINK" && el.getAttribute("rel") === "stylesheet",
+      );
+      assert.ok(firstStyle, "R17: first stylesheet link appended");
+      firstStyle.emit("error");
+      await firstLoad;
+      await harness.settle();
+      assert.equal(
+        unhandled,
+        0,
+        "R17: floating style prefetch failure never causes unhandledRejection",
+      );
+      assert.equal(
+        headChildren.length,
+        0,
+        "R17: failed stylesheet and modulepreload removed from head",
+      );
+
+      // Second load retries stylesheet cleanly (proving _pluginStyleLoads & _pluginLoads evicted).
+      const beforeRetry = createdElements.length;
+      const secondLoad = host.loadPluginsForKind("demo");
+      await harness.settle();
+      const retryStyle = createdElements
+        .slice(beforeRetry)
+        .find((el) => el.tagName === "LINK" && el.getAttribute("rel") === "stylesheet");
+      assert.ok(retryStyle, "R17: retry appends a fresh stylesheet link");
+      retryStyle.emit("load");
+      await harness.settle();
+      const scriptEl = createdElements.slice(beforeRetry).find((el) => el.tagName === "SCRIPT");
+      assert.ok(scriptEl, "R17: after stylesheet succeeds, script element is appended");
+      // Script times out after 10_000ms -> removed & evicted for a subsequent retry.
+      await harness.advance(10_000);
+      await secondLoad;
+      assert.equal(scriptEl.connected, false, "R17: timed-out script element removed from head");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  }
+
+  // ── R19: source-freshness early refreshNow() polls first & checkout acceptOffer() acts ──
+  {
+    const recordedFolder = loadFixture("source-ref-selector-origin-responses.json");
+    const nowMs = Date.parse("2026-09-23T12:05:00Z");
+    const harness = createConnectivityHarness({ nowMs });
+    const ctx = harness.createBrowserContext();
+    loadProductionScript("static/request-error.js", ctx);
+    loadProductionScript("static/formatters.js", ctx);
+    loadProductionScript("static/source-freshness.js", ctx);
+    const freshness = ctx.MetabrowserSourceFreshness;
+    const operations = ctx.MetabrowserRequestErrors;
+
+    // 1. Early refreshNow() before start() triggers GET status then POST refresh and settles.
+    let statusBody = recordedFolder.status_refreshed;
+    let statusTag = '"f1"';
+    harness.onRoute("GET /api/source/status", () => ({
+      status: 200,
+      etag: statusTag,
+      body: statusBody,
+      autoNotModified: true,
+    }));
+    harness.enqueueRoute("POST /api/source/refresh", {
+      status: recordedFolder.refresh_started.status,
+      body: recordedFolder.refresh_started.body,
+    });
+    const earlyCtrl = freshness.createController(
+      {
+        operations,
+        timeoutMs: 10_000,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        render() {},
+        reload() {},
+        navigate() {},
+        address: () => "/view/",
+      },
+      { checkout: true },
+    );
+    let settled = false;
+    const earlyPromise = earlyCtrl.refreshNow().then(() => {
+      settled = true;
+    });
+    await harness.settle();
+    assert.equal(harness.localCount(), 1, "R19: early refreshNow() polled status first");
+    assert.equal(harness.upstreamCount(), 1, "R19: early refreshNow() posted refresh");
+    assert.equal(settled, false, "R19: refreshNow() waits until refreshing completes");
+    statusBody = recordedFolder.status_refreshed;
+    statusTag = '"f2"';
+    await harness.advance(freshness.FAST_POLL_MS);
+    await earlyPromise;
+    assert.equal(settled, true, "R19: refreshNow() settled after refresh completed");
+    earlyCtrl.dispose();
+
+    // 2. Checkout folder acceptOffer() passes checkout + error to describe() and posts /api/source/pin.
+    const movedCheckoutStatus = {
+      ...recordedFolder.status_refreshed,
+      subject: "filesystem",
+      follows: false,
+      ref: "refs/heads/main",
+      ref_name: "main",
+      pin: "a".repeat(40),
+      latest: "b".repeat(40),
+      probe_every_s: null,
+    };
+    const harness2 = createConnectivityHarness({ nowMs });
+    let lastPaint = null;
+    let reloaded = 0;
+    harness2.onRoute("GET /api/source/status", () => ({
+      status: 200,
+      etag: '"c1"',
+      body: movedCheckoutStatus,
+    }));
+    harness2.enqueueRoute("POST /api/source/pin", {
+      status: 200,
+      body: { view_href: "/view/" },
+    });
+    const offerCtrl = freshness.createController(
+      {
+        operations,
+        timeoutMs: 10_000,
+        request: harness2.request,
+        schedule: harness2.schedule,
+        cancel: harness2.cancel,
+        now: harness2.nowMs,
+        isVisible: harness2.isVisible,
+        render: (/** @type {any} */ m) => {
+          lastPaint = m;
+        },
+        reload: () => {
+          reloaded += 1;
+        },
+        navigate() {},
+        address: () => "/view/",
+      },
+      { checkout: true, shown: { pin: "a".repeat(40), ref: "refs/heads/main" } },
+    );
+    await offerCtrl.start();
+    await harness2.settle();
+    assert.equal(lastPaint?.offer?.kind, "switch", "R19: checkout switch offer rendered");
+    await offerCtrl.acceptOffer();
+    const pinPosts = harness2.allRequests().filter((r) => r.pathname === "/api/source/pin");
+    assert.equal(pinPosts.length, 1, "R19: checkout acceptOffer() sent POST /api/source/pin");
+    assert.equal(reloaded, 1, "R19: checkout acceptOffer() applied the switch");
+    offerCtrl.dispose();
+  }
+
+  // ── R20 client: refreshIndexProgress tracks ETag, sends If-None-Match, skips JSON on 304 ──
+  {
+    const harness = createConnectivityHarness();
+    const ctx = harness.createBrowserContext();
+    loadProductionScript("static/request-error.js", ctx);
+    let jsonCalls = 0;
+    /** @type {Array<{ cache: string | undefined, ifNoneMatch: string | null }>} */
+    const seen = [];
+    let call = 0;
+    const progressCtx = vm.createContext({
+      window: ctx,
+      DOMException,
+      console: { warn() {} },
+      _METABROWSER_SETTINGS: { STATUS_REQUEST_TIMEOUT_MS: 5000 },
+      indexProgressInFlight: false,
+      indexScanActive: false,
+      indexProgressEtag: null,
+      indexProgressIsActive: () => true,
+      shouldRenderIndexProgress: () => true,
+      renderIndexProgress() {},
+      stopIndexProgressPolling() {},
+      refreshTreeIfPendingTallies() {},
+      announceScanCompletion() {},
+      ensureTreeTruncationNote() {},
+      quickFileCatalogFeed: null,
+      fetch: async (_url, opts = {}) => {
+        call += 1;
+        const headers = normalizeHeaders(opts.headers);
+        seen.push({ cache: opts.cache, ifNoneMatch: headers["if-none-match"] ?? null });
+        if (call === 1) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ etag: '"idx-1"' }),
+            async json() {
+              jsonCalls += 1;
+              return { status: "scanning", complete: false };
+            },
+          };
+        }
+        return {
+          ok: false,
+          status: 304,
+          headers: new Headers({ etag: '"idx-1"' }),
+          async json() {
+            jsonCalls += 1;
+            throw new Error("304 must never parse JSON");
+          },
+        };
+      },
+    });
+    vm.runInContext(liftAppFn("refreshIndexProgress"), progressCtx, {
+      filename: "app.js:refreshIndexProgress",
+    });
+    await progressCtx.refreshIndexProgress(true);
+    await progressCtx.refreshIndexProgress(false);
+    assert.deepEqual(seen, [
+      { cache: "no-cache", ifNoneMatch: null },
+      { cache: "no-cache", ifNoneMatch: '"idx-1"' },
+    ]);
+    assert.equal(jsonCalls, 1, "R20: 304 response skips JSON parsing");
+  }
+
+  // ── R33 pre-mount queue: objects.registerRefreshPart drained when refresh-plan mounts ──
+  {
+    const harness = createConnectivityHarness();
+    const ctx = loadProductionSdkStack(harness);
+    const { createObjectStore } = ctx.MetabrowserObjectStore;
+    const store = createObjectStore({
+      getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+    });
+    let pageRefreshes = 0;
+    let cancelledRefreshes = 0;
+    const releasePage = store.registerRefreshPart("page", () => {
+      pageRefreshes += 1;
+    });
+    const releaseCancelled = store.registerRefreshPart("pulls", () => {
+      cancelledRefreshes += 1;
+    });
+    // Cancel before mount -> must not be registered when refresh-plan mounts.
+    releaseCancelled();
+
+    // Now mount refresh-plan.js with a real-shaped HTMLElement button.
+    class FakeHtmlElement {
+      constructor() {
+        this.dataset = {};
+        this.attrs = new Map();
+        this.listeners = new Map();
+      }
+      setAttribute(k, v) {
+        this.attrs.set(k, v);
+      }
+      getAttribute(k) {
+        return this.attrs.get(k) ?? null;
+      }
+      removeAttribute(k) {
+        this.attrs.delete(k);
+      }
+      addEventListener(type, fn) {
+        this.listeners.set(type, fn);
+      }
+    }
+    const navBtn = new FakeHtmlElement();
+    const previewPane = new FakeHtmlElement();
+    previewPane.dataset.previewOwner = "pull-request";
+    ctx.HTMLElement = FakeHtmlElement;
+    ctx.document.getElementById = (/** @type {string} */ id) =>
+      id === "nav-refresh" ? navBtn : id === "preview-pane" ? previewPane : null;
+    ctx.document.querySelector = () => null;
+    loadProductionScript("static/refresh-plan.js", ctx);
+    const mountedPlan = ctx.MetabrowserRefreshPlan.plan();
+    assert.ok(mountedPlan, "R33: refresh plan mounted");
+    assert.ok(mountedPlan.parts().includes("page"), "R33: pre-mount page part drained on mount");
+    assert.equal(
+      mountedPlan.parts().includes("pulls"),
+      false,
+      "R33: cancelled pre-mount part is not registered on mount",
+    );
+    await mountedPlan.press();
+    assert.equal(pageRefreshes, 1, "R33: pressing Refresh invokes drained page part");
+    assert.equal(cancelledRefreshes, 0);
+    releasePage();
+    assert.equal(
+      mountedPlan.parts().includes("page"),
+      false,
+      "R33: release removes drained part cleanly",
+    );
+  }
+
+  return {
+    name: "shell_offline_resilience_invariants",
+    passed: true,
+    modules: [
+      "static/app.js",
+      "static/navigation.js",
+      "static/plugin-sdk.js",
+      "static/source-freshness.js",
+      "static/plugin-sdk-views.js",
+      "static/refresh-plan.js",
+    ],
+    metrics: {
+      invariantsVerified: 6,
+    },
+  };
+}
+
+/** Scenario 10: GitHub plugin offline resilience invariants (`R2`, `R13`, `R14`, `R15`, `R33`). */
+async function scenarioGithubOfflineResilienceInvariants() {
+  const stackFixture = loadFixture("github-stack-responses.json");
+  const pullFixture = loadPullPageFixture();
+  const pullsFixture = loadPullsPanelFixture();
+  const filesFixture = loadFixture("github-pull-files-responses.json");
+  const stacksCatalogFixture = loadFixture("github-stacks-responses.json");
+
+  // ── R2: stack-page offline ask gate, askAnswered retry cap, pollDelay backoff, offline bodyPlan ──
+  {
+    const harness = createConnectivityHarness({
+      nowMs: Date.parse("2026-09-17T12:00:30Z"),
+      onLine: false,
+    });
+    loadProductionSdkStack(harness);
+    const { requests } = await harness.loadOperationalRequests();
+    const stackPage = await loadProductionModule("builtin_plugins/github/stack-page.js");
+
+    // 1. Offline bodyPlan emits explicit offline notice (never blank pane); offline_current stays calm.
+    const offlinePendingPlan = stackPage.bodyPlan(
+      stackPage.NO_BODY,
+      stackFixture.pending,
+      "changes",
+      [],
+      false,
+    );
+    assert.equal(offlinePendingPlan.action.do, "notice");
+    assert.equal(offlinePendingPlan.action.pending, false);
+    assert.deepEqual(offlinePendingPlan.action.notices, [
+      {
+        kind: "offline",
+        text: "Offline. Stack changes cannot be fetched until you reconnect.",
+        severity: "warning",
+        action: null,
+      },
+    ]);
+    const offlineHeader = stackPage.stackHeader(
+      stackFixture.current,
+      null,
+      () => null,
+      [],
+      true,
+      harness.nowMs(),
+      true,
+    );
+    assert.equal(offlineHeader.note, null, "R2: offline_current header stays calm");
+
+    // 2. askAnswered caps waiting retries at ASK_BACKOFF_MS.length and transitions to phase: "failed".
+    let ask = {
+      number: 8,
+      retry: true,
+      phase: "asking",
+      tries: 0,
+      due: 0,
+      after: 0,
+      checked: false,
+    };
+    for (let attempt = 0; attempt < stackPage.ASK_BACKOFF_MS.length; attempt += 1) {
+      ask = stackPage.askAnswered(ask, 503, harness.nowMs(), attempt + 1);
+      assert.equal(ask.phase, "waiting", `R2: attempt ${attempt + 1} waits`);
+    }
+    ask = stackPage.askAnswered(ask, 503, harness.nowMs(), 99);
+    assert.equal(ask.phase, "failed", "R2: persistent failure caps retries to phase: failed");
+
+    // 3. pollDelay backs off exponentially on consecutive read errors, capped at SLOW_POLL_MS.
+    assert.equal(stackPage.pollDelay(null, true, false, 1), 2000);
+    assert.equal(stackPage.pollDelay(null, true, false, 2), 4000);
+    assert.equal(stackPage.pollDelay(null, true, false, 3), 8000);
+    assert.equal(stackPage.pollDelay(null, true, false, 4), 16_000);
+    assert.equal(stackPage.pollDelay(null, true, false, 5), 30_000);
+    assert.equal(stackPage.pollDelay(null, true, false, 8), 30_000);
+
+    // 4. Offline controller reads local GET stack, sends 0 upstream POSTs, resumes on onConnectivityChange().
+    harness.onRoute("GET /api/plugin/github/stack", () => ({
+      status: 200,
+      etag: '"p"',
+      body: stackFixture.pending,
+    }));
+    harness.onRoute("POST /api/plugin/github/pull-refresh", () => ({
+      status: 202,
+      body: { refresh: "started" },
+    }));
+    const ctrl = stackPage.createStackController(
+      {
+        requests,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        isOnline: () => harness.navigator.onLine,
+        since: () => null,
+        render() {},
+      },
+      { number: 70 },
+    );
+    await ctrl.start();
+    await harness.settle();
+    assert.equal(harness.localCount(), 1, "R2: local GET stack runs offline");
+    assert.equal(harness.upstreamCount(), 0, "R2: offline askWhatIsDue sends zero upstream POSTs");
+    harness.transitionNavigatorOnline(true);
+    await ctrl.onConnectivityChange();
+    await harness.settle();
+    assert.ok(harness.upstreamCount() >= 1, "R2: reconnecting sends due member asks");
+    ctrl.dispose();
+    assert.deepEqual(harness.timerDelays(), []);
+  }
+
+  // ── R13: pulls-panel keeps local warming offline + settles listedFiles; row-lines expires awaiting ──
+  {
+    const harness = createConnectivityHarness({ nowMs: Date.parse("2026-09-17T12:00:30Z") });
+    loadProductionSdkStack(harness);
+    const { requests } = await harness.loadOperationalRequests();
+    const panel = await loadProductionModule("builtin_plugins/github/pulls-panel.js");
+    const rowLinesMod = await loadProductionModule("builtin_plugins/github/row-lines.js");
+
+    /** @type {number[][]} */
+    const warmAsks = [];
+    /** @type {Array<{ numbers: number[], idle: boolean }>} */
+    const listedEvents = [];
+    harness.onRoute("GET /api/plugin/github/pulls", () => ({
+      status: pullsFixture.current.status,
+      etag: pullsFixture.current.etag,
+      body: pullsFixture.current.body,
+      autoNotModified: true,
+    }));
+    harness.onRoute("POST /api/plugin/github/pulls-prefetch", () => ({
+      status: 202,
+      body: { prefetch: "started" },
+    }));
+    harness.onRoute("GET /api/plugin/github/pulls-prefetch", () => ({
+      status: 503,
+      body: null,
+    }));
+    const ctrl = panel.createPullsController(
+      {
+        requests,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        isOnline: () => harness.navigator.onLine,
+        formatTime: (/** @type {string} */ iso) => iso,
+        formatCount: (/** @type {number} */ n) => String(n),
+        render() {},
+        markCurrent() {},
+        markAnchor() {},
+        reveal() {},
+        open() {},
+        filterChanged() {},
+        warmComparisons: (/** @type {number[]} */ nums) => warmAsks.push(nums),
+        listedFiles: (/** @type {number[]} */ nums, /** @type {boolean} */ idle) =>
+          listedEvents.push({ numbers: nums, idle }),
+      },
+      { filter: "all", current: null },
+    );
+    await ctrl.start({ shown: true });
+    await harness.settle();
+    const top = ctrl.topPull();
+    assert.ok(typeof top === "number");
+    ctrl.activate(top);
+    await harness.advance(panel.OPEN_WAIT_MS);
+    const warmsBeforeOffline = warmAsks.length;
+    const listedBeforeOffline = listedEvents.length;
+    harness.transitionNavigatorOnline(false);
+    ctrl.onOffline();
+    await harness.settle();
+    assert.deepEqual(
+      warmAsks.slice(warmsBeforeOffline),
+      [],
+      "R13: onOffline() preserves local comparison warming (does not send empty [])",
+    );
+    assert.ok(
+      listedEvents
+        .slice(listedBeforeOffline)
+        .some((ev) => ev.numbers.length === 0 && ev.idle === true),
+      "R13: stopPrefetchWatch() clears awaiting rows via listedFiles([], true)",
+    );
+    ctrl.dispose();
+    assert.deepEqual(harness.timerDelays(), []);
+
+    // row-lines bounded expiry timer at ROW_LINE_RETRY_MS + listed([], { idle: true }) + dispose cleanup.
+    const rowHarness = createConnectivityHarness({ nowMs: 1_000_000 });
+    /** @type {Array<number[] | null>} */
+    const changed = [];
+    const index = rowLinesMod.createRowLineIndex();
+    const lane = rowLinesMod.createRowLines({
+      index,
+      read: async () => ({ status: 200, body: { source: "demo", rows: [] } }),
+      schedule: () => 1,
+      cancel() {},
+      scheduleDelay: rowHarness.schedule,
+      cancelDelay: rowHarness.cancel,
+      settle() {},
+      isVisible: () => true,
+      now: rowHarness.nowMs,
+      changed: (/** @type {number[] | null} */ nums) => changed.push(nums),
+    });
+    const row104 = { number: 104, head: "a".repeat(40) };
+    index.set(rowLinesMod.rowLineKey("demo", 104), {
+      head: row104.head,
+      generation: null,
+      summary: null,
+      due: false,
+      listing: false,
+      failedAt: null,
+      at: rowHarness.nowMs(),
+    });
+    lane.want([row104], "demo");
+    lane.listing([104]);
+    assert.equal(lane.line(row104).phase, "waiting", "R13: awaiting row shows waiting placeholder");
+    assert.deepEqual(rowHarness.timerDelays(), [rowLinesMod.ROW_LINE_RETRY_MS]);
+    changed.length = 0;
+    await rowHarness.advance(rowLinesMod.ROW_LINE_RETRY_MS);
+    assert.deepEqual(changed, [[104]], "R13: awaiting expiry timer fires changed([104]) at 60s");
+    assert.deepEqual(lane.snapshot().awaiting, []);
+
+    lane.listing([104]);
+    assert.deepEqual(rowHarness.timerDelays(), [rowLinesMod.ROW_LINE_RETRY_MS]);
+    lane.listed([], { idle: true });
+    assert.deepEqual(lane.snapshot().awaiting, [], "R13: listed([], idle) clears awaiting");
+    assert.deepEqual(rowHarness.timerDelays(), [], "R13: clearing awaiting cancels expiry timer");
+
+    lane.listing([104]);
+    lane.dispose();
+    assert.deepEqual(rowHarness.timerDelays(), [], "R13: dispose cancels expiry timer");
+  }
+
+  // ── R14: pull-page offline gating, describePull buttons, read-error backoff, 8-latch online reset ──
+  {
+    const harness = createConnectivityHarness({
+      nowMs: Date.parse("2026-09-17T12:00:30Z"),
+      onLine: false,
+    });
+    loadProductionSdkStack(harness);
+    const { errors } = await harness.loadOperationalRequests();
+    const pullPage = await loadProductionModule("builtin_plugins/github/pull-page.js");
+
+    // 1. describePull gates canRetryComparison / canFetchComparison offline while keeping calm current header.
+    const noStoreRecord = {
+      ...pullFixture.current.body,
+      record: {
+        ...pullFixture.current.body.record,
+        unavailable: { comparison: "no_store" },
+      },
+    };
+    const offlineChangesModel = pullPage.describePull(noStoreRecord, {
+      number: 7,
+      tab: "files",
+      nowMs: harness.nowMs(),
+      online: false,
+      ownsChanges: true,
+      comparisonAttempted: true,
+    });
+    assert.equal(
+      offlineChangesModel.canRetryComparison,
+      false,
+      "R14: Retry Comparison gated offline",
+    );
+    assert.equal(
+      offlineChangesModel.canFetchComparison,
+      false,
+      "R14: Fetch Comparison gated offline",
+    );
+    assert.equal(
+      offlineChangesModel.freshness,
+      null,
+      "R14: current PR keeps calm header copy offline",
+    );
+
+    // 2. Cold read failures back off exponentially (2s -> 4s -> 8s -> 16s -> 30s) and gate failedRead canRefresh offline.
+    harness.setPlaneA("refused");
+    /** @type {any[]} */
+    const backoffPaints = [];
+    const backoffCtrl = pullPage.createPullController(
+      {
+        errors,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        isOnline: () => harness.navigator.onLine,
+        render: (/** @type {any} */ m) => backoffPaints.push(m),
+        renderMarkdown() {},
+        navigate() {},
+        switchPin: async () => ({ kind: "abandoned" }),
+      },
+      { number: 7, tab: "" },
+    );
+    await backoffCtrl.start();
+    await harness.settle();
+    assert.equal(
+      backoffPaints.at(-1)?.canRefresh,
+      false,
+      "R14: failedRead canRefresh gated offline",
+    );
+    const expectedBackoff = [2000, 4000, 8000, 16_000, 30_000];
+    for (const expectedDelay of expectedBackoff) {
+      assert.deepEqual(harness.timerDelays(), [expectedDelay]);
+      await harness.advance(expectedDelay);
+    }
+    backoffCtrl.dispose();
+    assert.deepEqual(harness.timerDelays(), []);
+
+    // 3. Offline cold absent PR sends 0 upstream POSTs; onConnectivityChange() online resets latches and fetches.
+    const harness2 = createConnectivityHarness({
+      nowMs: Date.parse("2026-09-17T12:00:30Z"),
+      onLine: false,
+    });
+    harness2.onRoute("GET /api/plugin/github/pull", () => ({
+      status: 200,
+      etag: '"absent-7"',
+      body: {
+        ...pullFixture.absent.body,
+        state: "absent",
+        reason: "not_cached",
+        refreshing: false,
+        last_refresh: null,
+        record: null,
+        core_preview: null,
+      },
+    }));
+    harness2.onRoute("POST /api/plugin/github/pull-refresh", () => ({
+      status: 202,
+      body: { refresh: "started", pull: pullFixture.refresh_again.body.pull },
+    }));
+    const coldCtrl = pullPage.createPullController(
+      {
+        errors,
+        request: harness2.request,
+        schedule: harness2.schedule,
+        cancel: harness2.cancel,
+        now: harness2.nowMs,
+        isVisible: harness2.isVisible,
+        isOnline: () => harness2.navigator.onLine,
+        render() {},
+        renderMarkdown() {},
+        navigate() {},
+        switchPin: async () => ({ kind: "abandoned" }),
+      },
+      { number: 7, tab: "", reader: { fetchAfterMs: 0, initial: null } },
+    );
+    await coldCtrl.start();
+    await harness2.settle();
+    assert.equal(coldCtrl.timelineAllowed(), false, "R14: timelineAllowed false while offline");
+    assert.equal(harness2.upstreamCount(), 0, "R14: offline cold PR sends zero upstream POSTs");
+    harness2.transitionNavigatorOnline(true);
+    coldCtrl.onConnectivityChange();
+    await harness2.advance(0);
+    assert.ok(
+      harness2.upstreamCount((r) => r.pathname === "/api/plugin/github/pull-refresh") >= 1,
+      "R14: online connectivity change resets latches and triggers reader fetch",
+    );
+    coldCtrl.dispose();
+    assert.deepEqual(harness2.timerDelays(), []);
+  }
+
+  // ── R15: pull-files-tree + pull-stacks offline POST gate, backoff, and onConnectivityChange() ──
+  {
+    const harness = createConnectivityHarness({
+      nowMs: Date.parse("2026-09-17T12:00:30Z"),
+      onLine: false,
+    });
+    loadProductionSdkStack(harness);
+    const { requests } = await harness.loadOperationalRequests();
+    const filesTree = await loadProductionModule("builtin_plugins/github/pull-files-tree.js");
+    const pullStacks = await loadProductionModule("builtin_plugins/github/pull-stacks.js");
+
+    // 1. pull-files-tree: offline reads cache, sends 0 POSTs; online reconnect triggers refresh; Plane A refusal backs off.
+    harness.onRoute("GET /api/plugin/github/pull-files", () => ({
+      status: 200,
+      body: filesFixture.absent,
+    }));
+    harness.onRoute("POST /api/plugin/github/pull-files-refresh", () => ({
+      status: 202,
+      body: { files: filesFixture.pending },
+    }));
+    const treeCtrl = filesTree.createFileTreeController(
+      {
+        requests,
+        request: harness.request,
+        schedule: harness.schedule,
+        cancel: harness.cancel,
+        now: harness.nowMs,
+        isVisible: harness.isVisible,
+        isOnline: () => harness.navigator.onLine,
+        formatTime: (/** @type {string} */ iso) => iso,
+        formatCount: (/** @type {number} */ n) => String(n),
+        render() {},
+        markAnchor() {},
+        markCurrent() {},
+        markMuted() {},
+        page: () => null,
+        open() {},
+        leave() {},
+        tree: {
+          buildFileTree: () => ({}),
+          visibleRows: () => [],
+          toggleFolder: (exp) => exp,
+          revealPath: (exp) => exp,
+          parentIndex: () => null,
+        },
+      },
+      { number: 106, autoExpandFiles: 20 },
+    );
+    treeCtrl.expand();
+    await harness.settle();
+    assert.equal(harness.localCount(), 1, "R15: tree reads cached files offline");
+    assert.equal(harness.upstreamCount(), 0, "R15: tree sends zero POSTs offline");
+    harness.transitionNavigatorOnline(true);
+    treeCtrl.onConnectivityChange();
+    await harness.settle();
+    assert.equal(
+      harness.upstreamCount((r) => r.pathname === "/api/plugin/github/pull-files-refresh"),
+      1,
+      "R15: tree reconnect sends pull-files-refresh",
+    );
+    // Plane A refusal backs off exponentially up to 30s.
+    harness.setPlaneA("refused");
+    await harness.advance(1000); // 1st error -> 1000ms
+    assert.deepEqual(harness.timerDelays(), [1000]);
+    await harness.advance(1000); // 2nd error -> 2000ms
+    assert.deepEqual(harness.timerDelays(), [2000]);
+    await harness.advance(2000); // 3rd error -> 4000ms
+    assert.deepEqual(harness.timerDelays(), [4000]);
+    treeCtrl.dispose();
+    assert.deepEqual(harness.timerDelays(), []);
+
+    // 2. pull-stacks: offline reads cache, sends 0 POSTs; online reconnect triggers stacks-refresh; errors back off.
+    const stackHarness = createConnectivityHarness({
+      nowMs: Date.parse("2026-09-17T12:00:30Z"),
+      onLine: false,
+    });
+    const staleStacks = {
+      ...stacksCatalogFixture.current.body,
+      state: "stale",
+      fresh_for_s: 0,
+      refreshing: false,
+    };
+    stackHarness.onRoute("GET /api/plugin/github/stacks", () => ({
+      status: 200,
+      etag: '"st1"',
+      body: staleStacks,
+    }));
+    stackHarness.onRoute("POST /api/plugin/github/stacks-refresh", () => ({
+      status: 202,
+      body: { stacks: { ...staleStacks, refreshing: true } },
+    }));
+    const stacksCtrl = pullStacks.createStackController({
+      requests,
+      request: stackHarness.request,
+      schedule: stackHarness.schedule,
+      cancel: stackHarness.cancel,
+      now: stackHarness.nowMs,
+      isVisible: stackHarness.isVisible,
+      isOnline: () => stackHarness.navigator.onLine,
+    });
+    const watchHandle = stacksCtrl.watch(() => {}, true);
+    await stackHarness.settle();
+    assert.equal(stackHarness.localCount(), 1, "R15: pull-stacks reads local cache offline");
+    assert.equal(stackHarness.upstreamCount(), 0, "R15: pull-stacks sends zero POSTs offline");
+    stackHarness.transitionNavigatorOnline(true);
+    stacksCtrl.onConnectivityChange();
+    await stackHarness.settle();
+    assert.equal(
+      stackHarness.upstreamCount((r) => r.pathname === "/api/plugin/github/stacks-refresh"),
+      1,
+      "R15: pull-stacks reconnect sends stacks-refresh",
+    );
+    // While refreshing === true, consecutive Plane A read errors back off exponentially (2s -> 4s).
+    stackHarness.setPlaneA("refused");
+    await stackHarness.advance(pullStacks.STACKS_REFRESHING_POLL_MS);
+    assert.deepEqual(stackHarness.timerDelays(), [2000]);
+    await stackHarness.advance(2000);
+    assert.deepEqual(stackHarness.timerDelays(), [4000]);
+    watchHandle.dispose();
+    assert.deepEqual(stackHarness.timerDelays(), []);
+  }
+
+  // ── R33 standalone /pulls session: listeners wired on signal, registers "page" + tooltip ──
+  {
+    const harness = createConnectivityHarness({ nowMs: Date.parse("2026-09-17T12:00:30Z") });
+    const ctx = loadProductionSdkStack(harness);
+    const pullsPage = await loadProductionModule("builtin_plugins/github/pulls-page.js");
+
+    /** @type {string[]} */
+    const registeredParts = [];
+    /** @type {string[]} */
+    const registeredTooltips = [];
+    const windowListeners = new Map();
+    const docListeners = new Map();
+    const trackListener = (
+      /** @type {Map<string, Set<Function>>} */ targetMap,
+      /** @type {string} */ type,
+      /** @type {Function} */ fn,
+      /** @type {{ signal?: AbortSignal } | undefined} */ opts,
+    ) => {
+      if (opts?.signal?.aborted) {
+        return;
+      }
+      let set = targetMap.get(type);
+      if (!set) {
+        set = new Set();
+        targetMap.set(type, set);
+      }
+      set.add(fn);
+      opts?.signal?.addEventListener("abort", () => set.delete(fn), { once: true });
+    };
+    const { createObjectStore } = ctx.MetabrowserObjectStore;
+    const prevDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const prevFetch = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    const prevDomParser = Object.getOwnPropertyDescriptor(globalThis, "DOMParser");
+    const prevWindow = globalThis.window;
+    const fakeDoc = {
+      visibilityState: "visible",
+      addEventListener(
+        /** @type {string} */ type,
+        /** @type {Function} */ fn,
+        /** @type {any} */ opts,
+      ) {
+        trackListener(docListeners, type, fn, opts);
+        ctx.document.addEventListener(type, fn, opts);
+      },
+      removeEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
+        docListeners.get(type)?.delete(fn);
+        ctx.document.removeEventListener(type, fn);
+      },
+      importNode: (/** @type {any} */ node) => node,
+      createElement(/** @type {string} */ tag) {
+        return {
+          tagName: tag.toUpperCase(),
+          className: "",
+          tabIndex: 0,
+          hidden: false,
+          disabled: false,
+          textContent: "",
+          outerHTML: `<${tag}></${tag}>`,
+          childNodes: [],
+          dataset: {},
+          ownerDocument: fakeDoc,
+          setAttribute() {},
+          removeAttribute() {},
+          addEventListener() {},
+          append(...nodes) {
+            this.childNodes.push(...nodes);
+          },
+          replaceChildren(...nodes) {
+            this.childNodes = [...nodes];
+          },
+          remove() {},
+          closest: () => null,
+        };
+      },
+    };
+    const store = createObjectStore({
+      getScope: () => ({ revision: "working-tree", repository: "github.com/octo/demo" }),
+      provideRefreshPart: (/** @type {string} */ id) => {
+        registeredParts.push(id);
+        return () => {};
+      },
+      loadListModule: async () => ({
+        mountList: () => ({
+          element: fakeDoc.createElement("div"),
+          sync() {},
+          dispose() {},
+        }),
+      }),
+    });
+    globalThis.DOMParser = /** @type {any} */ (
+      class {
+        parseFromString() {
+          return {
+            body: { firstElementChild: fakeDoc.createElement("svg") },
+            documentElement: fakeDoc.createElement("svg"),
+          };
+        }
+      }
+    );
+    globalThis.document = /** @type {any} */ (fakeDoc);
+    globalThis.fetch = /** @type {any} */ (harness.fetch);
+    globalThis.window = /** @type {any} */ ({
+      ...prevWindow,
+      location: { pathname: "/pulls", search: "" },
+      navigator: harness.navigator,
+      setTimeout: harness.setTimeout,
+      clearTimeout: harness.clearTimeout,
+      setInterval: harness.setInterval,
+      clearInterval: harness.clearInterval,
+      addEventListener(
+        /** @type {string} */ type,
+        /** @type {Function} */ fn,
+        /** @type {any} */ opts,
+      ) {
+        trackListener(windowListeners, type, fn, opts);
+        ctx.addEventListener(type, fn, opts);
+      },
+      removeEventListener(/** @type {string} */ type, /** @type {Function} */ fn) {
+        windowListeners.get(type)?.delete(fn);
+        ctx.removeEventListener(type, fn);
+      },
+      MetabrowserRefreshPlan: {
+        plan: () => ({
+          provideTooltip: (/** @type {string} */ tab) => {
+            registeredTooltips.push(tab);
+            return () => {};
+          },
+        }),
+      },
+    });
+    harness.onRoute("GET /api/plugin/github/pulls", () => ({
+      status: pullsFixture.open_current.status,
+      etag: pullsFixture.open_current.etag,
+      body: pullsFixture.open_current.body,
+    }));
+    const container = /** @type {any} */ (fakeDoc.createElement("div"));
+    const mb = {
+      objects: store,
+      perf: { measure: (_n, fn) => fn(), measureAsync: (_n, fn) => fn() },
+      escapeHtml: (/** @type {string} */ s) => s,
+      formatTimestamp: (/** @type {number} */ t) => String(t),
+      formatInteger: (/** @type {number} */ n) => String(n),
+    };
+    try {
+      const handle = pullsPage.mountPullsPage(container, {}, /** @type {any} */ (mb));
+      await harness.settle();
+      assert.deepEqual(registeredParts, ["page"], 'R33: standalone /pulls registers "page" part');
+      assert.deepEqual(
+        registeredTooltips,
+        ["page"],
+        'R33: standalone /pulls registers "page" tooltip',
+      );
+      for (const name of ["online", "offline", "focus", "pagehide", "pageshow"]) {
+        assert.ok(
+          (windowListeners.get(name)?.size ?? 0) >= 1,
+          `R33: standalone /pulls attached window ${name} listener`,
+        );
+      }
+      assert.ok(
+        (docListeners.get("visibilitychange")?.size ?? 0) >= 1,
+        "R33: standalone /pulls attached document visibilitychange listener",
+      );
+      handle.dispose();
+      for (const name of ["online", "offline", "focus", "pagehide", "pageshow"]) {
+        assert.equal(
+          windowListeners.get(name)?.size ?? 0,
+          0,
+          `R33: dispose removed window ${name} listener`,
+        );
+      }
+      assert.equal(
+        docListeners.get("visibilitychange")?.size ?? 0,
+        0,
+        "R33: dispose removed document visibilitychange listener",
+      );
+      assert.deepEqual(harness.timerDelays(), []);
+    } finally {
+      globalThis.window = prevWindow;
+      if (prevDocument === undefined) {
+        delete globalThis.document;
+      } else {
+        Object.defineProperty(globalThis, "document", prevDocument);
+      }
+      if (prevFetch === undefined) {
+        delete globalThis.fetch;
+      } else {
+        Object.defineProperty(globalThis, "fetch", prevFetch);
+      }
+      if (prevDomParser === undefined) {
+        delete globalThis.DOMParser;
+      } else {
+        Object.defineProperty(globalThis, "DOMParser", prevDomParser);
+      }
+    }
+  }
+
+  return {
+    name: "github_offline_resilience_invariants",
+    passed: true,
+    modules: [
+      "builtin_plugins/github/stack-page.js",
+      "builtin_plugins/github/pulls-panel.js",
+      "builtin_plugins/github/row-lines.js",
+      "builtin_plugins/github/pull-page.js",
+      "builtin_plugins/github/pull-files-tree.js",
+      "builtin_plugins/github/pull-stacks.js",
+      "builtin_plugins/github/pulls-page.js",
+    ],
+    metrics: {
+      invariantsVerified: 5,
+    },
+  };
+}
+
 /** Run every baseline self-test scenario and return a structured report. */
 async function runBaselineScenarios() {
   const started = performance.now();
@@ -2926,6 +4142,8 @@ async function runBaselineScenarios() {
       await scenarioGithubPullsPanel(),
       await scenarioGithubStackPage(),
       await scenarioSdkViewsProjections(),
+      await scenarioShellOfflineResilienceInvariants(),
+      await scenarioGithubOfflineResilienceInvariants(),
     ];
     const durationMs = Math.round((performance.now() - started) * 100) / 100;
     return {

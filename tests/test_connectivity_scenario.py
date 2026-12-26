@@ -31,13 +31,19 @@ MAX_WALL_DURATION_S: Final = 2.0
 
 REQUIRED_PRODUCTION_MODULES: Final[frozenset[str]] = frozenset(
     {
+        "static/app.js",
         "static/refresh-plan.js",
         "static/source-freshness.js",
         "static/navigation.js",
+        "static/plugin-sdk.js",
+        "static/plugin-sdk-views.js",
         "builtin_plugins/github/pull-page.js",
         "builtin_plugins/github/pulls-panel.js",
+        "builtin_plugins/github/pulls-page.js",
+        "builtin_plugins/github/row-lines.js",
+        "builtin_plugins/github/pull-files-tree.js",
+        "builtin_plugins/github/pull-stacks.js",
         "builtin_plugins/github/stack-page.js",
-        "static/plugin-sdk-views.js",
     }
 )
 
@@ -50,6 +56,8 @@ EXPECTED_SCENARIOS: Final[tuple[str, ...]] = (
     "github_pulls_panel_cached_offline_and_recovery",
     "github_stack_page_pending_and_plane_a_recovery",
     "sdk_views_object_store_and_outcome_policies",
+    "shell_offline_resilience_invariants",
+    "github_offline_resilience_invariants",
 )
 
 
@@ -171,6 +179,12 @@ def test_two_plane_metrics_and_eventsource_accounting(suite_run: SuiteRun) -> No
     sdk_views = by_name["sdk_views_object_store_and_outcome_policies"]["metrics"]
     assert sdk_views["localCount"] >= 2
     assert sdk_views["starsAfterReconnect"] == 1205
+
+    shell_invariants = by_name["shell_offline_resilience_invariants"]["metrics"]
+    assert shell_invariants["invariantsVerified"] == 6
+
+    github_invariants = by_name["github_offline_resilience_invariants"]["metrics"]
+    assert github_invariants["invariantsVerified"] == 5
 
 
 def test_harness_is_importable_as_commonjs_and_esm() -> None:

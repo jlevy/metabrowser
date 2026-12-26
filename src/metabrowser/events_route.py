@@ -1204,8 +1204,8 @@ async def api_index_progress(request: Request) -> Response:
     require_filesystem_hooks()
     progress, session = await _read_index_progress(_runtime_for(request))
     etag = build_scoped_etag(f"{session}-{_progress_etag(progress)}")
-    if not progress.active and matches_if_none_match(request, etag):
-        return Response(status_code=304, headers={"ETag": etag})
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=etag_headers(etag))
     body = json.dumps(asdict(progress), separators=(",", ":")).encode()
     return Response(
         body,

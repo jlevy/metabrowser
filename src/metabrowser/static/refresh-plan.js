@@ -401,6 +401,25 @@
     };
     button.addEventListener("click", () => void press());
     mounted = Object.freeze({ ...plan, press, provideTooltip, updateTooltip: paintTooltip });
+    // Drain any parts or tooltips registered before `shell-tools` mounted the plan.
+    const queueKey = Symbol.for("metabrowser.pendingRefreshParts");
+    const bag = /** @type {Record<symbol, Set<any> | undefined>} */ (
+      /** @type {unknown} */ (window)
+    );
+    const pending = bag[queueKey];
+    if (pending instanceof Set) {
+      for (const entry of [...pending]) {
+        pending.delete(entry);
+        if (entry?.cancelled) {
+          continue;
+        }
+        if (entry?.kind === "part" && typeof entry.refreshFn === "function") {
+          entry.release = plan.provide(entry.partId, entry.refreshFn);
+        } else if (entry?.kind === "tooltip" && typeof entry.detail === "function") {
+          entry.release = provideTooltip(entry.tab, entry.detail);
+        }
+      }
+    }
     return mounted;
   }
 

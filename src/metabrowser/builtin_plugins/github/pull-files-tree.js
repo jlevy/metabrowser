@@ -268,6 +268,7 @@ const FILES_REFRESH_ROUTE = "/api/plugin/github/pull-files-refresh";
 // lists are read again once a freshness window, and a stale cached list asks for refresh
 // only while its tree and panel are shown. An absent list needs a reader's own expansion.
 export const FILES_POLL_MS = 1000;
+const FILES_ERROR_MAX_BACKOFF_MS = 30_000;
 // How long a walk of the files waits for a next key before the address names the file it
 // rests on, once a key is repeating; a key's release names it at once. The diff jumps on every
 // key, with no wait; only the history entry waits, so a held key does not replace it thirty
@@ -584,6 +585,7 @@ export function isFilesEnvelope(value) {
  *   cancel(handle: unknown): void,
  *   now(): number,
  *   isVisible(): boolean,
+ *   isOnline?(): boolean,
  *   formatCount(count: number): string,
  *   render(model: FileTreeModel): void,
  *   markAnchor(previous: string | null, next: string | null, focus: boolean): void,
@@ -670,6 +672,7 @@ export function createFileTreeController(deps, options) {
    * @type {{operation: "read" | "refresh", message: string} | null}
    */
   let error = null;
+  let consecutiveErrors = 0;
   /** @type {string | null} */
   let painted = null;
   /** @type {unknown} */
@@ -685,6 +688,9 @@ export function createFileTreeController(deps, options) {
   let openTimer = null;
   /** When the tree last opened, by `now()`. @type {number | null} */
   let openedAt = null;
+
+  const online = () =>
+    deps.isOnline !== undefined ? deps.isOnline() : globalThis.navigator?.onLine !== false;
 
   function live() {
     return expanded && shown && !disposed && deps.isVisible();
@@ -848,24 +854,25 @@ export function createFileTreeController(deps, options) {
     if (!live()) {
       return;
     }
-    if (envelope === null) {
-      timer = deps.schedule(() => {
-        timer = null;
-        void poll();
-      }, FILES_POLL_MS);
-      return;
-    }
-    timer = deps.schedule(
-      () => {
-        timer = null;
-        void poll();
-      },
-      now
-        ? 0
-        : envelope.refreshing || envelope.state === "pending" || recentMissing() || rowsDue()
-          ? FILES_POLL_MS
-          : Math.max(FILES_POLL_MS, envelope.fresh_for_s * 1000),
-    );
+    const baseDelay =
+      envelope === null
+        ? FILES_POLL_MS
+        : now
+          ? 0
+          : envelope.refreshing || envelope.state === "pending" || recentMissing() || rowsDue()
+            ? FILES_POLL_MS
+            : Math.max(FILES_POLL_MS, envelope.fresh_for_s * 1000);
+    const delay =
+      consecutiveErrors > 0
+        ? Math.max(
+            baseDelay,
+            Math.min(FILES_ERROR_MAX_BACKOFF_MS, FILES_POLL_MS * 2 ** (consecutiveErrors - 1)),
+          )
+        : baseDelay;
+    timer = deps.schedule(() => {
+      timer = null;
+      void poll();
+    }, delay);
   }
 
   /**
@@ -910,12 +917,14 @@ export function createFileTreeController(deps, options) {
       if (response.status === 200 && isFilesEnvelope(response.body)) {
         envelope = response.body;
         error = null;
+        consecutiveErrors = 0;
         const changed = take(holder.accept(whole(envelope)));
         if (!changed && envelope.offset !== 0 && holder.query().endsWith("offset=0")) {
           // The rows did not follow those held: another list, read again from its start.
           again = true;
         }
       } else {
+        consecutiveErrors += 1;
         error = { operation: "read", message: unavailableText("The list of files") };
       }
     } catch {
@@ -923,6 +932,7 @@ export function createFileTreeController(deps, options) {
         return;
       }
       readRevision += 1;
+      consecutiveErrors += 1;
       error = {
         operation: "read",
         message:
@@ -949,7 +959,7 @@ export function createFileTreeController(deps, options) {
    * @param {boolean} retry A press of Retry, which the server's window does not hold.
    */
   async function ask(retry) {
-    if (!live() || refreshRequest !== null) {
+    if (!live() || !online() || refreshRequest !== null) {
       return;
     }
     const controller = new AbortController();
@@ -1019,7 +1029,7 @@ export function createFileTreeController(deps, options) {
    * A stack owns admission for the individual member jobs its list still needs.
    */
   function askIfDue() {
-    if (!live() || error !== null || envelope === null) {
+    if (!live() || !online() || error !== null || envelope === null) {
       return;
     }
     if (envelope.reason === "not_github") {
@@ -1242,6 +1252,22 @@ export function createFileTreeController(deps, options) {
         void poll();
       }
     },
+    onConnectivityChange() {
+      if (disposed) {
+        return;
+      }
+      if (!online()) {
+        refreshRequest?.abort();
+        refreshRequest = null;
+        render();
+        return;
+      }
+      consecutiveErrors = 0;
+      askedAt = null;
+      if (expanded && shown && deps.isVisible()) {
+        void poll();
+      }
+    },
     /** A route selected this file; any earlier delayed keyboard open is obsolete. @param {string | null} path */
     setCurrent(path) {
       clearWalk();
@@ -1387,6 +1413,7 @@ export function createFileTreeController(deps, options) {
       }
       const readAgain = envelope === null || error?.operation === "read";
       error = null;
+      consecutiveErrors = 0;
       if (readAgain) {
         render();
         return poll();

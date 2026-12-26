@@ -579,6 +579,46 @@ export function paintPullWideRow(frame, initial, mb) {
 }
 
 /**
+ * Wire a refresh tooltip provider onto `MetabrowserRefreshPlan`, queuing it on the global
+ * pre-mount queue when `shell-tools` has not yet mounted the plan (`R33`).
+ *
+ * @param {string} tab
+ * @param {() => string | MetabrowserRefreshTooltipTiming | null} detail
+ * @returns {() => void}
+ */
+function registerRefreshTooltip(tab, detail) {
+  const plan =
+    typeof window !== "undefined" ? (window.MetabrowserRefreshPlan?.plan?.() ?? null) : null;
+  if (plan && typeof plan.provideTooltip === "function") {
+    return plan.provideTooltip(tab, detail);
+  }
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const queueKey = Symbol.for("metabrowser.pendingRefreshParts");
+  const bag = /** @type {Record<symbol, Set<any> | undefined>} */ (/** @type {unknown} */ (window));
+  let queue = bag[queueKey];
+  if (!queue) {
+    queue = new Set();
+    bag[queueKey] = queue;
+  }
+  const entry = {
+    kind: "tooltip",
+    tab,
+    detail,
+    release: /** @type {(() => void) | null} */ (null),
+    cancelled: false,
+  };
+  queue.add(entry);
+  return () => {
+    entry.cancelled = true;
+    queue.delete(entry);
+    entry.release?.();
+    entry.release = null;
+  };
+}
+
+/**
  * Create a standalone pulls session when `/pulls` is opened before the Pulls sidebar tab
  * has mounted (for example on a direct cold load of `/pulls`).
  *
@@ -624,9 +664,21 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
     { filter: VALID_FILTERS.has(initialFilter) ? initialFilter : "open" },
   );
 
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", controller.onVisibilityChange, { signal });
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("focus", controller.onFocus, { signal });
+    window.addEventListener("online", controller.onOnline, { signal });
+    window.addEventListener("offline", controller.onOffline, { signal });
+    window.addEventListener("pagehide", controller.pause, { signal });
+    window.addEventListener("pageshow", controller.resume, { signal });
+  }
+
   const releaseRefresh = objects
-    ? objects.registerRefreshPart("pulls", () => controller.refresh())
+    ? objects.registerRefreshPart("page", () => controller.refresh())
     : () => {};
+  const releaseTooltip = registerRefreshTooltip("page", () => controller.refreshDetail());
 
   void controller.start({ shown: true });
 
@@ -637,6 +689,7 @@ function createStandalonePullsSession(mb, initialFilter = filterFromLocation(), 
         return;
       }
       disposed = true;
+      releaseTooltip();
       releaseRefresh();
       listening.abort();
       controller.dispose();

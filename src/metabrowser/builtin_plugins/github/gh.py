@@ -1350,13 +1350,10 @@ async def _fetch_account(*, key: _AccountCacheKey, generation: int, now: datetim
     except GhError as exc:
         if exc.state == "not_found_or_private":
             raise GhError("GitHub would not name the account gh is signed in to") from exc
-        if exc.state not in {"not_logged_in", "network_error"}:
+        if exc.state != "not_logged_in":
             raise
-        if exc.state == "not_logged_in":
-            invalidate_account_cache()
+        invalidate_account_cache()
         account = await gh_active_account()
-        if exc.state == "network_error":
-            return account.login
         if account.problem is not None:
             raise account.problem from exc
         raise
@@ -1411,12 +1408,11 @@ async def gh_account(
     returned immediately without spawning ``gh``. Passing ``force=True`` invalidates any
     cached verification and runs a fresh check.
 
-    Either answer names the account to :mod:`.gh_budget`. Two failures ask
-    ``gh auth status`` instead, so each ends as it did before this check was conditional.
-    When gh or GitHub says no account is signed in, it says why: a refused token in an
-    environment variable, or the sign-in command. When GitHub cannot be reached, it
-    names the account gh has saved, which needs no network, so a switch of account is
-    still seen offline; the read that follows then fails for the network itself.
+    Either answer names the account to :mod:`.gh_budget`. When gh or GitHub says no
+    account is signed in (``not_logged_in``), ``gh auth status`` is asked why so the
+    error names a refused token in an environment variable or the sign-in command.
+    Other failures, including ``network_error`` when GitHub cannot be reached, raise
+    immediately without spawning ``gh auth status`` or a follow-up request.
     """
 
     if force:

@@ -592,8 +592,6 @@ pull_request: 7 (open; fetched 2026-09-17T12:00:00Z by gh:octo-reader; the refre
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/7 (If-None-Match)
 ## A repository URL, and a pull request no URL named: asked for by a request that is not a reader's, nothing starts; asked for by a reader's, it is fetched.
 # metab api '/api/plugin/github/pull?number=10' -C https://github.com/octo/demo
 exit: 0
@@ -1384,8 +1382,6 @@ pull_request: 11 (not opened: pull request 11 of https://github.com/octo/demo: G
 using the clone of https://github.com/octo/demo cached in <HOME>, fetched less than a minute ago
 --- gh ---
 gh api user
-gh auth status
-gh api repos/octo/demo/pulls/11
 # metab api '/api/plugin/github/pull?number=11' -C https://github.com/octo/demo/pull/11
 exit: 0
 --- stdout ---

@@ -373,11 +373,12 @@ def test_golden_pull_lists_fetch_extend_refresh_and_refuse(
     assert sought["rows"][0]["title"] == changed["title"]
 
     # A failed account switch preserves the old catalog and its reader label.
+    unavailable = {"status": 503, "body": {"message": "Service Unavailable"}}
     session.answer(
-        _with(
-            moved,
-            auth=account(ANOTHER_READER),
-            api_failure={"stderr": "error connecting to api.github.com\n", "exit": 1},
+        _api(
+            _api(_with(moved, auth=account(ANOTHER_READER)), "graphql:open:start", unavailable),
+            "graphql:statuses:start",
+            unavailable,
         )
     )
     assert session.post({"retry": True}).exit_code == 1
@@ -740,13 +741,12 @@ def test_golden_pull_list_failures(
     refused_catalog = _after(refused)
     assert refused_catalog["last_refresh"]["outcome"] == "network_error"
     assert refused_catalog["fetched"] == baseline["fetched"]
-    # The account check cannot reach GitHub, and gh auth status cannot name the token's
-    # login without it. The scan of the open pull requests' statuses the Refresh starts
-    # beside it reads as the catalog's reader, with no account check of its own.
+    # The account check fails immediately with network_error when GitHub cannot be reached,
+    # without spawning gh auth status. The scan of the open pull requests' statuses the
+    # Refresh starts beside it reads as the catalog's reader, with no account check of its own.
     calls = session.blocks[-1].rsplit("--- gh ---\n", 1)[1].splitlines()
     assert [call for call in calls if not call.startswith("gh api graphql statuses")] == [
         "gh api user",
-        "gh auth status",
     ]
 
     session.say("A reconnect can refresh metadata immediately once GitHub is reachable.")
