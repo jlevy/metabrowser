@@ -1,6 +1,6 @@
 # Feature: Online Performance and Offline Graceful Handling
 
-**Date:** 2026-12-25 (last updated 2026-12-25)
+**Date:** 2026-12-25 (last updated 2026-12-26)
 
 **Author:** Engineering plan (LLM-assisted)
 
@@ -15,8 +15,8 @@ pull-request catalogs locally, yet real online/offline transitions still fail in
 ways: fourteen server subsystems and nine browser projections independently spawn doomed
 upstream work and hold incompatible sleep-frozen timers; online prefetching is throttled
 by shared REST/GraphQL ceilings, unscheduled slots, and missing HTTP validators; and the
-navigation Refresh button cannot show whether the application is green (online), yellow
-(degraded), or offline.
+header lacked a unified connectivity status and activity monitor, scattering ad-hoc
+inline `Details` panels and noisy GitHub banners across healthy local views.
 
 This plan critically refines the
 [engineering design review](../../reviews/review-2026-12-25-offline-online-graceful-handling.md)
@@ -43,10 +43,14 @@ shims.
   sleep-wake drift timers, pre-connect reachability gates, lock-free cross-process
   waits, strict five-tier lock ordering, and explicit `--offline` /
   `METABROWSER_OFFLINE` mode.
-- **Honest Refresh button observability:** Expose memory-only ETag-validated
-  `GET /api/health` and render a calm green / yellow / offline / disconnected corner pip
-  on `#nav-refresh` with WCAG-verified OKLCH tokens, non-color shapes, structured hover
-  details, and explicit connectivity probing on click.
+- **Unified Cloud Status observability and calm inline errors:** Expose memory-only
+  ETag-validated `GET /api/health` and live `GET /api/event-log/view/*` endpoints, and
+  render a dedicated **Cloud Status** control (`#nav-network-btn`, beside
+  `#nav-refresh`) with Lucide `cloud` and `cloud-off` icons, non-color status shapes, a
+  MenuMeters-style real-time activity meter, and a scrollable popover
+  (`#network-status-panel`) embedding a live JSONL event-log minibrowser.
+  Pair it with a Two-Tier Error UX Grammar so ambient GitHub and upstream failures stay
+  out of healthy local and cached content views.
 - **Aggressive online performance and complete offline warming:** Split `gh_budget`
   `core` vs. `graphql` ceilings, refund zero-point/`304` prefetch runs, schedule primary
   `NetworkSlots` by `gh_lanes` priority with separate Git vs.
@@ -137,29 +141,52 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   slot-acquiring loop so `NetworkSlots` is never held while waiting on a busy
   cross-process flock and lock order Tier 3 → Tier 4 is never inverted.
 
-### D4: Health Telemetry on Cloud Mirrors and Design-System-Compliant Refresh Pip (`A6`)
+### D4: Health Telemetry on Cloud Mirrors, Cloud Status Control, and Two-Tier Error UX (`A6`)
 
 - Cloud mirrors and pinned Git revisions do not open `/api/events` (which requires the
   `watcher` capability).
-  Therefore `createHealthMonitor` in a new strict-TS module
+  Therefore `createHealthMonitor` and `mountNetworkStatusControl` in strict-TS
   `src/metabrowser/static/health-status.js` (loaded in `shell-tools` right before
-  `refresh-plan.js`, costing **0 bytes** of the eager startup-script budget) polls
-  memory-only ETag-validated `GET /api/health` on visible mirrors/checkouts, observes
-  Plane A HTTP transport outcomes directly, and also consumes SSE `health.update` frames
-  whenever `/api/events` is active.
-- Paint `<span class="nav-refresh-pip" aria-hidden="true">` (not `<svg>`, avoiding
-  `.icon-btn svg` and SVG size-token conflicts) using `--status-success-text`,
-  `--status-warning-text`, `--status-error-text`, and `--muted`—all of which already
-  exceed WCAG 1.4.11 contrast on both `--sidebar-bg` and `--hover-bg` in both light and
-  dark themes—with distinct non-color shapes (filled circle, rotated diamond, hollow
-  ring, hollow slashed square), `forced-colors: active` mapping, and hidden during
-  `[data-refreshing]`.
-- Keep every `.tip-detail` line to at most two sentences
-  (`tests/test_reader_messages.py`), build the rich tooltip strictly on `mouseenter` via
-  `MetabrowserTooltip.show` (never mutating while visible, pointer-only, never opening
-  on `focus`), preserve the GitHub CLI receipt line, and queue early
-  `objects.registerRefreshPart` / `registerHealthProvider` calls made before
-  `shell-tools` mounts.
+  `refresh-plan.js`, costing zero eager startup-script bytes) poll memory-only
+  ETag-validated `GET /api/health` on visible mirrors and checkouts (`LIVE_POLL_MS`,
+  `IDLE_POLL_MS`, and `FOLDER_POLL_MS` in `static/health-status.js`), observe Plane A
+  HTTP transport outcomes directly, and consume SSE `health.update` frames whenever
+  `/api/events` is active.
+- Render `#nav-network-btn` beside `#nav-refresh` (and before `#settings-control`) with
+  Lucide `cloud` and `cloud-off` glyphs (`src/metabrowser/shell_glyphs.py`), non-color
+  `.nav-network-state-dot` shapes using WCAG-verified OKLCH status tokens
+  (`--status-success-text`, `--status-warning-text`, `--status-error-text`, and
+  `--muted`) with `forced-colors: active` mapping, and a MenuMeters-style activity meter
+  (`HEADER_BAR_COUNT` micro-bars in `#nav-network-btn` and `POPOVER_BAR_COUNT` wide bars
+  in `#network-status-panel`, `static/health-status.js`) backed by the memory-only
+  `ActivityMeter` rolling ring buffer (`ACTIVITY_WINDOW_S` and `ACTIVITY_BUCKET_S` in
+  `src/metabrowser/event_log.py`).
+- Clicking `#nav-network-btn` opens the body-portaled, dismissible, scrollable
+  `#network-status-panel` popover with **Check now** and **Work offline**
+  (`POST /api/source/connectivity`), per-subsystem health rows (including early
+  `mb.objects.registerHealthProvider` registrations queued before `shell-tools` mounts),
+  an embedded live JSONL event-log minibrowser lazily mounted via `mountLiveMinibrowser`
+  (`src/metabrowser/builtin_plugins/event_log/index.js`) over
+  `GET /api/event-log/view/{errors,timeline,kinds,slowest}` (with `NETWORK_KINDS`
+  filtering in `src/metabrowser/event_log_views.py` and the published record schema
+  `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`), a GitHub API
+  summary tab (`GET /api/plugin/github/gh-requests`), and an **Open full logs** overlay.
+  Keep every `.tip-detail` line within `MAX_SENTENCES` (`tests/test_reader_messages.py`)
+  and build the hover tooltip strictly on `mouseenter` via `MetabrowserTooltip.show`
+  (pointer-only, never mutating while visible, never opening on `focus`), while
+  preserving `#nav-refresh`’s own GitHub CLI receipt tooltip and queuing early
+  `objects.registerRefreshPart` calls made before `shell-tools` mounts.
+- **Two-Tier Error UX Grammar (`mb-1ytj`):** Retire the five fragmented inline `Details`
+  and late-wait DOM injections (`mountOperationalStatus` in
+  `static/plugin-sdk-views.js`, `pull-page.js` header and late-summary waits,
+  `stack-page.js` notices, and `source-freshness.js` footer and late-wait disclosures)
+  so transport causes, late waits, and structured logs live in `#network-status-panel`.
+  Use `mb.renderInlineNotice` (or a surface’s shared notice painter) with at most one
+  primary action only for Tier 2 states—no saved content to show, corrupt or
+  incompatible saved data (`Reset saved data`), or required setup—and suppress Tier 1
+  ambient GitHub degradation banners over healthy local Git or cached views in folder
+  Overview, Pulse, Activity, Contributors, Pulls, and pull request views by reporting
+  subsystem status through `mb.objects.registerHealthProvider`.
 
 ### D5: Trust-Profile-Safe HTTP Caching and `pull-timeline` Split (`A4`)
 
@@ -223,7 +250,7 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
 | **Layer 1 (`oo-01-plan-and-harness`)** | `docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md`, `docs/project/README.md`, `tests/fault_injector.py`, `tests/test_fault_injector.py`, `tests/dom/connectivity-scenario.js`, `tests/test_connectivity_scenario.py` | `mb-vn8q`, `mb-m01n` |
 | **Layer 2 (`oo-02-blocker-high-fixes`)** | `builtin_plugins/github/{gh.py,pull_prefetch.py,pull_catalog.py,pull_list_route.py,sidekick.py,activity.py,stack-page.js,pulls-panel.js,row-lines.js,pull-page.js,pull-files-tree.js,pull-stacks.js,pulls-page.js}`, `cache/{update.py,pull_refs.py,served_mirror.py}`, `mirror_refresh.py`, `source_routes.py`, `events_route.py`, `updates/{registry.py,composer.py,routes.py}`, `static/{app.js,navigation.js,plugin-sdk.js,plugin-sdk-views.js,source-freshness.js,refresh-plan.js}`, `apps/macos/Sources/{ShellCore/Folders/SourceLink.swift,Metabrowser/FolderSession.swift,Metabrowser/AppDelegate.swift}`, `apps/macos/metab-contract.toml`, goldens & changelog fragments | `mb-wlpw` |
 | **Layer 3 (`oo-03-connectivity-and-sse`)** | `src/metabrowser/connectivity.py`, `network_cause.py`, `mirror_refresh.py`, `checkout_store.py`, `cache/{acquire.py,pull_refs.py}`, `source_routes.py`, `server.py`, `events_route.py`, `cli/{core/options.py,commands/*,git_pin_cli.py,doctor.py}`, `builtin_plugins/github/{checkout.py,gh.py,gh_budget.py,gh_status.py,provider.py,pull_stacks.py,pull_labels.py,pull_status_scan.py,repo_metadata.py,activity.py,releases.py,contributors.py,pull-page.js,guide-reads.js}`, `builtin_plugins/diff/index.js`, `static/{app.js,source-freshness.js,source-ref-selector.js,file-watches.js,catalog-feed.js,plugin-sdk-views.js}` | `mb-xond` |
-| **Layer 4 (`oo-04-health-and-refresh-ui`)** | `src/metabrowser/health_routes.py`, `server.py`, `events_route.py`, `mirror_refresh.py`, `checkout_store.py`, `cache/{providers.py,served_mirror.py}`, `builtin_plugins/github/{provider.py,served_pull.py,pull_list_probe.py}`, `static/{health-status.js,refresh-plan.js,app.js,styles.css,plugin-sdk-views.js}`, `docs/project/architecture/{arch-parity-registry.md,arch-views-models-routes.md}`, `docs/design-system.md`, `tests/dom/health-status-session.js`, `tests/test_connectivity_chrome.py`, goldens | `mb-5d1n` |
+| **Layer 4 (`oo-04-health-and-cloud-popover`)** | `src/metabrowser/health_routes.py`, `event_log.py`, `event_log_route.py`, `event_log_views.py`, `data/event-log-format/event-log-record-v1.schema.yaml`, `shell_glyphs.py`, `server.py`, `events_route.py`, `mirror_refresh.py`, `checkout_store.py`, `cache/{providers.py,served_mirror.py}`, `builtin_plugins/event_log/{index.js,event-log-views.js}`, `builtin_plugins/folder/{github-notice.js,repo-pulse-panel.js,pulse-model.js,pulse-view.js,activity-model.js,activity-view.js,contributors-model.js,contributors-view.js}`, `builtin_plugins/github/{provider.py,served_pull.py,pull_list_probe.py,pulls-panel.js,pull-page.js,stack-page.js}`, `static/{health-status.js,refresh-plan.js,source-freshness.js,app.js,styles.css,plugin-sdk-views.js}`, `docs/project/architecture/{arch-parity-registry.md,arch-views-models-routes.md}`, `docs/{metabrowser-system-design.md,design-system.md,design-system-messages.md,dev-realtime-debugging.md}`, `tests/dom/health-status-session.js`, `tests/test_health_and_activity_meter.py`, `tests/test_connectivity_chrome.py`, goldens, `changelog.d/mb-5d1n.md` | `mb-5d1n`, `mb-1ytj` |
 | **Layer 5 (`oo-05-online-perf-caching-warming`)** | `builtin_plugins/github/{gh_budget.py,gh_lanes.py,pull_prefetch.py,pull_files_refresh.py,pull_cores.py,pull_timeline.py,pull_snapshot.py,sidekick.py,manifest.toml,pull-page.js,stack-page.js,pulls-panel.js}`, `mirror_refresh.py`, `cache/update.py`, `source_routes.py`, `git/content_routes.py`, `server.py`, `static/{app.js,plugin-sdk-views.js,inert-html.js}`, `builtin_plugins/{diff/index.js,markdown/print-ready.js}`, architecture docs & goldens | `mb-5qt7` |
 | **Layer 6 (`oo-06-macos-and-cli-continuity`)** | `cache/{projection.py,routes.py}`, `cli/git_pin_cli.py`, `apps/macos/Sources/ShellCore/{Supervision/ConnectivityBridge.swift,Supervision/SessionRoot.swift,Folders/RepositoryCache.swift,Setup/DoctorReport.swift,Session/SavedSession.swift,Session/RestoreRun.swift,Web/WebPaneError.swift}`, `apps/macos/Sources/Metabrowser/{SystemReachability.swift,AppDelegate.swift,FolderWindows.swift,WebPane.swift,CheckSetupPane.swift}`, `apps/macos/metab-contract.toml`, Swift & Python tests, goldens, changelog fragments | `mb-twfd` |
 
@@ -233,10 +260,14 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   `constrained`, `manual_offline`, `reason`) on all server modes; updates
   `ConnectivityCoordinator` and triggers a single canary probe on `online`. Registered
   in `arch-parity-registry.md` with a golden.
-- `GET /api/health` (Layer 4): Memory-only, ETag-validated status summary (`level`,
-  `mode`, `connectivity`, `subsystems`) backed by `RepositoryProvider.health_summary`
-  and `CheckoutStore` state, plus `health.update` SSE frames when `/api/events` is
-  active. Registered in `arch-parity-registry.md` with a golden.
+- `GET /api/health` and `GET /api/event-log/view/{timeline,slowest,kinds,errors}` (Layer
+  4): Memory-only, ETag-validated health and rolling `ActivityMeter` summary (`level`,
+  `mode`, `connectivity`, `subsystems`, `activity`, `event_log`) backed by
+  `RepositoryProvider.health_summary` and `CheckoutStore` state, `health.update` SSE
+  frames when `/api/events` is active, and live server event-log views (with
+  `filter=network` scoping via `NETWORK_KINDS`) conforming to
+  `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`. Registered in
+  `arch-parity-registry.md` with goldens.
 - `GET /api/plugin/github/pull-timeline` +
   `POST /api/plugin/github/pull-timeline-refresh` (Layer 5): Replaces blocking
   `POST pull-timeline` with cache-only `GET` + coordinator job `POST`, updated
@@ -304,18 +335,30 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   (`R18`), and centralized `createProjectionPoller` + `fetchWithDeadline` + reconnect
   latch reset inside `createObjectStore` / `registerPulseProjections` (`R32`).
 
-### Phase 4 (Layer 4): Unified `GET /api/health` and Refresh Button Indicator (`mb-5d1n`)
+### Phase 4 (Layer 4): Unified `GET /api/health`, Cloud Status Popover, and Two-Tier Error UX (`mb-5d1n`, `mb-1ytj`)
 
-- [ ] Implement memory-only ETag-validated `GET /api/health`,
+- [x] Implement memory-only ETag-validated `GET /api/health`, in-memory `ActivityMeter`
+  rolling ring buffer, `event-log-record-v1.schema.yaml` schema,
+  `GET /api/event-log/view/{timeline,slowest,kinds,errors}` live views,
   `RepositoryProvider.health_summary`, `CheckoutStore` pre-adoption visibility, `R9`
   probe failure telemetry, and SSE `health.update` frames (when watcher active), with
-  parity row and tryscript golden.
-- [ ] Implement strict-TS `src/metabrowser/static/health-status.js` in `shell-tools` (0
-  eager startup bytes), `mb.objects.registerHealthProvider`, `#nav-refresh`
-  `.nav-refresh-pip` with WCAG-verified `--status-*-text`/`--muted` tokens and non-color
-  shapes + `forced-colors` rules, `MetabrowserTooltip.show` structured hover details,
-  offline probe click behavior, `shell.health-status` parity row + golden, and targeted
-  headless Chrome E2E verification (`tests/test_connectivity_chrome.py`).
+  parity rows and tryscript goldens (`cli-api-health.tryscript.md`).
+- [x] Implement strict-TS `src/metabrowser/static/health-status.js` in `shell-tools`
+  (zero eager startup bytes), `mb.objects.registerHealthProvider`, `#nav-network-btn`
+  with Lucide `cloud` and `cloud-off` icons, non-color `.nav-network-state-dot` shapes
+  with WCAG-verified `--status-*-text` and `--muted` tokens plus `forced-colors` rules,
+  MenuMeters activity meter (`HEADER_BAR_COUNT` and `POPOVER_BAR_COUNT`), body-portaled
+  scrollable `#network-status-panel` popover embedding `mountLiveMinibrowser` and GitHub
+  API telemetry, `shell.health-status` parity row and golden, and headless Chrome E2E
+  verification (`tests/test_connectivity_chrome.py`).
+- [x] Apply the Two-Tier Error UX Grammar (`mb-1ytj`): retire the five fragmented inline
+  `Details` and late-wait DOM injections across `plugin-sdk-views.js`, `pull-page.js`,
+  `stack-page.js`, and `source-freshness.js`; adopt `mb.renderInlineNotice` for Tier 2
+  empty, unfetched, and recovery states; suppress noisy inline GitHub banners over
+  healthy local Git and cached views in folder Overview, Pulse, Activity, Contributors,
+  Pulls, and pull request surfaces while registering their health providers via
+  `mb.objects.registerHealthProvider`; and update system, design-system, debugging docs,
+  and `changelog.d/mb-5d1n.md`.
 
 ### Phase 5 (Layer 5): Online Aggressiveness, Budget Split, Caching, and Complete Warming (`mb-5qt7`)
 
@@ -359,8 +402,9 @@ Every lock across `mirror_refresh.py`, `checkout_store.py`, `cache/`, and
   reconnect.
 - **Layer 3 Focused Headless Chrome E2E (`tests/test_connectivity_chrome.py`):** Pairs
   CDP `Network.emulateNetworkConditions` with server `FaultInjector` to verify SSE
-  half-open recovery, Refresh button pip geometry and OKLCH contrast in light/dark
-  themes, hover tooltip stability, and offline cloud-mirror navigation.
+  half-open recovery, Cloud Status button and MenuMeters bar geometry and OKLCH contrast
+  in light and dark themes, `#network-status-panel` embedded minibrowser tabs and
+  dismissal, hover tooltip stability, and offline cloud-mirror navigation.
 - **Full repository gates:** `make verify` on every layer, plus
   `METABROWSER_SHELL_TEST_METAB="$PWD/.venv/bin/metab" make macos-test` on
   Swift-touching layers (Layers 2 and 6), verifying `check_app_contract.py`,
@@ -391,7 +435,7 @@ docs, parity registry, and changelog fragments in the layer that owns each chang
 - [Parity Registry](../../architecture/arch-parity-registry.md)
 - [App Contract](../../architecture/arch-app-contract.md)
 - Effort epic: `mb-wh0i`; handoff bead: `mb-j2f7`; phase beads: `mb-vn8q`, `mb-m01n`,
-  `mb-wlpw`, `mb-xond`, `mb-5d1n`, `mb-5qt7`, `mb-twfd`
+  `mb-wlpw`, `mb-xond`, `mb-5d1n`, `mb-1ytj`, `mb-5qt7`, `mb-twfd`
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

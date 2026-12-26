@@ -2575,7 +2575,7 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /** Each notice keeps its node while it exists.
-   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice, detailsReading: AbortController | null, detailsPanel: HTMLElement | null, detailsToggle: HTMLElement | null, detailsPanelId: string | null}} NoticeRow
+   * @typedef {{row: HTMLElement, message: HTMLElement, copy: HTMLElement, key: string, notice: StackNotice}} NoticeRow
    * @type {Map<string, NoticeRow>}
    */
   const headerNotices = new Map();
@@ -2608,71 +2608,38 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
-  let stackDetailsSeq = 0;
-
-  /** @param {NoticeRow} held @param {boolean} [restoreFocus] */
-  function closeNoticeDetails(held, restoreFocus = false) {
-    const focusedInside = held.detailsPanel?.contains(document.activeElement) === true;
-    if (held.detailsReading !== null) {
-      held.detailsReading.abort();
-      held.detailsReading = null;
-    }
-    if (held.detailsPanel !== null) {
-      held.detailsPanel.remove();
-      held.detailsPanel = null;
-    }
-    held.detailsPanelId = null;
-    if (held.detailsToggle !== null) {
-      held.detailsToggle.setAttribute("aria-expanded", "false");
-      held.detailsToggle.removeAttribute("aria-controls");
-      if (restoreFocus && focusedInside) {
-        held.detailsToggle.focus?.({ preventScroll: true });
-      }
-    }
-  }
-
-  /** @param {NoticeRow} held @param {HTMLElement} button */
-  function openNoticeDetails(held, button) {
-    const reading = new AbortController();
-    const panelId = `stack-notice-details-${++stackDetailsSeq}`;
-    const panel = h("div", { class: "event-log-details", id: panelId }, [
-      mb.createLoadingProgress("missing", "Reading the event log"),
-    ]);
-    held.detailsReading = reading;
-    held.detailsPanel = panel;
-    held.detailsPanelId = panelId;
-    button.setAttribute("aria-expanded", "true");
-    button.setAttribute("aria-controls", panelId);
-    held.row.append(panel);
-    const ready =
-      typeof mb.ensureAsset === "function"
-        ? Promise.resolve(mb.ensureAsset("event-reports"))
-        : Promise.resolve();
-    ready
-      .then(() => {
-        if (reading.signal.aborted) {
-          return;
-        }
-        const reports = mb.eventReports;
-        if (reports === undefined) {
-          panel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log is not available here."]),
-          );
-          return;
-        }
-        const query =
-          typeof mb.failureDetailsQuery === "function"
-            ? mb.failureDetailsQuery(null)
-            : { client: reports.page, since: null, until: null };
-        return reports.showDetails(panel, query, { signal: reading.signal });
-      })
-      .catch(() => {
-        if (!reading.signal.aborted) {
-          panel.replaceChildren(
-            h("p", { class: "event-log-details-note" }, ["The event log could not be read."]),
-          );
-        }
+  /**
+   * Build one notice frame through `mb.renderInlineNotice` when available, falling back to
+   * identical `.notice-row` + `.notice` markup in minimal harnesses.
+   *
+   * @param {StackNotice["severity"]} severity
+   * @returns {{row: HTMLElement, message: HTMLElement, copy: HTMLElement}}
+   */
+  function createNoticeFrame(severity) {
+    const copy = h("span");
+    if (typeof mb.renderInlineNotice === "function") {
+      const row = mb.renderInlineNotice({
+        severity: severity ?? "neutral",
+        text: "",
+        doc: document,
       });
+      row.classList.add("github-pull-stack-notice-row");
+      const message = /** @type {HTMLElement} */ (row.firstElementChild);
+      message.classList.add("github-pull-notice");
+      if (severity !== "error") {
+        // Non-error notices announce through the shared live region (`announceNotices`).
+        message.removeAttribute("role");
+      }
+      message.replaceChildren(copy);
+      return { row, message, copy };
+    }
+    const message = h("div", {
+      class: "notice github-pull-notice",
+      ...(severity === "error" ? { role: "alert" } : {}),
+    });
+    message.append(copy);
+    const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
+    return { row, message, copy };
   }
 
   /** Box each condition with its own remedy. Keep the separate progress shape in place
@@ -2684,35 +2651,21 @@ export function mountStackPage(container, ctx, mb) {
    */
   function paintNotices(parent, notices, kept, progress) {
     const kinds = new Set(notices.map((notice) => notice.kind));
-    for (const [kind, held] of [...kept.entries()]) {
+    for (const kind of [...kept.keys()]) {
       if (!kinds.has(/** @type {StackNotice["kind"]} */ (kind))) {
-        closeNoticeDetails(held);
         kept.delete(kind);
       }
     }
     for (const notice of notices) {
       let held = kept.get(notice.kind);
       if (held === undefined || held.notice.severity !== notice.severity) {
-        if (held !== undefined) {
-          closeNoticeDetails(held);
-        }
-        const copy = h("span");
-        const message = h("div", {
-          class: "notice github-pull-notice",
-          ...(notice.severity === "error" ? { role: "alert" } : {}),
-        });
-        message.append(copy);
-        const row = h("div", { class: "notice-row github-pull-stack-notice-row" }, [message]);
+        const { row, message, copy } = createNoticeFrame(notice.severity);
         held = {
           row,
           message,
           copy,
           key: "",
           notice,
-          detailsReading: null,
-          detailsPanel: null,
-          detailsToggle: null,
-          detailsPanelId: null,
         };
         kept.set(notice.kind, held);
       }
@@ -2742,50 +2695,7 @@ export function mountStackPage(container, ctx, mb) {
               : notice.action === "earlier"
                 ? [earlier]
                 : [];
-        const showDetails = notice.kind === "failed" || notice.kind === "read";
-        /** @type {HTMLElement[]} */
-        const detailsNodes = [];
-        if (showDetails) {
-          const target = held;
-          if (target.detailsToggle === null) {
-            const toggle = h(
-              "button",
-              {
-                type: "button",
-                class: "github-pull-text-action github-pull-details-toggle",
-                "aria-expanded": "false",
-                "data-details": `stack-${notice.kind}`,
-              },
-              ["Details"],
-            );
-            toggle.addEventListener("click", () => {
-              const opening = target.detailsReading === null;
-              closeNoticeDetails(target, !opening);
-              if (opening) {
-                openNoticeDetails(target, toggle);
-              }
-            });
-            target.detailsToggle = toggle;
-          } else {
-            target.detailsToggle.setAttribute("data-details", `stack-${notice.kind}`);
-          }
-          const isOpen = target.detailsPanel !== null && target.detailsPanelId !== null;
-          target.detailsToggle.setAttribute("aria-expanded", String(isOpen));
-          if (isOpen && target.detailsPanelId !== null) {
-            target.detailsToggle.setAttribute("aria-controls", target.detailsPanelId);
-          } else {
-            target.detailsToggle.removeAttribute("aria-controls");
-          }
-          detailsNodes.push(target.detailsToggle);
-        } else {
-          closeNoticeDetails(held);
-        }
-        place(held.row, [
-          held.message,
-          ...actionNodes,
-          ...detailsNodes,
-          ...(held.detailsPanel !== null ? [held.detailsPanel] : []),
-        ]);
+        place(held.row, [held.message, ...actionNodes]);
       }
     }
     const rows = notices.map((notice) => /** @type {NoticeRow} */ (kept.get(notice.kind)).row);
@@ -2852,7 +2762,14 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   function paintHeader() {
-    const notices = statusNotices(envelope, shown, error, failed);
+    const offline = globalThis.navigator?.onLine === false;
+    const rawNotices = statusNotices(envelope, shown, error, failed);
+    // Tier 1: while offline with a rendered stack comparison already visible, suppress
+    // noisy inline network/fetch banners and let Cloud Status (`github-stack`) hold them.
+    const notices =
+      offline && shown.drawn !== null
+        ? rawNotices.filter((notice) => notice.kind !== "read" && notice.kind !== "failed")
+        : rawNotices;
     const model = stackHeader(
       envelope,
       known,
@@ -2860,7 +2777,7 @@ export function mountStackPage(container, ctx, mb) {
       notices,
       shown.drawn !== null,
       Date.now(),
-      globalThis.navigator?.onLine === false,
+      offline,
     );
     holdCold(model.cold);
     paintOpened(model);
@@ -3725,23 +3642,40 @@ export function mountStackPage(container, ctx, mb) {
         // A pull request's error notice and its Retry, in its words (`mountDiff` in
         // pull-page.js), not a bare sentence in the diff's host. Retry issues a fresh
         // mount claim so an obsolete attempt can never reclaim the screen.
-        const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
-        retry.addEventListener(
-          "click",
-          () => {
-            if (owns()) {
-              void retryMount();
-            }
-          },
-          { signal: listening.signal },
-        );
-        host.replaceChildren(
-          h(
-            "div",
-            { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
-            [docs ? "Docs could not load. " : "Changes could not load. ", retry],
-          ),
-        );
+        const text = docs ? "Docs could not load." : "Changes could not load.";
+        if (typeof mb.renderInlineNotice === "function") {
+          const row = mb.renderInlineNotice({
+            severity: "error",
+            text,
+            actionLabel: "Retry",
+            onAction: () => {
+              if (owns()) {
+                void retryMount();
+              }
+            },
+            doc: document,
+          });
+          row.firstElementChild?.classList.add("github-pull-notice");
+          host.replaceChildren(row);
+        } else {
+          const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
+          retry.addEventListener(
+            "click",
+            () => {
+              if (owns()) {
+                void retryMount();
+              }
+            },
+            { signal: listening.signal },
+          );
+          host.replaceChildren(
+            h(
+              "div",
+              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+              [`${text} `, retry],
+            ),
+          );
+        }
       }
     }
   }
@@ -3855,13 +3789,23 @@ export function mountStackPage(container, ctx, mb) {
       } catch (failure) {
         if (owns()) {
           console.error("metabrowser github: the stack's guide could not load", failure);
-          body.replaceChildren(
-            h(
-              "div",
-              { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
-              ["Could not load Guided Review."],
-            ),
-          );
+          if (typeof mb.renderInlineNotice === "function") {
+            const row = mb.renderInlineNotice({
+              severity: "error",
+              text: "Could not load Guided Review.",
+              doc: document,
+            });
+            row.firstElementChild?.classList.add("github-pull-notice");
+            body.replaceChildren(row);
+          } else {
+            body.replaceChildren(
+              h(
+                "div",
+                { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
+                ["Could not load Guided Review."],
+              ),
+            );
+          }
         }
       }
       return;
@@ -3908,6 +3852,62 @@ export function mountStackPage(container, ctx, mb) {
     };
     await runDiffMount();
   }
+
+  /** Project this stack page's live state into a Cloud Status subsystem snapshot. */
+  function stackHealthSnapshot() {
+    if (envelope?.state === "absent" && envelope.reason === "not_github") {
+      return Object.freeze({
+        id: "github-stack",
+        level: "online",
+        summary: "",
+        last_ok_at: null,
+        refreshing: false,
+        dependsOnRemote: false,
+      });
+    }
+    const lastOkAt = envelope?.fetched_at ?? null;
+    if (globalThis.navigator?.onLine === false) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "offline",
+        summary: "Offline. Local stack changes stay readable.",
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    if (error !== null) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "degraded",
+        summary: error,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    if (failed.length > 0) {
+      return Object.freeze({
+        id: "github-stack",
+        level: "degraded",
+        summary: `Could not fetch ${named(failed)} from GitHub.`,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    return Object.freeze({
+      id: "github-stack",
+      level: "online",
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing: stackUpdating(envelope, shown, failed, activityConfirmed && error === null),
+      dependsOnRemote: true,
+    });
+  }
+
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
 
   /** @type {Set<() => void>} */
   const refreshDetailListeners = new Set();
@@ -4011,12 +4011,7 @@ export function mountStackPage(container, ctx, mb) {
 
   function stop() {
     listening.abort();
-    for (const held of headerNotices.values()) {
-      closeNoticeDetails(held);
-    }
-    for (const held of bodyNotices.values()) {
-      closeNoticeDetails(held);
-    }
+    releaseHealth();
     earlierProbeToken += 1;
     scrollPlace?.dispose();
     cancelGuideAhead?.();

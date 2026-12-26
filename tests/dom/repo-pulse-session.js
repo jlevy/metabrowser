@@ -975,6 +975,22 @@ async function main() {
       null,
       { isGithub: true, formatInteger: mb.formatInteger },
     );
+    const failedMetaEmptyDesc = pulseMod.describeRepoPulse(
+      null,
+      {
+        state: "absent",
+        reason: "network_error",
+        refreshing: false,
+        last_refresh: {
+          outcome: "network_error",
+          message: "Network offline",
+          reset_at: null,
+          at: "2024-12-28T09:00:00Z",
+        },
+      },
+      null,
+      { isGithub: true, formatInteger: mb.formatInteger },
+    );
     const signedOutMetaDesc = pulseMod.describeRepoPulse(
       pulseData,
       {
@@ -1146,9 +1162,10 @@ async function main() {
       },
       failureNotice: {
         showNotice: failedMetaDesc.metadataStatus.showNotice,
-        severity: failedMetaDesc.metadataStatus.severity,
-        actionLabel: failedMetaDesc.metadataStatus.actionLabel,
-        noticeText: failedMetaDesc.metadataStatus.noticeText,
+        level: failedMetaDesc.metadataStatus.health?.level ?? null,
+        summary: failedMetaDesc.metadataStatus.health?.summary ?? null,
+        withoutLocalShow: failedMetaEmptyDesc.metadataStatus.showNotice,
+        withoutLocalAction: failedMetaEmptyDesc.metadataStatus.actionLabel,
       },
       signedOutNotice: signedOutMetaDesc.metadataStatus.showNotice,
       newerCacheNotice: {
@@ -2229,6 +2246,117 @@ async function main() {
 
     errStandingHandle.dispose();
     errPanelHandle.dispose();
+
+    // Verify ambient GitHub network_error over healthy local Git Repo Summary stays quiet
+    // inline (Tier 1) and reports `"offline"` via `mb.objects.registerHealthProvider`,
+    // cleanly unregistering on `dispose()`.
+    const tier1Providers = new Map();
+    const tier1Store = storeApi.createObjectStore({
+      getScope: () => ({ revision: "rev-tier1", repository: "github.com/octo/demo" }),
+    });
+    storeApi.registerPulseProjections(tier1Store, {
+      fetch: async (url) => {
+        const u = String(url);
+        if (u.startsWith("/api/git/pulse/commits")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "g-tier1",
+            scope: "default",
+            window: "all",
+            progress: { state: "ready", commits_scanned: 4, truncated: false },
+            available: false,
+            reason: "over_cap",
+            total_commits: 250,
+            cap: 200,
+            commits: [],
+          });
+        }
+        if (u.startsWith("/api/git/pulse")) {
+          return makeResponse(200, {
+            is_repo: true,
+            generation: "g-tier1",
+            default_branch: "main",
+            progress: { state: "ready", commits_scanned: 4, truncated: false },
+            totals: {
+              commits_default: 4,
+              commits_all: 4,
+              branches: 1,
+              tags: 0,
+              contributors_total: 1,
+            },
+            cadence: { unit: "week", buckets: [] },
+            active_branches: [],
+            top_contributors: [],
+          });
+        }
+        if (u.startsWith("/api/plugin/github/repo-metadata")) {
+          return makeResponse(200, {
+            state: "absent",
+            reason: "network_error",
+            refreshing: false,
+            last_refresh: {
+              outcome: "network_error",
+              message: "Network offline",
+              reset_at: null,
+              at: "2024-12-28T09:00:00Z",
+            },
+            repository: null,
+            releases: [],
+          });
+        }
+        return makeResponse(200, {
+          state: "absent",
+          reason: "not_cached",
+          refreshing: false,
+          last_refresh: null,
+          attributions_by_oid: {},
+          attributions_by_git_id: {},
+          profiles: {},
+          pulls_by_login: {},
+          recent_pulls: [],
+        });
+      },
+      gitPollIntervalMs: 5,
+      metadataPollIntervalMs: 5,
+    });
+    const tier1Objects = {
+      ...tier1Store,
+      registerHealthProvider(partId, fn) {
+        tier1Providers.set(partId, fn);
+        return () => {
+          if (tier1Providers.get(partId) === fn) {
+            tier1Providers.delete(partId);
+          }
+        };
+      },
+    };
+    const tier1Doc = createMiniDocument("git");
+    const tier1El = tier1Doc.createElement("div");
+    const tier1Handle = pulseMod.mountRepoPulsePanel(
+      tier1El,
+      { path: "" },
+      { root: true, isGithub: true },
+      Object.assign(Object.create(mb), {
+        objects: tier1Objects,
+        fileCatalog: { snapshot: () => ({ complete: true, files: [] }), subscribe: () => () => {} },
+      }),
+      {},
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    await turn();
+    assert.equal(Boolean(tier1El.querySelector(".repo-pulse-notice")), false);
+    assert.equal(Boolean(tier1El.querySelector(".repo-pulse-commits-btn")), true);
+    const tier1Snapshot = tier1Providers.get("folder.overview")?.() ?? null;
+    assert.deepEqual(tier1Snapshot, {
+      id: "folder.overview",
+      level: "offline",
+      summary: "Could not reach GitHub.",
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+    tier1Handle.dispose();
+    assert.equal(tier1Providers.has("folder.overview"), false);
 
     steps.push({
       step: "A4: HTTP 500 surfaces error+Retry on Repository Pulse and quiet fallback on standing, recovering on retry",

@@ -368,7 +368,8 @@ const RUN_ALIGN = `async (inset) => {
   const failed = {
     ...answers.open,
     truncated: true,
-    last_refresh: { outcome: "network_error", message: null, reset_at: null, at: answers.open.fetched_at },
+    // Non-ambient Tier 2 failure so the inline status bar renders over the cached list for alignment checks.
+    last_refresh: { outcome: "gh_failed", message: null, reset_at: null, at: answers.open.fetched_at },
   };
   const respond = (body) =>
     new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });

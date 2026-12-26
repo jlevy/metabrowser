@@ -64,6 +64,15 @@
   // Refresh outcomes that are not failures: the fetch ran, or another process's is running.
   const QUIET_OUTCOMES = new Set(["succeeded", "default_branch_unknown", "refreshing_elsewhere"]);
 
+  // Refresh outcomes caused by upstream connectivity loss: reported as `offline` to Cloud Status.
+  const OFFLINE_OUTCOMES = new Set([
+    "network_unreachable",
+    "origin_unavailable",
+    "connection_interrupted",
+    "timed_out",
+    "tls_failed",
+  ]);
+
   /** @type {Readonly<Record<string, string>>} */
   const OUTCOME_DETAIL = Object.freeze({
     origin_unavailable: "The origin could not be read.",
@@ -209,7 +218,7 @@
           offer: null,
           error,
           follow: null,
-          details: error !== null ? { at: null } : null,
+          details: null,
         };
       }
       if (error === null) {
@@ -224,7 +233,7 @@
         offer: null,
         error,
         follow: null,
-        details: { at: null },
+        details: null,
       };
     }
     const age = relativeAge(status.last_fetch_at, page.nowMs);
@@ -246,18 +255,16 @@
       OUTCOME_DETAIL.failed;
     let label = "";
     let detail = "";
+    // Ambient mirror/origin refresh failures surface in Cloud Status (`describeHealth`)
+    // rather than injecting a noisy inline banner over already-visible local content.
     if (refreshing) {
       tone = "refreshing";
       label = "Refreshing…";
       detail = `Fetching from the origin, last fetched ${age}.`;
-    } else if (failed) {
-      tone = "warning";
-      label = folder ? `Refresh failed · origin fetched ${age}` : `Refresh failed · fetched ${age}`;
-      detail = why(outcome.outcome);
-    } else if (outcome !== null && outcome.outcome === "refreshing_elsewhere") {
+    } else if (!failed && outcome !== null && outcome.outcome === "refreshing_elsewhere") {
       label = "Refreshing elsewhere";
       detail = why("refreshing_elsewhere");
-    } else if (outcome !== null && outcome.outcome === "default_branch_unknown") {
+    } else if (!failed && outcome !== null && outcome.outcome === "default_branch_unknown") {
       label = "Default branch unknown";
       detail = why("default_branch_unknown");
     }
@@ -328,9 +335,82 @@
     if (label === "" && offer === null && error === null) {
       return hidden;
     }
-    const details =
-      tone === "warning" || error !== null ? { at: failed ? (outcome?.at ?? null) : null } : null;
-    return { visible: true, tone, label, detail, offer, error, follow: null, details };
+    return { visible: true, tone, label, detail, offer, error, follow: null, details: null };
+  }
+
+  /**
+   * Project source freshness status into a Cloud Status subsystem snapshot for
+   * `metabrowser.objects.registerHealthProvider("source-freshness", ...)`. Pure.
+   *
+   * @param {MetabrowserSourceStatus | null} status
+   * @param {{shown?: MetabrowserSourcePage | null, nowMs?: number, error?: string | null, checkout?: boolean}} [page]
+   * @returns {MetabrowserSourceHealthSnapshot}
+   */
+  function describeHealth(status, page = {}) {
+    const error = page.error ?? null;
+    const folder = page.checkout === true;
+    const dependsOnRemote = status !== null && status.refreshable === true;
+    const lastOkAt = status?.last_fetch_at ?? null;
+    const refreshing = loudlyRefreshing(status);
+    if (status === null) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: error !== null ? "degraded" : "online",
+        summary: error ?? "",
+        last_ok_at: null,
+        refreshing: false,
+        dependsOnRemote: false,
+      });
+    }
+    /** @param {string} code */
+    const why = (code) =>
+      (folder ? FOLDER_OUTCOME_DETAIL[code] : undefined) ??
+      OUTCOME_DETAIL[code] ??
+      OUTCOME_DETAIL.failed;
+    const outcome = status.last_outcome;
+    const failed =
+      dependsOnRemote &&
+      outcome !== null &&
+      outcome.operation === "refresh" &&
+      !QUIET_OUTCOMES.has(outcome.outcome);
+    if (error !== null) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: "degraded",
+        summary: error,
+        last_ok_at: lastOkAt,
+        refreshing,
+        dependsOnRemote,
+      });
+    }
+    if (failed) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: OFFLINE_OUTCOMES.has(outcome.outcome) ? "offline" : "degraded",
+        summary: why(outcome.outcome),
+        last_ok_at: lastOkAt,
+        refreshing,
+        dependsOnRemote: true,
+      });
+    }
+    if (dependsOnRemote && status.selection_state === "fetch_failed" && !refreshing) {
+      return Object.freeze({
+        id: "source-freshness",
+        level: "degraded",
+        summary: SELECTION_DETAIL.fetch_failed,
+        last_ok_at: lastOkAt,
+        refreshing: false,
+        dependsOnRemote: true,
+      });
+    }
+    return Object.freeze({
+      id: "source-freshness",
+      level: "online",
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      dependsOnRemote,
+    });
   }
 
   /**
@@ -1249,6 +1329,13 @@
       fetchMissing,
       acceptOffer,
       onVisibilityChange,
+      health: () =>
+        describeHealth(status, {
+          shown,
+          nowMs: deps.now(),
+          error: error ?? followError,
+          checkout,
+        }),
       dispose,
       snapshot: () => ({
         status,
@@ -1285,22 +1372,18 @@
     return parts.join(". ");
   }
 
-  let detailsSeq = 0;
-
   /**
    * Paint one model into the row. Browser only.
    *
    * The row itself is not a live region; one visually hidden span announces
-   * {@link announcement} when it changes. Focus on the offer's button, the Details
-   * toggle, or inside an open Details panel survives a repaint.
+   * {@link announcement} when it changes. Focus on the offer's button survives a repaint.
    *
    * @param {HTMLElement} element
    * @param {MetabrowserSourceFreshnessModel} model
    * @param {{accept(): void}} actions
    * @param {HTMLElement} live
-   * @param {{toggle: HTMLButtonElement, panel: HTMLElement, show: boolean, close(): void}} [details]
    */
-  function paint(element, model, actions, live, details) {
+  function paint(element, model, actions, live) {
     const announced = announcement(model);
     if (live.textContent !== announced) {
       live.textContent = announced;
@@ -1308,20 +1391,12 @@
     element.hidden = !model.visible;
     element.dataset.tone = model.tone;
     if (!model.visible) {
-      details?.close();
-      if (details !== undefined) {
-        details.toggle.hidden = true;
-      }
       element.replaceChildren(live);
       return;
     }
     const focused = document.activeElement;
-    const refocusPanel =
-      details !== undefined && focused instanceof HTMLElement && details.panel.contains(focused)
-        ? focused
-        : null;
     const refocus =
-      refocusPanel === null && focused instanceof HTMLElement && element.contains(focused)
+      focused instanceof HTMLElement && element.contains(focused)
         ? focused.className.split(" ").find((name) => name.startsWith("source-freshness-"))
         : undefined;
     /** @type {HTMLElement[]} */
@@ -1360,37 +1435,13 @@
       failure.textContent = model.error;
       children.push(failure);
     }
-    if (details?.show) {
-      details.toggle.hidden = false;
-      children.push(details.toggle, details.panel);
-    } else if (details !== undefined) {
-      details.toggle.hidden = true;
-      details.close();
-    }
     element.replaceChildren(...children, live);
-    if (
-      refocusPanel !== null &&
-      details !== undefined &&
-      !details.panel.hidden &&
-      refocusPanel.isConnected
-    ) {
-      refocusPanel.focus();
-    } else if (refocus) {
+    if (refocus) {
       const target = element.querySelector(`.${refocus}`);
       if (target instanceof HTMLElement && !target.hidden) {
         target.focus();
       }
     }
-  }
-
-  /** @param {string} text */
-  function detailsNote(text) {
-    const note = document.createElement("p");
-    note.className = "event-log-details-note";
-    note.setAttribute("role", "status");
-    note.setAttribute("aria-live", "polite");
-    note.textContent = text;
-    return note;
   }
 
   /**
@@ -1407,129 +1458,10 @@
     const live = document.createElement("span");
     live.className = "sr-only";
     live.setAttribute("aria-live", "polite");
-    const detailsId = `source-freshness-details-${++detailsSeq}`;
-    const detailsToggle = document.createElement("button");
-    detailsToggle.type = "button";
-    detailsToggle.className = "btn source-freshness-details-toggle disclosure-toggle";
-    detailsToggle.textContent = "Details";
-    detailsToggle.setAttribute("aria-expanded", "false");
-    detailsToggle.setAttribute("aria-controls", detailsId);
-    detailsToggle.dataset.details = "source-freshness";
-    detailsToggle.hidden = true;
-    const detailsPanel = document.createElement("div");
-    detailsPanel.className = "event-log-details source-freshness-details";
-    detailsPanel.id = detailsId;
-    detailsPanel.hidden = true;
     let disposed = false;
-    /** @type {MetabrowserSourceFreshnessModel | null} */
-    let lastModel = null;
-    /** @type {number | null} */
-    let refreshLate = null;
-    /** @type {AbortController | null} */
-    let detailsReading = null;
-    /** @type {{at: string | null} | null} */
-    let detailsTarget = null;
-    /** @type {string | null} */
-    let detailsAt = null;
-    function closeDetails() {
-      if (detailsReading !== null) {
-        detailsReading.abort();
-        detailsReading = null;
-      }
-      detailsAt = null;
-      detailsToggle.setAttribute("aria-expanded", "false");
-      detailsPanel.hidden = true;
-      detailsPanel.replaceChildren();
-    }
-    function openDetails() {
-      const target = detailsTarget;
-      if (disposed || target === null) {
-        return;
-      }
-      const reading = new AbortController();
-      detailsReading = reading;
-      detailsAt = target.at;
-      detailsToggle.setAttribute("aria-expanded", "true");
-      detailsPanel.hidden = false;
-      const loading = window.metabrowser?.createLoadingProgress?.(
-        "missing",
-        "Reading the event log",
-      );
-      detailsPanel.replaceChildren(loading ?? detailsNote("Reading the event log…"));
-      const assets = window.MetabrowserAssets;
-      /** @type {Array<Promise<unknown>>} */
-      const loads = [];
-      if (typeof assets?.ensureAsset === "function") {
-        loads.push(assets.ensureAsset("event-reports"));
-        if (typeof window.metabrowser?.failureDetailsQuery !== "function") {
-          loads.push(assets.ensureAsset("sdk-views").catch(() => {}));
-        }
-      }
-      Promise.all(loads)
-        .then(() => {
-          if (reading.signal.aborted || disposed) {
-            return;
-          }
-          const mb = window.metabrowser;
-          const reports = mb?.eventReports;
-          if (reports === undefined) {
-            detailsPanel.replaceChildren(detailsNote("The event log is not available here."));
-            return;
-          }
-          const query =
-            typeof mb?.failureDetailsQuery === "function"
-              ? mb.failureDetailsQuery(target.at)
-              : { client: reports.page ?? null, since: null, until: null };
-          return reports.showDetails(detailsPanel, query, { signal: reading.signal });
-        })
-        .catch(() => {
-          if (!reading.signal.aborted && !disposed) {
-            detailsPanel.replaceChildren(detailsNote("The event log could not be read."));
-          }
-        });
-    }
-    detailsToggle.addEventListener("click", () => {
-      if (disposed || detailsTarget === null) {
-        return;
-      }
-      const opening = detailsReading === null;
-      closeDetails();
-      if (opening) {
-        openDetails();
-      }
-    });
-    const detailsUi = {
-      toggle: detailsToggle,
-      panel: detailsPanel,
-      show: false,
-      close: closeDetails,
-    };
-    function paintCurrent() {
-      if (disposed || lastModel === null) {
-        return;
-      }
-      detailsTarget =
-        lastModel.details ??
-        (lastModel.tone === "refreshing" && refreshLate !== null ? { at: null } : null);
-      detailsUi.show = detailsTarget !== null;
-      const targetChanged =
-        detailsReading !== null && detailsTarget !== null && detailsAt !== detailsTarget.at;
-      const refocusToggle =
-        targetChanged &&
-        document.activeElement instanceof HTMLElement &&
-        detailsPanel.contains(document.activeElement);
-      if (targetChanged) {
-        closeDetails();
-        openDetails();
-        if (refocusToggle) {
-          detailsToggle.focus();
-        }
-      }
-      paint(element, lastModel, actions, live, detailsUi);
-    }
     // A refresh the row shows running is a wait the event log hears of if it runs late, and
     // how it ended (static/event-reports.js, mb-9zp5). The reporter is an on-demand bundle,
-    // so it is told when the wait began.
+    // so it is told when the wait began; late waits surface in the Cloud Status popover.
     /** @type {{handle: MetabrowserEventWait | null, ended: boolean} | null} */
     let refreshWait = null;
     /** @param {MetabrowserSourceFreshnessModel} model */
@@ -1549,15 +1481,6 @@
               wait.handle =
                 window.metabrowser?.eventReports?.wait("source:refresh", {
                   startedAt,
-                  onLate: (ms) => {
-                    if (wait.ended || disposed || refreshWait !== wait) {
-                      return;
-                    }
-                    refreshLate = ms;
-                    if (lastModel !== null && lastModel.tone === "refreshing") {
-                      paintCurrent();
-                    }
-                  },
                 }) ?? null;
             }
           },
@@ -1565,11 +1488,15 @@
         );
       } else if (model.tone !== "refreshing" && refreshWait !== null) {
         refreshWait.ended = true;
-        refreshWait.handle?.end(model.tone === "warning" ? "failed" : "ok");
+        const outcome = controller?.snapshot().status?.last_outcome ?? null;
+        const failedOutcome =
+          outcome !== null &&
+          outcome.operation === "refresh" &&
+          !QUIET_OUTCOMES.has(outcome.outcome);
+        refreshWait.handle?.end(
+          model.tone === "warning" || failedOutcome || model.error !== null ? "failed" : "ok",
+        );
         refreshWait = null;
-        refreshLate = null;
-      } else if (model.tone !== "refreshing") {
-        refreshLate = null;
       }
     };
     controller = createController(
@@ -1627,9 +1554,10 @@
           }
         },
         render: (model) => {
-          lastModel = model;
           noteRefresh(model);
-          paintCurrent();
+          if (!disposed) {
+            paint(element, model, actions, live);
+          }
         },
         reload: () => window.location.reload(),
         navigate: (href) => window.location.assign(href),
@@ -1671,7 +1599,6 @@
     window.addEventListener(
       "pagehide",
       (event) => {
-        closeDetails();
         if (!(/** @type {PageTransitionEvent} */ (event).persisted) && refreshWait !== null) {
           refreshWait.ended = true;
           refreshWait.handle?.end("cancelled");
@@ -1680,20 +1607,23 @@
       },
       { signal: listening.signal },
     );
-    void controller.start();
     const mounted = controller;
+    const releaseHealth =
+      window.metabrowser?.objects?.registerHealthProvider?.("source-freshness", () =>
+        mounted.health(),
+      ) ?? (() => {});
+    void controller.start();
     return Object.freeze({
       ...mounted,
       dispose() {
         disposed = true;
+        releaseHealth();
         listening.abort();
         if (refreshWait !== null) {
           refreshWait.ended = true;
           refreshWait.handle?.end("cancelled");
           refreshWait = null;
         }
-        refreshLate = null;
-        closeDetails();
         mounted.dispose();
       },
     });
@@ -1704,6 +1634,7 @@
     SLOW_POLL_MS,
     createController,
     describe,
+    describeHealth,
     describeMissingCommit,
     mount,
     openMissingCommit,

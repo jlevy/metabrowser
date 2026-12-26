@@ -51,8 +51,10 @@ tree reader, is not a span of its own; the request that reads it is.
 It covers what the stderr log cannot: a pull request’s refresh or a comparison’s listing
 runs after the request that asked for it has returned, and a `gh` that times out there
 writes nothing to stderr.
-The design and its schema are in
-[the plan](project/specs/active/plan-2026-11-19-structured-event-log.md).
+The design lives in
+[the plan](project/specs/active/plan-2026-11-19-structured-event-log.md), and the
+published JSONL record schema lives in
+`src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`.
 
 The log lives in `events/` under the state directory: `METABROWSER_STATE_DIR`, else
 `$XDG_STATE_HOME/metabrowser`, else `~/.local/state/metabrowser`, whether the server
@@ -167,22 +169,36 @@ as far as it can be and answers a 422 naming the file where it cannot.
 When a later segment of the same process follows, the Errors view says that work with no
 end here may have ended there (`log.continues`).
 
-To open the log, run `metab logs serve`, which serves the directory it is in at its
-newest segment, or `metab logs open` to present it in the macOS app or a browser.
+The same four views are also served live for the running server’s active segment
+combined with in-memory open spans, with optional `filter=network` scoping
+(`NETWORK_KINDS` in `event_log_views.py`):
+
+```shell
+metab api '/api/event-log/view/errors?filter=network'
+metab api '/api/event-log/view/timeline?filter=network&limit=40'
+metab api '/api/event-log/view/kinds?filter=network'
+metab api '/api/event-log/view/slowest?filter=network&limit=10'
+```
+
+The header’s **Cloud Status** popover (`#network-status-panel`,
+`static/health-status.js`) embeds these live views directly by lazily mounting
+`mountLiveMinibrowser` (`builtin_plugins/event_log/index.js`). To open the whole log
+directory from a terminal, run `metab logs serve`, which serves the directory it is in
+at its newest segment, or `metab logs open` to present it in the macOS app or a browser.
 `metab logs list` and `metab logs path` inspect the directory without starting a server;
 passing `--event-log` to `metab api`, `metab show`, `metab walk`, or `metab check`
 inspects the same directory, and the macOS app’s Help menu has Open Event Log, which
 opens the log’s own directory in a window of its own, and not in Open Recent.
-A pull request page’s Details names the menu item for a server the app started, and the
-command for any other.
+The Cloud Status popover’s footer offers **Open full logs**, a **Failures JSON** link to
+`/api/event-log/failures`, and a copyable `open_command` pill.
 
 A server whose folder holds the events directory, such as `metab serve ~`, writes its
 log as usual, except that a request for something inside the directory is not recorded:
 each would otherwise land in the segment on screen, which changes it, and the page would
 ask again. A server whose folder is the events directory itself, or inside it, such as
 the command above, writes no log at all, for the same reason, and says so: as a warning
-when it starts, in its Details, and in `metab doctor`. `metab doctor` also says when
-`METABROWSER_EVENT_LOG` turns the log off.
+when it starts, in the Cloud Status popover’s writer status, and in `metab doctor`.
+`metab doctor` also says when `METABROWSER_EVENT_LOG` turns the log off.
 
 ### What the Page Reports
 
@@ -215,27 +231,31 @@ Reports are gathered for `FLUSH_MS` and sent in bodies of at most `MAX_REPORTS`,
 `keepalive`, so the last leave with the page; a page sends at most
 `PAGE_REPORTS_PER_MINUTE`, and the server takes at most `RATE_REPORTS` in
 `RATE_WINDOW_S` from all pages, marking what it refused.
-A server that writes no log gets no header and no report, and its Details say the log is
-off rather than show what an earlier server wrote.
+A server that writes no log gets no header and no report, and the Cloud Status popover’s
+footer says recording is off rather than showing what an earlier server wrote.
 The event log’s routes are exempt from a pinned revision’s guard, so a page left on a
 revision the server no longer serves still reports and reads the log.
 The reporter is an on-demand bundle the shell loads after the first usable tree;
 requests answered before it loaded are read from Resource Timing.
 
-A wait still running at its threshold says so on the page.
-On a pull request’s page the Diff summary’s placeholder becomes “The summary of changes
-has not arrived after N s.”, and a failed refresh’s line ends the same way, each with
-**Details**: a button that opens, under the header, what the event log holds for it.
-The Details list what the server is still running, this page’s first; the failures in
-the window by cause, with the message, the addresses that failed, and the latest calls;
-the last probe of GitHub; and this page’s own slow, failed, or unfinished records, with
-links to both answers as JSON, and the command that opens the whole log
-([Browsing the Log](#browsing-the-log), the settings’ `open_command`). A failure’s
-window is the hour before its refresh ended, to a minute after.
+Live waits past `WAIT_LATE_MS`, slow fetches past `SLOW_MS`, and network errors surface
+automatically in the header’s **Cloud Status** popover (`#network-status-panel`) rather
+than injecting inline late-wait lines or **Details** buttons into content views.
+Clicking `#nav-network-btn` defaults to the **Errors** tab whenever health is degraded,
+offline, or disconnected, and embeds `mountLiveMinibrowser`
+(`builtin_plugins/event_log/index.js`) over
+`GET /api/event-log/view/{errors,timeline,kinds,slowest}` (defaulting to
+`filter=network` via `NETWORK_KINDS` in `event_log_views.py`, with a toggle to
+`filter=all`), displaying live in-memory open spans, grouped failure causes,
+connectivity transitions, latest probes, and this page’s own `browser` reports
+conforming to `src/metabrowser/data/event-log-format/event-log-record-v1.schema.yaml`.
+The popover’s footer links directly to `/api/event-log/failures`, copies the settings’
+`open_command` ([Browsing the Log](#browsing-the-log)), and opens a full-viewport log
+overlay via **Open full logs**.
 
 To read what one page saw from a terminal, take its ID from a request’s
-`x-metabrowser-client` header in the browser’s developer tools, or from the Details’
-JSON link:
+`x-metabrowser-client` header in the browser’s developer tools or from a `browser` row
+in the Cloud Status popover:
 
 ```shell
 metab api '/api/event-log?client=k3v9q2zx'
@@ -250,11 +270,11 @@ resolve (`dns_failed`), a connection refused or timed out (`connect_refused`,
 `connect_timeout`), a TLS or proxy failure, an answer that stalled or never came
 (`stalled`, `no_answer`), or GitHub’s own refusal (`auth_refused`, `forbidden`,
 `not_found`, `rate_limited`, `server_error`). The route’s `last_refresh.message`, the
-event log, and the **Details** panel lead with it, as in “GitHub could not be reached
-because the connection to api.github.com at 20.172.24.160 timed out”; inline page status
-shows fixed reader copy instead ([Reader Messages](design-system-messages.md)). GitHub’s
-own error text, and `gh`’s and Git’s, are never shown; the event log keeps them,
-redacted.
+event log, and the **Cloud Status** popover’s event log lead with it, as in “GitHub
+could not be reached because the connection to api.github.com at 20.172.24.160 timed
+out”; inline page status shows fixed reader copy instead
+([Reader Messages](design-system-messages.md)). GitHub’s own error text, and `gh`’s and
+Git’s, are never shown; the event log keeps them, redacted.
 
 A `gh` that gives up with no answer says nothing about why, so Metabrowser then probes
 the network itself (`network_cause.probe`): it resolves `api.github.com` and connects to
