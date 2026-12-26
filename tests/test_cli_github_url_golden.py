@@ -128,6 +128,9 @@ OPENED: list[list[str]] = [
     ["fetch", f"{REPO}/commit/523F476"],
     ["fetch", f"{REPO}/pull/7/files"],
     ["fetch", f"{REPO}/pull/7/commits/89e0fad"],
+    ["fetch", f"{REPO}/pulls"],
+    ["fetch", f"{REPO}/issues"],
+    ["fetch", f"{REPO}/issues/42#issuecomment-99"],
     ["fetch", f"{RAW}/refs/heads/release/v1/docs/v1.md"],
     ["fetch", f"{RAW}/topic/docs/My%20Notes.md"],
     ["show", "docs/v1.md", "-C", f"{REPO}/blob/release/v1/docs/v1.md#L1"],
@@ -397,6 +400,53 @@ def test_golden_a_link_opens_in_the_mirror_that_serves_its_repository(
     rendered = label_home("".join(_block(args, result) for args, result in asked), home)
     assert str(tmp_path) not in rendered and str(home) not in rendered
     check_golden("cli-api-source-link.txt", rendered)
+
+
+def test_source_link_issues_and_pulls_preserve_non_default_pin_and_fetch_json_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Repository-wide /issues and /pulls links preserve the served pin, and anchored issue
+    URLs emit clean banner formatting and comment_anchor in ``metab fetch --json``."""
+    from metabrowser.cache.resolve import ResolvedSelection
+    from metabrowser.cache.urls import RepositorySelection
+    from metabrowser.cli.selection import selection_banner
+
+    isolate_cli(tmp_path, monkeypatch)
+    origin = github_origin(tmp_path)
+    _stand_in(monkeypatch, origin)
+    assert run_metab(["fetch", REPO]).exit_code == 0
+
+    # Verify fetch --json carries comment_anchor on anchored issue URLs.
+    fetched = run_metab(["fetch", f"{REPO}/issues/42#issuecomment-99", "--json"])
+    assert fetched.exit_code == 0, fetched.stderr
+    fetch_payload = json.loads(fetched.stdout)
+    assert fetch_payload["selection"]["issue"] == 42
+    assert fetch_payload["selection"]["comment_anchor"] == "issuecomment-99"
+
+    # Verify selection_banner avoids double-hash formatting for anchored issues.
+    banner = selection_banner(
+        RepositorySelection(kind="issue", issue=42, comment_anchor="issuecomment-99"),
+        ResolvedSelection(
+            via="default", name="topic", ref="refs/heads/topic", commit=FIRST_COMMIT, path=()
+        ),
+    )
+    assert banner == ["Selection: issue #42 (#issuecomment-99)"]
+
+    # Serve non-default branch release/v1 and verify /issues and /pulls preserve the pin.
+    for suffix, expected_href in (("/issues", "/issues"), ("/pulls", "/pulls")):
+        data = tmp_path / f"link-{suffix.strip('/')}.json"
+        data.write_text(
+            json.dumps({"link": f"{REPO}{suffix}", "fetch": False}) + "\n", encoding="utf-8"
+        )
+        res = run_metab(
+            ["api", "/api/source/link", "-C", f"{REPO}/tree/release/v1", "--data", str(data)]
+        )
+        assert res.exit_code == 0, res.stderr
+        body = json.loads(res.stdout[res.stdout.index("{") :])
+        assert body["href"] == expected_href
+        assert body["changed"] is False
+        assert body["status"]["pin"] == SECOND_COMMIT
+        assert body["status"]["ref_name"] == "release/v1"
 
 
 # What Git 2.50.1 printed with LC_ALL=C when an origin did not show a repository;

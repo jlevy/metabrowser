@@ -306,6 +306,10 @@ def selection_lines(
         lines.append("plain: true")
     if selection.pull_tab:
         lines.append(f"tab: {selection.pull_tab}")
+    if selection.issue is not None:
+        lines.append(f"issue: {selection.issue}")
+    if selection.comment_anchor:
+        lines.append(f"comment: {selection.comment_anchor}")
     lines.extend(_file_lines(selection, pull, label="file", line_label="diff_line"))
     if pull is not None:
         note = pull.note(fallback=selection.kind == "pull-request")
@@ -330,9 +334,22 @@ def selection_banner(
             "branch and fetching once in the background"
         )
     else:
-        where = GitPath(resolved.path).display() if resolved.path else selection.pull_tab
-        anchor = f"#{selection.lines.fragment()}" if selection.lines is not None else ""
-        lines.append(f"Selection: {selection.kind} {where}{anchor}".rstrip())
+        if resolved.path:
+            where = GitPath(resolved.path).display()
+        elif selection.issue is not None:
+            where = f"#{selection.issue}"
+        else:
+            where = selection.pull_tab
+        if selection.lines is not None:
+            anchor = f"#{selection.lines.fragment()}"
+        elif selection.comment_anchor:
+            anchor = f"#{selection.comment_anchor}"
+        else:
+            anchor = ""
+        if selection.issue is not None and anchor:
+            lines.append(f"Selection: {selection.kind} {where} ({anchor})")
+        else:
+            lines.append(f"Selection: {selection.kind} {where}{anchor}".rstrip())
     lines.extend(_file_lines(selection, pull, label="File", line_label="Diff line"))
     if pull is not None:
         note = pull.note(fallback=selection.kind == "pull-request")

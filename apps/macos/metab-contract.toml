@@ -75,7 +75,7 @@ id = "present-dry-run"
 argv = ["open", "{link}", "--dry-run", "--json"]
 source = "Sources/ShellCore/Folders/PresentPlan.swift"
 json = ["kind", "is_root", "root", "handoff", "refusal.code", "refusal.message"]
-values = { kind = ["folder", "pull-request", "commit", "file"] }
+values = { kind = ["folder", "pull-request", "issue", "commit", "file"] }
 shown = ["refusal.message"]
 note = "What a GitHub link opens, for a link sent to the app and for File > Open URL…. Exit 0 with a plan; a refusal exits nonzero and still prints the object."
 

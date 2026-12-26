@@ -738,9 +738,9 @@ $ metab open https://github.com/owner/repo/pull/123/files --dry-run --json
 }
 ```
 
-- **`kind`:** `folder`, `file`, `commit`, or `pull-request`. A file is a `file` locally
-  and on GitHub, and a folder is a `folder` locally and on GitHub (both the repository
-  root and a named `tree` URL); `root` tells local folders from GitHub URLs.
+- **`kind`:** `folder`, `file`, `commit`, `pull-request`, or `issue`. A file is a `file`
+  locally and on GitHub, and a folder is a `folder` locally and on GitHub (both the
+  repository root and a named `tree` URL); `root` tells local folders from GitHub URLs.
 - **`is_root`:** true when the target is the served folder root or a bare GitHub
   repository URL, and false for a subfolder, a named `tree` URL, or any other kind.
 - **`root`:** the absolute folder `metab` would serve, or the repository’s canonical

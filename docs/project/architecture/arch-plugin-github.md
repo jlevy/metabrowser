@@ -1247,10 +1247,13 @@ read-only caches.
   reads scan at most `_CONTRIBUTOR_PULLS_SCAN_ROWS` rows in primary-key descending order
   (`ORDER BY number DESC LIMIT ?`, independent of catalog size) with `pulls_limited`,
   deterministic author-case fallback (`MIN(author)`), `reviews: null`, and cached
-  `pull_status` readiness on `recent_pulls`; an interrupted `pulls` query degrades to
-  `pulls_by_login: {}` and `pulls_limited: true` without discarding cached attributions
-  or profiles. It computes a content-derived SHA-256 `revision` excluding `fetched_at`
-  and `stale`, and serves a scoped ETag (`envelope_etag`).
+  `pull_status` readiness on `recent_pulls`; when `has_issues_enabled` is not false on a
+  v9+ catalog, the same read-only snapshot also joins cached issue counts
+  (`issues_by_login`, `issues_limited`, and `recent_issues`) over `issues_author_number`
+  (or bounded PK-descending scan when unscoped); an interrupted `pulls` or `issues`
+  query degrades gracefully without discarding cached attributions or profiles.
+  It computes a content-derived SHA-256 `revision` excluding `fetched_at` and `stale`,
+  and serves a scoped ETag (`envelope_etag`).
 - **Pre-filtered refresh and dedicated profile clicks.** `POST contributors-refresh`
   accepts a closed JSON body (`sample_oids`, `logins`, `retry`, `speculative`) up to
   `MAX_CONTRIBUTORS_REFRESH_REQUEST_BYTES`. It skips immutable `resolved` OIDs, skips

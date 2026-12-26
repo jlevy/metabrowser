@@ -32,8 +32,14 @@ terminal. The last test shows that no command created the application home.
 ## Test: pages that are not repository views are refused by shape
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab fetch https://github.com/octo/demo/issues/5
-Error: invalid target (unsupported_github_url): GitHub issues pages are not opened; open the repository at https://github.com/octo/demo
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab fetch https://github.com/octo/demo/actions
+Error: invalid target (unsupported_github_url): GitHub actions pages are not opened; open the repository at https://github.com/octo/demo
+? 1
+```
+
+```console
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab fetch https://github.com/octo/demo/issues/0
+Error: invalid target (invalid_issue): an issue URL names a positive number; open the repository at https://github.com/octo/demo
 ? 1
 ```
 
@@ -184,8 +190,8 @@ the GitHub reducer claims, is the URL with `https://` written before it, so the 
 refuses or accepts it as it would the full URL.
 
 ```console
-$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab fetch github.com/octo/demo/issues/5
-Error: invalid target (unsupported_github_url): GitHub issues pages are not opened; open the repository at https://github.com/octo/demo
+$ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/home metab fetch github.com/octo/demo/actions
+Error: invalid target (unsupported_github_url): GitHub actions pages are not opened; open the repository at https://github.com/octo/demo
 ? 1
 ```
 

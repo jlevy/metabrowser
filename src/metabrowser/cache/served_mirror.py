@@ -365,7 +365,7 @@ class StoreMirror:
         if default_ref is None or default_revision is None:
             reads_default = (
                 selection.is_root
-                or selection.kind == "pull-request"
+                or selection.kind in {"pull-request", "issue"}
                 or (
                     selection.kind in {"folder", "file"}
                     and selection.ref_and_path[:1] == (b"HEAD",)

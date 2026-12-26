@@ -463,7 +463,7 @@ def test_golden_present_hands_targets_to_the_app(
 
     # A target that cannot be presented looks up nothing and starts nothing.
     blocks.append(sandbox.run(["open", "missing", *as_json]))
-    blocks.append(sandbox.run(["open", "https://github.com/octo/demo/issues/5"]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo/actions"]))
 
     # A dry run decides where the target would go and says why, sending nothing and
     # starting nothing; its status says only whether ROOT resolved.
