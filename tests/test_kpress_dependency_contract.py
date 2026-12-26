@@ -218,10 +218,14 @@ def _kpress_values(css: str, selector: str, prop: str) -> list[str]:
     """Each value KPress gives *prop* in a rule that lists exactly *selector*."""
 
     uncommented = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+
+    def _norm(raw: str) -> str:
+        return re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", " ".join(raw.split())))
+
     return [
         value.strip()
         for selectors, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", uncommented)
-        if selector in (one.strip() for one in selectors.split(","))
+        if _norm(selector) in (_norm(one) for one in selectors.split(","))
         for value in re.findall(rf"(?:^|;)\s*{re.escape(prop)}\s*:\s*([^;]+)", declarations)
     ]
 
@@ -287,15 +291,16 @@ def test_pinned_kpress_owns_the_toc_insets() -> None:
 
 
 def test_file_overviews_legend_rail_copies_the_kpress_toc_inset() -> None:
-    """File Overview's legend rail restates KPress's table-of-contents inset, so a release
-    that moves it fails here.
+    """Shared companion-rail padding tokens match KPress's table-of-contents inset, so a
+    release that moves it fails here.
 
-    On a wide pane the legend shares the contents' track and lines up with its entries:
-    the rail takes `.kpress-toc`'s inline padding, and each name's gap past its swatch
-    takes the entries' 2px mark and 0.75rem level-1 inset (`folder/overview.css`). CSS
-    cannot read another element's padding, and KPress exposes none of these as a custom
-    property, so the copy is pinned on both sides.
-    `tests/test_overview_readme_toc_chrome.py` measures the alignment in Chrome.
+    On a wide pane (`>= 70rem`) every Family A companion rail — File Overview's legend,
+    Repo Pulse's About rail, and GitHub PR/Issue metadata rails — shares the contents'
+    15rem track and inline padding via `--companion-rail-padding-start` / `-end` in
+    `static/styles.css`, and File Overview's legend label gap takes the entries' 2px mark
+    and 0.75rem level-1 inset (`folder/overview.css`). CSS cannot read another element's
+    padding, and KPress exposes none of these as a custom property, so the copy is pinned
+    on both sides. `tests/test_overview_readme_toc_chrome.py` measures alignment in Chrome.
     """
 
     components = get_static_asset("css/components.css").content.decode("utf-8")
@@ -307,14 +312,31 @@ def test_file_overviews_legend_rail_copies_the_kpress_toc_inset() -> None:
         "0.75rem"
     ]
 
+    shell = (SOURCE_DIR / "static" / "styles.css").read_text(encoding="utf-8")
+    assert _kpress_values(shell, ":root", "--companion-rail-padding-start") == ["1.2rem"]
+    assert _kpress_values(shell, ":root", "--companion-rail-padding-end") == ["0.7rem"]
+    assert _kpress_values(shell, ":root", "--companion-rail-width") == ["15rem"]
+    assert _kpress_values(shell, ":root", "--companion-rail-gap") == ["3rem"]
+
     overview = (SOURCE_DIR / "builtin_plugins" / "folder" / "overview.css").read_text(
         encoding="utf-8"
     )
-    rail = ".file-overview-body .file-type-summary-share"
-    item = ".file-overview-body .file-type-summary-legend-item"
-    assert _kpress_values(overview, rail, "padding-inline") == ["1.2rem 0.7rem"]
+    pulse = (SOURCE_DIR / "builtin_plugins" / "folder" / "pulse.css").read_text(encoding="utf-8")
+    rail = (
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share"
+    )
+    item = (
+        ".file-overview-body:has(.file-type-summary-legend:not([hidden]))"
+        " .file-type-summary-legend-item"
+    )
+    assert _kpress_values(overview, rail, "padding-inline") == [
+        "var(--companion-rail-padding-start) var(--companion-rail-padding-end)"
+    ]
     assert _kpress_values(overview, item, "gap") == [
         "calc(2px + 0.75rem - var(--mb-distribution-track-height))"
+    ]
+    assert _kpress_values(pulse, ".repo-pulse-body .repo-pulse-rail", "padding-inline") == [
+        "var(--companion-rail-padding-start) var(--companion-rail-padding-end)"
     ]
 
 

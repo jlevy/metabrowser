@@ -97,15 +97,15 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 "created": {"header": 0, "conversation": 0},
                 "shown": 8,
             },
-            # Each changed input builds its own part again, and nothing else (a label also
-            # updates the metadata rail beside the conversation).
+            # Each changed input builds its own part again, and nothing else (labels live
+            # canonically in the header, so adding a label leaves the metadata rail untouched).
             {
                 "step": "a label is added",
                 "header": "kept",
                 "rebuilt": ["labels"],
                 "built": 2,
                 "detached": 0,
-                "created": {"header": 0, "conversation": 1},
+                "created": {"header": 0, "conversation": 0},
                 "shown": 8,
             },
             {

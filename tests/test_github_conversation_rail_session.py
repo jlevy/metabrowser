@@ -44,7 +44,6 @@ def test_shared_conversation_and_metadata_rail_session() -> None:
     assert data["prRailOrder"] == [
         "reviewers",
         "assignees",
-        "labels",
         "projects",
         "milestone",
         "development",
@@ -52,12 +51,8 @@ def test_shared_conversation_and_metadata_rail_session() -> None:
         "lock",
     ]
     assert data["issueRailBotOnlyOrder"] == [
-        "assignees",
-        "labels",
         "type",
-        "milestone",
         "relationships",
-        "development",
     ]
     assert data["timelineKinds"] == [
         "labeled",

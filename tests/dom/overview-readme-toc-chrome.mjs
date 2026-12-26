@@ -261,7 +261,8 @@ const EDGES = `(() => {
       entryText.selectNodeContents(entry);
       const leftOf = (selector) => first.querySelector(selector).getBoundingClientRect().left;
       return {
-        rail: getComputedStyle(legend.parentElement).position === "absolute",
+        rail:
+          track.left >= body.right && getComputedStyle(legend.parentElement).position !== "absolute",
         left: box.left,
         width: box.width,
         trackLeft: track.left,

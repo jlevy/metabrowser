@@ -737,7 +737,8 @@ async function main() {
   });
   assert.match(resolvedBox.children[0].textContent, /Resolved by alice \(2 comments\)/);
 
-  // 4. Metadata Rail ordering, Issue zero-human-participants omission, milestone clamp, XSS defense
+  // 4. Metadata Rail ordering (populated sections only, Labels owned by header),
+  // Issue zero-human-participants omission, empty -> null, milestone clamp, XSS defense
   const prRail = rail.describeMetadataRail({
     kind: "pull",
     reviewers: [{ login: "bob", state: "APPROVED" }],
@@ -752,16 +753,7 @@ async function main() {
   });
   assert.deepEqual(
     prRail.sections.map((s) => s.id),
-    [
-      "reviewers",
-      "assignees",
-      "labels",
-      "projects",
-      "milestone",
-      "development",
-      "participants",
-      "lock",
-    ],
+    ["reviewers", "assignees", "projects", "milestone", "development", "participants", "lock"],
   );
 
   const issueRailBotOnly = rail.describeMetadataRail({
@@ -774,7 +766,13 @@ async function main() {
   });
   assert.deepEqual(
     issueRailBotOnly.sections.map((s) => s.id),
-    ["assignees", "labels", "type", "milestone", "relationships", "development"],
+    ["type", "relationships"],
+  );
+
+  // An issue or PR with zero populated rail sections returns null (no empty rail column)
+  assert.equal(
+    rail.renderMetadataRail({ kind: "issue", labels: [{ name: "bug" }], participants: [] }, { mb }),
+    null,
   );
 
   const issueRailEl = rail.renderMetadataRail(
@@ -798,8 +796,16 @@ async function main() {
     },
     { mb },
   );
+  assert.ok(issueRailEl);
   assert.equal(issueRailEl.tagName, "ASIDE");
-  assert.equal(issueRailEl.querySelectorAll(".github-rail-section").length, 7);
+  assert.equal(issueRailEl.querySelectorAll(".github-rail-section").length, 5);
+  // Every rail section heading uses the shared uppercase companion-rail-heading primitive
+  assert.equal(
+    issueRailEl.querySelectorAll(".companion-rail-heading").filter((el) => el.tagName === "H3")
+      .length,
+    5,
+  );
+  assert.equal(issueRailEl.querySelectorAll(".github-rail-heading").length, 0);
   // Negative open_issues suppresses invalid milestone progress bar
   assert.equal(issueRailEl.querySelectorAll(".github-rail-progress").length, 0);
   // Internal parentIssue computes /issue/10 and ignores untrusted href, mapping duplicate -> not_planned
@@ -813,6 +819,14 @@ async function main() {
   const narrowSummary = issueRailEl.querySelector(".github-rail-narrow-summary");
   const sectionsContainer = issueRailEl.querySelector(".github-rail-sections");
   assert.equal(narrowSummary?.getAttribute("aria-controls"), sectionsContainer?.getAttribute("id"));
+  // Narrow summaryBits include projects, relationships, and lock cues (Review A8)
+  const cuesOnly = rail.describeMetadataRail({
+    kind: "issue",
+    projects: [{ title: "Roadmap" }],
+    parentIssue: { number: 1, title: "Epic", state: "open" },
+    locked: true,
+  });
+  assert.deepEqual(cuesOnly.summaryBits, ["1 project", "1 relationship", "Locked"]);
 
   process.stdout.write(
     `${JSON.stringify(

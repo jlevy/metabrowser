@@ -499,7 +499,7 @@ async function runDomMountChecks(issuePage, sdkMb) {
   assert.equal(typeof handle.refresh, "function", "mountIssuePage must expose refresh()");
 
   // Check shell layout: `.github-detail-shell` must NOT carry `.page-reading-column`
-  // while `.github-detail-main` carries `.page-reading-column` so the 68rem rail expands.
+  // while `.github-detail-main` carries `.page-reading-column` so the 70rem companion rail expands.
   const shellEl = container.querySelector(".github-detail-shell");
   const mainEl = container.querySelector(".github-detail-main");
   assert.ok(shellEl && !shellEl.classList.contains("page-reading-column"));

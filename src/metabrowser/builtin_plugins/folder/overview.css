@@ -5,6 +5,7 @@
 .folder-overview-stack {
   display: grid;
   gap: 28px;
+  align-content: start;
   width: 100%;
 }
 
@@ -188,14 +189,50 @@
     }
   }
 
+  /* Hide empty `.file-type-summary-share` containers when the legend is hidden
+     (`state === "zero-bytes"`) so `.file-type-summary-body`'s grid never leaves an empty
+     row-gap band (Review A1). */
+  .file-overview-body .file-type-summary-share:has(> .file-type-summary-legend[hidden]) {
+    display: none;
+  }
+
   @container kpress-doc (width >= 70rem) {
     .folder-overview-host {
       --folder-overview-column-inset: 2.5rem;
     }
 
+    /* When any Overview panel carries a wide companion rail (README TOC, File Overview
+       legend, or Repo Pulse About), cap the shared column width identically to KPress's
+       wide document grid (`calc(100% - var(--companion-rail-span))`) so none of the
+       companion rails overflow `#preview-pane` or drift off the README TOC track on
+       wide `--doc-max-chars` settings (mb-a631). */
+    .folder-overview-host:has(
+        .folder-overview-panel-document:not(.folder-overview-panel-collapsed)
+          > .folder-overview-panel-body
+          > .kpress-doc
+          > .kpress-doc-layout
+          > .kpress-toc
+      ),
+    .folder-overview-host:has(
+        .folder-overview-panel:not(.folder-overview-panel-collapsed)
+          > .file-overview-body
+          .file-type-summary-legend:not([hidden])
+      ),
+    .folder-overview-host:has(
+        .folder-overview-panel:not(.folder-overview-panel-collapsed)
+          > .repo-pulse-body
+          .repo-pulse-rail:not([hidden])
+      ) {
+      --folder-overview-card-width: min(
+        calc(100% - var(--companion-rail-span)),
+        var(--folder-overview-measure)
+      );
+    }
+
     /* The Overview is a reading column, which the shell centers while the navigation pane
        is hidden (`--reading-unit`, static/styles.css): the panels' card and, beside it, the
-       table of contents rail of an expanded README, as in an opened document (markdown.css). */
+       companion rail of an expanded README, File Overview legend, or Repo Pulse About, as
+       in an opened document (markdown.css). */
     .preview-pane:has(> .folder-overview-host[data-active-view="true"]) > * {
       --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem);
     }
@@ -223,48 +260,83 @@
           .repo-pulse-rail:not([hidden])
       )
       > * {
-      --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem + 3rem + 15rem);
+      --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem + var(--companion-rail-span));
     }
 
-    /* File Overview's type legend leaves the flow below the bars for a rail beside the
-       section, where an expanded README's table of contents sits: KPress's 3rem gap past
-       the card's edge and its 15rem track (markdown.css), from the top of the section, its
-       entries one to a line. The body stays the card's width, so the bars, Details, and
-       the map below keep the measure they have in every band. The legend is positioned on
-       the body, which clips only vertically, for the collapse, so the rail shows past its
-       edge; the reading unit above counts the rail, as it does a README's. */
-    .file-overview-body {
-      position: relative;
+    /* File Overview's type legend leaves the flow below the bars for an in-flow companion
+       rail track beside the section, aligned with Repo Pulse's About rail and an expanded
+       README's table of contents: `--companion-rail-gap` (3rem) past the card's edge and
+       `--companion-rail-width` (15rem) wide, starting at the section's top. Placing the
+       legend in an in-flow grid track (rather than `position: absolute`) guarantees tall
+       legends expand `.file-overview-body` and never collide with the README TOC below
+       (mb-a631). */
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) {
+      display: grid;
+      grid-template-columns: 100% var(--companion-rail-width);
+      column-gap: var(--companion-rail-gap);
+      row-gap: 0;
+      align-items: start;
+      align-content: start;
       overflow-x: visible;
     }
 
-    /* Inside that track the rail takes the table of contents' own inset, KPress's
-       `.kpress-toc` padding (components.css: 1.2rem at the start, 0.7rem at the end), so a
-       README's contents and this legend read as one column: each swatch sits on the line of
-       the contents' entry marks, and each share ends where the entries do. A copied value,
-       so tests/test_kpress_dependency_contract.py pins KPress's padding and this rule. */
-    .file-overview-body .file-type-summary-share {
-      position: absolute;
-      inset-block-start: 0;
-      inset-inline-start: calc(100% + 3rem);
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) > * {
+      grid-column: 1;
+      min-width: 0;
+    }
+
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) > .file-overview-breakdown,
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary,
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-body {
+      display: contents;
+    }
+
+    .file-overview-body:has(.file-type-summary-legend:not([hidden]))
+      .file-type-summary-body
+      > :not(.file-type-summary-share) {
+      grid-column: 1;
+      min-width: 0;
+      margin-block-start: 12px;
+    }
+
+    .file-overview-body:has(.file-type-summary-legend:not([hidden]))
+      .file-type-summary-body
+      > :not(.file-type-summary-share)[hidden] {
+      margin-block-start: 0;
+    }
+
+    /* Inside that track the rail takes the shared companion-rail inline padding, matching
+       KPress's `.kpress-toc` padding (`1.2rem` start, `0.7rem` end; pinned in
+       tests/test_kpress_dependency_contract.py), so a README's contents and this legend
+       read as one column: each swatch sits on the line of the contents' entry marks, and
+       each share ends where the entries do. Scoped strictly to visible legends so a hidden
+       legend (`state === "zero-bytes"`) never places `.file-type-summary-share` into column 2
+       of `.file-type-summary-body`'s own grid (Review A1). */
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-share {
+      grid-column: 2;
+      grid-row: 1 / span 10;
+      align-self: start;
       box-sizing: border-box;
-      width: 15rem;
-      padding-inline: 1.2rem 0.7rem;
+      width: var(--companion-rail-width);
+      padding-inline: var(--companion-rail-padding-start) var(--companion-rail-padding-end);
     }
 
     /* Each type's name starts where a level-1 entry's text does: past KPress's 2px entry
        mark (`.kpress-toc a`) and its 0.75rem level-1 inset (`.kpress-toc-level-1 > a`),
        less the swatch before it. In rem, so it holds at any root font size. */
-    .file-overview-body .file-type-summary-legend-item {
+    .file-overview-body:has(
+        .file-type-summary-legend:not([hidden])
+      ) .file-type-summary-legend-item {
       gap: calc(2px + 0.75rem - var(--mb-distribution-track-height));
     }
 
-    .file-overview-body .file-type-summary-legend {
+    .file-overview-body:has(.file-type-summary-legend:not([hidden])) .file-type-summary-legend {
       flex-direction: column;
       flex-wrap: nowrap;
     }
 
-    .file-overview-body .file-type-summary-legend-percent {
+    .file-overview-body:has(.file-type-summary-legend:not([hidden]))
+      .file-type-summary-legend-percent {
       margin-inline-start: auto;
     }
   }

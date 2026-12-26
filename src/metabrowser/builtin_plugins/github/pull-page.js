@@ -1166,8 +1166,6 @@ export function describePullMetadata(envelope, projection = null) {
       reviewers: [...reviewerMap.values()],
       requestedTeams,
       assignees,
-      labels: list(pull.labels),
-      knownLabels: known,
       milestone,
       development: projection?.closingIssues ?? [],
       participants,
@@ -5628,11 +5626,13 @@ export function mountPullPage(container, ctx, mb) {
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
   const stickySlot = h("div", { class: "github-sticky-slot" });
-  const railSlot = h("div", { class: "github-rail-slot", hidden: "" });
+  const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
+  body.classList.add("github-detail-main");
+  const detailLayout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(header, stickySlot, body, railSlot, live);
+  container.replaceChildren(header, stickySlot, detailLayout, live);
 
   /** @type {PullEnvelope | null} */
   let latestEnvelope = null;
@@ -7656,11 +7656,8 @@ export function mountPullPage(container, ctx, mb) {
       railCache = { key: "", node: null };
       return;
     }
-    const key = JSON.stringify({
-      ...meta.rail,
-      knownLabels: [...(meta.rail.knownLabels?.entries() ?? [])],
-    });
-    if (railCache.key !== key || railCache.node === null) {
+    const key = JSON.stringify(meta.rail);
+    if (railCache.key !== key) {
       railCache = {
         key,
         node: renderMetadataRail(meta.rail, {
@@ -7670,8 +7667,15 @@ export function mountPullPage(container, ctx, mb) {
       };
     }
     const railNode = railCache.node;
+    if (railNode === null) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      return;
+    }
     railSlot.hidden = false;
-    if (railNode !== null && railSlot.firstChild !== railNode) {
+    if (railSlot.firstChild !== railNode) {
       railSlot.replaceChildren(railNode);
     }
   }

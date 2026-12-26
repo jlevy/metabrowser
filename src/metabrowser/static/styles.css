@@ -442,6 +442,19 @@
     var(--doc-char-advance)
   );
 
+  /* Reading-column companion rail (docs/design-system.md, "Companion Rails"):
+     aligned 15rem track placed 3rem to the right of a reading column at
+     `@container kpress-doc (width >= 70rem)` across Documents (TOC), Folder
+     Overview (About, File Legend, README TOC), Pull Requests, and Issues.
+     Inline padding mirrors KPress's `.kpress-toc` (`1.2rem` start, `0.7rem` end;
+     pinned in tests/test_kpress_dependency_contract.py) so every right-rail
+     surface aligns on one vertical track. */
+  --companion-rail-width: 15rem;
+  --companion-rail-gap: 3rem;
+  --companion-rail-span: calc(var(--companion-rail-width) + var(--companion-rail-gap));
+  --companion-rail-padding-start: 1.2rem;
+  --companion-rail-padding-end: 0.7rem;
+
   --tree-pane-width: 300px;
 
   /* Font weights — three-weight system: normal (body), medium (pills /
@@ -2205,6 +2218,20 @@ summary {
   color: var(--text);
   font-family: var(--font-sans);
   font-size: var(--body-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  line-height: 1.25;
+  text-transform: var(--label-text-transform);
+}
+/* ── Companion rail heading — quiet label-tier heading inside a right rail ──
+   Matches `.kpress-toc-title` (CONTENTS) and table headers through the single
+   `--label-*` register: uppercase, bold, tracked, muted, with no bottom divider
+   (docs/design-system.md, "Companion Rails" and "Section Headings"). */
+.companion-rail-heading {
+  margin: 0;
+  color: var(--label-color);
+  font-family: var(--font-sans);
+  font-size: var(--label-font-size);
   font-weight: var(--label-font-weight);
   letter-spacing: var(--label-letter-spacing);
   line-height: 1.25;
@@ -6111,6 +6138,55 @@ a.tab-btn {
   margin-block-start: 0;
 }
 
+/* Block rhythm and heading proximity (docs/design-system.md, "Block Rhythm and
+   Heading Proximity"; mb-tysg). KPress sets 2rem on `.kpress-table-wrap` and 1.5rem
+   on blockquotes/diagrams/figures, which creates oversized vertical voids around
+   tables in prose comments and pushes a table farther below an h3..h6 than the space
+   above that heading. Keep block margins proportional to the 0.75rem paragraph rhythm
+   and ensure any block immediately opening a heading stays within that heading's own
+   bottom gap (selector specificity `(0,3,0)` beats KPress's `(0,1,0)` regardless of
+   stylesheet load order). */
+.kpress .kpress-prose .kpress-table-wrap,
+.kpress .kpress-prose :is(.kpress-diagram, .kpress-figure, .kpress-tabs, .kpress-video) {
+  margin-block: 1rem;
+}
+.kpress
+  .kpress-prose
+  :is(h1, h2, h3, h4, h5, h6)
+  + :is(
+    .kpress-table-wrap,
+    .kpress-diagram,
+    .kpress-figure,
+    .kpress-tabs,
+    .kpress-video,
+    blockquote
+  ) {
+  margin-block-start: 0.75rem;
+}
+.kpress
+  .kpress-prose
+  :is(h4, h5, h6)
+  + :is(
+    .kpress-table-wrap,
+    .kpress-diagram,
+    .kpress-figure,
+    .kpress-tabs,
+    .kpress-video,
+    blockquote
+  ) {
+  margin-block-start: 0.5rem;
+}
+/* Nested prose containers (`blockquote`, `li`, `details`) inside boxed `.chrome-prose`
+   surfaces (PR/Issue comments, commits, release notes) trim outer margins on their
+   first/last blocks so tables or code blocks inside them never double-stack vertical air
+   against the card's own padding (mb-tysg). */
+.chrome-prose .kpress-prose :is(blockquote, li) > :first-child {
+  margin-block-start: 0;
+}
+.chrome-prose .kpress-prose :is(blockquote, li, details) > :last-child {
+  margin-block-end: 0;
+}
+
 /* ── Document preamble ────────────────────────────────────────────
    FRONTMATTER, DIAGNOSTICS, and the frontmatter-error alert are relocated
    into the top of the prose column by the markdown plugin's
@@ -6193,8 +6269,10 @@ a.tab-btn {
 }
 
 /* The docked TOC is a quiet navigation rail beside the document, not another
-   panel. Keep it scrollable without box chrome; KPress's narrow overlay drawer
-   stays bordered and retains its scrollbar for definition. */
+   panel. Keep it scrollable without box chrome and paint immediately without
+   a wide-band fade-in animation so it matches sibling companion rails on
+   Overview, Pull Requests, and Issues across resizes and nav toggles. KPress's
+   narrow overlay drawer stays bordered and retains its scrollbar for definition. */
 @container kpress-doc (width >= 70rem) {
   .metabrowser-kpress-host .kpress-toc {
     border: none;
@@ -6203,12 +6281,6 @@ a.tab-btn {
   }
   .metabrowser-kpress-host .kpress-toc::-webkit-scrollbar {
     display: none;
-  }
-
-  @media screen and (prefers-reduced-motion: no-preference) {
-    .metabrowser-kpress-host .kpress-toc {
-      animation: chrome-reveal-fade-in var(--motion-reveal);
-    }
   }
 }
 

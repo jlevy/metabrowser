@@ -147,6 +147,7 @@ function host() {
       const description = () =>
         [...container.descendants()].find((node) => node.getAttribute("data-part") === "body");
       return {
+        container,
         handle,
         body,
         description,
@@ -1108,8 +1109,7 @@ async function run() {
     session.current = cached;
     const opened = session.mount(page, cached);
     // Read in the mount's own task: the first paint of the header.
-    const container = opened.body().parentNode;
-    const shown = [...container.descendants()].find((node) =>
+    const shown = [...opened.container.descendants()].find((node) =>
       node.classes.has("github-pull-state"),
     );
     const text = shown?.textContent;
