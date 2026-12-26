@@ -11,6 +11,7 @@
 // request, on its row, with the shapes and hues of the Pulls tab, and loads this plugin's
 // exports to do it (`metabrowser.plugins.load`, static/source-ref-selector.js).
 
+import { mountIssuePage } from "./issue-page.js";
 import { issueStateIcon } from "./issue-state.js";
 import { mountIssuesPage, registerIssueObjects } from "./issues-page.js";
 import { mountIssuesPanel } from "./issues-panel.js";
@@ -50,4 +51,8 @@ mb.registerView("issue-list", "issue-list", {
     ctx.issuesNav === undefined
       ? mountIssuesPage(container, ctx, mb)
       : mountIssuesPanel(container, { issuesNav: ctx.issuesNav }, mb),
+});
+
+mb.registerView("issue", "issue", {
+  render: (container, ctx) => mountIssuePage(container, ctx, mb),
 });

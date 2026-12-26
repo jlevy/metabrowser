@@ -345,3 +345,13 @@ id = "issue-list"
 label = "Issues"
 default = true
 render_runtime = "client"
+
+# A GitHub issue's page at /issue/<n>. No file is ever this kind: the shell selects it
+# for the issue route and mounts this view there.
+[[view]]
+kind = "issue"
+id = "issue"
+label = "Issue"
+default = true
+container_class = "content-body github-pull-host"
+render_runtime = "client"

@@ -1377,6 +1377,14 @@ status: 200
       "kind": "browser"
     },
     {
+      "path": "/issue/{rest:path}",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "browser"
+    },
+    {
       "path": "/issues",
       "methods": [
         "GET",
@@ -1441,7 +1449,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 131
+  "count": 132
 }
 ? 0
 ```

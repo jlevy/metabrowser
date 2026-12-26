@@ -40,6 +40,7 @@ from metabrowser.normalize import NormalizeContext, normalize_payload
 from metabrowser.objects.common import Reference, derive_pull_request_state
 from metabrowser.view_routes import (
     COMMIT_ROUTE_PREFIX,
+    ISSUE_ROUTE_PREFIX,
     PULL_ROUTE_PREFIX,
     STACK_ROUTE_PREFIX,
     TREE_ROUTE_PREFIX,
@@ -48,12 +49,14 @@ from metabrowser.view_routes import (
     StackRoute,
     TreeRoute,
     decode_safe_commit_route,
+    decode_safe_issue_route,
     decode_safe_pull_route,
     decode_safe_stack_route,
     decode_safe_view_path,
     decode_tree_route,
     format_commit_href,
     format_inventory_view_href,
+    format_issue_href,
     format_issues_href,
     format_pull_href,
     format_pulls_href,
@@ -375,6 +378,32 @@ def _describe_pull_list(payload: dict[str, Any]) -> str:
     return "pull-request list envelope; " + " ".join(parts)
 
 
+def _describe_issue(payload: dict[str, Any]) -> str:
+    """Summarize one issue's envelope: its cache state and, when present, its headline."""
+
+    parts = [f"state={payload.get('state')}"]
+    if payload.get("reason") is not None:
+        parts.append(f"reason={payload['reason']}")
+    if payload.get("is_pull_request") is True:
+        parts.append(f"redirect_to={payload.get('redirect_to')}")
+    record = payload.get("record")
+    if isinstance(record, dict):
+        issue = record.get("issue")
+        if isinstance(issue, dict):
+            issue_state = issue.get("state")
+            reason = issue.get("state_reason")
+            if issue_state == "closed" and reason:
+                parts.append(f"issue_state=closed ({reason})")
+            elif issue_state:
+                parts.append(f"issue_state={issue_state}")
+        parts.append(f"fetched_at={record.get('fetched_at')}")
+        parts.append(f"reader={record.get('reader')}")
+        comments = record.get("comments")
+        if isinstance(comments, list):
+            parts.append(f"comments={len(comments)}")
+    return "issue envelope; " + " ".join(parts)
+
+
 def _describe_issue_list(payload: dict[str, Any]) -> str:
     """Summarize the issues list envelope the tab renders: its state and its honest count."""
 
@@ -621,6 +650,7 @@ async def _ashow_prepared(
 
     commit = None
     pull: PullRoute | None = None
+    issue_number: int | None = None
     stack: StackRoute | None = None
     tree: TreeRoute | None = None
     tree_address = ""
@@ -637,6 +667,10 @@ async def _ashow_prepared(
     elif path.startswith(PULL_ROUTE_PREFIX):
         pull = decode_safe_pull_route(_encoded_route(path, display_path))
         if pull is None:
+            raise CLIError(f"{display_path} is not a route this grammar accepts")
+    elif path.startswith(ISSUE_ROUTE_PREFIX):
+        issue_number = decode_safe_issue_route(_encoded_route(path, display_path))
+        if issue_number is None:
             raise CLIError(f"{display_path} is not a route this grammar accepts")
     elif path.startswith(STACK_ROUTE_PREFIX):
         stack = decode_safe_stack_route(_encoded_route(path, display_path))
@@ -679,6 +713,9 @@ async def _ashow_prepared(
         # The page renders the pull request's cached record, which the GitHub plugin's
         # pull route answers for any number; Files changed is the comparison it names.
         route, params = "/api/plugin/github/pull", {"number": str(pull.number)}
+        needs_index = False
+    elif issue_number is not None:
+        route, params = "/api/plugin/github/issue", {"number": str(issue_number)}
         needs_index = False
     elif stack is not None:
         # The page renders the stack route's answer: its members, its comparison, and
@@ -797,6 +834,12 @@ async def _ashow_prepared(
             model += "; " + _describe_pull_file(
                 await _pull_files_of(server.app, number, index_timeout_s), file
             )
+    elif issue_number is not None:
+        shown_route = format_issue_href(issue_number)
+        obj = Reference(type="issue", id=str(issue_number))
+        kind = "issue"
+        views = server._views_for_kind(kind)
+        model = _describe_issue(payload)
     elif stack is not None:
         number, tab, file = stack
         shown_route = format_stack_href(number, tab, file)

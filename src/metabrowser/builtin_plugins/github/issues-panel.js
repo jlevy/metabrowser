@@ -28,9 +28,13 @@ import {
 export const ISSUES_API_ROUTE = "/api/plugin/github/issues";
 export const ISSUES_REFRESH_ROUTE = "/api/plugin/github/issues-refresh";
 const CACHE_CLEAR_ROUTE = "/api/plugin/github/cache-clear";
+export const ISSUES_PREFETCH_ROUTE = "/api/plugin/github/issues-prefetch";
+export const ISSUE_PREFETCH_TOP_ROWS = 5;
+export const MAX_ISSUE_PREFETCH_NUMBERS = 16;
 const WINDOW_ROWS = 100;
 const MAX_POLL_WINDOW_ROWS = 1000;
 const POLL_INTERVAL_MS = 1_500;
+const PREFETCH_DEBOUNCE_MS = 150;
 const HIDDEN_START_FALLBACK_MS = 2_000;
 const AGE_RETELL_MS = 60_000;
 const ISSUE_FILTER_GROUP = "issues-filter";
@@ -143,12 +147,89 @@ export function createIssuesController(deps, initial = {}) {
   let readGeneration = 0;
   /** @type {unknown} */
   let pollTimer = null;
+  /** @type {unknown} */
+  let prefetchTimer = null;
+  /** @type {string | null} */
+  let lastPrefetchKey = null;
+  /** @type {string | null} */
+  let prefetchedGeneration = null;
   /** @type {AbortController | null} */
   let activeReadAbort = null;
   /** @type {AbortController | null} */
   let activeMoreAbort = null;
   /** @type {Set<() => void>} */
   const listeners = new Set();
+
+  function clearPrefetch() {
+    if (prefetchTimer !== null) {
+      deps.cancel(prefetchTimer);
+      prefetchTimer = null;
+    }
+  }
+
+  /**
+   * Queue visible-first speculative prefetch (`POST /api/plugin/github/issues-prefetch`)
+   * bounded to `MAX_ISSUE_PREFETCH_NUMBERS` distinct issue numbers and deduplicated per scan.
+   *
+   * @param {ReadonlyArray<number>} numbers
+   * @param {{changed?: boolean, immediate?: boolean}} [opts]
+   */
+  function prefetchVisible(numbers, opts = {}) {
+    if (disposed || !hasIssuesEnabled || reason === "not_github" || (!shown && surfaces === 0)) {
+      return;
+    }
+    /** @type {number[]} */
+    const records = [];
+    /** @type {Set<number>} */
+    const seen = new Set();
+    for (const num of numbers) {
+      if (
+        typeof num === "number" &&
+        Number.isSafeInteger(num) &&
+        num >= 1 &&
+        !seen.has(num) &&
+        records.length < MAX_ISSUE_PREFETCH_NUMBERS
+      ) {
+        seen.add(num);
+        records.push(num);
+      }
+    }
+    const generationChanged = generation !== null && generation !== prefetchedGeneration;
+    const changed = opts.changed === true || generationChanged;
+    if (records.length === 0 && !changed) {
+      return;
+    }
+    const key = JSON.stringify([source, generation, records]);
+    if (key === lastPrefetchKey && !changed) {
+      return;
+    }
+    const dispatch = () => {
+      prefetchTimer = null;
+      if (disposed || !hasIssuesEnabled || reason === "not_github" || (!shown && surfaces === 0)) {
+        return;
+      }
+      if (key === lastPrefetchKey && !changed) {
+        return;
+      }
+      lastPrefetchKey = key;
+      if (generation !== null) {
+        prefetchedGeneration = generation;
+      }
+      void deps
+        .request("POST", ISSUES_PREFETCH_ROUTE, {
+          body: { records, changed },
+        })
+        .catch(() => {
+          // Speculative prefetch failures never disrupt visible list UX.
+        });
+    };
+    clearPrefetch();
+    if (opts.immediate) {
+      dispatch();
+    } else {
+      prefetchTimer = deps.schedule(dispatch, PREFETCH_DEBOUNCE_MS);
+    }
+  }
 
   function notify() {
     for (const listener of [...listeners]) {
@@ -630,6 +711,7 @@ export function createIssuesController(deps, initial = {}) {
     setFilter,
     refresh: () => requestRefresh({ retry: true, background: false }),
     resetSavedData,
+    prefetchVisible,
     reachedEnd,
     model,
     rows: () => rowsSnapshot,
@@ -660,6 +742,7 @@ export function createIssuesController(deps, initial = {}) {
       disposed = true;
       unsubscribeSavedData();
       clearPoll();
+      clearPrefetch();
       activeReadAbort?.abort();
       activeReadAbort = null;
       activeMoreAbort?.abort();
@@ -1132,6 +1215,71 @@ export function mountIssuesPanel(container, ctx, mb) {
     syncSelectionMarks();
     loadMoreBtn.hidden = !model.canLoadMore;
     loadMoreBtn.disabled = model.loadingMore;
+    if (panelShown && model.rows.length > 0) {
+      queuePanelPrefetch(model.rows);
+    }
+  }
+
+  /**
+   * Pick visible/nearby issue numbers first (current neighbors + top open rows) and hand
+   * them to the debounced `issues-prefetch` lane.
+   *
+   * @param {ReadonlyArray<Record<string, any>>} rows
+   */
+  function queuePanelPrefetch(rows) {
+    /** @type {number[]} */
+    const ordered = [];
+    if (currentIssueNumber !== null) {
+      const idx = rows.findIndex((r) => r.number === currentIssueNumber);
+      if (idx >= 0) {
+        if (idx + 1 < rows.length && typeof rows[idx + 1]?.number === "number") {
+          ordered.push(rows[idx + 1].number);
+        }
+        if (idx - 1 >= 0 && typeof rows[idx - 1]?.number === "number") {
+          ordered.push(rows[idx - 1].number);
+        }
+      }
+    }
+    const visibleEls = listEl.querySelectorAll(".github-issues-row");
+    const rootRect =
+      typeof host.scrollRoot?.getBoundingClientRect === "function"
+        ? host.scrollRoot.getBoundingClientRect()
+        : null;
+    if (rootRect && rootRect.height > 0) {
+      for (const node of visibleEls) {
+        if (typeof node.getBoundingClientRect !== "function") {
+          continue;
+        }
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom >= rootRect.top && rect.top <= rootRect.bottom) {
+          const num = Number(node.getAttribute("data-issue-number"));
+          if (Number.isSafeInteger(num) && num >= 1) {
+            ordered.push(num);
+          }
+        }
+      }
+    }
+    for (const row of rows.slice(0, ISSUE_PREFETCH_TOP_ROWS)) {
+      if (typeof row?.number === "number") {
+        ordered.push(row.number);
+      }
+    }
+    controller.prefetchVisible(ordered);
+  }
+
+  if (host.scrollRoot && typeof host.scrollRoot.addEventListener === "function") {
+    host.scrollRoot.addEventListener(
+      "scroll",
+      () => {
+        if (panelShown && !disposed) {
+          const rows = controller.rows();
+          if (rows.length > 0) {
+            queuePanelPrefetch(rows);
+          }
+        }
+      },
+      { passive: true, signal },
+    );
   }
 
   const unsub = controller.subscribe(renderPanel);
@@ -1194,6 +1342,12 @@ export function mountIssuesPanel(container, ctx, mb) {
       }
       controller.setShown(panelShown);
       operationalStatus?.update(panelShown ? controller.model().operation : null);
+      if (panelShown) {
+        const rows = controller.rows();
+        if (rows.length > 0) {
+          queuePanelPrefetch(rows);
+        }
+      }
     },
     /** @param {number | null} number */
     setCurrent(number) {

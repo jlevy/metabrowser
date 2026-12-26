@@ -383,7 +383,12 @@ const MEASURE = `async (arrangement, width, theme) => {
       item.chips = head
         ? [...head.querySelectorAll(".github-pull-badge")].map((chip) => ({
             text: chip.textContent,
-            last: chip === head.lastElementChild && chip.previousElementSibling?.classList.contains("github-pull-age"),
+            last:
+              chip === head.lastElementChild &&
+              Boolean(
+                chip.previousElementSibling?.classList.contains("github-pull-age") ||
+                  chip.previousElementSibling?.querySelector?.(".github-pull-age"),
+              ),
             boxed: getComputedStyle(chip).borderTopStyle !== "none",
           }))
         : [];

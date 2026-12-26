@@ -47,11 +47,18 @@ import {
   documentComparisons,
 } from "./comparison-prefetch.js";
 import {
+  extractSuggestionBlocks,
+  groupReviewThreads,
+  parseUnifiedTimelineProjection,
   RENDERED_DESCRIPTION_CHARS,
   RENDERED_DESCRIPTIONS,
   RENDERED_PART_CHARS,
   RENDERED_PARTS,
+  renderSuggestionPreview,
+  renderTimelineEventRow,
+  scrollToCommentFragment,
   sharedRenderedTextCache,
+  wrapResolvedThread,
 } from "./conversation-view.js";
 import {
   rateLimitText,
@@ -67,26 +74,33 @@ import {
   actionText,
   actorSentence,
   agesLine,
+  authorAssociationBadge,
   authorLabel,
   avatarUrl,
+  botBadge,
   describeLabel,
+  editedCue,
   h,
   holdLiftText,
   isPlainClick,
   knownLabels,
   labelChip,
   labelColorProperties,
+  minimizedDisclosure,
   outside,
   pageHeaderParts,
   placeChildren,
   pullAge,
+  reactionsBar,
   relativeAge,
   retellAges,
   rowStrut,
+  safeInternalHref,
   safeLink,
   showNote,
   stateBadge,
   statusLine,
+  stickyHeaderBar,
   tipWhenCut,
   titleHeading,
   widestNote,
@@ -97,6 +111,7 @@ import {
   guideAsks,
   guideReads,
 } from "./guide-reads.js";
+import { renderMetadataRail } from "./metadata-rail.js";
 import { createOperationalRequests } from "./operational-requests.js";
 import { livePullChanges } from "./pull-live-changes.js";
 import {
@@ -206,6 +221,7 @@ export {
   relativeAge,
   retellAges,
   rowStrut,
+  safeInternalHref,
   safeLink,
   showNote,
   stateBadge,
@@ -391,9 +407,6 @@ const MARKDOWN_ROUTE = "/api/plugin/github/pull-markdown";
 const TIMELINE_ROUTE = "/api/plugin/github/pull-timeline";
 // Give a transient queue or provider failure one chance to clear while the reader stays.
 export const TIMELINE_RETRY_MS = 1000;
-// The longest wait the server may name for a timeline its budget refused (`retry_after_s`,
-// HELD_RETRY_S in pull_timeline.py): the schema's own bound, an hour.
-const TIMELINE_HELD_MAX_S = 3600;
 // Guided Review leads, when the description carries a guide: it is the author's reading order.
 export const TABS = Object.freeze(["guided", "", "conversation", "docs", "files", "checks"]);
 /** How far a title may overhang its two-line box and still be whole: its descenders. */
@@ -722,8 +735,8 @@ const TRUNCATED = Object.freeze({
 
 /**
  * @typedef {{kind: "commit", oid: string, subject: string, committed_at: string | null}} TimelineCommit
- * @typedef {{kind: "comment" | "review", id: string} | TimelineCommit} TimelineEvent
- * @typedef {{state: "complete" | "partial" | "unavailable", events: TimelineEvent[], retryable: boolean, heldMs: number | null}} TimelineProjection
+ * @typedef {import("./conversation-view.js").UnifiedTimelineEvent} TimelineEvent
+ * @typedef {import("./conversation-view.js").UnifiedTimelineProjection} TimelineProjection
  */
 
 /**
@@ -1033,55 +1046,146 @@ function timeline(record) {
   );
 }
 
-/** @param {unknown} value @param {string} revision @returns {TimelineProjection | null} */
-function readTimelineProjection(value, revision) {
-  if (value === null || typeof value !== "object") {
+/**
+ * Pure projection of PR metadata rail inputs and per-card enrichment (role/bot badges,
+ * reactions, edited timestamps, minimized flags, closing issues, review thread resolution)
+ * from the cached `PullEnvelope` and optional `UnifiedTimelineProjection`.
+ *
+ * @param {PullEnvelope | null} envelope
+ * @param {import("./conversation-view.js").UnifiedTimelineProjection | null} [projection]
+ */
+export function describePullMetadata(envelope, projection = null) {
+  const record = envelope?.record ?? null;
+  const pull = record?.pull ?? null;
+  if (!record || !pull) {
     return null;
   }
-  const answer = /** @type {Record<string, unknown>} */ (value);
-  const state = answer.state;
-  if (
-    answer.record_revision !== revision ||
-    (state !== "complete" && state !== "partial" && state !== "unavailable") ||
-    !Array.isArray(answer.events)
-  ) {
-    return null;
-  }
-  /** @type {TimelineEvent[]} */
-  const events = [];
-  for (const event of answer.events) {
-    if (
-      event?.kind === "commit" &&
-      typeof event.oid === "string" &&
-      /^[a-f0-9]{40}$/.test(event.oid)
-    ) {
-      events.push({
-        kind: "commit",
-        oid: event.oid,
-        subject: text(event.subject),
-        committed_at: typeof event.committed_at === "string" ? event.committed_at : null,
+  const known = knownLabels(envelope?.repository_labels);
+  /** @type {Map<string, {login: string, avatar_url: string | null, state: string | null}>} */
+  const reviewerMap = new Map();
+  for (const rev of list(record.reviews)) {
+    const login = typeof rev?.author === "string" ? rev.author : "";
+    if (!login || login === pull.author) {
+      continue;
+    }
+    const st = typeof rev.state === "string" ? rev.state.toUpperCase() : "COMMENTED";
+    if (st !== "PENDING") {
+      reviewerMap.set(login, {
+        login,
+        avatar_url: avatarUrl(rev.author_avatar_url),
+        state: st,
       });
-    } else if (
-      (event?.kind === "comment" || event?.kind === "review") &&
-      typeof event.id === "string" &&
-      /^[1-9][0-9]*$/.test(event.id)
-    ) {
-      events.push({ kind: event.kind, id: event.id });
     }
   }
-  const retryable = state !== "complete" && answer.retryable === true;
-  const wait = answer.retry_after_s;
-  // The budget refused the read: the server says how long to wait before asking again.
-  const heldMs =
-    retryable &&
-    state === "unavailable" &&
-    typeof wait === "number" &&
-    Number.isInteger(wait) &&
-    wait >= 1 &&
-    wait <= TIMELINE_HELD_MAX_S
-      ? wait * 1000
+  for (const req of list(pull.requested_reviewers)) {
+    const login = typeof req?.login === "string" ? req.login : "";
+    if (login && !reviewerMap.has(login)) {
+      reviewerMap.set(login, {
+        login,
+        avatar_url: avatarUrl(req.avatar_url),
+        state: "PENDING",
+      });
+    }
+  }
+  const requestedTeams = list(pull.requested_teams)
+    .filter((t) => t && typeof t.slug === "string")
+    .map((t) => ({ slug: t.slug, name: typeof t.name === "string" ? t.name : null }));
+  const assignees = list(pull.assignees)
+    .filter((a) => a && typeof a.login === "string")
+    .map((a) => ({ login: a.login, avatar_url: avatarUrl(a.avatar_url) }));
+  const participants = list(pull.participants)
+    .filter((p) => p && typeof p.login === "string")
+    .map((p) => ({
+      login: p.login,
+      avatar_url: avatarUrl(p.avatar_url),
+      is_bot: p.is_bot === true,
+    }));
+  const milestone =
+    pull.milestone && typeof pull.milestone === "object" && typeof pull.milestone.title === "string"
+      ? {
+          number: typeof pull.milestone.number === "number" ? pull.milestone.number : null,
+          title: pull.milestone.title,
+          state: typeof pull.milestone.state === "string" ? pull.milestone.state : null,
+          open_issues:
+            typeof pull.milestone.open_issues === "number" ? pull.milestone.open_issues : null,
+          closed_issues:
+            typeof pull.milestone.closed_issues === "number" ? pull.milestone.closed_issues : null,
+        }
       : null;
-  return { state, events, retryable, heldMs };
+
+  /** @type {Map<string, {association: string, isBot: boolean, reactions: import("./github-ui.js").ReactionSummary[], editedAt: string | null, isMinimized: boolean, minimizedReason: string | null}>} */
+  const cardMeta = new Map();
+  const extraMeta = projection?.commentMeta ?? {};
+  const collectMeta = (
+    /** @type {string} */ key,
+    /** @type {Record<string, any>} */ entry,
+    /** @type {string} */ idKey,
+  ) => {
+    const enrich = extraMeta[idKey];
+    cardMeta.set(key, {
+      association: text(entry.author_association) || "none",
+      isBot: entry.author_is_bot === true,
+      reactions: list(entry.reactions)
+        .filter((r) => r && typeof r.content === "string" && typeof r.count === "number")
+        .map((r) => ({ content: r.content, count: r.count })),
+      editedAt:
+        enrich?.last_edited_at ??
+        (typeof entry.last_edited_at === "string" ? entry.last_edited_at : null),
+      isMinimized: enrich?.is_minimized === true || entry.is_minimized === true,
+      minimizedReason:
+        enrich?.minimized_reason ??
+        (typeof entry.minimized_reason === "string" ? entry.minimized_reason : null),
+    });
+  };
+  for (const comment of list(record.issue_comments)) {
+    const id = text(comment.timeline_id) || String(comment.id);
+    collectMeta(`comment/${id}`, comment, `comment:${id}`);
+  }
+  for (const review of list(record.reviews)) {
+    const id = text(review.timeline_id) || String(review.id);
+    collectMeta(`review/${id}`, review, `review:${id}`);
+  }
+  for (const rc of list(record.review_comments)) {
+    const id = String(rc.id);
+    collectMeta(`review_comment/${id}`, rc, `review_comment:${id}`);
+  }
+
+  return {
+    rail: /** @type {import("./metadata-rail.js").MetadataRailInput} */ ({
+      kind: "pull",
+      reviewers: [...reviewerMap.values()],
+      requestedTeams,
+      assignees,
+      labels: list(pull.labels),
+      knownLabels: known,
+      milestone,
+      development: projection?.closingIssues ?? [],
+      participants,
+      locked: pull.locked === true,
+      activeLockReason:
+        typeof pull.active_lock_reason === "string" ? pull.active_lock_reason : null,
+    }),
+    description: {
+      association: text(pull.author_association) || "none",
+      isBot: pull.author_is_bot === true,
+      reactions: (() => {
+        const rest = list(pull.reactions)
+          .filter((r) => r && typeof r.content === "string" && typeof r.count === "number")
+          .map((r) => ({ content: r.content, count: r.count }));
+        return rest.length > 0 ? rest : list(projection?.descriptionReactions);
+      })(),
+      editedAt:
+        projection?.descriptionEditedAt ??
+        (typeof pull.last_edited_at === "string" ? pull.last_edited_at : null),
+    },
+    cardMeta,
+    knownLabels: known,
+  };
+}
+
+/** @param {unknown} value @param {string} revision @returns {import("./conversation-view.js").UnifiedTimelineProjection | null} */
+function readTimelineProjection(value, revision) {
+  return parseUnifiedTimelineProjection(value, revision);
 }
 
 /** The exact PR's GitHub commit page, built from the held record's source. @param {string} source @param {number} number @param {string} oid */
@@ -2389,7 +2493,7 @@ export function renderedTextsHeld() {
  *   ownsChanges?(): boolean,
  *   ownsConversation?(): boolean,
  *   scheduleComparison?(callback: () => void): () => void,
- *   render(model: PullModel, identity: import("./pull-stacks.js").StackIdentity | null): void,
+ *   render(model: PullModel, identity: import("./pull-stacks.js").StackIdentity | null, envelope?: PullEnvelope | null): void,
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   textUnavailable?(part: string, text: string, note?: string | null): void,
  *   listed?(source: string | null, number: number): {state: import("./pull-state.js").PullState, updatedAt: string} | null,
@@ -2900,7 +3004,7 @@ export function createPullController(deps, options) {
     const key = JSON.stringify([next, identity]);
     if (key !== painted) {
       painted = key;
-      deps.render(next, identity);
+      deps.render(next, identity, envelope);
     }
   }
 
@@ -5520,11 +5624,19 @@ export function mountPullPage(container, ctx, mb) {
     state: listedState(stackIdentity?.source ?? null, target)?.state ?? null,
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  const stickySlot = h("div", { class: "github-sticky-slot" });
+  const railSlot = h("div", { class: "github-rail-slot", hidden: "" });
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(header, body, live);
+  container.replaceChildren(header, stickySlot, body, railSlot, live);
 
+  /** @type {PullEnvelope | null} */
+  let latestEnvelope = null;
+  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
+  let sticky = null;
+  /** @type {number | null} */
+  let knownFilesCount = null;
   /** @type {PullModel | null} */
   let shown = null;
   /** The conversation actually drawn, while a replacement may still await Markdown.
@@ -7298,9 +7410,41 @@ export function mountPullPage(container, ctx, mb) {
       closeDetails();
     }
     followCounterpart();
+    if (model.pull !== null) {
+      const pull = model.pull;
+      const subtitle = pull.head && pull.base ? `${pull.head} → ${pull.base}` : null;
+      if (sticky === null) {
+        sticky = stickyHeaderBar({
+          headerEl: header,
+          paneEl: pane,
+          stateIcon: pullStateIcon(pull.state, { named: false }),
+          titleNodes: mb.titleNodes(pull.title),
+          number: pull.number,
+          subtitle,
+          signal: listening.signal,
+        });
+        stickySlot.replaceChildren(sticky.element);
+      } else {
+        sticky.update({
+          stateIcon: pullStateIcon(pull.state, { named: false }),
+          titleNodes: mb.titleNodes(pull.title),
+          number: pull.number,
+          subtitle,
+        });
+      }
+    }
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
+      const convCount = model.corePreview
+        ? null
+        : model.timeline.length + model.reviewComments.length;
+      const checksCount = model.checks ? model.checks.items.length : null;
+      const tabCounts = /** @type {Record<string, number | null>} */ ({
+        "": convCount && convCount > 0 ? convCount : null,
+        files: knownFilesCount !== null && knownFilesCount > 0 ? knownFilesCount : null,
+        checks: checksCount !== null && checksCount > 0 ? checksCount : null,
+      });
       for (const [at, { id, link, route }] of tabLinks.entries()) {
         if (id === "" || id === "guided") {
           route.tab = routeForTab(id, model.pull?.text ?? null);
@@ -7313,6 +7457,16 @@ export function mountPullPage(container, ctx, mb) {
             tabBar.insertBefore(link, tabLinks[at + 1].link);
             tabKeys[at]?.retarget(link);
           }
+        }
+        const count = tabCounts[id] ?? null;
+        if (count !== null) {
+          const formatted = mb.formatInteger(count);
+          link.setAttribute("data-count", formatted);
+          const label = PULL_TABS.find((t) => t.id === id)?.label ?? id;
+          link.setAttribute("aria-label", `${label} (${formatted})`);
+        } else {
+          link.removeAttribute("data-count");
+          link.removeAttribute("aria-label");
         }
         link.classList.toggle("active", model.tab === id);
         link.setAttribute("aria-selected", String(model.tab === id));
@@ -7395,6 +7549,79 @@ export function mountPullPage(container, ctx, mb) {
     discussion.projection = null;
   }
 
+  /** @type {{key: string, node: HTMLElement | null}} */
+  let railCache = { key: "", node: null };
+  /** @type {string} */
+  let lastTimelineEnrichmentKey = "";
+
+  /**
+   * Open a validated same-origin internal route, scrolling in place when targeting a
+   * comment fragment on the currently open page.
+   *
+   * @param {string} href
+   */
+  function openSafeRoute(href) {
+    const safe = safeInternalHref(href);
+    if (safe === null) {
+      return;
+    }
+    const hashIdx = safe.indexOf("#");
+    if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
+      window.history?.pushState?.(window.history.state, "", safe);
+      scrollToCommentFragment(body, mb, listening.signal);
+      return;
+    }
+    if (typeof mb.navigation?.openRoute === "function") {
+      void mb.navigation.openRoute(safe);
+    } else {
+      window.location.assign(safe);
+    }
+  }
+
+  /**
+   * Paint or update the responsive 15 rem right-hand metadata rail beside Conversation,
+   * reusing the rendered rail node across tab switches and unchanged polls so avatar images
+   * are never rebuilt needlessly.
+   *
+   * @param {PullModel} model
+   */
+  function paintMetadataRail(model) {
+    if (model.tab !== "" || model.pull === null || model.corePreview) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      return;
+    }
+    const meta = describePullMetadata(latestEnvelope, commitTimeline?.projection ?? null);
+    if (!meta) {
+      railSlot.hidden = true;
+      if (railSlot.firstChild !== null) {
+        railSlot.replaceChildren();
+      }
+      railCache = { key: "", node: null };
+      return;
+    }
+    const key = JSON.stringify({
+      ...meta.rail,
+      knownLabels: [...(meta.rail.knownLabels?.entries() ?? [])],
+    });
+    if (railCache.key !== key || railCache.node === null) {
+      railCache = {
+        key,
+        node: renderMetadataRail(meta.rail, {
+          mb,
+          onOpenRoute: openSafeRoute,
+        }),
+      };
+    }
+    const railNode = railCache.node;
+    railSlot.hidden = false;
+    if (railNode !== null && railSlot.firstChild !== railNode) {
+      railSlot.replaceChildren(railNode);
+    }
+  }
+
   /**
    * Install the provider order around the existing cards. Keep the focused card in
    * place and move its neighbors around it, so even a reordered review keeps focus.
@@ -7405,7 +7632,7 @@ export function mountPullPage(container, ctx, mb) {
    * projection leaves what is shown, so a refreshed record keeps its rows until its own
    * projection replaces them.
    *
-   * @param {TimelineProjection | null} projection
+   * @param {import("./conversation-view.js").UnifiedTimelineProjection | null} projection
    * @param {string} source
    */
   function paintTimeline(projection, source) {
@@ -7422,17 +7649,56 @@ export function mountPullPage(container, ctx, mb) {
     const inserts = new Map();
     discussion.projection = projection;
     discussion.inserts = inserts;
+    const sameRepo = mb.repository ? `${mb.repository.owner}/${mb.repository.name}` : null;
+    const known = knownLabels(latestEnvelope?.repository_labels);
+    const buildNonCardRow = (
+      /** @type {import("./conversation-view.js").UnifiedTimelineEvent} */ ev,
+      /** @type {number} */ idx,
+    ) => {
+      if (ev.kind === "commit" && typeof ev.oid === "string") {
+        if (inserts.has(ev.oid)) {
+          return null;
+        }
+        const row = commitRow(
+          {
+            kind: "commit",
+            oid: ev.oid,
+            subject: text(ev.subject),
+            committed_at: typeof ev.committed_at === "string" ? ev.committed_at : null,
+          },
+          source,
+          previousInserts,
+        );
+        return row ? { key: ev.oid, row } : null;
+      }
+      const key = `ev:${ev.kind}:${ev.id ?? idx}`;
+      if (inserts.has(key)) {
+        return null;
+      }
+      const prev = previousInserts.get(key);
+      if (prev) {
+        retellAges(mb, prev);
+        return { key, row: prev };
+      }
+      const row = renderTimelineEventRow(ev, {
+        mb,
+        knownLabels: known,
+        onOpenRoute: openSafeRoute,
+        sameRepo,
+      });
+      return row ? { key, row } : null;
+    };
     if (!discussion.fresh) {
-      for (const event of projection.events) {
-        if (event.kind !== "commit" || inserts.has(event.oid)) {
+      for (const [idx, event] of projection.events.entries()) {
+        if (event.kind === "comment" || event.kind === "review") {
           continue;
         }
-        const row = commitRow(event, source, previousInserts);
-        if (row !== null) {
-          if (!previousInserts.has(event.oid)) {
-            body.append(row);
+        const built = buildNonCardRow(event, idx);
+        if (built !== null) {
+          if (!previousInserts.has(built.key)) {
+            body.append(built.row);
           }
-          inserts.set(event.oid, row);
+          inserts.set(built.key, built.row);
         }
       }
       if (projection.state === "partial") {
@@ -7449,13 +7715,16 @@ export function mountPullPage(container, ctx, mb) {
           node.remove();
         }
       }
+      if (shown !== null) {
+        paintMetadataRail(shown);
+      }
       return;
     }
     const unmatched = new Map(cards);
     /** @type {HTMLElement[]} */
     const ordered = [];
-    for (const event of projection.events) {
-      if (event.kind !== "commit") {
+    for (const [idx, event] of projection.events.entries()) {
+      if (event.kind === "comment" || event.kind === "review") {
         const key = `${event.kind}/${event.id}`;
         const card = unmatched.get(key);
         if (card !== undefined && !card.pending) {
@@ -7464,15 +7733,12 @@ export function mountPullPage(container, ctx, mb) {
         }
         continue;
       }
-      if (inserts.has(event.oid)) {
+      const built = buildNonCardRow(event, idx);
+      if (built === null) {
         continue;
       }
-      const row = commitRow(event, source, previousInserts);
-      if (row === null) {
-        continue;
-      }
-      ordered.push(row);
-      inserts.set(event.oid, row);
+      ordered.push(built.row);
+      inserts.set(built.key, built.row);
     }
     for (const { node } of unmatched.values()) {
       ordered.push(node);
@@ -7506,6 +7772,9 @@ export function mountPullPage(container, ctx, mb) {
         body.insertBefore(node, previous.nextElementSibling);
       }
       previous = node;
+    }
+    if (shown !== null) {
+      paintMetadataRail(shown);
     }
   }
 
@@ -7548,6 +7817,23 @@ export function mountPullPage(container, ctx, mb) {
       textElements.push(...(sectionTexts.get(node) ?? []));
       return node;
     };
+    const activeProjection = commitTimeline?.projection ?? null;
+    const pullMeta = describePullMetadata(latestEnvelope, activeProjection);
+    lastTimelineEnrichmentKey = JSON.stringify([
+      activeProjection?.descriptionEditedAt ?? null,
+      activeProjection?.descriptionReactions ?? [],
+      activeProjection?.commentMeta ?? null,
+      activeProjection?.reviewThreads ?? [],
+    ]);
+    const rawDescMeta = pullMeta?.description ?? null;
+    const descMetaKey =
+      rawDescMeta &&
+      (rawDescMeta.association !== "none" ||
+        rawDescMeta.isBot ||
+        rawDescMeta.reactions.length > 0 ||
+        rawDescMeta.editedAt !== null)
+        ? rawDescMeta
+        : null;
     const description = section(
       // A rendered text's links to this pull request show its state, so the state is named.
       [
@@ -7558,6 +7844,7 @@ export function mountPullPage(container, ctx, mb) {
         pull.created,
         pull.text,
         pull.truncated,
+        descMetaKey,
       ],
       () =>
         descriptionCard(pull, textBlock("body", pull.text, pull.truncated), [
@@ -7583,26 +7870,84 @@ export function mountPullPage(container, ctx, mb) {
       );
     }
     for (const item of model.corePreview ? [] : model.timeline) {
-      const card = section(["card", pull.state, item], () => {
+      const metaEntry = pullMeta?.cardMeta.get(`${item.kind}/${item.id}`) ?? null;
+      const anchorId =
+        item.kind === "comment" ? `issuecomment-${item.id}` : `pullrequestreview-${item.id}`;
+      const card = section(["card", pull.state, item, metaEntry], () => {
         const head = h("div", { class: "github-pull-card-head" }, [
           authorLabel(mb, item.author, item.avatar),
         ]);
+        const bot = botBadge(metaEntry?.isBot);
+        if (bot) {
+          head.append(" ", bot);
+        }
+        const role = authorAssociationBadge(metaEntry?.association);
+        if (role) {
+          head.append(" ", role);
+        }
+        if (item.author === pull.author) {
+          const op = authorAssociationBadge("author");
+          if (op) {
+            head.append(" ", op);
+          }
+        }
         // Every event's heading reads alike: the author, a plain verb, and the age, and a
         // review's chip after them only for a state its verb does not say (mb-novh).
-        head.append(
-          item.review === null ? " commented " : " reviewed ",
-          item.at === null ? "(pending)" : age(item.at),
-        );
+        head.append(item.review === null ? " commented " : " reviewed ");
+        if (item.at === null) {
+          head.append("(pending)");
+        } else {
+          const link = h(
+            "a",
+            {
+              href: `#${anchorId}`,
+              class: "github-comment-permalink",
+              "data-tip-text": "Link to comment",
+            },
+            [age(item.at)],
+          );
+          link.addEventListener("click", (event) => {
+            if (isPlainClick(event)) {
+              event.preventDefault();
+              window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
+              scrollToCommentFragment(body, mb, listening.signal);
+            }
+          });
+          head.append(link);
+        }
+        const edited = editedCue(metaEntry?.editedAt, mb);
+        if (edited) {
+          head.append(" · ", edited);
+        }
         if (item.review !== null && item.review.label !== null) {
           head.append(" ", stateBadge(item.review.state, item.review.label, "review"));
         }
         const built = h(
           "section",
-          { class: `page-card github-pull-card github-pull-${item.kind} github-pull-event` },
+          {
+            id: anchorId,
+            class: `page-card github-pull-card github-pull-${item.kind} github-pull-event`,
+          },
           [head],
         );
+        /** @type {HTMLElement[]} */
+        const inner = [];
         if (item.text.trim() !== "" || item.kind === "comment") {
-          built.append(textBlock(item.part, item.text, item.truncated));
+          inner.push(textBlock(item.part, item.text, item.truncated));
+        }
+        const rx = reactionsBar(metaEntry?.reactions, mb);
+        if (rx) {
+          inner.push(rx);
+        }
+        if (metaEntry?.isMinimized) {
+          built.append(
+            minimizedDisclosure(
+              metaEntry.minimizedReason,
+              h("div", { class: "github-minimized-card-content" }, inner),
+            ),
+          );
+        } else {
+          built.append(...inner);
         }
         return built;
       });
@@ -7615,8 +7960,17 @@ export function mountPullPage(container, ctx, mb) {
       }
     }
     if (!model.corePreview && model.reviewComments.length > 0) {
-      section(["threads", pull.state, model.reviewComments, model.browse], () =>
-        reviewThreads(model, changes),
+      const threadMeta = model.reviewComments.map((c) => pullMeta?.cardMeta.get(c.part) ?? null);
+      section(
+        [
+          "threads",
+          pull.state,
+          model.reviewComments,
+          model.browse,
+          activeProjection?.reviewThreads ?? [],
+          threadMeta,
+        ],
+        () => reviewThreads(model, changes),
       );
     }
     for (const [index, note] of (model.corePreview ? [] : model.notes).entries()) {
@@ -7683,6 +8037,8 @@ export function mountPullPage(container, ctx, mb) {
       }
     });
     askForTexts(textElements);
+    paintMetadataRail(model);
+    scrollToCommentFragment(body, mb, listening.signal);
   }
 
   /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
@@ -7703,19 +8059,39 @@ export function mountPullPage(container, ctx, mb) {
         ]),
       ]),
     ]);
-    for (const comment of model.reviewComments) {
+    const pullMeta = describePullMetadata(latestEnvelope, commitTimeline?.projection ?? null);
+    const grouped = groupReviewThreads(
+      model.reviewComments,
+      commitTimeline?.projection?.reviewThreads ?? [],
+    );
+    /** @param {ReviewCommentItem} comment */
+    const buildCommentCard = (comment) => {
+      const metaEntry = pullMeta?.cardMeta.get(comment.part) ?? null;
+      const anchorId = `discussion_r${comment.id}`;
+      const bot = botBadge(metaEntry?.isBot);
+      const role = authorAssociationBadge(metaEntry?.association);
+      const edited = editedCue(metaEntry?.editedAt, mb);
       const head = h("div", { class: "github-pull-card-head" }, [
         fileLink(comment.path, comment.line, model.browse),
         comment.outdated ? " " : "",
         comment.outdated ? stateBadge("outdated", "outdated", "review") : null,
         " ",
         authorLabel(mb, comment.author, comment.avatar),
+        bot ? " " : null,
+        bot,
+        role ? " " : null,
+        role,
         ` ${comment.reply ? "replied" : "commented"} `,
         age(comment.at),
+        edited ? " · " : null,
+        edited,
       ]);
       const card = h(
         "div",
-        { class: `page-card github-pull-card${comment.reply ? " github-pull-reply" : ""}` },
+        {
+          id: anchorId,
+          class: `page-card github-pull-card${comment.reply ? " github-pull-reply" : ""}`,
+        },
         [head],
       );
       if (!comment.reply && comment.hunk !== null) {
@@ -7744,9 +8120,44 @@ export function mountPullPage(container, ctx, mb) {
         }
       }
       card.append(textBlock(comment.part, comment.text, comment.truncated));
-      threads.append(card);
+      const suggestions = extractSuggestionBlocks(comment.text);
+      if (suggestions.length > 0) {
+        for (const suggestion of suggestions) {
+          const originalTail =
+            !comment.reply &&
+            !suggestion.includes("\n") &&
+            comment.hunk &&
+            comment.hunk.shown.length > 0
+              ? comment.hunk.shown[comment.hunk.shown.length - 1].text
+              : null;
+          card.append(renderSuggestionPreview(suggestion, originalTail));
+        }
+      }
+      const rx = reactionsBar(metaEntry?.reactions, mb);
+      if (rx) {
+        card.append(rx);
+      }
       if (changes.threads.has(comment.part)) {
         highlightShownChange(card);
+      }
+      return card;
+    };
+    for (const thread of grouped) {
+      const cards = [buildCommentCard(thread.root), ...thread.replies.map(buildCommentCard)];
+      if (thread.resolved) {
+        threads.append(
+          wrapResolvedThread({
+            path: thread.root.path,
+            resolvedBy: thread.resolvedBy,
+            replyCount: thread.replies.length,
+            bodyNode: h("div", { class: "github-resolved-thread-body" }, cards),
+            mb,
+          }),
+        );
+      } else {
+        for (const card of cards) {
+          threads.append(card);
+        }
       }
     }
     return threads;
@@ -9199,13 +9610,28 @@ export function mountPullPage(container, ctx, mb) {
    * @param {HTMLElement[]} after
    */
   function descriptionCard(pull, text, after) {
+    const descMeta = describePullMetadata(
+      latestEnvelope,
+      commitTimeline?.projection ?? null,
+    )?.description;
+    const bot = botBadge(descMeta?.isBot);
+    const role = authorAssociationBadge(descMeta?.association);
+    const edited = editedCue(descMeta?.editedAt, mb);
+    const rx = reactionsBar(descMeta?.reactions, mb);
     return h("section", { class: "page-card github-pull-card github-pull-event" }, [
       h("div", { class: "github-pull-card-head" }, [
         authorLabel(mb, pull.author, pull.avatar),
+        bot ? " " : null,
+        bot,
+        role ? " " : null,
+        role,
         " opened ",
         age(pull.created),
+        edited ? " · " : null,
+        edited,
       ]),
       text,
+      rx,
       ...after,
     ]);
   }
@@ -9624,6 +10050,7 @@ export function mountPullPage(container, ctx, mb) {
     // Conversation, Guided Review, and Checks use the reading column. Changes and Docs use the
     // full pane.
     body.classList.toggle("page-reading-column", model.pull === null || !diffTab(model.tab));
+    paintMetadataRail(model);
     if (model.pull === null) {
       disposeDiff();
       paintSummaryWait(model);
@@ -10037,6 +10464,26 @@ export function mountPullPage(container, ctx, mb) {
         const first = held.projection === null;
         const next = projection;
         held.projection = next;
+        const nextEnrichmentKey = JSON.stringify([
+          next.descriptionEditedAt ?? null,
+          next.descriptionReactions ?? [],
+          next.commentMeta ?? null,
+          next.reviewThreads ?? [],
+        ]);
+        if (
+          shown !== null &&
+          shown.tab === "" &&
+          shown.pull !== null &&
+          !shown.corePreview &&
+          nextEnrichmentKey !== lastTimelineEnrichmentKey
+        ) {
+          const wasFresh = discussion?.fresh ?? false;
+          paintConversation(shown, livePullChanges(null, shown));
+          if (discussion !== null) {
+            discussion.fresh = wasFresh;
+            discussion.projection = null;
+          }
+        }
         mb.perf.measure("githubPull:timelinePaint", () => paintTimeline(next, held.source), {
           number,
         });
@@ -10201,8 +10648,15 @@ export function mountPullPage(container, ctx, mb) {
           cancelIdle?.();
         };
       },
-      render(model, identity) {
+      render(model, identity, rawEnvelope) {
         stackIdentity = identity;
+        if (rawEnvelope !== undefined) {
+          latestEnvelope = rawEnvelope;
+          const fileCount = manifestFiles(rawEnvelope?.record?.comparison);
+          if (fileCount !== null) {
+            knownFilesCount = fileCount;
+          }
+        }
         mb.perf.measure("githubPull:render", () => paint(model), { number });
         painted(model);
       },
@@ -10291,6 +10745,15 @@ export function mountPullPage(container, ctx, mb) {
       signal: listening.signal,
     });
   }
+  window.addEventListener?.(
+    "hashchange",
+    () => {
+      if (shown?.tab === "") {
+        scrollToCommentFragment(body, mb, listening.signal);
+      }
+    },
+    { signal: listening.signal },
+  );
   const stacks = watchStacks(
     (index) => {
       stackIndex = index;
@@ -10353,6 +10816,8 @@ export function mountPullPage(container, ctx, mb) {
       disposeTextDiagrams(text);
     }
     cancelTimeline();
+    sticky?.dispose();
+    sticky = null;
     body.querySelector(".github-pull-diff-loading")?.remove();
     observer?.disconnect();
     place?.dispose();

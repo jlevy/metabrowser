@@ -4292,11 +4292,10 @@ class IssuesUpdateSource:
             )
 
         changes: list[UpdateChange] = []
-        issue_source = snap.issues_checkpoint.source.rstrip("/")
         for row in snap.issue_rows:
             actor = _issue_actor(row, snap.profiles_by_cf)
             subject = Reference(type="issue", id=str(row.number))
-            href = f"{issue_source}/issues/{row.number}"
+            href = f"/issue/{row.number}"
 
             try:
                 created_at_s = _epoch_of(row.created_at)

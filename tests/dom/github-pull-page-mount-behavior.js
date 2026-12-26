@@ -2922,7 +2922,7 @@ async function headerShape(page) {
         // paints it from; one with a description has it as its tooltip; one without a
         // color is the neutral chip, and one without a description has no tooltip.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
@@ -2951,7 +2951,7 @@ async function headerShape(page) {
       if (name === "labels named alone") {
         // The one the repository's set holds is colored and titled from it on first paint.
         assert.deepEqual(
-          container
+          labels
             .querySelectorAll(".github-pull-label")
             .map((chip) => [
               chip.textContent,
