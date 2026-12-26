@@ -865,6 +865,9 @@ export function createIssueController(deps, options) {
     if (disposed || fetching || !isOnline()) {
       return;
     }
+    // The ask answers with what a read would, so no poll is sent while it is on its way: its
+    // `finally` arms the next.
+    clearPoll();
     if (opts.automatic) {
       askedAt = deps.now();
     }
@@ -928,6 +931,9 @@ export function createIssueController(deps, options) {
               : returnedIssue;
           accept(merged);
           etag = null;
+          // As a read's answer, it ends a failure of the poll that was on its way.
+          error = null;
+          errorFromRefresh = false;
           if (!merged.refreshing && answer?.refresh !== "started" && answer?.refresh !== "joined") {
             refreshPending = false;
             readerRefresh = false;

@@ -45,6 +45,12 @@ const JOB_RUNS_S = 1;
 const SLOW_ANSWER_S = 2;
 /** How long a job runs that outlasts the server's silence. */
 const LONG_JOB_S = 50;
+/** How long the page waits to read an issue that is current (`ISSUE_SLOW_POLL_MS`). */
+const SLOW_POLL_S = 30;
+/** How long a slow ask takes, within its deadline. */
+const SLOW_ASK_S = 25;
+/** How long after a read is sent the reader presses Refresh, for an ask that outlasts it. */
+const PRESSED_AFTER_S = 10;
 /** The wait a held answer names here: unlike a window, so what it is taken for shows. */
 const HELD_S = 150;
 
@@ -189,10 +195,16 @@ function createServer({ clock, bounded }) {
       say(refresh);
       const answer = envelope();
       const held = body.held !== undefined && body.held === answer.record_revision;
-      return response(refresh === "started" || refresh === "joined" ? 202 : 200, {
-        refresh,
-        issue: held ? { ...answer, record: undefined, record_held: true } : answer,
-      });
+      const status = refresh === "started" || refresh === "joined" ? 202 : 200;
+      return server.answer(
+        request,
+        what,
+        signal,
+        response(status, {
+          refresh,
+          issue: held ? { ...answer, record: undefined, record_held: true } : answer,
+        }),
+      );
     }
     const answer = envelope();
     const etag = JSON.stringify([
@@ -330,7 +342,7 @@ async function ofEach(key, values, story) {
 }
 
 /** How often the page reads while a read of its own brings no answer, and what it offers. */
-async function reads({ open }) {
+async function reads({ clock, open }) {
   return {
     "the first read brings no answer": await ofEach(
       "fault",
@@ -398,6 +410,32 @@ async function reads({ open }) {
       told.close();
       return { before, while_it_runs, at_last };
     })(),
+    // A read that fails while the reader's ask is on its way is answered by the ask, which
+    // brings the issue as a read does. One that would come due meanwhile is not sent.
+    "a read would fail while the reader's Refresh is on its way": await ofEach(
+      "the_read",
+      ["comes due during the ask", "is on its way as the reader presses Refresh"],
+      async (read) => {
+        const during = read === "comes due during the ask";
+        const told = await open((server) => {
+          server.checkedAt = clock.now();
+        });
+        told.look();
+        Object.assign(told.server, {
+          fault: during ? "answered 500" : "never answered",
+          faulty: ({ method }) => method === "GET",
+          late: ({ method }) => (method === "POST" ? SLOW_ASK_S : 0),
+        });
+        // Refresh is pressed just before the read of a current issue is due, or once that
+        // read is on its way, so that it is given up before the ask is answered.
+        await told.pass(during ? SLOW_POLL_S - 1 : SLOW_POLL_S + PRESSED_AFTER_S);
+        await told.refresh();
+        await told.pass(SLOW_ASK_S);
+        const answered = told.look();
+        told.close();
+        return { answered };
+      },
+    ),
     "a server is slow to answer": await ofEach(
       "and",
       [

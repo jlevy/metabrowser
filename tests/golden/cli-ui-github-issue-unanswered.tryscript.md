@@ -176,7 +176,6 @@ $ node tests/dom/github-issue-unanswered-session.js
         "asked": [
           "  0 s read -> stale",
           "0.5 s ask by itself -> never answered",
-          " 30 s read -> 304",
           "30.5 s given up: ask by itself"
         ],
         "state": "stale",
@@ -186,7 +185,7 @@ $ node tests/dom/github-issue-unanswered-session.js
         "offers": "refresh"
       },
       "while_it_cannot": {
-        "reads": 8,
+        "reads": 4,
         "asks_at_s": "61 121.5 182 242.5",
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -264,7 +263,7 @@ $ node tests/dom/github-issue-unanswered-session.js
     {
       "fault": "never answered",
       "while_it_cannot": {
-        "reads": 6,
+        "reads": 5,
         "asks_at_s": "0.5",
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -273,8 +272,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "offers": "read"
       },
       "at_last": {
-        "reads": 4,
-        "asks_at_s": "330.5 392",
+        "reads": 5,
+        "asks_at_s": "301 362.5",
         "state": "current",
         "issue": "Issue, edition 2",
         "can_refresh": true
@@ -283,7 +282,7 @@ $ node tests/dom/github-issue-unanswered-session.js
     {
       "fault": "never finished",
       "while_it_cannot": {
-        "reads": 6,
+        "reads": 5,
         "asks_at_s": "0.5",
         "state": "stale",
         "issue": "Issue, edition 1",
@@ -292,8 +291,8 @@ $ node tests/dom/github-issue-unanswered-session.js
         "offers": "read"
       },
       "at_last": {
-        "reads": 4,
-        "asks_at_s": "330.5 392",
+        "reads": 5,
+        "asks_at_s": "301 362.5",
         "state": "current",
         "issue": "Issue, edition 2",
         "can_refresh": true
@@ -637,6 +636,9 @@ the page has an issue to show or not, and GitHub is asked nothing meanwhile.
 The page says what failed and offers Retry, which reads again at once (`read`), where
 the button of a refresh that failed asks GitHub (`refresh`). A server that takes longer
 to answer than the page’s fast poll waits is not cut off.
+The reader’s ask is answered with the issue as a read is: no read is sent while it is
+on its way, and a read sent before it that fails meanwhile leaves no failure beside the
+issue it brings.
 
 ```console
 $ node tests/dom/github-issue-unanswered-session.js reads
@@ -949,6 +951,36 @@ $ node tests/dom/github-issue-unanswered-session.js reads
       "can_refresh": true
     }
   },
+  "a read would fail while the reader's Refresh is on its way": [
+    {
+      "the_read": "comes due during the ask",
+      "answered": {
+        "asked": [
+          " 29 s ask, as the reader -> started",
+          " 54 s the answer arrives: ask, as the reader"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "refreshing": true,
+        "can_refresh": false
+      }
+    },
+    {
+      "the_read": "is on its way as the reader presses Refresh",
+      "answered": {
+        "asked": [
+          " 30 s read -> never answered",
+          " 40 s ask, as the reader -> started",
+          " 60 s given up: read",
+          " 65 s the answer arrives: ask, as the reader"
+        ],
+        "state": "current",
+        "issue": "Issue, edition 1",
+        "refreshing": true,
+        "can_refresh": false
+      }
+    }
+  ],
   "a server is slow to answer": [
     {
       "and": "another tab is looked at meanwhile",

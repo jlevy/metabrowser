@@ -233,6 +233,33 @@ def test_an_answer_ends_the_long_waits(reads: dict[str, Any]) -> None:
     assert story["at_last"]["issue"] != story["while_it_runs"]["issue"], story
 
 
+def _seconds(scene: Scene, pattern: str) -> list[float]:
+    """The second of each line of *scene* that *pattern* finds."""
+    return [float(line.split(" s ")[0]) for line in scene["asked"] if re.search(pattern, line)]
+
+
+def test_an_answered_ask_leaves_no_failed_read_beside_its_issue(reads: dict[str, Any]) -> None:
+    """It brings the issue as a read does: no read is sent while it is on its way, and one
+    sent before it that fails meanwhile is answered by it."""
+    story = reads["a read would fail while the reader's Refresh is on its way"]
+    assert len(story) == 2
+    for entry in story:
+        scene = entry["answered"]
+        [asked] = _seconds(scene, r" s ask.* -> ")
+        [answered] = _seconds(scene, r"the answer arrives: ask")
+        sent = _seconds(scene, r" s read -> ")
+        if entry["the_read"] == "comes due during the ask":
+            # The page's last read was answered as it opened.
+            assert asked < SLOW_POLL_S < answered, entry
+            assert not sent, entry
+        else:
+            [read] = sent
+            [given_up] = _seconds(scene, r"given up: read")
+            assert read < asked < given_up < answered, entry
+        assert scene["issue"], entry
+        assert "says" not in scene, entry
+
+
 def test_a_slow_answer_is_waited_for(reads: dict[str, Any]) -> None:
     """Longer than the page's fast poll takes to come round."""
     for story in reads["a server is slow to answer"]:

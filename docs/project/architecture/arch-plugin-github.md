@@ -1615,7 +1615,9 @@ means is decided in their controllers.
   Clearing the saved data ends the list’s requests, which is no failure.
   An issue’s page says that a read of it failed, with an issue to show or without, and
   has one button, which reads again then and asks GitHub after a refresh that failed
-  (`remedy` in `describeIssue`). The Commits tab (`mountPullCommitsView` in
+  (`remedy` in `describeIssue`). Its ask is answered with the issue as a read is, so no
+  read is sent while one is on its way, and its answer ends the failure of a read sent
+  before it. The Commits tab (`mountPullCommitsView` in
   `pull-commits-view.js`) says whether its read or its ask failed, and its Retry makes
   that request again.
 - **A route that raised is a request with no answer.** The dispatcher answers such a
