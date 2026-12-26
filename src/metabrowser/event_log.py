@@ -233,11 +233,12 @@ def stderr_tail(data: bytes) -> str:
     return redact(data[-4 * MAX_TEXT_CHARS :].decode("utf-8", errors="replace"))
 
 
-# Rolling window for the in-memory activity meter served by ``GET /api/health``:
-# 30 two-second buckets (60 s rolling window), zero disk I/O, always active even when the
-# JSONL log is off. Two-second quantization keeps the header thumbnail calm and doubles
-# the visible history span without expanding the payload.
+# Rolling window & rate settings for the in-memory activity meter served by ``GET /api/health``:
+# 30 two-second buckets (60 s total window) and a 10 s rolling transfer-speed window,
+# zero disk I/O, always active even when the JSONL log is off. Keeping bucket, speed,
+# and total intervals as explicit constants lets future UI settings tune them cleanly.
 ACTIVITY_BUCKET_S: Final[int] = 2
+ACTIVITY_RATE_WINDOW_S: Final[int] = 10
 ACTIVITY_WINDOW_S: Final[int] = 60
 ACTIVITY_IN_FLIGHT_NAMES_LIMIT: Final[int] = 8
 # Git subprocess names that perform upstream network I/O rather than local repository reads.
@@ -308,12 +309,16 @@ class ActivityMeter:
         *,
         window_s: int = ACTIVITY_WINDOW_S,
         bucket_s: int = ACTIVITY_BUCKET_S,
+        rate_window_s: int = ACTIVITY_RATE_WINDOW_S,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if bucket_s <= 0 or window_s <= 0 or window_s % bucket_s != 0:
             raise ValueError("window_s must be a positive multiple of bucket_s")
+        if rate_window_s <= 0 or rate_window_s > window_s:
+            raise ValueError("rate_window_s must be positive and <= window_s")
         self._lock = threading.Lock()
         self._bucket_s = bucket_s
+        self._rate_window_s = rate_window_s
         self._window_s = window_s
         self._count = window_s // bucket_s
         self._clock = clock
@@ -422,6 +427,7 @@ class ActivityMeter:
             names = [*upstream_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
             snap = {
                 "bucket_s": self._bucket_s,
+                "rate_window_s": self._rate_window_s,
                 "window_s": self._window_s,
                 "in_flight": {
                     "upstream": len(upstream_names),
@@ -1823,6 +1829,7 @@ def parse_lines(data: bytes) -> Iterable[dict[str, Any]]:
 __all__ = [
     "ACTIVITY_BUCKET_S",
     "ACTIVITY_IN_FLIGHT_NAMES_LIMIT",
+    "ACTIVITY_RATE_WINDOW_S",
     "ACTIVITY_WINDOW_S",
     "CLIENT_HEADER",
     "ENABLE_ENV",

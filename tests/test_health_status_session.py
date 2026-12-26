@@ -91,11 +91,18 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert trailing[-1]["height"] == 1
     assert trailing[2]["shares"]["local"] > 0 and trailing[2]["shares"]["upstream"] > 0
     assert trailing[2]["bytesIn"] == 65536 and trailing[2]["bytesOut"] == 4096
-    assert step["onlineSummary"]["text"].startswith("60s total:")
-    assert step["onlineSummary"]["bytesInLabel"].startswith("↓ ")
-    assert step["onlineSummary"]["bytesOutLabel"].startswith("↑ ")
-    assert "/s avg" in step["onlineSummary"]["bandwidthTip"]
-    assert step["offlineSummary"]["text"].startswith("Local only · 60s total:")
+    assert step["onlineSummary"]["text"].startswith("60s:")
+    assert step["onlineSummary"]["rateWindowSeconds"] == 10
+    assert step["onlineSummary"]["bucketSeconds"] == 2
+    assert step["onlineSummary"]["rateInLabel"].startswith("↓ ") and step["onlineSummary"][
+        "rateInLabel"
+    ].endswith("/s")
+    assert step["onlineSummary"]["rateOutLabel"].startswith("↑ ") and step["onlineSummary"][
+        "rateOutLabel"
+    ].endswith("/s")
+    assert "60s ↓ " in step["onlineSummary"]["totalsLabel"]
+    assert "60s total:" in step["onlineSummary"]["bandwidthTip"]
+    assert step["offlineSummary"]["text"].startswith("Local only · 60s:")
     assert step["liveTip"].startswith("Now (live 2s):")
     assert "↓ " in step["liveTip"] and "↑ " in step["liveTip"]
 
@@ -199,9 +206,9 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert before["pluginLoadsBeforeOpen"] == 0
     assert before["hasStateDot"] is False
     assert before["meterBeforeIcon"] is True
-    # Header thumbnail shows 12 visible completed history bars (+1 seamless entry bar in tape),
-    # with ZERO live bar and ZERO divider so the toolbar stays calm.
-    assert before["headerHistoryCount"] == 13
+    # Header thumbnail shows exactly 12 completed history bars (no sliced 13th bar, no live
+    # bar, no divider) so newly completed bars fade in whole cleanly at rollover.
+    assert before["headerHistoryCount"] == 12
     assert before["headerLiveCount"] == 0
     assert before["headerDividerCount"] == 0
     assert before["headerTrailingBarKinds"] == ["idle", "local"]
@@ -221,10 +228,15 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["inflightInMeterRow"] is False
     assert step["legendOnline"]["inflightText"] == "3 active"
     assert step["legendOnline"]["inflightTip"] == "1 remote · 2 local active"
-    assert step["legendOnline"]["summary"].startswith("60s total:")
-    assert step["legendOnline"]["bwDown"].startswith("↓ ")
-    assert step["legendOnline"]["bwUp"].startswith("↑ ")
-    assert "/s avg" in step["legendOnline"]["bwTip"]
+    assert step["legendOnline"]["summary"].startswith("60s:")
+    assert step["legendOnline"]["bwDown"].startswith("↓ ") and step["legendOnline"][
+        "bwDown"
+    ].endswith("/s")
+    assert step["legendOnline"]["bwUp"].startswith("↑ ") and step["legendOnline"]["bwUp"].endswith(
+        "/s"
+    )
+    assert step["legendOnline"]["bwTotals"].startswith("60s ↓ ")
+    assert "60s total:" in step["legendOnline"]["bwTip"]
     assert step["legendOnline"]["wideDividerCount"] == 0
     assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 2s):")
     assert step["legendOnline"]["wideLiveSegments"] == {
@@ -240,7 +252,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOffline"]["legendOfflineAttr"] == "true"
     assert step["legendOffline"]["apiPaused"] == "true"
     assert step["legendOffline"]["apiLabel"] == "Remote API (paused)"
-    assert step["legendOffline"]["summary"].startswith("Local only · 60s total:")
+    assert step["legendOffline"]["summary"].startswith("Local only · 60s:")
 
     # Pointer-only tooltip: exactly one show on mouseenter (not re-fired on focus or update).
     assert [ev["type"] for ev in step["tooltipEvents"]] == ["show", "hide", "hide"]

@@ -194,13 +194,20 @@ $ node tests/dom/health-status-session.js
         "totalBytesIn": 4067584,
         "totalBytesOut": 4096,
         "totalBytes": 4071680,
+        "rateBytesInPerSec": 406758.4,
+        "rateBytesOutPerSec": 409.6,
+        "bucketSeconds": 2,
+        "rateWindowSeconds": 10,
         "windowSeconds": 60,
         "idle": false,
         "offline": false,
-        "text": "60s total: 4 local · 53 API · 2 errors",
+        "text": "60s: 4 local · 53 API · 2 errors",
+        "rateInLabel": "↓ 397 KB/s",
+        "rateOutLabel": "↑ 410 B/s",
+        "totalsLabel": "60s ↓ 3.9 MB ↑ 4.0 KB",
         "bytesInLabel": "↓ 3.9 MB",
         "bytesOutLabel": "↑ 4.0 KB",
-        "bandwidthTip": "Last 60s total: 3.9 MB received (66 KB/s avg) · 4.0 KB sent (68 B/s avg)"
+        "bandwidthTip": "Live speed (10s): ↓ 397 KB/s received · ↑ 410 B/s sent — 60s total: 3.9 MB received · 4.0 KB sent"
       },
       "offlineSummary": {
         "totalLocal": 4,
@@ -209,13 +216,20 @@ $ node tests/dom/health-status-session.js
         "totalBytesIn": 0,
         "totalBytesOut": 12288,
         "totalBytes": 12288,
+        "rateBytesInPerSec": 0,
+        "rateBytesOutPerSec": 1228.8,
+        "bucketSeconds": 2,
+        "rateWindowSeconds": 10,
         "windowSeconds": 60,
         "idle": false,
         "offline": true,
-        "text": "Local only · 60s total: 4 local",
+        "text": "Local only · 60s: 4 local",
+        "rateInLabel": "↓ 0 B/s",
+        "rateOutLabel": "↑ 1.2 KB/s",
+        "totalsLabel": "60s ↓ 0 B ↑ 12 KB",
         "bytesInLabel": "↓ 0 B",
         "bytesOutLabel": "↑ 12 KB",
-        "bandwidthTip": "Last 60s total: 0 B received (0 B/s avg) · 12 KB sent (205 B/s avg)"
+        "bandwidthTip": "Live speed (10s): ↓ 0 B/s received · ↑ 1.2 KB/s sent — 60s total: 0 B received · 12 KB sent"
       },
       "liveTip": "Now (live 2s): 1 local · 2 API · ↓ 64 KB · ↑ 4.0 KB",
       "historyTip": "6s ago: 3 local · ↓ 2.0 KB"
@@ -407,7 +421,7 @@ $ node tests/dom/health-status-session.js
         "pluginLoadsBeforeOpen": 0,
         "hasStateDot": false,
         "meterBeforeIcon": true,
-        "headerHistoryCount": 13,
+        "headerHistoryCount": 12,
         "headerLiveCount": 0,
         "headerDividerCount": 0,
         "headerTrailingBarKinds": [
@@ -454,8 +468,8 @@ $ node tests/dom/health-status-session.js
         "top": "34px",
         "left": "8px",
         "width": "540px",
-        "height": "640px",
-        "maxHeight": "722px"
+        "height": "718px",
+        "maxHeight": "718px"
       },
       "tabLabels": [
         {
@@ -506,10 +520,11 @@ $ node tests/dom/health-status-session.js
         "inflightInMeterRow": false,
         "inflightText": "3 active",
         "inflightTip": "1 remote · 2 local active",
-        "summary": "60s total: 2 local · 1 API · 2 errors",
-        "bwDown": "↓ 4.5 KB",
-        "bwUp": "↑ 1.0 KB",
-        "bwTip": "Last 60s total: 4.5 KB received (77 B/s avg) · 1.0 KB sent (17 B/s avg)",
+        "summary": "60s: 2 local · 1 API · 2 errors",
+        "bwDown": "↓ 461 B/s",
+        "bwUp": "↑ 102 B/s",
+        "bwTotals": "60s ↓ 4.5 KB ↑ 1.0 KB",
+        "bwTip": "Live speed (10s): ↓ 461 B/s received · ↑ 102 B/s sent — 60s total: 4.5 KB received · 1.0 KB sent",
         "wideDividerCount": 0,
         "wideLiveTip": "Now (live 2s): 1 local · 1 API · 2 errors · ↓ 4.0 KB · ↑ 1.0 KB",
         "wideLiveSegments": {
@@ -526,9 +541,10 @@ $ node tests/dom/health-status-session.js
         "legendOfflineAttr": "true",
         "apiPaused": "true",
         "apiLabel": "Remote API (paused)",
-        "summary": "Local only · 60s total: 2 local",
-        "bwDown": "↓ 0 B",
-        "bwUp": "↑ 4.0 KB"
+        "summary": "Local only · 60s: 2 local",
+        "bwDown": "↓ 0 B/s",
+        "bwUp": "↑ 410 B/s",
+        "bwTotals": "60s ↓ 0 B ↑ 4.0 KB"
       },
       "githubHasTotals": true,
       "minibrowserEvents": [

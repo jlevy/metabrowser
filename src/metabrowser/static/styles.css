@@ -1324,22 +1324,23 @@
   --status-info-bg: oklch(93.46% 0.0305 255.11);
   --status-info-text: oklch(50% 0.163 265.7);
   /* Cloud Status MenuMeters activity telemetry palette (three memorable bar categories +
-     distinct download/upload bandwidth inks + unmistakable offline shift). All graphic
-     bars clear >= 3:1 contrast on header, popover, and hover grounds in both themes;
-     text inks clear >= 4.5:1 on --viz-surface-raised.
-       - --meter-local (hue 252, calm cool slate): local server work recedes quietly.
-       - --meter-api (hue 220, telemetry teal-blue): unmistakable remote API traffic.
+     distinct download/upload speed inks + unmistakable offline shift). All graphic bars
+     clear >= 3:1 contrast on header, popover, and hover grounds in both themes; text inks
+     clear >= 4.5:1 on --viz-surface-raised.
+       - --meter-local (hue 252, calm low-chroma slate): local work recedes quietly.
+       - --meter-api (hue 296, vivid upstream purple aligned with --status-merged & upload
+         ink): high contrast against local slate so remote API traffic pops immediately.
        - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out calls.
-       - --meter-bw-down-text (hue 220) / --meter-bw-up-text (hue 296): 30 s received vs
-         sent byte volume accents harmonized with --meter-api and --status-merged-text.
+       - --meter-bw-down-text (hue 220) / --meter-bw-up-text (hue 296): live transfer
+         speed accents (received teal vs sent purple).
        - --meter-offline-* (hue 68, warm ochre-amber aligned with file-age/warning):
          shifts the whole meter family at a glance when operating local-only offline. */
   --meter-idle: oklch(86% 0.008 252);
-  --meter-local: oklch(57% 0.026 252);
-  --meter-api: oklch(54% 0.135 220);
+  --meter-local: oklch(60% 0.016 252);
+  --meter-api: oklch(47% 0.22 296);
   --meter-error: oklch(55% 0.2 27.2);
   --meter-bw-down-text: oklch(45% 0.13 220);
-  --meter-bw-up-text: oklch(46% 0.165 296);
+  --meter-bw-up-text: oklch(46% 0.18 296);
   --meter-offline-local: oklch(53% 0.115 68);
   --meter-offline-text: oklch(47% 0.12 68);
   /* Merged state (merged pull requests, merge commits): defined in the host stylesheet
@@ -1778,13 +1779,13 @@
   --status-success-text: oklch(72% 0.16 149.18);
   --status-warning-text: oklch(78% 0.15 50);
   --status-error-text: oklch(72% 0.18 27.2);
-  /* Cloud Status MenuMeters dark stops — exact same hues as light, lifted for dark grounds. */
+  /* Cloud Status MenuMeters dark stops — calm receding slate vs bright upstream purple. */
   --meter-idle: oklch(40% 0.016 252);
-  --meter-local: oklch(66% 0.026 252);
-  --meter-api: oklch(74% 0.125 220);
+  --meter-local: oklch(61% 0.018 252);
+  --meter-api: oklch(76% 0.18 296);
   --meter-error: oklch(72% 0.18 27.2);
   --meter-bw-down-text: oklch(76% 0.12 220);
-  --meter-bw-up-text: oklch(78% 0.135 296);
+  --meter-bw-up-text: oklch(78% 0.15 296);
   --meter-offline-local: oklch(76% 0.115 68);
   --meter-offline-text: oklch(78% 0.12 68);
   --badge-failed-bg: oklch(31% 0.07 12.1);
@@ -1978,11 +1979,18 @@ body {
   width: 100%;
   height: 100%;
 }
-/* The row's end: the navigation's Refresh, then the Metabrowser menu, two icon buttons at
-   the row's gap, both on every page from the first paint (server.py). Refresh takes the auto
-   margin. */
+/* The row's end: Cloud Status, Refresh, and the Metabrowser menu sit tightly grouped on
+   the right (2 px between buttons) so narrow navigation columns keep room for the root
+   title while keeping all three utility controls visually connected. */
+.app-header > .nav-network-btn {
+  margin-left: auto;
+}
 .app-header > .nav-refresh {
   margin-left: auto;
+}
+.app-header > .nav-network-btn + .nav-refresh,
+.app-header > .nav-refresh + .settings-toggle {
+  margin-left: -6px;
 }
 .nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
 .nav-refresh[data-refreshing] > svg {
@@ -9844,9 +9852,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
   /* Reserve the mounted width (border + padding + 35 px 12-bar header meter + gap +
      sculpted status cloud icon) so lazy health-status.js mounting never shifts the
      header icons horizontally. */
-  min-width: calc(var(--icon-glyph) + 54px);
-  padding: 0 6px;
-  gap: 5px;
+  min-width: calc(var(--icon-glyph) + 49px);
+  padding: 0 4px;
+  gap: 4px;
   flex: none;
   position: relative;
 }
@@ -9932,6 +9940,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-meter-wide {
   --meter-history-count: 23;
   --meter-gap: 2px;
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 8px;
@@ -9964,22 +9973,17 @@ pre.metabrowser-source-lines.source-excerpt > code {
   display: flex;
   align-items: flex-end;
   height: 100%;
+  width: 100%;
   flex: none;
   will-change: transform;
   transform: translate3d(0px, 0, 0);
 }
 .nav-network-meter .nav-network-tape {
-  /* 13 bars * 2 px + 12 gaps * 1 px = 38 px (12 visible + 1 seamless entry bar). */
-  width: 38px;
+  width: 35px;
   gap: 1px;
 }
 .network-status-meter-wide .nav-network-tape {
-  width: calc(
-    (100% + var(--meter-gap)) *
-    (var(--meter-history-count) + 1) /
-    var(--meter-history-count) -
-    var(--meter-gap)
-  );
+  width: 100%;
   gap: var(--meter-gap);
 }
 /* Unboxed layout holder for the popover's rightmost live accumulating bar — no outline,
@@ -9990,6 +9994,21 @@ pre.metabrowser-source-lines.source-excerpt > code {
   flex: 1 1 0px;
   min-width: 0;
   height: 100%;
+}
+/* Overlay stage allowing a just-completed live bar to glide whole across the 8 px gap
+   into the open right slot of the history belt without being clipped or sliced. */
+.nav-network-bar-handoff-layer {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline: 0;
+  pointer-events: none;
+}
+.nav-network-bar-handoff {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  visibility: hidden;
+  will-change: transform;
 }
 
 /* Completed history bars carry ZERO height transition so finished buckets keep their
@@ -10229,7 +10248,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
 .network-status-bandwidth {
   display: inline-flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 6px;
   white-space: nowrap;
   margin-inline-start: auto;
 }
@@ -10243,6 +10262,10 @@ pre.metabrowser-source-lines.source-excerpt > code {
 }
 .network-status-bw-down[data-zero="true"],
 .network-status-bw-up[data-zero="true"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.network-status-bw-totals {
   color: var(--muted);
   font-weight: var(--weight-normal);
 }

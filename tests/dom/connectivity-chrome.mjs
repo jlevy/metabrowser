@@ -280,20 +280,28 @@ try {
     headerLayout,
   );
   check(
-    "header: #nav-network-btn, #nav-refresh, #settings-control are strictly ordered with zero overlap",
+    "header: #nav-network-btn, #nav-refresh, #settings-control are tightly grouped on the right (<= 4 px gap, zero overlap)",
     headerLayout !== null &&
       headerLayout.network.right <= headerLayout.refresh.left + TOLERANCE_PX &&
+      headerLayout.refresh.left - headerLayout.network.right <= 4 + TOLERANCE_PX &&
       headerLayout.refresh.right <= headerLayout.settings.left + TOLERANCE_PX &&
+      headerLayout.settings.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
       headerLayout.network.top >= headerLayout.header.top - TOLERANCE_PX &&
       headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX,
     {
       network: headerLayout?.network,
       refresh: headerLayout?.refresh,
       settings: headerLayout?.settings,
+      gapNetToRefresh: headerLayout
+        ? Math.round((headerLayout.refresh.left - headerLayout.network.right) * 10) / 10
+        : null,
+      gapRefreshToSettings: headerLayout
+        ? Math.round((headerLayout.settings.left - headerLayout.refresh.right) * 10) / 10
+        : null,
     },
   );
   check(
-    "MenuMeters header thumbnail: calm completed-history tape left of Cloud icon (no live slot, no divider, zero height transitions)",
+    "MenuMeters header thumbnail: 12 complete history bars left of Cloud icon (no live slot, no divider, zero height transitions)",
     headerLayout !== null &&
       headerLayout.meter !== null &&
       headerLayout.icon !== null &&
@@ -303,7 +311,7 @@ try {
       headerLayout.hasLiveBar === false &&
       headerLayout.meter.right <= headerLayout.icon.left + TOLERANCE_PX &&
       headerLayout.viewportOverflow === "hidden" &&
-      headerLayout.historyCount === 13 &&
+      headerLayout.historyCount === 12 &&
       headerLayout.historyTransitionDuration === "0s" &&
       headerLayout.bars.every(
         (bar) =>
@@ -711,12 +719,15 @@ try {
       legendSummary: totals?.querySelector(".network-status-legend-summary")?.textContent?.trim() ?? "",
       bwDown: totals?.querySelector(".network-status-bw-down")?.textContent?.trim() ?? "",
       bwUp: totals?.querySelector(".network-status-bw-up")?.textContent?.trim() ?? "",
+      bwTotals: totals?.querySelector(".network-status-bw-totals")?.textContent?.trim() ?? "",
       onlineSwatchColor: localSwatch ? getComputedStyle(localSwatch).backgroundColor : "",
       wideLiveTip: wideLiveBar?.dataset.tipText ?? "",
+      panelHeight: Math.round(panel.getBoundingClientRect().height * 10) / 10,
+      viewportHeight: window.innerHeight,
     };
   })()`);
   check(
-    "popover header: grouped left controls, full-width wide meter with unboxed separated regular live bar, fixed-width activity pill below bars, 60s total + ↓/↑ bandwidth",
+    "popover header: grouped left controls, full-width wide meter with unboxed separated regular live bar, fixed-width activity pill below bars, 10s speed + muted 60s totals, nearly full height",
     popoverHeaderVisuals.badgeHasCloud &&
       !popoverHeaderVisuals.badgeHasDot &&
       popoverHeaderVisuals.offlineBesideBadge &&
@@ -736,10 +747,14 @@ try {
       ) <= 0.5 &&
       popoverHeaderVisuals.legendVisible &&
       popoverHeaderVisuals.legendSwatchCount === 3 &&
-      popoverHeaderVisuals.legendSummary.startsWith("60s total:") &&
+      popoverHeaderVisuals.legendSummary.startsWith("60s:") &&
       popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
+      popoverHeaderVisuals.bwDown.endsWith("/s") &&
       popoverHeaderVisuals.bwUp.startsWith("↑ ") &&
-      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 2s):"),
+      popoverHeaderVisuals.bwUp.endsWith("/s") &&
+      popoverHeaderVisuals.bwTotals.startsWith("60s ↓ ") &&
+      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 2s):") &&
+      popoverHeaderVisuals.panelHeight >= popoverHeaderVisuals.viewportHeight - 100,
     popoverHeaderVisuals,
   );
 
@@ -939,7 +954,7 @@ try {
       offlineVisualShift.legendOffline === "true" &&
       offlineVisualShift.apiPaused === "true" &&
       offlineVisualShift.apiLabel === "Remote API (paused)" &&
-      offlineVisualShift.summary.startsWith("Local only · 60s total:") &&
+      offlineVisualShift.summary.startsWith("Local only · 60s:") &&
       offlineVisualShift.offlineSwatchColor !== popoverHeaderVisuals.onlineSwatchColor &&
       offlineVisualShift.togglePressed === "true" &&
       offlineVisualShift.toggleColorRgb === offlineVisualShift.linkRgb &&

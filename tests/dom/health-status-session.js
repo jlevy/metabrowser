@@ -1138,6 +1138,7 @@ async function stepMountedControl() {
             subsystems: [],
             activity: {
               bucket_s: 2,
+              rate_window_s: 10,
               window_s: 60,
               in_flight: { upstream: 0, local: 0, names: [] },
               buckets: [[0, 0, 2, 0, 4096]],
@@ -1156,6 +1157,7 @@ async function stepMountedControl() {
           subsystems: [{ id: "mirror", level: "degraded", summary: "Origin fetch timed out." }],
           activity: {
             bucket_s: 2,
+            rate_window_s: 10,
             window_s: 60,
             in_flight: { upstream: 1, local: 2, names: ["fetch"] },
             buckets: [
@@ -1297,6 +1299,7 @@ async function stepMountedControl() {
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
+    bwTotals: panel.querySelector(".network-status-bw-totals")?.textContent,
     bwTip: panel.querySelector(".network-status-bandwidth")?.dataset.tipText,
     wideDividerCount: panel.querySelectorAll(
       ".network-status-meter-wide .nav-network-meter-divider",
@@ -1344,6 +1347,7 @@ async function stepMountedControl() {
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
+    bwTotals: panel.querySelector(".network-status-bw-totals")?.textContent,
   };
 
   // Open full logs overlay, verify modal appended to body, then close via Escape.

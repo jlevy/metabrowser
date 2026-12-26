@@ -177,6 +177,7 @@ def test_activity_meter_active_even_when_event_log_disabled() -> None:
     with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
         during, head_slot, offset_ms = event_log.activity_snapshot_with_clock()
         assert during["bucket_s"] == event_log.ACTIVITY_BUCKET_S == 2
+        assert during["rate_window_s"] == event_log.ACTIVITY_RATE_WINDOW_S == 10
         assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 60
         assert head_slot == 100
         assert offset_ms == 420
@@ -223,6 +224,7 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             assert body["mode"] == "folder"
             assert body["event_log"]["state"] == "recording"
             assert body["activity"]["bucket_s"] == 2
+            assert body["activity"]["rate_window_s"] == 10
             assert body["activity"]["window_s"] == 60
             assert len(body["activity"]["buckets"]) == 30
             assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0]] * 30

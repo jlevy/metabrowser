@@ -22,15 +22,28 @@
   const FAILURES_ROUTE = "/api/event-log/failures";
   const GH_REQUESTS_ROUTE = "/api/plugin/github/gh-requests";
 
+  // Centralized activity-meter timing settings so bucket quantization, live speed window,
+  // and rolling totals window stay organized in one place and can become user settings.
+  const ACTIVITY_METER_CONFIG = Object.freeze({
+    bucketSeconds: 2,
+    rateWindowSeconds: 10,
+    totalWindowSeconds: 60,
+    headerBarCount: 12,
+    popoverBarCount: 24,
+    handoffDurationMs: 240,
+  });
+
   const LIVE_POLL_MS = 250;
   const GLIDE_POLL_MS = 500;
   const IDLE_POLL_MS = 10000;
   const FOLDER_POLL_MS = 30000;
-  const HEADER_BAR_COUNT = 12;
-  const POPOVER_BAR_COUNT = 24;
-  const DEFAULT_BUCKET_S = 2;
+  const HEADER_BAR_COUNT = ACTIVITY_METER_CONFIG.headerBarCount;
+  const POPOVER_BAR_COUNT = ACTIVITY_METER_CONFIG.popoverBarCount;
+  const DEFAULT_BUCKET_S = ACTIVITY_METER_CONFIG.bucketSeconds;
   const DEFAULT_BUCKET_MS = DEFAULT_BUCKET_S * 1000;
-  const DEFAULT_WINDOW_S = 60;
+  const DEFAULT_RATE_WINDOW_S = ACTIVITY_METER_CONFIG.rateWindowSeconds;
+  const DEFAULT_WINDOW_S = ACTIVITY_METER_CONFIG.totalWindowSeconds;
+  const HANDOFF_DURATION_MS = ACTIVITY_METER_CONFIG.handoffDurationMs;
   const CONVEYOR_MAX_SLOTS = 64;
   const PENDING_PROVIDERS_KEY = Symbol.for("metabrowser.pendingHealthProviders");
 
@@ -60,6 +73,7 @@
    * }} ConnectivitySnapshot
    * @typedef {{
    *   bucket_s?: number,
+   *   rate_window_s?: number,
    *   window_s?: number,
    *   in_flight?: { upstream?: number, local?: number, names?: ReadonlyArray<string> },
    *   buckets?: ReadonlyArray<ReadonlyArray<number>>,
@@ -146,7 +160,7 @@
    *   dataVersion: number,
    *   live: ScaledActivityBar,
    *   window(barCount: number): ActivityConveyorWindow,
-   *   tape(visibleCount: number): ReadonlyArray<ScaledActivityBar>,
+   *   history(visibleCount: number): ReadonlyArray<ScaledActivityBar>,
    * }} ActivityConveyorFrame
    * @typedef {{
    *   now?: () => number,
@@ -161,16 +175,28 @@
    *   onFrame?: (frame: ActivityConveyorFrame) => void,
    * }} ActivityConveyorDeps
    * @typedef {{
+   *   bucketSeconds: number,
+   *   rateWindowSeconds: number,
+   *   totalWindowSeconds: number,
+   * }} ActivityIntervalSettings
+   * @typedef {{
    *   totalLocal: number,
    *   totalApi: number,
    *   totalErr: number,
    *   totalBytesIn: number,
    *   totalBytesOut: number,
    *   totalBytes: number,
+   *   rateBytesInPerSec: number,
+   *   rateBytesOutPerSec: number,
+   *   bucketSeconds: number,
+   *   rateWindowSeconds: number,
    *   windowSeconds: number,
    *   idle: boolean,
    *   offline: boolean,
    *   text: string,
+   *   rateInLabel: string,
+   *   rateOutLabel: string,
+   *   totalsLabel: string,
    *   bytesInLabel: string,
    *   bytesOutLabel: string,
    *   bandwidthTip: string,
@@ -627,48 +653,113 @@
   }
 
   /**
-   * Summarize 30 s activity buckets into explicit 30 s total request counts and separate
-   * received (`↓`) / sent (`↑`) volume totals (with per-second averages in `bandwidthTip`).
+   * Resolve active meter timing intervals from server `/api/health` metadata, optional
+   * `METABROWSER_SETTINGS.ACTIVITY_METER` overrides, and `ACTIVITY_METER_CONFIG` defaults.
+   *
+   * @param {ActivitySnapshot | null | undefined} activity
+   * @param {Record<string, unknown> | null | undefined} [settingsOverride]
+   * @returns {Readonly<ActivityIntervalSettings>}
+   */
+  function resolveActivityIntervals(activity, settingsOverride = null) {
+    const raw = asRecord(settingsOverride);
+    const pickPositive = (/** @type {unknown[]} */ values, /** @type {number} */ fallback) => {
+      for (const value of values) {
+        if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+          return Math.round(value);
+        }
+      }
+      return fallback;
+    };
+    const bucketSeconds = pickPositive(
+      [activity?.bucket_s, raw.bucket_s, raw.bucketSeconds],
+      DEFAULT_BUCKET_S,
+    );
+    const totalWindowSeconds = Math.max(
+      bucketSeconds,
+      pickPositive([activity?.window_s, raw.window_s, raw.totalWindowSeconds], DEFAULT_WINDOW_S),
+    );
+    const rateWindowSeconds = Math.min(
+      totalWindowSeconds,
+      Math.max(
+        bucketSeconds,
+        pickPositive(
+          [activity?.rate_window_s, raw.rate_window_s, raw.rateWindowSeconds],
+          DEFAULT_RATE_WINDOW_S,
+        ),
+      ),
+    );
+    return Object.freeze({
+      bucketSeconds,
+      rateWindowSeconds,
+      totalWindowSeconds,
+    });
+  }
+
+  /**
+   * Summarize rolling activity buckets into:
+   * - live received (`↓`) / sent (`↑`) transfer speed over `rateWindowSeconds` (default 10 s),
+   * - muted rolling totals over `windowSeconds` (default 60 s), and
+   * - a hover tooltip spelling out both live speeds and rolling totals.
    *
    * @param {ReadonlyArray<ReadonlyArray<number>> | null | undefined} buckets
-   * @param {{ offline?: boolean, windowSeconds?: number, formatSize?: (bytes: number) => string }} [options]
+   * @param {{
+   *   offline?: boolean,
+   *   bucketSeconds?: number,
+   *   rateWindowSeconds?: number,
+   *   windowSeconds?: number,
+   *   formatSize?: (bytes: number) => string,
+   * }} [options]
    * @returns {ActivitySummaryModel}
    */
   function formatActivitySummary(buckets, options = {}) {
     const offline = options.offline === true;
     const formatSize = options.formatSize ?? defaultFormatBytes;
-    const windowSeconds =
-      typeof options.windowSeconds === "number" &&
-      Number.isFinite(options.windowSeconds) &&
-      options.windowSeconds > 0
-        ? Math.round(options.windowSeconds)
-        : DEFAULT_WINDOW_S;
+    const intervals = resolveActivityIntervals({
+      bucket_s: options.bucketSeconds,
+      rate_window_s: options.rateWindowSeconds,
+      window_s: options.windowSeconds,
+    });
+    const { bucketSeconds, rateWindowSeconds, totalWindowSeconds: windowSeconds } = intervals;
     let totalApi = 0;
     let totalErr = 0;
     let totalLocal = 0;
     let totalBytesIn = 0;
     let totalBytesOut = 0;
-    if (Array.isArray(buckets)) {
-      for (const bucket of buckets) {
-        if (!Array.isArray(bucket)) {
-          continue;
-        }
-        totalApi += nonNegative(bucket[0]);
-        totalErr += nonNegative(bucket[1]);
-        totalLocal += nonNegative(bucket[2]);
-        totalBytesIn += nonNegative(bucket[3]);
-        totalBytesOut += nonNegative(bucket[4]);
+    const list = Array.isArray(buckets) ? buckets : [];
+    for (const bucket of list) {
+      if (!Array.isArray(bucket)) {
+        continue;
       }
+      totalApi += nonNegative(bucket[0]);
+      totalErr += nonNegative(bucket[1]);
+      totalLocal += nonNegative(bucket[2]);
+      totalBytesIn += nonNegative(bucket[3]);
+      totalBytesOut += nonNegative(bucket[4]);
     }
+    const rateBucketCount = Math.max(1, Math.round(rateWindowSeconds / bucketSeconds));
+    const effectiveRateSeconds = rateBucketCount * bucketSeconds;
+    const recentBuckets = list.slice(-rateBucketCount);
+    let recentBytesIn = 0;
+    let recentBytesOut = 0;
+    for (const bucket of recentBuckets) {
+      if (!Array.isArray(bucket)) {
+        continue;
+      }
+      recentBytesIn += nonNegative(bucket[3]);
+      recentBytesOut += nonNegative(bucket[4]);
+    }
+    const rateBytesInPerSec = recentBytesIn / effectiveRateSeconds;
+    const rateBytesOutPerSec = recentBytesOut / effectiveRateSeconds;
     const totalBytes = totalBytesIn + totalBytesOut;
     const idle = totalLocal === 0 && totalApi === 0 && totalErr === 0 && totalBytes === 0;
+    const rateInLabel = `↓ ${formatSize(rateBytesInPerSec)}/s`;
+    const rateOutLabel = `↑ ${formatSize(rateBytesOutPerSec)}/s`;
     const bytesInLabel = `↓ ${formatSize(totalBytesIn)}`;
     const bytesOutLabel = `↑ ${formatSize(totalBytesOut)}`;
-    const avgIn = formatSize(totalBytesIn / windowSeconds);
-    const avgOut = formatSize(totalBytesOut / windowSeconds);
+    const totalsLabel = `${windowSeconds}s ${bytesInLabel} ${bytesOutLabel}`;
     const bandwidthTip =
-      `Last ${windowSeconds}s total: ${formatSize(totalBytesIn)} received (${avgIn}/s avg) · ` +
-      `${formatSize(totalBytesOut)} sent (${avgOut}/s avg)`;
+      `Live speed (${effectiveRateSeconds}s): ${rateInLabel} received · ${rateOutLabel} sent` +
+      ` — ${windowSeconds}s total: ${formatSize(totalBytesIn)} received · ${formatSize(totalBytesOut)} sent`;
     /** @type {string[]} */
     const parts = [];
     if (totalLocal > 0) {
@@ -682,8 +773,8 @@
     }
     const body =
       idle || parts.length === 0
-        ? `${windowSeconds}s total: Idle`
-        : `${windowSeconds}s total: ${parts.join(" · ")}`;
+        ? `${windowSeconds}s: Idle`
+        : `${windowSeconds}s: ${parts.join(" · ")}`;
     const text = offline ? `Local only · ${body}` : body;
     return Object.freeze({
       totalLocal,
@@ -692,10 +783,17 @@
       totalBytesIn,
       totalBytesOut,
       totalBytes,
+      rateBytesInPerSec,
+      rateBytesOutPerSec,
+      bucketSeconds,
+      rateWindowSeconds: effectiveRateSeconds,
       windowSeconds,
       idle,
       offline,
       text,
+      rateInLabel,
+      rateOutLabel,
+      totalsLabel,
       bytesInLabel,
       bytesOutLabel,
       bandwidthTip,
@@ -845,7 +943,7 @@
      */
     function hasActiveInWindow(currentSlot, barCount, withLive) {
       const count = Math.max(1, Math.floor(barCount));
-      const startSlot = withLive ? currentSlot - count : currentSlot - (count + 1);
+      const startSlot = currentSlot - count;
       const endSlot = withLive ? currentSlot : currentSlot - 1;
       for (let slot = startSlot; slot <= endSlot; slot += 1) {
         const entry = slotMap.get(slot);
@@ -904,32 +1002,21 @@
       };
 
       /**
-       * Return `visibleCount + 1` completed history bars for the seamless overflow-clipped
-       * conveyor tape. When gliding (`!reducedMotion`), bar `0` is `currentSlot - (visibleCount + 1)`
-       * exiting left and bar `visibleCount` is `currentSlot - 1` gliding smoothly in from
-       * the right edge with zero pop-in. Under reduced motion (`phase === 0`), bars
-       * `0..visibleCount - 1` hold `[currentSlot - visibleCount .. currentSlot - 1]` so the
-       * newest completed bar stays fully visible.
+       * Return exactly `visibleCount` completed history bars (`[currentSlot - visibleCount .. currentSlot - 1]`).
+       * No partial/sliced `currentSlot` bar ever enters the clipped tape: as completed bars
+       * glide left, an open 1-bar gap forms on the right; at rollover, the just-finished bar
+       * either glides across from the popover's live slot or fades in whole in the header.
        *
        * @param {number} visibleCount
        * @returns {ReadonlyArray<ScaledActivityBar>}
        */
-      const readTape = (visibleCount) => {
+      const readHistory = (visibleCount) => {
         const visible = Math.max(1, Math.floor(visibleCount));
-        const count = visible + 1;
         /** @type {ScaledActivityBar[]} */
         const bars = [];
-        if (reducedMotion) {
-          for (let index = 0; index < visible; index += 1) {
-            const slot = currentSlot - visible + index;
-            bars.push(slotMap.get(slot) ?? IDLE_BAR);
-          }
-          bars.push(IDLE_BAR);
-        } else {
-          for (let index = 0; index < count; index += 1) {
-            const slot = currentSlot - count + index;
-            bars.push(slotMap.get(slot) ?? IDLE_BAR);
-          }
+        for (let index = 0; index < visible; index += 1) {
+          const slot = currentSlot - visible + index;
+          bars.push(slotMap.get(slot) ?? IDLE_BAR);
         }
         return Object.freeze(bars);
       };
@@ -944,7 +1031,7 @@
         dataVersion,
         live: liveEntry,
         window: readWindow,
-        tape: readTape,
+        history: readHistory,
       });
     }
 
@@ -1883,6 +1970,9 @@
    *   historyBars: StackedBarView[],
    *   liveSlot: HTMLElement | null,
    *   liveBar: StackedBarView | null,
+   *   handoffBar: StackedBarView | null,
+   *   handoffAnim: Animation | null,
+   *   enterAnim: Animation | null,
    *   visibleHistoryCount: number,
    *   showLiveSlot: boolean,
    *   gapPx: number,
@@ -1896,12 +1986,12 @@
    */
 
   /**
-   * Upgrade or construct a seamless conveyor meter inside *container*:
-   * - Compact header thumbnail (`showLiveSlot: false`): `visibleHistoryCount` visible bars
-   *   (`visibleHistoryCount + 1` in `.nav-network-tape` for zero-pop-in entry) with NO
-   *   live bar, NO divider, and NO pulsing chrome.
-   * - Wide popover chart (`showLiveSlot: true`): `visibleHistoryCount` visible history bars
-   *   plus an unboxed regular live accumulating bar separated by a clean CSS gap.
+   * Upgrade or construct a conveyor meter inside *container*:
+   * - Compact header thumbnail (`showLiveSlot: false`): exactly `visibleHistoryCount` (12)
+   *   completed bars with NO live slot, NO divider, and whole-bar fade-in on slot rollover.
+   * - Wide popover chart (`showLiveSlot: true`): exactly `visibleHistoryCount` (23) gliding
+   *   completed bars + 8 px separation + 1 unboxed regular live bar + a GPU handoff bar
+   *   that glides whole across the gap into the newly opened history slot at rollover.
    *
    * @param {Document} doc
    * @param {HTMLElement} container
@@ -1911,12 +2001,11 @@
    */
   function buildMeterConveyorView(doc, container, visibleHistoryCount, config) {
     const visible = Math.max(1, Math.floor(visibleHistoryCount));
-    const tapeCount = visible + 1;
     const viewport = makeEl(doc, "span", "nav-network-tape-viewport");
     const tape = makeEl(doc, "span", "nav-network-tape");
     /** @type {StackedBarView[]} */
     const historyBars = [];
-    for (let index = 0; index < tapeCount; index += 1) {
+    for (let index = 0; index < visible; index += 1) {
       const view = makeStackedBar(doc);
       tape.append(view.bar);
       historyBars.push(view);
@@ -1927,11 +2016,16 @@
     let liveSlot = null;
     /** @type {StackedBarView | null} */
     let liveBar = null;
+    /** @type {StackedBarView | null} */
+    let handoffBar = null;
     container.dataset.conveyor = "true";
     if (config.showLiveSlot) {
       liveBar = makeStackedBar(doc, "nav-network-bar-live");
       liveSlot = makeEl(doc, "span", "nav-network-bar-live-slot", [liveBar.bar]);
-      container.replaceChildren(viewport, liveSlot);
+      handoffBar = makeStackedBar(doc, "nav-network-bar-handoff");
+      const handoffLayer = makeEl(doc, "span", "nav-network-bar-handoff-layer", [handoffBar.bar]);
+      handoffLayer.setAttribute("aria-hidden", "true");
+      container.replaceChildren(viewport, liveSlot, handoffLayer);
     } else {
       container.replaceChildren(viewport);
     }
@@ -1943,6 +2037,9 @@
       historyBars,
       liveSlot,
       liveBar,
+      handoffBar,
+      handoffAnim: null,
+      enterAnim: null,
       visibleHistoryCount: visible,
       showLiveSlot: config.showLiveSlot,
       gapPx: config.gapPx,
@@ -1953,6 +2050,37 @@
       lastLiveHeight: 0,
       rolloverRafId: null,
     };
+  }
+
+  /**
+   * Cancel any in-flight GPU rollover handoff or fade-in animation on *meter* cleanly.
+   *
+   * @param {MeterConveyorView} meter
+   */
+  function resetMeterHandoff(meter) {
+    if (meter.handoffAnim !== null) {
+      try {
+        meter.handoffAnim.cancel();
+      } catch {
+        // Ignore already-finished animation cancellation errors.
+      }
+      meter.handoffAnim = null;
+    }
+    if (meter.enterAnim !== null) {
+      try {
+        meter.enterAnim.cancel();
+      } catch {
+        // Ignore already-finished animation cancellation errors.
+      }
+      meter.enterAnim = null;
+    }
+    const lastBar = meter.historyBars[meter.historyBars.length - 1];
+    if (lastBar) {
+      lastBar.bar.style.opacity = "";
+    }
+    if (meter.handoffBar) {
+      meter.handoffBar.bar.style.visibility = "hidden";
+    }
   }
 
   /**
@@ -2138,16 +2266,23 @@
     inflightChip.dataset.active = "false";
     legendEl.append(legendItems, inflightChip);
 
-    // Explicit 60 s totals + color-coded received (↓) / sent (↑) bandwidth readout.
+    // Live speed (last 10 s, colored) + muted 60 s totals + hover details.
     const totalsEl = makeEl(doc, "div", "network-status-meter-totals");
     const legendSummaryEl = makeEl(doc, "span", "network-status-legend-summary", [
-      `${DEFAULT_WINDOW_S}s total: Idle`,
+      `${DEFAULT_WINDOW_S}s: Idle`,
     ]);
-    const bwDownEl = makeEl(doc, "span", "network-status-bw-down", ["↓ 0 B"]);
+    const bwDownEl = makeEl(doc, "span", "network-status-bw-down", ["↓ 0 B/s"]);
     bwDownEl.dataset.zero = "true";
-    const bwUpEl = makeEl(doc, "span", "network-status-bw-up", ["↑ 0 B"]);
+    const bwUpEl = makeEl(doc, "span", "network-status-bw-up", ["↑ 0 B/s"]);
     bwUpEl.dataset.zero = "true";
-    const bandwidthEl = makeEl(doc, "span", "network-status-bandwidth", [bwDownEl, bwUpEl]);
+    const bwTotalsEl = makeEl(doc, "span", "network-status-bw-totals", [
+      `${DEFAULT_WINDOW_S}s ↓ 0 B ↑ 0 B`,
+    ]);
+    const bandwidthEl = makeEl(doc, "span", "network-status-bandwidth", [
+      bwDownEl,
+      bwUpEl,
+      bwTotalsEl,
+    ]);
     totalsEl.append(legendSummaryEl, bandwidthEl);
 
     const subsystemsEl = makeEl(doc, "div", "network-status-subsystems");
@@ -2459,12 +2594,11 @@
       const top = Math.min(Math.max(margin, rect.bottom + 6), Math.max(margin, vh - 240));
       const preferredLeft = rect.right - width;
       const left = Math.min(Math.max(margin, preferredLeft), Math.max(margin, vw - width - margin));
-      const maxHeight = Math.max(200, vh - top - 12);
-      const height = Math.min(maxHeight, 640);
+      const maxHeight = Math.max(200, vh - top - 16);
       panel.style.top = `${Math.round(top)}px`;
       panel.style.left = `${Math.round(left)}px`;
       panel.style.width = `${Math.round(width)}px`;
-      panel.style.height = `${Math.round(height)}px`;
+      panel.style.height = `${Math.round(maxHeight)}px`;
       panel.style.maxHeight = `${Math.round(maxHeight)}px`;
     }
 
@@ -2495,20 +2629,19 @@
       meter.tape.style.transform =
         offsetPx > 0 ? `translate3d(-${offsetPx.toFixed(3)}px, 0, 0)` : "translate3d(0px, 0, 0)";
 
-      const slotChanged = meter.lastPaintedSlot !== frame.currentSlot;
+      const prevSlot = meter.lastPaintedSlot;
+      const slotChanged = prevSlot !== frame.currentSlot;
       const dataChanged = meter.lastDataVersion !== frame.dataVersion;
       if (!forceBars && !slotChanged && !dataChanged) {
         return;
       }
 
-      const tapeEntries = frame.tape(meter.visibleHistoryCount);
-      const tapeCount = meter.historyBars.length;
+      const historyEntries = frame.history(meter.visibleHistoryCount);
+      const barCount = meter.historyBars.length;
       const bucketSeconds = Math.max(1, Math.round(frame.bucketMs / 1000));
-      for (let index = 0; index < tapeCount; index += 1) {
-        const entry = tapeEntries[index] ?? IDLE_BAR;
-        const slotsAgo = frame.reducedMotion
-          ? Math.max(1, meter.visibleHistoryCount - index)
-          : Math.max(1, tapeCount - index);
+      for (let index = 0; index < barCount; index += 1) {
+        const entry = historyEntries[index] ?? IDLE_BAR;
+        const slotsAgo = Math.max(1, barCount - index);
         const tip = meter.withTips
           ? formatActivityBarTooltip(entry, {
               isLive: false,
@@ -2518,6 +2651,71 @@
             })
           : null;
         paintStackedBar(meter.historyBars[index], entry, tip);
+      }
+
+      // On sequential slot rollover (S -> S + 1), animate the just-finished bar whole into
+      // the newly opened right slot: glide across the 8 px gap from the popover's live slot,
+      // or fade in whole in the header thumbnail (zero sliced/clipped slivers).
+      const steppedOneSlot = slotChanged && prevSlot !== null && frame.currentSlot === prevSlot + 1;
+      const newestEntry = historyEntries[barCount - 1] ?? IDLE_BAR;
+      const newestView = meter.historyBars[barCount - 1] ?? null;
+      if (steppedOneSlot && !frame.reducedMotion && newestEntry.kind !== "idle" && newestView) {
+        resetMeterHandoff(meter);
+        if (
+          meter.showLiveSlot &&
+          meter.handoffBar &&
+          meter.liveSlot &&
+          typeof meter.liveSlot.getBoundingClientRect === "function" &&
+          typeof newestView.bar.getBoundingClientRect === "function" &&
+          typeof meter.handoffBar.bar.animate === "function"
+        ) {
+          const liveRect = meter.liveSlot.getBoundingClientRect();
+          const targetRect = newestView.bar.getBoundingClientRect();
+          const driftPx = (HANDOFF_DURATION_MS / Math.max(250, frame.bucketMs)) * pitch;
+          const deltaX = liveRect.left - targetRect.left + driftPx;
+          if (liveRect.width > 0 && deltaX > 1) {
+            const flying = meter.handoffBar;
+            paintStackedBar(flying, newestEntry, null);
+            flying.bar.style.width = `${liveRect.width.toFixed(2)}px`;
+            flying.bar.style.visibility = "visible";
+            newestView.bar.style.opacity = "0";
+            const anim = flying.bar.animate(
+              [
+                { transform: "translate3d(0px, 0, 0)" },
+                { transform: `translate3d(-${deltaX.toFixed(2)}px, 0, 0)` },
+              ],
+              {
+                duration: HANDOFF_DURATION_MS,
+                easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              },
+            );
+            meter.handoffAnim = anim;
+            const finish = () => {
+              if (meter.handoffAnim === anim) {
+                meter.handoffAnim = null;
+              }
+              newestView.bar.style.opacity = "";
+              flying.bar.style.visibility = "hidden";
+            };
+            anim.onfinish = finish;
+            anim.oncancel = finish;
+          }
+        } else if (!meter.showLiveSlot && typeof newestView.bar.animate === "function") {
+          const anim = newestView.bar.animate([{ opacity: 0 }, { opacity: 1 }], {
+            duration: HANDOFF_DURATION_MS,
+            easing: "ease-out",
+          });
+          meter.enterAnim = anim;
+          const finish = () => {
+            if (meter.enterAnim === anim) {
+              meter.enterAnim = null;
+            }
+          };
+          anim.onfinish = finish;
+          anim.oncancel = finish;
+        }
+      } else if (slotChanged) {
+        resetMeterHandoff(meter);
       }
 
       if (meter.showLiveSlot && meter.liveBar) {
@@ -2571,7 +2769,8 @@
     });
 
     /**
-     * Render the popover's explicit 30 s totals and color-coded received/sent bandwidth.
+     * Render the popover's rolling request counts, colored live transfer speed (`rateWindowSeconds`),
+     * muted rolling totals (`windowSeconds`), and hover tooltip with both.
      *
      * @param {ActivitySummaryModel} model
      */
@@ -2583,9 +2782,9 @@
       }
       const hasCounts = model.totalLocal > 0 || model.totalApi > 0 || model.totalErr > 0;
       if (model.idle || !hasCounts) {
-        nodes.push(`${model.windowSeconds}s total: Idle`);
+        nodes.push(`${model.windowSeconds}s: Idle`);
       } else {
-        nodes.push(`${model.windowSeconds}s total: `);
+        nodes.push(`${model.windowSeconds}s: `);
         let needSep = false;
         const appendPart = (/** @type {Node | string} */ part) => {
           if (needSep) {
@@ -2607,10 +2806,11 @@
       }
       legendSummaryEl.replaceChildren(...nodes);
 
-      bwDownEl.textContent = model.bytesInLabel;
-      bwDownEl.dataset.zero = model.totalBytesIn > 0 ? "false" : "true";
-      bwUpEl.textContent = model.bytesOutLabel;
-      bwUpEl.dataset.zero = model.totalBytesOut > 0 ? "false" : "true";
+      bwDownEl.textContent = model.rateInLabel;
+      bwDownEl.dataset.zero = model.rateBytesInPerSec > 0 ? "false" : "true";
+      bwUpEl.textContent = model.rateOutLabel;
+      bwUpEl.dataset.zero = model.rateBytesOutPerSec > 0 ? "false" : "true";
+      bwTotalsEl.textContent = model.totalsLabel;
       bandwidthEl.dataset.tipText = model.bandwidthTip;
       bandwidthEl.setAttribute("aria-label", model.bandwidthTip);
     }
@@ -2633,16 +2833,21 @@
       legendEl.dataset.offline = offlineFlag;
       legendEl.dataset.manualOffline = manualFlag;
 
-      const bucketS = snap.serverHealth?.activity?.bucket_s ?? DEFAULT_BUCKET_S;
-      const windowS = snap.serverHealth?.activity?.window_s ?? DEFAULT_WINDOW_S;
+      const settingsMeter = asRecord(win.METABROWSER_SETTINGS).ACTIVITY_METER;
+      const intervals = resolveActivityIntervals(
+        snap.serverHealth?.activity,
+        settingsMeter && typeof settingsMeter === "object"
+          ? /** @type {Record<string, unknown>} */ (settingsMeter)
+          : null,
+      );
       wideMeter.setAttribute(
         "aria-label",
-        `Recent ${POPOVER_BAR_COUNT * bucketS}-second activity meter`,
+        `Recent ${POPOVER_BAR_COUNT * intervals.bucketSeconds}-second activity meter`,
       );
 
       conveyor.ingest({
         buckets: snap.buckets,
-        bucketS,
+        bucketS: intervals.bucketSeconds,
         headSlot: snap.activityClock?.headSlot ?? null,
         slotOffsetMs: snap.activityClock?.slotOffsetMs ?? null,
         receivedAtMs: snap.activityClock?.receivedAtMs,
@@ -2658,7 +2863,9 @@
       paintLegendSummary(
         formatActivitySummary(snap.buckets, {
           offline: isOffline,
-          windowSeconds: windowS,
+          bucketSeconds: intervals.bucketSeconds,
+          rateWindowSeconds: intervals.rateWindowSeconds,
+          windowSeconds: intervals.totalWindowSeconds,
           formatSize,
         }),
       );
@@ -3022,6 +3229,8 @@
         cafFn?.(wideMeterView.rolloverRafId);
         wideMeterView.rolloverRafId = null;
       }
+      resetMeterHandoff(headerMeterView);
+      resetMeterHandoff(wideMeterView);
       conveyor.dispose();
       unsubscribe();
       unbindOfflineToggle?.();
@@ -3054,6 +3263,8 @@
   }
 
   hostBag().MetabrowserHealthStatus = Object.freeze({
+    ACTIVITY_METER_CONFIG,
+    resolveActivityIntervals,
     describeHealth,
     scaleActivityBars,
     createActivityConveyor,

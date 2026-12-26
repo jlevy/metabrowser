@@ -2369,29 +2369,33 @@ place, announces state changes politely, and restores focus cleanly when its act
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
 **Cloud Status control and popover.** The shell header places `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) before `#nav-refresh` and
-`#settings-control`. Inside `#nav-network-btn`, a calm MenuMeters-style
-completed-history thumbnail (`HEADER_BAR_COUNT` visible stacked micro-bars with no live
-slot or pulsing chrome, `static/health-status.js`) sits immediately to the left of a
-sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in `shell_glyphs.py`).
-The Cloud glyph encodes connectivity by both color and shape/fill using the
-WCAG-verified OKLCH status inks: solid green (`--status-success-text`) when online,
-solid amber (`--status-warning-text`) when degraded, hollow red (`--status-error-text`)
-when passively offline, hollow red with a diagonal slash when **Work offline** is
-active, and dashed hollow red when the local server is disconnected, with
-`forced-colors: active` rules.
-Activity bars stack Local (`--meter-local`), Remote API (`--meter-api`), and Error
-(`--meter-error`) segments, and shift to warm amber-ochre (`--meter-offline-*`) while
-offline. Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`.
-Clicking opens the body-portaled, dismissible, scrollable `#network-status-panel`
-popover, grouping the status badge and **Work offline** toggle on the left beside
-**Check now** on the right, a full-width 24-bar activity meter (`POPOVER_BAR_COUNT`,
-default `ACTIVITY_BUCKET_S` = 2 s per bar: 23 gliding history bars plus 1 unboxed
-regular live bar separated by a clean gap), a 3-swatch legend paired with a fixed-width
-active/idle pill below the bars, an explicit `60s total` (`ACTIVITY_WINDOW_S`) row with
-color-coded received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`)
-volume readouts, active subsystem summaries, an embedded live event-log minibrowser
-(`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
+(`static/health-status.js`, loaded on demand in `shell-tools`) tightly beside
+`#nav-refresh` and `#settings-control` at the right edge of the narrow navigation
+column. Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
+(`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
+newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
+the left of a sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in
+`shell_glyphs.py`). The Cloud glyph encodes connectivity by both color and shape/fill
+using the WCAG-verified OKLCH status inks: solid green (`--status-success-text`) when
+online, solid amber (`--status-warning-text`) when degraded, hollow red
+(`--status-error-text`) when passively offline, hollow red with a diagonal slash when
+**Work offline** is active, and dashed hollow red when the local server is disconnected,
+with `forced-colors: active` rules.
+Activity bars stack calm slate Local (`--meter-local`), high-contrast upstream purple
+Remote API (`--meter-api`), and Error (`--meter-error`) segments, and shift to warm
+amber-ochre (`--meter-offline-*`) while offline.
+Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
+opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
+nearly full viewport height consistently across all tabs, grouping the status badge and
+**Work offline** toggle on the left beside **Check now** on the right, a full-width
+24-bar activity meter (`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S` = 2 s per
+bar: 23 gliding completed history bars plus 1 unboxed regular live bar separated by a
+clean gap that glides whole into the history belt on rollover), a 3-swatch legend paired
+with a fixed-width active/idle pill below the bars, a rolling telemetry row showing
+colored live received (`↓`, `--meter-bw-down-text`) and sent (`↑`, `--meter-bw-up-text`)
+transfer speeds over `ACTIVITY_RATE_WINDOW_S` (10 s) beside muted `ACTIVITY_WINDOW_S`
+(60 s) totals and hover details, active subsystem summaries, an embedded live event-log
+minibrowser (`mountLiveMinibrowser` in `builtin_plugins/event_log/index.js`, reading
 `GET /api/event-log/view/*`), a GitHub API summary tab, and an **Open full logs**
 overlay. Diagnostics, transport causes, late waits, and logs live in
 `#network-status-panel` rather than inline **Details** disclosures injected into content
