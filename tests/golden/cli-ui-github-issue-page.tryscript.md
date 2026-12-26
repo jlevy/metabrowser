@@ -8,10 +8,10 @@ env:
 # Browser UI: GitHub Issue Page and Pull Request Detail Metadata
 
 Exercises `builtin_plugins/github/issue-page.js` (`describeIssue`,
-`createIssueController`, `issuePartText`, `issueRateLimitLifts`, `mountIssuePage`),
-`issues-panel.js` (`createIssuesController.prefetchVisible`), `pull-page.js`
-(`describePullMetadata`), `metadata-rail.js` (`describeMetadataRail`), and
-`conversation-view.js` (`parseUnifiedTimelineProjection`) directly in Node without a
+`createIssueController`, `issuePartText`, `mountIssuePage`), `automatic-asks.js`
+(`rateLimitLifts`), `issues-panel.js` (`createIssuesController.prefetchVisible`),
+`pull-page.js` (`describePullMetadata`), `metadata-rail.js` (`describeMetadataRail`),
+and `conversation-view.js` (`parseUnifiedTimelineProjection`) directly in Node without a
 browser.
 
 ```console

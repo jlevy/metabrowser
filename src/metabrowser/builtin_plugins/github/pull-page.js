@@ -40,6 +40,7 @@
 // sets the rebuilt nodes in a KPress article of its own making, so a text reads as the
 // same Markdown in a file does.
 
+import { asksHeldUntil, nextAskAt, rateLimitLifts } from "./automatic-asks.js";
 import {
   comparisonKey,
   createComparisonPrefetch,
@@ -1879,27 +1880,6 @@ function describeCore(pull, known = new Map()) {
 }
 
 /**
- * When GitHub's rate limit stops holding this pull request's automatic refresh, in ms, or NaN
- * when none holds it: not before `reset_at`, and not within a freshness window of the
- * attempt the limit refused, which the server's guard and the page's own once-a-window ask
- * both wait out. `last_refresh.at` is when that attempt ended, never before the server
- * counted it from, so the time this names is never earlier than the next check. Pure.
- *
- * @param {PullEnvelope | null} envelope
- */
-export function rateLimitLifts(envelope) {
-  const last = envelope?.last_refresh ?? null;
-  if (last === null || last.outcome !== "rate_limited") {
-    return Number.NaN;
-  }
-  const lifts = [
-    last.reset_at === null ? Number.NaN : Date.parse(last.reset_at),
-    Date.parse(last.at) + (envelope?.fresh_for_s ?? 0) * 1000,
-  ].filter(Number.isFinite);
-  return lifts.length === 0 ? Number.NaN : Math.max(...lifts);
-}
-
-/**
  * What the page shows for one answer of the pull route. Pure.
  *
  * @param {PullEnvelope | null} envelope
@@ -2862,19 +2842,12 @@ export function createPullController(deps, options) {
     return deps.isOnline?.() !== false;
   }
 
-  /** GitHub's rate limit holds automatic refreshes until `rateLimitLifts`. */
-  function rateLimitHolds() {
-    return rateLimitLifts(envelope) > deps.now();
-  }
-
   /**
    * How long until the page's next automatic ask, or null when none is due without another
-   * read: visible, online, nothing on its way or running, and not held. A stale record is
-   * asked for, and so is a current one while the envelope names `probe_every_s`; a later ask
-   * for a current record waits that long after the last, and one for a stale record a
-   * freshness window. A failure the
-   * reader must fix (no gh, an old gh, signed out) waits for the reader's Refresh after the
-   * first ask.
+   * read: visible, online, nothing on its way or running, and not held (`asksHeldUntil`). A
+   * stale record is asked for, and so is a current one while the envelope names
+   * `probe_every_s`; a later ask for a current record waits that long after the last, and
+   * one for a stale record as `nextAskAt` says.
    *
    * @returns {number | null}
    */
@@ -2891,7 +2864,7 @@ export function createPullController(deps, options) {
       fetching ||
       autoAsk !== "none" ||
       askTimer !== null ||
-      rateLimitHolds() ||
+      asksHeldUntil(envelope, autoAskedAt) > deps.now() ||
       (envelope.record?.unavailable?.comparison === "no_store" &&
         (diffTab(shownTab()) ||
           (shownTab() === "" &&
@@ -2902,10 +2875,6 @@ export function createPullController(deps, options) {
     }
     if (autoAskedAt === null) {
       return 0;
-    }
-    const outcome = envelope.last_refresh?.outcome ?? "";
-    if (["gh_missing", "gh_too_old", "not_logged_in"].includes(outcome)) {
-      return null;
     }
     if (envelope.state === "current" && probeIntervalMs !== null) {
       return Math.max(
@@ -2918,9 +2887,7 @@ export function createPullController(deps, options) {
     // record (`staleAskedAt`), on the poll that finds it so: the server answers a probe ask
     // that finds a change, or a record past its full-read interval, with a refresh at once,
     // so a record still stale after such an ask is one whose refresh failed or was not due.
-    return staleAskedAt === null || deps.now() - staleAskedAt >= envelope.fresh_for_s * 1000
-      ? 0
-      : null;
+    return nextAskAt(envelope, staleAskedAt) <= deps.now() ? 0 : null;
   }
 
   /**

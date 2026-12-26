@@ -1601,12 +1601,36 @@ controllers.
   makes the read the timer would have made.
   A list nobody looks at, on a hidden page or behind another tab, reads nothing and
   reads at once when it is looked at again.
+- **An ask that brought nothing is made again in time.** A pull request’s page and an
+  issue’s page each ask by themselves for a record that has gone stale, and their
+  envelopes name no hold.
+  `automatic-asks.js` is the one rule for when either asks again (`nextAskAt`): a
+  freshness window (`fresh_for_s`) after the later of its last ask and the last attempt
+  that failed, within which the server starts no other; after a rate limit, once it
+  lifts (`rateLimitLifts`); and after a failure only the reader can mend, not before
+  their own Refresh (`asksHeldUntil`). An issue’s page leaves to its reader every
+  failure the SDK’s policies pause a watch for (`shouldPauseRefreshWatch`), a repository
+  GitHub does not show among them.
+  A page decides it on a read that was answered, a `304` too, since a probe that failed
+  leaves nothing in the answer to change.
+  So nothing is sent because a request ended, and a server that cannot answer is asked
+  nothing. An issue’s page forgets its last ask once that has brought a current issue or
+  another revision of it, and asks at once for what goes stale after.
+  An issue that is not saved is fetched by the page that opened it: an attempt that
+  failed leaves the next to the reader’s Fetch, as on a pull request’s page, and an ask
+  that left no attempt behind is made again.
 - **Every request has a deadline that ends it.** The list’s views send theirs through
   `issuesRequest`, under the plugin’s allowance for metadata
-  (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), the body included.
+  (`VISIBLE_METADATA_TIMEOUT_MS` in `operational-requests.js`), and an issue’s page its
+  own through `issueRequest`, under the record’s (`RECORD_RESPONSE_TIMEOUT_MS`), each
+  with the body included.
   The deadline ends the request itself, so one the server never answers gives its
-  connection back. `tests/dom/github-issues-unanswered-session.js`
-  (`cli-ui-github-issues-unanswered.tryscript.md`) tells each case on a recorded clock.
+  connection back, and what waits for its end goes on.
+
+`tests/dom/github-issues-unanswered-session.js`
+(`cli-ui-github-issues-unanswered.tryscript.md`) and
+`tests/dom/github-issue-unanswered-session.js`
+(`cli-ui-github-issue-unanswered.tryscript.md`) tell each case on a recorded clock.
 
 ## Background Prefetch
 

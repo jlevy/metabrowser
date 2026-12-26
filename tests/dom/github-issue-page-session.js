@@ -599,6 +599,7 @@ async function main() {
   const rail = await import(pathToFileURL(path.join(githubDir, "metadata-rail.js")).href);
   const conv = await import(pathToFileURL(path.join(githubDir, "conversation-view.js")).href);
   const panelMod = await import(pathToFileURL(path.join(githubDir, "issues-panel.js")).href);
+  const asks = await import(pathToFileURL(path.join(githubDir, "automatic-asks.js")).href);
 
   // 1. Pure describeIssue states: absent, schema_mismatch, PR redirect (valid & malicious),
   //    rate-limit reset_at hold, not_found_or_private failure, cross-repo linkedPrs href.
@@ -685,7 +686,7 @@ async function main() {
   );
   assert.equal(unsafeRedirectModel.redirectTo, null);
 
-  const heldLift = issuePage.issueRateLimitLifts({
+  const heldLift = asks.rateLimitLifts({
     ...SAMPLE_ENVELOPE,
     last_refresh: {
       outcome: "rate_limited",

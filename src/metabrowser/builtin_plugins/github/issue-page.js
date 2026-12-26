@@ -9,6 +9,7 @@
 // Pure decisions live in `describeIssue` and `createIssueController` so browserless sessions
 // exercise them directly without a DOM.
 
+import { nextAskAt, rateLimitLifts } from "./automatic-asks.js";
 import {
   buildConversationCard,
   parseUnifiedTimelineProjection,
@@ -21,6 +22,7 @@ import {
   refreshFailureText,
   refreshRefusedText,
   setupHelp,
+  shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
 import {
@@ -57,7 +59,6 @@ import {
   listedIssueState,
 } from "./issue-state.js";
 import { renderMetadataRail } from "./metadata-rail.js";
-import { createOperationalRequests } from "./operational-requests.js";
 
 const ISSUE_ROUTE = "/api/plugin/github/issue";
 const ISSUE_REFRESH_ROUTE = "/api/plugin/github/issue-refresh";
@@ -128,7 +129,7 @@ let repositoryLinksAnswer;
  *   changed?: boolean,
  *   record_revision: string | null,
  *   record_held?: boolean,
- *   fresh_for_s?: number,
+ *   fresh_for_s: number,
  *   probe_every_s?: number | null,
  *   refreshing: boolean,
  *   last_refresh: {outcome: string, message?: string | null, reset_at?: string | null, at?: string | null} | null,
@@ -239,27 +240,6 @@ function who(login) {
 }
 
 /**
- * Compute when a rate-limit hold lifts in epoch ms, or NaN when none applies.
- * Reads `last_refresh.reset_at` (matching `issue_route.py` and `pull-page.js`).
- *
- * @param {IssueEnvelope | null} envelope
- * @returns {number}
- */
-export function issueRateLimitLifts(envelope) {
-  const last = envelope?.last_refresh ?? null;
-  if (last === null || last.outcome !== "rate_limited") {
-    return Number.NaN;
-  }
-  const lifts = [
-    typeof last.reset_at === "string" ? Date.parse(last.reset_at) : Number.NaN,
-    typeof last.at === "string"
-      ? Date.parse(last.at) + (envelope?.fresh_for_s ?? 0) * 1000
-      : Number.NaN,
-  ].filter(Number.isFinite);
-  return lifts.length === 0 ? Number.NaN : Math.max(...lifts);
-}
-
-/**
  * Pure projection turning one `GET /api/plugin/github/issue` envelope + page state
  * into the view model painted by `mountIssuePage`.
  *
@@ -306,7 +286,7 @@ export function describeIssue(envelope, page) {
   model.revalidating = model.refreshing || (page.refreshDue === true && news);
 
   const last = envelope.last_refresh;
-  const heldUntil = issueRateLimitLifts(envelope);
+  const heldUntil = rateLimitLifts(envelope);
   const held = Number.isFinite(heldUntil) && heldUntil > page.nowMs;
   if (last?.outcome === "rate_limited" && !envelope.refreshing) {
     model.failureHold = true;
@@ -588,8 +568,12 @@ export function createIssueController(deps, options) {
   let fetching = false;
   let refreshPending = false;
   let readerRefresh = false;
-  let coldAutoFetched = false;
-  let staleAutoAsked = false;
+  // When the page last asked by itself, by `deps.now()`, or null once that has brought an
+  // answer: a current issue, or another revision of it. So an ask that brought nothing is
+  // made again only in time (`nextAskAt`), and what goes stale after one that did is asked
+  // for at once.
+  /** @type {number | null} */
+  let askedAt = null;
   let labelsAsked = false;
   /** @type {string | null} */
   let error = null;
@@ -683,8 +667,12 @@ export function createIssueController(deps, options) {
     if (disposed || !deps.isVisible()) {
       return;
     }
+    // An ask on its way answers with what a read would, so only what it started is read fast.
     const fast =
-      envelope === null || envelope.refreshing || envelope.state === "pending" || refreshPending;
+      envelope === null ||
+      envelope.refreshing ||
+      envelope.state === "pending" ||
+      (refreshPending && !fetching);
     pollTimer = deps.schedule(
       () => {
         pollTimer = null;
@@ -694,20 +682,77 @@ export function createIssueController(deps, options) {
     );
   }
 
-  /** @param {IssueEnvelope} next */
-  function shouldAutoFetchAbsent(next) {
+  /**
+   * Whether the page fetches an issue the server has no record of, as the reader's opening
+   * of it: not one GitHub refused them, nor a number that cannot be one. Once it has asked,
+   * an attempt that failed leaves the next to the reader's Fetch, as on a pull request's
+   * page, and an ask that left no attempt behind is made again.
+   *
+   * @param {IssueEnvelope} next
+   */
+  function fetchesUnsaved(next) {
     return (
       next.state === "absent" &&
-      !next.refreshing &&
-      !coldAutoFetched &&
       next.has_issues_enabled !== false &&
       next.is_pull_request !== true &&
       next.reason !== "not_github" &&
       (next.reason === null || AUTO_FETCH_ABSENT_REASONS.has(next.reason)) &&
       !TERMINAL_ABSENT_OUTCOMES.has(next.last_refresh?.outcome ?? "") &&
-      isOnline() &&
-      !(issueRateLimitLifts(next) > deps.now())
+      (askedAt === null || (next.last_refresh?.outcome ?? "succeeded") === "succeeded")
     );
+  }
+
+  /**
+   * Ask by itself for what the answer just read does not have, once `nextAskAt` allows: an
+   * issue not saved, now, and a saved one gone stale, when the reader has stayed on it for
+   * `REFRESH_ASK_MS`. Every answered read decides it, a 304 too, for only time makes the
+   * next ask due: a refresh that failed may leave nothing in the answer that changes. A
+   * failure that asking again does not mend is asked about once.
+   *
+   * @returns {boolean} Whether it was sent now, and so has painted.
+   */
+  function askWhenDue() {
+    if (
+      envelope === null ||
+      envelope.refreshing ||
+      fetching ||
+      askTimer !== null ||
+      !isOnline() ||
+      (askedAt !== null && shouldPauseRefreshWatch(envelope.last_refresh?.outcome ?? "")) ||
+      !(nextAskAt(envelope, askedAt) <= deps.now())
+    ) {
+      return false;
+    }
+    if (fetchesUnsaved(envelope)) {
+      void askRefresh({ retry: true, held: false, automatic: true });
+      return true;
+    }
+    if (envelope.state === "stale") {
+      askTimer = deps.schedule(() => {
+        askTimer = null;
+        void askRefresh({ retry: false, held: true, automatic: true });
+      }, REFRESH_ASK_MS);
+    }
+    return false;
+  }
+
+  /**
+   * Take *next*, the answer of a read or of an ask, as what the page shows.
+   *
+   * @param {IssueEnvelope} next
+   */
+  function accept(next) {
+    const revised = next.record_revision !== mdRevision;
+    envelope = next;
+    if (next.state === "current" || revised) {
+      askedAt = null;
+    }
+    if (revised) {
+      mdRevision = next.record_revision;
+      mdQueue.length = 0;
+      mdPending.clear();
+      mdDone.clear();
+    }
   }
 
   async function poll() {
@@ -736,14 +781,14 @@ export function createIssueController(deps, options) {
         }
         error = null;
         errorFromRefresh = false;
-        paint();
-        schedulePoll();
+        if (!askWhenDue()) {
+          paint();
+        }
         return;
       }
       if (res.status === 200 && res.body && typeof res.body === "object") {
         const next = /** @type {IssueEnvelope} */ (res.body);
-        const revChanged = next.record_revision !== mdRevision;
-        envelope = next;
+        accept(next);
         etag = res.etag;
         if (!next.refreshing) {
           refreshPending = false;
@@ -751,36 +796,8 @@ export function createIssueController(deps, options) {
         }
         error = null;
         errorFromRefresh = false;
-        if (next.state === "current" || revChanged) {
-          staleAutoAsked = false;
-        }
-        if (revChanged) {
-          mdRevision = next.record_revision;
-          mdQueue.length = 0;
-          mdPending.clear();
-          mdDone.clear();
-        }
-        if (shouldAutoFetchAbsent(next)) {
-          coldAutoFetched = true;
-          void askRefresh({ retry: true, held: false });
-          return;
-        }
-        paint();
-        if (
-          next.state === "stale" &&
-          !next.refreshing &&
-          !staleAutoAsked &&
-          isOnline() &&
-          !(issueRateLimitLifts(next) > deps.now())
-        ) {
-          staleAutoAsked = true;
-          if (askTimer !== null) {
-            deps.cancel(askTimer);
-          }
-          askTimer = deps.schedule(() => {
-            askTimer = null;
-            void askRefresh({ retry: false, held: true });
-          }, REFRESH_ASK_MS);
+        if (!askWhenDue()) {
+          paint();
         }
       } else {
         error = unavailableText("This issue");
@@ -801,10 +818,13 @@ export function createIssueController(deps, options) {
     }
   }
 
-  /** @param {{retry: boolean, held: boolean}} opts */
+  /** @param {{retry: boolean, held: boolean, automatic: boolean}} opts */
   async function askRefresh(opts) {
     if (disposed || fetching || !isOnline()) {
       return;
+    }
+    if (opts.automatic) {
+      askedAt = deps.now();
     }
     fetching = true;
     refreshPending = true;
@@ -830,6 +850,8 @@ export function createIssueController(deps, options) {
       const res = await deps.request("POST", ISSUE_REFRESH_ROUTE, {
         body: requestBody,
       });
+      // Before what it brought is painted, which offers the reader's next ask.
+      fetching = false;
       if (disposed) {
         return;
       }
@@ -859,18 +881,8 @@ export function createIssueController(deps, options) {
             returnedIssue.record_held === true && envelope?.record
               ? { ...returnedIssue, record: envelope.record }
               : returnedIssue;
-          const revChanged = merged.record_revision !== mdRevision;
-          envelope = merged;
+          accept(merged);
           etag = null;
-          if (merged.state === "current" || revChanged) {
-            staleAutoAsked = false;
-          }
-          if (revChanged) {
-            mdRevision = merged.record_revision;
-            mdQueue.length = 0;
-            mdPending.clear();
-            mdDone.clear();
-          }
           if (!merged.refreshing && answer?.refresh !== "started" && answer?.refresh !== "joined") {
             refreshPending = false;
             readerRefresh = false;
@@ -881,6 +893,7 @@ export function createIssueController(deps, options) {
         }
       }
     } catch {
+      fetching = false;
       if (!disposed) {
         refreshPending = false;
         readerRefresh = false;
@@ -889,7 +902,6 @@ export function createIssueController(deps, options) {
         paint();
       }
     } finally {
-      fetching = false;
       schedulePoll();
     }
   }
@@ -967,7 +979,7 @@ export function createIssueController(deps, options) {
   }
 
   function refresh() {
-    void askRefresh({ retry: true, held: false });
+    void askRefresh({ retry: true, held: false, automatic: false });
   }
 
   function onVisibility() {
@@ -1005,6 +1017,46 @@ export function createIssueController(deps, options) {
 }
 
 /**
+ * How the page sends each request of its controller, whose deadline ends the request
+ * itself, its body included: one never answered to the end is one that failed, not a wait
+ * without end for what the controller does next.
+ *
+ * @param {Pick<MetabrowserPublicSdk, "errors">} mb
+ * @param {AbortSignal} owner Ends the requests that name no signal of their own.
+ * @returns {Parameters<typeof createIssueController>[0]["request"]}
+ */
+export function issueRequest(mb, owner) {
+  return (method, route, options = {}) => {
+    /** @type {Record<string, string>} */
+    const headers = {};
+    if (options.etag) {
+      headers["If-None-Match"] = options.etag;
+    }
+    if (method === "POST") {
+      headers["Content-Type"] = "application/json";
+      headers["X-Metabrowser-Same-Origin"] = "1";
+    }
+    return mb.errors.withRequestDeadline(
+      async (signal) => {
+        const response = await fetch(route, {
+          method,
+          headers,
+          body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
+          signal,
+        });
+        return {
+          status: response.status,
+          etag: response.headers.get("etag"),
+          verified: response.headers.get(VERIFIED_HEADER),
+          body: response.status === 304 ? null : await response.json().catch(() => null),
+        };
+      },
+      { owner: options.signal ?? owner, timeoutMs: RECORD_RESPONSE_TIMEOUT_MS },
+    );
+  };
+}
+
+/**
  * Mount the `/issue/<n>` page into *container*. Browser only.
  *
  * @param {HTMLElement} container
@@ -1013,7 +1065,6 @@ export function createIssueController(deps, options) {
  */
 export function mountIssuePage(container, ctx, mb) {
   const number = typeof ctx.number === "number" ? ctx.number : 0;
-  const requests = createOperationalRequests(mb.errors);
   const listening = new AbortController();
   const { signal } = listening;
 
@@ -1720,43 +1771,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   const controller = createIssueController(
     {
-      async request(method, route, options = {}) {
-        const headers = /** @type {Record<string, string>} */ ({});
-        if (options.etag) {
-          headers["If-None-Match"] = options.etag;
-        }
-        if (method === "POST") {
-          headers["Content-Type"] = "application/json";
-          headers["X-Metabrowser-Same-Origin"] = "1";
-        }
-        const response = await requests.waitForSignal(
-          mb.errors.withRequestDeadline(
-            (reqSignal) =>
-              fetch(route, {
-                method,
-                headers,
-                body: method === "POST" ? JSON.stringify(options.body ?? {}) : undefined,
-                signal: reqSignal,
-              }),
-            { timeoutMs: RECORD_RESPONSE_TIMEOUT_MS, owner: options.signal ?? signal },
-          ),
-          options.signal ?? signal,
-        );
-        let parsed = null;
-        if (response.status !== 304) {
-          try {
-            parsed = await response.json();
-          } catch {
-            parsed = null;
-          }
-        }
-        return {
-          status: response.status,
-          etag: response.headers.get("etag"),
-          verified: response.headers.get(VERIFIED_HEADER),
-          body: parsed,
-        };
-      },
+      request: issueRequest(mb, signal),
       schedule: (cb, ms) => window.setTimeout(cb, ms),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
