@@ -3,15 +3,20 @@ type: is
 id: is-01mapq06txrhh0n81q1k4byqhp
 title: "Address PR #1212 reviews A, B, C, D (Model 3 records, timelines & golden budget)"
 kind: task
-status: open
+status: closed
 priority: 1
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01ma7gvaaaagkbeedp2acjebhh
+review: null
 created_at: 2026-12-25T13:42:15.132Z
-updated_at: 2026-12-25T13:56:53.257Z
+updated_at: 2026-12-26T05:35:37.231Z
+closed_at: 2026-12-26T05:35:37.231Z
+close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes

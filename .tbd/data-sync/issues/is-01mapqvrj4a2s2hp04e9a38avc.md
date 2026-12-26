@@ -3,16 +3,21 @@ type: is
 id: is-01mapqvrj4a2s2hp04e9a38avc
 title: "Handoff: Complete GitHub Issues & PR Parity stacks (#1205, #1217, #1221) — fix PRs #1202-#1220, verify UI/CI, and land"
 kind: task
-status: open
+status: closed
 priority: 0
-version: 4
+version: 5
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels:
   - handoff
 dependencies: []
 parent_id: is-01mamkmd3m7wsbmp0zwep1gmgx
+review: null
 created_at: 2026-12-25T13:57:18.019Z
-updated_at: 2026-12-25T14:05:14.596Z
+updated_at: 2026-12-26T05:44:56.446Z
+closed_at: 2026-12-26T05:44:56.446Z
+close_reason: "Merged to main in Stack #1221 (#1218-#1220, merge commit c6a991c); all three GitHub Issues & PR Parity stacks (#1205, #1217, #1221) landed on main; deferred follow-ups remain open in mb-14z0, mb-03dc, mb-1w9n"
+resolution: null
+duplicate_of: null
 ---
 ## Task
 Finish addressing Round-1 formal review findings and user-reported UI/design-system bugs across the remaining 11 PRs (#1202-#1220) of the 3 GitHub Issues & PR Parity formal stacks (#1205, #1217, #1221), verify live UX + Chrome/golden/CI gates, run Round-2 verification reviews, and land all 3 stacks cleanly to `main`.

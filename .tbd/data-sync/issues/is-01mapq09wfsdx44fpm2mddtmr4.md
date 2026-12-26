@@ -3,15 +3,20 @@ type: is
 id: is-01mapq09wfsdx44fpm2mddtmr4
 title: "Address PR #1218 reviews A, B, C, D (PR commits backend, NUL framing, GhError, admission, perf)"
 kind: task
-status: open
+status: closed
 priority: 0
-version: 2
+version: 3
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 labels: []
 dependencies: []
 parent_id: is-01mamjydsj214xbaa8bb2p3q67
+review: null
 created_at: 2026-12-25T13:42:18.254Z
-updated_at: 2026-12-25T13:56:55.228Z
+updated_at: 2026-12-26T05:44:56.422Z
+closed_at: 2026-12-26T05:44:56.422Z
+close_reason: "Merged to main in Stack #1221 (#1218-#1220, merge commit c6a991c); all three GitHub Issues & PR Parity stacks (#1205, #1217, #1221) landed on main; deferred follow-ups remain open in mb-14z0, mb-03dc, mb-1w9n"
+resolution: null
+duplicate_of: null
 ---
 
 ## Notes

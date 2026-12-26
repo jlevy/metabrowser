@@ -3,9 +3,9 @@ type: is
 id: is-01ma7gvaaaagkbeedp2acjebhh
 title: "Phase 2: Shared Conversation, metadata rail, /issue/<n> + /pull/<n> detail parity, cross-links, and CLI/macOS contract"
 kind: feature
-status: in_progress
+status: closed
 priority: 1
-version: 18
+version: 19
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -27,9 +27,14 @@ child_order_hints:
   - is-01mapq094jxayav1za17bgpvhh
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-19T16:06:06.900Z
-updated_at: 2026-12-25T13:56:56.934Z
+updated_at: 2026-12-26T05:35:37.262Z
 started_at: 2026-12-24T20:33:30.731Z
+closed_at: 2026-12-26T05:35:37.261Z
+close_reason: "Merged to main in Stack #1217 (#1212-#1216, merge commit 68031bf)"
+resolution: null
+duplicate_of: null
 ---
 Implement Phase 5 of plan-2026-12-14-repository-pulse-and-overview.md (superseding mb-9rrc): extract shared builtin_plugins/github/conversation-view.js from pull-page.js, per-issue Model 3 ProviderBlobStore cache (issue-<n>.json + issue_refresh_stamps) and issue-markdown worker, /issue/<n> page and github.com/.../issues/<n> routing, bi-directional #N links across PRs/Issues, and full Overview/Activity/Contributors in-app upgrade.
 
