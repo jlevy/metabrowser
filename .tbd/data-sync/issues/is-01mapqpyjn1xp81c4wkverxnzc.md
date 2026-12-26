@@ -5,7 +5,8 @@ title: "Handoff: online/offline graceful handling design review, strictly additi
 kind: task
 status: open
 priority: 1
-version: 4
+version: 6
+spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1232
@@ -15,7 +16,7 @@ labels:
 dependencies: []
 parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
 created_at: 2026-12-25T13:54:40.340Z
-updated_at: 2026-12-25T14:01:29.946Z
+updated_at: 2026-12-25T19:09:18.949Z
 ---
 # Handoff: Online Performance & Offline Graceful Handling (Review, Plan Spec, Fault-Injection Harness, and Strictly Additive Implementation Stack)
 

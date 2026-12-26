@@ -5,7 +5,7 @@ title: "Phase 3: PR Commits (M) tab (/pull/<n>/commits) and cross-surface commit
 kind: feature
 status: in_progress
 priority: 2
-version: 11
+version: 13
 spec_path: docs/project/specs/active/plan-2026-12-24-github-issues-and-pr-parity.md
 delegate: antigravity-99f81b03@spud10.local
 labels: []
@@ -18,10 +18,12 @@ child_order_hints:
   - is-01mapq09wfsdx44fpm2mddtmr4
   - is-01mapq0ak53g04sqm8xn7gzz33
   - is-01mapq0b5ezx17zqdm9848tgk2
+  - is-01maqgt236rhgpvb6xy0brn2pf
+  - is-01maqgt3b97x8rrb7rqyxv0x42
 hold: null
 hold_until: null
 created_at: 2026-12-24T17:52:53.553Z
-updated_at: 2026-12-25T13:56:57.331Z
+updated_at: 2026-12-25T21:13:17.927Z
 started_at: 2026-12-24T23:19:47.267Z
 ---
 Implement Phase 3 of plan-2026-12-24-github-issues-and-pr-parity.md: dual-source PR Commits tab (/pull/<n>/commits, key M) and in-PR single-commit diff view (/pull/<n>/commits/<sha> with Prev/Next navigation on mirrors and checkout overlay stores), local in-app commit links in PR Conversation timeline (grouped added-N-commits runs), and systematic visual-vocabulary unification for short commit IDs, titles (mb.titleNodes), entity numbers (--pull-number-weight), refs (mb.refChip), and cross-reference mentions across PRs, Issues, Pulse, Activity, Contributors, and Guided Review.

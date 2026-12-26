@@ -1,0 +1,20 @@
+---
+type: is
+id: is-01maqc3xqrwqtj14xqc006tezw
+title: "Phase 2B: Audit and unify ad-hoc inline error UX, retire inline Details/late-wait injections across all views"
+kind: feature
+status: in_progress
+priority: 1
+version: 2
+spec_path: docs/project/specs/active/plan-2026-12-25-online-offline-graceful-handling.md
+delegate: antigravity-0b744282@spud10.local
+labels: []
+dependencies: []
+parent_id: is-01mapqk9k1b4sm2axejd7c5jxj
+hold: null
+hold_until: null
+created_at: 2026-12-25T19:51:16.984Z
+updated_at: 2026-12-25T21:58:19.600Z
+started_at: 2026-12-25T21:58:19.599Z
+---
+Replace all 5 fragmented inline Details/late-wait injections (mountOperationalStatus in plugin-sdk-views.js, pull-page.js header & 10s late summary, stack-page.js notices, source-freshness.js footer/late-wait) with a unified 2-tier error grammar: calm shared mb.renderInlineNotice() with at most one primary action ONLY when a view has no saved content to show or needs explicit user recovery; suppress noisy inline GitHub banners over healthy cached/local content (repo-pulse-panel.js, pulse-view.js, activity-view.js, contributors-view.js, pulls-panel.js, pull-page.js); route all diagnostics, transport causes, late waits, and logs to the unified Cloud Status minibrowser popover.
