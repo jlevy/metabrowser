@@ -237,3 +237,52 @@ def test_tracked_work_belongs_to_its_epoch_so_a_restart_drops_its_count(
     own = stories["restart tracks its own"]
     assert own["afterRestart"] == own["afterLateSettle"] == "refreshing"
     assert own["afterOwnSettle"] == "current"
+
+
+def test_refresh_run_tells_each_caller_how_its_own_run_ended(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    stories = steps["refreshRun tells each caller how its own run ended"]["stories"]
+    shared = stories["two callers share one run"]
+    told = [story for story in stories.values() if story is not shared]
+    told += [shared["first"], shared["joined"]]
+    # Never rejected, whatever became of the request.
+    assert not any("rejected" in story for story in told)
+
+    taken = stories["its answer is taken"]
+    assert taken["ended"] == "applied"
+    assert taken["snapshot"] == taken["whenTold"]["value"]
+    failed = stories["its request fails"]
+    assert (failed["ended"], failed["error"]) == ("failed", "no answer")
+    assert failed["whenTold"]["value"] == taken["snapshot"]
+
+    # The end is told of the run, not read off the handle: a subscriber's ask was on its
+    # way when this caller heard of its own failure, and that is what the handle showed.
+    raced = stories["its request fails, and a subscriber asks next"]
+    assert (raced["ended"], raced["error"]) == ("failed", "no answer")
+    assert raced["whenTold"]["freshness"] == "refreshing"
+    assert raced["whenTold"]["error"] is None
+    after = stories["the subscriber's ask fails after it"]
+    assert (after["ended"], after["error"]) == ("failed", "no answer either")
+
+    # A run the projection moved past is told neither its late answer nor its late failure,
+    # and the projection keeps what the later run gave it.
+    for name in (
+        "another ask overtakes it, and its answer comes late",
+        "another ask overtakes it, and its request fails late",
+        "its request is aborted",
+        "a restart overtakes it",
+        "an invalidation overtakes it",
+    ):
+        assert set(stories[name]) == {"ended", "whenTold"}, name
+        assert stories[name]["ended"] == "superseded", name
+    overtaking = stories["the ask that overtook it"]
+    assert (overtaking["ended"], overtaking["snapshot"]) == ("applied", {"answer": "overtaking"})
+    assert stories["its request is aborted"]["whenTold"]["error"] is None
+
+    # Callers that share a run hear the same of it, and `refresh()` rejects as it did.
+    assert shared["requests"] == 1
+    assert shared["first"] == shared["joined"]
+    assert (shared["first"]["ended"], shared["first"]["error"]) == ("failed", "no answer")
+    assert shared["refresh"] == "rejected: no answer"
+    assert stories["its handle was released"] == {"ended": "superseded", "requests": 0}

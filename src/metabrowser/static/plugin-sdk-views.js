@@ -4900,6 +4900,16 @@
     /** @type {Map<string, ActiveProjection>} */
     const activeProjections = new Map();
     /**
+     * How each run ended, under the promise `runProjection` answers it with, for the
+     * caller `refreshRun` tells. Only the run's own settling writes its entry, so what it
+     * says of the run stays true whatever the projection does next.
+     *
+     * @type {WeakMap<Promise<unknown>, {run: MetabrowserRefreshRun}>}
+     */
+    const runEnds = new WeakMap();
+    /** @type {MetabrowserRefreshRun} */
+    const RUN_SUPERSEDED = Object.freeze({ ended: "superseded" });
+    /**
      * Idle (`refs === 0`) projection keys ordered least-recently-idled first for bounded LRU
      * eviction with `source.dispose?.()`.
      *
@@ -5826,6 +5836,8 @@
           proj.inFlightOptionsKey = null;
         }
       };
+      // Superseded until the projection takes this run's answer or its failure.
+      const end = { run: RUN_SUPERSEDED };
 
       task = Promise.resolve()
         .then(() => {
@@ -5845,6 +5857,7 @@
               return undefined;
             }
             clearFlight();
+            end.run = Object.freeze({ ended: "applied", snapshot: result });
             applyProjectionSnapshot(proj, result);
             return result;
           },
@@ -5864,11 +5877,13 @@
             }
             proj.error = error;
             proj.freshness = proj.value !== undefined ? "stale" : "error";
+            end.run = Object.freeze({ ended: "failed", error });
             notifyProjection(proj);
             throw error;
           },
         )
         .finally(clearFlight);
+      runEnds.set(task, end);
       // Record the active flight BEFORE notifying subscribers so re-entrant `refresh()` calls
       // coalesce or supersede cleanly instead of racing ahead of this run.
       proj.inFlight = task;
@@ -6032,6 +6047,28 @@
         /** @param {unknown} [options] */
         refresh: (options) =>
           released ? Promise.resolve(undefined) : runProjection(retained, true, options),
+        /**
+         * `refresh(options)`, answered with how that run ended and never rejected.
+         *
+         * A caller that decides its next step from the end of its own request reads it
+         * here and nowhere else. The projection tells its subscribers of an answer or a
+         * failure before the promise of the run settles, and a subscriber may start the
+         * next run then: by the time a handler of that promise runs, `freshness()`,
+         * `error()` and `get()` can speak of another run. Two views that each read the
+         * handle there took the other's request for the end of their own and asked in
+         * turn without end.
+         *
+         * @param {unknown} [options]
+         * @returns {Promise<MetabrowserRefreshRun>}
+         */
+        refreshRun(options) {
+          if (released) {
+            return Promise.resolve(RUN_SUPERSEDED);
+          }
+          const task = runProjection(retained, true, options);
+          const told = () => runEnds.get(task)?.run ?? RUN_SUPERSEDED;
+          return task.then(told, told);
+        },
         /** @param {() => void} listener */
         subscribe(listener) {
           if (released) {
