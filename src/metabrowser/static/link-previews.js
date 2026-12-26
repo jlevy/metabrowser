@@ -179,8 +179,16 @@
   let drawPullState = null;
   /** @type {MetabrowserGithubIssueStateIcon | null} */
   let drawIssueState = null;
+  /** Cooldown before retrying the github state-glyph plugin after a transient failure. */
+  const STATE_GLYPHS_RETRY_COOLDOWN_MS = 30_000;
   /** @type {"idle" | "loading" | "loaded" | "failed"} */
   let stateGlyphs = "idle";
+  /** @type {number | null} */
+  let stateGlyphsFailedAt = null;
+
+  function stateGlyphsNow() {
+    return typeof window.performance?.now === "function" ? window.performance.now() : Date.now();
+  }
   /** A pull request's mark by its state, or "" for none known, as decorated (`pullMark`). */
   /** @type {Map<string, string>} */
   const pullMarks = new Map();
@@ -1282,12 +1290,24 @@
   }
 
   /**
-   * Load the github plugin's state glyphs once, for the first summary that gives a state.
+   * Load the github plugin's state glyphs once (with bounded cooldown retry after transient
+   * failure), for the first summary that gives a state.
    *
    * @param {Sdk} mb
    */
   function loadStateGlyphs(mb) {
-    if (stateGlyphs !== "idle" || typeof mb.plugins?.load !== "function") {
+    if (typeof mb.plugins?.load !== "function") {
+      return;
+    }
+    if (
+      stateGlyphs === "failed" &&
+      stateGlyphsFailedAt !== null &&
+      stateGlyphsNow() - stateGlyphsFailedAt >= STATE_GLYPHS_RETRY_COOLDOWN_MS
+    ) {
+      stateGlyphs = "idle";
+      stateGlyphsFailedAt = null;
+    }
+    if (stateGlyphs !== "idle") {
       return;
     }
     stateGlyphs = "loading";
@@ -1296,23 +1316,34 @@
         const record = /** @type {{pullStateIcon?: unknown, issueStateIcon?: unknown}} */ (exports);
         const pullDraw = record.pullStateIcon;
         const issueDraw = record.issueStateIcon;
-        stateGlyphs =
-          typeof pullDraw === "function" || typeof issueDraw === "function" ? "loaded" : "failed";
         if (typeof pullDraw === "function") {
           drawPullState = /** @type {MetabrowserGithubPullStateIcon} */ (pullDraw);
         }
         if (typeof issueDraw === "function") {
           drawIssueState = /** @type {MetabrowserGithubIssueStateIcon} */ (issueDraw);
         }
-        if (stateGlyphs === "loaded") {
+        if (typeof pullDraw === "function" || typeof issueDraw === "function") {
+          stateGlyphs = "loaded";
+          stateGlyphsFailedAt = null;
           refreshPulls();
+        } else {
+          stateGlyphs = "failed";
+          stateGlyphsFailedAt = stateGlyphsNow();
         }
       },
       () => {
         stateGlyphs = "failed";
+        stateGlyphsFailedAt = stateGlyphsNow();
       },
     );
   }
+
+  window.addEventListener?.("online", () => {
+    if (stateGlyphs === "failed") {
+      stateGlyphs = "idle";
+      stateGlyphsFailedAt = null;
+    }
+  });
 
   document.addEventListener("pointerdown", endOnInput, true);
   document.addEventListener("focusin", endOnInput, true);

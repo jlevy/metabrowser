@@ -32,9 +32,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import importlib
 import json
 import re
+from collections.abc import Mapping
 from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
@@ -42,7 +44,7 @@ from starlette.responses import JSONResponse, Response
 
 from metabrowser.client_disconnect import CLIENT_CLOSED, unless_disconnected
 from metabrowser.diff.markdown_projection_worker import serving_pages, start_for_pages
-from metabrowser.http_caching import matches_if_none_match
+from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.source import get_source_session
 from metabrowser.source_routes import PIN_HEADER, pin_changed_response
 
@@ -254,6 +256,55 @@ async def pull_handler(request: Request) -> Response:
     return JSONResponse(dict(envelope), headers=headers)
 
 
+def _etag_json_response(
+    request: Request,
+    route_key: str,
+    body: Mapping[str, Any],
+    *,
+    status_code: int = 200,
+) -> Response:
+    """Return a revalidating ETag JSON response (``304`` on match) for 200 answers."""
+
+    if status_code != 200:
+        return JSONResponse(dict(body), status_code=status_code, headers=_NO_STORE)
+    encoded = bytes(JSONResponse(dict(body)).body)
+    digest = hashlib.sha256(encoded).hexdigest()[:32]
+    etag = build_scoped_etag(f"{route_key}\0{request.url.query}\0{digest}")
+    headers = etag_headers(etag)
+    if matches_if_none_match(request, etag, wildcard=False):
+        return Response(status_code=304, headers=headers)
+    return Response(content=encoded, media_type="application/json", headers=headers)
+
+
+def _etag_existing_response(
+    request: Request,
+    route_key: str,
+    response: Response,
+    *,
+    preserve_headers: tuple[str, ...] = (),
+) -> Response:
+    """Attach trust-profile-safe ``etag_headers`` + ``304`` to an admitted 200 response."""
+
+    if response.status_code != 200:
+        return response
+    body = bytes(response.body)
+    digest = hashlib.sha256(body).hexdigest()[:32]
+    media_type = response.media_type or response.headers.get("content-type", "")
+    etag = build_scoped_etag(f"{route_key}\0{request.url.query}\0{media_type}\0{digest}")
+    headers = etag_headers(etag)
+    preserved = {
+        name: value
+        for name in preserve_headers
+        if (value := response.headers.get(name)) is not None
+    }
+    merged = {**preserved, **headers}
+    if matches_if_none_match(request, etag, wildcard=False):
+        return Response(status_code=304, headers=merged)
+    response.headers["ETag"] = headers["ETag"]
+    response.headers["Cache-Control"] = headers["Cache-Control"]
+    return response
+
+
 async def pull_markdown_handler(request: Request) -> Response:
     """``GET /api/plugin/github/pull-markdown?number=<n>&part=<part>`` — see :mod:`.pull_markdown`."""
 
@@ -291,7 +342,7 @@ async def pull_markdown_handler(request: Request) -> Response:
     if answer is None:
         return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
     status_code, body = answer
-    return JSONResponse(body, status_code=status_code, headers=_NO_STORE)
+    return _etag_json_response(request, "pull-markdown", body, status_code=status_code)
 
 
 # What a pull request's page needs that the list does not, readied apart from any request
@@ -390,7 +441,7 @@ async def guided_review_handler(request: Request) -> Response:
         )
         if answer is None:
             return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
-        return JSONResponse(answer, headers=_NO_STORE)
+        return _etag_json_response(request, "guided-review", answer)
     try:
         number = requested_number(params)
     except PullRequestError as exc:
@@ -410,7 +461,7 @@ async def guided_review_handler(request: Request) -> Response:
     )
     if answer is None:
         return Response(status_code=CLIENT_CLOSED, headers=_NO_STORE)
-    return JSONResponse(answer, headers=_NO_STORE)
+    return _etag_json_response(request, "guided-review", answer)
 
 
 async def pull_image_handler(request: Request) -> Response:
@@ -419,7 +470,12 @@ async def pull_image_handler(request: Request) -> Response:
         pull_image_handler as read_image,
     )
 
-    return await read_image(request)
+    return _etag_existing_response(
+        request,
+        "pull-image",
+        await read_image(request),
+        preserve_headers=("Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options"),
+    )
 
 
 async def pull_rendered_diff_handler(request: Request) -> Response:
@@ -429,7 +485,7 @@ async def pull_rendered_diff_handler(request: Request) -> Response:
         pull_rendered_diff_handler as rendered,
     )
 
-    return await rendered(request)
+    return _etag_existing_response(request, "pull-rendered-diff", await rendered(request))
 
 
 async def pull_size_handler(request: Request) -> Response:
@@ -437,7 +493,7 @@ async def pull_size_handler(request: Request) -> Response:
 
     from metabrowser.builtin_plugins.github.pull_size import pull_size_handler as sized
 
-    return await sized(request)
+    return _etag_existing_response(request, "pull-size", await sized(request))
 
 
 async def pull_comparison_handler(request: Request) -> Response:
@@ -688,16 +744,71 @@ def _invalid_request(message: str, status_code: int = 400) -> JSONResponse:
     return JSONResponse({"error": message, "code": "invalid_request"}, status_code=status_code)
 
 
-async def pull_timeline_handler(request: Request) -> JSONResponse:
-    """Read the selected PR's independently cached Conversation projection."""
+async def pull_timeline_handler(request: Request) -> Response:
+    """``GET /api/plugin/github/pull-timeline?number=<n>[&record_revision=<sha256>]``.
+
+    Cache-only read of a pull request's Conversation timeline projection from disk and
+    memory alone: zero ``gh`` calls, never blocks HTTP workers, and supports ``ETag`` /
+    ``304 Not Modified`` for cheap polling while a background refresh runs.
+    """
+
+    from metabrowser.builtin_plugins.github.pull_route import (
+        PullRequestError,
+        pull_host,
+        requested_number,
+    )
+    from metabrowser.builtin_plugins.github.pull_timeline import envelope_etag, timeline_envelope
+
+    if not set(request.query_params) <= {"number", "record_revision"}:
+        return _invalid_request(
+            'a timeline read accepts only "number" and optional "record_revision"'
+        )
+    try:
+        number = requested_number(request.query_params)
+    except PullRequestError as exc:
+        return _invalid_request(str(exc))
+    record_revision = request.query_params.get("record_revision")
+    if record_revision is not None and re.fullmatch(r"[0-9a-f]{64}", record_revision) is None:
+        return _invalid_request('"record_revision" is a 64-character hex digest')
+    if (refusal := pin_changed_response(request.headers.get(PIN_HEADER))) is not None:
+        return refusal
+    await _resolve(request)
+    host = pull_host(request.app)
+    envelope = await asyncio.to_thread(
+        timeline_envelope,
+        host.pulls if host is not None else None,
+        host.coordinator if host is not None else None,
+        number=number,
+        record_revision=record_revision,
+    )
+    if (refusal := pin_changed_response(request.headers.get(PIN_HEADER))) is not None:
+        return refusal
+    etag = envelope_etag(envelope)
+    headers = {**_NO_STORE, "etag": etag}
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(envelope, headers=headers)
+
+
+async def pull_timeline_refresh_handler(request: Request) -> JSONResponse:
+    """``POST /api/plugin/github/pull-timeline-refresh`` — start or join a timeline refresh.
+
+    Runs single-flight in :class:`~metabrowser.mirror_refresh.RefreshCoordinator`, returns
+    ``202`` with ``status_route`` when started or joined, or ``200`` with ``not_due`` /
+    ``not_cached`` when cached, held by budget/rate-limit/connectivity/backoff, or missing
+    a matching record.
+    """
 
     from pydantic import ValidationError
 
+    from metabrowser.builtin_plugins.github import gh_lanes
     from metabrowser.builtin_plugins.github.pull_route import pull_host
     from metabrowser.builtin_plugins.github.pull_timeline import (
         TimelineRequest,
-        read_timeline,
-        unavailable,
+        start_timeline_refresh,
+        status_route,
+        timeline_envelope,
+        timeline_refresh_wanted,
     )
 
     body = await _json_body(request)
@@ -706,22 +817,46 @@ async def pull_timeline_handler(request: Request) -> JSONResponse:
     try:
         ask = TimelineRequest.model_validate(body)
     except ValidationError:
-        return _invalid_request('a timeline request requires "number" and "record_revision"')
-    await _resolve(request)
-    host = pull_host(request.app)
-    answer = unavailable(ask)
-    if host is not None:
-        # Pages run serially, with at most one optional gh process per app.
-        # Foreground refresh keeps its own network slots.
-        gate = getattr(request.app.state, "github_pull_timeline_gate", None)
-        if gate is None:
-            gate = request.app.state.github_pull_timeline_gate = asyncio.Lock()
-        read = await unless_disconnected(request, read_timeline(host.pulls, ask, gate))
-        if read is not None:
-            answer = read
+        return _invalid_request('a timeline refresh requires "number" and "record_revision"')
     if (refusal := pin_changed_response(request.headers.get(PIN_HEADER))) is not None:
         return refusal
-    return JSONResponse(answer.model_dump(mode="json"), headers=_NO_STORE)
+    await _resolve(request)
+    host = pull_host(request.app)
+    if host is None or host.coordinator is None:
+        return JSONResponse(
+            {"error": "this server serves no GitHub repository", "code": "not_github"},
+            status_code=409,
+            headers=_NO_STORE,
+        )
+    wanted = await asyncio.to_thread(timeline_refresh_wanted, host.pulls, ask)
+    before = await asyncio.to_thread(
+        timeline_envelope,
+        host.pulls,
+        host.coordinator,
+        number=ask.number,
+        record_revision=ask.record_revision,
+    )
+    with gh_lanes.serving("visible"), _whose(ask.retry):
+        started = start_timeline_refresh(host.pulls, host.coordinator, ask, wanted=wanted)
+    if started in {"started", "joined"}:
+        envelope = {**before, "refreshing": True}
+    else:
+        envelope = await asyncio.to_thread(
+            timeline_envelope,
+            host.pulls,
+            host.coordinator,
+            number=ask.number,
+            record_revision=ask.record_revision,
+        )
+    return JSONResponse(
+        {
+            "refresh": started,
+            "timeline": envelope,
+            "status_route": status_route(ask.number, ask.record_revision),
+        },
+        status_code=_REFRESH_STATUS[started],
+        headers=_NO_STORE,
+    )
 
 
 async def pull_cores_prepare_handler(request: Request) -> Response:
@@ -1947,6 +2082,9 @@ async def cache_clear_handler(request: Request) -> JSONResponse:
             status_code=409,
             headers=_NO_STORE,
         )
+    from metabrowser.builtin_plugins.github import pull_timeline
+
+    pull_timeline.clear_states(str(repository.home), repository.slug)
     return JSONResponse({"cleared": cleared, "source": repository.source}, headers=_NO_STORE)
 
 
@@ -2560,6 +2698,18 @@ __all__ = [
     "pull_commit_comparison_handler",
     "pull_commits_handler",
     "pull_commits_refresh_handler",
+    "pull_files_handler",
+    "pull_files_summary_handler",
+    "pull_files_refresh_handler",
+    "pull_handler",
+    "pull_markdown_handler",
+    "pull_refresh_handler",
+    "pull_comparison_handler",
+    "pull_rendered_diff_handler",
+    "pull_size_handler",
+    "pull_statuses_handler",
+    "pull_timeline_handler",
+    "pull_timeline_refresh_handler",
     "pulls_handler",
     "pulls_prefetch_handler",
     "stack_change_handler",

@@ -577,7 +577,7 @@ def test_cores_for_rows_on_screen_are_held_over_the_process_ceiling(
     _stand, client = pinned_pull
     ninth = {**visible, "window": {**visible["window"], "id": "viewport"}, "numbers": [9]}
     assert ninth["lane"] == "visible"
-    gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=pulls.utc_now())
+    gh_budget.spent(gh_budget.AUTOMATIC_GRAPHQL_PER_HOUR, now=pulls.utc_now(), resource="graphql")
     assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
     # What the cache covers is answered all the same, with no request.
     assert client.post(_PREPARE_CORES, json=visible).json()["preparation"] == "ready"
@@ -596,7 +596,7 @@ def test_a_spent_speculative_share_holds_the_cores_walk_and_not_the_rows_on_scre
     from metabrowser.builtin_plugins.github import pulls
 
     async def spend() -> None:
-        gh_budget.spent(1, now=pulls.utc_now())
+        gh_budget.spent(1, now=pulls.utc_now(), resource="graphql")
 
     walk, _rest, calls = _visible_core_fixture(
         pinned_pull, monkeypatch, sibling=True, visible=(8,), hold_batch=spend, lane="background"
@@ -604,12 +604,12 @@ def test_a_spent_speculative_share_holds_the_cores_walk_and_not_the_rows_on_scre
     _stand, client = pinned_pull
     _drain_visible_cores(client)
     now = pulls.utc_now()
-    assert gh_budget.speculative_spent(now) == 1
+    assert gh_budget.speculative_spent(now, resource="graphql") == 1
     # What the stand's own reads spent, which were not the walk's.
-    others = gh_budget.automatic_spent(now) - 1
+    others = gh_budget.automatic_spent(now, resource="graphql") - 1
     with gh_budget.speculative():
-        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR - 1, now=now)
-    assert not gh_budget.over_ceiling(now)
+        gh_budget.spent(gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR - 1, now=now, resource="graphql")
+    assert not gh_budget.over_ceiling(now, resource="graphql")
     ninth = {**walk, "window": {**walk["window"], "id": "walk-9"}, "numbers": [9]}
     assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
     assert calls == [(8,)]
@@ -619,8 +619,12 @@ def test_a_spent_speculative_share_holds_the_cores_walk_and_not_the_rows_on_scre
     _drain_visible_cores(client)
     assert calls == [(8,), (9,)]
     now = pulls.utc_now()
-    assert gh_budget.speculative_spent(now) == gh_budget.SPECULATIVE_CORE_PER_HOUR
-    assert gh_budget.automatic_spent(now) == others + gh_budget.SPECULATIVE_CORE_PER_HOUR + 1
+    assert gh_budget.speculative_spent(now, resource="graphql") == (
+        gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
+    )
+    assert gh_budget.automatic_spent(now, resource="graphql") == (
+        others + gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR + 1
+    )
 
 
 def test_the_cores_walk_leaves_a_prefetch_with_work_its_caps_and_spends_what_an_idle_one_leaves(
@@ -640,7 +644,7 @@ def test_the_cores_walk_leaves_a_prefetch_with_work_its_caps_and_spends_what_an_
     from metabrowser.builtin_plugins.github.pull_route import pull_host
 
     async def spend() -> None:
-        gh_budget.spent(1, now=pulls.utc_now())
+        gh_budget.spent(1, now=pulls.utc_now(), resource="graphql")
 
     walk, _rest, calls = _visible_core_fixture(
         pinned_pull, monkeypatch, sibling=True, visible=(8,), hold_batch=spend, lane="background"
@@ -648,21 +652,28 @@ def test_the_cores_walk_leaves_a_prefetch_with_work_its_caps_and_spends_what_an_
     _stand, client = pinned_pull
     _drain_visible_cores(client)
     now = pulls.utc_now()
-    assert (gh_budget.walk_spent(now), gh_budget.speculative_spent(now)) == (1, 1)
+    assert (gh_budget.walk_spent(now), gh_budget.speculative_spent(now, resource="graphql")) == (
+        1,
+        1,
+    )
     host = pull_host(app)
     assert host is not None
     lane = pull_prefetch.lane_of(host.pulls)
     ninth = {**walk, "window": {**walk["window"], "id": "walk-9"}, "numbers": [9]}
     lane.queue = deque([Item("record", 103)])
     try:
-        reserve = pull_prefetch.reserved(now)
-        assert reserve == (
-            pull_prefetch.RECORDS_PER_HOUR * pull_prefetch.POINTS_PER_RECORD
-            + pull_prefetch.FILES_PER_HOUR * pull_prefetch.POINTS_PER_FILES_LIST
-        )
+        reserve = pull_prefetch.reserved(now, resource="graphql")
+        assert reserve == pull_prefetch.WARM_STATUS_PER_HOUR * pull_prefetch.POINTS_PER_STATUS
         with gh_budget.speculative():
-            gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR - reserve - 1, now=now)
-        assert gh_budget.speculative_spent(now) < gh_budget.SPECULATIVE_CORE_PER_HOUR
+            gh_budget.spent(
+                gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR - reserve - 1,
+                now=now,
+                resource="graphql",
+            )
+        assert (
+            gh_budget.speculative_spent(now, resource="graphql")
+            < gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
+        )
         assert client.post(_PREPARE_CORES, json=ninth).json()["preparation"] == "held"
         assert calls == [(8,)]
     finally:

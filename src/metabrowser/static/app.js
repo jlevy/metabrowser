@@ -3763,18 +3763,23 @@ function startHoverPrefetch(path) {
   hoverPrefetchController = typeof AbortController !== "undefined" ? new AbortController() : null;
   var options = hoverPrefetchController ? { signal: hoverPrefetchController.signal } : {};
   const request = fetch(`/api/file?path=${encodeURIComponent(path)}`, options)
-    .then((resp) =>
-      resp.ok
-        ? _perf.measureAsync(
-            "apiFile:prefetchJson",
-            () => resp.json(),
-            responsePerfMeta(resp, path),
-          )
-        : null,
-    )
-    .then((data) => {
-      if (data && !fileCache.has(path)) {
+    .then((resp) => {
+      if (!resp.ok) {
+        return null;
+      }
+      const etag = resp.headers?.get("etag");
+      return _perf
+        .measureAsync("apiFile:prefetchJson", () => resp.json(), responsePerfMeta(resp, path))
+        .then((data) => (data ? { data, etag } : null));
+    })
+    .then((result) => {
+      if (result && !fileCache.has(path)) {
+        const { data, etag } = result;
         cachePut(fileCache, path, data, CACHE_MAX, evictFileCacheMetadata);
+        if (etag) {
+          fileETags.set(path, etag);
+          boundMapSize(fileETags, ETAG_REVALIDATE_MAX);
+        }
       }
     })
     .catch(() => {

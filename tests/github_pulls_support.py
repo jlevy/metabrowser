@@ -835,6 +835,7 @@ def _ninth(walk: dict[str, Any]) -> dict[str, Any]:
 
 
 _TIMELINE_ROUTE = "/api/plugin/github/pull-timeline"
+_TIMELINE_REFRESH_ROUTE = "/api/plugin/github/pull-timeline-refresh"
 
 
 def _timeline_page(
@@ -998,6 +999,7 @@ pub_RETRY_ROUTES = _RETRY_ROUTES
 pub_unfinished_catalog = _unfinished_catalog
 pub_ninth = _ninth
 pub_TIMELINE_ROUTE = _TIMELINE_ROUTE
+pub_TIMELINE_REFRESH_ROUTE = _TIMELINE_REFRESH_ROUTE
 pub_timeline_page = _timeline_page
 pub_PREFETCH_ROUTE = _PREFETCH_ROUTE
 pub_SLOW_S = _SLOW_S

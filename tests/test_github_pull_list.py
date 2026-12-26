@@ -786,23 +786,23 @@ def test_a_prefetch_with_work_holds_the_cores_walk_and_not_the_backfill(
     through ``refresh_pull_list``. The backfill reserves nothing for the prefetch: with a
     lane that has work, whose reserve holds the walk, it reads to the oldest row."""
 
-    calls = _provider(monkeypatch, _mostly_closed(1300))
+    calls = _provider(monkeypatch, _mostly_closed(1200))
     graphql = pull_list_refresh.gh_graphql
 
     async def counted(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        gh_budget.spent(1, now=FETCHED_AT)
+        gh_budget.spent(1, now=FETCHED_AT, resource="graphql")
         return await graphql(*args, **kwargs)
 
     monkeypatch.setattr(pull_list_refresh, "gh_graphql", counted)
-    share = gh_budget.SPECULATIVE_CORE_PER_HOUR
+    share = gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
     served = _Served()
     lane = pull_prefetch.lane_of(served)  # pyright: ignore[reportArgumentType]
     lane.queue.append(Item("record", 1))
     try:
-        reserve = pull_prefetch.reserved(FETCHED_AT)
-        # What the prefetch spent earlier in the hour leaves the share less than its caps.
+        reserve = pull_prefetch.reserved(FETCHED_AT, resource="graphql")
+        # What earlier GraphQL speculative work spent leaves the share less than the reserve.
         with gh_budget.speculative():
-            gh_budget.spent(share - reserve, now=FETCHED_AT)
+            gh_budget.spent(share - reserve, now=FETCHED_AT, resource="graphql")
         assert gh_budget.admission(
             ("graphql",), now=FETCHED_AT, speculative=True, reserved=reserve
         ) == gh_budget.Admission(False, "self_ceiling"), "the walk is held"
@@ -810,11 +810,11 @@ def test_a_prefetch_with_work_holds_the_cores_walk_and_not_the_backfill(
     finally:
         lane.queue.clear()
     assert calls == ["graphql:open:start"] + [
-        f"graphql:all:{'start' if not n else f'all-{n}'}" for n in range(0, 1300, 100)
+        f"graphql:all:{'start' if not n else f'all-{n}'}" for n in range(0, 1200, 100)
     ]
-    assert state.done["all"] and state.cached["all"] == 1300
+    assert state.done["all"] and state.cached["all"] == 1200
     assert catalog_search(repository, "#3")["complete"]
-    assert gh_budget.speculative_spent(FETCHED_AT) == share - reserve + 13
+    assert gh_budget.speculative_spent(FETCHED_AT, resource="graphql") == share - reserve + 12
     assert gh_budget.walk_spent(FETCHED_AT) == 0
 
 
@@ -823,8 +823,8 @@ def test_a_spent_share_pauses_the_backfill_and_not_the_readers_prefix(
 ) -> None:
     calls = _provider(monkeypatch, _mostly_closed(450))
     with gh_budget.speculative():
-        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=FETCHED_AT)
-    assert not gh_budget.over_ceiling(FETCHED_AT)
+        gh_budget.spent(gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR, now=FETCHED_AT, resource="graphql")
+    assert not gh_budget.over_ceiling(FETCHED_AT, resource="graphql")
     held = asyncio.run(refresh_pull_list(repository, "open", target=45))
     assert calls == ["graphql:open:start"]
     assert (held.cached["open"], held.done["all"]) == (45, False)

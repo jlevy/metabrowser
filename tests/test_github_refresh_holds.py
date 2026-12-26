@@ -139,8 +139,13 @@ def _core_floor(_repository: ListedRepository, _snapshot: Snapshot) -> None:
     _budget("core", 100)
 
 
-def _self_ceiling(_repository: ListedRepository, _snapshot: Snapshot) -> None:
-    gh_budget.spent(gh_budget.AUTOMATIC_CORE_PER_HOUR, now=FETCHED_AT)
+def _self_ceiling(_repository: ListedRepository, snapshot: Snapshot) -> None:
+    limit = (
+        gh_budget.AUTOMATIC_GRAPHQL_PER_HOUR
+        if snapshot.resource == "graphql"
+        else gh_budget.AUTOMATIC_CORE_PER_HOUR
+    )
+    gh_budget.spent(limit, now=FETCHED_AT, resource=snapshot.resource)
 
 
 def _backoff(repository: ListedRepository, snapshot: Snapshot) -> None:
@@ -344,8 +349,14 @@ def test_a_post_held_as_the_pages_automatic_ask_names_the_hold_it_met(
 def test_a_warm_up_refused_by_its_own_share_leaves_the_pages_ask_unheld(
     repository: ListedRepository, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
+    resource = SNAPSHOTS[name].resource
+    limit = (
+        gh_budget.SPECULATIVE_GRAPHQL_PER_HOUR
+        if resource == "graphql"
+        else gh_budget.SPECULATIVE_CORE_PER_HOUR
+    )
     with gh_budget.speculative():
-        gh_budget.spent(gh_budget.SPECULATIVE_CORE_PER_HOUR, now=FETCHED_AT)
+        gh_budget.spent(limit, now=FETCHED_AT, resource=resource)
     _handler, _view, key, ask = ROUTES[name]
     answer = _post(repository, monkeypatch, name, {**ask, "speculative": True})
     # The warm-up hears its own refusal; the envelope says what the page's ask meets.

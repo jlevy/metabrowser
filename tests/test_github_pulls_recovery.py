@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import threading
@@ -32,6 +33,7 @@ from metabrowser.builtin_plugins.github.served_pull import (
     ServedPulls,
 )
 from metabrowser.mirror_refresh import (
+    drain_refreshes,
     mirror_session,
 )
 from metabrowser.server import app
@@ -52,6 +54,7 @@ from tests.github_pulls_support import pub_PREPARE_CORES as _PREPARE_CORES
 from tests.github_pulls_support import pub_read as _read
 from tests.github_pulls_support import pub_Stand as _Stand
 from tests.github_pulls_support import pub_timeline_page as _timeline_page
+from tests.github_pulls_support import pub_TIMELINE_REFRESH_ROUTE as _TIMELINE_REFRESH_ROUTE
 from tests.github_pulls_support import pub_TIMELINE_ROUTE as _TIMELINE_ROUTE
 from tests.github_pulls_support import pub_visible_core_fixture as _visible_core_fixture
 from tests.github_pulls_support import stand as stand
@@ -383,6 +386,10 @@ def test_visible_core_running_batch_drains_before_selected_refresh(
     assert final["core_preview"] is None and calls == [(8,)]
 
 
+async def _drain_app() -> None:
+    await drain_refreshes(app, timeout_s=5.0)
+
+
 def test_timeline_bounds_and_reuses_the_ordered_discussion(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -452,40 +459,45 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
         return _timeline_page(record, page_two, "still-more")
 
     monkeypatch.setattr(pull_timeline, "gh_graphql", graph)
+    pull_timeline.forget()
     ask = {"number": 7, "record_revision": revision}
-    cache_only = {**ask, "cached_only": True}
-    assert client.post(_TIMELINE_ROUTE, json=cache_only, headers=_JSON).json() == {
+    cached_miss = client.get(_TIMELINE_ROUTE, params=ask)
+    assert cached_miss.status_code == 200 and cached_miss.headers["cache-control"] == "no-store"
+    assert cached_miss.json() == {
         "record_revision": revision,
         "state": "unavailable",
         "events": [],
+        "refreshing": False,
+        "hold": None,
+        "last_refresh": None,
     }
     assert (
-        client.post(_TIMELINE_ROUTE, json={**ask, "cached_only": "true"}, headers=_JSON).status_code
+        client.get(
+            _TIMELINE_ROUTE, params=ask, headers={"if-none-match": cached_miss.headers["etag"]}
+        ).status_code
+        == 304
+    )
+    assert (
+        client.post(
+            _TIMELINE_REFRESH_ROUTE, json={**ask, "retry": "true"}, headers=_JSON
+        ).status_code
         == 400
     )
     assert cursors == []
     coordinator = refresh_coordinator(app)
     assert coordinator is not None and client.portal is not None
-    slot = coordinator.slot()
-
-    async def take_foreground_slots() -> int:
-        count = 0
-        while not slot.locked():
-            await slot.acquire()
-            count += 1
-        return count
-
-    held_slots = client.portal.call(take_foreground_slots)
-    assert held_slots > 0
-    try:
-        # The optional provider must run even while the foreground pool is occupied.
-        response = client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON)
-    finally:
-        for _ in range(held_slots):
-            client.portal.call(slot.release)
+    started = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
+    assert started.status_code == 202 and started.headers["cache-control"] == "no-store"
+    assert started.json()["refresh"] == "started"
+    assert (
+        started.json()["status_route"] == f"{_TIMELINE_ROUTE}?number=7&record_revision={revision}"
+    )
+    client.portal.call(_drain_app)
+    response = client.get(_TIMELINE_ROUTE, params=ask)
     assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
     timeline = response.json()
     assert timeline["record_revision"] == revision and timeline["state"] == "partial"
+    assert timeline["refreshing"] is False and "retryable" not in timeline
     events = timeline["events"]
     assert len(events) == 198
     assert [item["kind"] for item in events[:2]] == ["commit", "comment"]
@@ -496,7 +508,10 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     cache = blob_path(home, slug, PULL_TIMELINE_BLOB_KIND, "7")
     assert cache is not None and cache.is_file()
     held = cache.read_bytes()
-    assert client.post(_TIMELINE_ROUTE, json=cache_only, headers=_JSON).json() == timeline
+    assert client.get(_TIMELINE_ROUTE, params=ask).json() == timeline
+    assert (
+        client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON).json()["refresh"] == "not_due"
+    )
 
     # Text and base-tip changes alter the full revision while preserving timeline inputs.
     advanced = record.pull.base.model_copy(update={"sha": "f" * 40})
@@ -506,10 +521,12 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     write_pull_record(home, slug, newer)
     next_revision = _read(client, 7).json()["record_revision"]
     assert next_revision != revision
-    assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json()["state"] == "unavailable"
-    assert client.post(
-        _TIMELINE_ROUTE, json={**cache_only, "record_revision": next_revision}, headers=_JSON
-    ).json() == {**timeline, "record_revision": next_revision}
+    assert client.get(_TIMELINE_ROUTE, params=ask).json()["state"] == "unavailable"
+    reused = client.get(
+        _TIMELINE_ROUTE, params={"number": 7, "record_revision": next_revision}
+    ).json()
+    assert reused["state"] == "partial" and reused["record_revision"] == next_revision
+    assert reused["events"] == timeline["events"]
     retargeted = advanced.model_copy(update={"ref": "another-target"})
     write_pull_record(
         home,
@@ -518,10 +535,9 @@ def test_timeline_bounds_and_reuses_the_ordered_discussion(
     )
     retargeted_revision = _read(client, 7).json()["record_revision"]
     assert (
-        client.post(
+        client.get(
             _TIMELINE_ROUTE,
-            json={**cache_only, "record_revision": retargeted_revision},
-            headers=_JSON,
+            params={"number": 7, "record_revision": retargeted_revision},
         ).json()["state"]
         == "unavailable"
     )
@@ -540,7 +556,6 @@ def test_timeline_refuses_a_changed_viewer_or_superseded_record(
     assert isinstance(record, PullRecord)
     revision = _read(client, 7).json()["record_revision"]
     ask = {"number": 7, "record_revision": revision}
-    absent = {"record_revision": revision, "state": "unavailable", "events": []}
     cursors: list[str | None] = []
     failure = "viewer"
 
@@ -564,21 +579,27 @@ def test_timeline_refuses_a_changed_viewer_or_superseded_record(
         return _timeline_page(record, [], None)
 
     monkeypatch.setattr(pull_timeline, "gh_graphql", graph)
+    assert client.portal is not None
     for reason in ("viewer", "target", "malformed", "superseded"):
+        pull_timeline.forget()
         failure = reason
-        assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == absent
+        started = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
+        assert started.status_code == 202
+        client.portal.call(_drain_app)
+        got = client.get(_TIMELINE_ROUTE, params=ask).json()
+        assert got["state"] == "unavailable" and got["events"] == []
+        assert "retryable" not in got
         assert blob_path(home, slug, PULL_TIMELINE_BLOB_KIND, "7") is None
-    assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == absent
+    assert client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON).status_code == 200
     assert cursors == [None, "page-two"] * 4
 
 
-def test_timeline_disconnect_cancels_a_held_second_page(
+def test_timeline_coordinator_cancel_stops_a_held_second_page(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from starlette.types import Message, Receive, Scope, Send
-
     from metabrowser.builtin_plugins.github import pull_timeline
     from metabrowser.builtin_plugins.github.pull_timeline import PULL_TIMELINE_BLOB_KIND
+    from metabrowser.mirror_refresh import refresh_coordinator
 
     stand, client = pinned_pull
     record = stand.record(7)
@@ -602,36 +623,37 @@ def test_timeline_disconnect_cancels_a_held_second_page(
         except asyncio.CancelledError:
             cancelled = True
             raise
-        raise AssertionError("the disconnected request kept its provider process")
-
-    async def disconnected(scope: Scope, receive: Receive, send: Send) -> None:
-        body_read = False
-
-        async def disconnect_after_second_page_starts() -> Message:
-            nonlocal body_read
-            if not body_read:
-                body_read = True
-                return await receive()
-            await started.wait()
-            return {"type": "http.disconnect"}
-
-        await app(scope, disconnect_after_second_page_starts, send)
+        raise AssertionError("the cancelled coordinator job kept its provider process")
 
     monkeypatch.setattr(pull_timeline, "gh_graphql", graph)
-    with TestClient(disconnected) as disconnected_client:
-        response = disconnected_client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON)
-    assert response.json() == {
-        "record_revision": revision,
-        "state": "unavailable",
-        "events": [],
-    }
+    pull_timeline.forget()
+    assert client.portal is not None
+    # POST returns 202 immediately without blocking the HTTP worker on GraphQL.
+    first = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
+    assert first.status_code == 202 and first.json()["refresh"] == "started"
+    # Second POST joins the single-flight coordinator job instead of spawning another.
+    second = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
+    assert second.status_code == 202 and second.json()["refresh"] == "joined"
+    client.portal.call(started.wait)
+    assert client.get(_TIMELINE_ROUTE, params=ask).json()["refreshing"] is True
+    coordinator = refresh_coordinator(app)
+    assert coordinator is not None
+    job = coordinator.job(pull_timeline.timeline_job_key(stand.published.source.normalized, 7))
+    assert job is not None
+
+    async def cancel_job() -> None:
+        job.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await job
+
+    client.portal.call(cancel_job)
     assert cancelled
     assert (
         blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7") is None
     )
 
 
-def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
+def test_timeline_persists_partial_prefix_with_backoff_and_upgrades_on_retry(
     pinned_pull: tuple[_Stand, TestClient], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from metabrowser.builtin_plugins.github import pull_timeline
@@ -642,7 +664,6 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
     assert isinstance(record, PullRecord)
     revision = _read(client, 7).json()["record_revision"]
     ask = {"number": 7, "record_revision": revision}
-    absent = {"record_revision": revision, "state": "unavailable", "events": []}
     first = {"kind": "comment", "id": "7"}
     provider_error: Exception | None = None
     failure_cursor: str | None = None
@@ -662,70 +683,79 @@ def test_timeline_keeps_only_verified_transient_results_in_the_current_view(
         return _timeline_page(record, [{"__typename": "IssueComment", "fullDatabaseId": "8"}], None)
 
     monkeypatch.setattr(pull_timeline, "gh_graphql", graph)
-    gate = asyncio.Lock()
-    monkeypatch.setattr(app.state, "github_pull_timeline_gate", gate, raising=False)
+    pull_timeline.forget()
     assert client.portal is not None
-    client.portal.call(gate.acquire)
-    try:
-        with monkeypatch.context() as fast:
-            fast.setattr(pull_timeline, "TIMEOUT_S", 0.05)
-            assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == {
-                **absent,
-                "retryable": True,
-            }
-    finally:
-        client.portal.call(gate.release)
-    assert cursors == []
 
+    # Page 1 transient network error leaves no disk blob, marks retryable + backoff.
     network_error = GhError("connection reset", state="network_error")
     provider_error = network_error
-    assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == {
-        **absent,
-        "retryable": True,
-    }
+    assert client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON).status_code == 202
+    client.portal.call(_drain_app)
+    after_p1_fail = client.get(_TIMELINE_ROUTE, params=ask).json()
+    assert after_p1_fail["state"] == "unavailable" and after_p1_fail["retryable"] is True
+    assert after_p1_fail["hold"] is not None and after_p1_fail["retry_after_s"] >= 1
+    # Automatic ask during backoff returns 200 not_due without spawning gh.
+    assert (
+        client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON).json()["refresh"] == "not_due"
+    )
+
+    # Page 2 transient network/timeout error PERSISTS verified page 1 with retryable=True!
     failure_cursor = "page-two"
     with monkeypatch.context() as fast:
-        fast.setattr(pull_timeline, "TIMEOUT_S", 1.0)
+        fast.setattr(pull_timeline, "TIMEOUT_S", 0.2)
         for error in (network_error, TimeoutError()):
+            pull_timeline.forget()
             provider_error = error
-            assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == {
-                "record_revision": revision,
-                "state": "partial",
-                "events": [first],
-                "retryable": True,
-            }
+            assert (
+                client.post(
+                    _TIMELINE_REFRESH_ROUTE, json={**ask, "retry": True}, headers=_JSON
+                ).status_code
+                == 202
+            )
+            client.portal.call(_drain_app)
+            partial_ans = client.get(_TIMELINE_ROUTE, params=ask).json()
+            assert partial_ans["state"] == "partial"
+            assert partial_ans["events"] == [first]
+            assert partial_ans["retryable"] is True
             assert (
                 blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7")
-                is None
+                is not None
             )
+
+    # Non-retryable terminal errors do not mark retryable.
     for error in (
         GhError("gh missing", state="gh_missing"),
         GhError("sign in", state="not_logged_in"),
-        GhError("rate limit", state="rate_limited"),
     ):
+        pull_timeline.forget()
+        failure_cursor = None
         provider_error = error
-        assert client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json() == absent
+        # Remove earlier partial blob to test clean terminal failure.
+        p = blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7")
+        if p is not None and p.exists():
+            p.unlink()
         assert (
-            blob_path(stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7")
-            is None
+            client.post(
+                _TIMELINE_REFRESH_ROUTE, json={**ask, "retry": True}, headers=_JSON
+            ).status_code
+            == 202
         )
+        client.portal.call(_drain_app)
+        terminal = client.get(_TIMELINE_ROUTE, params=ask).json()
+        assert terminal["state"] == "unavailable" and "retryable" not in terminal
 
-    from metabrowser.builtin_plugins.github import gh_budget
-    from metabrowser.cache.paths import source_pulls_directory
-
-    gh_budget.forget()
-    (
-        stand.published.home
-        / source_pulls_directory(stand.published.slug)
-        / gh_budget.RATE_HOLD_FILENAME
-    ).unlink(missing_ok=True)
+    # Explicit retry once provider recovers upgrades cleanly to complete and persists.
+    pull_timeline.forget()
     provider_error = None
-    complete = client.post(_TIMELINE_ROUTE, json=ask, headers=_JSON).json()
-    assert complete == {
-        "record_revision": revision,
-        "state": "complete",
-        "events": [first, {"kind": "comment", "id": "8"}],
-    }
+    assert (
+        client.post(_TIMELINE_REFRESH_ROUTE, json={**ask, "retry": True}, headers=_JSON).status_code
+        == 202
+    )
+    client.portal.call(_drain_app)
+    complete = client.get(_TIMELINE_ROUTE, params=ask).json()
+    assert complete["state"] == "complete"
+    assert complete["events"] == [first, {"kind": "comment", "id": "8"}]
+    assert "retryable" not in complete
     saved_cache = blob_path(
         stand.published.home, stand.published.slug, PULL_TIMELINE_BLOB_KIND, "7"
     )

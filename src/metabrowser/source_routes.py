@@ -656,6 +656,17 @@ async def _ref_origin_record(session: StoreSession) -> RecordedFreshness | None:
         return None
 
 
+_FETCHED_RECORD_OUTCOMES: Final[frozenset[str]] = frozenset({"succeeded", "default_branch_unknown"})
+
+
+def _record_fetch_stamp(record: RecordedFreshness | None) -> tuple[int, int] | None:
+    """Only track ``state.yml``'s file stamp on outcomes that actually fetched refs (R26)."""
+
+    if record is None or record.last_outcome not in _FETCHED_RECORD_OUTCOMES:
+        return None
+    return record.record_stamp
+
+
 class _RefObservation(NamedTuple):
     """The inputs a body depicts, captured alongside the version of its Git refs."""
 
@@ -663,7 +674,7 @@ class _RefObservation(NamedTuple):
     marked_ref: str | None
     working_tree: WorkingTree | None
     origin: OriginStore | None
-    record: RecordedFreshness | None
+    record_stamp: tuple[int, int] | None
     store_key: str | None
     ref_versions: tuple[str | None, ...]
 
@@ -674,7 +685,7 @@ class _RefObservation(NamedTuple):
             *self.key,
             json.dumps(self.working_tree, sort_keys=True, separators=(",", ":")),
             json.dumps(self.origin, sort_keys=True, separators=(",", ":")),
-            repr(self.record.record_stamp if self.record is not None else None),
+            repr(self.record_stamp),
             self.store_key or "",
         )
 
@@ -724,7 +735,7 @@ async def _observe_checkout_refs(
         marked_ref,
         tree,
         origin,
-        record,
+        _record_fetch_stamp(record),
         session.mirror.key if session is not None else None,
         (local_version, origin_version),
     )
@@ -752,7 +763,15 @@ async def _observe_mirror_refs(
         marked_ref=marked_ref,
         pulls=pulls,
     )
-    return _RefObservation(key, marked_ref, None, origin, record, source.mirror.key, (version,))
+    return _RefObservation(
+        key,
+        marked_ref,
+        None,
+        origin,
+        _record_fetch_stamp(record),
+        source.mirror.key,
+        (version,),
+    )
 
 
 def _working_tree(

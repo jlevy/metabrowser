@@ -102,6 +102,7 @@ export const TIMELINE_HELD_MAX_S = 3600;
  *   commentMeta: Record<string, CommentEnrichmentInfo>,
  *   descriptionEditedAt: string | null,
  *   descriptionReactions: import("./github-ui.js").ReactionSummary[],
+ *   refreshing: boolean,
  *   retryable: boolean,
  *   heldMs: number | null,
  * }} UnifiedTimelineProjection
@@ -423,11 +424,15 @@ export function parseUnifiedTimelineProjection(value, revision) {
       }
     }
   }
+  const refreshing = answer.refreshing === true;
   const retryable = state !== "complete" && answer.retryable === true;
-  const wait = answer.retry_after_s;
+  const hold =
+    answer.hold !== null && typeof answer.hold === "object"
+      ? /** @type {Record<string, unknown>} */ (answer.hold)
+      : null;
+  const wait = answer.retry_after_s ?? hold?.retry_after_s ?? null;
   const heldMs =
     retryable &&
-    state === "unavailable" &&
     typeof wait === "number" &&
     Number.isInteger(wait) &&
     wait >= 1 &&
@@ -442,6 +447,7 @@ export function parseUnifiedTimelineProjection(value, revision) {
     commentMeta,
     descriptionEditedAt,
     descriptionReactions,
+    refreshing,
     retryable,
     heldMs,
   };

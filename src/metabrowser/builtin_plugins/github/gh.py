@@ -978,7 +978,7 @@ async def gh_api(path: str, *, etag: str | None = None, now: datetime | None = N
         response = read.response
         moment = now or datetime.now(UTC)
         gh_budget.observe(response.headers, resource="core")
-        gh_budget.spent(read.cost, now=moment)
+        gh_budget.spent(read.cost, now=moment, resource="core")
         refused = _refusal(response, now=moment)
         if refused is not None:
             if refused.state == "rate_limited":
@@ -1119,7 +1119,7 @@ async def gh_graphql(
         moment = now or datetime.now(UTC)
         gh_budget.observe(response.headers, resource="graphql")
         # Counted before anything below can refuse the answer: GitHub charged for it.
-        gh_budget.spent(read.cost, now=moment)
+        gh_budget.spent(read.cost, now=moment, resource="graphql")
         refused = _refusal(response, now=moment)
         if refused is not None:
             if refused.state == "rate_limited":
@@ -1441,6 +1441,12 @@ def _account_cache_key() -> _AccountCacheKey:
     return (exe, exe_stamp, *configuration, hosts_stamp, *tokens)
 
 
+def account_cache_key() -> _AccountCacheKey:
+    """Public snapshot of the local ``gh`` binary/config/token identity (zero subprocesses)."""
+
+    return _account_cache_key()
+
+
 def invalidate_account_cache() -> None:
     """Drop short-TTL verified logins so the next check asks GitHub (and ignores older flights)."""
 
@@ -1651,6 +1657,7 @@ __all__ = [
     "GhServerError",
     "GhTokenRefusedError",
     "GhUnavailableError",
+    "account_cache_key",
     "fingerprint",
     "forget_account",
     "gh_account",

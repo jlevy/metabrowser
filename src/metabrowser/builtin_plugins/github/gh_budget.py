@@ -118,30 +118,20 @@ BACKGROUND_FLOOR: Final = 0.25
 # How long a refusal that named no reset time holds: the refresh coordinator's window, as
 # ``pull_list_refresh`` waits after one.
 UNKNOWN_RESET_HOLD_S: Final = 60.0
-# What this process's automatic work may spend in a rolling hour, in ``core`` calls and
-# GraphQL points together. Six Metabrowser servers ran on one account on 2026-11-22 while
-# its other clients spent about 1,500 of its 5,000 ``core`` an hour, so the ceiling is
-# sized for six: 300 a server is at most 1,800 if all six reach it, which with those 1,500
-# leaves the reader the 1,250 that ``BACKGROUND_FLOOR`` reserves and 450 beside it. One
-# visible page whose repository is pushed to once a minute spends about 120 an hour on its
-# two probes' ``200``s, and 40 catalog scans add 40 points: 160, before the full reads its
-# changes start, the cores of its rows, and its timeline. Speculative work is held to its
-# own share below, so what is on screen reaches the ceiling only by its own spending, with
-# two such pages or CI running on one. That is arithmetic, not a measurement. See
-# docs/project/specs/done/plan-2026-11-22-pull-request-update-cadence.md.
+# What this process's automatic work may spend in a rolling hour, tracked separately per
+# GitHub resource (``core`` REST and ``graphql``), since GitHub grants 5,000 REST ``core``
+# points/hour and an independent 5,000 GraphQL points/hour. Six Metabrowser servers ran on
+# one account on 2026-11-22 while its other clients spent about 1,500 of its 5,000 ``core``
+# an hour, so each ceiling is sized for six: 300 a server is at most 1,800 if all six reach
+# it, leaving the reader the 1,250 that ``BACKGROUND_FLOOR`` reserves and 450 beside it.
+# Do NOT apply dynamic headroom-adaptive multipliers here: concurrent Metabrowser servers
+# share one GitHub account and cannot coordinate headroom dynamically (D6).
 AUTOMATIC_CORE_PER_HOUR: Final = 300
-# The part of that ceiling speculative work may spend in a rolling hour: a third. What is
-# on screen keeps the other 200 whatever speculative work spends, which covers the 160 the
-# comment above prices one busy visible page at, with 40 beside it. Past its share
-# speculative work is refused (``admission(..., speculative=True)``) and resumes as the
-# hour rolls. The prefetch's caps are priced against this number beside
-# ``RECORDS_PER_HOUR`` in ``pull_prefetch.py``, and the cores walk leaves the prefetch that
-# price, less what the caps have used, while it has work, and a scan's records while a page
-# asks for it (``reserved`` there). Only a scripted first visit has been measured against
-# either number (the plan named above): ``GET /api/plugin/github/pulls-prefetch`` reports
-# both, and what the hour has used of each, under ``governor.ceiling``, for ``metab --api``
-# to read.
+AUTOMATIC_GRAPHQL_PER_HOUR: Final = 300
+# The part of each resource ceiling speculative work may spend in a rolling hour: a third.
+# What is on screen keeps the other 200 per resource whatever speculative work spends.
 SPECULATIVE_CORE_PER_HOUR: Final = 100
+SPECULATIVE_GRAPHQL_PER_HOUR: Final = 100
 # How far apart automatic full reads of one thing are held while the process is over its
 # ceiling: the plan's five minutes, 12 reads an hour for each visible record or list.
 CEILING_FULL_READ_S: Final = 300.0
@@ -159,6 +149,8 @@ RATE_HOLD_FILENAME: Final = "rate-hold.json"
 _MAX_RATE_HOLD_BYTES: Final = 4096
 
 type AdmissionReason = Literal["below_floor", "rate_hold", "self_ceiling"]
+type BudgetResource = Literal["core", "graphql"]
+BUDGET_RESOURCES: Final[tuple[BudgetResource, ...]] = ("core", "graphql")
 # Which of this process's counts work is charged to (:func:`current_budget`): a reader's
 # own action, which none counts; automatic work, counted toward the ceiling; speculative
 # work, toward its share as well; and the cores walk's, counted as the walk's besides.
@@ -220,18 +212,35 @@ class PersistedRateHold:
             return False
 
 
+@dataclass(slots=True)
+class SpendCounter:
+    """Points spent inside a tracked operation, split by resource, plus response count."""
+
+    core: int = 0
+    graphql: int = 0
+    answers: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.core + self.graphql
+
+
 _OBSERVED: dict[str, RateObservation] = {}
 _held_until: str | None = None
 _account: str | None = None
-# What automatic work spent in each minute of the last hour, by minute since the epoch.
+# What automatic work spent in each minute of the last hour, by minute since the epoch,
+# split by GitHub resource: REST ``core`` (_SPENT / _SPECULATIVE_SPENT) and GraphQL
+# (_GRAPHQL_SPENT / _GRAPHQL_SPECULATIVE_SPENT).
 _SPENT: dict[int, int] = {}
-# The part of it speculative work spent, counted in both.
 _SPECULATIVE_SPENT: dict[int, int] = {}
-# The part of that the cores walk spent, counted in all three, which only reports it.
+_GRAPHQL_SPENT: dict[int, int] = {}
+_GRAPHQL_SPECULATIVE_SPENT: dict[int, int] = {}
+# The part of speculative spending the cores walk spent, for reporting.
 _WALK_SPENT: dict[int, int] = {}
 # Tier 5 leaf lock protecting ALL reads and mutations of ``_OBSERVED``, ``_held_until``,
-# ``_account``, ``_SPENT``, ``_SPECULATIVE_SPENT``, and ``_WALK_SPENT`` across the event
-# loop and ``asyncio.to_thread`` workers. NEVER held across I/O or ``await``.
+# ``_account``, ``_SPENT``, ``_SPECULATIVE_SPENT``, ``_GRAPHQL_SPENT``,
+# ``_GRAPHQL_SPECULATIVE_SPENT``, and ``_WALK_SPENT`` across the event loop and
+# ``asyncio.to_thread`` workers. NEVER held across I/O or ``await``.
 _SPENT_LOCK: Final = threading.Lock()
 # Whether the work running in this context is a reader's own action. A task started
 # inside :func:`readers_own` inherits it, as the refresh job a reader's click starts does.
@@ -240,11 +249,28 @@ _READERS_OWN: ContextVar[bool] = ContextVar("metabrowser_gh_readers_own", defaul
 # whether it is the cores walk's.
 _SPECULATIVE: ContextVar[bool] = ContextVar("metabrowser_gh_speculative", default=False)
 _WALK: ContextVar[bool] = ContextVar("metabrowser_gh_walk", default=False)
+_SPEND_COUNTERS: ContextVar[tuple[SpendCounter, ...]] = ContextVar(
+    "metabrowser_gh_spend_counters", default=()
+)
+
+
+def _ceiling_limits(resource: str) -> tuple[int, int]:
+    if resource == "graphql":
+        return AUTOMATIC_GRAPHQL_PER_HOUR, SPECULATIVE_GRAPHQL_PER_HOUR
+    return AUTOMATIC_CORE_PER_HOUR, SPECULATIVE_CORE_PER_HOUR
+
+
+def _buckets_for(resource: str) -> tuple[dict[int, int], dict[int, int]]:
+    if resource == "graphql":
+        return _GRAPHQL_SPENT, _GRAPHQL_SPECULATIVE_SPENT
+    return _SPENT, _SPECULATIVE_SPENT
 
 
 def _forget_spending_locked() -> None:
     _SPENT.clear()
     _SPECULATIVE_SPENT.clear()
+    _GRAPHQL_SPENT.clear()
+    _GRAPHQL_SPECULATIVE_SPENT.clear()
     _WALK_SPENT.clear()
 
 
@@ -381,32 +407,51 @@ def current_budget() -> Budget:
     return "automatic"
 
 
+@contextmanager
+def track_spending() -> Generator[SpendCounter]:
+    """Track GitHub points spent inside this block (inherited by spawned child tasks)."""
+
+    counter = SpendCounter()
+    token = _SPEND_COUNTERS.set((*_SPEND_COUNTERS.get(), counter))
+    try:
+        yield counter
+    finally:
+        _SPEND_COUNTERS.reset(token)
+
+
 def _minute(now: datetime) -> int:
     return int(now.timestamp()) // _SPEND_BUCKET_S
 
 
 def _forget_spending() -> None:
     with _SPENT_LOCK:
-        _SPENT.clear()
-        _SPECULATIVE_SPENT.clear()
-        _WALK_SPENT.clear()
+        _forget_spending_locked()
 
 
-def spent(cost: int, *, now: datetime) -> None:
-    """Count *cost* this process just spent at *now*, unless a reader's own action spent it.
+def spent(cost: int, *, now: datetime, resource: str = "core") -> None:
+    """Count *cost* this process just spent on *resource* at *now*, unless a reader's own action spent it.
 
-    Speculative work's is counted toward its share as well, and the cores walk's as the
-    walk's (:func:`speculative`).
+    *resource* defaults to ``"core"`` (REST); GraphQL callers pass ``resource="graphql"``.
+    Speculative work's is counted toward its resource share as well, and the cores walk's
+    as the walk's (:func:`speculative`).
     """
 
+    for counter in _SPEND_COUNTERS.get():
+        counter.answers += 1
+        if cost > 0:
+            if resource == "graphql":
+                counter.graphql += cost
+            else:
+                counter.core += cost
     budget = current_budget()
     if cost <= 0 or budget == "reader":
         return
     minute = _minute(now)
+    auto_bucket, spec_bucket = _buckets_for(resource)
     counts: tuple[dict[int, int], ...] = {
-        "automatic": (_SPENT,),
-        "speculative": (_SPENT, _SPECULATIVE_SPENT),
-        "walk": (_SPENT, _SPECULATIVE_SPENT, _WALK_SPENT),
+        "automatic": (auto_bucket,),
+        "speculative": (auto_bucket, spec_bucket),
+        "walk": (auto_bucket, spec_bucket, _WALK_SPENT),
     }[budget]
     with _SPENT_LOCK:
         for count in counts:
@@ -425,16 +470,36 @@ def _hour(count: dict[int, int], now: datetime) -> int:
         return _hour_locked(count, minute)
 
 
-def automatic_spent(now: datetime) -> int:
-    """What this process's automatic work spent in the hour before *now*."""
+def automatic_spent(now: datetime, *, resource: str | None = None) -> int:
+    """What this process's automatic work spent in the hour before *now*.
 
-    return _hour(_SPENT, now)
+    Pass ``resource="core"`` or ``resource="graphql"`` for a single resource's rolling
+    count, or omit *resource* for the sum across both resources.
+    """
+
+    minute = _minute(now)
+    with _SPENT_LOCK:
+        if resource is None:
+            return _hour_locked(_SPENT, minute) + _hour_locked(_GRAPHQL_SPENT, minute)
+        auto_bucket, _ = _buckets_for(resource)
+        return _hour_locked(auto_bucket, minute)
 
 
-def speculative_spent(now: datetime) -> int:
-    """What this process's speculative work spent in the hour before *now*."""
+def speculative_spent(now: datetime, *, resource: str | None = None) -> int:
+    """What this process's speculative work spent in the hour before *now*.
 
-    return _hour(_SPECULATIVE_SPENT, now)
+    Pass ``resource="core"`` or ``resource="graphql"`` for a single resource's rolling
+    count, or omit *resource* for the sum across both resources.
+    """
+
+    minute = _minute(now)
+    with _SPENT_LOCK:
+        if resource is None:
+            return _hour_locked(_SPECULATIVE_SPENT, minute) + _hour_locked(
+                _GRAPHQL_SPECULATIVE_SPENT, minute
+            )
+        _, spec_bucket = _buckets_for(resource)
+        return _hour_locked(spec_bucket, minute)
 
 
 def walk_spent(now: datetime) -> int:
@@ -443,16 +508,17 @@ def walk_spent(now: datetime) -> int:
     return _hour(_WALK_SPENT, now)
 
 
-def over_ceiling(now: datetime) -> bool:
-    """Whether automatic work has spent :data:`AUTOMATIC_CORE_PER_HOUR` in the last hour."""
+def over_ceiling(now: datetime, *, resource: str = "core") -> bool:
+    """Whether automatic work on *resource* reached its rolling hourly ceiling."""
 
-    return automatic_spent(now) >= AUTOMATIC_CORE_PER_HOUR
+    auto_limit, _ = _ceiling_limits(resource)
+    return automatic_spent(now, resource=resource) >= auto_limit
 
 
-def full_read_interval(usual_s: float, *, now: datetime) -> float:
-    """How far apart automatic full reads are held at *now*: *usual_s*, or the ceiling's."""
+def full_read_interval(usual_s: float, *, now: datetime, resource: str = "core") -> float:
+    """How far apart automatic full reads for *resource* are held at *now*."""
 
-    return max(usual_s, CEILING_FULL_READ_S) if over_ceiling(now) else usual_s
+    return max(usual_s, CEILING_FULL_READ_S) if over_ceiling(now, resource=resource) else usual_s
 
 
 def admission(
@@ -462,26 +528,35 @@ def admission(
     floor: float = BACKGROUND_FLOOR,
     ceiling: bool = True,
     speculative: bool = False,
-    reserved: int = 0,
+    reserved: int | Mapping[str, int] = 0,
 ) -> Admission:
     """Whether background work that spends *resources* may start at *now*.
 
     Not during a hold, below the floor of a resource it spends, nor, unless *ceiling* is
-    false, while this process is over its own ceiling. A periodic full read of what is
-    visible passes ``ceiling=False`` and slows itself instead (:func:`full_read_interval`).
-    *speculative* work is refused as well, with the ceiling's reason, once speculative work
-    has spent its own share of that ceiling (:data:`SPECULATIVE_CORE_PER_HOUR`) less
-    *reserved*, the part of it the caller leaves to other speculative work: what the cores
-    walk leaves the prefetch (:func:`.pull_prefetch.reserved`).
+    false, while any checked resource in *resources* is over its own rolling hourly ceiling.
+    A periodic full read of what is visible passes ``ceiling=False`` and slows itself
+    instead (:func:`full_read_interval`). *speculative* work is refused as well, with the
+    ceiling's reason, once speculative work on a checked resource has spent its share less
+    *reserved* (either an ``int`` or a per-resource mapping).
     """
 
     resource_names = tuple(resources)
+    ceiling_resources = tuple(dict.fromkeys(resource_names)) if resource_names else ("core",)
     minute = _minute(now)
     with _SPENT_LOCK:
         held = _held_until
         observed = tuple(_OBSERVED.get(name) for name in resource_names)
-        auto_spent = _hour_locked(_SPENT, minute) if ceiling else 0
-        spec_spent = _hour_locked(_SPECULATIVE_SPENT, minute) if (ceiling and speculative) else 0
+        spent_by_resource: tuple[tuple[str, int, int], ...] = ()
+        if ceiling:
+            spent_by_resource = tuple(
+                (
+                    name,
+                    _hour_locked(buckets[0], minute),
+                    _hour_locked(buckets[1], minute) if speculative else 0,
+                )
+                for name in ceiling_resources
+                for buckets in (_buckets_for(name),)
+            )
     if held is not None and now < _parse(held):
         return Admission(False, "rate_hold", held)
     # Work below the floor of several resources waits for the last of them to reset.
@@ -492,11 +567,14 @@ def admission(
     ]
     if resets:
         return Admission(False, "below_floor", max(resets))
-    if ceiling and (
-        auto_spent >= AUTOMATIC_CORE_PER_HOUR
-        or (speculative and spec_spent + max(0, reserved) >= SPECULATIVE_CORE_PER_HOUR)
-    ):
-        return Admission(False, "self_ceiling")
+    if ceiling:
+        for name, auto_spent, spec_spent in spent_by_resource:
+            auto_limit, spec_limit = _ceiling_limits(name)
+            res_reserved = reserved.get(name, 0) if isinstance(reserved, Mapping) else reserved
+            if auto_spent >= auto_limit or (
+                speculative and spec_spent + max(0, res_reserved) >= spec_limit
+            ):
+                return Admission(False, "self_ceiling")
     return Admission(True)
 
 
@@ -715,18 +793,23 @@ def network_error_recovered(outcome: str, at: str) -> bool:
 
 __all__ = [
     "AUTOMATIC_CORE_PER_HOUR",
+    "AUTOMATIC_GRAPHQL_PER_HOUR",
     "BACKGROUND_FLOOR",
     "BUDGETS",
+    "BUDGET_RESOURCES",
     "CEILING_FULL_READ_S",
     "RATE_HOLD_FILENAME",
     "SPECULATIVE_CORE_PER_HOUR",
+    "SPECULATIVE_GRAPHQL_PER_HOUR",
     "UNKNOWN_RESET_HOLD_S",
     "Admission",
     "AdmissionReason",
     "Budget",
+    "BudgetResource",
     "ObservationWire",
     "PersistedRateHold",
     "RateObservation",
+    "SpendCounter",
     "admission",
     "automatic_spent",
     "connectivity_defer",
@@ -747,6 +830,7 @@ __all__ = [
     "speculating",
     "speculative_spent",
     "spent",
+    "track_spending",
     "walk_spent",
     "write_persisted_rate_hold",
 ]

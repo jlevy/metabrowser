@@ -122,11 +122,8 @@ status: 200
 --- gh ---
 gh api user
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=1
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=2
-gh api user (If-None-Match)
 gh api repos/octo/demo/pulls/106/files?per_page=100&page=3
-gh api user (If-None-Match)
 ## Summed from the cache: 106's files by GitHub's status words, and its lines; 7 has no list yet.
 # metab api '/api/plugin/github/pull-files-summary?numbers=106,7' -C https://github.com/octo/demo
 exit: 0

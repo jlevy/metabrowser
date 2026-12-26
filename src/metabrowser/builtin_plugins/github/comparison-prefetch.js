@@ -51,7 +51,8 @@ import { browserRequests } from "./operational-requests.js";
 // page's own to ask for, with its own signal (`prefetchMarkdown` on the diff view).
 
 /**
- * @typedef {{left: string, right: string, route?: string, rendered_route?: string, group?: string}} ComparisonEnds
+ * @typedef {{left: string, right: string, route?: string, rendered_route?: string, size_route?: string, group?: string}} ComparisonEnds
+ * @typedef {{pushed_bytes: number | null, diff_bytes: number | null}} KeptPullSize
  *
  * @typedef {{
  *   load(comparison: ComparisonEnds, signal: AbortSignal): Promise<unknown>,
@@ -76,6 +77,7 @@ import { browserRequests } from "./operational-requests.js";
  * }} PrefetchEntry
  *
  * @typedef {ReturnType<typeof createComparisonKeep>} ComparisonKeep
+ * @typedef {ReturnType<typeof createPullSizeKeep>} PullSizeKeep
  */
 
 /**
@@ -317,6 +319,169 @@ export function createComparisonKeep(options = {}) {
 
 /** The document's keep, which every pull request page and the Pulls tab share. */
 export const documentComparisons = createComparisonKeep();
+
+// Maximum number of measured `pull-size` answers kept for the document across panel
+// switches and offline transitions (matching `pull-page.js`'s 256-entry bound).
+export const KEPT_PULL_SIZES_MAX = 256;
+
+/**
+ * Bounded LRU + in-flight joining keep for measured `GET github/pull-size` answers, keyed
+ * by `size_route` (which carries number, commits, and store tag). Non-measured or failed
+ * reads are never kept so the next read can retry once the store catches up.
+ *
+ * @param {{maxEntries?: number}} [options]
+ */
+export function createPullSizeKeep(options = {}) {
+  const maxEntries = options.maxEntries ?? KEPT_PULL_SIZES_MAX;
+  /** @type {Map<string, KeptPullSize>} */
+  const kept = new Map();
+  /** @type {Map<string, Promise<KeptPullSize | null>>} */
+  const pending = new Map();
+  let generation = 0;
+
+  /** @param {string} route @param {KeptPullSize} size */
+  function put(route, size) {
+    kept.delete(route);
+    kept.set(route, size);
+    while (kept.size > maxEntries) {
+      const oldest = kept.keys().next();
+      if (oldest.done) {
+        break;
+      }
+      kept.delete(oldest.value);
+    }
+  }
+
+  /** @param {string} route @returns {KeptPullSize | undefined} */
+  function held(route) {
+    const entry = kept.get(route);
+    if (entry === undefined) {
+      return undefined;
+    }
+    kept.delete(route);
+    kept.set(route, entry);
+    return entry;
+  }
+
+  /**
+   * @param {Promise<KeptPullSize | null>} promise
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<KeptPullSize | null>}
+   */
+  function waitFor(promise, signal) {
+    if (signal === undefined) {
+      return promise;
+    }
+    if (signal.aborted) {
+      return Promise.reject(new DOMException("The pull size is no longer wanted.", "AbortError"));
+    }
+    return new Promise((resolve, reject) => {
+      const leave = () =>
+        reject(new DOMException("The pull size is no longer wanted.", "AbortError"));
+      signal.addEventListener("abort", leave, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener("abort", leave);
+          resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener("abort", leave);
+          reject(error);
+        },
+      );
+    });
+  }
+
+  return Object.freeze({
+    held,
+    /** @param {string} route */
+    has: (route) => kept.has(route) || pending.has(route),
+    put,
+    /**
+     * @param {string} route
+     * @param {(signal: AbortSignal) => Promise<KeptPullSize | null>} load
+     * @param {AbortSignal} [signal]
+     * @returns {Promise<KeptPullSize | null>}
+     */
+    read(route, load, signal) {
+      const existing = held(route);
+      if (existing !== undefined) {
+        return Promise.resolve(existing);
+      }
+      let promise = pending.get(route);
+      if (promise === undefined) {
+        const controller = new AbortController();
+        const asked = generation;
+        const fresh = load(controller.signal).then(
+          (size) => {
+            if (pending.get(route) === fresh) {
+              pending.delete(route);
+            }
+            if (asked === generation && size !== null) {
+              put(route, size);
+            }
+            return size;
+          },
+          (error) => {
+            if (pending.get(route) === fresh) {
+              pending.delete(route);
+            }
+            throw error;
+          },
+        );
+        fresh.catch(() => {});
+        pending.set(route, fresh);
+        promise = fresh;
+      }
+      return waitFor(promise, signal);
+    },
+    clear() {
+      generation += 1;
+      kept.clear();
+      pending.clear();
+    },
+    snapshot: () => ({ kept: [...kept.keys()], pending: [...pending.keys()] }),
+  });
+}
+
+/** The document's shared `pull-size` keep across Pulls panel warming and page revisits. */
+export const documentPullSizes = createPullSizeKeep();
+
+/**
+ * Fetch one measured `GET github/pull-size` answer through *fetcher* (defaulting to
+ * `globalThis.fetch`, without `no-store` so HTTP ETag validation also applies).
+ *
+ * @param {(route: string, init?: {signal?: AbortSignal}) => Promise<{ok: boolean, json: () => Promise<any>}>} [fetcher]
+ * @returns {(route: string, signal: AbortSignal) => Promise<KeptPullSize | null>}
+ */
+export function pullSizeLoader(fetcher = (route, init) => globalThis.fetch(route, init)) {
+  return async (route, signal) => {
+    const deadline = globalThis.window?.MetabrowserRequestErrors?.withRequestDeadline;
+    const canDeadline =
+      typeof deadline === "function" &&
+      typeof AbortSignal === "function" &&
+      typeof AbortSignal.timeout === "function" &&
+      typeof AbortSignal.any === "function";
+    const runFetch = async (/** @type {AbortSignal | undefined} */ requestSignal) => {
+      const response = await fetcher(route, requestSignal ? { signal: requestSignal } : undefined);
+      if (!response.ok) {
+        return null;
+      }
+      const body = await response.json().catch(() => null);
+      const size = body?.size;
+      if (size?.state !== "measured") {
+        return null;
+      }
+      return {
+        pushed_bytes: typeof size.pushed_bytes === "number" ? size.pushed_bytes : null,
+        diff_bytes: typeof size.diff_bytes === "number" ? size.diff_bytes : null,
+      };
+    };
+    return canDeadline
+      ? deadline(runFetch, { owner: signal, timeoutMs: 10_000 })
+      : runFetch(signal);
+  };
+}
 
 /**
  * How the GitHub plugin reads a comparison: through the diff plugin's `prefetch`, which
@@ -626,8 +791,10 @@ export function createWarmBudget(now, limit = WARM_PER_HOUR) {
  *
  * @param {{
  *   keep?: ComparisonKeep,
+ *   sizeKeep?: PullSizeKeep,
  *   read(number: number, signal: AbortSignal): Promise<WarmRecord>,
  *   load(comparison: ComparisonEnds, signal: AbortSignal): Promise<unknown>,
+ *   loadSize?(route: string, signal: AbortSignal): Promise<KeptPullSize | null>,
  *   schedule(callback: () => void): unknown,
  *   cancel(handle: unknown): void,
  *   isVisible(): boolean,
@@ -636,6 +803,7 @@ export function createWarmBudget(now, limit = WARM_PER_HOUR) {
  */
 export function createComparisonWarmer(deps) {
   const keep = deps.keep ?? documentComparisons;
+  const sizeKeep = deps.sizeKeep ?? documentPullSizes;
   const budget = createWarmBudget(deps.now);
   /** @type {number[]} */
   let queue = [];
@@ -747,7 +915,25 @@ export function createComparisonWarmer(deps) {
         return;
       }
       key = comparisonKey(comparison);
+      const sizeRoute =
+        typeof comparison.size_route === "string" && comparison.size_route !== ""
+          ? comparison.size_route
+          : null;
+      const warmSize = () => {
+        if (
+          sizeRoute !== null &&
+          typeof deps.loadSize === "function" &&
+          !sizeKeep.has(sizeRoute) &&
+          !controller.signal.aborted
+        ) {
+          const readSize = deps.loadSize;
+          void sizeKeep
+            .read(sizeRoute, (signal) => readSize(sizeRoute, signal), controller.signal)
+            .catch(() => {});
+        }
+      };
       if (keep.has(key)) {
+        warmSize();
         settle(number, key, "kept");
         return;
       }
@@ -758,10 +944,12 @@ export function createComparisonWarmer(deps) {
         return;
       }
       if (keep.has(key)) {
+        warmSize();
         settle(number, key, "kept");
         return;
       }
       await keep.read(key, (signal) => deps.load(comparison, signal), controller.signal);
+      warmSize();
       // The keep measures an answer in a task after the one that hands it on, and declines
       // one too large to keep.
       await keep.quiet();
