@@ -664,10 +664,12 @@ def test_a_folders_row_names_its_store_of_the_origin_on_every_page() -> None:
     fetched = by_name["the store was fetched without showing the footer or reloading"]
     assert fetched["paint"] is None
     failed = by_name["a fetch that failed says the checkout is unchanged"]
-    assert failed["paint"]["label"].startswith("Refresh failed · origin fetched ")
-    assert failed["paint"]["details"] == {"at": "2026-09-17T14:00:00Z"}
+    assert failed["paint"] is None
+    assert failed["health"]["level"] in {"offline", "degraded"}
+    assert failed["health"]["summary"]
     for step in folder["steps"]:
         assert "mirror" not in json.dumps(step["paint"]), step["step"]
+        assert "mirror" not in json.dumps(step.get("health")), step["step"]
         assert step["paint"] is None or step["paint"]["offer"] is None, step["step"]
         assert step.get("reloads", 0) == 0, step["step"]
 
@@ -698,7 +700,10 @@ def test_a_folders_page_follows_its_checkouts_own_branch() -> None:
     refused = by_name["a follow the server refused says the branch moved, and why"]
     assert (refused["reloads"], refused["paint"]["label"]) == (0, "trunk moved")
     assert refused["paint"]["error"] == "Could not follow trunk to its new commit."
-    assert refused["paint"]["details"] == {"at": None}
+    assert refused["health"] == {
+        "level": "degraded",
+        "summary": "Could not follow trunk to its new commit.",
+    }
     pressed = by_name["pressed, the page asks again and follows"]
     assert len(pressed["requests"]) == 1 and pressed["requests"][0].startswith(
         'POST /api/source/pin {"ref":"refs/heads/trunk"'
@@ -738,7 +743,7 @@ def test_the_session_runs_on_the_recording() -> None:
     assert refused_follow["reloads"] == 0
     assert refused_follow["paint"]["error"].startswith("Could not follow topic")
     assert refused_follow["paint"]["offer"].endswith("[Reload page]")
-    assert refused_follow["paint"]["details"] == {"at": None}
+    assert refused_follow["health"]["level"] == "degraded"
     again = by_name["a refused follow is not asked again on the next poll"]
     assert not any(request.startswith("POST /api/source/pin") for request in again["requests"])
     assert again["paint"]["error"] == refused_follow["paint"]["error"]
@@ -765,7 +770,7 @@ def test_the_session_runs_on_the_recording() -> None:
     assert len(after_refusal) == 1 and after_refusal[0].startswith("GET /api/source/status")
     silent = by_name["the server stopped answering the page's asks"]
     assert (silent["timer"], silent["paint"]["error"]) == ("slow", "The server did not answer.")
-    assert silent["paint"]["details"] == {"at": None}
+    assert silent["health"] == {"level": "degraded", "summary": "The server did not answer."}
     # A fetch nobody asked for changes nothing the row says: no repaint, so nothing is
     # announced and no button is disabled, and no quick poll (review A2 of #721).
     for name, timer in (
@@ -872,10 +877,14 @@ def test_the_session_runs_on_the_recording() -> None:
     # The answer's own words are the agent's; its code says waiting would help.
     assert recording["queue_full_refresh"]["body"]["code"] == "too_many"
     assert pressed["paint"]["error"] == "Other refreshes are running. Try again shortly."
-    shown = by_name["the origin no longer shows the repository"]["paint"]["detail"]
-    assert shown.startswith("The repository was not found, or it is private and could not be read.")
-    assert by_name["the origin no longer shows the repository"]["paint"]["details"] == {
-        "at": recording["origin_not_shown"]["last_outcome"]["at"]
+    origin_missing = by_name["the origin no longer shows the repository"]
+    assert origin_missing["paint"] is None
+    assert origin_missing["health"] == {
+        "level": "degraded",
+        "summary": "The repository was not found, or it is private and could not be read.",
     }
-    assert by_name["open a stale page"]["paint"]["details"] is None
-    assert pressed["paint"]["details"] == {"at": None}
+    assert "health" not in by_name["open a stale page"]
+    assert pressed["health"] == {
+        "level": "degraded",
+        "summary": "Other refreshes are running. Try again shortly.",
+    }

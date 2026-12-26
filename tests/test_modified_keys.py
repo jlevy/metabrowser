@@ -132,6 +132,20 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the commit row's own guard, which this PR did not change",
         ),
     ),
+    "static/health-status.js": (
+        Listener(
+            "Escape closing the full activity-log overlay",
+            _GUARD,
+            via=("onKeydown",),
+            checks=("tests/dom/health-status-session.js",),
+        ),
+        Listener(
+            "the Cloud Status popover tab bar's arrows, Home, and End",
+            _GUARD,
+            via=("onTabBarKeydown",),
+            checks=("tests/dom/health-status-session.js",),
+        ),
+    ),
     "static/object-list.js": (
         Listener(
             "an object list's arrows, J, K, Home, End, Enter, and group toggles",

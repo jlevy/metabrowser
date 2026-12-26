@@ -669,19 +669,40 @@ try {
     "(() => { const button = document.querySelector('#nav-refresh'); button.click(); return getComputedStyle(button.querySelector('.nav-refresh-spinner')).display !== 'none'; })()",
   );
   check("Refresh shows a spinner on the button", spins === true);
-  await waitFor(`(${connection}).includes("Could not reach GitHub")`);
+  // Tier 1: ambient network failure over cached PR rows stays out of #nav-operational-status
+  // and surfaces via Cloud Status (#nav-network-btn) via the registered github-pulls provider.
+  await waitFor(
+    `(async () => {
+      const snap = await window.MetabrowserNetworkStatus?.monitor?.pollNow?.();
+      const pulls = snap?.subsystems?.find((s) => s.id === "github-pulls");
+      return Boolean(pulls && pulls.level === "offline" && !pulls.refreshing);
+    })()`,
+  );
+  check(
+    "pulls unreachable: Cloud Status reflects offline and #nav-operational-status stays hidden over cached rows",
+    await evaluate(
+      "document.getElementById('nav-network-btn')?.dataset.health === 'offline' && document.getElementById('nav-operational-status').hidden === true",
+    ),
+  );
   await measure("pulls unreachable");
-  await measureOperation("pulls unreachable");
   scenario({ stderr: "To get started with GitHub CLI, please run:  gh auth login\n", exit: 4 });
   await waitFor(reloadReady);
   await click("#nav-refresh");
   await waitFor(`(${connection}).includes("gh auth login")`);
+  check(
+    "pulls signed out: actionable status omits inline Details toggle",
+    await evaluate("document.querySelector('.operational-status-details-toggle') === null"),
+  );
   await measure("pulls signed out");
   await measureOperation("pulls signed out");
   fs.chmodSync(GH_BIN, 0o644);
   await waitFor(reloadReady);
   await click("#nav-refresh");
   await waitFor(`(${connection}).includes("Install GitHub CLI")`);
+  check(
+    "pulls without gh: actionable status omits inline Details toggle",
+    await evaluate("document.querySelector('.operational-status-details-toggle') === null"),
+  );
   await measure("pulls without gh");
   await measureOperation("pulls without gh");
 } finally {

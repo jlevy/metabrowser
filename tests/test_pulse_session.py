@@ -113,6 +113,15 @@ def test_pure_pulse_model_fragments_kpis_churn_dedup_offline_and_notices(
     }
     assert step["rateLimitedNotice"]["show"] is True
     assert step["rateLimitedNotice"]["actionLabel"] == "Retry"
+    assert step["tier1RateLimitedOverLocal"] == {
+        "showNotice": False,
+        "health": {
+            "level": "degraded",
+            "summary": "GitHub rate limit reached.",
+            "resetAt": None,
+            "refreshing": False,
+        },
+    }
 
 
 def test_shared_projections_preferred_view_header_release_and_counterpart(

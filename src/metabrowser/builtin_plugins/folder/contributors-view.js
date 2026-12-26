@@ -19,7 +19,12 @@ import {
   parseContributorFragment,
   resolveSelectedContributor,
 } from "./contributors-model.js";
-import { createGitHubNoticePainter } from "./github-notice.js";
+import {
+  createFolderHealthReporter,
+  createGitHubNoticePainter,
+  describeFolderGitHubState,
+  pickWorstFolderHealth,
+} from "./github-notice.js";
 import { exactTimestampTip, headingTallyHtml, renderDigestLinkRow } from "./pulse-digest-rows.js";
 import {
   buildGuideDensityMap,
@@ -657,6 +662,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
   /** @type {{avatarUrl: string | null, identityEl: HTMLElement | null}} */
   const profileAvatarCache = { avatarUrl: null, identityEl: null };
 
+  const healthReporter = createFolderHealthReporter(mb, "folder.contributors");
   const paintNotice = createGitHubNoticePainter(
     noticeSlot,
     "notice folder-contributors-notice",
@@ -1835,6 +1841,33 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
     paintGitHubNotice(desc.githubNotice, rawRows);
     paintIdentityStatus(desc.identitiesPending);
 
+    if (desc.status === "not_repo") {
+      healthReporter.update(null, { isGithub: false });
+    } else {
+      const targetedObj =
+        targetedGhHandle?.get() && typeof targetedGhHandle.get() === "object"
+          ? /** @type {Record<string, unknown>} */ (targetedGhHandle.get())
+          : null;
+      const targetedError = targetedGhHandle
+        ? (targetedGhHandle.error() ?? (targetedGhHandle.freshness() === "error" ? true : null))
+        : null;
+      const targetedHealth =
+        isGithub && targetedGhHandle
+          ? describeFolderGitHubState(targetedObj, {
+              isGithub,
+              pinStale,
+              hasLocalData: true,
+              hasCachedData: targetedObj?.state === "current" || targetedObj?.state === "stale",
+              error: targetedError,
+              fallbackText: "Could not load GitHub contributor profiles.",
+            }).health
+          : null;
+      healthReporter.update(pickWorstFolderHealth(desc.githubHealth, targetedHealth), {
+        isGithub,
+        refreshing: desc.freshness.refreshing,
+      });
+    }
+
     if (desc.status === "loading") {
       layoutEl.hidden = true;
       if (lastStatusSig !== "loading") {
@@ -2029,6 +2062,7 @@ export async function renderContributorsView(container, _ctx, mb, options = {}) 
       return;
     }
     disposed = true;
+    healthReporter.dispose();
     lastStatusSig = "";
     clearTimeout(readyTimer);
     if (searchDebounceTimer !== null) {

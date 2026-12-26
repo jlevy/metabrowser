@@ -1,15 +1,21 @@
-"""A Diff summary that never arrives, and the Details it offers, in headless Chrome.
+"""A Diff summary that never arrives reports into Cloud Status without inline clutter.
 
-The owner asked, 2026-11-19, that a Diff summary still loading after many seconds be
-captured, surfaced, and easy to debug (mb-9zp5). ``tests/dom/event-log-details-chrome.mjs``
-mounts the production pull request page with the shell's stylesheets and SDK, on a record
-whose comparison read never answers, and checks in a real browser what no browserless DOM
-can: the late line is painted at the threshold, Tab reaches its Details with a visible
-focus, Enter opens and closes the panel, which is painted in the design tokens and reads
-the job still running and the page's wait, every request carries the page's ID, and
-leaving the page delivers the wait's ``never_completed`` report, which only ``keepalive``
-does. The same behavior is pinned without a browser in
-``tests/dom/github-pull-page-mount-behavior.js`` and ``tests/dom/event-reports-session.js``.
+``tests/dom/event-log-details-chrome.mjs`` mounts the production pull request page and the
+production Cloud Status control (``#nav-network-btn`` / ``#network-status-panel``) in
+headless Chrome on a record whose comparison read never answers, and checks in a real
+browser that:
+
+- NO inline late banner ("has not arrived after") and NO inline ``.github-pull-details-toggle``
+  appear on the pull request page past the late threshold;
+- ``eventReports.wait(...)`` still reports ``wait open githubPull:diffSummary`` to
+  ``POST /api/event-log/client``;
+- opening ``#nav-network-btn`` surfaces the live wait inside ``#network-status-panel`` with
+  every ``/api/event-log/view/*`` read carrying ``X-Metabrowser-Client``; and
+- unloading the page still delivers the wait's ``never_completed`` ``keepalive`` report.
+
+The same behavior is pinned without a browser in
+``tests/dom/github-pull-page-mount-behavior.js``, ``tests/dom/event-reports-session.js``,
+and ``tests/dom/health-status-session.js``.
 
 Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).
 """

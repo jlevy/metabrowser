@@ -571,37 +571,59 @@ async function run() {
       more: false,
       error: null,
     });
+    const outcome = answer.body.last_refresh.outcome;
     const op = model.operation;
-    assert(op !== null, `${name}: expected operational status`);
-    assert(op.busy === false, `${name}: failure operational status must not stay busy`);
-    assert(op.retrying === false, `${name}: failure operational status must not claim retrying`);
-    assert(op.text === model.connection.text, `${name}: operation text must match connection text`);
-    assert(op.details !== null, `${name}: failure operational status must carry Details`);
-    assert(
-      op.details.at === answer.body.last_refresh.at,
-      `${name}: op.details.at must match last_refresh.at`,
-    );
+    const health = panel.describePullsHealth(model, answer.body);
     assert(
       model.connection.failureAt === answer.body.last_refresh.at,
       `${name}: connection.failureAt must match last_refresh.at`,
     );
-    if (op.action?.kind === "activate") {
-      assert(op.action.disabled === false, `${name}: activate action must be enabled`);
-    } else if (op.action?.kind === "link") {
-      assert(
-        op.action.href === "https://cli.github.com/",
-        `${name}: link action must point to cli.github.com`,
-      );
-    }
-    const outcome = answer.body.last_refresh.outcome;
     assert(
       model.connection.canRefresh === (outcome !== "rate_limited"),
       `${name}: connection.canRefresh mismatch for ${outcome}`,
     );
     assert(model.advisory === null, `${name}: failure must stay separate from content advisories`);
-    const action = op.action === null ? "none" : `${op.action.kind}:${op.action.label}`;
-    failures[name.slice("failed ".length)] =
-      `${model.status} | ${op.state} | ${action} | details=${op.details !== null} | ${op.text}`;
+    assert(health.level !== "online", `${name}: health provider must report degraded/offline`);
+    if (panel.AMBIENT_PULLS_OUTCOMES.has(outcome) && answer.body.fetched > 0) {
+      assert(op === null, `${name}: ambient connectivity failure must stay out of inline banner`);
+      // Empty list still surfaces the notice inline (Tier 2), without Details.
+      const emptyModel = panel.describePulls(
+        { ...answer.body, state: "absent", fetched: 0, complete: false, total: null, rows: [] },
+        {
+          filter: "all",
+          rows: [],
+          rowsVersion: 1,
+          nowMs: Date.parse(answer.body.fetched_at) + 30_000,
+          formatCount: (count) => count.toLocaleString("en-US"),
+          more: false,
+          error: null,
+        },
+      );
+      assert(emptyModel.operation !== null, `${name}: empty list must render Tier 2 notice`);
+      assert(emptyModel.operation.details === null, `${name}: Tier 2 notice omits inline Details`);
+      failures[name.slice("failed ".length)] =
+        `${model.status} | health:${health.level} | ${health.summary}`;
+    } else {
+      assert(op !== null, `${name}: expected operational status`);
+      assert(op.busy === false, `${name}: failure operational status must not stay busy`);
+      assert(op.retrying === false, `${name}: failure operational status must not claim retrying`);
+      assert(
+        op.text === model.connection.text,
+        `${name}: operation text must match connection text`,
+      );
+      assert(op.details === null, `${name}: operational status must not carry inline Details`);
+      if (op.action?.kind === "activate") {
+        assert(op.action.disabled === false, `${name}: activate action must be enabled`);
+      } else if (op.action?.kind === "link") {
+        assert(
+          op.action.href === "https://cli.github.com/",
+          `${name}: link action must point to cli.github.com`,
+        );
+      }
+      const action = op.action === null ? "none" : `${op.action.kind}:${op.action.label}`;
+      failures[name.slice("failed ".length)] =
+        `${model.status} | ${op.state} | ${action} | ${op.text}`;
+    }
   }
   // Reset saved data on `newer_cache`, through the page's one reset that both lists share, as
   // the Pulls tab and `/pulls` do: a refusal says the fixed sentence on the list pressed and

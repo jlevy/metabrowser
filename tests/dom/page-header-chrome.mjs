@@ -404,8 +404,27 @@ const MEASURE_BODY = `async (width) => {
     titleRole: reference("h2", "agents-title page-heading"),
   };
   session.dispose();
-  const body = structuredClone(window.__recorded.failed.body);
   const page = await import("/github/pull-page.js");
+  // Tier 1: ambient network_error on a cached PR suppresses the inline banner and Details.
+  const ambientBody = structuredClone(window.__recorded.failed.body);
+  const ambient = document.createElement("div");
+  pane.replaceChildren(ambient);
+  const ambientHandle = page.mountPullPage(ambient, {
+    number: ambientBody.number, tab: "", reader: { initial: { etag: null, body: ambientBody }, fetchAfterMs: 60000 },
+  }, {
+    ...mb,
+    perf: { measure: (_label, work) => work(), measureAsync: (_label, work) => work() },
+    ensureAsset: async () => {}, ensureKindAssets: async () => {},
+    whenIdle: () => () => {}, navigation: { href: () => "/view/" },
+    sourceKind: () => "filesystem", icons: { toggle: "" },
+  });
+  await frames();
+  const ambientHidden = Boolean(ambient.querySelector(".github-pull-status")?.hidden);
+  const ambientHasDetails = Boolean(ambient.querySelector(".github-pull-details-toggle"));
+  ambientHandle.dispose();
+  // Actionable non-network failure still renders its status line in body type, with no inline Details.
+  const body = structuredClone(window.__recorded.failed.body);
+  body.last_refresh = { ...body.last_refresh, outcome: "gh_failed" };
   const failed = document.createElement("div");
   pane.replaceChildren(failed);
   const handle = page.mountPullPage(failed, {
@@ -418,13 +437,10 @@ const MEASURE_BODY = `async (width) => {
     sourceKind: () => "filesystem", icons: { toggle: "" },
   });
   await frames();
-  const toggle = failed.querySelector('.github-pull-details-toggle[data-details="failure"]');
-  if (!toggle) throw new Error("The failed Pull has no Details control");
-  toggle.click();
-  await frames();
   const details = {
-    expanded: toggle.getAttribute("aria-expanded") === "true",
-    text: read(failed.querySelector(".github-pull-details .event-log-details-note")),
+    ambientHidden,
+    noInlineDetails: !ambientHasDetails && !failed.querySelector(".github-pull-details-toggle"),
+    text: read(failed.querySelector(".github-pull-status .github-pull-failure")),
   };
   handle.dispose();
   return { agents, details, bodyRole: reference("p", "") };
@@ -497,8 +513,8 @@ async function main() {
           JSON.stringify(agents),
         );
         check(
-          `${where}: expanded Pull error Details retain body type`,
-          details.expanded && details.text?.size === bodyRole.size,
+          `${where}: ambient Pull error is suppressed and actionable error retains body type without inline Details`,
+          details.ambientHidden && details.noInlineDetails && details.text?.size === bodyRole.size,
           JSON.stringify(details),
         );
         // One title: the same size, weight, and line on both pages, each as tall as its own

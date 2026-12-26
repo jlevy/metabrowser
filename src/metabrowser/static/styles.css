@@ -3555,9 +3555,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.operational-status-details {
-  flex: 1 0 100%;
-}
 .source-freshness {
   flex: 0 0 auto;
   display: flex;
@@ -3589,16 +3586,6 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
 }
 .source-freshness-error {
   color: var(--status-error-text);
-}
-.source-freshness-details-toggle {
-  flex: none;
-  white-space: nowrap;
-}
-.source-freshness-details {
-  flex: 1 0 100%;
-}
-.source-freshness-details[hidden] {
-  display: none;
 }
 
 /* ── Resize handle ───────────────────────────────────────────── */
@@ -9717,6 +9704,9 @@ pre.metabrowser-source-lines.source-excerpt > code {
 
 .nav-network-btn {
   width: auto;
+  /* Reserve the mounted width (border + padding + icon + 12-bar meter + 6 px status dot + gaps)
+     so lazy health-status.js mounting never shifts the header icons horizontally. */
+  min-width: calc(var(--icon-glyph) + 65px);
   padding: 0 6px;
   gap: 5px;
   flex: none;

@@ -26,7 +26,13 @@ import {
   safeHttpUrl,
   safeRelativeHref,
 } from "./activity-model.js";
-import { createGitHubNoticePainter, retryWith } from "./github-notice.js";
+import {
+  createFolderHealthReporter,
+  createGitHubNoticePainter,
+  describeFolderGitHubState,
+  pickWorstFolderHealth,
+  retryWith,
+} from "./github-notice.js";
 import {
   buildActivityMemberList,
   createPreservedActorState,
@@ -766,6 +772,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     resolveInitial = () => resolve(undefined);
   });
 
+  const healthReporter = createFolderHealthReporter(mb, "folder.activity");
   const paintNotice = createGitHubNoticePainter(
     noticeSlot,
     "notice folder-activity-notice",
@@ -1416,6 +1423,33 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
     paintFreshness(desc.freshness);
     paintNotice(desc.githubNotice, retryWith(ghActivityHandle));
 
+    if (desc.status === "not_repo") {
+      healthReporter.update(null, { isGithub: false });
+    } else {
+      const contribObj =
+        ghContributorsSnap && typeof ghContributorsSnap === "object"
+          ? /** @type {Record<string, unknown>} */ (ghContributorsSnap)
+          : null;
+      const contribError = githubContributorsHandle
+        ? (githubContributorsHandle.error() ??
+          (githubContributorsHandle.freshness() === "error" ? true : null))
+        : null;
+      const contribHealth = isGithub
+        ? describeFolderGitHubState(contribObj, {
+            isGithub,
+            pinStale,
+            hasLocalData: true,
+            hasCachedData: contribObj?.state === "current" || contribObj?.state === "stale",
+            error: contribError,
+            fallbackText: "Could not load GitHub contributor profiles.",
+          }).health
+        : null;
+      healthReporter.update(pickWorstFolderHealth(desc.githubHealth, contribHealth), {
+        isGithub,
+        refreshing: desc.freshness.refreshing,
+      });
+    }
+
     if (desc.status === "loading") {
       contentEl.hidden = true;
       if (lastStatusSig !== "loading") {
@@ -1562,6 +1596,7 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
       return;
     }
     disposed = true;
+    healthReporter.dispose();
     lastStatusSig = "";
     clearTimeout(readyTimer);
     resolveInitial();

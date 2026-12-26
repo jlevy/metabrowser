@@ -11,20 +11,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from datetime import UTC, datetime
-from typing import Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from metabrowser import event_log, network_cause
-from metabrowser.cache.providers import (
-    ProviderHealthContext,
-    SubsystemHealth,
-    installed_providers,
-    provider_health_summaries,
-)
+
+if TYPE_CHECKING:
+    from metabrowser.cache.providers import SubsystemHealth
 from metabrowser.checkout_revisions import checkout_revisions
 from metabrowser.checkout_store import CheckoutStore, checkout_store
 from metabrowser.connectivity import (
@@ -185,15 +183,15 @@ def _mirror_subsystem(mirror: MirrorSession, *, manual_offline: bool) -> Subsyst
         level = "online"
         summary = "Mirror is up to date." if last_ok_at is not None else "Mirror is ready."
 
-    return SubsystemHealth(
-        id="mirror",
-        level=level,
-        summary=summary,
-        last_ok_at=last_ok_at,
-        refreshing=bool(fields["refreshing"]),
-        reset_at=None,
-        consecutive_failures=consecutive,
-    )
+    return {
+        "id": "mirror",
+        "level": level,
+        "summary": summary,
+        "last_ok_at": last_ok_at,
+        "refreshing": bool(fields["refreshing"]),
+        "reset_at": None,
+        "consecutive_failures": consecutive,
+    }
 
 
 def _checkout_store_subsystem(
@@ -276,15 +274,15 @@ def _checkout_store_subsystem(
             level = "degraded"
             summary = "Origin branches are not available right now."
 
-    return SubsystemHealth(
-        id="checkout_store",
-        level=level,
-        summary=summary,
-        last_ok_at=last_ok_at,
-        refreshing=refreshing,
-        reset_at=next_retry_at if isinstance(next_retry_at, str) else None,
-        consecutive_failures=consecutive,
-    )
+    return {
+        "id": "checkout_store",
+        "level": level,
+        "summary": summary,
+        "last_ok_at": last_ok_at,
+        "refreshing": refreshing,
+        "reset_at": next_retry_at if isinstance(next_retry_at, str) else None,
+        "consecutive_failures": consecutive,
+    }
 
 
 async def _watcher_subsystem(app: Any) -> SubsystemHealth | None:
@@ -302,24 +300,24 @@ async def _watcher_subsystem(app: Any) -> SubsystemHealth | None:
         return None
     watch_state = projection.payload.watch_state
     if watch_state == "failed":
-        return SubsystemHealth(
-            id="watcher",
-            level="degraded",
-            summary="Live folder watching stopped. Refresh to see recent file changes.",
-            last_ok_at=None,
-            refreshing=False,
-            reset_at=None,
-            consecutive_failures=1,
-        )
-    return SubsystemHealth(
-        id="watcher",
-        level="online",
-        summary="Watching folder for changes.",
-        last_ok_at=None,
-        refreshing=False,
-        reset_at=None,
-        consecutive_failures=0,
-    )
+        return {
+            "id": "watcher",
+            "level": "degraded",
+            "summary": "Live folder watching stopped. Refresh to see recent file changes.",
+            "last_ok_at": None,
+            "refreshing": False,
+            "reset_at": None,
+            "consecutive_failures": 1,
+        }
+    return {
+        "id": "watcher",
+        "level": "online",
+        "summary": "Watching folder for changes.",
+        "last_ok_at": None,
+        "refreshing": False,
+        "reset_at": None,
+        "consecutive_failures": 0,
+    }
 
 
 def _event_log_summary() -> tuple[dict[str, str], SubsystemHealth]:
@@ -349,15 +347,15 @@ def _event_log_summary() -> tuple[dict[str, str], SubsystemHealth]:
         "degraded" if state in ("paused", "failed") else "online"
     )
     top_block = {"state": state, "summary": summary}
-    subsystem = SubsystemHealth(
-        id="event_log",
-        level=level,
-        summary=summary,
-        last_ok_at=None,
-        refreshing=False,
-        reset_at=None,
-        consecutive_failures=1 if state in ("paused", "failed") else 0,
-    )
+    subsystem: SubsystemHealth = {
+        "id": "event_log",
+        "level": level,
+        "summary": summary,
+        "last_ok_at": None,
+        "refreshing": False,
+        "reset_at": None,
+        "consecutive_failures": 1 if state in ("paused", "failed") else 0,
+    }
     return top_block, subsystem
 
 
@@ -405,20 +403,30 @@ async def health_payload(app: Any) -> dict[str, Any]:
                 subsystems.append(store_row)
 
     repo_url = _repository_url_in_memory(app)
-    should_query_providers = (
-        mode == "mirror"
-        or repo_url is not None
-        or bool(connectivity["hosts"])
-        or installed_providers.cache_info().currsize > 0
-    )
-    if should_query_providers:
-        context = ProviderHealthContext(
-            app=app,
-            connectivity=coord,
-            mode=mode,
-            repository_url=repo_url,
+    providers_loaded = "metabrowser.cache.providers" in sys.modules
+    if mode == "mirror" or repo_url is not None or bool(connectivity["hosts"]) or providers_loaded:
+        # Keep metabrowser.cache.providers off the cold checkout import path
+        # (test_github_checkout.py::test_an_unopened_tab_runs_no_gh_and_loads_nothing_past_the_route_tables).
+        from metabrowser.cache.providers import (
+            ProviderHealthContext,
+            installed_providers,
+            provider_health_summaries,
         )
-        subsystems.extend(provider_health_summaries(context))
+
+        should_query_providers = (
+            mode == "mirror"
+            or repo_url is not None
+            or bool(connectivity["hosts"])
+            or installed_providers.cache_info().currsize > 0
+        )
+        if should_query_providers:
+            context = ProviderHealthContext(
+                app=app,
+                connectivity=coord,
+                mode=mode,
+                repository_url=repo_url,
+            )
+            subsystems.extend(provider_health_summaries(context))
 
     if mode != "mirror":
         watcher_row = await _watcher_subsystem(app)

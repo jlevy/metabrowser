@@ -216,8 +216,21 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
       clearTimeout: clock.clearTimeout,
       ...(maxPolls === undefined ? {} : { maxPolls }),
     });
+    /** @type {Map<string, () => {level?: string, summary?: string}>} */
+    const healthProviders = new Map();
+    const observedStore = {
+      ...store,
+      registerHealthProvider(partId, fn) {
+        healthProviders.set(partId, fn);
+        return () => {
+          if (healthProviders.get(partId) === fn) {
+            healthProviders.delete(partId);
+          }
+        };
+      },
+    };
     const mb = Object.assign(Object.create(sandbox.metabrowser), {
-      objects: store,
+      objects: observedStore,
       navigation: {
         current: () => ({ path: "", fragment: "" }),
         open: async () => {},
@@ -278,6 +291,11 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
       const slot = container.querySelector(".folder-contributors-notice-slot");
       const box = slot.hidden ? null : slot.children[0];
       const button = box?.querySelector("button") ?? null;
+      const reportedHealth = healthProviders.get("folder.contributors")?.() ?? null;
+      const health =
+        reportedHealth?.level && reportedHealth.level !== "online"
+          ? `${reportedHealth.level}: ${reportedHealth.summary ?? ""}`.trim()
+          : null;
       return {
         when,
         inView: sandbox.MetabrowserViewState.isActive(container),
@@ -302,6 +320,7 @@ function storyteller({ assert, createMiniDocument, viewMod, pulseMod, gitEnv, gi
             : [box.children[0].textContent, button && !button.hidden && `[${button.textContent}]`]
                 .filter(Boolean)
                 .join(" "),
+        ...(health !== null ? { health } : {}),
         ...(panelEl
           ? {
               overview: panelEl.querySelectorAll(".repo-pulse-contributor-row").map((row) => {
@@ -617,9 +636,9 @@ async function runIdentityStories(session) {
         scenes.push(tab.look("the server stops as the tab asks"));
         tab.server.lost = null;
         tab.server.githubDown = true;
-        await tab.press();
+        await tab.refresh();
         await tab.clock.advance(2500);
-        scenes.push(tab.look("the server is back and GitHub is not: the reader presses Retry"));
+        scenes.push(tab.look("the server is back and GitHub is not: the reader refreshes"));
         tab.server.githubDown = false;
         await tab.clock.moveTo(T0 + 2000 + FRESHNESS_WINDOW_MS + 3500);
         scenes.push(tab.look("the backoff lifts"));
@@ -712,9 +731,9 @@ async function runFailureStories(session) {
       await page.clock.advance(60_000);
       scenes.push(page.look("a minute later"));
       page.server.lost = null;
-      await page.press();
+      await page.refresh();
       await page.clock.advance(2500);
-      scenes.push(page.look("the server is back, and the reader presses Retry"));
+      scenes.push(page.look("the server is back, and the reader refreshes"));
     },
   );
 

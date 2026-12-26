@@ -86,8 +86,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -104,8 +103,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -121,8 +119,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -138,8 +135,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -153,8 +149,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -170,8 +165,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -188,8 +182,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -206,8 +199,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       },
       "navigated": [
         "/view/"
@@ -227,10 +219,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": "Could not follow topic to its new commit.",
-        "details": {
-          "at": null
-        }
+        "error": "Could not follow topic to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow topic to its new commit."
       }
     },
     {
@@ -246,10 +239,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": "Could not follow topic to its new commit.",
-        "details": {
-          "at": null
-        }
+        "error": "Could not follow topic to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow topic to its new commit."
       }
     },
     {
@@ -263,10 +257,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": "Could not follow topic to its new commit.",
-        "details": {
-          "at": null
-        }
+        "error": "Could not follow topic to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow topic to its new commit."
       }
     },
     {
@@ -282,8 +277,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -297,8 +291,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -315,8 +308,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -333,8 +325,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "The address this page was opened at opens once it is fetched.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -351,8 +346,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": null,
-        "details": null
+        "error": null
       },
       "navigated": [
         "/view/g1-UkVBRE1FLm1k#L1"
@@ -371,8 +365,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -389,10 +382,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "warning",
         "detail": "The address this page was opened at is not on the origin, so the default branch is shown.",
         "offer": null,
-        "error": null,
-        "details": {
-          "at": null
-        }
+        "error": null
       }
     },
     {
@@ -409,10 +399,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "warning",
         "detail": "The address this page was opened at could not be fetched, so the default branch is shown.",
         "offer": "Fetch the address again [Retry]",
-        "error": null,
-        "details": {
-          "at": "2026-09-23T12:00:00Z"
-        }
+        "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -428,8 +419,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "The address this page was opened at opens once it is fetched.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -460,8 +454,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 min ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       },
       "commit": {
         "repaints": 1,
@@ -484,8 +477,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 min ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       },
       "commit": {
         "repaints": 0,
@@ -510,10 +502,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": "The request to follow the branch failed.",
-        "details": {
-          "at": null
-        }
+        "error": "The request to follow the branch failed."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The request to follow the branch failed."
       },
       "commit": {
         "repaints": 1,
@@ -535,10 +528,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": "The request to follow the branch failed.",
-        "details": {
-          "at": null
-        }
+        "error": "The request to follow the branch failed."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The request to follow the branch failed."
       },
       "commit": {
         "repaints": 1,
@@ -563,10 +557,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "quiet",
         "detail": "",
         "offer": "The server now serves another revision [Reload page]",
-        "error": "The request to follow the branch failed.",
-        "details": {
-          "at": null
-        }
+        "error": "The request to follow the branch failed."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The request to follow the branch failed."
       },
       "commit": {
         "repaints": 1,
@@ -589,8 +584,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 min ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       },
       "commit": {
         "repaints": 1,
@@ -632,8 +626,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       },
       "commit": {
         "repaints": 1,
@@ -652,15 +649,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 6 d ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null,
-        "details": {
-          "at": "2026-09-23T12:00:00Z"
-        }
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       },
       "commit": {
         "repaints": 1,
@@ -678,15 +670,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 6 d ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null,
-        "details": {
-          "at": "2026-09-23T12:00:00Z"
-        }
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       },
       "commit": {
         "repaints": 0,
@@ -709,8 +696,7 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 min ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       },
       "commit": {
         "repaints": 1,
@@ -752,10 +738,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 min ago.",
         "offer": null,
-        "error": "The server did not answer.",
-        "details": {
-          "at": null
-        }
+        "error": "The server did not answer."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The server did not answer."
       },
       "commit": {
         "repaints": 1,
@@ -774,15 +761,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 5 min ago",
-        "tone": "warning",
-        "detail": "The repository was not found, or it is private and could not be read.",
-        "offer": null,
-        "error": null,
-        "details": {
-          "at": "2026-09-23T12:00:00Z"
-        }
+      "paint": null,
+      "health": {
+        "level": "degraded",
+        "summary": "The repository was not found, or it is private and could not be read."
       }
     },
     {
@@ -794,15 +776,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 5 min ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null,
-        "details": {
-          "at": "2026-09-23T12:00:00Z"
-        }
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -819,8 +796,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -833,15 +813,10 @@ $ node tests/dom/source-freshness-session.js
       "timer": "ask",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · fetched 6 d ago",
-        "tone": "warning",
-        "detail": "The origin could not be read.",
-        "offer": null,
-        "error": null,
-        "details": {
-          "at": "2026-09-23T12:00:00Z"
-        }
+      "paint": null,
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -858,8 +833,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 6 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
+      },
+      "health": {
+        "level": "offline",
+        "summary": "The origin could not be read."
       }
     },
     {
@@ -886,10 +864,11 @@ $ node tests/dom/source-freshness-session.js
         "tone": "stale",
         "detail": "",
         "offer": null,
-        "error": "Other refreshes are running. Try again shortly.",
-        "details": {
-          "at": null
-        }
+        "error": "Other refreshes are running. Try again shortly."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Other refreshes are running. Try again shortly."
       }
     }
   ],
@@ -1174,8 +1153,7 @@ $ node tests/dom/source-freshness-session.js asks
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 min ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -1192,8 +1170,7 @@ $ node tests/dom/source-freshness-session.js asks
         "tone": "refreshing",
         "detail": "topic has moved, and this page follows it.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -1250,10 +1227,11 @@ $ node tests/dom/source-freshness-session.js asks
         "tone": "quiet",
         "detail": "",
         "offer": null,
-        "error": "The server did not answer.",
-        "details": {
-          "at": null
-        }
+        "error": "The server did not answer."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "The server did not answer."
       }
     },
     {
@@ -1378,8 +1356,7 @@ $ node tests/dom/source-freshness-session.js folder
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -1390,15 +1367,10 @@ $ node tests/dom/source-freshness-session.js folder
       "timer": "slow",
       "reloads": 0,
       "repaints": 1,
-      "paint": {
-        "label": "Refresh failed · origin fetched 5 d ago",
-        "tone": "warning",
-        "detail": "The refresh failed.",
-        "offer": null,
-        "error": null,
-        "details": {
-          "at": "2026-09-17T14:00:00Z"
-        }
+      "paint": null,
+      "health": {
+        "level": "degraded",
+        "summary": "The refresh failed."
       }
     },
     {
@@ -1436,8 +1408,7 @@ $ node tests/dom/source-freshness-session.js folder
         "tone": "refreshing",
         "detail": "Fetching from the origin, last fetched 5 d ago.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     }
   ]
@@ -1500,8 +1471,7 @@ $ node tests/dom/source-freshness-session.js checkout-branch
         "tone": "refreshing",
         "detail": "trunk has moved, and this page follows it.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -1529,10 +1499,11 @@ $ node tests/dom/source-freshness-session.js checkout-branch
         "tone": "warning",
         "detail": "trunk has moved, and this page shows where it was.",
         "offer": null,
-        "error": "Could not follow trunk to its new commit.",
-        "details": {
-          "at": null
-        }
+        "error": "Could not follow trunk to its new commit."
+      },
+      "health": {
+        "level": "degraded",
+        "summary": "Could not follow trunk to its new commit."
       }
     },
     {
@@ -1548,8 +1519,7 @@ $ node tests/dom/source-freshness-session.js checkout-branch
         "tone": "refreshing",
         "detail": "trunk has moved, and this page follows it.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {
@@ -1574,8 +1544,7 @@ $ node tests/dom/source-freshness-session.js checkout-branch
         "tone": "quiet",
         "detail": "topic no longer exists in this checkout; this page shows its last commit.",
         "offer": null,
-        "error": null,
-        "details": null
+        "error": null
       }
     },
     {

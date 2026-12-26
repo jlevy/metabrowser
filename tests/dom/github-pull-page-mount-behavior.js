@@ -2822,13 +2822,19 @@ async function headerShape(page) {
     stale: recorded.stale.body,
     "stale, changed on GitHub": { ...structuredClone(recorded.stale.body), changed: true },
     "on its way": recorded.absent.body,
-    // Something to say: the last refresh failed, or the checkout is at the pull request's
-    // head. Code served on that head followed it there, and says nothing. A rate limit's hold, and a server with no
-    // GitHub repository, are said in the note's place.
+    // Something to say: an ambient network error over a cached pull request is suppressed
+    // from the header and reported through Cloud Status; an actionable failure or the
+    // checkout at the head still shows on the status line.
     failed: recorded.failed.body,
-    // A record still current whose last refresh failed: nothing will ask again by itself, so
-    // the failure ends in Retry (mb-ablv). A stale one is asked for again, and offers none.
     "failed, still current": { ...structuredClone(recorded.failed.body), state: "current" },
+    "failed, actionable": {
+      ...structuredClone(recorded.failed.body),
+      state: "current",
+      last_refresh: {
+        ...recorded.failed.body.last_refresh,
+        outcome: "gh_failed",
+      },
+    },
     "held by a rate limit": (() => {
       const body = structuredClone(recorded.current.body);
       body.state = "stale";
@@ -2861,17 +2867,17 @@ async function headerShape(page) {
     },
   };
   /** What each variant's status line says, on every tab, or null where it is not there. */
-  // A failure ends in its Details, the event log's records for it (mb-9zp5).
+  // Tier 1 suppresses ambient network_error on cached PRs; actionable errors and empty/unfetched
+  // PRs still render on the status line without inline Details.
   const STATUS = {
-    failed: "Could not reach GitHub.Details",
-    "failed, still current": "Could not reach GitHub.DetailsRetry",
+    "failed, actionable": "GitHub CLI could not complete the request.Retry",
     "a checkout at the head":
       "This checkout’s HEAD is this pull request’s head. Browse the checkout",
-    "on its way, its last refresh failed": "Could not reach GitHub.Details",
+    "on its way, its last refresh failed": "Could not reach GitHub.",
   };
   /** What each variant's status line offers as its remedy, or none (mb-ablv). */
   const REMEDY = {
-    "failed, still current": "Retry",
+    "failed, actionable": "Retry",
   };
   /** What each variant's note says when there is an issue. */
   const NOTE = {
@@ -2991,6 +2997,11 @@ async function headerShape(page) {
         assert.match(noteText, NOTE[name], `${name} ${tab}: the note`);
       }
       // The status line is there exactly while it has something to say, and says it.
+      assert.equal(
+        container.querySelector(".github-pull-details-toggle"),
+        null,
+        `${name} ${tab}: never renders an inline Details toggle`,
+      );
       assert.equal(
         status.hidden === true ? null : status.textContent,
         STATUS[name] ?? null,
@@ -3335,7 +3346,7 @@ async function statusRemedies(page) {
   const posts = [];
   /** @type {((answer: unknown) => void) | null} */
   let reply = null;
-  const mount = async (body, reader) => {
+  const mount = async (body, reader, extraSdk = {}) => {
     globalThis.document = {
       visibilityState: "visible",
       addEventListener() {},
@@ -3381,6 +3392,7 @@ async function statusRemedies(page) {
         navigation: { href: () => "/view/", async open() {} },
         sourceKind: () => "filesystem",
         icons: { toggle: "" },
+        ...extraSdk,
       },
     );
     await settle();
@@ -3391,6 +3403,11 @@ async function statusRemedies(page) {
     const remedy = container.querySelector(".github-pull-remedy");
     const note = container.querySelector(".github-pull-note");
     const waiting = remedy?.getAttribute("aria-disabled") === "true" ? " (waiting)" : "";
+    assert.equal(
+      container.querySelector(".github-pull-details-toggle"),
+      null,
+      `${what}: never renders an inline Details toggle`,
+    );
     steps.push(
       `${what}: status ${status.hidden ? "none" : `"${status.textContent}"`}; ` +
         `remedy ${remedy === null ? "none" : `${remedy.textContent}${waiting}`}; ` +
@@ -3399,9 +3416,46 @@ async function statusRemedies(page) {
         `Refresh ${handle.canRefresh() ? "may refresh it" : "has nothing to refresh"}`,
     );
   };
-  // A record still current whose last refresh failed: nothing will ask again by itself, so
-  // the failure ends in Retry.
-  const failed = { ...structuredClone(recorded.failed.body), state: "current" };
+  // Tier 1: a cached record whose last refresh hit ambient network_error suppresses the inline
+  // header banner and reports offline status through registerHealthProvider("github-pull", ...).
+  const registeredHealth = new Map();
+  const ambientFailed = { ...structuredClone(recorded.failed.body), state: "current" };
+  const ambient = await mount(ambientFailed, true, {
+    objects: {
+      registerHealthProvider(partId, fn) {
+        registeredHealth.set(partId, fn);
+        return () => {
+          if (registeredHealth.get(partId) === fn) {
+            registeredHealth.delete(partId);
+          }
+        };
+      },
+    },
+  });
+  assert(registeredHealth.has("github-pull"), "pull-page registers github-pull health provider");
+  assert.deepEqual(registeredHealth.get("github-pull")(), {
+    id: "github-pull",
+    level: "offline",
+    summary: "Could not reach GitHub.",
+    last_ok_at: ambientFailed.fetched_at,
+    refreshing: false,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
+  say(ambient, "a current record with ambient network_error");
+  ambient.handle.dispose();
+  assert.equal(registeredHealth.size, 0, "pull-page unregisters github-pull health on dispose");
+
+  // An actionable non-network failure on a cached record still renders its Retry remedy inline
+  // (without inline Details).
+  const failed = {
+    ...structuredClone(recorded.failed.body),
+    state: "current",
+    last_refresh: {
+      ...recorded.failed.body.last_refresh,
+      outcome: "gh_failed",
+    },
+  };
   const current = await mount(failed, true);
   say(current, "a current record whose last refresh failed");
   const retry = current.container.querySelector(".github-pull-remedy");
@@ -3419,8 +3473,8 @@ async function statusRemedies(page) {
   await settle();
   say(current, "the refresh runs");
   current.handle.dispose();
-  // A pull request not fetched yet, opened by a direct link after its last fetch failed: the
-  // page's word goes to the status line with the failure, and ends in Fetch.
+  // A pull request not fetched yet, opened by a direct link after its last fetch failed:
+  // Tier 2 renders one unified calm notice ending in Fetch, with no inline Details.
   const unfetched = {
     ...structuredClone(recorded.absent.body),
     last_refresh: {
@@ -3445,7 +3499,7 @@ async function statusRemedies(page) {
   say(otherVersion, "a direct link to a copy saved by another version");
   otherVersion.handle.dispose();
   const savedDataStore = require("./sdk-sandbox.js").createSdkSandbox().MetabrowserObjectStore;
-  // `newer_cache` / `unknown_cache`: status line shows Reset saved data paired with Details,
+  // `newer_cache` / `unknown_cache`: status line shows Reset saved data (no inline Details),
   // posts `{}` to cache-clear, ignores 409 body text, and triggers pull-refresh on 200.
   for (const outcome of ["newer_cache", "unknown_cache"]) {
     const cachePosts = [];
@@ -3530,7 +3584,7 @@ async function statusRemedies(page) {
     const remedy = container.querySelector(".github-pull-remedy");
     const details = container.querySelector(".github-pull-details-toggle");
     assert.equal(remedy?.textContent, "Reset saved data", `${outcome} shows Reset saved data`);
-    assert(details && !details.hidden, `${outcome} pairs Reset saved data with Details`);
+    assert.equal(details, null, `${outcome} omits inline Details toggle`);
     assert(!status.textContent.includes("SECRET_OUTCOME_DETAIL"));
     remedy.events.get("click")();
     await settle();
@@ -3551,12 +3605,9 @@ async function statusRemedies(page) {
   return steps;
 }
 
-// A Diff summary that has not arrived at the event log's late threshold, and a refresh that
-// failed, each offer the event log's Details (mb-9zp5): the owner saw a summary still loading
-// after many seconds and had no way to tell slow from stuck, nor a record of it. The reporter
-// (static/event-reports.js, run by tests/dom/event-reports-session.js) is stood in for: the
-// waits the page names, how each ends, and the records it asks the Details for are told, in
-// order, for the golden.
+// A Diff summary wait is still reported to `/api/event-log` via `eventReports.wait(...)`
+// (surfacing in the Cloud Status popover), without injecting an inline late banner or inline
+// Details toggle into the pull request header.
 async function eventLogDetails(page) {
   const told = [];
   const waits = [];
@@ -3569,12 +3620,6 @@ async function eventLogDetails(page) {
       const wait = { name, options, ended: [] };
       waits.push(wait);
       return { end: (outcome) => wait.ended.push(outcome) };
-    },
-    async showDetails(panel, query, options) {
-      told.push(
-        `Details asked for ${JSON.stringify(query)}, abortable ${options.signal !== undefined}`,
-      );
-      panel.replaceChildren("Still running: checkout._pull_job for 61.0 s");
     },
   };
   const sdk = {
@@ -3598,95 +3643,42 @@ async function eventLogDetails(page) {
     row.children.length === 1
       ? row.children[0].classes.has("github-pull-summary-pending")
         ? "the pending placeholder"
-        : row.children[0].classes.has("github-pull-summary-late")
-          ? `the late line "${row.children[0].textContent}"`
-          : row.children[0].classes.has("diff-summary")
-            ? "the summary"
-            : "another node"
+        : row.children[0].classes.has("diff-summary")
+          ? "the summary"
+          : "another node"
       : `${row.children.length} nodes`;
   const tell = (step, mounted) => told.push(`${step}: ${holds(mounted.row())}; ${waited()}`);
 
-  // A wait that runs late, its Details opened and closed, and the page left before it ends.
+  // A wait that never finishes reports to eventReports without injecting an inline late line or
+  // Details toggle, and ends as never_completed when the page is left.
   const stuck = await mountScripted(page, "", { sdk });
-  const header = stuck.row().parentNode;
   tell("mounted, the comparison not yet read", stuck);
   assert.deepEqual(
     assets.filter((name) => name === "event-reports"),
     ["event-reports"],
     "the reporter is asked for once, on demand",
   );
-  waits[0].options.onLate(10_000);
-  tell("still waiting at the late threshold", stuck);
-  const late = stuck.row().children[0];
-  assert.equal(late.getAttribute("role"), "status", "the late line is announced");
-  const toggle = late.querySelector(".github-pull-details-toggle");
-  assert.equal(toggle.tag, "button", "Details is a button, so it takes focus and Enter");
-  assert.equal(toggle.getAttribute("type"), "button");
-  assert.equal(toggle.getAttribute("aria-controls"), "github-pull-details-7");
-  const expanded = () => toggle.getAttribute("aria-expanded");
-  assert.equal(expanded(), "false");
-  toggle.events.get("click")();
-  await settle();
-  const panel = header.querySelector(".event-log-details");
-  assert.equal(header.children.at(-1), panel, "the panel is the header's last row while open");
-  assert.equal(panel.getAttribute("role"), "region");
-  assert.equal(panel.getAttribute("id"), "github-pull-details-7");
-  told.push(`Details opened: expanded ${expanded()}; the panel says "${panel.textContent}"`);
-  toggle.events.get("click")();
-  told.push(
-    `Details closed: expanded ${expanded()}; panel in the header ${panel.parentNode === header}`,
-  );
-  toggle.events.get("click")();
-  await settle();
+  assert.equal(waits[0].options.onLate, undefined, "wait does not inject an inline late banner");
+  assert.equal(stuck.container.querySelector(".github-pull-summary-late"), null);
+  assert.equal(stuck.container.querySelector(".github-pull-details-toggle"), null);
+  assert.equal(stuck.container.querySelector(".event-log-details"), null);
   stuck.handle.dispose();
-  told.push(
-    `the page left: panel in the header ${panel.parentNode === header}; expanded ${expanded()}; ${waited()}`,
-  );
+  tell("the page left before arrival", stuck);
 
-  // A wait that runs late and then ends: the summary takes the late line's place, and the
-  // Details it offered close with it.
-  waits.length = 0;
-  const slow = await mountScripted(page, "", { sdk });
-  waits[0].options.onLate(10_000);
-  tell("another page, late", slow);
-  const slowToggle = slow.row().querySelector(".github-pull-details-toggle");
-  slowToggle.events.get("click")();
-  await settle();
-  const slowPanel = slow.container.querySelector(".event-log-details");
-  await slow.idle();
-  tell("its comparison read, its Details open", slow);
-  told.push(
-    `the late line's Details: expanded ${slowToggle.getAttribute("aria-expanded")}; panel in the header ${slowPanel.parentNode !== null}`,
-  );
-  slow.handle.dispose();
-
-  // A wait that ends before its threshold is ended, and never late.
+  // A wait that completes ends ok and draws the summary cleanly.
   waits.length = 0;
   const quick = await mountScripted(page, "", { sdk });
   await quick.idle();
   tell("a page whose comparison is read at once", quick);
   quick.handle.dispose();
 
-  // A failed refresh's Details read the window before it ended, to a minute after.
+  // A failed refresh never renders an inline Details toggle or panel on the PR header.
   const failed = await mountOn(page, recorded.failed.body, "", () => "now", sdk);
   const status = failed.container.querySelector(".github-pull-status");
-  const failureToggle = status.querySelector(".github-pull-details-toggle");
-  assert.equal(failureToggle.getAttribute("data-details"), "failure");
-  told.push(
-    `a failed refresh, ended ${recorded.failed.body.last_refresh.at}: "${status.textContent}"`,
-  );
-  failureToggle.events.get("click")();
-  await settle();
-  assert.equal(failureToggle.getAttribute("aria-expanded"), "true");
+  assert.equal(failed.container.querySelector(".github-pull-details-toggle"), null);
+  assert.equal(failed.container.querySelector(".event-log-details"), null);
+  told.push(`a cached failed refresh: status hidden ${status.hidden === true}`);
   failed.handle.dispose();
-
-  // With no reporter, as on a page that cannot load it, Details says so.
-  const bare = await mountOn(page, recorded.failed.body, "", () => "now");
-  const bareToggle = bare.container.querySelector(".github-pull-details-toggle");
-  bareToggle.events.get("click")();
-  await settle();
-  told.push(`no reporter: "${bare.container.querySelector(".event-log-details").textContent}"`);
-  bare.handle.dispose();
   return told;
 }
 

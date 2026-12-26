@@ -35,7 +35,7 @@ This guide sits beside the [design system](design-system.md), whose
 | Loading | Which content is absent or receiving updates | “Loading charts” as an accessible label | [Shared progress](design-system.md#loading-states-are-shapes-not-sentences) |
 | Content advisory | A document, file, pull request, or result is partial, stale, or degraded | “This review describes an earlier version of the pull request.” | Bordered `.notice[data-severity="warning"]` beside the affected content, `role="status"` |
 | Content error | The selected content could not be opened or drawn | “Could not load this file.” | Bordered `.notice[data-severity="error"]` or the preview pane’s `.preview-error`, `role="alert"` |
-| Operational status | An action is running, paused, or failed while the view remains usable | “Could not reach GitHub. Showing the pull requests last loaded.” | Shared status area belonging to the action; navigation actions use the footer |
+| Operational status | Ambient connectivity or upstream health while local or cached content stays usable, or an actionable failure when nothing can be shown | “Could not reach GitHub.” (in Cloud Status, or inline when the view is empty) | Header **Cloud Status** (`#nav-network-btn` and `#network-status-panel`) for ambient degradation; `mb.renderInlineNotice` or the action’s status area for empty or recovery-required states |
 | Refusal | Metabrowser declines by design, and the content is safe | “This document took too long to render, so its source is shown.” | A warning, since nothing failed |
 | Confirmation | An action finished | “Link copied” | Brief status text, `role="status"` |
 
@@ -119,11 +119,17 @@ Calm and plain, and never blaming.
   other content it describes.
   The preview pane’s own failure uses `.preview-empty.preview-error` with
   `role="alert"`, which `previewErrorHtml` draws.
-- **Operations use the status area.** The action supplies its state and one available
-  remedy to the shared status renderer.
-  The renderer owns the live region, delayed progress, and action placement.
-  A navigation status sits below the scrollable list, so the list and its normal count
-  and freshness metadata remain usable.
+- **Inline notices use one builder and stay sparse.** When a view has no saved content
+  to show, saved data is corrupt or incompatible (`Reset saved data`), or setup is
+  required, render one calm notice through `mb.renderInlineNotice`
+  (`static/plugin-sdk-views.js`) or the surface’s shared notice slot with at most one
+  primary action. Navigation operations place Tier 2 status below the scrollable list so
+  counts, freshness, and rows stay usable.
+- **Ambient degradation stays in Cloud Status.** When local Git data or a cached
+  snapshot already renders, upstream connectivity, transient, and rate-limit failures
+  register via `mb.objects.registerHealthProvider` and surface in the header’s **Cloud
+  Status** control (`#nav-network-btn`) rather than painting an inline banner over
+  healthy content.
 - **One condition, one message.** When one view has several things to report, say the
   one that matters most to the reader.
 
@@ -142,13 +148,15 @@ A condition worth a message is rarely a reason to stop showing the page.
 
 Everything a message leaves out stays reachable for the people and agents who need it.
 
-- **In-page Details disclosure.** Operational-status failures rendered through the
-  shared status renderer carry a mandatory, built-in **Details** disclosure (via
-  `window.metabrowser`, version pinned by `PLUGIN_SDK_VERSION` in
-  `plugin_loader/manifest.py`) so readers keep the short sentence in front of them while
-  developers and agents can expand structured context on demand: live event-log health,
-  still-running spans, grouped failure causes and messages, latest connectivity probe
-  results, this page’s slow or unfinished work, and links to the JSON routes.
+- **Cloud Status popover.** Ambient connectivity failures, late waits, subsystem health
+  summaries, and operational diagnostics surface in the header’s **Cloud Status**
+  control (`#nav-network-btn`) and its body-portaled scrollable popover
+  (`#network-status-panel`), rather than inline **Details** log dumps inside content
+  views. Opening Cloud Status shows live subsystem status, **Check now** and **Work
+  offline** controls, a MenuMeters network activity meter, and an embedded live
+  event-log minibrowser (Errors, Timeline, By kind, Latency, and GitHub API) backed by
+  `GET /api/event-log/view/*`, alongside links to `/api/event-log/failures`, the copied
+  log command, and an **Open full logs** overlay.
 - **The route’s JSON.** A route that answers with a reader message keeps the detail
   beside it, in fields such as `detail`, `code`, and the commits and paths involved.
   The page shows only the reader field.

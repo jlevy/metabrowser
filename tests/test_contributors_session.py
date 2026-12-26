@@ -251,13 +251,19 @@ def test_review_regressions_pagination_cold_load_deep_link_errors_filter_and_id_
         "items": 0,
     }
 
-    # A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors surface `githubNotice` with Retry.
-    assert step["coldPostErrors"]["http500"]["show"] is True
-    assert step["coldPostErrors"]["http500"]["severity"] == "error"
-    assert step["coldPostErrors"]["http500"]["actionLabel"] == "Retry"
-    assert step["coldPostErrors"]["http429"]["show"] is True
-    assert step["coldPostErrors"]["http429"]["severity"] == "warning"
-    assert step["coldPostErrors"]["http429"]["actionLabel"] == "Retry"
+    # A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors stay quiet inline over
+    # healthy local Git contributors (Tier 1 -> Cloud Status health), and surface inline with
+    # Retry when there are no local rows to show (Tier 2).
+    assert step["coldPostErrors"]["http500"]["show"] is False
+    assert step["coldPostErrors"]["http500Health"]["level"] == "degraded"
+    assert step["coldPostErrors"]["http429"]["show"] is False
+    assert step["coldPostErrors"]["http429Health"]["level"] == "degraded"
+    assert step["coldPostErrors"]["emptyHttp500"]["show"] is True
+    assert step["coldPostErrors"]["emptyHttp500"]["severity"] == "error"
+    assert step["coldPostErrors"]["emptyHttp500"]["actionLabel"] == "Retry"
+    assert step["coldPostErrors"]["emptyHttp429"]["show"] is True
+    assert step["coldPostErrors"]["emptyHttp429"]["severity"] == "warning"
+    assert step["coldPostErrors"]["emptyHttp429"]["actionLabel"] == "Retry"
 
     # A5: Client-filtered `@login` search with `hasMore: true` never shows "0 of 0".
     assert step["clientFilterPagination"]["modelPagination"] == {
@@ -412,9 +418,13 @@ def test_the_mark_is_mounted_exactly_while_the_tab_waits_for_github(
 ) -> None:
     for name, story in stories.items():
         mounted = [scene["identitiesOnTheirWay"] for scene in story]
-        # It waits for an account some row lacks, until it gives up and its notice says so.
+        # It waits for an account some row lacks, until it gives up and its notice or
+        # Cloud Status health reports the failure.
         waits = [
-            waiting and len(_identities(scene)) < len(scene["rows"]) and scene["notice"] is None
+            waiting
+            and len(_identities(scene)) < len(scene["rows"])
+            and scene["notice"] is None
+            and scene.get("health") is None
             for scene, waiting in zip(story, waits_for_github(story), strict=True)
         ]
         assert mounted == waits, name
@@ -543,13 +553,17 @@ def test_an_ask_other_pages_jobs_keep_dropping_ends_as_a_job_that_never_ends_doe
         # Sent once more for each job that dropped it, when a read has shown that job ended.
         assert [post.fate for post in page_posts(scene)] == ["on its way", "joined"]
     assert len({post.targets for scene in joining for post in page_posts(scene)}) == 1
-    # Its polls are spent when one job's would be, and the tab says the same of both waits.
+    # Its polls are spent when one job's would be, and both waits surface identically via
+    # Cloud Status health (Tier 1 stays quiet inline over rendered local Git contributors).
     assert joining[-1]["asked"][-1].split()[0] == spent["asked"][-1].split()[0]
     assert joining[-2]["notice"] is None and waiting["notice"] is None
-    assert joining[-1]["notice"] == spent["notice"] and spent["notice"].endswith("[Retry]")
-    # Nothing follows either: the ask stays asked, and Retry is the reader's.
+    assert joining[-2].get("health") is None and waiting.get("health") is None
+    assert joining[-1]["notice"] is None and spent["notice"] is None
+    assert joining[-1].get("health") == spent.get("health")
+    assert spent.get("health", "").startswith("offline:")
+    # Nothing follows either: the ask stays asked, and recovery is the reader's.
     assert page_posts(after) == [] and later["asked"] == []
-    assert after["notice"] == later["notice"] == spent["notice"]
+    assert after.get("health") == later.get("health") == spent.get("health")
 
 
 def test_a_readers_refresh_that_joins_the_open_contributors_lookup_is_not_sent_again(
@@ -649,9 +663,11 @@ def test_a_server_that_stops_costs_each_view_one_request(failures: dict[str, Sto
     running = failures["the server stops while a job runs: each view's request fails once"]
     for story in (asking, running):
         *_before, stopped, later, _back = story
-        # The tab says so and offers Retry, and nothing is requested until someone acts.
-        assert stopped["notice"] is not None and stopped["notice"].endswith("[Retry]")
-        assert later["asked"] == [] and later["notice"] == stopped["notice"]
+        # Tier 1 suppresses the inline banner over rendered local Git rows and reports
+        # disconnection to Cloud Status; nothing is requested until someone acts.
+        assert stopped["notice"] is None
+        assert stopped.get("health", "").startswith("offline:")
+        assert later["asked"] == [] and later.get("health") == stopped.get("health")
         assert not later["identitiesOnTheirWay"]
     # Overview's ask, and the tab's, which Overview's failure made way for.
     assert (len(lost_reads(asking[1])), len(_unjudged(asking[1]))) == (0, 2)

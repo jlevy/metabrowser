@@ -61,6 +61,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null
@@ -83,6 +85,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null
@@ -104,6 +108,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null
@@ -129,6 +135,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": true,
           "help": null,
           "failureAt": null
@@ -166,6 +174,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": true,
           "help": null,
           "failureAt": null
@@ -216,6 +226,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": true,
           "help": null,
           "failureAt": null
@@ -252,6 +264,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "working",
           "text": "Fetching pull requests…",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null
@@ -295,6 +309,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null,
@@ -326,6 +342,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null,
@@ -357,6 +375,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null,
@@ -394,6 +414,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null,
@@ -434,6 +456,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "connected",
           "text": "",
+          "summary": "",
+          "outcome": null,
           "canRefresh": false,
           "help": null,
           "failureAt": null,
@@ -468,6 +492,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "paused",
           "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
+          "summary": "Could not save the GitHub update.",
+          "outcome": "cache_unwritable",
           "canRefresh": true,
           "help": null,
           "action": "retry",
@@ -483,9 +509,7 @@ $ node tests/dom/github-pulls-panel-session.js
             "label": "Retry",
             "disabled": false
           },
-          "details": {
-            "at": "2026-09-17T12:01:01Z"
-          }
+          "details": null
         },
         "live": "Could not save the GitHub update. Showing the pull requests last loaded.",
         "rowsHeld": 100,
@@ -511,6 +535,8 @@ $ node tests/dom/github-pulls-panel-session.js
         "connection": {
           "state": "paused",
           "text": "Could not save the GitHub update. Showing the pull requests last loaded.",
+          "summary": "Could not save the GitHub update.",
+          "outcome": "cache_unwritable",
           "canRefresh": true,
           "help": null,
           "action": "retry",
@@ -526,9 +552,7 @@ $ node tests/dom/github-pulls-panel-session.js
             "label": "Retry",
             "disabled": false
           },
-          "details": {
-            "at": "2026-09-17T12:01:01Z"
-          }
+          "details": null
         },
         "live": "Could not save the GitHub update. Showing the pull requests last loaded.",
         "rowsHeld": 102,
@@ -734,17 +758,17 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "refused unknown_cache": []
   },
   "failures": {
-    "newer_cache": "absent | failed | activate:Reset saved data | details=true | Saved GitHub data was written by a newer version of Metabrowser.",
-    "unknown_cache": "absent | failed | activate:Reset saved data | details=true | Saved GitHub data could not be verified for this version of Metabrowser.",
-    "not_logged_in": "current | degraded | activate:Retry | details=true | Run gh auth login --hostname github.com to sign in to GitHub. Showing the pull requests last loaded.",
-    "gh_too_old": "current | degraded | link:Update GitHub CLI | details=true | GitHub CLI needs an update. Showing the pull requests last loaded.",
-    "not_found_or_private": "current | degraded | activate:Retry | details=true | GitHub could not find this repository or grant access to it. Showing the pull requests last loaded.",
-    "network_error": "current | degraded | activate:Retry | details=true | Could not reach GitHub. Showing the pull requests last loaded.",
-    "gh_failed": "current | degraded | activate:Retry | details=true | GitHub CLI could not complete the request. Showing the pull requests last loaded.",
-    "account_changed": "stale | degraded | activate:Retry | details=true | Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
-    "gh_missing": "current | degraded | link:Install GitHub CLI | details=true | GitHub CLI is not installed. Showing the pull requests last loaded.",
-    "cache_unwritable": "current | degraded | activate:Retry | details=true | Could not save the GitHub update. Showing the pull requests last loaded.",
-    "rate_limited": "current | degraded | none | details=true | GitHub rate limit reached. Next attempt after 9/18/26, 12:00 AM. Showing the pull requests last loaded."
+    "newer_cache": "absent | failed | activate:Reset saved data | Saved GitHub data was written by a newer version of Metabrowser.",
+    "unknown_cache": "absent | failed | activate:Reset saved data | Saved GitHub data could not be verified for this version of Metabrowser.",
+    "not_logged_in": "current | degraded | activate:Retry | Run gh auth login --hostname github.com to sign in to GitHub. Showing the pull requests last loaded.",
+    "gh_too_old": "current | degraded | link:Update GitHub CLI | GitHub CLI needs an update. Showing the pull requests last loaded.",
+    "not_found_or_private": "current | degraded | activate:Retry | GitHub could not find this repository or grant access to it. Showing the pull requests last loaded.",
+    "network_error": "current | health:offline | Could not reach GitHub.",
+    "gh_failed": "current | degraded | activate:Retry | GitHub CLI could not complete the request. Showing the pull requests last loaded.",
+    "account_changed": "stale | degraded | activate:Retry | Your GitHub CLI account changed; retry to load it again. Showing the pull requests last loaded.",
+    "gh_missing": "current | degraded | link:Install GitHub CLI | GitHub CLI is not installed. Showing the pull requests last loaded.",
+    "cache_unwritable": "current | degraded | activate:Retry | Could not save the GitHub update. Showing the pull requests last loaded.",
+    "rate_limited": "current | health:degraded | GitHub rate limit reached. Next attempt after 9/18/26, 12:00 AM."
   },
   "hostile": {
     "number": 7,
@@ -1169,7 +1193,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
   },
   "operationalVisibility": {
     "hiddenWhileAway": true,
-    "returned": "Could not reach GitHub. Showing the pull requests last loaded.",
+    "returned": "GitHub CLI could not complete the request. Showing the pull requests last loaded.",
     "unchangedRead": 304,
     "disposed": true
   },
@@ -1250,7 +1274,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "an age, before": "2h",
     "an age, two hours on": "4h",
     "rows built to tell it": 0,
-    "a passive retry over cached rows breathes the announced outage, with no spinner": "Could not reach GitHub. Showing the pull requests last loaded.",
+    "a passive retry over cached rows breathes the announced outage, with no spinner": "GitHub CLI could not complete the request. Showing the pull requests last loaded.",
     "operational recovery": {
       "heldRows": 102,
       "browserFailure": {

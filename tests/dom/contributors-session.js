@@ -1464,11 +1464,28 @@ async function main() {
         (eventListeners.get("metabrowser:pin-changed")?.size ?? 0);
       const listenersBeforeMount = countViewListeners();
 
-      const handle = await viewMod.renderContributorsView(container, { path: "" }, viewMb, {
-        isGithub: true,
-        pagePath: "/view/",
-        debounceMs: 0,
-      });
+      const healthProviders = new Map();
+      const observedStore = {
+        ...store,
+        registerHealthProvider(partId, fn) {
+          healthProviders.set(partId, fn);
+          return () => {
+            if (healthProviders.get(partId) === fn) {
+              healthProviders.delete(partId);
+            }
+          };
+        },
+      };
+      const handle = await viewMod.renderContributorsView(
+        container,
+        { path: "" },
+        Object.assign(Object.create(viewMb), { objects: observedStore }),
+        {
+          isGithub: true,
+          pagePath: "/view/",
+          debounceMs: 0,
+        },
+      );
       await handle.ready;
       await new Promise((r) => setTimeout(r, 20));
       await turn();
@@ -1549,9 +1566,19 @@ async function main() {
           .querySelector(".folder-contributors-profile")
           ?.getAttribute("data-selected-contributor") ?? null;
 
+      assert.equal(
+        healthProviders.get("folder.contributors")?.()?.level,
+        "online",
+        "mounted Contributors view on GitHub root should register folder.contributors health provider",
+      );
       // Deactivating tab restores default counterpart; disposing cleans up cleanly.
       activeListener?.(false);
       handle.dispose();
+      assert.equal(
+        healthProviders.has("folder.contributors"),
+        false,
+        "disposing Contributors view must unregister folder.contributors health provider",
+      );
       const listenersLeakedAfterDispose = countViewListeners() - listenersBeforeMount;
       const githubCounterpartCalls = [...counterpartCalls];
 
@@ -1574,13 +1601,21 @@ async function main() {
         },
         gitPollIntervalMs: 5,
       });
+      const localHealthProviders = new Map();
+      const localObservedStore = {
+        ...localStore,
+        registerHealthProvider(partId, fn) {
+          localHealthProviders.set(partId, fn);
+          return () => localHealthProviders.delete(partId);
+        },
+      };
       const localContainer = doc.createElement("div");
       doc.body.append(localContainer);
       const localHandle = await viewMod.renderContributorsView(
         localContainer,
         { path: "" },
         Object.assign(Object.create(viewMb), {
-          objects: localStore,
+          objects: localObservedStore,
           navigation: {
             current: () => ({ path: "", fragment: "" }),
             open: async () => {},
@@ -1592,6 +1627,11 @@ async function main() {
       await localHandle.ready;
       await new Promise((r) => setTimeout(r, 20));
       await turn();
+      assert.equal(
+        localHealthProviders.size,
+        0,
+        "local-only Contributors view must not register remote health providers",
+      );
       const localGithubCalls = localApiLog.filter((u) => u.includes("/api/plugin/github/"));
       const localNoticeCount = localContainer.querySelectorAll(".notice").length;
       const localRowCount = localContainer.querySelectorAll(".folder-contributors-row").length;
@@ -1660,17 +1700,34 @@ async function main() {
     };
     const a1Desc = model.describeContributorsView(layer1Page, null, {}, { isGithub: false });
 
-    // A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors surface `githubNotice`.
+    // A4: Cold-cache POST HTTP 500 and HTTP 429 `too_many` errors follow the Two-Tier Error UX
+    // Grammar: suppressed inline over healthy local Git contributors (with Cloud Status health),
+    // and preserved inline with Retry when no local Git contributor rows render.
     const err500 = Object.assign(new Error("POST failed (500)"), { status: 500, code: null });
     const err429 = Object.assign(new Error("POST failed (429)"), { status: 429, code: "too_many" });
-    const a4Notice500 = model.describeContributorsView(
+    const a4Desc500 = model.describeContributorsView(
       layer1Page,
       coldGh,
       {},
       { isGithub: true, ghError: err500 },
-    ).githubNotice;
-    const a4Notice429 = model.describeContributorsView(
+    );
+    const a4Desc429 = model.describeContributorsView(
       layer1Page,
+      coldGh,
+      {},
+      { isGithub: true, ghError: err429 },
+    );
+    const a4Notice500 = a4Desc500.githubNotice;
+    const a4Notice429 = a4Desc429.githubNotice;
+    const emptyLayer1Page = { ...layer1Page, rows: [] };
+    const a4EmptyNotice500 = model.describeContributorsView(
+      emptyLayer1Page,
+      coldGh,
+      {},
+      { isGithub: true, ghError: err500 },
+    ).githubNotice;
+    const a4EmptyNotice429 = model.describeContributorsView(
+      emptyLayer1Page,
       coldGh,
       {},
       { isGithub: true, ghError: err429 },
@@ -1933,11 +1990,28 @@ async function main() {
         mountCounterpart: async () => null,
       });
 
-      const handle = await viewMod.renderContributorsView(container, { path: "" }, viewMb, {
-        isGithub: true,
-        pagePath: "/view/",
-        debounceMs: 0,
-      });
+      const healthProviders = new Map();
+      const observedStore = {
+        ...store,
+        registerHealthProvider(partId, fn) {
+          healthProviders.set(partId, fn);
+          return () => {
+            if (healthProviders.get(partId) === fn) {
+              healthProviders.delete(partId);
+            }
+          };
+        },
+      };
+      const handle = await viewMod.renderContributorsView(
+        container,
+        { path: "" },
+        Object.assign(Object.create(viewMb), { objects: observedStore }),
+        {
+          isGithub: true,
+          pagePath: "/view/",
+          debounceMs: 0,
+        },
+      );
       await handle.ready;
       await new Promise((r) => setTimeout(r, 60));
       await turn();
@@ -2086,7 +2160,11 @@ async function main() {
         failedIdentities,
         coldPostErrors: {
           http500: a4Notice500,
+          http500Health: a4Desc500.githubHealth,
           http429: a4Notice429,
+          http429Health: a4Desc429.githubHealth,
+          emptyHttp500: a4EmptyNotice500,
+          emptyHttp429: a4EmptyNotice429,
           newerCache: newerCacheNotice,
         },
         clientFilterPagination: {

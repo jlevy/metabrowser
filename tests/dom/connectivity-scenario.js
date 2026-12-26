@@ -2212,8 +2212,20 @@ async function scenarioSourceFreshness() {
   };
   currentTag = '"s3"';
   await harness.advance(freshness.FAST_POLL_MS);
-  assert.equal(paints.at(-1)?.tone, "warning");
-  assert.equal(paints.at(-1)?.detail, "The origin could not be read.");
+  // Tier 1: ambient mirror refresh failure is suppressed from the inline footer while cached
+  // content stays visible, and reported through the Cloud Status health provider instead.
+  assert.equal(paints.at(-1)?.visible, false);
+  assert.deepEqual(
+    { ...controller.health() },
+    {
+      id: "source-freshness",
+      level: "offline",
+      summary: "The origin could not be read.",
+      last_ok_at: currentStatus.last_fetch_at,
+      refreshing: false,
+      dependsOnRemote: true,
+    },
+  );
   const upstreamBeforeSlowPoll = harness.upstreamCount();
   await harness.advance(freshness.SLOW_POLL_MS);
   assert.equal(
@@ -2638,15 +2650,23 @@ async function scenarioGithubPullsPanel() {
   assert.equal(controller.snapshot().rows, 102);
   assert.equal(lastModel?.connection?.state, "connected");
 
-  // 2. Plane B goes offline: returning to the tab polls GET pulls and surfaces network_error while cached rows remain filterable locally.
+  // 2. Plane B goes offline: returning to the tab polls GET pulls and routes network_error
+  // to the Cloud Status health provider (suppressing the inline banner over cached rows)
+  // while cached rows remain filterable locally.
   harness.setPlaneB("offline");
   controller.onVisibilityChange();
   await harness.settle();
   assert.equal(lastModel?.connection?.state, "paused");
-  assert.equal(
-    lastModel?.operation?.text,
-    "Could not reach GitHub. Showing the pull requests last loaded.",
-  );
+  assert.equal(lastModel?.operation, null);
+  assert.deepEqual(controller.health(), {
+    id: "github-pulls",
+    level: "offline",
+    summary: "Could not reach GitHub.",
+    last_ok_at: recorded["failed network_error"].body.fetched_at,
+    refreshing: false,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
   const upstreamBeforeFilter = harness.upstreamCount();
   controller.setFilter("open");
   await harness.settle();

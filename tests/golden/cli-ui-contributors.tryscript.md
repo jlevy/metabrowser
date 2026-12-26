@@ -195,7 +195,7 @@ $ node tests/dom/contributors-session.js
             "Alice Personal: unknown"
           ],
           "onTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]"
+          "notice": "Waiting before asking GitHub again. Next attempt after 12/9/24, 12:01 AM. [Retry]"
         },
         "notOnGitHub": [
           "Alice Work: unknown",
@@ -425,13 +425,37 @@ $ node tests/dom/contributors-session.js
       },
       "coldPostErrors": {
         "http500": {
+          "show": false,
+          "severity": null,
+          "message": null,
+          "actionLabel": null
+        },
+        "http500Health": {
+          "level": "degraded",
+          "summary": "Could not load GitHub contributor profiles; showing local Git data.",
+          "resetAt": null,
+          "refreshing": false
+        },
+        "http429": {
+          "show": false,
+          "severity": null,
+          "message": null,
+          "actionLabel": null
+        },
+        "http429Health": {
+          "level": "degraded",
+          "summary": "GitHub rate limit reached.",
+          "resetAt": null,
+          "refreshing": false
+        },
+        "emptyHttp500": {
           "show": true,
           "severity": "error",
           "message": "Could not load GitHub contributor profiles; showing local Git data.",
           "actionLabel": "Retry",
           "actionKind": "retry"
         },
-        "http429": {
+        "emptyHttp429": {
           "show": true,
           "severity": "warning",
           "message": "GitHub rate limit reached.",
@@ -897,7 +921,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]"
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable."
         },
         {
           "when": "a second before the backoff lifts",
@@ -909,7 +934,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]"
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable."
         },
         {
           "when": "the backoff lifts",
@@ -1176,7 +1202,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data."
         },
         {
           "when": "ten seconds later",
@@ -1190,7 +1217,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data."
         }
       ]
     },
@@ -1225,7 +1253,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data."
         },
         {
           "when": "ten seconds later",
@@ -1237,7 +1266,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data."
         }
       ]
     },
@@ -1258,10 +1288,11 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]"
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data."
         },
         {
-          "when": "the server is back and GitHub is not: the reader presses Retry",
+          "when": "the server is back and GitHub is not: the reader refreshes",
           "inView": true,
           "asked": [
             "+0.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
@@ -1275,7 +1306,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]"
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable."
         },
         {
           "when": "the backoff lifts",
@@ -1318,7 +1350,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]"
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:00 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable."
         },
         {
           "when": "the page's clock passes the hold's time, the server's has not",
@@ -1332,7 +1365,8 @@ $ node tests/dom/contributors-session.js identities
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]"
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:00 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable."
         },
         {
           "when": "the server's clock passes it",
@@ -1420,7 +1454,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]",
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data.",
           "overview": [
             "Alice",
             "Bob"
@@ -1436,7 +1471,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]",
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data.",
           "overview": [
             "Alice",
             "Bob"
@@ -1521,7 +1557,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]",
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data.",
           "overview": [
             "Alice",
             "Bob"
@@ -1537,14 +1574,15 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "Could not load GitHub contributor profiles; showing local Git data. [Retry]",
+          "notice": null,
+          "health": "offline: Could not load GitHub contributor profiles; showing local Git data.",
           "overview": [
             "Alice",
             "Bob"
           ]
         },
         {
-          "when": "the server is back, and the reader presses Retry",
+          "when": "the server is back, and the reader refreshes",
           "inView": true,
           "asked": [
             "+62.00s POST {\"sample_oids\":[\"a11ce00\",\"b0b0000\",\"fae0000\"],\"retry\":true} -> started",
@@ -1586,7 +1624,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1606,7 +1645,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1627,7 +1667,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1680,7 +1721,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1700,7 +1742,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"
@@ -1721,7 +1764,8 @@ $ node tests/dom/contributors-session.js failures
             "Fae"
           ],
           "identitiesOnTheirWay": false,
-          "notice": "GitHub is temporarily unavailable. [Retry]",
+          "notice": "Waiting before asking GitHub again. Next attempt after 3:01 PM. [Retry]",
+          "health": "degraded: GitHub is temporarily unavailable.",
           "overview": [
             "Alice",
             "Bob"

@@ -673,7 +673,7 @@ def test_operational_status_keeps_one_scoped_owner_and_recovery_focus() -> None:
     visibility = story["operationalVisibility"]
     assert visibility["hiddenWhileAway"] and visibility["disposed"]
     assert visibility["unchangedRead"] == 304
-    assert "Could not reach GitHub." in visibility["returned"]
+    assert "GitHub CLI could not complete the request." in visibility["returned"]
     recovery = story["paint"]["operational recovery"]
     assert recovery["heldRows"] > 0
     assert recovery["browserFailure"] == {

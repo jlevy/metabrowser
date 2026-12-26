@@ -1133,31 +1133,30 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "the diff plugin's assets not loading: The switch request failed.; asked nothing",
             "the switch module not loading: The switch request failed.; asked nothing",
         ],
-        # The Diff summary's wait, which the event log hears of only if it runs late: at the
-        # late threshold the placeholder says how long it has waited and offers Details, whose
-        # panel reads this page's records; leaving ends the wait never_completed, a summary
-        # that arrives ends it ok and closes the panel, and a failed refresh's Details read the
-        # failures around when it ended (mb-9zp5).
+        # The Diff summary's wait still reports into `/api/event-log` via `eventReports.wait`
+        # (surfacing in the Cloud Status popover), with no inline late banner or Details toggle.
         "eventLogDetails": _event_log_details_steps(),
-        # The page has no Refresh of its own (mb-ablv): a status line that says what to retry
-        # or fetch ends in its remedy, which waits, muted, until the refresh it asked for runs.
+        # The page has no Refresh of its own (mb-ablv): ambient connectivity failures over a
+        # cached record route to Cloud Status; actionable failures and unfetched PRs render one
+        # calm status line with a single remedy and no inline Details toggle.
         "statusRemedies": [
-            'a current record whose last refresh failed: status "Could not reach '
-            'GitHub.DetailsRetry"; remedy Retry; note none; asked nothing; Refresh may '
-            "refresh it",
-            'Retry pressed, its refresh not yet started: status "Could not reach '
-            'GitHub.DetailsRetry"; remedy Retry (waiting); note none; asked POST '
+            "a current record with ambient network_error: status none; remedy none; note none; "
+            "asked nothing; Refresh may refresh it",
+            'a current record whose last refresh failed: status "GitHub CLI could not complete '
+            'the request.Retry"; remedy Retry; note none; asked nothing; Refresh may refresh it',
+            'Retry pressed, its refresh not yet started: status "GitHub CLI could not complete '
+            'the request.Retry"; remedy Retry (waiting); note none; asked POST '
             '/api/plugin/github/pull-refresh {"number":8,"retry":true}; Refresh has '
             "nothing to refresh",
-            'Retry pressed again while it waits: status "Could not reach GitHub.DetailsRetry"; '
-            "remedy Retry (waiting); note none; asked nothing; Refresh has nothing to "
-            "refresh",
+            'Retry pressed again while it waits: status "GitHub CLI could not complete the '
+            'request.Retry"; remedy Retry (waiting); note none; asked nothing; Refresh has '
+            "nothing to refresh",
             "the refresh runs: status none; remedy none; note shown; asked nothing; Refresh "
             "has nothing to refresh",
             'a direct link to a pull request whose fetch failed: status "This pull request has '
-            'not been fetched yet.Could not reach GitHub.DetailsFetch"; remedy Fetch; note '
+            'not been fetched yet. Could not reach GitHub.Fetch"; remedy Fetch; note '
             "none; asked nothing; Refresh may refresh it",
-            'Fetch pressed: status "Could not reach GitHub.Details"; '
+            'Fetch pressed: status "Could not reach GitHub."; '
             "remedy none; note shown; asked POST /api/plugin/github/pull-refresh "
             '{"number":7,"retry":true,"wait_core":true}; Refresh has nothing to refresh',
             'a direct link to a copy saved by another version: status "The saved copy of this '
@@ -1169,26 +1168,11 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
 
 def _event_log_details_steps() -> list[str]:
     wait = 'githubPull:diffSummary {"number":7} timed from its start'
-    late = 'the late line "The summary of changes has not arrived after 10 s. Details"'
-    asked = 'Details asked for {"client":"k3v9q2zx","since":null,"until":null}, abortable true'
     return [
         f"mounted, the comparison not yet read: the pending placeholder; {wait} running",
-        f"still waiting at the late threshold: {late}; {wait} running",
-        asked,
-        "Details opened: expanded true; the panel says "
-        '"Still running: checkout._pull_job for 61.0 s"',
-        "Details closed: expanded false; panel in the header false",
-        asked,
-        f"the page left: panel in the header false; expanded false; {wait} ended never_completed",
-        f"another page, late: {late}; {wait} running",
-        asked,
-        f"its comparison read, its Details open: the summary; {wait} ended ok",
-        "the late line's Details: expanded false; panel in the header false",
+        f"the page left before arrival: the pending placeholder; {wait} ended never_completed",
         f"a page whose comparison is read at once: the summary; {wait} ended ok",
-        'a failed refresh, ended 2026-09-17T12:30:00Z: "Could not reach GitHub.Details"',
-        'Details asked for {"client":"k3v9q2zx","since":"2026-09-17T11:30:00Z",'
-        '"until":"2026-09-17T12:31:00Z"}, abortable true',
-        'no reporter: "The event log is not available here."',
+        "a cached failed refresh: status hidden true",
     ]
 
 

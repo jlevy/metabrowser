@@ -1417,10 +1417,14 @@
         return;
       }
       mountingMinibrowser = true;
-      const loadingNode =
-        typeof mb?.createLoadingProgress === "function"
-          ? mb.createLoadingProgress("missing", "Loading activity logs")
-          : makeEl(doc, "div", "notice", ["Loading activity logs"]);
+      let loadingNode;
+      if (typeof mb?.createLoadingProgress === "function") {
+        loadingNode = mb.createLoadingProgress("missing", "Loading activity logs");
+      } else {
+        loadingNode = makeEl(doc, "div", "notice");
+        loadingNode.setAttribute("role", "status");
+        loadingNode.setAttribute("aria-label", "Loading activity logs");
+      }
       eventLogSlot.replaceChildren(loadingNode);
       try {
         const mod = await loadEventLogExports();
@@ -1462,10 +1466,14 @@
       if (!fetchImpl) {
         return;
       }
-      const loadingNode =
-        typeof mb?.createLoadingProgress === "function"
-          ? mb.createLoadingProgress("missing", "Loading GitHub API summary")
-          : makeEl(doc, "div", "notice", ["Loading GitHub API summary"]);
+      let loadingNode;
+      if (typeof mb?.createLoadingProgress === "function") {
+        loadingNode = mb.createLoadingProgress("missing", "Loading GitHub API summary");
+      } else {
+        loadingNode = makeEl(doc, "div", "notice");
+        loadingNode.setAttribute("role", "status");
+        loadingNode.setAttribute("aria-label", "Loading GitHub API summary");
+      }
       githubSlot.replaceChildren(loadingNode);
       try {
         const response = await fetchImpl(GH_REQUESTS_ROUTE, {
@@ -1693,11 +1701,14 @@
       bodyEl.replaceChildren(fullNav, fullHost);
 
       let closed = false;
-      /** @param {Event} event */
-      const onKeydown = (event) => {
-        const key = /** @type {KeyboardEvent} */ (event);
-        if (key.key === "Escape") {
-          key.preventDefault();
+      /** @param {Event} rawEvent */
+      const onKeydown = (rawEvent) => {
+        const event = /** @type {KeyboardEvent} */ (rawEvent);
+        if (event.altKey || event.ctrlKey || event.metaKey) {
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
           cleanup();
         }
       };
@@ -1806,26 +1817,29 @@
     const onOpenFullClick = () => {
       void openFullLogsOverlay();
     };
-    /** @param {Event} event */
-    const onTabBarKeydown = (event) => {
-      const keyEvent = /** @type {KeyboardEvent} */ (event);
+    /** @param {Event} rawEvent */
+    const onTabBarKeydown = (rawEvent) => {
+      const event = /** @type {KeyboardEvent} */ (rawEvent);
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
       const visibleTabs = [...tabButtons.entries()];
       const index = visibleTabs.findIndex(([id]) => id === activeTab);
       if (index < 0) {
         return;
       }
       let nextIndex = -1;
-      if (keyEvent.key === "ArrowRight") {
+      if (event.key === "ArrowRight") {
         nextIndex = (index + 1) % visibleTabs.length;
-      } else if (keyEvent.key === "ArrowLeft") {
+      } else if (event.key === "ArrowLeft") {
         nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length;
-      } else if (keyEvent.key === "Home") {
+      } else if (event.key === "Home") {
         nextIndex = 0;
-      } else if (keyEvent.key === "End") {
+      } else if (event.key === "End") {
         nextIndex = visibleTabs.length - 1;
       }
       if (nextIndex >= 0) {
-        keyEvent.preventDefault();
+        event.preventDefault();
         const [nextId, nextBtn] = visibleTabs[nextIndex];
         selectTab(nextId);
         nextBtn.focus?.();

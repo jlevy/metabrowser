@@ -264,6 +264,18 @@ const FAILURES = Object.freeze({
 });
 const REFRESH_FAILED = "Could not refresh the list.";
 const WATCH_SETUP_RETRY_MS = 120_000;
+/**
+ * Ambient connectivity and rate-limit outcomes: when cached pull requests are already
+ * displayed, these are suppressed from the inline operational banner and surfaced via
+ * `mb.objects.registerHealthProvider("github-pulls", ...)`.
+ */
+export const AMBIENT_PULLS_OUTCOMES = new Set([
+  "offline",
+  "network_error",
+  "rate_limited",
+  "github_unavailable",
+  "timeout",
+]);
 
 const NO_GITHUB = "This server serves no GitHub repository.";
 // A checkout's tab is drawn for an `origin` on github.com that the plugin's grammar may still
@@ -334,6 +346,7 @@ const CHECKOUT_NOT_LISTED =
  *   countSummary: {total: MetabrowserCountParts, scope: MetabrowserCountParts | null} | null,
  *   catalogReady: boolean,
  *   connection: {state: "working" | "connected" | "paused" | "unavailable", text: string,
+ *     summary?: string, outcome?: string | null,
  *     canRefresh: boolean, retrying?: true, refreshing?: true, help: "install" | "update" | null,
  *     action?: RefreshOutcomePolicy["action"], failureAt: string | null} | null,
  *   operation: MetabrowserOperationalStatus | null,
@@ -474,7 +487,8 @@ function watchPaused(envelope) {
 
 /**
  * Typed operational state for the shared navigation surface. Content advisories never
- * enter it, and a healthy refresh clears it without clearing the list.
+ * enter it, ambient connectivity/rate-limit issues over cached rows belong to Cloud Status
+ * (`describePullsHealth`), and a healthy refresh clears it without clearing the list.
  * @param {PullsModel["connection"]} connection
  * @param {boolean} holding
  * @returns {MetabrowserOperationalStatus | null}
@@ -487,6 +501,11 @@ export function describeOperationalStatus(connection, holding) {
     connection.state === "connected" ||
     connection.text === ""
   ) {
+    return null;
+  }
+  // Tier 1: when cached pull requests are already visible, ambient connectivity or
+  // rate-limit degradation surfaces in Cloud Status instead of an inline error banner.
+  if (holding && AMBIENT_PULLS_OUTCOMES.has(connection.outcome ?? "")) {
     return null;
   }
   const busy = connection.retrying === true || connection.refreshing === true;
@@ -521,8 +540,70 @@ export function describeOperationalStatus(connection, holding) {
                 disabled: !connection.canRefresh,
               }
             : null,
-    details: { at: connection.failureAt },
+    details: null,
   };
+}
+
+/**
+ * Project a Pulls list model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-pulls", ...)`. Pure.
+ *
+ * @param {PullsModel | null} model
+ * @param {PullsEnvelope | null} [envelope]
+ */
+export function describePullsHealth(model, envelope = null) {
+  if (model === null) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.empty === NO_GITHUB || model.empty === CHECKOUT_NOT_LISTED) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const conn = model.connection;
+  const lastOkAt = envelope?.fetched_at ?? null;
+  const resetAt = envelope?.last_refresh?.reset_at ?? null;
+  const refreshing =
+    conn?.refreshing === true || conn?.retrying === true || conn?.state === "working";
+  if (conn === null || conn.state === "connected" || conn.state === "working") {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  const outcome = conn.outcome ?? null;
+  const level =
+    outcome === "offline" || outcome === "network_error" || outcome === "timeout"
+      ? "offline"
+      : "degraded";
+  return Object.freeze({
+    id: "github-pulls",
+    level: /** @type {"online" | "degraded" | "offline"} */ (level),
+    summary: conn.summary ?? conn.text,
+    last_ok_at: lastOkAt,
+    refreshing,
+    reset_at: resetAt,
+    dependsOnRemote: true,
+  });
 }
 
 /**
@@ -618,6 +699,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: online ? (working ? "working" : "unavailable") : "paused",
       text: online ? (working ? FETCHING : (page.error ?? "")) : "Offline.",
+      summary: online ? (working ? "" : (page.error ?? "")) : "Offline.",
+      outcome: online ? null : "offline",
       canRefresh: online && !working,
       help: null,
       failureAt: null,
@@ -649,6 +732,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "paused",
       text: `Offline.${cached}`,
+      summary: "Offline.",
+      outcome: "offline",
       canRefresh: false,
       help: null,
       failureAt: null,
@@ -657,6 +742,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "unavailable",
       text: page.error + cached,
+      summary: page.error,
+      outcome: null,
       canRefresh: !heldByRate && !asking,
       help: null,
       failureAt: failure?.action === "reset_data" ? failure.at : null,
@@ -667,6 +754,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "paused",
       text: failure.text + cached,
+      summary: failure.text,
+      outcome: failure.outcome,
       canRefresh: !heldByRate && !asking,
       help: failure.help,
       action: failure.action,
@@ -677,6 +766,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "working",
       text: FETCHING,
+      summary: "",
+      outcome: null,
       canRefresh: false,
       help: null,
       failureAt: null,
@@ -685,6 +776,8 @@ export function describePulls(envelope, page) {
     model.connection = {
       state: "connected",
       text: "",
+      summary: "",
+      outcome: null,
       canRefresh: !working,
       help: null,
       failureAt: null,
@@ -694,8 +787,11 @@ export function describePulls(envelope, page) {
   if (page.refreshingRows !== undefined && page.refreshingRows.length > 0) {
     model.refreshingRows = page.refreshingRows;
   }
-  model.live = model.connection.state === "connected" ? model.listName : model.connection.text;
   model.operation = describeOperationalStatus(model.connection, holding);
+  model.live =
+    model.connection.state === "connected" || (holding && model.operation === null)
+      ? model.listName
+      : model.connection.text;
   const belowTotal = envelope.total === null || page.rows.length < envelope.total;
   const providerMayHaveMore =
     !envelope.complete &&
@@ -4873,6 +4969,8 @@ export function createPullsController(deps, options = {}) {
     },
     /** A returning tab restores its status even when its unchanged model needs no paint. */
     operation: () => (disposed ? null : model().operation),
+    /** Cloud Status subsystem snapshot for `registerHealthProvider("github-pulls", ...)`. */
+    health: () => describePullsHealth(disposed ? null : model(), disposed ? null : held().envelope),
     snapshot: () => ({
       filter,
       current,
@@ -7108,6 +7206,7 @@ export function mountPullsPanel(container, ctx, mb) {
     }),
     refreshParts?.provideTooltip?.("page", () => refreshPage()?.refreshDetail?.() ?? null),
     refreshParts?.provideTooltip?.("pulls", controller.refreshDetail),
+    mb.objects?.registerHealthProvider?.("github-pulls", () => controller.health()),
   ];
   // The state chips are situational: through the SDK's shortcut surface each takes a number,
   // 1 to 9, from its place among the screen's numbered controls, so the panel picks no digit,
