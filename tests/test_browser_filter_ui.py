@@ -1405,10 +1405,16 @@ def test_the_navigation_column_shares_one_left_inset() -> None:
     css = _read("styles.css")
     assert "--pane-header-padding-x: 12px;" in css
 
-    # The tab bar subtracts the tab's own padding rather than adding to it.
+    # The tab bar subtracts the tab's own contextual horizontal padding rather than adding
+    # to it, so the first tab label stays locked to the column inset at every pane width.
+    tab_bar_start = css.index(".tab-bar {")
+    tab_bar_block = css[tab_bar_start : css.index("}", tab_bar_start)]
+    assert "--tab-padding-x: var(--file-tab-padding-x);" in tab_bar_block
     nav_tab_start = css.index(".tab-bar.nav-tab-bar {")
     nav_tab_block = css[nav_tab_start : css.index("}", nav_tab_start)]
-    assert "calc(var(--pane-header-padding-x) - var(--file-tab-padding-x))" in nav_tab_block
+    assert "calc(var(--pane-header-padding-x) - var(--tab-padding-x))" in nav_tab_block
+    assert "@container tab-host (width < 480px)" in css
+    assert "clamp(var(--tab-compact-padding-x), 2.5cqi, var(--file-tab-padding-x))" in css
 
     # Tree row: 10px padding + 2px selection bar = the same 12px at the top
     # level, plus one --tree-indent per level of nesting. The depth is in the

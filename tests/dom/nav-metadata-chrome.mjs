@@ -494,18 +494,75 @@ try {
       verdict.failures.slice(0, 6).join("\n"),
     );
     check(
-      `the tab bar, ${set} fonts: wraps at the narrowest pane, Issues and Commits under Files and Pulls`,
+      `the tab bar, ${set} fonts: wraps at the narrowest pane, Commits under Files, Pulls, and Issues`,
       JSON.stringify(
         linesOf(tabs.rows.find((row) => row.width === NARROWEST)).map((l) =>
           l.units.map((u) => u.name),
         ),
-      ) ===
-        JSON.stringify([
-          ["files", "pulls"],
-          ["issues", "git"],
-        ]),
+      ) === JSON.stringify([["files", "pulls", "issues"], ["git"]]),
     );
     wrapped[`tabs, ${set}`] = verdict.oneLineFrom;
+  }
+  // Contextual tab density (docs/design-system.md, "The Tab Bar"): inside `.tree-pane`
+  // (`tab-host`), nav tab horizontal padding is compact at narrow/default pane widths,
+  // expands to `--file-tab-padding-x` in a wide nav column, keeps the first tab label
+  // pinned to `--pane-header-padding-x` at every width, and leaves wide main-view tabs
+  // at `--file-tab-padding-x` unchanged.
+  const tabDensity = await evaluate(`(() => {
+    const pane = document.querySelector(".tree-pane");
+    const saved = [pane.style.width, pane.style.minWidth];
+    const rootStyle = getComputedStyle(document.documentElement);
+    const compactPx = parseFloat(rootStyle.getPropertyValue("--tab-compact-padding-x"));
+    const fullPx = parseFloat(rootStyle.getPropertyValue("--file-tab-padding-x"));
+    const insetPx = parseFloat(rootStyle.getPropertyValue("--pane-header-padding-x"));
+    const sample = (widthPx) => {
+      pane.style.minWidth = "0";
+      pane.style.width = widthPx + "px";
+      const tab = document.querySelector(".nav-tab-bar .tab-btn");
+      const bar = document.querySelector(".nav-tab-bar");
+      const tabStyle = getComputedStyle(tab);
+      const padLeft = parseFloat(tabStyle.paddingLeft);
+      const labelLeft =
+        tab.getBoundingClientRect().left + padLeft - bar.getBoundingClientRect().left;
+      return { padLeft, padRight: parseFloat(tabStyle.paddingRight), labelLeft };
+    };
+    const narrow = sample(180);
+    const defaultWidth = sample(300);
+    const wide = sample(520);
+    pane.style.width = saved[0];
+    pane.style.minWidth = saved[1];
+    const mainTab = document.querySelector("#preview-pane > .tab-bar .tab-btn");
+    const mainPadLeft = mainTab ? parseFloat(getComputedStyle(mainTab).paddingLeft) : null;
+    return { compactPx, fullPx, insetPx, narrow, defaultWidth, wide, mainPadLeft };
+  })()`);
+  check(
+    "contextual tab density: narrow nav pane uses compact padding and keeps column inset",
+    near(tabDensity.narrow.padLeft, tabDensity.compactPx) &&
+      near(tabDensity.narrow.padRight, tabDensity.compactPx) &&
+      near(tabDensity.narrow.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.narrow),
+  );
+  check(
+    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping column inset",
+    tabDensity.defaultWidth.padLeft > tabDensity.compactPx + 0.5 &&
+      tabDensity.defaultWidth.padLeft < tabDensity.fullPx - 0.5 &&
+      near(tabDensity.defaultWidth.padLeft, tabDensity.defaultWidth.padRight) &&
+      near(tabDensity.defaultWidth.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.defaultWidth),
+  );
+  check(
+    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and keeps column inset",
+    near(tabDensity.wide.padLeft, tabDensity.fullPx) &&
+      near(tabDensity.wide.padRight, tabDensity.fullPx) &&
+      near(tabDensity.wide.labelLeft, tabDensity.insetPx),
+    JSON.stringify(tabDensity.wide),
+  );
+  if (tabDensity.mainPadLeft !== null) {
+    check(
+      "contextual tab density: wide main-view tab bar keeps full --file-tab-padding-x",
+      near(tabDensity.mainPadLeft, tabDensity.fullPx),
+      String(tabDensity.mainPadLeft),
+    );
   }
   await evaluate(`document.documentElement.setAttribute("data-app-font", "clean")`);
   await evaluate("document.fonts.ready.then(() => true)");
